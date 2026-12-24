@@ -29,9 +29,9 @@ export function moduleStateDecls(mds: readonly ModuleDeclIR[]): DeclIR[] {
   return out
 }
 
-/** The per-file singleton's type name. */
-export function moduleStateClassName(): string {
-  return `PyreonModuleState${synthStructSuffix()}`
+/** The type name of a file's singleton: the one being emitted, or the one whose synthesized names end in `suffix`. */
+export function moduleStateClassName(suffix: string = synthStructSuffix()): string {
+  return `PyreonModuleState${suffix}`
 }
 
 /** What a call by its name reaches inside a store or a model: its own functions, and the file's it has no name for. */

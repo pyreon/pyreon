@@ -39,6 +39,8 @@ import {
 import { assertPluginExtensions, assertPluginShape } from './plugin-shape'
 import { orderPlugins, selectDiscovered } from './service-registry'
 import { layoutNames } from './route-ir-helpers'
+import type { EffectFile } from './effect-deps'
+import { moduleStateClassName, moduleStateDecls } from './module-state'
 import type { TargetLanguage, TransformResult, CrossFileFacts, ExprIR, ComponentIR, ShapeScope, TypeIR } from './types'
 import { carryIrSideTables, errorLocation } from './source-location'
 import { withSourceTrace } from './source-trace'
@@ -250,6 +252,41 @@ function layoutsOfBuild(resolution: ImportResolution): ReadonlySet<string> {
 
     return out
   })
+}
+
+/**
+ * The files that declare the helpers and shared items `imported` brings in, for an effect that reads through them.
+ * `tagOf` names a file's module state, and is asked only for a file that has some.
+ */
+function effectHomes(imported: ImportedDeclarations, resolution: ImportResolution, tagOf: (path: string) => string): ReadonlyMap<string, EffectFile> {
+  const { index, view } = resolution
+  const files = new Map<string, EffectFile>()
+  const fileAt = (path: string): EffectFile | undefined => {
+    const known = files.get(path)
+    if (known !== undefined) return known
+    const program = index.program(path, view, (text) => resolution.parse(text, path))
+    const source = index.source(path, view)
+    if (program === undefined || source === undefined) return undefined
+    const state = moduleStateDecls(program.moduleDecls)
+    const homes = new Map<string, EffectFile>()
+    const file = { stateOwner: state.length === 0 ? '' : moduleStateClassName(`_${tagOf(path)}`), state, functions: program.helperFns, items: program.moduleItems, imported: homes }
+    // Before its own imports: two files may import from each other.
+    files.set(path, file)
+    for (const [name, home] of homesOf(importedDeclarationsAfterInlining(source, path, resolution))) homes.set(name, home)
+
+    return file
+  }
+  const homesOf = (from: ImportedDeclarations): Map<string, EffectFile> =>
+    new Map(
+      [...from.helperFns, ...from.moduleItems].flatMap(({ name }) => {
+        const home = from.bindings.get(name)?.home
+        const file = home === undefined ? undefined : fileAt(home.path)
+
+        return file === undefined ? [] : [[name, file] as const]
+      }),
+    )
+
+  return homesOf(imported)
 }
 
 /** What names the inline prop shapes of the file at `path`: its structs and components, with those it imports. */
@@ -731,7 +768,8 @@ export function createCompiler<Target extends string = never>(
     }
     const swift = swiftNames(original, resolvedOptions.target, resolvedOptions.filename, runtimeSource, index)
     const { filename, target } = resolvedOptions
-    const parsed = inSourceSpelling(swift, () => parseWithSiblings(swift.source, filename, siblingResolution({ target, runtimeSource, index }, registries), target, guard.roots))
+    const resolution = siblingResolution({ target, runtimeSource, index }, registries)
+    const parsed = inSourceSpelling(swift, () => parseWithSiblings(swift.source, filename, resolution, target, guard.roots))
     let module = parsed.module
     const { guardReads } = module
     inSourceSpelling(swift, () =>
@@ -740,11 +778,11 @@ export function createCompiler<Target extends string = never>(
         if (home !== undefined) run(home, { ...resolvedOptions, runtimeSource, moduleIndex: index, filename: path }, { roots, seen: guard.seen })
       }),
     )
-    const warnings: string[] = []
-    const context = (owner: string): CompilerContext =>
+    const own: string[] = []
+    const context = (owner: string, source = swift.source, compiling = resolvedOptions, warnings: string[] = own): CompilerContext =>
       Object.freeze({
-        source: swift.source,
-        options: resolvedOptions,
+        source,
+        options: compiling,
         services,
         inferType: inferInModule,
         warn(message: string) {
@@ -752,16 +790,17 @@ export function createCompiler<Target extends string = never>(
           warnings.push(`[Pyreon] ${owner}: ${message}`)
         },
       })
-    const runPasses = (phase: 'transformIR' | 'prepareIR') => {
+    const runPasses = (phase: 'transformIR' | 'prepareIR', from: CompilerModule, contextOf: (owner: string) => CompilerContext = context): CompilerModule => {
+      let current = from
       for (const plugin of ordered) {
         const pass: CompilerPass | undefined = plugin[phase]
         if (!pass) continue
         if (BUILT_IN_SET.has(plugin)) {
-          pass(module, context(`plugin "${plugin.name}"`))
+          pass(current, contextOf(`plugin "${plugin.name}"`))
         } else {
-          module = invoke(`plugin "${plugin.name}"`, phase, () => {
-            const owned = cloneWithLocations(module)
-            const result = pass(owned, context(`plugin "${plugin.name}"`))
+          current = invoke(`plugin "${plugin.name}"`, phase, () => {
+            const owned = cloneWithLocations(current)
+            const result = pass(owned, contextOf(`plugin "${plugin.name}"`))
             assertSync(result)
             const next = result === undefined ? owned : result
             assertModule(next)
@@ -771,11 +810,29 @@ export function createCompiler<Target extends string = never>(
           })
         }
       }
+
+      return current
     }
-    runPasses('transformIR')
+    module = runPasses('transformIR', module)
     // Runtime-provided external declarations don't alter module identity.
     const suffix = resolvedOptions.filename === undefined ? '' : `_${moduleTag(module)}`
-    const merged = mergedTypeNames(() => module, () => runPasses('prepareIR'))
+    /** The tag the file at `path` gives its synthesized names when it is compiled itself. */
+    const siblingTag = (path: string): string =>
+      index.memo(`tag\0${resolution.view.key}\0${pathKey(path)}`, () => {
+        const text = index.readModule(path) ?? ''
+
+        return withSourceTrace(text, () => {
+          const read = swiftNames(text, target, path, runtimeSource, index)
+          const sibling = inSourceSpelling(read, () => parseWithSiblings(read.source, path, resolution, target, [])).module
+
+          return moduleTag(runPasses('transformIR', sibling, (owner) => context(owner, read.source, { ...resolvedOptions, filename: path }, [])))
+        })
+      })
+    const hasEffect = module.components.some((c) => c.decls.some((d) => d.kind === 'effect' && d.tracked))
+    if (hasEffect && module.crossFile !== undefined) module.crossFile = { ...module.crossFile, homes: effectHomes(parsed.imported, resolution, siblingTag) }
+    const merged = mergedTypeNames(() => module, () => {
+      module = runPasses('prepareIR', module)
+    })
     inSourceSpelling(swift, () => raiseReachedRefusals(module, target))
     const emitted = withSynthStructSuffix(suffix, () =>
       invoke(backend.owner, 'emit', () => {
@@ -801,7 +858,7 @@ export function createCompiler<Target extends string = never>(
       inSourceSpelling(swift, () => refuseGuardLeftovers(guardReads, { source: swift.source, code: emitted.code, target }, filename, isAppImport))
     }
     // An untypeable-literal warning about a literal a plugin discarded is not about the build (see the helper).
-    const known = survivingWarnings([...module.warnings, ...warnings, ...emitted.warnings], emitted.code, resolvedOptions.target)
+    const known = survivingWarnings([...module.warnings, ...own, ...emitted.warnings], emitted.code, resolvedOptions.target)
 
     return withSwiftRenames(swift, {
       code: emitted.code,

@@ -8,6 +8,7 @@
 // IR shape is intentionally minimal for Phase 0 — only what the seven
 // starter fixtures need. Grows as more constructs land.
 
+import type { EffectFile } from './effect-deps'
 import type { GuardReads } from './guard-reach'
 import type { ModuleIndex } from './module-index'
 
@@ -1050,6 +1051,11 @@ export interface CrossFileFacts {
   moduleDecls: ModuleDeclIR[]
   /** Helper functions a sibling exports that this file calls. */
   helperFns: Extract<DeclIR, { kind: 'function' }>[]
+  /**
+   * By name: the file that declares a helper or a shared item this file imports, for what an effect here reads through
+   * it (`effect-deps.ts`). Absent when no component has an effect.
+   */
+  homes?: ReadonlyMap<string, EffectFile> | undefined
   /** The components above, and this file's own, that a route table anywhere in the build uses as a layout. */
   layouts: string[]
   /** By imported component: what its own file names inline prop shapes by. */

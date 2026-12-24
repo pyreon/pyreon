@@ -22,7 +22,8 @@ import { absentSpelling, asReceiver, hasOptionalChain, interpolandAbsentSpelling
 import { callableNames, functionNames, namesDeclared, isModuleState, moduleStateClassName, moduleStateDecls, shadowingNames } from './module-state'
 import { type ComponentScopes, resolveComponentScopes, resolveModuleScopes } from './scope-resolve'
 import { GESTURE_EVENT_NAMES, GESTURE_EVENTS } from './gesture-events'
-import { effectReadCandidates, effectTriggerPaths, isComponentStateName } from './effect-deps'
+import { effectTriggerPaths, effectUse, unseenCallWarning, type EffectFile, type EffectRead } from './effect-deps'
+import { effectRings, kotlinRingEffect, kotlinRingLines, type KotlinEffect } from './effect-ring'
 import {
   computeThrowingFunctions,
   anonymousCatchBinder,
@@ -98,6 +99,7 @@ import {
   isHeadLifecycleDecl,
   midLifecycleDecls,
   earlyLifecycleDecls,
+  lowerItemRead,
   lowerPluginReceiver,
   lowerPluginRefModifiers,
   pluginAsyncState,
@@ -1470,6 +1472,7 @@ export function emitKotlin(
   _moduleStateNamesKt = new Set(moduleState.map((d) => (d as { name: string }).name))
   _moduleStateShadowKt = new Set()
   _moduleStateAllKt = moduleState
+  _effectFileKt = { stateOwner: moduleStateClassName(), state: moduleState, functions: helperFns, items: moduleItems, imported: crossFile?.homes ?? new Map() }
   // Per-FILE hook-binding-name sets. They are populated by the pre-pass
   // below (which walks EVERY component at once), so they are file-scoped,
   // not component-scoped — and nothing reset them. Two consequences: the
@@ -2269,18 +2272,22 @@ function emitKotlinComponent(c: ComponentIR): string {
   // disposing the previous run first — whenever a key changes; its `onDispose` is the cleanup the body returned.
   // The keys are the body's reactive reads (`effect-deps.ts`), the same set the Swift `.onChange(of:)` list uses.
   // Emitted BEFORE the onMount hooks: the web runs an effect during setup, before mount.
-  for (const d of c.decls) {
-    if (d.kind !== 'effect') continue
-    const keys = d.tracked ? kotlinEffectDeps(c, d.fn) : []
-    const fn = kotlinIdent(d.fn)
+  const effects = kotlinEffects(c)
+  const rings = effectRings(effects)
+  for (const effect of effects) {
     // An error nothing in the body catches escapes the composition and terminates the app — as on Swift.
-    if (_kotlinThrowingFns.has(d.fn)) _pushKotlinEmitWarning(uncaughtThrowWarning('An `effect()` body, which can throw,'))
-    lines.push(`  DisposableEffect(${keys.length > 0 ? keys.join(', ') : 'Unit'}) {`)
-    if (d.cleanup) {
-      lines.push(`    val cleanup = ${fn}()`)
+    if (_kotlinThrowingFns.has(effect.fn)) _pushKotlinEmitWarning(uncaughtThrowWarning('An `effect()` body, which can throw,'))
+    const ring = rings.find((one) => one.includes(effect))
+    if (ring !== undefined) {
+      for (const line of [...(ring[0] === effect ? kotlinRingLines(ring) : []), ...kotlinRingEffect(effect, ring)]) lines.push(`  ${line}`)
+      continue
+    }
+    lines.push(`  DisposableEffect(${effect.triggers.length > 0 ? effect.triggers.join(', ') : 'Unit'}) {`)
+    if (effect.cleanup) {
+      lines.push(`    val cleanup = ${effect.run}`)
       lines.push(`    onDispose { cleanup?.invoke() }`)
     } else {
-      lines.push(`    ${fn}()`)
+      lines.push(`    ${effect.run}`)
       lines.push(`    onDispose { }`)
     }
     lines.push(`  }`)
@@ -2444,22 +2451,35 @@ function asyncStateKotlin(d: DeclIR, indent: number): { pending: string; error: 
   return pluginAsyncState(d, 'kotlin', kotlinEmitContext(indent))!
 }
 
-/**
- * The `DisposableEffect` keys of effect `fn` in component `c`: its reactive reads, lowered, deduplicated. Compose
- * compares keys with `equals`, which every value has, so no read is ever left out (Swift's `.onChange` can be).
- */
-function kotlinEffectDeps(c: ComponentIR, fn: string): string[] {
-  const decl = c.decls.find((d): d is Extract<DeclIR, { kind: 'function' }> => d.kind === 'function' && d.name === fn)
-  if (decl === undefined) return []
-  const saved = seedHandlerLocals(decl.body, _kotlinExprInferCtx)
-  const out: string[] = []
-  try {
-    out.push(...effectTriggerPaths(effectReadCandidates(decl.body, c.propsParamName, (n) => isComponentStateName(c, n)).map((cand) => emitKotlinExpr(cand, 0))))
-  } finally {
-    _kotlinExprInferCtx.locals = saved
-  }
+/** This file, as its effects reach into it (`effect-deps.ts`). */
+let _effectFileKt: EffectFile = { stateOwner: '', state: [], functions: [], items: [], imported: new Map() }
 
-  return out
+function kotlinEffectRead(r: EffectRead): string {
+  if (r.kind === 'state') return `${r.file.stateOwner}.${kotlinIdent(r.decl.name)}`
+  if (r.kind === 'item') return lowerItemRead(r.item, r.expr, 'kotlin', () => kotlinEmitContext(0)) ?? ''
+
+  return emitKotlinExpr(r.expr, 0)
+}
+
+/**
+ * The effects of component `c` with their `DisposableEffect` keys: what each reads while it runs itself, lowered and
+ * deduplicated. Compose compares keys with `equals`, which every value has, so no read is ever left out (Swift's
+ * `.onChange` can be).
+ */
+function kotlinEffects(c: ComponentIR): KotlinEffect[] {
+  return c.decls.flatMap((d) => {
+    if (d.kind !== 'effect') return []
+    const fn = kotlinIdent(d.fn)
+    const at = sourceLocationOf(d)
+    const name = escapeKotlinStringSegment(at === undefined ? c.name : `${c.name} (${at})`)
+    const none = { fn, run: `${fn}()`, cleanup: d.cleanup, name, triggers: [], reads: [], writes: [] }
+    if (!d.tracked) return [none]
+    const use = effectUse(c, d.fn, _effectFileKt)
+    for (const call of use.unseen) _pushKotlinEmitWarning(unseenCallWarning(c.name, call, 'kotlin'))
+    const triggers = effectTriggerPaths(use.reads.map(kotlinEffectRead))
+
+    return [{ ...none, triggers, reads: [...triggers, ...use.inside.map(kotlinEffectRead)], writes: use.writes.map(kotlinEffectRead) }]
+  })
 }
 
 /** The file's module-state names (module-state.ts) and the names the current component binds itself. */
@@ -4558,7 +4578,12 @@ function kotlinReactivityPassthrough(e: Extract<ExprIR, { kind: 'call' }>, inden
   if (e.callee.kind !== 'identifier' || (e.callee.name !== 'untrack' && e.callee.name !== 'batch')) return undefined
   const fn = e.args[0]
   if (e.args.length !== 1 || fn === undefined || fn.kind !== 'arrow' || fn.params.length !== 0) return undefined
-  if (fn.stmts === undefined) return `(${emitKotlinExpr(fn.body, indent)})`
+  if (fn.stmts === undefined) {
+    const body = emitKotlinExpr(fn.body, indent)
+
+    // `batch(() => n.set(0))`: an assignment is a statement in Kotlin, which parentheses can't hold.
+    return kotlinExprIsAssignment(body) ? `run { ${body} }` : `(${body})`
+  }
   if (fn.stmts.some((st) => st.kind === 'return' && st.expr !== undefined)) {
     _emitWarnings.push(
       `${e.callee.name}(() => { …; return value }): a block body that returns a value has no native lowering — write the value as an expression body (\`${e.callee.name}(() => value)\`), or run the statements and read the value after.`,

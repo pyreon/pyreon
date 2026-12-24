@@ -45,7 +45,8 @@ import { functionInJsonWarning } from './function-in-json'
 import { callbackProp, calledCallback, calledHandler, componentArities, functionArities, type HandlerScope, NO_ARGUMENTS, readsResult } from './handler-call'
 import { resolveFieldShape } from './field-shape'
 import { resolveSelectOptions } from './select-shape'
-import { effectReadCandidates, effectTriggerPaths, isComponentStateName } from './effect-deps'
+import { effectTriggerPaths, effectUse, unseenCallWarning, type EffectFile, type EffectRead } from './effect-deps'
+import { appearCalls, effectRings, settleCall, swiftRingLines, SWIFT_SAME_READS, type EmittedEffect } from './effect-ring'
 import {
   allServices,
   bindServices,
@@ -75,6 +76,7 @@ import {
   swiftInitDecls,
   midLifecycleDecls,
   earlyLifecycleDecls,
+  lowerItemRead,
   lowerPluginReceiver,
   lowerPluginRefModifiers,
   pluginAsyncState,
@@ -1784,6 +1786,7 @@ export function emitSwift(
   _moduleStateNames = new Set(moduleState.map((d) => (d as { name: string }).name))
   _moduleStateShadow = new Set()
   _moduleStateAll = moduleState
+  _effectFile = { stateOwner: moduleStateClassName(), state: moduleState, functions: helperFns, items: moduleItems, imported: crossFile?.homes ?? new Map() }
   // A host's `@State` lines are spliced into its component's struct when the component ends; a component that is not a struct (a stateless `@ViewBuilder func`) never reaches that splice, so what it registered must not survive into the next compile.
   _hostStateDecls = []
   _emitWarnings = []
@@ -1807,6 +1810,7 @@ export function emitSwift(
   )
   _swiftThrowCtx = 'none'
   _needsSwiftThrown = false
+  _needsSwiftSameReads = false
   // File-scope pure-logic helper names — seeded into every component's
   // per-component `_functionNames` reset so a call `dbl(21)` resolves as a
   // free-function call in ANY component (not a signal read / unknown ref).
@@ -1996,6 +2000,7 @@ export function emitSwift(
   if (_needsSwiftKeepAliveWrapper) parts.push(SWIFT_KEEP_ALIVE_WRAPPER)
   // consulted AFTER helper + component emission — the flag is set during it
   if (_needsSwiftThrown) parts.push(SWIFT_THROWN_PREAMBLE)
+  if (_needsSwiftSameReads) parts.push(SWIFT_SAME_READS)
   for (const cp of componentParts) parts.push(cp)
   // A module callable a prop hides inside a component is called there through its file-scope alias.
   for (const name of _swiftModuleAliases) parts.push(swiftModuleAlias(name))
@@ -2039,44 +2044,70 @@ export function emitSwift(
 /** Structs an effect's `.onChange(of:)` compares — each gets `extension X: Equatable {}` (see the module emit). */
 let _effectEquatableStructs: Set<string> = new Set()
 
-/**
- * The `.onChange(of:)` values of effect `fn` in component `c`: its reactive reads, lowered, deduplicated. A read whose
- * value Swift cannot compare (a closure, an opaque runtime type) cannot be an `.onChange` key — it is named in a
- * warning instead of being dropped silently, since the effect then does not re-run when it changes.
- */
-function swiftEffectDeps(c: ComponentIR, fn: string): string[] {
-  const decl = c.decls.find((d): d is Extract<DeclIR, { kind: 'function' }> => d.kind === 'function' && d.name === fn)
-  if (decl === undefined) return []
-  const saved = seedHandlerLocals(decl.body, _activeInferCtx)
-  const out: string[] = []
-  try {
-    const lowered = effectReadCandidates(decl.body, c.propsParamName, (n) => isComponentStateName(c, n)).map((cand) => [cand, emitSwiftExpr(cand, 0)] as const)
-    const keep = new Set(effectTriggerPaths(lowered.map(([, code]) => code)))
-    for (const [cand, code] of lowered) {
-      if (!keep.has(code) || out.includes(code)) continue
-      const structs = new Set<string>()
-      const t = inferType(cand, _activeInferCtx)
-      // A runtime container's field (`online.isOnline`, `ws.lastMessage`) has no type the compiler can see. Compare its
-      // description instead: a String, so always Equatable, and it changes whenever the scalar / string / optional /
-      // collection value those fields hold changes.
-      if (t.kind === 'unknown') {
-        out.push(`String(describing: ${code})`)
-        continue
-      }
-      if (!swiftEquatable(t, structs, new Set())) {
-        _emitWarnings.push(
-          `Component ${c.name}: effect() reads \`${code}\`, whose value Swift cannot compare, so on iOS the effect does NOT re-run when it changes (\`.onChange(of:)\` needs an Equatable value). Read a comparable field of it instead (an id, a count, a string).`,
-        )
-        continue
-      }
-      for (const s of structs) _effectEquatableStructs.add(s)
-      out.push(code)
-    }
-  } finally {
-    _activeInferCtx.locals = saved
-  }
+/** This file, as its effects reach into it (`effect-deps.ts`). */
+let _effectFile: EffectFile = { stateOwner: '', state: [], functions: [], items: [], imported: new Map() }
 
-  return out
+/** An effect's read in Swift, with its type where the compiler can see it. */
+function swiftEffectRead(r: EffectRead): { readonly code: string; readonly type: TypeIR } {
+  if (r.kind === 'state') {
+    const type = r.decl.type ?? { kind: 'unknown' }
+    // Only the file that declares a struct can make it Equatable, so another file's is compared by its description.
+    const known = r.file === _effectFile ? inferStateType(r.decl) : type.kind === 'number' || type.kind === 'string' || type.kind === 'boolean' ? type : undefined
+
+    return { code: `${r.file.stateOwner}.shared.${swiftIdent(r.decl.name)}`, type: known ?? { kind: 'unknown' } }
+  }
+  const code = r.kind === 'item' ? lowerItemRead(r.item, r.expr, 'swift', () => swiftEmitContext(0)) : emitSwiftExpr(r.expr, 0)
+
+  return { code: code ?? '', type: inferType(r.expr, _activeInferCtx) }
+}
+
+function inferStateType(d: Extract<DeclIR, { kind: 'signal' | 'computed' }>): TypeIR {
+  if (d.type !== undefined && d.type.kind !== 'unknown') return d.type
+  const value = d.kind === 'signal' ? d.initial : d.expr
+
+  return value === undefined ? { kind: 'unknown' } : inferType(value, _activeInferCtx)
+}
+
+/**
+ * The effects of component `c` with their `.onChange(of:)` values: what each reads while it runs itself, lowered and
+ * deduplicated. A read whose value Swift cannot compare (a closure, an opaque runtime type) cannot be an `.onChange`
+ * value. It is named in a warning instead of being dropped silently, since the effect then does not re-run when it changes.
+ */
+function swiftEffects(c: ComponentIR): EmittedEffect[] {
+  return c.decls.flatMap((d) => {
+    if (d.kind !== 'effect') return []
+    const run = d.cleanup ? `${swiftIdent(d.fn)}Run()` : swiftEffectCall(d.fn)
+    const at = sourceLocationOf(d)
+    const name = escapeSwiftStringSegment(at === undefined ? c.name : `${c.name} (${at})`)
+    const none: EmittedEffect = { fn: swiftIdent(d.fn), run, name, triggers: [], reads: [], writes: [] }
+    if (!d.tracked) return [none]
+    const use = effectUse(c, d.fn, _effectFile)
+    for (const call of use.unseen) _emitWarnings.push(unseenCallWarning(c.name, call, 'swift'))
+    const lowered = use.reads.map(swiftEffectRead)
+    const paths = effectTriggerPaths(lowered.map((one) => one.code))
+    const triggers = paths.flatMap((path) => swiftTrigger(c, path, lowered.find((one) => one.code === path)!.type))
+
+    return [{ ...none, triggers, reads: [...paths, ...use.inside.map((one) => swiftEffectRead(one).code)], writes: use.writes.map((one) => swiftEffectRead(one).code) }]
+  })
+}
+
+/** The value `.onChange(of:)` compares for the read `code` of type `t`; none when Swift cannot compare it. */
+function swiftTrigger(c: ComponentIR, code: string, t: TypeIR): string[] {
+  // A runtime container's field (`online.isOnline`, `ws.lastMessage`) has no type the compiler can see. Compare its
+  // description instead: a String, so always Equatable, and it changes whenever the scalar / string / optional /
+  // collection value those fields hold changes.
+  if (t.kind === 'unknown') return [`String(describing: ${code})`]
+  const structs = new Set<string>()
+  if (!swiftEquatable(t, structs, new Set())) {
+    _emitWarnings.push(
+      `Component ${c.name}: effect() reads \`${code}\`, whose value Swift cannot compare, so on iOS the effect does NOT re-run when it changes (\`.onChange(of:)\` needs an Equatable value). Read a comparable field of it instead (an id, a count, a string).`,
+    )
+
+    return []
+  }
+  for (const name of structs) _effectEquatableStructs.add(name)
+
+  return [code]
 }
 
 /**
@@ -2989,14 +3020,16 @@ function emitSwiftComponent(c: ComponentIR): string {
   // before this was written. No stored timer handle, no runtime.
   // effect(fn) → run on appear, and again on `.onChange(of:)` each reactive read the body can perform
   // (`effect-deps.ts`). Emitted BEFORE the onMount hooks: the web runs an effect during setup, before mount.
-  for (const d of c.decls) {
-    if (d.kind !== 'effect') continue
-    const fn = swiftIdent(d.fn)
-    const run = d.cleanup ? `${fn}Run()` : swiftEffectCall(d.fn)
-    lines.push(`      .onAppear { ${run} }`)
-    if (d.tracked) for (const dep of swiftEffectDeps(c, d.fn)) lines.push(`      .onChange(of: ${dep}) { ${run} }`)
-    if (d.cleanup) lines.push(`      .onDisappear { ${fn}Cleanup?(); ${fn}Cleanup = nil }`)
+  const effects = swiftEffects(c)
+  const rings = effectRings(effects)
+  for (const effect of effects) {
+    const ring = rings.find((one) => one.includes(effect))
+    lines.push(`      .onAppear { ${ring === undefined ? effect.run : appearCalls(effect, ring)} }`)
+    for (const trigger of effect.triggers) lines.push(`      .onChange(of: ${trigger}) { ${ring === undefined ? effect.run : settleCall(ring)} }`)
+    if (effect.run === `${effect.fn}Run()`) lines.push(`      .onDisappear { ${effect.fn}Cleanup?(); ${effect.fn}Cleanup = nil }`)
   }
+  for (const ring of rings) _hostStateDecls.push(...swiftRingLines(ring))
+  _needsSwiftSameReads ||= rings.length > 0
   for (const d of c.decls) {
     if (d.kind !== 'on-mount') continue
     const savedLocals = seedHandlerLocals(d.body, _exprInferCtx)
@@ -9885,6 +9918,9 @@ const _swiftRethrowingArrows = new Set<ExprIR>()
  */
 let _swiftThrowCtx: 'none' | 'throws' | 'do' = 'none'
 let _needsSwiftThrown = false
+
+/** Whether the file has effects that start one another (`effect-ring.ts`). */
+let _needsSwiftSameReads = false
 /** Calls already being wrapped in `try`, so the re-entrant emit of the same call produces the bare form. */
 const _swiftTryWrapping = new WeakSet<ExprIR>()
 
@@ -13816,6 +13852,7 @@ function resetSwiftEmitState(): void {
   _swiftThrowingFns = new Set()
   _swiftThrowCtx = 'none'
   _needsSwiftThrown = false
+  _needsSwiftSameReads = false
   _activeRouterSlotSwift = null
   _pluginScope = createPluginScope()
   _moduleScope = _pluginScope
