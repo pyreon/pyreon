@@ -112,12 +112,13 @@ const canTypeFunction = (node: ts.Node): boolean =>
 
 /**
  * Does the place of a function give its parameters such a type: the variable of `const set: Setter = (next) => …`, the
- * object that it is in, an `as Setter`, or what the function around it returns?
+ * object that it is in, an `as Setter`, the call in `useCallback<Setter>(…)`, or what the function around it returns?
  */
 function isTypedFromOutside(fn: ts.Node): boolean {
   if (ts.isFunctionDeclaration(fn)) return false
   for (let node = fn.parent; !ts.isSourceFile(node); node = node.parent) {
-    const { type } = node as ts.Node & { type?: ts.TypeNode }
+    const { type, typeArguments } = node as ts.Node & { type?: ts.TypeNode; typeArguments?: ts.NodeArray<ts.TypeNode> }
+    if (typeArguments?.some(canTypeFunction)) return true
     if (type) return canTypeFunction(type)
     if (ts.isVariableDeclaration(node) || ts.isClassLike(node) || ts.isJsxExpression(node) || ts.isExpressionStatement(node)) return false
   }

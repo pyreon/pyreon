@@ -132,11 +132,12 @@ const NO_TYPE_AROUND = new Set(['VariableDeclarator', 'ClassBody', 'JSXExpressio
 
 /**
  * Does the place of a function give its parameters such a type: the variable of `const set: Setter = (next) => …`, the
- * object that it is in, an `as Setter`, or what the function around it returns?
+ * object that it is in, an `as Setter`, the call in `useCallback<Setter>(…)`, or what the function around it returns?
  */
 function isTypedFromOutside(root: any, fn: any): boolean {
   if (fn.type === 'FunctionDeclaration') return false
   for (const node of ancestorsOf(root, fn)) {
+    if (node.typeArguments?.params.some(canTypeFunction)) return true
     const type = node.returnType ?? node.typeAnnotation ?? (node.id ?? node.left)?.typeAnnotation
     if (type) return canTypeFunction(type)
     if (NO_TYPE_AROUND.has(node.type)) return false

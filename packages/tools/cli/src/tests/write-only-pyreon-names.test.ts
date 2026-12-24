@@ -182,6 +182,8 @@ describe('a file with names of Pyreon stays as it is', () => {
     ['where the type of the value has a function', 'export const set = (next: number | ((n: number) => number)) => { count(next) }\n'],
     ['where the type of the value has a name', 'export const set = (next: Update) => { count(next) }\n'],
     ['where the variable of the function has a type', 'export const set: Dispatch<SetStateAction<number>> = (next) => { count(next) }\n'],
+    ['where the call around the function has a type', 'export const set = debounce<Setter>((next) => { count(next) }, 100)\n'],
+    ['where the object of the function has a type', 'export const Api = createContext<Api>({ set(next) { count(next) } })\n'],
     ['where the type of the properties has a name', 'export const set = ({ next }: Props) => { count(next) }\n'],
     ['where a property is a function by its type', 'export const set = ({ next }: { next: () => void }) => { count(next) }\n'],
     ['where the default of the value is a function', 'export const set = ({ next = (n) => n }) => { count(next) }\n'],
