@@ -209,14 +209,14 @@ describe('one tick, one history entry', () => {
   it('an edit that still waits for its delay outlives the end of the navigation before it', async () => {
     const router = start({ mode: 'history' })
     const page = useUrlState('page', 1)
-    const q = useUrlState('q', '', { debounceMs: 20 })
+    const q = useUrlState('q', '', { debounceMs: 500 }) // Long enough for `settle` on a slow machine.
     page.set(2)
     await tick() // On its way.
     q.set('typed')
     await settle()
     expect(router.currentRoute().query).toEqual({ page: '2' })
     expect(q()).toBe('typed')
-    await vi.waitFor(() => expect(router.currentRoute().query).toEqual({ page: '2', q: 'typed' }))
+    await vi.waitFor(() => expect(router.currentRoute().query).toEqual({ page: '2', q: 'typed' }), 5_000)
   })
 
   it('a value set back before the address followed leaves the address alone', async () => {
