@@ -670,35 +670,23 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
     : null
   // Lazily created on first client-graph transform; one Vite SSR server
   // reused for every resolve in the build. Disposed in closeBundle.
-  let collapseResolver: import('./rocketstyle-collapse').CollapseResolver | null = null
-  let collapseResolverInit: Promise<
-    import('./rocketstyle-collapse').CollapseResolver | null
-  > | null = null
-  // An opted-in collapse that can collapse NOTHING says so once per build.
+  let collapseResolver: Promise<CollapseResolver | null> | null = null
+  // An opted-in collapse that can collapse NOTHING says so once, not again in each watch build.
   let collapseUnavailableWarned = false
 
   /**
    * Lazily spin ONE programmatic Vite SSR server (bound to the project's
    * own vite config) the first time a client-graph module actually has a
-   * collapsible call site. Memoized via `collapseResolverInit` so
-   * concurrent transforms share the single server. Returns null if the
-   * server fails to start (graceful — every call site then keeps its
-   * normal rocketstyle mount).
+   * collapsible call site. Memoized as a promise so concurrent transforms
+   * share the single server. Returns null if the server fails to start
+   * (graceful — every call site then keeps its normal rocketstyle mount).
    */
-  function ensureCollapseResolver(): Promise<
-    import('./rocketstyle-collapse').CollapseResolver | null
-  > {
-    if (collapseResolver) return Promise.resolve(collapseResolver)
-    if (collapseResolverInit) return collapseResolverInit
-    collapseResolverInit = loadCreateCollapseResolver()
+  function ensureCollapseResolver(): Promise<CollapseResolver | null> {
+    collapseResolver ??= loadCreateCollapseResolver()
       .then((create) => create(projectRoot))
-      .then((r) => {
-        collapseResolver = r
-        return r
-      })
       .catch(() => null)
 
-    return collapseResolverInit
+    return collapseResolver
   }
 
   let isBuild = false
@@ -1065,11 +1053,10 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
     // Release deferred dev work and the lazily-created collapse resolver.
     async closeBundle() {
       disposeDevWork?.()
-      if (collapseResolver) {
-        await collapseResolver.dispose()
-        collapseResolver = null
-        collapseResolverInit = null
-      }
+      // Taken out first: a watch build can start before this one is closed.
+      const resolver = collapseResolver
+      collapseResolver = null
+      await (await resolver)?.dispose()
     },
 
     // ── Virtual module + compat alias resolution ─────────────────────────────
