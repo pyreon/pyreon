@@ -808,14 +808,7 @@ function mountComponent(
         )
       })
       .catch((err) => {
-        const owners = underOwners
-        if (owners === null) return
-        // Like a setup that throws: reported once, by name, whoever takes the error.
-        reportFailure(componentName, phase, err, props)
-        // Under the component's owner: the boundary is resolved through the
-        // owner chain, and this microtask runs outside it.
-        const handled = propagateError(err, hooks) || owners(() => dispatchToErrorBoundary(err, true))
-        if (!handled) logFailure(componentName, phase, err)
+        if (underOwners) asyncFailed(componentName, phase, err, props, hooks, underOwners)
       })
 
     if (process.env.NODE_ENV !== 'production') {
@@ -957,6 +950,22 @@ export function reportFailure(component: string, phase: 'setup' | 'render', erro
 /** The console text for a component that failed and whose error nobody took. */
 export function logFailure(component: string, phase: 'setup' | 'render', error: unknown): void {
   console.error(`[Pyreon] <${component}> threw during ${phase}:`, error)
+}
+
+/** An async component failed. Like a setup that throws: reported once, by name, whoever takes the error. */
+export function asyncFailed(
+  component: string,
+  phase: 'setup' | 'render',
+  error: unknown,
+  props: unknown,
+  hooks: LifecycleHooks,
+  owners: ReturnType<typeof _captureOwners>,
+): void {
+  reportFailure(component, phase, error, props)
+  // Under the component's owner: the boundary is resolved through the owner
+  // chain, and the promise answers outside it.
+  const handled = propagateError(error, hooks) || owners(() => dispatchToErrorBoundary(error, true))
+  if (!handled) logFailure(component, phase, error)
 }
 
 /** Run a component's `onMount` hooks in its scope. Gives back the cleanups they returned, or `null`. One that throws never stops the others. */

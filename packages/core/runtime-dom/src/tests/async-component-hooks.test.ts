@@ -1,6 +1,7 @@
 /**
- * The hooks of an async component that is mounted (first render in the browser, client navigation): `onMount` runs
- * when its content is on the page, `onUnmount` when it leaves, both once, as for every other component.
+ * The hooks of an async component: `onMount` runs when its content is there, `onUnmount` when it leaves, both once,
+ * as for every other component. The same when it is mounted (first render in the browser, client navigation) and when
+ * it hydrates what the server sent.
  */
 import type { ComponentFn, ErrorContext, VNodeChild } from '@pyreon/core'
 import {
@@ -20,6 +21,7 @@ import {
   useContext,
 } from '@pyreon/core'
 import { effect, signal } from '@pyreon/reactivity'
+import { renderToString } from '@pyreon/runtime-server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { hydrateRoot, KeepAlive, mount } from '../index'
 
@@ -373,14 +375,19 @@ describe('an async component that fails is reported like one that is not async',
     throw boom
   } as unknown as ComponentFn
 
-  /** What the error handlers and the console got, and what the page shows. */
-  async function run(page: VNodeChild) {
+  /** What the error handlers and the console got, and what the page shows. `hydrate`: over the HTML of the page. */
+  async function run(show: (Bad: ComponentFn) => VNodeChild, Bad: ComponentFn, hydrate = false) {
+    if (hydrate) {
+      const Good = (async () => h('p', null, 'page')) as unknown as ComponentFn
+      host.innerHTML = await renderToString(show(Good))
+      expect(host.textContent).toBe('page')
+    }
     const reports: Partial<ErrorContext>[] = []
     const stopReports = registerErrorHandler(({ component, phase, error, props }) => {
       reports.push({ component, phase, error, props })
     })
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
-    const stop = mount(page, host)
+    const stop = hydrate ? hydrateRoot(host, show(Bad)) : mount(show(Bad), host)
     await settle()
     const text = host.textContent
     stop()
@@ -390,65 +397,91 @@ describe('an async component that fails is reported like one that is not async',
   }
 
   const REPORT = { component: 'Bad', phase: 'setup', error: boom, props: { id: 1 } }
-
-  it.each([
-    ['plain', plain],
-    ['async', rejected],
-  ])('%s, no boundary: one report, one line in the console', async (_, Bad) => {
-    const { reports, logged } = await run(h(Bad, { id: 1 }))
-    expect(reports).toEqual([REPORT])
-    expect(logged).toEqual([['[Pyreon] <Bad> threw during setup:', boom]])
-  })
-
-  it.each([
-    ['plain', plain],
-    ['async', rejected],
-  ])('%s, a boundary takes the error: one report, nothing in the console', async (_, Bad) => {
-    const { reports, logged, text } = await run(h(ErrorBoundary, { fallback: () => 'failed' }, h(Bad, { id: 1 })))
-    expect(text).toBe('failed')
-    expect(reports).toEqual([REPORT])
-    expect(logged).toEqual([])
-  })
-
-  it.each([
-    ['plain', plain],
-    ['async', rejected],
-  ])('%s, the boundary passes the error on to the next one: one report', async (_, Bad) => {
-    const inner = {
-      fallback: (error: unknown) => {
-        throw error
-      },
+  const alone = (Bad: ComponentFn) => h(Bad, { id: 1 })
+  const inBoundary = (Bad: ComponentFn) => h(ErrorBoundary, { fallback: () => 'failed' }, h(Bad, { id: 1 }))
+  const inTwo = (Bad: ComponentFn) => {
+    const fallback = (error: unknown) => {
+      throw error
     }
-    const page = h(ErrorBoundary, { fallback: () => 'outer' }, h(ErrorBoundary, inner, h(Bad, { id: 1 })))
-    const { reports, logged, text } = await run(page)
-    expect(text).toBe('outer')
-    expect(reports).toEqual([REPORT])
-    expect(logged).toEqual([])
+
+    return h(ErrorBoundary, { fallback: () => 'outer' }, h(ErrorBoundary, { fallback }, h(Bad, { id: 1 })))
+  }
+
+  describe.each([
+    ['plain', plain],
+    ['async', rejected],
+  ])('%s', (_, Bad) => {
+    it('no boundary: one report, one line in the console', async () => {
+      const { reports, logged } = await run(alone, Bad)
+      expect(reports).toEqual([REPORT])
+      expect(logged).toEqual([['[Pyreon] <Bad> threw during setup:', boom]])
+    })
+
+    it('a boundary takes the error: one report, nothing in the console', async () => {
+      const { reports, logged, text } = await run(inBoundary, Bad)
+      expect(text).toBe('failed')
+      expect(reports).toEqual([REPORT])
+      expect(logged).toEqual([])
+    })
+
+    it('the boundary passes the error on to the next one: one report', async () => {
+      const { reports, logged, text } = await run(inTwo, Bad)
+      expect(text).toBe('outer')
+      expect(reports).toEqual([REPORT])
+      expect(logged).toEqual([])
+    })
   })
 
-  it('its own onErrorCaptured takes the error: one report, nothing in the console', async () => {
-    const Bad = async function Bad() {
-      onErrorCaptured(() => true)
-      throw boom
-    } as unknown as ComponentFn
-    const { reports, logged } = await run(h(Bad, { id: 1 }))
-    expect(reports).toEqual([REPORT])
-    expect(logged).toEqual([])
-  })
+  describe.each([
+    ['on mount', false],
+    ['on hydration', true],
+  ])('async, %s', (_, hydrate) => {
+    it('no boundary: one report, one line in the console', async () => {
+      const { reports, logged } = await run(alone, rejected, hydrate)
+      expect(reports).toEqual([REPORT])
+      expect(logged).toEqual([['[Pyreon] <Bad> threw during setup:', boom]])
+    })
 
-  it.each([
-    ['no boundary', (page: VNodeChild) => page, 1],
-    ['a boundary', (page: VNodeChild) => h(ErrorBoundary, { fallback: () => 'failed' }, page), 0],
-  ])('its content throws while it is built, %s: one report', async (_, around, lines) => {
-    const ref = (): void => {
-      throw boom
-    }
-    const Bad = async function Bad() {
-      return h('p', { ref })
-    } as unknown as ComponentFn
-    const { reports, logged } = await run(around(h(Bad, { id: 1 })))
-    expect(reports).toEqual([{ ...REPORT, phase: 'render' }])
-    expect(logged).toHaveLength(lines)
+    it.each([
+      ['a boundary takes the error', inBoundary, 'failed'],
+      ['the boundary passes the error on to the next one', inTwo, 'outer'],
+    ])('%s: one report, nothing in the console', async (_name, show, shown) => {
+      const { reports, logged, text } = await run(show, rejected, hydrate)
+      expect(text).toBe(shown)
+      expect(reports).toEqual([REPORT])
+      expect(logged).toEqual([])
+    })
+
+    it('its own onErrorCaptured takes the error: one report, nothing in the console', async () => {
+      const Bad = async function Bad() {
+        onErrorCaptured(() => true)
+        throw boom
+      } as unknown as ComponentFn
+      const { reports, logged, text } = await run(inBoundary, Bad, hydrate)
+      expect(text).not.toBe('failed')
+      expect(reports).toEqual([REPORT])
+      expect(logged).toEqual([])
+    })
+
+    it.each([
+      ['no boundary', alone, 1],
+      ['a boundary', inBoundary, 0],
+    ])('its content throws while it is built, %s: one report', async (_name, show, lines) => {
+      const ref = (): void => {
+        throw boom
+      }
+      const Bad = async function Bad() {
+        return h('p', { ref }, 'page')
+      } as unknown as ComponentFn
+      const { reports, logged } = await run(show, Bad, hydrate)
+      expect(reports).toEqual([{ ...REPORT, phase: 'render' }])
+      expect(logged).toHaveLength(lines)
+    })
+
+    it('onMount does not run, onUnmount once', async () => {
+      await run(inBoundary, hooked(() => Promise.reject(boom)), hydrate)
+      expect(log).toEqual(['unmount'])
+    })
   })
 
   it('an error that comes after the component is gone is nobody\'s: no report', async () => {
@@ -493,25 +526,178 @@ it('a hook called after the first await warns and never runs', async () => {
   expect(warn).toHaveBeenCalledWith(expect.stringContaining('before the first `await`'))
 })
 
-describe('the hooks of an async component on hydration', () => {
-  const page = '<main><!--$pas--><p>page</p><!--$pae--></main>'
+/** On the server a component of `make(true)` has its content at once; in the browser `make(false)` waits for the test. */
+async function hydrated(make: (server: boolean) => VNodeChild): Promise<() => void> {
+  host.innerHTML = await renderToString(h('main', null, make(true)))
+  expect(host.textContent).toBe('page')
 
-  it('onMount and onUnmount run once', async () => {
-    host.innerHTML = page
-    const Page = hooked(async (el) => h('p', { ref: el }, 'page'))
-    const stop = hydrateRoot(host, h('main', null, h(Page, null)))
+  return hydrateRoot(host, h('main', null, make(false)))
+}
+
+/** The page that the server sent, and one whose body waits for `body`. */
+const either = (server: boolean, body: Body): ComponentFn =>
+  server
+    ? ((async () => h('p', null, 'page')) as unknown as ComponentFn)
+    : hooked((el) => body().then((text) => h('p', { ref: el, onClick: () => log.push('click') }, text)))
+
+describe('the hooks of an async component on hydration', () => {
+  it('onMount runs once, when the refs and the handlers are there; onUnmount when it leaves', async () => {
+    const { promise, give } = answer()
+    const stop = await hydrated((server) => h(either(server, () => promise), null))
+    const p = host.querySelector('p')!
     await settle()
+    expect(log, 'nothing before the promise answers').toEqual([])
+
+    give('page')
+    await settle()
+    expect(host.querySelector('p'), 'the element of the server').toBe(p)
+    expect(log).toEqual(MOUNTED)
+    p.click()
+    expect(log).toEqual([...MOUNTED, 'click'])
+
     stop()
-    expect(log.map((line) => line.replace(' on page', ''))).toEqual(['mount', 'effect 0', ...ENDED])
+    expect(log).toEqual([...MOUNTED, 'click', ...ENDED])
+    expect(host.textContent).toBe('')
     expectStopped()
   })
 
-  // Known gap: hydration runs `onMount` at once, before the content has its refs and handlers.
-  it.fails('known gap: onMount runs when the element is there', async () => {
-    host.innerHTML = page
-    const Page = hooked(async (el) => h('p', { ref: el }, 'page'))
-    hydrateRoot(host, h('main', null, h(Page, null)))
+  it('the hooks of its content run first, and see what is provided', async () => {
+    const Ctx = createContext('default')
+    const Child = () => {
+      onMount(() => {
+        log.push('child')
+      })
+
+      return h('i', null, 'page')
+    }
+    const Page = (async () => {
+      provide(Ctx, 'own')
+      onMount(() => {
+        log.push(useContext(Ctx))
+      })
+      await Promise.resolve()
+
+      return h(Child, null)
+    }) as unknown as ComponentFn
+    await hydrated(() => h(Page, null))
     await settle()
-    expect(log).toEqual(MOUNTED)
+    expect(log).toEqual(['child', 'own'])
+  })
+
+  it('a component that shows nothing, and one whose HTML has no marks, have them too', async () => {
+    host.innerHTML = '<main><!--$pas--><!--$pae--></main>'
+    const stop = hydrateRoot(host, h('main', null, h(hooked(async () => null), null)))
+    await settle()
+    expect(log).toEqual(['mount', 'effect 0'])
+    stop()
+    expect(log).toEqual(['mount', 'effect 0', ...ENDED])
+
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    log = []
+    host.innerHTML = '<main><p>page</p></main>'
+    const stopUnmarked = hydrateRoot(host, h('main', null, h(hooked(async () => h('p', null, 'page')), null)))
+    await settle()
+    expect(log).toEqual(['mount', 'effect 0'])
+    stopUnmarked()
+    expect(log).toEqual(['mount', 'effect 0', ...ENDED])
+  })
+
+  it('an onMount that unmounts the page: everything ends once', async () => {
+    let stop = (): void => {}
+    const { promise, give } = answer()
+    const Page = (async () => {
+      onMount(() => {
+        stop()
+
+        return () => {
+          log.push('mount cleanup')
+        }
+      })
+      onUnmount(() => {
+        log.push('unmount')
+      })
+      await promise
+
+      return h('p', null, 'page')
+    }) as unknown as ComponentFn
+    stop = await hydrated((server) => h(server ? either(true, async () => null) : Page, null))
+    give(null)
+    await settle()
+    expect(log).toEqual(ENDED)
+    expect(host.textContent).toBe('')
+  })
+
+  it('content that unmounts the page while it hydrates: onUnmount once, no onMount', async () => {
+    let stop = (): void => {}
+    const Quit = () => {
+      stop()
+
+      return null
+    }
+    const { promise, give } = answer()
+    const Page = hooked((el) => promise.then(() => [h('p', { ref: el }, 'page'), h(Quit, null)]))
+    stop = await hydrated((server) => h(server ? either(true, async () => null) : Page, null))
+    give(null)
+    await settle()
+    expect(log).toEqual(['unmount'])
+    expect(host.textContent).toBe('')
+  })
+
+  it('an onMount that throws goes to the console, as on mount, and the page stays', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const Plain = () => {
+      onMount(() => {
+        throw new Error('boom')
+      })
+
+      return h('p', null, 'page')
+    }
+    await hydrated(() => h(Plain, null))
+    expect(logged.mock.calls.map(([text]) => text)).toEqual(['[Pyreon] Error in onMount hook of <Plain>:'])
+    expect(host.textContent).toBe('page')
   })
 })
+
+// Not `<KeepAlive>`: it sends nothing from the server and mounts its content in the browser.
+const HYDRATED = Object.entries(PLACES).filter(([name]) => name !== 'a <KeepAlive>')
+
+describe.each(HYDRATED)('an async component that hydrates in %s', (_, place) => {
+  async function shown(body: Body) {
+    const on = signal(true)
+    const stop = await hydrated((server) => place(either(server, body), on))
+
+    return { on, stop }
+  }
+
+  it('onMount when the content is there, onUnmount when it is taken away', async () => {
+    const { promise, give } = answer()
+    const { on, stop } = await shown(() => promise)
+    await settle()
+    expect(log).toEqual([])
+    give('page')
+    await settle()
+    expect(host.textContent).toBe('page')
+    expect(log).toEqual(MOUNTED)
+    on.set(false)
+    expect(host.textContent).toBe('')
+    expect(log).toEqual([...MOUNTED, ...ENDED])
+    expectStopped()
+    stop()
+    expect(log).toEqual([...MOUNTED, ...ENDED])
+  })
+
+  it('taken away before the promise answers: onUnmount once, no onMount, nothing on the page', async () => {
+    const { promise, give } = answer()
+    const { on, stop } = await shown(() => promise)
+    await settle()
+    on.set(false)
+    expect(log).toEqual(['unmount'])
+    expect(host.textContent).toBe('')
+    give('late')
+    await settle()
+    expect(host.textContent).toBe('')
+    stop()
+    expect(log).toEqual(['unmount'])
+  })
+})
+

@@ -109,6 +109,15 @@ describe('a page that is gone is not kept', () => {
       (kept, client) => () => (client ? new Promise((done) => kept.push(done)) : Promise.resolve(h('p', null, 'x'))),
     ],
     [
+      'async component that never settles, through a prop and its hooks',
+      (kept, client) => (p: { get: () => unknown }) => {
+        onMount(() => void p.get())
+        onUnmount(() => void p.get())
+
+        return client ? new Promise((done) => kept.push(done)) : Promise.resolve(h('p', null, 'x'))
+      },
+    ],
+    [
       'lazy component whose chunk never arrives',
       (kept, client) =>
         lazy(() =>
@@ -129,7 +138,7 @@ describe('a page that is gone is not kept', () => {
           const big = { rows: new Array(100).fill(0), on: true }
           if (client) refs.push(new WeakRef(big))
 
-          return h('section', null, h(Show, { when: () => big.on }, h(Row as never, null)))
+          return h('section', null, h(Show, { when: () => big.on }, h(Row as never, { get: () => big.on })))
         }
 
         return h('div', null, h(Show, { when: ready }, h(Page, null))) as never
