@@ -238,6 +238,10 @@ Both hydration paths for a reactive accessor — the marker-delimited range path
 
 During hydration, the walker skips comment nodes and whitespace-only text nodes to find "real" DOM nodes. This ensures that formatting whitespace in server-rendered HTML does not cause mismatches.
 
+#### Styles
+
+When the browser renders a `style` for an element, it replaces the whole `style` the server sent, also what a script or a library wrote there before hydration. What a `ref`, `onMount` or a library sets afterwards stays as long as your style is an object: an update writes the names the object has and removes the ones it no longer has. A style given as text replaces everything. An element without a `style` in the browser's JSX keeps what it has.
+
 #### Hydration with JSX
 
 ```tsx
@@ -681,8 +685,8 @@ The `style` prop accepts a string or an object:
 
 Object styles are applied per-property via `el.style.setProperty(kebabKey, cssValue)` — **not** `Object.assign(el.style, value)`. This matters for two behaviors `Object.assign` can't give you:
 
-- **Stale-key removal.** The runtime tracks which property keys it wrote on the last pass (a `WeakMap<Element, Set<string>>`, so it dies with the element). If a key present in the *previous* style object is absent from the *new* one, it's explicitly `removeProperty`'d — the property doesn't just linger with its old value. `Object.assign` would leave it stale, since assignment only ever adds/overwrites.
-- **`null`/`undefined` per-property unset.** `style={{ background: active() ? 'red' : null }}` removes the `background` declaration entirely when `active()` is false. `String(null)` is the string `"null"`, an invalid CSS value the browser would otherwise silently ignore (leaving the *previous* value in place) — the runtime special-cases a nullish per-property value into `removeProperty` instead.
+- **Stale-key removal.** The runtime remembers the declarations it wrote on the last pass, per element and only as long as the element lives. If a key present in the *previous* style object is absent from the *new* one, it's explicitly `removeProperty`'d — the property doesn't just linger with its old value. `Object.assign` would leave it stale, since assignment only ever adds/overwrites.
+- **A value that is not set.** `null`, `undefined` and a boolean mean that the object does not set the property: `style={{ background: active() ? 'red' : null }}` and `style={{ background: active() && 'red' }}` remove the `background` declaration entirely when `active()` is false, also one that somebody else has set. `String(null)` is the string `"null"`, an invalid CSS value the browser would otherwise silently ignore (leaving the *previous* value in place) — the runtime calls `removeProperty` for such a value instead.
 
 Object keys are converted from camelCase to kebab-case (`fontSize` → `font-size`) before being set, except custom properties (`--my-var`), which pass through unchanged.
 
