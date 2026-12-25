@@ -229,11 +229,15 @@ export function _setChildAt(parent: Node, placeholder: ChildNode, value: unknown
   // slot's own `<!--$-->` — a trailing range the verifier left in place, or a
   // mid range it parked. Its extent is the range, never the parent's whole
   // child list, so it is handed over as `_mountSlot` hands over its own.
-  const open = isRangeOpen(placeholder)
-  if (_slotHydrator !== null && (open || (!isCloneSlotPlaceholder(placeholder) && !isMidSlotText(placeholder))))
-    return _slotHydrator(value as never, parent as Element, open ? (placeholder as Comment) : null, 1)
+  //
+  // A range the verifier collapsed to its text (`MID_SLOT_TEXT`) is handed over the same way, unless the value is a text too:
+  // that one is written in place, below.
+  const isContent = typeof value === 'function' || _isMountableTextValue(value)
+  const open = _slotHydrator === null ? undefined : serverSlot(placeholder, !isRangeOpen(placeholder))
+  if (open !== undefined && (isContent || !isMidSlotText(placeholder)))
+    return _slotHydrator!(value as never, parent as Element, open, 1)
   // A function is an accessor (see `_setChild`) — mount it reactively.
-  if (typeof value === 'function' || _isMountableTextValue(value)) {
+  if (isContent) {
     const cleanup = mountChildAsUnit(value as VNodeChild, parent, placeholder)
     placeholder.remove()
 
@@ -718,27 +722,11 @@ const TPL_PLACED = 64
 /** `_tpl` flag, for the warning in development: such a tag that is HTML. */
 const TPL_SHOWN_IN_HTML = 128
 let _tplAdoptConsumed = false
-let _tplAdoptAllowPlan = false
 
-/**
- * Set/clear the one-shot adoption target.
- *
- * `allowPlanReplay` opts into the verifier's cached-plan FAST PATH, which
- * spot-checks a recorded plan instead of re-walking the skeleton. That is only
- * sound when the caller guarantees successive targets are structurally
- * IDENTICAL — true for `<For>` rows (one `renderItem`, rows 2..N by
- * construction), false for anything else. It defaults OFF: the plan cache is
- * keyed by the TEMPLATE, and the template caches are keyed by the HTML string and is
- * process-global, so two unrelated components that compile to the same
- * template share a plan. With replay unconditional, the second one skipped the
- * static-skeleton gate entirely and could adopt a byte-DIFFERENT server node —
- * reproduced as a local `<div class="other">` coming back as the server's
- * `<div class="root">`.
- */
-export function _setTplAdoptTarget(el: Element | null, allowPlanReplay = false): void {
+/** Set/clear the one-shot adoption target. */
+export function _setTplAdoptTarget(el: Element | null): void {
   _tplAdoptTarget = el
   _tplAdoptConsumed = false
-  _tplAdoptAllowPlan = allowPlanReplay
 }
 
 /** Did the last _tpl call adopt the target (vs clone)? */
@@ -752,7 +740,6 @@ export type TplAdoptVerifier = (
   tpl: HTMLTemplateElement,
   html: string,
   target: Element,
-  allowPlanReplay?: boolean,
   rootDecorated?: boolean,
 ) => boolean
 
@@ -865,8 +852,12 @@ export type TplHoleHydrator = (
 
 let _tplHoleHydrator: TplHoleHydrator | null = null
 
-export function _setTplHoleHydrator(h: TplHoleHydrator): void {
+/** What the server sent in a hole and none of its components claimed, from `cursor` on, is nobody's. */
+let _tplHoleCloser: ((el: Element, cursor: ChildNode | null) => void) | null = null
+
+export function _setTplHoleHydrator(h: TplHoleHydrator, close: NonNullable<typeof _tplHoleCloser>): void {
   _tplHoleHydrator = h
+  _tplHoleCloser = close
 }
 
 /**
@@ -897,18 +888,9 @@ export function _mountChild(
   return typeof child === 'function' ? mountChild(child, parent, anchor) : mountChildAsUnit(child, parent, anchor)
 }
 
-/**
- * Drop whatever the server sent that this render did not claim.
- *
- * A hole whose bind consumed every node leaves the cursor at `null` and this
- * removes nothing. A hole the bind never touched still holds its start cursor,
- * so the whole range goes — which is not a repair but the CORRECT result: the
- * template element is empty, so an element with no children is precisely what
- * the clone-and-swap path would have produced. That is what keeps a
- * mis-declared hole costing an adoption rather than correctness.
- */
-function sweepHoles(holes: Map<Element, ChildNode | null>): void {
-  for (const [el, cursor] of holes) clearContent(el, cursor)
+/** A hole the bind never touched still holds its start cursor, so all of its content goes: the template element is empty there. */
+function closeHoles(holes: Map<Element, ChildNode | null>): void {
+  for (const [el, cursor] of holes) _tplHoleCloser!(el, cursor)
 }
 
 /**
@@ -1036,7 +1018,8 @@ class LateItem extends Late {
   private c: NativeItem | null = null
 
   constructor(
-    private h: string,
+    /** Hydration reads the name of the element from it before there is one (`nameOf`). */
+    readonly h: string,
     private b: (el: HTMLElement) => (() => void) | null,
     private f: number,
     key: Key | (() => Key | undefined),
@@ -1082,15 +1065,13 @@ function buildTpl(
   // The verifier is registered by hydrateRoot — null in CSR-only bundles.
   if (_tplAdoptTarget !== null) {
     const target = _tplAdoptTarget
-    const allowPlan = _tplAdoptAllowPlan
     const rootDecorated = _tplRootDecorated
     _tplAdoptTarget = null // one-shot, cleared on ANY outcome
-    _tplAdoptAllowPlan = false
     _tplRootDecorated = false
     _tplPendingHoles = null
     // What this verify and this bind park (#4385, #4599), settled after it.
     const prevPark = _beginParkBatch()
-    if (_tplAdoptVerifier !== null && _tplAdoptVerifier(tpl, html, target, allowPlan, rootDecorated)) {
+    if (_tplAdoptVerifier !== null && _tplAdoptVerifier(tpl, html, target, rootDecorated)) {
       const holes = _tplPendingHoles
       _tplPendingHoles = null
       // Belt-and-braces: a verified hole is only safe if something will
@@ -1114,7 +1095,7 @@ function buildTpl(
             process.env.NODE_ENV !== 'production'
               ? _bindWithAdoption(true, bind, target as HTMLElement)
               : bind(target as HTMLElement)
-          if (holes !== null) sweepHoles(holes)
+          if (holes !== null) closeHoles(holes)
         } finally {
           _tplHoleCursors = prevHoles
           _freshBind = prevFresh
@@ -1174,7 +1155,8 @@ function buildTpl(
  */
 export interface DeferredNativeItem {
   readonly $$pyreon: symbol
-  readonly __deferred: true
+  /** The template it will be built from. */
+  readonly __deferred: HTMLTemplateElement
   readonly el: HTMLElement
   cleanup: () => void
   __adoptAt(domNode: Element): boolean
@@ -1189,7 +1171,7 @@ function deferTpl(
   const ensureBuilt = (): NativeItem => (built ??= buildTpl(tpl, html, bind))
   const item: DeferredNativeItem = {
     $$pyreon: NATIVE_MARK,
-    __deferred: true,
+    __deferred: tpl,
     get el() {
       return ensureBuilt().el
     },
@@ -1207,19 +1189,16 @@ function deferTpl(
       // components arm their own targets), and a caller may hold a live arm
       // across this call.
       const prevTarget = _tplAdoptTarget
-      const prevAllow = _tplAdoptAllowPlan
       const prevConsumed = _tplAdoptConsumed
       const prevPending = _tplPendingHoles
       const prevDecorated = _tplRootDecorated
       _tplAdoptTarget = domNode
-      _tplAdoptAllowPlan = false
       _tplPendingHoles = null
       _tplRootDecorated = (item as unknown as DecoratedItem)[ROOT_DECORATED] === true
       try {
         built = buildTpl(tpl, html, bind)
       } finally {
         _tplAdoptTarget = prevTarget
-        _tplAdoptAllowPlan = prevAllow
         _tplAdoptConsumed = prevConsumed
         _tplPendingHoles = prevPending
         _tplRootDecorated = prevDecorated
@@ -1711,12 +1690,13 @@ export { _setSlotHydrator, type SlotHydrator } from './parked-text'
 /**
  * Where an ADOPTED slot's server content starts, or `undefined` for a clone's
  * inert `<!>` (see `_mountSlot` for the three adopted states and why their
- * order is load-bearing): the slot's `<!--$-->` (parked or in place), or `null`
- * for a SOLE slot whose markers SSR elided.
+ * order is load-bearing): the slot's `<!--$-->` (parked or in place), the text its
+ * range was collapsed to, or `null` for a SOLE slot whose markers SSR elided.
  */
-export function serverSlot(placeholder: Node, sole: unknown): Comment | null | undefined {
+export function serverSlot(placeholder: Node, sole: unknown): Comment | Text | null | undefined {
+  if (isMidSlotText(placeholder)) return placeholder as Text
   if (placeholder != null && isRangeOpen(placeholder) && hasParkedRange(placeholder)) return placeholder as Comment
-  if (sole && !isCloneSlotPlaceholder(placeholder) && !isMidSlotText(placeholder)) return null
+  if (sole && !isCloneSlotPlaceholder(placeholder)) return null
   if (placeholder != null && isRangeOpen(placeholder)) return placeholder as Comment
 
   return undefined
@@ -1733,7 +1713,7 @@ export function _mountSlot(
   // live server node, and mounting here would build a second copy and strand
   // the first — so the value is handed to hydration, which walks it against
   // those nodes. A clone's placeholder has empty comment data, so the two can
-  // never be confused. The adopted placeholder is in one of THREE states, and
+  // never be confused. The adopted placeholder is in one of FOUR states, and
   // the order of the tests is load-bearing:
   //
   //   1. PARKED mid range — the verifier moved a mid slot's element content into
@@ -1765,9 +1745,8 @@ export function _mountSlot(
   //   3. MARKED range — every other adopted slot; its ref resolves to its own
   //      live `<!--$-->`.
   //
-  // A verifier-collapsed mid TEXT slot at index 0 (`MID_SLOT_TEXT`) never
-  // carries `sole` — a mid slot has content after it — and takes the clone
-  // path below like any `_textSlot`-shaped placeholder that reached here.
+  //   4. The TEXT a mid range was collapsed to (`MID_SLOT_TEXT`), which never
+  //      carries `sole`: a mid slot has content after it.
   if (_slotHydrator !== null) {
     const open = serverSlot(placeholder, sole)
     if (open !== undefined) return _slotHydrator(children, parent, open)

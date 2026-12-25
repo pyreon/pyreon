@@ -246,14 +246,11 @@ describe('component-root compiled-template hydration adoption', () => {
     dispose()
   })
 
-  it('does NOT steal via a CACHED PLAN — the fast path must not skip the gate', async () => {
-    // The verifier keeps a per-template AdoptPlan and can spot-replay it
-    // instead of re-walking the skeleton. That is sound only for `<For>` rows
-    // (one renderItem ⇒ rows 2..N are structurally identical). The plan is
-    // keyed by the TEMPLATE and `_tplCache` is keyed by the HTML string and is
-    // process-global, so two unrelated components sharing a template shared a
-    // plan — and for a STATIC template `replayAdoptPlan` has no triplet or
-    // removal spots to check, so it returned true for ANY same-tag target.
+  it('does NOT steal after the template adopted elsewhere — the short compare must not skip the gate', async () => {
+    // What the verifier keeps is kept per TEMPLATE, and `_tplCache` is keyed by
+    // the HTML string and is process-global, so two unrelated components share
+    // it. It once replayed the first verdict for a later target: for a STATIC
+    // template that was true for ANY same-tag target.
     //
     // Effect before the fix, at DEFAULT settings with no option involved: the
     // local `other` template adopted the server's `<div class="root">` and came
@@ -261,10 +258,10 @@ describe('component-root compiled-template hydration adoption', () => {
     // right (the root cloned afterwards), so the damage was confined to the
     // detached node the app holds a reference to — silent by construction.
     //
-    // Plan replay is now opt-in and only the `<For>` row loop opts in.
+    // Every target is compared in full now (`sameShape`).
     const warm = await ssrInto(h('div', { class: 'other' }, 'X'))
     hydrateRoot(warm, h(compileApp(`const App = () => <div class="other">X</div>`) as never, null))()
-    expect(tplAdopted()).toBe(1) // a plan is now cached for that template
+    expect(tplAdopted()).toBe(1) // the verifier now knows that template
 
     const captured: { el?: Element } = {}
     const host = await ssrInto(h('div', { class: 'root' }, 'ROOTVAL'))
@@ -285,12 +282,10 @@ describe('component-root compiled-template hydration adoption', () => {
     dispose()
   })
 
-  it('<For> rows DO use the plan fast path — the opt-in is still wired', async () => {
-    // The counterpart to the theft spec above. Making plan replay opt-in risks
-    // the opposite silent failure: drop the `true` at the `<For>` arming site
-    // and every row falls back to a full skeleton walk. The list still hydrates
+  it('<For> rows are taken over by the short compare', async () => {
+    // The counterpart to the theft spec above. Without the short compare every
+    // row falls back to the full skeleton walk. The list still hydrates
     // correctly, so no behavioural test would notice — only this counter does.
-    // Row 1 BUILDS the plan, rows 2..N replay it, hence 2 fires for 3 rows.
     const items = [
       { id: 1, n: 'a' },
       { id: 2, n: 'b' },
@@ -318,19 +313,19 @@ describe('component-root compiled-template hydration adoption', () => {
 
     const after = new Set(host.querySelectorAll('li'))
     expect(before.filter((n) => after.has(n))).toHaveLength(3) // rows adopted
-    expect(counts['runtime.tpl.adoptPlanReplay'] ?? 0).toBe(2)
+    expect(counts['runtime.tpl.adoptSameShape'] ?? 0).toBe(3)
     dispose()
   })
 
-  it('component-root adoption does NOT use the plan fast path', async () => {
-    // The scoping half: an arbitrary component root must always run the full
-    // static-skeleton verify, which is what makes a wrong consumer harmless.
+  it('so is the root of a component: it compares the whole element too', async () => {
+    // What makes a wrong consumer harmless: whichever compare says yes, the
+    // element is what the template would have built.
     const host = await ssrInto(h('div', { class: 'leaf' }, 'hello'))
     const App = compileApp(`const App = () => <div class="leaf">hello</div>`)
     const dispose = hydrateRoot(host, h(App as never, null))
 
     expect(tplAdopted()).toBe(1) // it DID adopt…
-    expect(counts['runtime.tpl.adoptPlanReplay'] ?? 0).toBe(0) // …via full verify
+    expect(counts['runtime.tpl.adoptSameShape'] ?? 0).toBe(1) // …by the short compare
     dispose()
   })
 
