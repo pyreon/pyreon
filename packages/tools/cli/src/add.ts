@@ -110,10 +110,12 @@ function wayOut(wanted: readonly Wanted[], { installed }: Unsettled): string[] {
   return ['If that changes nothing (`overrides`, `resolutions`), write the version:', `pyreon add ${specs.join(' ')}`]
 }
 
-const whyWaits = ({ name, range, installed }: Unsettled): string =>
-  installed === null
-    ? `package.json asks for ${name} ${range}, and it is not installed: the version to add to is not known yet.`
-    : `package.json asks for ${name} ${range}, and ${installed} is installed: there is no one version to add to.`
+function whyWaits({ name, range, installed, locked }: Unsettled): string {
+  if (installed === null) return `package.json asks for ${name} ${range}, and it is not installed: the version to add to is not known yet.`
+  const asks = locked === undefined ? `package.json asks for ${name} ${range}` : `the lockfile has ${name} ${locked}`
+
+  return `${asks}, and ${installed} is installed: there is no one version to add to.`
+}
 
 function failWaiting(waits: Unsettled | Apart, pm: PackageManager, wanted: readonly Wanted[]): number {
   if (waits.step !== 'upgrade') return fail(whyWaits(waits), `run \`${pm[waits.step]}\` first, then this command again`, wayOut(wanted, waits))

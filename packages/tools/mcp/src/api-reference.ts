@@ -253,7 +253,7 @@ label.listen(() => console.log('changed'))`,
 })
 store.todos[0].done = true   // fine-grained — only 'done' subscribers fire
 store.todos.push({ text: 'Build app', done: false })  // array methods work`,
-    notes: 'Create a deeply reactive proxy-based object. Mutations at any depth trigger fine-grained updates — `store.todos[0].done = true` only re-runs effects that read `store.todos[0].done`, not effects that read `store.todos.length` or other items. No immer, no spread-copy, no `produce()` — just mutate. Works with nested plain objects and arrays. Built-in types with internal slots (`Map`, `Set`, `WeakMap`, `WeakSet`, `Date`, `RegExp`, `Promise`, `Error`) are returned raw and are NOT deeply reactive — they fail the Proxy internal-slot check on every method call. Replace the whole field (`store.users = new Map(store.users)`) to trigger reactivity for these. See also: signal.',
+    notes: 'Create a deeply reactive proxy-based object. Mutations at any depth trigger fine-grained updates — `store.todos[0].done = true` only re-runs effects that read `store.todos[0].done`, not effects that read `store.todos.length` or other items. No immer, no spread-copy, no `produce()` — just mutate. Works with nested plain objects and arrays. A value that is a store already comes back as it is, so `createStore({ ...store, n: 1 })` shares the nested objects of `store`, as a spread of a plain object does. Built-in types with internal slots (`Map`, `Set`, `WeakMap`, `WeakSet`, `Date`, `RegExp`, `Promise`, `Error`) are returned raw and are NOT deeply reactive — they fail the Proxy internal-slot check on every method call. Replace the whole field (`store.users = new Map(store.users)`) to trigger reactivity for these. See also: signal.',
     mistakes: `- Replacing the entire store object — \`store = { ... }\` replaces the variable, not the proxy. Mutate properties instead: \`store.filter = "active"\`
 - Destructuring store properties at setup — \`const { filter } = store\` captures the value once, losing reactivity. Read \`store.filter\` inside reactive scopes
 - Using \`createStore\` for simple scalar state — use \`signal()\` for primitives; \`createStore\` adds proxy overhead that only pays off for nested objects
@@ -1858,7 +1858,7 @@ const { code } = transformJSX_JS("<div>{name()}</div>", "x.tsx")`,
   },
 
   'compiler/analyzeReactivity': {
-    signature: 'analyzeReactivity(code: string, filename?: string, options?: { knownSignals?: string[] }): AnalyzeReactivityResult',
+    signature: 'analyzeReactivity(code: string, filename?: string, options?: { knownSignals?: string[]; isExcerpt?: boolean }): AnalyzeReactivityResult',
     example: `import { analyzeReactivity, formatReactivityLens } from "@pyreon/compiler/analyze"
 
 const result = analyzeReactivity(
@@ -1930,11 +1930,13 @@ const { code, changes, manual } = migrateReactCode(reactSource, "C.tsx")
   },
 
   'compiler/migratePyreonCode': {
-    signature: 'migratePyreonCode(source: string, filename?: string): PyreonMigrationResult',
+    signature: 'migratePyreonCode(source: string, filename?: string, options?: { isExcerpt?: boolean }): PyreonMigrationResult',
     example: `import { migratePyreonCode } from "@pyreon/compiler/analyze"
 
-const { code, changes, remaining } = migratePyreonCode(source, "C.tsx")`,
-    notes: 'Pyreon→correct-Pyreon codemod (the parallel to `migrateReactCode`). Auto-fixes ONLY the mechanically-safe `detectPyreonPatterns` footguns — `sig(v)`→`sig.set(v)` (signal-write-as-call), `<For key>`→`<For by>` (for-with-key), and dropping `x as unknown as VNodeChild` (as-unknown-as-vnodechild), tracked by `AUTO_FIXABLE_PYREON_CODES`. Span-based, applied back-to-front, non-overlapping, idempotent — so the output is safe to apply verbatim. Returns `{ code, changes, remaining }` where `remaining` is every OTHER detected footgun (props-destructured, on-click-undefined, …) that needs a human. This is why those three codes report `fixable: true`. See also: detectPyreonPatterns, migrateReactCode.',
+const { code, changes, remaining } = migratePyreonCode(source, "C.tsx")
+// code from a chat, without its imports
+migratePyreonCode("<For each={rows} key={(row) => row.id} />", "C.tsx", { isExcerpt: true })`,
+    notes: 'Pyreon→correct-Pyreon codemod (the parallel to `migrateReactCode`). Auto-fixes ONLY the mechanically-safe `detectPyreonPatterns` footguns — `sig(v)`→`sig.set(v)` (signal-write-as-call), `<For key>`→`<For by>` (for-with-key), and dropping `x as unknown as VNodeChild` (as-unknown-as-vnodechild), tracked by `AUTO_FIXABLE_PYREON_CODES`. A change goes by the import, never by the name alone: `signal`, `For` and `VNodeChild` have to come from a `@pyreon/*` package (another package or the file itself can have a `<For>` of its own). It also has to keep what the rest does, so a call whose result is used, a computed, `sig((n) => n + 1)` and the key of the `<For>` itself in a list stay. The edits do not overlap and a second run changes nothing, so the output is safe to apply verbatim. Returns `{ code, changes, remaining }` where `remaining` is every other finding (props-destructured, on-click-undefined, …) that needs a human. For a part of a file, whose imports can be missing, pass `{ isExcerpt: true }`: a name that the source neither imports nor declares is then taken for Pyreon’s. See also: detectPyreonPatterns, migrateReactCode.',
   },
 
   'compiler/hasReactPatterns': {
@@ -1958,7 +1960,7 @@ if (d) console.log(d.cause, d.fix)`,
   },
 
   'compiler/detectPyreonPatterns': {
-    signature: 'detectPyreonPatterns(code: string, filename?: string): PyreonDiagnostic[]',
+    signature: 'detectPyreonPatterns(code: string, filename?: string, options?: { isExcerpt?: boolean }): PyreonDiagnostic[]',
     example: `import { detectPyreonPatterns } from "@pyreon/compiler/analyze"
 
 const diags = detectPyreonPatterns(
@@ -1966,7 +1968,7 @@ const diags = detectPyreonPatterns(
   "A.tsx",
 )
 console.log(diags[0]?.code) // "props-destructured-body"`,
-    notes: 'AST-based (TypeScript compiler API) detector for "using Pyreon wrong" mistakes — 25 codes today (`for-missing-by`, `for-with-key`, `props-destructured`, `props-destructured-body`, `process-dev-gate`, `empty-theme`, `raw-add-event-listener`, `raw-remove-event-listener`, `date-math-random-id`, `on-click-undefined`, `signal-write-as-call`, `static-return-null-conditional`, `static-early-return-conditional`, `props-early-return-conditional`, `props-object-copy`, `as-unknown-as-vnodechild`, `island-never-with-registry-entry`, `query-options-as-function`, `accessor-uncalled-in-template`, `accessor-uncalled-in-condition`, `charts-legacy-import`, `plain-mode`, `for-stale-item-field`, `css-prop-on-component`, `register-spread-with-id`). The detector arm behind the MCP `validate` tool and `pyreon doctor` `pyreon-patterns` gate. Diagnostics report `fixable: true` ONLY for the 3 codes `migratePyreonCode` can auto-fix mechanically (`signal-write-as-call`, `for-with-key`, `as-unknown-as-vnodechild` — kept in sync via `AUTO_FIXABLE_PYREON_CODES`); every other code is `fixable: false`. See also: hasPyreonPatterns, detectReactPatterns, analyzeReactivity.',
+    notes: 'AST-based (TypeScript compiler API) detector for "using Pyreon wrong" mistakes — 25 codes today (`for-missing-by`, `for-with-key`, `props-destructured`, `props-destructured-body`, `process-dev-gate`, `empty-theme`, `raw-add-event-listener`, `raw-remove-event-listener`, `date-math-random-id`, `on-click-undefined`, `signal-write-as-call`, `static-return-null-conditional`, `static-early-return-conditional`, `props-early-return-conditional`, `props-object-copy`, `as-unknown-as-vnodechild`, `island-never-with-registry-entry`, `query-options-as-function`, `accessor-uncalled-in-template`, `accessor-uncalled-in-condition`, `charts-legacy-import`, `plain-mode`, `for-stale-item-field`, `css-prop-on-component`, `register-spread-with-id`). The detector arm behind the MCP `validate` tool and `pyreon doctor` `pyreon-patterns` gate. A diagnostic is `fixable: true` exactly when `migratePyreonCode` changes it, which only findings of 3 codes can be (`signal-write-as-call`, `for-with-key`, `as-unknown-as-vnodechild`, listed in `AUTO_FIXABLE_PYREON_CODES`). See also: hasPyreonPatterns, detectReactPatterns, analyzeReactivity.',
     mistakes: `- Reading \`fixable\` as sometimes-true — it is an enforced \`false\` invariant for every Pyreon code; wiring auto-fix UX off it applies nothing
 - Expecting it to flag \`const { x } = props.nested\` or an \`onMount\`-scoped destructure — \`props-destructured-body\` is deliberately scoped to the canonical \`= props\` body-scope shape for zero false positives`,
   },
@@ -4000,7 +4002,7 @@ mount(
   document.body,
 )
 names.set(["a", "b"]) // selects "b"`,
-    notes: 'Let a `<select value>` wait for its option. Setting the value selects an option only if it exists at that moment, so a list that loads after the mount would leave the first option selected. With this on, the select takes the value once the option arrives, unless the user has picked one before. The compiler emits the call for a module with a `<select value>` or a `<select {...spread}>`; call it yourself, once when the app starts, only when you build selects with `h()` or a compat package. See also: trackInputLimits, mount. Added in v0.60.0.',
+    notes: 'Let a `<select value>` wait for its option. Setting the value selects an option only if it exists at that moment, so a list that loads after the mount would leave the first option selected. With this on, the select takes the value once the option arrives, unless the user has picked one before. It also gives the option of the first value the `selected` attribute, as the server does, so `form.reset()` goes back to it. The compiler emits the call for a module with a `<select value>` or a `<select {...spread}>`; call it yourself, once when the app starts, only when you build selects with `h()` or a compat package. See also: trackInputLimits, mount. Added in v0.60.0.',
     mistakes: `- Calling it in an app that writes \`<select value={…}>\` in JSX: the compiler does that already
 - Expecting it to undo a choice: once the value was applied or the user picked an option, the selection is the user's; set the signal to select something else`,
   },
@@ -11121,10 +11123,10 @@ function Counter() {
     example: `migrate_pyreon({ code: \`
 const count = signal(0)
 count(1)                                       // → count.set(1)
-const list = <For each={a} key={k}>{…}</For>   // → <For each={a} by={k}>
+const list = <For each={a} key={(i) => i.id}>{…}</For>   // → <For each={a} by={(i) => i.id}>
 const node = (x as unknown as VNodeChild)      // → x
 \` })`,
-    notes: 'The Pyreon → correct-Pyreon codemod (parallel to `migrate_react`). Auto-fixes ONLY the mechanically-safe footguns `validate` / `explain_reactivity` flag — `sig(v)` → `sig.set(v)`, `<For key={k}>` → `<For by={k}>`, and dropping `x as unknown as VNodeChild` — and returns every OTHER detected footgun (props-destructured, on-click-undefined, raw-add-event-listener, …) as a manual-fix list. This is what makes those three `detectPyreonPatterns` codes report `fixable: true`; a conservative codemod (span-based, idempotent, non-overlapping) that never mangles code, so an agent can apply the result verbatim. See also: validate, explain_reactivity, migrate_react.',
+    notes: 'The Pyreon → correct-Pyreon codemod (parallel to `migrate_react`). Auto-fixes ONLY the mechanically-safe footguns `validate` / `explain_reactivity` flag — `sig(v)` → `sig.set(v)`, `<For key={k}>` → `<For by={k}>`, and dropping `x as unknown as VNodeChild` — and returns every OTHER detected footgun (props-destructured, on-click-undefined, raw-add-event-listener, …) as a manual-fix list. It changes a `signal`, `<For>` or `VNodeChild` that the code imports from Pyreon, or that it neither imports nor declares, since a snippet often comes without its imports; one from another package or of the code itself stays. The change keeps what the rest does and a second run changes nothing, so an agent can apply the result verbatim. See also: validate, explain_reactivity, migrate_react.',
     mistakes: `- Expecting it to fix everything \`validate\` flags — only the three mechanically-safe codes are auto-fixed; the rest (props-destructured, on-click-undefined, raw-add-event-listener, date-math-random-id) need human judgement and come back in \`remaining\`.
 - Running it as a formatter — it only rewrites the flagged footgun spans; whitespace / style elsewhere is untouched (pair with your formatter).
 - Skipping \`validate\` afterwards — \`migrate_pyreon\` clears the mechanical footguns, but re-run \`validate\` to confirm the \`remaining\` (human) issues are addressed.`,
@@ -14019,10 +14021,10 @@ createServer({
   },
   robots: { sitemap: 'https://example.com/sitemap.xml' },
 })`,
-    notes: `SEO plugin — emits \`sitemap.xml\`, \`robots.txt\`, JSON-LD, and hreflang cross-references. \`sitemap.useSsgPaths: true\` auto-detects from SSG output manifest (paths from \`getStaticPaths\` × locale variants flow in automatically). \`sitemap.hreflang: true\` auto-detects i18n config from the SSG manifest → clusters per-locale URLs into ONE \`<url>\` with \`<xhtml:link rel='alternate' hreflang>\` siblings + \`x-default\` entry. \`sitemap.trailingSlash: 'always' | 'never' | 'preserve'\` (default \`'preserve'\`) controls non-root \`<loc>\` slashes — set \`'always'\` for hosts that 301 \`/path\` → \`/path/\` (GitHub Pages, directory-style Netlify/Cloudflare Pages) so the sitemap doesn't emit redirect-triggering URLs. The app's \`base\` is added to \`origin\`, unless \`origin\` ends with it already. Falls back to fs-router walk when SSG manifest is absent. See also: aiPlugin, zero.`,
+    notes: `SEO plugin — emits \`sitemap.xml\`, \`robots.txt\`, JSON-LD, and hreflang cross-references. \`sitemap.useSsgPaths: true\` auto-detects from SSG output manifest (paths from \`getStaticPaths\` × locale variants flow in automatically). \`sitemap.hreflang: true\` takes the languages from \`zero({ i18n })\` → clusters per-locale URLs into ONE \`<url>\` with \`<xhtml:link rel='alternate' hreflang>\` siblings + \`x-default\` entry. \`sitemap.trailingSlash: 'always' | 'never' | 'preserve'\` (default \`'preserve'\`) controls non-root \`<loc>\` slashes — set \`'always'\` for hosts that 301 \`/path\` → \`/path/\` (GitHub Pages, directory-style Netlify/Cloudflare Pages) so the sitemap doesn't emit redirect-triggering URLs. The app's \`base\` is added to \`origin\`, unless \`origin\` ends with it already. Falls back to fs-router walk, in every language of \`zero({ i18n })\`, when SSG manifest is absent. \`sitemap.exclude: ['/admin']\` leaves the page out in every language. See also: aiPlugin, zero.`,
     mistakes: `- Setting \`useSsgPaths: true\` in non-SSG mode — silently falls back to fs-router walk (no SSG manifest to read). Same effect as omitting the flag
 - Setting \`hreflang: true\` without \`zero({ i18n })\` — emits a plain single-URL sitemap (no clustering). Configure i18n on zero() to activate hreflang
-- Expecting \`hreflang: I18nRoutingConfig\` (explicit form) to override the SSG manifest's i18n config — explicit wins, but typically the auto-detect is the right shape. Use explicit only if you want a different locale set in the sitemap than in routing`,
+- Passing \`hreflang: I18nRoutingConfig\` (explicit form) for the languages that \`zero({ i18n })\` has already — explicit wins, but typically \`true\` is the right shape. Use explicit only if you want a different locale set in the sitemap than in routing`,
   },
 
   'zero/aiPlugin': {
@@ -14046,7 +14048,7 @@ export const og: OgImage<{ title: string }> = ({ data }) => (
 - Omitting \`routeOg.siteUrl\` for SSG — most crawlers (Facebook, LinkedIn, Slack) need an ABSOLUTE og:image URL; without it the build-time tag is root-relative
 - Expecting \`vite dev\` to serve \`/_zero/og/…\` — the image is produced by the build / production server; preview with a build
 - Setting og:image via \`useHead\` AND exporting \`og\` — the explicit tag wins and nothing is injected
-- Installing \`sharp\` as a dev dependency for an SSR or ISR route: the running server draws its image, and an install for production leaves dev dependencies out. Use \`bun add sharp\``,
+- Installing \`sharp\` as a dev dependency for an SSR or ISR route: the running server draws its image, and an install for production leaves dev dependencies out. Install it as a normal dependency`,
   },
 
   'zero/registerServiceWorker': {
@@ -14608,7 +14610,7 @@ import hero from './images/hero.jpg?optimize'
     notes: `Vite plugin that transforms image imports with \`?optimize\` / \`?component\` / \`?raw\` query params into optimized responsive images at build time. Generates multiple widths, modern formats (WebP by default; AVIF too when \`formats\` lists it), tiny blur placeholders (base64 inline), and outputs optimized images to the build directory. Automatically wired by \`zero({ image: {} })\` — you typically don't need to add it manually to vite.config. In dev, uses \`/@fs/\` URLs; in build, emits assets and bakes the descriptor (src, srcset, width, height, placeholder, formats) into the JS module. See also: Image, ProcessedImage, ImagePluginConfig.`,
     mistakes: `- Forgetting \`{ eager: true }\` on glob-based image registries — async imports return Promises, not descriptors
 - Misconfiguring widths (e.g., widths larger than the source) — plugin still generates them, wasting build time and space
-- Not installing sharp (bun add -D sharp) — the plugin warns and falls back to copying unoptimized images, silently losing srcset/formats
+- Not installing sharp (a dev dependency is enough) — the plugin warns and falls back to copying unoptimized images, silently losing srcset/formats
 - Tuning per-format quality without understanding codec tolerances — AVIF tolerates 55 where WebP needs 75 for the same perceived quality
 - Mixing CDN mode (\`cdn\` provider set) with local processing expectations — CDN mode ships the original image and rewrites the URLs; sizes and formats come from the CDN, which has to fetch the original from your deployed app`,
   },
@@ -14904,7 +14906,7 @@ const xml = generateRssFeed({
   // <gen-docs:api-reference:start @pyreon/zero-content>
 
   'zero-content/defineConfig': {
-    signature: `defineConfig(config: Omit<ContentConfig, 'collections'> & { collections?: ContentConfig['collections'] }): ContentConfig`,
+    signature: `defineConfig<TSchemas>(config: Omit<ContentConfig, 'collections'> & { collections?: { [K in keyof TSchemas]: CollectionDefinition<TSchemas[K]> } }): ContentConfig & { collections: { [K in keyof TSchemas]: CollectionDefinition<TSchemas[K]> } }`,
     example: `// content.config.ts — BYO validator (zod / valibot / arktype / typia)
 import { defineConfig, defineCollection } from '@pyreon/zero-content'
 import { z } from 'zod'

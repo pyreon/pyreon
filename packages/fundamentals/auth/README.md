@@ -124,7 +124,10 @@ locally, and `error` says why (`revocation_failed`, `provider_unavailable`, `net
 `auth.signOut({ endProviderSession: true, postLogoutRedirectUri })` also sends the user to the provider's
 `end_session_endpoint` with an `id_token_hint`, after the revocation (which waits at most 5 s). Native sign-out
 revokes the same way (always, when advertised) and signs out every other live container over the same stored session (same client, issuer and secure store — a session is defined by where it is persisted; instances over different stores are separate sessions),
-revoking every token any of them or the stored record holds. `revoked` covers the tokens held when `signOut()` was called; a sign-in or refresh still in flight is not
+revoking every token any of them or the stored record holds. A sign-in of this client that is still in the system
+browser ends in the app, also in a container that is not signed in yet: an answer that comes later is not used, and one
+that comes through `handleCallback()` is refused with `unknown_flow`, also when the app was started again in between.
+`revoked` covers the tokens held when `signOut()` was called; a sign-in or refresh still in flight is not
 covered: its token response, when it arrives, is discarded and revoked in the background (best effort, not reported).
 
 **On a server (backend-for-frontend)**, two things are yours to supply: a `FlowStore` all instances share, and a
@@ -178,7 +181,7 @@ The lower-level steps are exported too (`discover`, `beginAuthorization`, `parse
 
 ## Sign-out clears the app
 
-In a browser `signOut()` forgets the tokens at once and then runs `resetScope('user')` (from `@pyreon/reactivity`): stores, queries, storage and the rest of the user's state in every Pyreon package. Await it, then navigate. If something cannot be cleared it rejects, after everything else ran, and loads the page again as a document.
+In a browser `signOut()` forgets the tokens at once and then runs `resetScope('user')` (from `@pyreon/reactivity`): stores, queries, storage and the rest of the user's state in every Pyreon package. The other open tabs of the app start over. Await it, then navigate. If something cannot be cleared it rejects, after everything else ran, and loads the page again as a document.
 
 ```ts
 await auth.signOut()

@@ -410,7 +410,7 @@ export const docxRenderer: DocumentRenderer = {
       docx = await import('docx')
     } catch {
       throw new Error(
-        '[@pyreon/document] DOCX renderer requires "docx" package. Install it: bun add docx',
+        '[@pyreon/document] DOCX renderer requires "docx" package. Install it: bun add docx (or npm/pnpm/yarn)',
       )
     }
     const children: unknown[] = []

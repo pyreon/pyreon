@@ -1,5 +1,15 @@
 # @pyreon/mcp
 
+## 0.60.1
+
+### Patch Changes
+
+- [#5609](https://github.com/pyreon/pyreon/pull/5609) [`e9977cf`](https://github.com/pyreon/pyreon/commit/e9977cf2dc267b5a93ab40680f4582b0a4c0eb02) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The READMEs and the reference that the MCP server answers from say what a route's `revalidate` does, what `zero preview` runs for each kind of build, which seven deploy adapters there are, and which `include` TypeScript needs for the generated content types.
+- Updated dependencies []:
+  - @pyreon/lathe@0.60.1
+  - @pyreon/compiler@0.60.1
+  - @pyreon/native-compiler@0.60.1
+
 ## 0.60.0
 
 ### Patch Changes

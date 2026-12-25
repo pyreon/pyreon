@@ -15,7 +15,7 @@ That line between runtime and compiler applies to any migration tool, not only P
 
 | From | Carries over by changing the import | You rewrite |
 | --- | --- | --- |
-| Vue 3 | `ref`, `reactive`, `computed`, `watch`, `watchEffect`, lifecycle hooks, `provide`/`inject`, `defineComponent` with `setup()` | `<template>` and `.vue` files (to JSX), the Options API, directives (`v-model`, `v-if`, `v-for`), `app.use()` plugins |
+| Vue 3 | `ref`, `reactive`, `computed`, `watch`, `watchEffect`, lifecycle hooks, `provide`/`inject`, `defineComponent` with `props` and `setup()` | `<template>` and `.vue` files (to JSX), the Options API, directives (`v-model`, `v-if`, `v-for`), plugins that register components or directives |
 | Solid | `createSignal`, `createEffect`, `createMemo`, `createStore`, `createResource`, `Show`/`For`/`Switch`, `mergeProps`/`splitProps` | Solid's SSR entry points, `createMutable`, `onError` |
 | Svelte | `writable`, `readable`, `derived`, `get`, `onMount`, `onDestroy`, `tick`, `setContext`/`getContext`, `createEventDispatcher` | `.svelte` files, `$state`/`$derived`/`$effect`, `$:`, `$store`, `{#if}`/`{#each}` blocks |
 
@@ -48,12 +48,12 @@ Composition API code keeps its shape. The template becomes a render function tha
 ```tsx
 import { computed, defineComponent, onMounted, ref, watch } from '@pyreon/vue-compat'
 
-export const Counter = defineComponent<{ step?: number }>({
+export const Counter = defineComponent({
   name: 'Counter',
+  props: { step: { type: Number, default: 1 } },
   setup(props) {
     const count = ref(0)
     const doubled = computed(() => count.value * 2)
-    const step = () => props.step ?? 1 // prop defaults are not applied: default here
 
     watch(count, (next, prev) => console.log(`count: ${prev} -> ${next}`))
     onMounted(() => console.log('Counter mounted'))
@@ -63,22 +63,36 @@ export const Counter = defineComponent<{ step?: number }>({
         <p>
           {count.value} (doubled: {doubled.value})
         </p>
-        <button onClick={() => (count.value += step())}>+{step()}</button>
+        <button onClick={() => (count.value += props.step)}>+{props.step}</button>
       </div>
     )
   },
 })
 ```
 
-Note `props.step ?? 1`. That is the first trap.
-
 ## Five traps and their symptoms
 
-### 1. Vue prop defaults are not applied
+### 1. State from outside the component is read in a function
 
-`defineComponent` accepts a `props` option, but it is documentation only: nothing validates it and no `default` is filled in.
+A `ref`, a `reactive` object or a Solid signal that lives in a module shows its first value when the JSX reads it directly, and does not follow later changes. Read it in a function:
 
-**Symptom:** a button labelled `+` with nothing after it, and a count that turns into `NaN` on the first click. **Fix:** apply defaults where the prop is read, as above.
+```tsx
+import { defineComponent, ref } from '@pyreon/vue-compat'
+
+export const cart = ref<string[]>([])
+
+export const CartButton = defineComponent({
+  setup() {
+    return () => (
+      <button onClick={() => (cart.value = [...cart.value, 'Tea'])}>
+        {() => cart.value.length} items
+      </button>
+    )
+  },
+})
+```
+
+**Symptom:** a number is right when the page opens and stays there, without a warning. **Fix:** `{() => cart.value.length}` in Vue mode, `{() => count()}` in Solid mode. State that the component makes itself needs no function.
 
 ### 2. Vue's `<Transition>` needs an explicit `show`
 
@@ -86,15 +100,17 @@ Vue's `<Transition>` watches `v-if` or `v-show` on its child. There are no direc
 
 **Symptom:** the child is always visible and no enter or leave animation ever runs. **Fix:** pass `show`. JavaScript-hook transitions and `mode` are not supported; CSS-class transitions are.
 
-### 3. Compat components re-render; native ones do not
+### 3. Compat components run again; native ones do not
 
 The compat layers keep each framework's own update model by re-running the component when its state changes. In Solid-compat, a setter re-runs the whole component body, where real Solid would update one DOM node. Output and lifecycle stay correct, but any code you left in the body runs again.
 
-**Symptom:** a `console.log` in a Solid component body prints on every click, and work you expected once (building a big lookup table, opening a connection) repeats. **Fix:** move one-time work into `onMount`. Solid's `useTransition` is a stub here: `isPending()` is always `false`, so a pending spinner tied to it never shows.
+**Symptom:** a `console.log` in a Solid component body prints on every click, and work you expected once (building a big lookup table, opening a connection) repeats. **Fix:** move one-time work into `onMount`, or `onMounted` in Vue mode. In Vue mode `setup()` runs again as well, and what `ref()`, `computed()` and `watch()` made in it is kept. Solid's `useTransition` is a stub here: `isPending()` is always `false`, so a pending spinner tied to it never shows.
 
-### 4. Svelte `onDestroy` also runs when a parent re-renders
+### 4. A render of the parent makes the DOM of its children again
 
-A Svelte-compat component re-renders by tearing its subtree down and building it again. When a parent re-renders, the child's `onDestroy` callbacks and `onMount` cleanups run even though the child stays on the page:
+Real Vue, Solid and Svelte leave a child alone when something above it changes. These layers mount it again. In Solid and Svelte mode the child keeps its state and gets new DOM nodes; `onMount` does not run a second time, and `onDestroy` and `onCleanup` run once, when the child is really gone. In Vue mode the child starts over, with its state.
+
+So an interval or a socket that you open in `onMount` lives as long as the component, as here:
 
 ```tsx
 import { onDestroy, onMount, writable } from '@pyreon/svelte-compat'
@@ -119,29 +135,29 @@ export function Inbox() {
 }
 ```
 
-**Symptom:** "Inbox torn down" appears in the console while the inbox is still on screen, every time its parent updates; a WebSocket closed in `onDestroy` reconnects over and over. **Fix:** own long-lived resources above the component that re-renders, or move that component to native signals first.
+**Symptom:** a chart that `onMount` drew into an element is gone after something above it changed, and a text field loses the focus. In Vue mode a child's counter is back at 0. **Fix:** take the element from a function `ref`, which is called for the new element too. In Vue mode, keep state that must last in a `ref` outside the component and read it in a function, or lift it into the parent.
 
 ### 5. Native components in a compat app
 
-This causes the quietest bug of the five. A Pyreon component that calls `provide()`, `onMount()` or `effect()` must run in Pyreon's own setup frame, and the compat runtime wraps every component unless it is marked:
+The components of the `@pyreon/*` packages work in a compat app as they are. One that you write yourself needs the mark `nativeCompat`, so that its body runs once, with Pyreon's own lifecycle. In these three modes it still starts over when a component of the old framework around it renders again, so the state that has to last stands outside of it:
 
 ```tsx
-import { createContext, nativeCompat, provide, useContext } from '@pyreon/core'
-import type { VNodeChild } from '@pyreon/core'
+/** @jsxImportSource @pyreon/core */
+import { nativeCompat } from '@pyreon/core'
+import { signal } from '@pyreon/reactivity'
 
-// A value fixed for the provider's lifetime, so a plain context is enough.
-const ApiBaseCtx = createContext('/api')
+const open = signal(false) // outside the component, so it lasts
 
-export function ApiProvider(props: { base: string; children?: VNodeChild }) {
-  provide(ApiBaseCtx, props.base)
-  return () => props.children
-}
-nativeCompat(ApiProvider)
-
-export const useApiBase = () => useContext(ApiBaseCtx)
+export const Filters = nativeCompat((props: { label: string }) => (
+  <button type="button" onClick={() => open.update((v) => !v)}>
+    {() => props.label}: {() => (open() ? 'open' : 'closed')}
+  </button>
+))
 ```
 
-**Symptom without the mark:** every consumer reads the default (`'/api'`), whatever the provider was given. Pyreon's own providers, `RouterView` and the other framework components ship marked.
+**Symptom with the signal inside:** the panel you opened is closed again after something above it changed.
+
+Pyreon's hooks work in the components of these layers too. Those of `@pyreon/hooks`, `useSubscription()` and `useSSE()` last as long as the component calls them. `onMount()`, `effect()`, `useHead()` and `useQuery()` of Pyreon begin and end with each run of the body, so give `useQuery()` a `staleTime`, or it asks the server again on every run.
 
 One more rule for native code in a compat app: its JSX goes to the compat runtime, not Pyreon's compiler. A signal passed as a child, `{label}`, stays live; a called one, `{label()}`, is read once and never updates.
 
@@ -149,8 +165,8 @@ One more rule for native code in a compat app: its JSX goes to the compat runtim
 
 1. Turn on the compat setting and change no code. Build and click through the app.
 2. Rewrite templates and compiled syntax as JSX, one file per change, starting with leaf components.
-3. Replace prop defaults, `v-model`, transitions and Solid transitions, using the traps above as the checklist.
-4. Move components to native signals, starting with the ones that re-render most or own long-lived resources. Mark any that call `provide`, `onMount` or `effect` with `nativeCompat`.
+3. Replace `v-model`, transitions and direct reads of shared state, using the traps above as the checklist.
+4. Move components to native signals, starting with the ones that re-render most or own long-lived resources. Mark those that make signals, effects or forms with `nativeCompat`.
 5. When nothing imports the old framework any more, remove the compat setting. JSX then goes through the Pyreon compiler, where the called form `{label()}` is the convention.
 
 The full lists of differences are on the [Vue compat](https://pyreon.dev/docs/vue-compat), [Solid compat](https://pyreon.dev/docs/solid-compat) and [Svelte compat](https://pyreon.dev/docs/svelte-compat) pages, with step-by-step guides for [Vue](https://pyreon.dev/docs/migrating-from-vue), [Solid](https://pyreon.dev/docs/migrating-from-solid) and [Svelte](https://pyreon.dev/docs/migrating-from-svelte), and the marker rules on [the native marker page](https://pyreon.dev/docs/native-compat). For where state should live once you are on native signals, see [Signals, stores or context](https://pyreon.dev/blog/signals-stores-or-context).

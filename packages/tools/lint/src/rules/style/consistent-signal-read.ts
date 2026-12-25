@@ -2,6 +2,7 @@ import { visitorKeys } from 'oxc-parser'
 import { detectPlain } from '@pyreon/compiler/plain'
 import type { Rule, VisitorCallbacks } from '../../types'
 import { isCompiledByPyreon } from '../../utils/compiled-by-pyreon'
+import { isImportedFromPyreon, isPyreonFunction } from '../../utils/fix'
 import { collectSignalBindings } from '../../utils/signal-bindings'
 
 /**
@@ -35,7 +36,8 @@ import { collectSignalBindings } from '../../utils/signal-bindings'
  * compiler does not lower — test files (vitest's own JSX transform), compat
  * projects and a foreign `@jsxImportSource` — because there `{count}` is a live
  * accessor and `{count()}` is read once; names bound more than once in the file (the
- * collection is scope-blind), object shorthand `{ count }` and spreads (the
+ * collection is scope-blind), a `signal` or `computed` that the file has from
+ * another package, object shorthand `{ count }` and spreads (the
  * compiler passes the signal itself there), and `on*` / `ref` attribute values.
  */
 
@@ -266,13 +268,16 @@ export const consistentSignalRead: Rule = {
         if (!source.includes('<') || detectPlain(source)) return
         if (!isCompiledByPyreon(file, source)) return
         const { signals, otherBound } = collectSignalBindings(program)
-        const known = new Set([...signals].filter((n) => !otherBound.has(n)))
-        if (known.size === 0) return
+        // Preact and Vue have a `signal` and a `computed` too, and theirs is an object.
+        const known = [...signals].filter(([name, by]) => !otherBound.has(name) && [...by].every((factory) => isPyreonFunction(program, factory)))
+        if (known.length === 0) return
+        const isFixable = new Map(known.map(([name, by]) => [name, [...by].every((factory) => isImportedFromPyreon(program, factory))]))
 
         walk(program, [], (node, stack) => {
-          if (node.type !== 'Identifier' || !known.has(node.name)) return
-          const site = readSite(node, stack)
-          if (site) check(site, report)
+          if (node.type !== 'Identifier') return
+          const fixes = isFixable.get(node.name)
+          const site = fixes === undefined ? null : readSite(node, stack)
+          if (site) check(site, fixes ? report : ({ message, span }) => report({ message, span }))
         })
       },
     }

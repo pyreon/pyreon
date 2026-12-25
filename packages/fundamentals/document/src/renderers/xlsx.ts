@@ -326,7 +326,7 @@ export const xlsxRenderer: DocumentRenderer = {
       ExcelJS = await import('exceljs')
     } catch {
       throw new Error(
-        '[@pyreon/document] XLSX renderer requires "exceljs" package. Install it: bun add exceljs',
+        '[@pyreon/document] XLSX renderer requires "exceljs" package. Install it: bun add exceljs (or npm/pnpm/yarn)',
       )
     }
     const workbook = new ExcelJS.default.Workbook()

@@ -112,7 +112,7 @@ import {
 } from './template'
 import type { DeferredNativeItem } from './template'
 import { _take } from './late'
-import { _markAdoptedHtmlEl, applyProps, applySelectValueProp } from './props'
+import { _markAdoptedHtmlEl, _noteServerStyles, applyProps, applySelectValueProp } from './props'
 
 type Cleanup = () => void
 
@@ -2720,6 +2720,7 @@ export function hydrateRoot(container: Element | ShadowRoot, vnode: VNodeChild):
   // + dev-gated (tree-shaken in production), mirroring `mount()`.
   if (process.env.NODE_ENV !== 'production') installDevTools()
   setupDelegation(container)
+  _noteServerStyles(container)
   const firstChild = firstReal(container.firstChild as ChildNode | null)
   // Hydration-active window: `_tpl` defers its build inside it so compiled
   // regions adopt at their real cursor (see template.ts). Save/RESTORE — never

@@ -10,6 +10,7 @@ import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
+import { drawPicture } from './draw-svg'
 import type { ImageFormat, ImageQuality, PlaceholderStrategy, ProcessedImage } from './image-plugin'
 import { writeFileAtomic } from './ssr-build-shared'
 
@@ -20,7 +21,7 @@ function warnSharpMissing() {
   sharpWarned = true
   // oxlint-disable-next-line no-console
   console.warn(
-    '\n[Pyreon] sharp not installed — images will not be optimized. Install for full support: bun add -D sharp\n',
+    '\n[Pyreon] sharp not installed — images will not be optimized. Install for full support: bun add -D sharp (or npm/pnpm/yarn)\n',
   )
 }
 
@@ -363,7 +364,7 @@ async function encodeVariant(
       break
   }
 
-  return pipeline.toBuffer()
+  return await drawPicture(sharp, input, () => pipeline.toBuffer())
 }
 
 /**
@@ -372,11 +373,9 @@ async function encodeVariant(
 async function generateBlurPlaceholder(input: string, size: number): Promise<string> {
   try {
     const sharp = await import('sharp').then((m) => m.default ?? m)
-    const buffer = await sharp(input)
-      .resize(size, size, { fit: 'inside' })
-      .blur(2)
-      .webp({ quality: 20 })
-      .toBuffer()
+    const buffer = await drawPicture(sharp, input, () =>
+      sharp(input).resize(size, size, { fit: 'inside' }).blur(2).webp({ quality: 20 }).toBuffer(),
+    )
 
     return `data:image/webp;base64,${buffer.toString('base64')}`
   } catch {
@@ -442,7 +441,7 @@ export async function generatePlaceholder(
 async function generateColorPlaceholder(input: string): Promise<string> {
   try {
     const sharp = await import('sharp').then((m) => m.default ?? m)
-    const { dominant } = await sharp(input).stats()
+    const { dominant } = await drawPicture(sharp, input, () => sharp(input).stats())
     const hex =
       '#' +
       [dominant.r, dominant.g, dominant.b]
