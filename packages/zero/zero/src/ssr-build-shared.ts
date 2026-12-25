@@ -594,7 +594,8 @@ export function bundledPackagesPlugin(warn: (message: string) => void): Plugin {
     async resolveId(id, importer, options) {
       if (!importer || id.startsWith('\0')) return null
       const name = npmPackageOf(importer)
-      const wanted = /^(?:@[^/]+\/)?[^@./#][^/]*/.exec(id)?.[0]
+      // The package to install. None for a file, and for a module that a runtime brings, such as `cloudflare:workers`.
+      const wanted = /^(?:@[^/]+\/)?[^@./#][^/:]*(?![^/])/.exec(id)?.[0]
       const isStatic = options.kind === 'import-statement'
       if (isStatic && wanted && OPTIONAL_NATIVE_PEERS.includes(wanted)) {
         missing.set(
