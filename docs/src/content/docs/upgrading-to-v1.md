@@ -3620,7 +3620,7 @@ An `origin` that ends with the base stays as it is.
 
 **Why.** Vercel gets no `node_modules`, so the build puts the npm packages that your server imports into the function. A package with a native addon (a `.node` file), or one that reads its own files at run time, does not work there.
 
-**By hand**, only with `adapter: 'vercel'` and packages of your own monorepo: build these packages before the app. The function takes their built files (`import` in their `exports`), not the sources behind a `bun` entry. Without built files the build stops with `failed to resolve import`. Build them again after every change: with an old build the server runs the old code while the browser gets the new.
+**By hand**, only up to 0.60, with `adapter: 'vercel'` and packages of your own monorepo: build these packages before the app. The function takes their built files (`import` in their `exports`), not the sources behind a `bun` entry. Without built files the build stops with `failed to resolve import`. Build them again after every change: with an old build the server runs the old code while the browser gets the new. From 0.61 on, the function takes the sources, as the browser does.
 
 ### Caching in 0.60
 
