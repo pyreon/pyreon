@@ -177,7 +177,7 @@ export const makeSignals = (specs: SigSpec[]): SigInst[] =>
   specs.map((sp) => signal(sp.initial as never) as unknown as SigInst)
 
 const Late = (async (props: { children?: unknown }) => {
-  await 0
+  await Promise.resolve()
   return props.children
 }) as never
 

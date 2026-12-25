@@ -25,6 +25,7 @@ afterEach(() => {
 })
 
 const clean = (el: Element): string => el.innerHTML.replace(/<!--.*?-->/g, '')
+
 const settle = async () => {
   for (let i = 0; i < 12; i++) await Promise.resolve()
 }
@@ -71,6 +72,7 @@ const writings: [string, Compile][] = [['h()', (source) => source], ...backends]
 /** `place` between two neighbours, each with a control and a text. */
 const between = (place: string, before = ''): string =>
   `${before}; const App = () => <main><nav><input type="text" />first</nav>${place}<aside><input type="text" />last</aside></main>`
+
 const NEIGHBOURS = ['nav', 'input', 'aside', 'input']
 
 const list = (row: string, each = '[1, 2, 3]'): string => `<ul><For each={${each}} by={(x) => x}>{(x) => ${row}}</For></ul>`

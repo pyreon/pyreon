@@ -5,6 +5,7 @@
  * Each page is hydrated twice, compiled and with `h()`.
  */
 import { h, onMount } from '@pyreon/core'
+import { query } from '@pyreon/test-utils'
 import { afterEach, describe, expect, it } from 'vitest'
 import { userEvent } from 'vitest/browser'
 import { hydrateRoot, onHydrationMismatch } from '../index'
@@ -32,7 +33,7 @@ function hydrate(html: string, App: unknown, props: object | null = null, before
   const host = document.createElement('div')
   document.body.append(host)
   host.innerHTML = html
-  const box = host.querySelector('#box') as HTMLElement
+  const box = query<HTMLElement>(host, '#box')
   const [main, last] = [host.querySelector('main'), host.querySelector('b')]
   before?.(box)
   const reports: string[] = []
@@ -118,7 +119,7 @@ describe('what fills an element itself (real Chromium)', () => {
       document.body.append(host)
       open.push(() => host.remove())
       host.innerHTML = around(`<div id="box" contenteditable="${value}">${inside}</div>`)
-      const box = host.querySelector('#box') as HTMLElement
+      const box = query<HTMLElement>(host, '#box')
       await userEvent.click(box)
       await userEvent.keyboard('typed')
       const text = document.getSelection()?.anchorNode
