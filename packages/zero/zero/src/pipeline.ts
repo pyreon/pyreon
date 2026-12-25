@@ -390,6 +390,7 @@ interface Showing {
  */
 function createGatePhase({ mint, appGates, pageGates, routeAction, endpoints, routes, config }: GatePhase): Middleware {
   const base = normalizedBase(config)
+  const app = { routes, i18n: config.i18n }
 
   /** Every gate, for the URL `ctx` shows. */
   const runGates = async (ctx: MiddlewareContext): Promise<Response | undefined> => {
@@ -422,7 +423,7 @@ function createGatePhase({ mint, appGates, pageGates, routeAction, endpoints, ro
     // shows only its page: its own URL is `requestUrl(ctx)`.
     const sentAs = data ? [] : [sent, ..._otherSpellings(sent, kind === null || kind === 'page-action' ? routes : [], base)]
     const varies = sentAs.length > 1
-    const about = { kind, varies, base, missingBase: _underBase(sent, base) !== sent }
+    const about = { kind, varies, base, app, missingBase: _underBase(sent, base) !== sent }
     const own = sentAs.map((url): Showing => {
       // With one form, the URL sent is the same for every page shown.
       return { url, page: null, mark: { ...about, page: url, endpointUrl: varies || pages.length === 0 ? null : sent } }
