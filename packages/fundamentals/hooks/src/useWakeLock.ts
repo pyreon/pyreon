@@ -1,6 +1,7 @@
 import { isClient, signal } from '@pyreon/reactivity'
 import { _lasting } from '@pyreon/reactivity/internal'
 
+import { browserOnly } from './browser-only'
 import { warnIfInsecureContext } from './secure-context'
 import { onHookCleanup } from './lifecycle'
 
@@ -147,7 +148,7 @@ export function useWakeLock(): WakeLockControls {
 
     return {
       active,
-      supported,
+      supported: browserOnly(supported),
       request: () => {
         wanted = true
         return acquire()

@@ -509,7 +509,8 @@ describe('JSX rules', () => {
   })
 
   it('pyreon/use-by-not-key: flags key on <For>', () => {
-    const source = `const App = () => <For each={items} key={r => r.id}>{r => <li />}</For>`
+    const source = `import { For } from '@pyreon/core'
+const App = () => <For each={items} key={r => r.id}>{r => <li />}</For>`
     const result = lintSource(source)
     const diags = findByRule(result, 'pyreon/use-by-not-key')
     expect(diags.length).toBe(1)

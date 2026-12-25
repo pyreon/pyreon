@@ -38,8 +38,8 @@ export interface RssConfig {
   /** Feed title (channel-level). */
   title: string
   /**
-   * The site's origin, e.g. "https://example.com". `seoPlugin` adds the app's base, unless it is there already. When you
-   * call `generateRssFeed` yourself, include the base: "https://example.com/app".
+   * The site's origin, e.g. "https://example.com". `seoPlugin` and `seoMiddleware` add the app's base, unless it is there
+   * already. When you call `generateRssFeed` yourself, include the base: "https://example.com/app".
    */
   origin: string
   /** Channel-level description. */

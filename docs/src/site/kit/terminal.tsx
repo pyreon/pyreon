@@ -25,7 +25,7 @@ export function TerminalCard(props: { label: string; lines: readonly string[]; c
         </Stack>
         <CopyButtonIsland text={props.copy} />
       </CodeHead>
-      <CodeBody tag="pre" tabIndex={0} aria-label={props['aria-label'] ?? props.label}>
+      <CodeBody tag="pre" data-scroll-x="" tabIndex={0} aria-label={props['aria-label'] ?? props.label}>
         <For each={props.lines.map((line, i) => ({ line, i }))} by={(l) => l.i}>
           {(l) => (
             <div>
