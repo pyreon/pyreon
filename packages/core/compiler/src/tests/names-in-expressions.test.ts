@@ -220,7 +220,7 @@ describe('what is live', () => {
 
   it('a handler from the props, also when its type names a variable that changes', () => {
     for (const [backend, code] of emits(inClass('<button onClick={props.on as typeof last}>t</button>')))
-      expect(code, backend).toContain('(__ev) => ((props.on as typeof last) || undefined)?.(__ev)')
+      {expect(code, backend).toContain('(__ev) => ((props.on as typeof last) || undefined)?.(__ev)')}
   })
 })
 
