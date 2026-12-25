@@ -4325,6 +4325,12 @@ import { validateSwiftWithStubs } from '@pyreon/native-compiler/validators'
 
 ## Upgrading from 0.60 to 0.61
 
+### 0.61 summary
+
+| Change | Packages | Handled by |
+| --- | --- | --- |
+| [An element without children is empty after hydration](#an-element-without-children-is-empty-after-hydration) | runtime-dom | by hand |
+
 ### `@pyreon/runtime-dom` in 0.61
 
 #### An element without children is empty after hydration
