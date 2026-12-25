@@ -3,7 +3,7 @@
 // package is built once and published once, no build job can publish, and one macOS target cannot take the other down.
 
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -17,6 +17,7 @@ interface Step {
   run?: string
   if?: string
   with?: Record<string, string>
+  env?: Record<string, string>
   'timeout-minutes'?: string
 }
 
@@ -172,6 +173,67 @@ describe('release-native.yml — the two publish jobs', () => {
   it.each(PAIRS)('%s does not run without a machine for the build, nor by hand with publish off', (name, build) => {
     for (const result of ['abandoned', 'cancelled', 'skipped']) expect(runs(name, build, result, tag)).toBe(false)
     expect(runs(name, build, 'success', byHand('false'))).toBe(false)
+  })
+
+  // `actions/checkout` has the ref of the build job, so what is compared here is what was built.
+  describe('publish from the tag of the version only', () => {
+    const HEAD = 'a'.repeat(40)
+    const OTHER = 'b'.repeat(40)
+    const steps = jobs.publish!.steps
+    const at = steps.findIndex((s) => s.name === 'Refuse anything but the tag of the version')
+
+    /** Runs the step in a checkout of version 1.2.3 at `HEAD`; `origin` is what `git ls-remote` prints for the tag, or nothing when it fails. */
+    function answer(ref: string, origin: string | undefined): string {
+      const dir = mkdtempSync(join(tmpdir(), 'pyreon-release-ref-'))
+      try {
+        const write = (file: string, text: string): void => {
+          mkdirSync(dirname(join(dir, file)), { recursive: true })
+          writeFileSync(join(dir, file), text)
+          if (file.startsWith('bin/')) chmodSync(join(dir, file), 0o755)
+        }
+        write('packages/core/compiler/npm/linux-x64-gnu/package.json', '{ "version": "1.2.3" }')
+        if (origin !== undefined) write('origin', origin)
+        write('bin/git', `#!/bin/sh\ncase "$*" in 'rev-parse HEAD') echo ${HEAD};; 'ls-remote origin refs/tags/v1.2.3 refs/tags/v1.2.3^{}') cat origin;; *) exit 9;; esac\n`)
+        const script = each(jobs.publish!, steps[at]!.run!)[0]!
+        const r = spawnSync('bash', ['-e', '-c', script], { cwd: dir, encoding: 'utf8', env: { ...process.env, PATH: `${join(dir, 'bin')}:${process.env.PATH}`, REF: ref } })
+
+        return r.status === 0 ? 'publishes' : r.stdout.trim()
+      } finally {
+        rmSync(dir, { recursive: true, force: true })
+      }
+    }
+    function refuses(ref: string, origin: string): boolean {
+      const said = answer(ref, origin)
+      if (said !== 'publishes') expect(said).toMatch(/^::error title=Nothing is published::.* is not the tag v1\.2\.3\./)
+
+      return said !== 'publishes'
+    }
+    const tagOn = (commit: string) => `${commit}\trefs/tags/v1.2.3\n`
+
+    it('before anything else, and with the ref that was checked out', () => {
+      expect(at).toBe(1)
+      expect(steps[0]!.with!.ref).toBe('${{ inputs.ref || github.ref }}')
+      expect(steps[at]!.env).toEqual({ REF: '${{ inputs.ref || github.ref }}' })
+      expect(steps[at]!.if).toBeUndefined()
+    })
+
+    it.each(['refs/tags/v1.2.3', 'v1.2.3'])('lets %s through, plain or annotated', (ref) => {
+      expect(refuses(ref, tagOn(HEAD))).toBe(false)
+      expect(refuses(ref, `${tagOn(OTHER)}${HEAD}\trefs/tags/v1.2.3^{}\n`)).toBe(false)
+    })
+
+    it.each(['main', 'changeset-release/main', 'refs/tags/v1.2.2', HEAD])('refuses %s, also when it is the tagged commit', (ref) => {
+      expect(refuses(ref, tagOn(HEAD))).toBe(true)
+    })
+
+    it('refuses a tag that origin does not have, or has on another commit', () => {
+      expect(refuses('v1.2.3', '')).toBe(true)
+      expect(refuses('v1.2.3', tagOn(OTHER))).toBe(true)
+    })
+
+    it('says so when GitHub does not answer, and publishes nothing', () => {
+      expect(answer('v1.2.3', undefined)).toMatch(/^::error title=GitHub gave no answer::[^\n]*nothing is published/)
+    })
   })
 
   it('end green for a version that is already on npm', () => {
