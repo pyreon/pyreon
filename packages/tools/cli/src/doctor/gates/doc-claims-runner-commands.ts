@@ -14,6 +14,7 @@ import type { Finding } from '../types'
  * CLI output, error and diagnostic `fix` text, generated READMEs and scripts.
  * Only string and template-literal text is checked (see `stringLiteralText`);
  * tests, fixtures, type declarations and build output are not shipped prose.
+ * `vscode` is an editor extension next to a package's source.
  */
 export function commandSourceFiles(repoRoot: string): string[] {
   const out: string[] = []
@@ -32,7 +33,7 @@ export function commandSourceFiles(repoRoot: string): string[] {
   for (const group of readdirSync(packagesDir)) {
     const groupDir = join(packagesDir, group)
     if (!statSync(groupDir).isDirectory()) continue
-    for (const pkg of readdirSync(groupDir)) walk(join(groupDir, pkg, 'src'))
+    for (const pkg of readdirSync(groupDir)) for (const dir of ['src', 'vscode']) walk(join(groupDir, pkg, dir))
   }
 
   return out

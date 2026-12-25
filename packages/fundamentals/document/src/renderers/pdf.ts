@@ -361,7 +361,7 @@ async function loadPdfMakeUncached(): Promise<any> {
     pdfFontsModule = await import('pdfmake/build/vfs_fonts')
   } catch {
     throw new Error(
-      '[@pyreon/document] PDF renderer requires "pdfmake" package. Install it: bun add pdfmake',
+      '[@pyreon/document] PDF renderer requires "pdfmake" package. Install it: bun add pdfmake (or npm/pnpm/yarn)',
     )
   }
 
