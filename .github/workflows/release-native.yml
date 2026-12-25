@@ -108,7 +108,7 @@ jobs:
           ref: ${{ inputs.ref || github.ref }}
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master — pinned (OpenSSF Pinned-Dependencies)
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master — pinned (OpenSSF Pinned-Dependencies)
         with:
           toolchain: stable
           targets: ${{ matrix.target }}
@@ -209,7 +209,7 @@ jobs:
 
       - name: Install Rust toolchain
         id: toolchain
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master — pinned (OpenSSF Pinned-Dependencies)
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master — pinned (OpenSSF Pinned-Dependencies)
         with:
           toolchain: stable
           targets: aarch64-apple-darwin,x86_64-apple-darwin
@@ -350,7 +350,7 @@ jobs:
             echo "::error title=Nothing is published::$REF is not the tag v$VERSION. Platform packages are published from the tag of their version only. By hand: gh workflow run release-native.yml --ref v$VERSION -f ref=v$VERSION -f publish=true"
             exit 1
           fi
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           # NO `registry-url:` — that makes setup-node write an
@@ -502,7 +502,7 @@ jobs:
             echo "::error title=Nothing is published::$REF is not the tag v$VERSION. Platform packages are published from the tag of their version only. By hand: gh workflow run release-native.yml --ref v$VERSION -f ref=v$VERSION -f publish=true"
             exit 1
           fi
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
