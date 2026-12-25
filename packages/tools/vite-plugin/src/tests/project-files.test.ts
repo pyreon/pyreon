@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { dependencyMatches, dependencyNames, packageDir, readPackageJson, treeMatches } from '../project-files'
+import { dependencyMatches, dependencyNames, findInDependencies, packageDir, readPackageJson, treeMatches } from '../project-files'
 
 // A wrong "no" of these searches leaves code out of an app that needs it, so
 // each doubt has a test that it answers `true`, and each `false` a test that
@@ -145,6 +145,27 @@ describe('packageDir', () => {
   })
 })
 
+describe('findInDependencies', () => {
+  it('tells of a dependency that is not installed, but not of one that need not be', () => {
+    write({
+      'package.json': {
+        dependencies: { 'pyreon-is-missing': '1', 'pyreon-not-for-this-system': '1' },
+        optionalDependencies: { 'pyreon-not-for-this-system': '1' },
+        peerDependencies: { 'pyreon-is-not-used': '1' },
+      },
+    })
+    const found: (string | null)[] = []
+
+    findInDependencies(root, () => false, (each) => {
+      found.push(each && each.dir)
+
+      return false
+    })
+
+    expect(found).toEqual([root, null])
+  })
+})
+
 describe('dependencyMatches', () => {
   const PROVIDERS = ['provider']
 
@@ -171,9 +192,43 @@ describe('dependencyMatches', () => {
     expect(dependencyMatches(root, PROVIDERS, NEEDLE)).toBe(true)
   })
 
-  it('does not look at the providers, nor at a package that has nothing to do with them', () => {
+  it('goes through a package that does not use a provider itself', () => {
+    write({
+      'package.json': { dependencies: { plain: '1' } },
+      'node_modules/plain/package.json': { dependencies: { between: '1' } },
+      'node_modules/plain/index.js': 'hay',
+      'node_modules/between/package.json': { optionalDependencies: { kit: '1' } },
+      'node_modules/kit/package.json': { peerDependencies: { provider: '1' } },
+      'node_modules/kit/index.js': 'needle()',
+    })
+
+    expect(dependencyMatches(root, PROVIDERS, NEEDLE)).toBe(true)
+  })
+
+  it('follows the devDependencies of the project, wherever it is, and of a package of the workspace, not those of an installed one', () => {
+    const kit = {
+      'node_modules/kit/package.json': { peerDependencies: { provider: '1' } },
+      'node_modules/kit/index.js': 'needle()',
+    }
+    write({
+      ...kit,
+      'app/package.json': { devDependencies: { shared: 'workspace:*' } },
+      'node_modules/app/package.json': { devDependencies: { kit: '1' } },
+      'shared/package.json': { devDependencies: { kit: '1' } },
+      'other/package.json': { dependencies: { installed: '1' } },
+      'node_modules/installed/package.json': { devDependencies: { kit: '1' } },
+    })
+    symlinkSync(join(root, 'shared'), join(root, 'node_modules/shared'))
+
+    expect(dependencyMatches(join(root, 'app'), PROVIDERS, NEEDLE)).toBe(true)
+    expect(dependencyMatches(join(root, 'node_modules/app'), PROVIDERS, NEEDLE)).toBe(true)
+    expect(dependencyMatches(join(root, 'other'), PROVIDERS, NEEDLE)).toBe(false)
+  })
+
+  it('does not look at the project, the providers, nor a package that has nothing to do with them', () => {
     write({
       'package.json': { dependencies: { provider: '1', unrelated: '1' } },
+      'index.js': 'needle()',
       'node_modules/provider/package.json': { dependencies: { provider: '1' } },
       'node_modules/provider/index.js': 'needle()',
       'node_modules/unrelated/package.json': {},
