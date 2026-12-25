@@ -98,6 +98,45 @@ describe('SuspenseBoundary.register(), off the server', () => {
     expect(boundary.pending()).toBe(0)
   })
 
+  test.each([
+    ['the scope that is passed', (boundary: SuspenseBoundary, settled: Promise<unknown>) => {
+      const scope = effectScope()
+      boundary.register(settled, scope)
+
+      return () => scope.dispose()
+    }],
+    ['the current scope', (boundary: SuspenseBoundary, settled: Promise<unknown>) => {
+      const scope = effectScope()
+      scope.runInScope(() => boundary.register(settled))
+
+      return () => scope.dispose()
+    }],
+    ['no scope, only what it returned', (boundary: SuspenseBoundary, settled: Promise<unknown>) => {
+      const scope = effectScope()
+      const end = scope.runInScope(() => boundary.register(settled, null))
+      scope.dispose()
+      expect(boundary.pending()).toBe(2)
+
+      return () => end?.()
+    }],
+  ])('what waits is gone before it settles, by %s: it counts no longer, and is not taken off twice', async (_how, register) => {
+    const boundary = renderWithBoundary({ fallback: 'loading' })
+    boundary.register(new Promise(() => {}))
+    let resolve!: () => void
+    const settled = new Promise<void>((r) => {
+      resolve = r
+    })
+    const end = register(boundary, settled)
+    expect(boundary.pending()).toBe(2)
+    end()
+    end()
+    expect(boundary.pending()).toBe(1)
+    resolve()
+    await settled
+    await Promise.resolve()
+    expect(boundary.pending()).toBe(1)
+  })
+
   test('still a no-op while hydrating, even off the server', () => {
     const boundary = renderWithBoundary({ fallback: 'loading' })
     _setSuspenseHydrating(true)

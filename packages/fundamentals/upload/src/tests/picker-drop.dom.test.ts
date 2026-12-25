@@ -97,7 +97,7 @@ describe('useFilePicker with no rendered input', () => {
     const p = scope.runInScope(() => useFilePicker({ onPick }))!
 
     p.open()
-    scope.stop()
+    scope.dispose()
     pick(clicks[0]!, [file('a')])
     expect(onPick).not.toHaveBeenCalled()
   })

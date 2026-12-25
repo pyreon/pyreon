@@ -1,5 +1,6 @@
 import { onMount } from '@pyreon/core'
 import { isClient, signal } from '@pyreon/reactivity'
+import { _browserSignal, _lasting } from '@pyreon/reactivity/internal'
 
 export type DocumentVisibility = 'visible' | 'hidden'
 
@@ -23,8 +24,13 @@ export type DocumentVisibility = 'visible' | 'hidden'
  * ```
  */
 export function useDocumentVisibility(): () => DocumentVisibility {
-  const visibility = signal<DocumentVisibility>(
-    isClient ? (document.visibilityState as DocumentVisibility) : 'visible',
+  return _lasting(useDocumentVisibility, null, makeDocumentVisibility)
+}
+
+function makeDocumentVisibility(): () => DocumentVisibility {
+  const visibility = _browserSignal<DocumentVisibility>(
+    signal(isClient ? (document.visibilityState as DocumentVisibility) : 'visible'),
+    'visible',
   )
 
   onMount(() => {

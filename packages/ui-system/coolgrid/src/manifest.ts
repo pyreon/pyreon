@@ -61,7 +61,7 @@ import { Container, Row, Col, theme } from '@pyreon/coolgrid'
     'Custom column counts and breakpoints via theme (Bootstrap-4 defaults: 12 columns, xs–xl)',
     'size 0 hides a column at that breakpoint',
     'contentAlignX alignment: center / left / right / spaceAround / spaceBetween / spaceEvenly',
-    'component prop swaps the rendered element at any layer; css / colCss / rowCss extension points',
+    'as sets the tag and component a component of your own at any layer; css / colCss / rowCss extension points',
     'CSS-variables theming compatible — var()-aware grid math via native calc()',
   ],
   api: [
@@ -85,7 +85,7 @@ import { Container, Row, Col, theme } from '@pyreon/coolgrid'
 <Container width={(widths) => ({ ...widths, xl: 1320 })}>…</Container>
 
 // Swap the underlying element:
-<Container component="main">…</Container>`,
+<Container as="main">…</Container>`,
       params: [
         {
           name: 'columns',
@@ -131,7 +131,7 @@ import { Container, Row, Col, theme } from '@pyreon/coolgrid'
         {
           name: 'component',
           type: 'ComponentFn',
-          description: "Custom root element or component (e.g. 'main', a wrapper component).",
+          description: "A component of your own as the container. For another tag, use `as`: `as=\"main\"`.",
           optional: true,
         },
         {
@@ -168,7 +168,7 @@ import { Container, Row, Col, theme } from '@pyreon/coolgrid'
 </Row>
 
 // Swap the rendered element:
-<Row component="section">…</Row>`,
+<Row as="section">…</Row>`,
       params: [
         {
           name: 'size',
@@ -213,7 +213,7 @@ import { Container, Row, Col, theme } from '@pyreon/coolgrid'
           name: 'component',
           type: 'ComponentFn',
           description:
-            "Custom row element or component (e.g. 'section'). Falls back to the Container's `rowComponent`.",
+            "A component of your own as the row. For another tag, use `as`: `as=\"section\"`. Falls back to the Container's `rowComponent`.",
           optional: true,
         },
         {
@@ -243,7 +243,7 @@ import { Container, Row, Col, theme } from '@pyreon/coolgrid'
 <Col size={[12, 6, 4]}>Mobile-first array</Col>
 <Col size={{ xs: 0, md: 6 }}>Hidden on xs</Col>
 <Col>Auto column — shares leftover space</Col>
-<Col component="article" css="text-align: center;">Custom element + extra CSS</Col>`,
+<Col as="article" css="text-align: center;">Custom tag + extra CSS</Col>`,
       params: [
         {
           name: 'size',
@@ -262,7 +262,7 @@ import { Container, Row, Col, theme } from '@pyreon/coolgrid'
           name: 'component',
           type: 'ComponentFn',
           description:
-            "Custom column element or component. Falls back to the cascade's `colComponent`.",
+            "A component of your own as the column. For another tag, use `as`: `as=\"article\"`. Falls back to the cascade's `colComponent`.",
           optional: true,
         },
         {
@@ -277,6 +277,7 @@ import { Container, Row, Col, theme } from '@pyreon/coolgrid'
         'A mobile-first array is positional `[xs, sm, md, lg, xl]` and values CASCADE upward — `size={[12, 6, 4]}` leaves lg/xl at the md value (4), it does not reset them',
         'Expecting `padding={16}` to render 16px of padding — grid padding (like gap) is halved per side, so it renders `padding: 8px`',
         'Setting `size` greater than the resolved `columns` — the width math produces >100% and the column overflows its row',
+        'Expecting `size={wide() ? 12 : 6}` to follow the signal — the layout props of Container, Row and Col are read once; build the Col in an accessor: `{() => <Col size={wide() ? 12 : 6}>…</Col>}`. `class`, `title`, `id` and `aria-*` do follow',
       ],
       seeAlso: ['Row', 'Container'],
     },

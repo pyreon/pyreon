@@ -76,12 +76,12 @@ export function App() {
 })
 
 describe('Kotlin expr: device-hook reads — MutableState takes .value, a plain getter does not', () => {
-  it('useBluetooth: scanning/devices/error take `.value`, `available` does not', () => {
+  it('useBluetooth: scanning/devices/error take `.value`, `supported` does not', () => {
     const out = kt(`import { useBluetooth } from '@pyreon/hooks'
 import { Stack, Text } from '@pyreon/primitives'
 export function App() {
   const bt = useBluetooth()
-  return (<Stack><Text>{String(bt.scanning()) + String(bt.available())}</Text></Stack>)
+  return (<Stack><Text>{String(bt.scanning()) + String(bt.supported())}</Text></Stack>)
 }`).code
     expect(out).toContain('bt.scanning.value')
     expect(out).toContain('(bt.available).toString()')

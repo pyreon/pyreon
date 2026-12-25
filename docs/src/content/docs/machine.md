@@ -279,8 +279,8 @@ const fetchMachine = createMachine({
   },
 })
 
-const data = signal(null)
-const error = signal(null)
+const data = signal<unknown>(null)
+const error = signal<unknown>(null)
 
 // Side effect — fetch when entering 'loading'
 fetchMachine.onEnter('loading', async () => {

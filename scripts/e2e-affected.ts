@@ -333,6 +333,31 @@ const SUITES: Suite[] = [
     ],
   },
   {
+    // `resetScope('user')`: one user after the other in the same tab, with
+    // data in every package that holds some.
+    name: 'sign-out',
+    script: 'test:e2e:sign-out',
+    triggers: [
+      ...RENDER_CORE,
+      ...ROUTER_CORE,
+      'packages/fundamentals/a11y/',
+      'packages/fundamentals/auth/',
+      'packages/fundamentals/command/',
+      'packages/fundamentals/http/',
+      'packages/fundamentals/permissions/',
+      'packages/fundamentals/query/',
+      'packages/fundamentals/state-tree/',
+      'packages/fundamentals/storage/',
+      'packages/fundamentals/store/',
+      'packages/fundamentals/sync/',
+      'packages/fundamentals/toast/',
+      'packages/fundamentals/upload/',
+      'examples/fixtures/sign-out/',
+      'e2e/sign-out.spec.ts',
+      'e2e-configs/sign-out.config.ts',
+    ],
+  },
+  {
     // Offline + installable apps in a real browser: the generated worker, the
     // persisted query cache and offline mutations, the update flow.
     name: 'pwa-offline',
@@ -385,7 +410,16 @@ const SUITES: Suite[] = [
   {
     name: 'ssg-subpath',
     script: 'test:e2e:ssg-subpath',
-    triggers: [...ROUTER_CORE, 'examples/fixtures/ssr-showcase/', 'e2e/ssg-subpath', 'e2e/ssg-cdn-base'],
+    triggers: [
+      ...ROUTER_CORE,
+      'examples/fixtures/ssr-showcase/',
+      'e2e/ssg-subpath',
+      'e2e/ssg-cdn-base',
+      // The variables of the theme on a static page (`ssg-css-files`).
+      'e2e/ssg-css-files',
+      'packages/ui-system/styler/src/sheet.ts',
+      'packages/ui-system/ui-core/src/PyreonUI.tsx',
+    ],
   },
   {
     name: 'ssg-i18n',
@@ -414,6 +448,21 @@ const SUITES: Suite[] = [
     triggers: [...ROUTER_CORE, 'examples/fixtures/ssr-showcase/', 'e2e/isr-node.spec.ts'],
   },
   {
+    // One list page: filter form, table, query and URL cells on one `search`,
+    // against the built SSR and ISR servers.
+    name: 'orders-page',
+    script: 'test:e2e:orders-page',
+    triggers: [
+      ...ROUTER_CORE,
+      'packages/fundamentals/query/',
+      'packages/fundamentals/table/',
+      'packages/fundamentals/url-state/',
+      'packages/fundamentals/validate/',
+      'examples/fixtures/orders-page/',
+      'e2e/orders-page.spec.ts',
+    ],
+  },
+  {
     // Edge deploy artifacts (Deno, Netlify Edge on Deno, Vercel Edge Runtime,
     // Cloudflare workerd) RUN in their real runtimes — the classes a
     // Node-invoked adapter unit test cannot see (no filesystem, no `process`,
@@ -436,6 +485,7 @@ const SUITES: Suite[] = [
       'packages/tools/vite-plugin/',
       'examples/fixtures/ssr-showcase/',
       'e2e/zero-hmr.spec.ts',
+      'e2e/zero-gate.spec.ts',
     ],
   },
   {

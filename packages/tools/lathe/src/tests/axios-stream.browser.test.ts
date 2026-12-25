@@ -15,7 +15,7 @@ interface Generated {
   configureApi(settings: Record<string, unknown>): void
   roomEventsStream(
     args: { params: { room: string } },
-    options?: { reconnect?: { delay?: number } },
+    options?: { reconnect?: { delayMs?: number } },
   ): AsyncIterable<RoomEvent>
 }
 
@@ -37,7 +37,7 @@ describe('generated axios client — streams in Chromium', () => {
     const gen = await load()
     gen.configureApi({ baseUrl: `${location.origin}/__lathe_sse/v1`, headers: { authorization: 'Bearer t0k' } })
     const events: RoomEvent[] = []
-    for await (const e of gen.roomEventsStream({ params: { room: 'lobby' } }, { reconnect: { delay: 1 } })) events.push(e)
+    for await (const e of gen.roomEventsStream({ params: { room: 'lobby' } }, { reconnect: { delayMs: 1 } })) events.push(e)
     expect(events.map((e) => [e.id, e.data.kind, e.data.at])).toEqual([
       ['1', 'join', 1],
       ['2', 'leave', 2],

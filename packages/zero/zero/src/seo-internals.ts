@@ -6,21 +6,27 @@
 // not public API; their unit tests reach them through
 // `@pyreon/zero/internal-server`.
 
+import { isFullUrl } from './join-base'
 import type { I18nRoutingConfig } from './i18n-routing'
 import type { SitemapEntry, TrailingSlash } from './seo'
 
 /**
  * Build a `<loc>` URL from an origin + path, applying the trailing-slash
  * policy. `'preserve'` reproduces the prior `${origin}${path === '/' ? ''
- * : path}` form exactly (root → bare origin; others verbatim).
+ * : path}` form exactly (root → bare origin; others verbatim). A full URL
+ * stays as it is.
  *
  * @internal — exported for unit testing.
  */
 export function formatLoc(origin: string, path: string, mode: TrailingSlash): string {
+  if (isFullUrl(path)) return path
   if (path === '/') {
     // Root: 'always' adds the slash; 'never'/'preserve' keep the bare
-    // origin (`https://x.com` ≡ `https://x.com/` to every crawler).
-    return mode === 'always' ? `${origin}/` : origin
+    // origin (`https://x.com` ≡ `https://x.com/` to every crawler). Under a
+    // base they are two URLs, and the start page's own one is `/app/`.
+    const underBase = /^[a-z]+:\/\/[^/]+\/./i.test(origin)
+
+    return mode === 'always' || (mode === 'preserve' && underBase) ? `${origin}/` : origin
   }
   let p = path
   if (mode === 'always' && !p.endsWith('/')) {
@@ -41,27 +47,34 @@ export function formatLoc(origin: string, path: string, mode: TrailingSlash): st
 }
 
 /**
- * Whether `path` is excluded by an `exclude` list. See {@link SitemapConfig.exclude}.
+ * Whether `path` is excluded by an `exclude` list, as it is written or without
+ * the prefix of its language: with `i18n`, `/admin` names `/de/admin` too. See
+ * {@link SitemapConfig.exclude}.
  *
  * @internal — exported for unit testing.
  */
-export function isExcluded(path: string, exclude: readonly (string | RegExp)[]): boolean {
-  const p = stripTrailingSlash(path)
-  return exclude.some((e) => {
-    if (e instanceof RegExp) {
-      // A `g`/`y` regex keeps `lastIndex` between calls; reset it so the
-      // match does not depend on the previous path.
-      e.lastIndex = 0
-      return e.test(p)
-    }
-    const n = stripTrailingSlash(e)
-    if (n === '/') return true
+export function isExcluded(path: string, exclude: readonly (string | RegExp)[], i18n?: I18nRoutingConfig): boolean {
+  const names = [path]
+  // The strategy decides on the language of a path without a prefix, not on its name.
+  if (i18n) names.push(stripLocalePrefix(path, i18n.locales, i18n.defaultLocale, 'prefix').unPrefixed)
 
-    return p === n || p.startsWith(`${n}/`)
-  })
+  return names.map(stripTrailingSlash).some((name) => exclude.some((entry) => isNamedBy(name, entry)))
 }
 
-function stripTrailingSlash(path: string): string {
+function isNamedBy(path: string, entry: string | RegExp): boolean {
+  if (entry instanceof RegExp) {
+    // A `g`/`y` regex keeps `lastIndex` between calls; reset it so the
+    // match does not depend on the previous path.
+    entry.lastIndex = 0
+
+    return entry.test(path)
+  }
+  const prefix = stripTrailingSlash(entry)
+
+  return prefix === '/' || path === prefix || path.startsWith(`${prefix}/`)
+}
+
+export function stripTrailingSlash(path: string): string {
   return path.length > 1 && path.endsWith('/') ? path.slice(0, -1) : path
 }
 
@@ -94,7 +107,7 @@ export function clusterPathsByLocale(
   // Build a map: unPrefixedPath → (locale | null → entry).
   const byUnPrefixed = new Map<string, Map<string | null, SitemapEntry>>()
   for (const entry of entries) {
-    const { unPrefixed, locale } = stripLocalePrefix(entry.path, locales, defaultLocale, strategy)
+    const { unPrefixed, locale } = stripLocalePrefix(stripTrailingSlash(entry.path), locales, defaultLocale, strategy)
     let cluster = byUnPrefixed.get(unPrefixed)
     if (!cluster) {
       cluster = new Map()
@@ -163,20 +176,18 @@ export function stripLocalePrefix(
 }
 
 /**
- * Resolve the i18n config to feed `generateSitemap` for hreflang
- * emission. Priority order:
- *   1. Explicit user config — `hreflang: I18nRoutingConfig` (object)
- *   2. Auto-detect from SSG manifest — `hreflang: true` + `manifestI18n`
- *      present (only happens in SSG mode where the manifest exists)
- *   3. Nothing — emit plain sitemap without xhtml:link siblings
+ * The languages that the sitemap links to each other (hreflang):
+ *   1. `hreflang: I18nRoutingConfig` names them
+ *   2. `hreflang: true` takes those of the app, `zero({ i18n })`
+ *   3. otherwise none — a plain sitemap without xhtml:link siblings
  *
  * @internal — exported for unit testing.
  */
 export function resolveHreflangI18n(
   hreflang: boolean | I18nRoutingConfig | undefined,
-  manifestI18n: I18nRoutingConfig | undefined,
+  appI18n: I18nRoutingConfig | undefined,
 ): I18nRoutingConfig | undefined {
   if (hreflang == null || hreflang === false) return undefined
-  if (hreflang === true) return manifestI18n
+  if (hreflang === true) return appI18n
   return hreflang
 }

@@ -1,7 +1,7 @@
 import { island } from '@pyreon/server'
 
-// One island per hydration strategy. The `name` field MUST match the key in
-// the client-side hydrateIslands() registry — see entry-client.ts.
+// One island for each way to hydrate. The name is any text that no other island
+// uses: `hydrateIslandsAuto` in entry-client.ts finds the islands by itself.
 
 export const Counter = island(() => import('./components/Counter'), {
   name: 'Counter',

@@ -1,4 +1,3 @@
-import { securityHeaders, varyEncoding } from '@pyreon/zero/cache'
 import { createServer } from '@pyreon/zero/server'
 import { apiRoutes } from 'virtual:zero/api-routes'
 import { routeMiddleware } from 'virtual:zero/route-middleware'
@@ -15,6 +14,6 @@ export default createServer({
   },
   // Pages leave as `private, no-cache` (ISR still caches them in process;
   // letting a CDN keep them is the opt-in `isr.sharedCache`); the deploy
-  // adapter caches static assets. Both middleware only add headers.
-  middleware: [securityHeaders(), varyEncoding()],
+  // adapter caches static assets. Security headers and compression are on by
+  // default: `zero({ security, compression })` in vite.config.ts changes them.
 })

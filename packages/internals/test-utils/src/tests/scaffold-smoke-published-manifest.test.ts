@@ -46,7 +46,7 @@ describe('publishedManifest — the manifest scripts/publish.ts ships', () => {
   it('resolves workspace ranges the way publish.ts does', () => {
     const out = publishedManifest(manifest, versions) as { dependencies: Record<string, string> }
     expect(out.dependencies).toEqual({
-      '@pyreon/core': '^1.2.3',
+      '@pyreon/core': '1.2.3',
       '@pyreon/sized-map': '1.2.3',
       vite: '^8.4.0',
     })

@@ -3,7 +3,7 @@ import { setLocale, setTimeZone } from '@pyreon/ambient'
 import { h } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
 import { hydrateRoot, mount, onHydrationMismatch } from '@pyreon/runtime-dom'
-import { signal } from '@pyreon/reactivity'
+import { batch, signal } from '@pyreon/reactivity'
 import axe from 'axe-core'
 import { userEvent } from 'vitest/browser'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -56,6 +56,21 @@ const cell = (root: HTMLElement, date: string): HTMLElement => root.querySelecto
 const slot = (root: HTMLElement, date: string, minute: number): HTMLElement => root.querySelector<HTMLElement>(`.pcal-slot[data-date="${date}"][data-minute="${minute}"]`)!
 const live = (root: HTMLElement): string => root.querySelector('.pcal-live')!.textContent ?? ''
 const tabStops = (root: HTMLElement): HTMLElement[] => [...root.querySelectorAll<HTMLElement>('[role=gridcell][tabindex="0"]')]
+
+describe('the shared CSS variables', () => {
+  it('style the calendar from an ancestor, and its own variable wins', () => {
+    const { root } = make()
+    const calendar = root.querySelector('.pcal')!
+    const background = (): string => getComputedStyle(calendar).backgroundColor
+    const before = background()
+    root.style.setProperty('--pyreon-bg', 'rgb(1, 2, 3)')
+    root.style.setProperty('--pyreon-fg', 'rgb(4, 5, 6)')
+    expect(before).not.toBe('rgb(1, 2, 3)')
+    expect([background(), getComputedStyle(calendar).color]).toEqual(['rgb(1, 2, 3)', 'rgb(4, 5, 6)'])
+    calendar.setAttribute('style', '--pyreon-calendar-bg: rgb(7, 8, 9)')
+    expect(background()).toBe('rgb(7, 8, 9)')
+  })
+})
 
 describe('the month view', () => {
   it('is a labelled ARIA grid with weekday headers, a day cell per day, today and the outside days marked', async () => {
@@ -197,6 +212,128 @@ describe('the month view', () => {
     root.querySelector<HTMLElement>('.pcal-next')!.click()
     await sleep()
     expect(document.activeElement).toBe(root.querySelector('.pcal-next'))
+  })
+})
+
+describe('the focus follows the cursor only while it is in the grid', () => {
+  const VIEWS = ['month', 'week', 'year'] as const
+  const start = (view: (typeof VIEWS)[number]) => {
+    const { root, calendar } = make({ view })
+    calendar.setCursor('2026-11-18', 0)
+    const grid = root.querySelector<HTMLElement>('[data-view]')!
+    const first = grid.querySelector<HTMLElement>('[tabindex="0"][data-date="2026-11-18"]')!
+    first.focus()
+    expect(document.activeElement).toBe(first)
+
+    return { root, calendar, grid }
+  }
+  /** What an app does from outside: the cursor and the shown range, in one update. */
+  const jump = (calendar: ReturnType<typeof make>['calendar']): void =>
+    batch(() => {
+      calendar.setCursor('2028-02-16', 0)
+      calendar.goTo('2028-02-16')
+    })
+  const outside = (tag: 'button' | 'p'): HTMLElement => {
+    const el = document.createElement(tag)
+    el.textContent = 'outside'
+    document.body.append(el)
+    cleanups.push(() => el.remove())
+
+    return el
+  }
+  const focusedDate = (): string | undefined => (document.activeElement as HTMLElement).dataset.date
+
+  for (const view of VIEWS) {
+    it(`${view}: focus moves to the new cell when the update replaces every cell, again and again`, async () => {
+      const { calendar, grid } = start(view)
+      jump(calendar)
+      await sleep()
+      expect(focusedDate()).toBe('2028-02-16')
+      expect(grid.contains(document.activeElement)).toBe(true)
+      batch(() => {
+        calendar.setCursor('2026-11-18', 0)
+        calendar.goTo('2026-11-18')
+      })
+      await sleep()
+      expect(focusedDate()).toBe('2026-11-18')
+    })
+
+    it(`${view}: after Tab has left the grid, a change from outside leaves the focus alone`, async () => {
+      const { calendar, grid } = start(view)
+      const after = outside('button')
+      for (let i = 0; i < 60 && grid.contains(document.activeElement); i++) await userEvent.keyboard('{Tab}')
+      expect(grid.contains(document.activeElement)).toBe(false)
+      after.focus()
+      jump(calendar)
+      await sleep()
+      expect(document.activeElement).toBe(after)
+    })
+  }
+
+  it('after a click on something that takes no focus, a change from outside leaves the focus alone', async () => {
+    const { calendar } = start('month')
+    await userEvent.click(outside('p'))
+    expect(document.activeElement).toBe(document.body)
+    jump(calendar)
+    await sleep()
+    expect(document.activeElement).toBe(document.body)
+  })
+
+  it('while the window is in the background, a change moves nothing', async () => {
+    const { calendar } = start('month')
+    const before = document.activeElement as HTMLElement
+    const away = vi.spyOn(document, 'hasFocus').mockReturnValue(false)
+    before.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+    await sleep()
+    away.mockRestore()
+    calendar.setCursor('2026-11-20')
+    await sleep()
+    expect(document.activeElement).toBe(before)
+  })
+
+  it('a control the app focuses right after the change keeps the focus', async () => {
+    const { calendar } = start('month')
+    const other = outside('button')
+    jump(calendar)
+    other.focus()
+    await sleep()
+    expect(document.activeElement).toBe(other)
+  })
+
+  it('a view that is unmounted before the change is settled takes no focus, even if its element stays on the page', async () => {
+    const { calendar, root } = start('month')
+    const grid = root.querySelector<HTMLElement>('[role=grid]')!
+    jump(calendar)
+    cleanups.pop()!()
+    // unmounting takes the cells away: a cell for the new date shows whether anything still reaches for it
+    const left = document.createElement('div')
+    left.tabIndex = -1
+    left.dataset.date = '2028-02-16'
+    grid.append(left)
+    document.body.append(grid)
+    cleanups.push(() => grid.remove())
+    await sleep()
+    expect(document.activeElement).toBe(document.body)
+  })
+
+  it('follows the cursor inside a shadow root', async () => {
+    const calendar = createCalendar({ events: () => base, date: '2026-11-18', now: () => NOW, view: 'month' })
+    const host = document.createElement('div')
+    document.body.append(host)
+    const tree = host.attachShadow({ mode: 'open' })
+    const unmount = mount(<Calendar calendar={calendar} />, tree as never)
+    cleanups.push(() => {
+      unmount()
+      host.remove()
+    })
+    tree.querySelector<HTMLElement>('[role=gridcell][tabindex="0"]')!.focus()
+    jump(calendar)
+    await sleep()
+    expect((tree.activeElement as HTMLElement | null)?.dataset.date).toBe('2028-02-16')
+    // to a cell that stays on the page: the focus is still in the old one when the new one takes it
+    calendar.setCursor('2028-02-17')
+    await sleep()
+    expect((tree.activeElement as HTMLElement | null)?.dataset.date).toBe('2028-02-17')
   })
 })
 

@@ -57,7 +57,7 @@ Each chained method returns a new `ModelDefinition`, and every later layer sees 
 
 **Returns:** `ModelDefinition<TState, TActions, TViews>`
 
-The `self` parameter in views and actions is strongly typed for state signals and loosely typed for actions/views to avoid circular type issues.
+The `self` parameter in views and actions is the instance, so `getSnapshot(self)`, `getParent(self)` and `destroy(self)` work inside them. It is strongly typed for state signals and loosely typed for actions/views to avoid circular type issues.
 
 ```ts
 // @check
@@ -165,7 +165,7 @@ Apply a JSON patch (or array of patches) to a model instance. Only `"replace"` o
 ```ts
 applyPatch(counter, { op: 'replace', path: '/count', value: 10 })
 
-// Replay recorded patches (undo/redo, time-travel):
+// Replay recorded patches (time travel, sync):
 applyPatch(counter, [
   { op: 'replace', path: '/count', value: 1 },
   { op: 'replace', path: '/count', value: 2 },
@@ -250,18 +250,23 @@ A plain `todos: [] as Todo[]` default still holds instances and gets indexed pat
 
 ### Time-Travel Debugging
 
-Record patches and replay them to implement undo/redo.
+Record patches and replay them. Stop the listener first: it hears `applySnapshot` and `applyPatch` too.
 
 ```ts
 const history: Patch[] = []
-onPatch(counter, (p) => history.push(p))
+const stop = onPatch(counter, (p) => history.push(p))
 
 counter.inc()
 counter.inc()
+stop()
 
 applySnapshot(counter, { count: 0 })
 applyPatch(counter, history) // replays to count: 2
 ```
+
+## Sign-out
+
+An `asHook` singleton belongs to the signed-in user: `resetScope('user')` (from `@pyreon/reactivity`) sets it back and destroys it, and the next use makes a new one. `Model.asHook('sidebar', { perUser: false })` keeps one. A destroyed instance drops every write, a field's `set()` included.
 
 ## Types
 
@@ -285,7 +290,7 @@ applyPatch(counter, history) // replays to count: 2
 - A field holding model instances needs `arrayOf(Model)` / `mapOf(Model)` for snapshots and patches to recreate its elements.
 - `applySnapshot` leaves missing keys unchanged; it does not delete extra state.
 - `self` inside actions/views is loosely typed for non-state keys to prevent circular type resolution. Use explicit types if needed.
-- Always call `resetAllHooks()` in test `afterEach` to prevent singleton leakage between tests.
+- Singletons live on between tests. The `@pyreon/testing/vitest` setup file resets them after each test; without it, call `resetAllHooks()` in `afterEach`.
 
 ## Devtools
 

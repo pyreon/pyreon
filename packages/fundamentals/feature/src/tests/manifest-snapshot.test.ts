@@ -70,10 +70,10 @@ describe('gen-docs — feature snapshot', () => {
       const EditForm = (props: { id: string }) => {
         const form = Posts.useForm({ mode: 'edit', id: props.id })
         return (
-          <form onSubmit={form.handleSubmit}>
+          <form method="post" onSubmit={form.handleSubmit}>
             <input {...form.register('title')} />
             <textarea {...form.register('body')} />
-            <button disabled={form.isSubmitting()}>Save</button>
+            <button disabled={form.pending()}>Save</button>
           </form>
         )
       }
@@ -103,7 +103,7 @@ describe('gen-docs — feature snapshot', () => {
       >
       > **API base path**: The \`api\` field is a plain string base path (e.g. \`/api/posts\`). REST endpoints are derived from it — \`GET /\` (list), \`GET /:id\` (item), \`POST /\` (create), \`PUT /:id\` (update), \`DELETE /:id\` (delete). There are no per-endpoint override fields; supply a custom \`fetcher\` for non-conventional transport.
       >
-      > **Hook return shapes**: \`useList\` / \`useById\` / \`useSearch\` return @pyreon/query results (\`data\` is a Signal — \`useList\`’s is \`T[]\`). \`useCreate\` / \`useUpdate\` / \`useDelete\` return mutations (\`mutate(vars)\` + \`isPending()\`). \`useForm(options?)\` returns a @pyreon/form \`FormState\` (\`register\` / \`handleSubmit\` / \`isSubmitting\`). \`useTable(data, options?)\` returns \`{ table, sorting, globalFilter, columns }\`.
+      > **Hook return shapes**: \`useList\` / \`useById\` / \`useSearch\` return @pyreon/query results (\`data\` is a Signal — \`useList\`’s is \`T[]\`). \`useCreate\` / \`useUpdate\` / \`useDelete\` return mutations (\`mutate(vars)\` + \`isPending()\`). \`useForm(options?)\` returns a @pyreon/form \`FormState\` (\`register\` / \`handleSubmit\` / \`pending\`). \`useTable(data, options?)\` returns \`{ table, sorting, globalFilter, columns }\`.
       "
     `)
   })

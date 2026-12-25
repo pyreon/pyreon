@@ -1,5 +1,6 @@
-import { onMount, onUnmount } from '@pyreon/core'
-import { effect, signal } from '@pyreon/reactivity'
+import { isServer, signal } from '@pyreon/reactivity'
+import { _lasting } from '@pyreon/reactivity/internal'
+import { watchElement } from './watch-element'
 
 export interface Size {
   width: number
@@ -13,13 +14,14 @@ export interface Size {
  * (or changes) after mount is measured — see `useIntersection`.
  */
 export function useElementSize(getEl: () => HTMLElement | null): () => Size {
-  const size = signal<Size>({ width: 0, height: 0 })
-  const mounted = signal(false)
+  return _lasting(useElementSize, getEl, makeElementSize)
+}
 
-  const watch = effect(() => {
-    if (!mounted()) return
-    const el = getEl()
-    if (!el) return
+function makeElementSize(getEl: () => () => HTMLElement | null): () => Size {
+  const size = signal<Size>({ width: 0, height: 0 })
+  if (isServer) return size
+
+  watchElement(() => getEl()(), (el) => {
     const observer = new ResizeObserver(([entry]) => {
       if (!entry) return
       const { width, height } = entry.contentRect
@@ -30,14 +32,9 @@ export function useElementSize(getEl: () => HTMLElement | null): () => Size {
     // Initial measurement
     const rect = el.getBoundingClientRect()
     size.set({ width: rect.width, height: rect.height })
+
     return () => observer.disconnect()
   })
-
-  onMount(() => {
-    mounted.set(true)
-    return undefined
-  })
-  onUnmount(() => watch.dispose())
 
   return size
 }

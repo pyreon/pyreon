@@ -1,6 +1,6 @@
 {
   "name": "@pyreon/i18n",
-  "version": "0.59.0",
+  "version": "0.60.1",
   "description": "Reactive internationalization for Pyreon with async namespace loading",
   "license": "MIT",
   "homepage": "https://github.com/pyreon/pyreon/tree/main/packages/fundamentals/i18n#readme",
@@ -63,7 +63,7 @@
     "bench:rivals": "NODE_ENV=production bun bench/i18n-rivals.ts"
   },
   "peerDependencies": {
-    "@pyreon/core": "workspace:^",
+    "@pyreon/core": "workspace:*",
     "@pyreon/reactivity": "workspace:^",
     "@pyreon/native-compiler": "workspace:^"
   },
@@ -81,6 +81,7 @@
     "@pyreon/manifest": "workspace:*",
     "@pyreon/native-compiler": "workspace:*",
     "@pyreon/runtime-dom": "workspace:^",
+    "@pyreon/runtime-server": "workspace:^",
     "@pyreon/test-utils": "workspace:^",
     "@pyreon/tsconfig": "workspace:*",
     "@pyreon/validate": "workspace:*",

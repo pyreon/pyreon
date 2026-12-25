@@ -63,11 +63,20 @@ A read that re-evaluates a changed computed propagates the change to the compute
 
 ---
 
-### Assigning per-run effect state that a re-entered run already set
+### [FIXED, 2026-12] Entering a run inside itself
 
-An effect that writes a signal it read during its first run re-runs NESTED inside that run. Whatever the inner run stored (inner effects, `onCleanup` callbacks, the returned cleanup) must be appended to, never overwritten by, the enclosing run; overwriting leaked inner effects that not even `scope.stop()` reached.
+(#5499): a write during an effect's or a binding's FIRST run ran it again in the middle of that run (later runs are started with a batch open, so there the write was queued). Two runs then built the same content: a list whose row writes the list showed rows 1,2,3,1, and one stayed when the list was cleared. A first run that is asked for another one now only notes it (`runAgain` in `batch.ts`), and the next run comes right after it. A new kind of runner (`run` plus its own first call) has to do the same; guarding each caller, as the list and range mounts did with generation counters, leaves the next caller open.
   - `onCleanup` callbacks registered before a throw are kept the same way (they used to be dropped).
   - Test: `contract/bug-regressions.test.ts` (B3).
+
+---
+
+### Running content before the boundary that is about to remove it
+
+`<Show when={has}><p>{user().name}</p></Show>` with a computed `has` read `null.name` on sign-out, because the text reads `user` directly and was queued at once, the boundary only after its computed was evaluated. Subscribing the boundary first does not help: queue order is not ownership.
+  - Every new kind of runner captures `_b.o` when it is created and calls `_waits(owner, run)` before a re-run; every new kind of boundary that keeps its content must BE the owner while it mounts (an `effect()` is; a direct updater goes through `_ownContent`). What the queue holds and what owns the content must be the same function, in development too: `direct()` wraps its updater there.
+  - Do not fix a report of this kind with a `?.` in the content, a `try` around the binding, or by running all boundaries before all effects: an effect that measures the page needs the bindings before it to have run.
+  - A test that only looks for an error is not enough, because the error of removed content is dropped: count the runs as well. Tests: `runtime-dom/src/tests/owner-first.test.tsx`, `contract/content-waits.test.ts`.
 
 ---
 
@@ -79,7 +88,7 @@ An effect that writes a signal it read during its first run re-runs NESTED insid
 
 ### An effect that reads a counter it also writes
 
-The write re-queues the effect, and the batch re-runs it up to `MAX_PASSES` (32) times before dropping it with only a generic MAX_PASSES console warning.
+The write re-queues the effect, and the batch re-runs it up to `MAX_PASSES` (64) times before dropping it with only a generic MAX_PASSES console warning.
   - Write a counter that exists for other readers with `.peek()`: `version.set(version.peek() + 1)`.
   - The symptom may not look like a loop: in `packages/fundamentals/charts/src/engine/canvas-host.tsx` each re-run called `draw()`, which cancelled the tween the first run started, so the animation snapped.
 
@@ -118,20 +127,11 @@ When wrapping an imperative engine (ProseMirror/TipTap, CodeMirror) in signals, 
 
 ---
 
-### Ternary short-circuit hides a signal read
-
-In `{() => touched() ? error() ?? '' : ''}`, `error()` is never read while `touched` is false, so the accessor never subscribes to it.
-  - If the validator sets `error` in the same batch that flips `touched`, the error never renders. Same for `cond && sig()`.
-  - Fix: read both first: `{() => { const t = touched(); const e = error(); return t ? e ?? '' : '' }}`.
-  - This is normal fine-grained reactivity (Solid, Preact signals, MobX behave the same). Not statically detectable without false positives. See `docs/src/content/docs/reactivity-rules.md` "Conditional Reads Hide Tracking".
-
----
-
 ### Dropping a schema error whose key matches no field
 
 Code that maps a validator's keyed errors onto a fixed field set must route unmatched keys, never drop them. "Matched no field" means invalid.
   - Adapters flatten nested issues to dot-path keys (`"address.city"`) and whole-form errors to `""`.
-  - `packages/fundamentals/form/src/use-form.ts`: `matchSchemaErrorForField(schemaErrors, name, fieldNames)` routes to the most specific registered field (an exact leaf field wins over its ancestor object field); `orphanSchemaErrorKeys` marks leftover keys as a form-level `submitError`. Both the submit `validate()` and blur paths use them.
+  - `packages/fundamentals/form/src/use-form.ts`: `matchSchemaErrorForField(schemaErrors, name, fieldNames)` routes to the most specific registered field (an exact leaf field wins over its ancestor object field); `orphanSchemaErrorKeys` marks leftover keys as the form's `error`. Both the submit `validate()` and blur paths use them.
   - Orphan detection must use the same match logic as routing (exact field, `nearestAncestorField`), or it flags already-routed leaf errors.
   - A declarative schema (Standard Schema or `@pyreon/validation` adapter) over a form with dot-path fields receives the nested value shape (`getSchemaInput` via `nestValues`); a plain `SchemaValidateFn` always gets the flat values.
   - `values()`/`onSubmit` stay flat (dot-path keys); `nestValues`/`flattenValues` convert. Limitation: types are flat, so a nested declarative schema needs an `as never` cast.
@@ -175,15 +175,28 @@ A function is always truthy, so `if (!has)` is dead code.
 (`props.hasOwnProperty(k)`, `props.toString()`, `` `${props}` ``): a component that receives any reactive (compiler-wrapped `_rp`) prop gets a NULL-prototype props object from `makeReactiveProps`, while a component with only static props gets the plain object it was passed. The prototype is call-site dependent, so the bug shows up on one usage and not another (`TypeError: props.hasOwnProperty is not a function`; the diagnose catalog maps it).
   - Use `Object.hasOwn(props, k)` or `k in props`, and `String(props.x)`. Spread, `Object.keys`, `in`, JSON and descriptor copying are unaffected.
   - Why: a per-instance getter on `{}` makes V8 build a new hidden class per component; the null prototype skips it (deep-tree mount −0.11 to −0.15 ms, 2026-11).
-  - The react/preact/vue-compat wrappers call `_compatProps` once per instance to re-link `Object.prototype` in place (getters stay live) — third-party code cannot be asked to use `Object.hasOwn`. solid/svelte-compat already hand the user component a rest-destructured copy. `nativeCompat` components keep Pyreon semantics.
+  - The vue-compat wrapper calls `_compatProps` once per instance to re-link `Object.prototype` in place (getters stay live) — third-party code cannot be asked to use `Object.hasOwn`. React- and preact-compat give each render an ordinary copy. solid/svelte-compat already hand the user component a rest-destructured copy. `nativeCompat` components keep Pyreon semantics.
 
 ---
 
 ### JSX spread on a component copies getter props by value
 
 An object spread fires every getter, so `<Comp {...source}>` would freeze reactive props.
-  - The compiler emits `<Comp {..._wrapSpread(source)}>` (`compiler/src/jsx.ts:handleJsxSpreadAttribute` + `native/src/lib.rs:handle_jsx_spread_attribute`). `_wrapSpread` (`core/src/props.ts`) re-brands getters as `_rp` thunks via `Reflect.ownKeys`; getter-free sources pass through unchanged. DOM-element spreads use `_applyProps` instead.
+  - The compiler emits `<Comp {..._wrapSpread(source)}>` (`compiler/src/jsx.ts:handleJsxSpreadAttribute` + `native/src/lib.rs:handle_jsx_spread_attribute`). `_wrapSpread` (`core/src/props.ts`) re-brands getters as `_rp` thunks via `Reflect.ownKeys`; getter-free sources pass through unchanged. An element takes `_wrapSpread(source, 1)`, or `_applyProps` on a template root (see the next entry).
   - Framework packages are not compiled by Pyreon's compiler, so a JSX spread there is a plain object spread; use `h(Comp, mergeProps(a, b))`.
+
+---
+
+### [FIXED, 2026-12] A spread on an element was live only on the template path (#5405)
+
+An element that does not compile to a template (an attribute after the spread, self-closing, a component child, a `key`, a spread below the root) reached `h()` with a plain `{...source}`, so every live attribute was read once, on mount and on hydration.
+  - One rule: a spread behaves like the same props by name. An object goes through `_wrapSpread(source, 1)` on the h() path and `_applyProps` on a template root; both resolve a getter's handler per event through `_liveAttr`. A dynamic ARGUMENT (`{...getInputProps()}`) can change its names, so it takes `_liveSpread`, never a template. The exception is an element that holds an `await` or `yield`: there the call is made once, where it stands.
+  - `h('input', { ...props })` in uncompiled code is still a plain object spread: pass the object itself, or `mergeProps(a, b)`.
+  - A handler BY NAME stays evaluated once (`onClick={debounce(save)}`); do not "fix" that to match.
+  - A getter over a whole object that is made anew tells EVERY reader of every change. Compare before writing: the same `value`, `checked` or `open` again undoes what the user did, the same `src` or HTML loads again (`contentOf` in `runtime-dom/src/props.ts`; `class`, `style` and HTML objects are made anew too, so compare what they say, not their identity). But compare ONLY when the object was made anew: when the value's own source changed, write it even if it is equal, as by name, or an app that corrects what the user types (`value: () => digits(text())`) leaves the wrong text in the field. An event may change both, and the binding then runs once, so a new object does not say that the value's own source stayed: let that source mark the change itself. `children` are built again and lose the typed text and the focus. Put them in a signal of their own, which tells its reader only about another value, filled by a binding that ends with the element. A `computed` does the same, but no mount bundle has it otherwise (0.9 kB).
+  - A getter that stands in for an attribute uses up one level of function: it must call a function value itself, or `title={props.title}` with an accessor writes the function's source text.
+  - Ask for a name with `Object.hasOwn`, never `in`: `'constructor' in {}` is true.
+  - When a feature has two emit paths, the table test runs every shape over both, on mount, hydration and the server, and on value, handler and removal. Locks: `runtime-dom/src/tests/element-spread.test.ts` + `.browser.test.tsx`, `compiler/src/tests/element-spread-emit.test.ts`.
 
 ---
 
@@ -191,11 +204,12 @@ An object spread fires every getter, so `<Comp {...source}>` would freeze reacti
 
 `result[key] = source[key]`, `{...a, ...b}`, `Object.assign` and rest-destructuring all fire getters and freeze reactive props.
   - Copy descriptors: use `mergeProps` / `splitProps` / `removeUndefinedProps` from `@pyreon/core`, or `Object.getOwnPropertyDescriptors` + `Object.defineProperty`. Never hand-roll a copy loop.
+  - A getter that joins two values reads BOTH when it is asked. The styler's class getter read the user's class live and kept the generated one from setup, so the next change of the user's class brought the first style back (#5430).
   - Write companion keys (`ref`, overrides) with `Object.defineProperty`; plain assignment to a getter-only key is a no-op (sloppy) or throws (strict).
   - Fixed instances: `rocketstyle` (`utils/attrs.ts`), `styler/src/forward.ts:buildProps`, `ui-core/src/utils.ts:omit`/`pick`, `kinetic/src/kinetic/createKineticComponent.tsx` (`splitProps` with `KINETIC_KEYS`; renderers pass `mergeProps(htmlProps, { ref, style })`). Test: `kinetic/src/__tests__/kinetic.browser.test.tsx`.
   - Compat component wrappers too: `solid-compat` and `svelte-compat` stripped their internal child-instance symbol with a rest-destructure, so every getter prop from a Pyreon-native parent froze at mount (now `splitProps(props, [_CHILD_INSTANCE])[1]`, which also keeps `Object.prototype`). Test: `*-compat/src/tests/reactive-props-wrapper.test.ts`.
   - The runtime's own children merge too: `mountComponent` was fixed to `mergeProps` but `hydrateComponent` kept `{ ...vnode.props, children }`, so `h(Inner, props, 'label')` (a component forwarding its own getter props with a positional child) stayed live when mounted and froze when hydrated. Both now call ONE builder, `componentProps` (`runtime-dom/src/mount.ts`). Rule: when mount and hydrate do the same job, share the function — a fix to one copy leaves the other open. Compiled JSX does not reach this branch with a getter (`_wrapSpread`; the automatic runtime puts children in props). Tests: `runtime-dom/src/tests/hydrate-children-merge-getters{,.browser}.test.tsx`.
-  - The same split hit user teardown callbacks: `mountComponent` caught a throwing `onUnmount` (log + `reportError`), `hydrateComponent` ran the hooks bare, so removing a hydrated `<For>` row whose component threw escaped as "Unhandled effect error" and left the rows on screen. The class is wider than the hooks: any USER code a teardown reaches can throw (an `onMount` cleanup, an `onCleanup` in `onMount` that `scope.stop()` runs, a ref callback receiving `null`, an effect's cleanup), and before the fix several of them aborted the teardown on BOTH paths. Rule: every teardown step that can reach user code continues past a throw and reports it. Mechanism: guard at the SOURCE, where the user code runs, not in the loops that reach it (a loop guard covers one shape and hides nothing new): `guardTeardown` / `releaseRef` (`runtime-dom/src/teardown.ts`) for unmount hooks, `onMount` cleanups and ref releases (callback refs, an object ref's `current` setter; a falsy ref is no ref and is never touched); `EffectScope.stop()` guards each registered cleanup (`reactivity/src/scope.ts`, reported through the effect error handler, so as `phase: 'effect'` with no component name); effect cleanups were already guarded. Test: `runtime-dom/src/tests/hydrate-unmount-hook-throw.test.tsx` (every source × mount and hydrate × row removed, list cleared, root disposed).
+  - The same split hit user teardown callbacks: `mountComponent` caught a throwing `onUnmount` (log + `reportError`), `hydrateComponent` ran the hooks bare, so removing a hydrated `<For>` row whose component threw escaped as "Unhandled effect error" and left the rows on screen. The class is wider than the hooks: any USER code a teardown reaches can throw (an `onMount` cleanup, an `onCleanup` in `onMount` that `scope.dispose()` runs, a ref callback receiving `null`, an effect's cleanup), and before the fix several of them aborted the teardown on BOTH paths. Rule: every teardown step that can reach user code continues past a throw and reports it. Mechanism: guard at the SOURCE, where the user code runs, not in the loops that reach it (a loop guard covers one shape and hides nothing new): `guardTeardown` / `releaseRef` (`runtime-dom/src/teardown.ts`) for unmount hooks, `onMount` cleanups and ref releases (callback refs, an object ref's `current` setter; a falsy ref is no ref and is never touched); `EffectScope.dispose()` guards each registered cleanup (`reactivity/src/scope.ts`, reported through the effect error handler, so as `phase: 'effect'` with no component name); effect cleanups were already guarded. Test: `runtime-dom/src/tests/hydrate-unmount-hook-throw.test.tsx` (every source × mount and hydrate × row removed, list cleared, root disposed).
   - The same freeze hides in other shapes (fixed in `@pyreon/elements`): body/parameter destructures; render-prop objects built with eager reads (pass `_rp(() => active())` so `aria-expanded` stays live without re-rendering the trigger); styling bundles computed at setup (`elements/src/utils.ts:hasGetterProps` switches to an accessor bundle that `styler/src/styled.tsx` treats as a reactive axis, bypassing class caches and CPSE via `isReactiveEl`/`bypassElCacheAndCpse`); slot-existence checks at setup (run the body in an accessor when slots are getters).
   - A reactive list body must not return fully keyed vnode arrays built from plain props: `mountKeyedList` never re-renders surviving keys, so the rows freeze. A value a hand-written `h()` row reads EAGERLY (`h('li', { key }, row.label())`) is captured once per key, exactly as in a `<For>` row; make it an accessor (`() => row.label()`). Compiled JSX gets the accessor from the compiler, wherever the JSX sits (see "A JSX-building expression the emit slices" below).
   - Tests: `elements/src/__tests__/reactive-prop-class.test.tsx`, `reactive-prop-class-sweep.browser.test.tsx`.

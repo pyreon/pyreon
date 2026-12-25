@@ -1,0 +1,314 @@
+/**
+ * `routeRules` globs in the path languages of the hosts, and those languages
+ * read back: `_headers` and `netlify.toml` (`*`, `:name`), `vercel.json`
+ * (`path-to-regexp`) and Vercel's `routes` (regular expressions).
+ */
+import { escapeRegExp, globSegments } from '../route-globs'
+
+// ─── Written ────────────────────────────────────────────────────────────────
+
+/**
+ * A glob as `_headers` paths: `*` is a `:placeholder` (one segment), `**` is
+ * any text, and nothing at all, which is a path of its own.
+ */
+export function splatPaths(base: string, glob: string): string[] {
+  const segments = globSegments(glob)
+  const path = (parts: readonly string[]): string =>
+    `${base}${parts.map((s, i) => `/${s === '**' ? '*' : s === '*' ? `:s${i}` : s}`).join('')}`
+  const out = new Set<string>()
+  for (const parts of segments.includes('**') ? [segments, segments.filter((s) => s !== '**')] : [segments]) {
+    const written = path(parts)
+    if (written !== '') out.add(written)
+    if (!written.endsWith('*')) out.add(`${written}/`)
+  }
+
+  return [...out]
+}
+
+/**
+ * A glob as a regular expression for the text after a path's first `/`: the
+ * language of `matchesServedPath`. Written as `/(…)` it is a valid `source` of
+ * `vercel.json`, which takes an expression in parentheses only.
+ */
+export function globTail(base: string, glob: string): string {
+  const segments = [...globSegments(base), ...globSegments(glob)]
+  if (segments.length === 0) return '(?:index\\.html)?'
+  const named = segments.findIndex((segment) => segment !== '**')
+  if (named === -1) return '.*'
+  const rest = segments
+    .slice(named)
+    .map((segment) => (segment === '**' ? '(?:/[^/]+)*' : segment === '*' ? '/[^/]+' : `/${escapeRegExp(segment)}`))
+    .join('')
+
+  return `${named === 0 ? '' : '(?:[^/]+/)*'}${rest.slice(1)}(?:/(?:index\\.html)?|\\.html)?`
+}
+
+// ─── Read back ──────────────────────────────────────────────────────────────
+
+const NEVER = /(?!)/
+
+/** A path of `_headers` or `netlify.toml`. */
+export function splatPattern(path: string): RegExp {
+  const parts = path.split(/(\*|:\w+)/)
+
+  return new RegExp(`^${parts.map((part, i) => (i % 2 === 0 ? escapeRegExp(part) : part === '*' ? '.*' : '[^/]+')).join('')}$`)
+}
+
+/** The index of the `)` that closes the `(` at `open`, or -1. */
+function closing(source: string, open: number): number {
+  let depth = 0
+  for (let i = open; i < source.length; i++) {
+    if (source[i] === '\\') i++
+    else if (source[i] === '(') depth++
+    else if (source[i] === ')' && --depth === 0) return i
+  }
+
+  return -1
+}
+
+/**
+ * A `source` of `vercel.json`, or a `src` of its `routes`, which starts with
+ * `^`. One this cannot read matches nothing.
+ */
+export function vercelPattern(source: string): RegExp {
+  let out = ''
+  for (let i = 0; i < source.length && !source.startsWith('^'); ) {
+    const slash = source[i] === '/' ? '/' : ''
+    let end = i + slash.length
+    const name = /^:\w+/.exec(source.slice(end))?.[0]
+    end += name?.length ?? 0
+    let inner = name === undefined ? '' : '[^/]+'
+    if (source[end] === '(') {
+      const close = closing(source, end)
+      if (close === -1) return NEVER
+      inner = source.slice(end + 1, close)
+      end = close + 1
+    }
+    if (inner === '') {
+      if (source[i] === '\\') i++
+      out += escapeRegExp(source[i] ?? '')
+      i++
+      continue
+    }
+    const repeat = /^[*+?]/.exec(source.slice(end))?.[0] ?? ''
+    out += `(?:${slash}(?:${inner}))${repeat}`
+    i = end + repeat.length
+  }
+  try {
+    return new RegExp(source.startsWith('^') ? source : `^${out}$`)
+  } catch {
+    return NEVER
+  }
+}
+
+// ─── As parts ───────────────────────────────────────────────────────────────
+
+/**
+ * A path, segment by segment: names, and the three below. A `/` at its end is
+ * an empty name.
+ */
+export type Parts = readonly string[]
+
+/** One name, whichever. No name has a `/` in it. */
+const ONE = '/one'
+/** Any number of names, none too. */
+const NAMES = '/names'
+/** Any text: one name or more, or only the `/` before it. */
+const REST = '/rest'
+
+/** `path` with its encoded names as a person writes them, as in the globs. */
+export const decodedPath = (path: string): string =>
+  path.replace(/[^/]*%[^/]*/g, (name) => {
+    try {
+      const text = decodeURIComponent(name)
+
+      return text.includes('/') ? name : text
+    } catch {
+      return name
+    }
+  })
+
+/** `path` split at each `/`, each part read by `read`; `null` when one cannot be. */
+function readParts(path: string, read: (part: string) => string | null): Parts | null {
+  if (!path.startsWith('/')) return null
+  const parts = path.split('/').slice(1).map(read)
+
+  return parts.includes(null) ? null : (parts as string[])
+}
+
+/** A path of `_headers` or `netlify.toml`; `null` for one with a wildcard inside a name. */
+export const splatParts = (path: string): Parts | null =>
+  readParts(path, (part) => (part === '*' ? REST : /^:\w+$/.test(part) ? ONE : /[*:]/.test(part) ? null : part))
+
+/** The glob {@link globTail} wrote `tail` for. */
+function globOfTail(tail: string): string | null {
+  const glob = `/${tail === '.*' ? '**' : tail.replace(/\(\?:(?:index\\\.html\)|\/\(\?:index\\\.html\)\?\|\\\.html\))\?$/, '')}`
+    .replace(/^\/\(\?:\[\^\/\]\+\/\)\*/, '/**/')
+    .replaceAll('(?:/[^/]+)*', '/**')
+    .replaceAll('[^/]+', '*')
+    .replace(/\\(.)/g, '$1')
+
+  return globTail('', glob) === tail ? glob : null
+}
+
+/** One part of a `source` of `vercel.json`. */
+function readSourcePart(part: string): string | null {
+  if (/^(?::\w+)?\(\.\*\)$/.test(part)) return REST
+  if (/^:\w+$/.test(part)) return ONE
+  if (/^:\w+\*$/.test(part)) return NAMES
+
+  return /^(?:[^(){}:*+?\\]|\\.)*$/.test(part) ? part.replace(/\\(.)/g, '$1') : null
+}
+
+/** A `source` of `vercel.json` or a `src` of its `routes`; `null` for one with an expression of its own. */
+export function vercelParts(source: string): readonly Parts[] | null {
+  const src = /^\^(\/.*)\$$/.exec(source)?.[1]
+  const parts =
+    src === undefined
+      ? readParts(source, readSourcePart)
+      : readParts(src, (part) => (/^(?:\.\*|\(\.\*\))$/.test(part) ? REST : /^[\w%~-]*$/.test(part) ? part : null))
+  if (parts !== null) return [parts]
+  const glob = globOfTail(/^\/\((.*)\)$/.exec(source)?.[1] ?? '(')
+
+  return glob === null ? null : globParts(glob, true)
+}
+
+/**
+ * The URLs of the pages of a glob, one entry for each form: with and without a
+ * `/` at the end and, where the host serves a page by the name of its `file`
+ * too, as `/a/index.html` and `/a.html`.
+ */
+export function globParts(glob: string, file: boolean): readonly Parts[] {
+  const parts = globSegments(glob).map((segment) => (segment === '**' ? NAMES : segment === '*' ? ONE : segment))
+  const named = [...parts]
+  while (named.at(-1) === NAMES) named.pop()
+  const page = named.pop()
+  const pages = file ? [[...parts, 'index.html'], ...(page === undefined || page === ONE ? [] : [[...named, `${page}.html`]])] : []
+
+  return [parts, [...parts, ''], ...pages]
+}
+
+/** `parts` as a glob. */
+export const globOf = (parts: Parts): string => `/${parts.map((part) => (part === ONE ? '*' : part.startsWith('/') ? '**' : part)).join('/')}`
+
+/** Whether `parts` are for every URL. */
+export const isEverything = (parts: Parts): boolean => parts.length === 1 && parts[0] === REST
+
+/** Whether a `source` has `:name`, `(…)` or both at `at`, and `?` or `*` behind it. */
+function hasOptionalGroup(source: string, at: number): boolean {
+  const name = /^:\w+/.exec(source.slice(at))?.[0] ?? ''
+  const open = at + name.length
+  const end = source[open] === '(' ? closing(source, open) + 1 : open
+
+  return end > at && /^[?*]/.test(source.slice(end))
+}
+
+/**
+ * Of a path that cannot be read, the text all its URLs start with, and URLs
+ * under it as parts: together they stand for more than the path is for.
+ */
+export function startOf(path: string): { start: string; parts: readonly Parts[] } {
+  const isRegExp = path.startsWith('^')
+  const [, text = '', next = ''] = (isRegExp ? /^\^([^(:*^$.\\{?+[|]*)(.?)/ : /^([^(:*.\\{?+]*)(.?)/).exec(path) ?? []
+  // What `?`, `{0,1}` and, in a regular expression, `*` stand behind may be missing. In a
+  // `source` the `/` in front of a group is missing with it: `/a/:b?` is for `/a` too.
+  const isOptional = next === '?' || next === '{' || (isRegExp ? next === '*' : text.endsWith('/') && hasOptionalGroup(path, text.length))
+  const start = isRegExp && path.includes('|') ? '' : isOptional ? text.slice(0, -1) : text
+  const names = start.split('/').slice(1)
+  const last = names.pop() ?? ''
+  const cut = `${last}${ANY_SEGMENT}`
+
+  return { start, parts: [[...names, last], [...names, last, REST], [...names, cut], [...names, cut, REST]] }
+}
+
+/** A name no app uses, for a segment that can have any. */
+export const ANY_SEGMENT = 'zero-any-page'
+
+/** The places in `parts` a reader is at when it stands before the one at `at`. */
+const before = (parts: Parts, at: number): number[] => (parts[at] === NAMES ? [at, ...before(parts, at + 1)] : [at])
+
+/** The places after `name` was read at `at`. */
+function after(parts: Parts, at: number, name: string): number[] {
+  const part = parts[at]
+  if (part === REST) return [at, ...before(parts, at + 1)]
+  if (part === name || (part === ONE && name !== '')) return before(parts, at + 1)
+
+  return part === NAMES && name !== '' ? before(parts, at) : []
+}
+
+/**
+ * One URL of every kind `patterns` can tell apart, at any depth: whatever
+ * comes behind two URLs of one kind, the same patterns match both. So what
+ * each of these URLs shows is true of every URL there is. `null` when there are
+ * more than `limit`.
+ */
+export function urlKinds(patterns: readonly Parts[], limit = 4000): string[] | null {
+  const urls: string[] = []
+  const seen = new Set<string>()
+  const open = [{ url: '', at: patterns.map((parts) => before(parts, 0)) }]
+  for (const { url, at } of open) {
+    // Any name but these does what `ANY_SEGMENT` does here.
+    const names = at.flatMap((places, i) => places.map((place) => patterns[i]?.[place] ?? '')).filter((part) => !part.startsWith('/'))
+    for (const name of new Set([ANY_SEGMENT, ...names, ''])) {
+      const next = at.map((places, i) => [...new Set(places.flatMap((place) => after(patterns[i] as Parts, place, name)))].sort((a, b) => a - b))
+      const kind = `${name === ''}${JSON.stringify(next)}`
+      if (seen.has(kind)) continue
+      if (urls.length === limit) return null
+      seen.add(kind)
+      urls.push(`${url}/${name}`)
+      if (name !== '') open.push({ url: `${url}/${name}`, at: next })
+    }
+  }
+
+  return urls
+}
+
+/** The paths both `a` and `b`, which have no `REST`, are for. */
+function common(a: Parts, b: Parts): Parts[] {
+  const [x, ...restOfA] = a
+  const [y, ...restOfB] = b
+  if (y === NAMES && x !== NAMES) return common(b, a)
+  if (x === NAMES) {
+    const one = y === NAMES ? common(a, restOfB).map((parts) => [NAMES, ...parts]) : y === undefined || y === '' ? [] : common(a, restOfB).map((parts) => [y, ...parts])
+
+    return [...common(restOfA, b).map((parts) => (y === NAMES ? [NAMES, ...parts] : parts)), ...one]
+  }
+  if (x === undefined || y === undefined) return x === y ? [[]] : []
+  const name = x === y || (y === ONE && x !== '') ? x : x === ONE && y !== '' ? y : null
+
+  return name === null ? [] : common(restOfA, restOfB).map((parts) => [name, ...parts])
+}
+
+const listOf = (parts: Parts): string => parts.join('\n')
+
+/** The paths a rule for `parts` has in common with the pages of `glob`: whole `globs` where it is for every form of their pages, else single `paths`. */
+export function commonPaths(parts: Parts, glob: string, file: boolean): { globs: string[]; paths: Parts[] } {
+  const names = parts.flatMap((part) => (part === REST ? [ONE, NAMES] : [part]))
+  const forms = parts.at(-1) === REST ? [names, [...names, ''], [...parts.slice(0, -1), '']] : [names]
+  const found = new Map<string, Parts>()
+  for (const a of forms) for (const b of globParts(glob, file)) for (const both of common(a, b)) if (both.length > 0) found.set(listOf(both), both)
+  const globs: string[] = []
+  for (const both of [...found.values()]) {
+    const pages = globParts(globOf(both), file)
+    if (both.at(-1) === '' || !pages.every((page) => found.has(listOf(page)))) continue
+    globs.push(globOf(both))
+    for (const page of pages) found.delete(listOf(page))
+  }
+
+  return { globs, paths: [...found.values()] }
+}
+
+/** `parts` as paths of `_headers`, where a `*` is any text and `/a/*` has `/a/` with it. */
+export function splatsOf(parts: Parts): string[] {
+  let paths = ['']
+  for (const [i, part] of parts.entries()) {
+    if (part === NAMES) paths = parts[i - 1] === ONE ? paths.map((path) => path.replace(/:s\d+$/, '*')) : paths.flatMap((path) => [`${path}/*`, path])
+    else paths = paths.map((path) => `${path}/${part === ONE ? `:s${i}` : part}`)
+  }
+
+  return paths.filter((path) => path !== '')
+}
+
+/** `parts` as a `source` of `vercel.json`. */
+export const sourceOfParts = (parts: Parts): string =>
+  `/${parts.map((part, i) => (part === ONE ? `:s${i}` : part === NAMES ? `:s${i}*` : part.replace(/[(){}:*+?\\]/g, '\\$&'))).join('/')}`

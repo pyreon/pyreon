@@ -157,7 +157,7 @@ client.setMutationDefaults(['add-item'], {
   onSuccess: () => client.invalidateQueries({ queryKey: ['items'] }),
 })
 
-const add = useMutation({ mutationKey: ['add-item'] }) // note: an options object, not a function
+const add = useMutation<unknown, Error, string>({ mutationKey: ['add-item'] }) // note: an options object, not a function
 add.mutate('milk')
 ```
 

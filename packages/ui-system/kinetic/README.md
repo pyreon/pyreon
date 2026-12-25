@@ -51,7 +51,7 @@ Returns a renderable Pyreon component with chain methods. Default mode: **transi
 
 Every method returns a new component (immutable). The tag generic flows through, preserving HTML attribute types.
 
-```ts
+```text
 // Inline style-based config
 .enter(styles)            // CSSProperties at enter start
 .enterTo(styles)          // CSSProperties after first frame
@@ -68,7 +68,7 @@ Every method returns a new component (immutable). The tag generic flows through,
 .preset(preset)
 
 // Behaviour
-.config({ appear, unmount, timeout, ... })
+.config({ appear, unmount, timeoutMs: timeout, ... })
 .on({ onEnter, onAfterEnter, onLeave, onAfterLeave })
 
 // Mode switches
@@ -106,7 +106,7 @@ const FancyAccordion = kinetic('section').collapse({
 Staggered entrance/exit for child elements.
 
 ```tsx
-const StaggerList = kinetic('ul').preset(slideUp).stagger({ interval: 75 })
+const StaggerList = kinetic('ul').preset(slideUp).stagger({ intervalMs: 75 })
 
 <StaggerList show={isVisible}>
   <li key="1">Item 1</li>
@@ -167,17 +167,26 @@ const TailwindFade = kinetic('div')
 
 ## Composition with rocketstyle
 
-Kinetic and rocketstyle compose naturally:
+Let kinetic animate a box, and put the styled component inside:
 
-```ts
-import rocketstyle from '@pyreon/rocketstyle'
+```tsx
+import { Element } from '@pyreon/elements'
+import { fade, kinetic } from '@pyreon/kinetic'
+import { signal } from '@pyreon/reactivity'
+import { rocketstyle } from '@pyreon/rocketstyle'
 
-const Button = rocketstyle()({ component: 'button', name: 'Button' })
-  .theme({ primaryColor: 'blue' })
+const Button = rocketstyle()({ name: 'Button', component: Element })
+  .attrs({ tag: 'button' })
+  .states({ primary: { backgroundColor: 'blue' }, danger: { backgroundColor: 'red' } })
 
-const AnimatedButton = kinetic(Button).preset(fade)
-// Has BOTH rocketstyle dimension props AND kinetic show/lifecycle props
-<AnimatedButton show={isVisible} state="primary" size="large">Click me</AnimatedButton>
+const FadeBox = kinetic('div').preset(fade)
+
+const isVisible = signal(true)
+const example = (
+  <FadeBox show={() => isVisible()}>
+    <Button state="primary">Click me</Button>
+  </FadeBox>
+)
 ```
 
 ## Built-in presets
@@ -233,7 +242,7 @@ function Reveal(props) {
 ## Gotchas
 
 - **Animations run on the GPU compositor thread** only when you animate `transform` / `opacity` / `filter`. Animating `width` / `height` / `top` / `left` falls back to the main thread and may jank.
-- **Stagger `interval` is per-CHILD**, not total duration. Five children at 75ms = 375ms total stagger window.
+- **Stagger `intervalMs` is per-CHILD**, not total duration. Five children at 75ms = 375ms total stagger window.
 - **Group mode needs keyed children.** Without `key=`, a child is tracked by its position (dev warning), so a change animates the wrong row. Rows that stay keep their element, as `<For>` rows do: drive changing row content from signals.
 - **SSR initial-hidden Transitions break true-unmount semantics.** See SSR / SSG section above — opt out by driving mount/unmount yourself.
 - **Reduced-motion skips visuals but still fires callbacks.** Don't rely on the animation completing for state machine progression — use callbacks.

@@ -13,7 +13,7 @@
 import { describe, expect, it } from 'vitest'
 import { compareBuildPaths, createModuleIndex, exportedValueNames } from '../module-index'
 import { parseSync } from 'oxc-parser'
-import { transform } from './first-party-plugins'
+import { transformOrRefusal } from './first-party-plugins'
 
 type Target = 'swift' | 'kotlin'
 
@@ -25,7 +25,7 @@ function build(files: Record<string, string>, compiled?: string[]) {
   for (const target of ['swift', 'kotlin'] as const) {
     const moduleIndex = createModuleIndex({ readModule, compiledModules: inputs })
     for (const p of inputs) {
-      const r = transform(files[p]!, { target, filename: p, moduleIndex })
+      const r = transformOrRefusal(files[p]!, { target, filename: p, moduleIndex })
       out[p] ??= {} as Record<Target, { code: string; warnings: string[] }>
       out[p]![target] = { code: r.code, warnings: r.warnings }
     }
@@ -63,8 +63,17 @@ describe('an import whose re-export chain ends where native code cannot follow i
     }
   })
 
+  it('a barrel can have any number of `export *`: the last one is followed like the first', () => {
+    const parts = Array.from({ length: 12 }, (_, i) => `part${i}`)
+    const files = Object.fromEntries(parts.map((name) => [`/app/src/${name}.ts`, `export const ${name} = 1`]))
+    const built = build({ ...files, '/app/src/Panel.tsx': PANEL, '/app/src/barrel.ts': [...parts, 'Panel'].map((name) => `export * from './${name}'`).join('\n'), '/app/src/App.tsx': USES('./barrel') })
+    for (const target of ['swift', 'kotlin'] as const) expect(built['/app/src/App.tsx']![target].warnings, target).toEqual([])
+  })
+
   it('a home .tsx outside the build input set is named as not compiled by THIS build (a .ts home says only .tsx is emitted)', () => {
     const built = build({ '/lib/Panel.tsx': PANEL, '/app/src/App.tsx': USES('../../lib/Panel') }, ['/app/src/App.tsx'])
+    // `<Panel>` is read and nothing declares it natively: the file is refused (no code), with this reason.
+    expect(built['/app/src/App.tsx']!.swift.code).toBe('')
     expect(built['/app/src/App.tsx']!.swift.warnings.join('\n')).toContain(
       "`Panel` is imported from '../../lib/Panel', which this build does not compile (it is outside the build's source directory), so no native file declares the component `Panel`",
     )

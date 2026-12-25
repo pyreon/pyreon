@@ -1,4 +1,5 @@
 import * as Y from 'yjs'
+import { databaseFor, isStillNoted, linkTo } from './user-doc'
 import type { YjsCrdtDoc } from './yjs-adapter'
 
 export interface YjsPersistence {
@@ -7,11 +8,12 @@ export interface YjsPersistence {
    * this BEFORE creating `syncedSignal`s, so create-if-missing sees the
    * persisted value rather than racing a fresh seed against the async load.
    * Rejects with a `[Pyreon]` error when IndexedDB cannot be opened (no
-   * IndexedDB, private mode, quota) or when `destroy()` runs before the load.
+   * IndexedDB, private mode, quota) or when `dispose()` or a sign-out comes
+   * before the load finished.
    */
   whenSynced: Promise<void>
   /** Stop persisting and close the IndexedDB connection. */
-  destroy(): Promise<void>
+  dispose(): Promise<void>
 }
 
 // ─── Storage layout ──────────────────────────────────────────────────────────
@@ -43,7 +45,7 @@ function persistError(dbName: string, what: string, cause?: unknown): Error {
   )
 }
 
-function openDatabase(dbName: string): Promise<IDBDatabase> {
+function openDatabase(name: string, dbName: string): Promise<IDBDatabase> {
   if (typeof indexedDB === 'undefined') {
     return Promise.reject(persistError(dbName, 'IndexedDB is not available in this environment'))
   }
@@ -51,7 +53,7 @@ function openDatabase(dbName: string): Promise<IDBDatabase> {
   return new Promise<IDBDatabase>((resolve, reject) => {
     // No version: an existing database opens at its own version (1), a new
     // one is created at version 1 by the upgrade below.
-    const request = indexedDB.open(dbName)
+    const request = indexedDB.open(name)
     request.onupgradeneeded = () => {
       // Only ever runs for a new, empty database (see above).
       request.result.createObjectStore(UPDATES, { autoIncrement: true })
@@ -92,26 +94,32 @@ function readInto(
   }
 }
 
-/** One doc bound to one database, from the first open to `destroy()`. */
-class IndexedDbPersistence implements YjsPersistence {
+/** One doc bound to one database, from the first open to `dispose()`. */
+class IndexedDbPersistence {
   readonly whenSynced: Promise<void>
   readonly #yDoc: Y.Doc
+  /** The database of this user, and what the app calls it. */
+  readonly #name: string
   readonly #dbName: string
+  /** False once a sign-out deletes it: the doc on this page is then of the user who left. */
+  readonly #isStillTheirs: () => boolean
   /** Null while opening, and after another tab or the browser closed it. */
   #db: IDBDatabase | null = null
   #isReconnecting = false
   /** The stored state is in the doc, and the doc's state is stored. */
   #loaded = false
-  #destroyed = false
+  #disposed = false
   /** Entries in the store, as far as this connection knows. */
   #stored = 0
   #compactTimer: ReturnType<typeof setTimeout> | null = null
 
-  constructor(yDoc: Y.Doc, dbName: string) {
+  constructor(yDoc: Y.Doc, name: string, dbName: string, isStillTheirs: () => boolean) {
     this.#yDoc = yDoc
+    this.#name = name
     this.#dbName = dbName
+    this.#isStillTheirs = isStillTheirs
     yDoc.on('update', this.#onUpdate)
-    yDoc.on('destroy', this.destroy)
+    yDoc.on('destroy', this.dispose)
     this.whenSynced = this.#connect().catch((error: unknown) => {
       // Not persisting: release the doc listeners now.
       this.#stop()
@@ -122,12 +130,10 @@ class IndexedDbPersistence implements YjsPersistence {
     this.whenSynced.catch(() => undefined)
   }
 
-  /** Bound, so it can be handed over on its own: `onCleanup(persist.destroy)`. */
-  readonly destroy = (): Promise<void> => {
-    this.#destroyed = true
+  /** Bound: the doc and the sign-out call it on its own. */
+  readonly dispose = (): void => {
+    this.#disposed = true
     this.#stop()
-
-    return Promise.resolve()
   }
 
   readonly #onUpdate = (update: Uint8Array, origin: unknown): void => {
@@ -147,7 +153,7 @@ class IndexedDbPersistence implements YjsPersistence {
   /** Listeners off, timer cleared, connection closed once its pending writes finish. */
   #stop(): void {
     this.#yDoc.off('update', this.#onUpdate)
-    this.#yDoc.off('destroy', this.destroy)
+    this.#yDoc.off('destroy', this.dispose)
     if (this.#compactTimer !== null) {
       clearTimeout(this.#compactTimer)
       this.#compactTimer = null
@@ -166,8 +172,8 @@ class IndexedDbPersistence implements YjsPersistence {
   }
 
   async #connect(): Promise<void> {
-    const conn = await openDatabase(this.#dbName)
-    let closed = this.#destroyed
+    const conn = await openDatabase(this.#name, this.#dbName)
+    let closed = this.#disposed
     // Another tab deleting or upgrading the database (`versionchange`): step
     // aside so it is not blocked. The browser closing the connection itself
     // (`close`, for example when site data is cleared): it is unusable. Either
@@ -180,16 +186,16 @@ class IndexedDbPersistence implements YjsPersistence {
       if (!closed) {
         await this.#load(conn, () => {
           this.#loaded = true
-          this.#db = closed || this.#destroyed ? null : conn
+          this.#db = closed || this.#disposed ? null : conn
         })
       }
     } catch (error) {
       this.#release(conn)
       throw persistError(this.#dbName, 'could not load the stored state', error)
     }
-    if (this.#destroyed) {
+    if (this.#disposed) {
       conn.close()
-      throw persistError(this.#dbName, 'destroyed before the stored state was loaded')
+      throw new Error(`[Pyreon] persistViaIndexedDB("${this.#dbName}"): disposed before the stored state was loaded.`)
     }
   }
 
@@ -221,10 +227,16 @@ class IndexedDbPersistence implements YjsPersistence {
     if (this.#isReconnecting) {
       return
     }
+    // Storing the doc again would bring back what the sign-out deleted.
+    if (!this.#isStillTheirs()) {
+      this.#stop()
+
+      return
+    }
     this.#isReconnecting = true
     void this.#connect()
       .catch((error: unknown) => {
-        if (!this.#destroyed) {
+        if (!this.#disposed) {
           this.#report('could not reopen IndexedDB', error)
         }
         this.#stop()
@@ -288,11 +300,15 @@ class IndexedDbPersistence implements YjsPersistence {
  *
  * Another tab deleting or upgrading the database (`versionchange`) closes this
  * connection so it never blocks that tab; the next edit reopens it and stores
- * the whole doc again. `destroy()` (or destroying the Y.Doc) removes the
+ * the whole doc again, unless a sign-out deleted it. `dispose()` (or destroying the Y.Doc) removes the
  * listeners and closes the connection.
  *
  * Browser-only: it opens the IndexedDB connection on call (importing this
  * module under Node/SSR is safe). Without IndexedDB, `whenSynced` rejects.
+ *
+ * What is stored belongs to the signed-in user, unless `doc` was made with
+ * `perUser: false`: `resetScope('user')` stops persisting and deletes the
+ * database, and the next user gets one of their own.
  *
  * @example
  * const doc = createYjsDoc()
@@ -301,5 +317,26 @@ class IndexedDbPersistence implements YjsPersistence {
  * const title = syncedSignal({ doc, key: 'title', initial: 'Untitled' })
  */
 export function persistViaIndexedDB(doc: YjsCrdtDoc, dbName: string): YjsPersistence {
-  return new IndexedDbPersistence(doc.yDoc, dbName)
+  const name = databaseFor(doc, dbName)
+  if (name === null) {
+    const whenSynced = Promise.reject(
+      new Error(
+        `[Pyreon] persistViaIndexedDB("${dbName}"): another tab signed the user of this page out, so nothing is stored. The page is about to load again.`,
+      ),
+    )
+    whenSynced.catch(() => undefined)
+
+    return { whenSynced, dispose: () => Promise.resolve() }
+  }
+  const persistence = new IndexedDbPersistence(doc.yDoc, name, dbName, () => isStillNoted(doc, name))
+  const stop = linkTo([doc], persistence.dispose)
+
+  return {
+    whenSynced: persistence.whenSynced,
+    dispose() {
+      stop()
+
+      return Promise.resolve()
+    },
+  }
 }

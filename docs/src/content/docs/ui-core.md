@@ -1,9 +1,9 @@
 ---
 title: UI Core
-description: The PyreonUI provider, mode resolution, CSS-variables theming, and shared foundation for the Pyreon UI system.
+description: PyreonUI gives your theme and the light or dark mode to every component of the Pyreon UI system.
 ---
 
-`@pyreon/ui-core` is the foundation layer of the Pyreon UI system. It ships `PyreonUI` — a single provider that replaces the old three-provider split (theme + mode + config) — plus reactive mode resolution (`useMode`), an opt-in CSS-variables theming mode, the `init()` escape hatch for non-provider environments, and the zero-dependency utilities every other UI package builds on.
+`@pyreon/ui-core` holds `PyreonUI`, the component that gives a theme and a colour mode to everything inside it. Put it once around an app that uses [rocketstyle](/docs/rocketstyle), [elements](/docs/elements), [unistyle](/docs/unistyle) or a theme with [styler](/docs/styler). The package also has a theming mode built on CSS variables and the small helpers that the other UI packages share.
 
 <PackageBadge name="@pyreon/ui-core" href="/docs/ui-core" />
 
@@ -12,90 +12,77 @@ description: The PyreonUI provider, mode resolution, CSS-variables theming, and 
 :::code-group
 
 ```bash [npm]
-npm install @pyreon/ui-core
+npm install @pyreon/ui-core @pyreon/unistyle
 ```
 
 ```bash [bun]
-bun add @pyreon/ui-core
+bun add @pyreon/ui-core @pyreon/unistyle
 ```
 
 ```bash [pnpm]
-pnpm add @pyreon/ui-core
+pnpm add @pyreon/ui-core @pyreon/unistyle
 ```
 
 ```bash [yarn]
-yarn add @pyreon/ui-core
+yarn add @pyreon/ui-core @pyreon/unistyle
 ```
 
 :::
 
+`@pyreon/unistyle` has the screen sizes for your theme and turns theme values into CSS. `@pyreon/reactivity`, which the example below also imports, is already in every Pyreon app.
+
 ## Quick Start
 
-Wrap your app in a single `PyreonUI` provider. It wires the theme, the color mode, and the internal config context in one component — no separate `init()` call, no nested providers.
+```tsx title="src/App.tsx"
+import { useColorMode } from '@pyreon/core'
+import { signal } from '@pyreon/reactivity'
+import { PyreonUI, useThemeValue } from '@pyreon/ui-core'
+import { breakpoints } from '@pyreon/unistyle'
 
-```tsx
-import { PyreonUI, useMode } from '@pyreon/ui-core'
-import { enrichTheme } from '@pyreon/unistyle'
+const theme = {
+  ...breakpoints,
+  color: { accent: '#0c857b', danger: '#dc2626' },
+}
 
-const theme = enrichTheme({
-  colors: { primary: '#3b82f6', secondary: '#6366f1' },
-  fonts: { body: 'Inter, sans-serif' },
-})
+const chosen = signal<'light' | 'dark'>('light')
 
-const App = () => (
-  <PyreonUI theme={theme} mode="system">
-    <MyApp />
-  </PyreonUI>
-)
+function Header() {
+  const mode = useColorMode()
 
-// useMode() returns the CURRENT resolved mode ("light" | "dark") — a
-// snapshot, not an accessor. Components run once, so call it INSIDE a
-// reactive scope (a JSX accessor) to track it — calling it once at setup
-// and caching the string in a const would freeze the badge at whatever
-// mode was active on first render.
-function ThemeBadge() {
   return (
-    <div class={() => (useMode() === 'dark' ? 'badge-dark' : 'badge-light')}>
-      {() => useMode()}
-    </div>
+    <header class={mode() === 'dark' ? 'header-dark' : 'header-light'}>
+      <h1 style={{ color: useThemeValue<string>('color.accent') }}>My app</h1>
+      <button type="button" onClick={() => chosen.set(mode() === 'dark' ? 'light' : 'dark')}>
+        Mode: {mode()}
+      </button>
+    </header>
+  )
+}
+
+export function App() {
+  return (
+    <PyreonUI theme={theme} mode={chosen()}>
+      <Header />
+    </PyreonUI>
   )
 }
 ```
 
+- The theme is a plain object. `...breakpoints` adds the screen sizes, and you name the rest.
+- `mode={chosen()}` follows the signal. Write `mode="system"` to follow the device.
+- Components inside read the mode with `useColorMode()` from `@pyreon/core` and a theme value with `useThemeValue()`. Components built with rocketstyle do this for you.
+
 <Example file="./examples/ui-core/theme-mode-provider" title="Theme Mode Provider" />
 
-## Why a Single Provider?
-
-Earlier Pyreon UI required three nested providers — one for the styler theme, one for the mode, one for the config context. `PyreonUI` collapses all three into one mount and calls `init()` internally, so consumers never wire the layers up by hand.
-
-```tsx
-// ❌ The old split — three nested providers, manual init()
-init({ styled, css })
-;<ThemeProvider theme={theme}>
-  <ModeProvider mode="dark">
-    <ConfigProvider value={config}>
-      <App />
-    </ConfigProvider>
-  </ModeProvider>
-</ThemeProvider>
-
-// ✅ One provider, zero init wiring
-;<PyreonUI theme={theme} mode="dark">
-  <App />
-</PyreonUI>
-```
-
-:::warning
-Do not reach for `ThemeProvider` / `ModeProvider` / `ConfigProvider` separately — `PyreonUI` is the single replacement that covers all three. The low-level `Provider` export (a.k.a. `CoreProvider`) is `@internal`/`@deprecated` and warns in dev; prefer `PyreonUI`.
-:::
+To build components on top of this theme, follow [Build a design system](/docs/guides/styling-theming).
 
 ## The `PyreonUI` Provider
 
-`PyreonUI` accepts three props plus children. All are optional except in practice you want at least a `theme` at the outermost provider.
+Every prop is optional. The outermost `PyreonUI` of an app should have a `theme`.
 
 ```tsx
 interface PyreonUIProps {
-  theme?: PyreonTheme
+  theme?: PyreonTheme | (() => PyreonTheme)
   mode?: 'light' | 'dark' | 'system' | (() => 'light' | 'dark' | 'system')
   inversed?: boolean
   children?: VNodeChild
@@ -104,428 +91,493 @@ interface PyreonUIProps {
 
 ### `theme`
 
-An enriched theme object. Always run a raw theme through `enrichTheme()` (re-exported from `@pyreon/unistyle`) first so it carries the default breakpoints, `rootSize`, and unit utilities the system expects.
+A plain object, or a function that returns one. Two keys have a meaning, and `breakpoints` from `@pyreon/unistyle` sets both:
+
+- `breakpoints`: the screen sizes, by name, in pixels
+- `rootSize`: the root font size, for the step from pixels to `rem`. Without it, 16.
 
 ```tsx
-import { enrichTheme } from '@pyreon/unistyle'
+import { breakpoints } from '@pyreon/unistyle'
 
-const theme = enrichTheme({
-  colors: { primary: '#3b82f6' },
+const theme = {
+  ...breakpoints,
+  color: { accent: '#0c857b' },
   spacing: { small: 8, medium: 16 },
-})
+}
 
-;<PyreonUI theme={theme}>
-  <App />
-</PyreonUI>
+const app = (
+  <PyreonUI theme={theme}>
+    <main>…</main>
+  </PyreonUI>
+)
 ```
 
-When `theme` is **omitted**, the theme is inherited from the nearest ancestor `PyreonUI` — this is what makes a nested `<PyreonUI inversed>` work without re-passing the theme. At the outermost provider with no ancestor and no theme, styled descendants see theme fields as `undefined` (no crash, but no design tokens either) — so pass a real theme at the top.
-
-:::warning
-Forgetting `enrichTheme()` ships a raw theme object that's missing the default breakpoints, spacing, and unit utilities. Always enrich the theme you pass to the outermost `PyreonUI`.
+:::warning{title="Do not forget the breakpoints"}
+A theme does not get screen sizes on its own. Without them, a value such as `{ xs: 8, md: 16 }` has nothing to refer to, and the CSS contains `NaNrem`. Spread `...breakpoints`, or write your own `breakpoints` object.
 :::
 
-:::warning
-Do not re-augment the `ThemeDefault` / `StylesDefault` interfaces in your app — `@pyreon/ui-theme` already augments them. Double-augmentation throws `TS2320` ("cannot simultaneously extend").
-:::
+`PyreonUI` prepares the theme for the other packages. You do not need to call `enrichTheme()` from unistyle yourself.
+
+A `PyreonUI` without a `theme` uses the theme of the nearest `PyreonUI` around it. This is what you want for a section with [`inversed`](#inversed). If there is none at all, every theme value is `undefined`.
+
+When the theme changes while the app runs, pass a signal: `theme={currentTheme()}`. The styles change on the same elements.
 
 ### `mode`
 
-The color mode: `'light'`, `'dark'`, or `'system'`. It can also be a signal or getter for reactive switching.
+`'light'`, `'dark'` or `'system'`. It can come from a signal:
 
 ```tsx
-import { signal } from '@pyreon/reactivity'
+import type { ColorModeInput } from '@pyreon/core'
 
-// Static
-;<PyreonUI theme={theme} mode="dark">…</PyreonUI>
+const mode = signal<ColorModeInput>('system')
 
-// Reactive signal / getter — toggling the signal re-resolves the mode
-const mode = signal<'light' | 'dark' | 'system'>('light')
-;<PyreonUI theme={theme} mode={mode}>…</PyreonUI>
-
-// System — follows the OS preference (see below)
-;<PyreonUI theme={theme} mode="system">…</PyreonUI>
+const fixed = <PyreonUI theme={theme} mode="dark">…</PyreonUI>
+const live = <PyreonUI theme={theme} mode={mode()}>…</PyreonUI>
 ```
 
-When `mode` is **omitted**, the resolved mode is inherited from the nearest ancestor `PyreonUI` (or `'light'` at the root).
+Passing the signal itself, `mode={mode}`, works too. Without `mode`, the section has the mode of the nearest `PyreonUI` or `ColorModeProvider` around it. At the root, that is `'light'`.
 
 ### `inversed`
 
-Flip the resolved mode for a nested section — e.g. a dark sidebar inside a light app. The flip is scoped: only descendants of that `PyreonUI` see the inverted mode; ancestors and siblings are unchanged.
+Swaps light and dark for one section, for example a dark sidebar in a light app:
 
 ```tsx
-<PyreonUI theme={theme} mode="light">
-  <Header />
-  {/* inherits the theme, inherits mode="light", then flips → "dark" */}
-  <PyreonUI inversed>
-    <DarkSidebar />
+const page = (
+  <PyreonUI theme={theme} mode="light">
+    <main>Light</main>
+    <PyreonUI inversed>
+      <aside>Dark</aside>
+    </PyreonUI>
   </PyreonUI>
-</PyreonUI>
+)
 ```
 
-When `inversed` is set without an explicit `mode`, the provider inherits the parent's mode and flips it (`light → dark`, `dark → light`).
+Only the components inside this `PyreonUI` change. When the outer mode becomes dark, the section becomes light.
 
-:::warning
-Do not destructure `props` inside a provider or component — components run once in Pyreon, so destructuring captures values at setup time and loses reactivity. `PyreonUI` reads `props.mode` / `props.inversed` lazily inside its reactive resolver for exactly this reason. Read props lazily inside reactive scopes in your own components too.
-:::
+## Type your theme
 
-## `mode="system"` — OS Dark-Mode Detection
+TypeScript does not know your theme on its own. Export its type next to the object:
 
-When `mode="system"`, `PyreonUI` subscribes to `matchMedia('(prefers-color-scheme: dark)')` and resolves the mode against the OS preference. The subscription is **lazy** — created on first read — and a single document-lifetime listener serves every `useMode()` consumer. When the user changes their system setting, the resolved mode updates reactively and every reader re-runs.
+```ts title="src/design/theme.ts"
+import { breakpoints } from '@pyreon/unistyle'
 
-```tsx
-<PyreonUI theme={theme} mode="system">
-  <App />
-</PyreonUI>
+export const theme = {
+  ...breakpoints,
+  color: { accent: '#0c857b', danger: '#dc2626' },
+}
 
-// Anywhere in the subtree:
-const mode = useMode() // tracks the OS preference, reactive
+export type Theme = typeof theme
 ```
 
-The detection is SSR-safe: when there's no DOM (`matchMedia` unavailable), the system mode resolves to `'light'` on the server. For correct first-paint mode under SSR, pair this with [`cssVariablesPrePaintScript()`](#fouc-prevention-cssvariablesprepaintscript) (CSS-variables mode) or stamp the mode on `<html>` server-side.
+**In rocketstyle components**, bind the type to your factory. `t` is then typed in every callback:
 
-## `useMode()` — Reading the Resolved Mode
+```ts title="src/design/base.ts"
+import { rocketstyle } from '@pyreon/rocketstyle'
+import type { Theme } from './theme'
 
-`useMode()` returns the currently resolved mode as a reactive signal — `'light'` or `'dark'` (never `'system'`; that's resolved away). It reflects the OS preference under `mode="system"` and any `inversed` flips applied by ancestors. The subscription is component-scoped: readers re-run only when the resolved mode actually changes.
+export const create = rocketstyle().withTheme<Theme>()
+```
 
-```tsx
-import { useMode } from '@pyreon/ui-core'
+**In `styled()` and `useTheme()`** from `@pyreon/styler`, declare it once for the whole app:
 
-function ThemeIcon() {
-  const mode = useMode()
-  // mode() returns "light" | "dark" — reactive, resolved
-  return <span>{mode() === 'dark' ? '🌙' : '☀️'}</span>
+```ts title="src/design/types.ts"
+import type { Theme } from './theme'
+
+declare module '@pyreon/styler' {
+  interface DefaultTheme extends Theme {}
 }
 ```
 
-:::warning
-`useMode()` returns a `Signal`, not a value — you must **call** it (`mode()`) to read. `mode` alone is the signal function, not the string.
+The [rocketstyle page](/docs/rocketstyle#type-the-theme) shows the same kind of declaration for rocketstyle, and how to check property names.
+
+## `mode="system"`: follow the device
+
+With `mode="system"`, `PyreonUI` reads the `prefers-color-scheme` setting of the device. When the person changes it, everything that reads the mode changes too. The whole page shares one listener.
+
+A server cannot know this setting, so it renders `'light'`. To show the right colours from the first moment, use [CSS variables](#css-variables-theming-mode) together with the [script for the first paint](#fouc-prevention-cssvariablesprepaintscript).
+
+## `useColorMode()`: read the mode
+
+`useColorMode()` from `@pyreon/core` gives a component the mode of the `PyreonUI` around it. `'system'` and `inversed` are already worked out. Call the hook once in the component. It returns a function, and that function returns `'light'` or `'dark'`:
+
+```tsx
+import { onMount, useColorMode } from '@pyreon/core'
+import { effect } from '@pyreon/reactivity'
+
+function ModeName() {
+  const mode = useColorMode()
+
+  onMount(() => {
+    effect(() => {
+      document.title = `Mode: ${mode()}` // runs again for each change
+    })
+  })
+
+  return (
+    <button class={mode() === 'dark' ? 'is-dark' : 'is-light'} onClick={() => navigator.clipboard.writeText(mode())}>
+      Copy the mode: {mode()}
+    </button>
+  )
+}
+```
+
+`mode()` works in JSX, in an effect and in an event handler. In JSX and in an effect it also follows every change. The hook itself belongs in the component: in an event handler it cannot find the `PyreonUI`, and development warns about it.
+
+Charts, flow and the code editor read the same mode. Without a `PyreonUI` around the component, it follows the page and the device: see [Color Mode](/docs/core#color-mode).
+
+:::note{title="Upgrading from `useMode()`"}
+`useMode()` is gone. `pyreon upgrade` rewrites `useMode()` to `useColorMode()()` with the import from `@pyreon/core` where the call is directly in a component's body, its JSX or its `effect` and `onMount`. It lists every other use, and each `export *` of the two packages, with file and line and leaves it: in an event handler, a timer or after an `await`, `useMode()` always returned `'light'`, so there the function has to come from the component. A `computed` is listed too, because its first read may be in a handler.
+
+Without a provider, `useMode()` was always `'light'`; `useColorMode()` follows the page and the system, so on a dark system the first render in the browser can differ from the server's HTML ([#5474](https://github.com/pyreon/pyreon/issues/5474)).
 :::
 
-:::warning
-Calling `useMode()` outside any `PyreonUI` ancestor falls back to a default (`'light'`) but loses the reactive system / inversed handling. Mount a `PyreonUI` above any component that reads the mode.
-:::
+## Read theme values
+
+| Function | Returns |
+| --- | --- |
+| `useThemeValue<T>(path)` | The value at a path such as `'color.accent'`, or `undefined`. |
+| `useRootSize()` | `{ rootSize, pxToRem, remToPx }` |
+| `useSpacing(base?)` | A function that multiplies a step: `useSpacing()(2)` is `'16px'`. Without `base`, one step is half of `rootSize`. |
+
+```tsx
+function Note() {
+  const { pxToRem } = useRootSize()
+  const space = useSpacing()
+
+  return (
+    <p style={{ color: useThemeValue<string>('color.accent'), padding: space(2), maxWidth: pxToRem(480) }}>
+      Saved
+    </p>
+  )
+}
+```
+
+Where you call `useThemeValue()` matters: a call in JSX follows a theme change, and a constant keeps the first value.
 
 ## CSS-Variables Theming Mode
 
-`init({ cssVariables: true })` opts into a ui-system-wide CSS-variables theming mode. Instead of resolving theme tokens to class names per component, the theme JSON is autogenerated into CSS custom properties (`--px-*`), and a dark/light flip becomes **one attribute write** on `<html>` — no re-resolution, no className churn, zero per-component JavaScript on the flip.
+By default, a component gets another class when the mode changes. With `init({ cssVariables: true })`, the theme and each `mode(light, dark)` pair of rocketstyle become CSS variables. The classes stay the same, and a switch between light and dark changes one attribute on `<html>`.
 
-Enable it once at boot, **before** the first render:
+Use it for a server-rendered site. Your components then have the same classes in both modes, so a page can appear in the right colours at once.
 
-```tsx
-import { init } from '@pyreon/ui-core'
+Call `init` in the module of your root component, outside of any function:
+
+```tsx title="src/Root.tsx"
+import { init, PyreonUI } from '@pyreon/ui-core'
+import { theme } from './design/theme'
 
 init({ cssVariables: true })
-// or with options:
-init({ cssVariables: { prefix: 'px', attribute: 'data-theme' } })
+
+export function Root() {
+  return (
+    <PyreonUI theme={theme} mode="system">
+      <main>…</main>
+    </PyreonUI>
+  )
+}
 ```
 
-What `PyreonUI` does under this flag:
+For the theme above, `color.accent` becomes `--px-color-accent`. What `PyreonUI` does in this mode:
 
-- Autogenerates `--px-*` custom properties from the enriched theme (`themeToCssVars`) and writes the `:root` block into the sheet's ONE root-variables slot (`sheet.setRootVariables`), replacing the previous theme's block on every swap (SSR-aware — per request on the server, leading `getStyleTag()` / the first stream flush).
-- Provides a **var-leaf** theme tree — every eligible theme value becomes a `var(--px-…)` reference string that flows through the styler / unistyle value pipeline untouched.
-- The **root** `PyreonUI` writes the mode attribute to `document.documentElement` (so it sits at `:root`, where the var rules cascade from).
-- **Nested / `inversed`** providers render a layout-neutral `display: contents` wrapper carrying the mode attribute, scoping the override to their subtree via the CSS cascade.
-- Component-level `mode(a, b)` pairs (from rocketstyle) become hashed var pairs resolved by the `data-theme` attribute.
+- The outermost `PyreonUI` keeps `data-theme="light"` or `data-theme="dark"` on `<html>` up to date in the browser.
+- A `PyreonUI` inside another one renders an element with `display: contents` and `data-theme="…"` around its children. It does not change the layout. With a `theme` of its own it also gets a class that sets the variables for this part of the page. The server writes no inline style for it, so a strict Content Security Policy does not block it.
+- A portal (a dialog, a menu, a tooltip) that is opened from inside a nested `PyreonUI` gets the same wrapper, so its content looks like the place it was opened from.
+- The variables stand in front of every other rule. A `createGlobalStyle` that sets one of them at `:root` therefore wins over the theme, also after the theme changes. To let the theme decide, put the value into the theme.
 
-```tsx
-init({ cssVariables: true })
+Four rules for this mode:
 
-const App = () => (
-  <PyreonUI theme={theme} mode="dark">
-    <Dashboard />
-  </PyreonUI>
-)
+- **Call `init` before the first render**, and do not change the setting later. The packages keep results for it.
+- **Give all roots of a page the same theme.** An [island](/docs/island-architecture) with a `PyreonUI` of its own is a separate root. If the page has another `PyreonUI`, the island is a nested one in the HTML of the server and a root after it starts, so its theme then applies to the whole page.
+- **Theme values are text such as `var(--px-spacing-small)`**, so you cannot calculate with them in JavaScript. Use CSS: `` `calc(${t.spacing.small} * 2)` ``.
+- **Write the unit when a number needs one.** Numbers under `spacing`, `fontSize`, `headingSize`, `elementSize` and `borderRadius` become `rem`, and numbers under `borderWidth` become `px`. Under any other key, and in `mode(8, 12)`, a number stays without a unit. Write `radius: '6px'` and `mode('8px', '12px')`.
 
-// Toggling mode is now one documentElement attribute write — the cascade
-// re-resolves every mode-pair var; component classNames never change.
-```
+Two places follow from how CSS works. A shadow root and an iframe do not have the stylesheet of the page, so a portal into one of them has no theme and no component styles there. And a portal that is opened under the outermost `PyreonUI` gets no wrapper: when its target is an element inside a nested one, its content takes the theme of that one.
 
 ### CSS-variables config options
 
-| Option      | Type     | Default        | Description                                                            |
-| ----------- | -------- | -------------- | ---------------------------------------------------------------------- |
-| `prefix`    | `string` | `'px'`         | Custom-property prefix: `--<prefix>-<path>`                            |
-| `attribute` | `string` | `'data-theme'` | Attribute carrying the active mode on `<html>` / nested wrappers       |
-
-`resolveCssVariables()` is the single accessor that returns the defaulted config (`{ enabled, prefix, attribute }`) — the same one `PyreonUI` and the rocketstyle mode-pair factory read.
-
-:::warning
-The `cssVariables` switch is a **boot-time contract** — set it via `init()` before the first render. Theme-resolution caches across the ui-system assume the flag does not flip mid-session. Toggling it after the first render produces inconsistent resolution.
-:::
-
-:::warning
-Under `cssVariables`, `mode(a, b)` pairs with **number** values are emitted **verbatim** into CSS custom properties — they are NOT unit-converted. Pass unit-complete strings (e.g. `'8px'`, not `8`) for mode pairs.
-:::
-
-## FOUC Prevention — `cssVariablesPrePaintScript()`
-
-Under `cssVariables`, the root `PyreonUI` keeps `document.documentElement` in sync **after** hydration via an effect — but on a server-rendered or large/streamed document, there's a window before that effect runs where the page can paint with the wrong mode (the classic dark-mode flash). `cssVariablesPrePaintScript()` builds a self-contained, blocking `<head>` script that sets the mode attribute on `documentElement` **before first paint**.
-
-```tsx
-import { cssVariablesPrePaintScript } from '@pyreon/ui-core'
-
-// In your document <head>, BEFORE the app bundle:
-// <script>{cssVariablesPrePaintScript()}</script>
+```ts
+init({ cssVariables: { prefix: 'app', attribute: 'data-mode' } })
 ```
 
-The script reads, in order:
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `prefix` | `string` | `'px'` | The start of each variable name: `--<prefix>-<path>` |
+| `attribute` | `string` | `'data-theme'` | The attribute that holds the mode |
 
-1. A persisted user toggle from `localStorage` (default key `'zero-theme'`, values `'light'`/`'dark'`),
-2. else the OS `prefers-color-scheme`,
-3. else `fallback` (default `'light'`),
+`resolveCssVariables()` returns the current settings with the defaults filled in: `{ enabled, prefix, attribute }`.
 
-and writes the attribute at `:root` — exactly where the var rules cascade from and where the root `PyreonUI` writes after hydration, so the two agree and there's no flash for `mode="system"` or a persisted toggle. It's dependency-free and `try/catch`-wrapped (a storage/matchMedia throw never blocks paint).
+## FOUC Prevention: `cssVariablesPrePaintScript()`
 
-```tsx
-cssVariablesPrePaintScript({
-  attribute: 'data-theme', // defaults to the resolved init({ cssVariables }) attribute
-  storageKey: 'zero-theme',
-  fallback: 'light',
-})
+A server-rendered page can appear before your app has started. Until then `<html>` has no mode attribute, and a visitor with a dark device sees a light page for a moment. `cssVariablesPrePaintScript()` returns the text of a small script that sets the attribute before anything is painted. Put it into the `<head>`, before the script of your app:
+
+```ts
+import { cssVariablesPrePaintScript } from '@pyreon/ui-core'
+
+export const page = (body: string, styles: string) => `<!doctype html>
+<html lang="en">
+  <head>
+    <script>${cssVariablesPrePaintScript()}</script>
+    ${styles}
+  </head>
+  <body>
+    <div id="app">${body}</div>
+    <script type="module" src="/src/entry-client.ts"></script>
+  </body>
+</html>`
 ```
 
 :::tip
-`@pyreon/zero` apps don't need this directly — zero's existing `themeScript` export already writes the same attribute and composes with the root provider. Inject `cssVariablesPrePaintScript()` for non-zero apps.
+In a [zero](/docs/zero) app, set `colorMode: true` in the `zero()` options instead. Zero then adds its own script, which sets the same `data-theme` attribute.
 :::
 
-:::warning
-Place the script in `<head>`, not at end-of-body — it must run before first paint. An in-body script can flash on a streamed or large document.
-:::
+The script looks for the mode in this order:
 
-:::warning
-The pre-paint script and the root `PyreonUI` are **both** needed under `cssVariables`: the script fixes the pre-hydration paint; the root provider keeps `documentElement` in sync after hydration. Don't ship one without the other.
-:::
+1. a saved choice, `'light'` or `'dark'`, in `localStorage` under `zero-theme`
+2. the setting of the device, `'dark'` or `'light'`
+3. `fallback`, in a browser that cannot tell the setting of the device
 
-:::warning
-The one case the script can't cover: a hardcoded `mode="dark"` SSR app with **no** stored preference. That mode lives only in the app's JSX, unknown to a pre-paint script — stamp `<html data-theme="dark">` server-side (or persist the preference) for that case.
-:::
+| Option | Default | Description |
+| --- | --- | --- |
+| `attribute` | the one from `init`, or `'data-theme'` | The attribute to set |
+| `storageKey` | `'zero-theme'` | The `localStorage` key of the saved choice |
+| `fallback` | `'light'` | The mode when nothing is saved and the browser cannot tell the setting of the device |
 
-## `init()` — The Escape Hatch
+`PyreonUI` does not save a choice. If your app has a light and dark switch, save it under the same key, and start your `mode` from it. Otherwise `PyreonUI` replaces the attribute when the app starts:
 
-`PyreonUI` calls `init()` internally, so you rarely call it directly. It's the escape hatch for environments where the provider tree is unavailable — tests, or SSR setups that bypass `PyreonUI`. It configures the CSS engine connector and the ui-system-wide flags.
+```ts title="src/mode.ts"
+import type { ColorModeInput } from '@pyreon/core'
+import { isClient, signal } from '@pyreon/reactivity'
 
-```tsx
-import { init } from '@pyreon/ui-core'
-import { styled, css, keyframes } from '@pyreon/styler'
+const saved = isClient ? localStorage.getItem('zero-theme') : null
 
-init({
-  styled,
-  css,
-  keyframes,
-  cssVariables: true, // opt into CSS-variables theming
-})
+export const mode = signal<ColorModeInput>(saved === 'light' || saved === 'dark' ? saved : 'system')
+
+export function chooseMode(next: 'light' | 'dark') {
+  mode.set(next)
+  localStorage.setItem('zero-theme', next)
+}
 ```
 
-`init()` accepts a partial config:
+A site that is always dark does not need the script. Write `<html data-theme="dark">` in the HTML and use `mode="dark"`.
 
-| Field               | Type                                | Description                                                              |
-| ------------------- | ----------------------------------- | ------------------------------------------------------------------------ |
-| `css`               | `CSSEngineConnector['css']`         | The `css` tag from the CSS engine (`@pyreon/styler`)                     |
-| `styled`            | `StyledFunction`                    | The `styled` factory                                                     |
-| `keyframes`         | `CSSEngineConnector['keyframes']`   | The `keyframes` factory                                                  |
-| `component`         | `string \| HTMLTags`                | Default Element host tag (default `'div'`)                              |
-| `textComponent`     | `string \| HTMLTags`                | Default Text host tag (default `'span'`)                                |
-| `createMediaQueries`| `(props) => Record<…>`              | Optional media-query factory hook                                       |
-| `cssVariables`      | `boolean \| CssVariablesConfig`     | Opt-in CSS-variables theming (default `false`)                          |
-| `styleExtraction`   | `boolean`                           | Opt-in Custom-Property Style Extraction for the styled/Element pipeline |
+With a strict Content Security Policy, allow the script with a nonce or a hash.
 
-:::note
-The `config` singleton is exported too (`import { config } from '@pyreon/ui-core'`). It carries the current CSS engine wiring (`config.css`, `config.styled`, …) and the resolved flags. Downstream packages read it; apps generally use `init()` instead of mutating it.
-:::
+## `init()`: settings for the whole UI system
+
+Most apps do not need `init()`. `PyreonUI` works without it, and `@pyreon/styler` is connected from the start. Call it to turn on one of these settings, before the first render:
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `cssVariables` | `boolean \| CssVariablesConfig` | `false` | The [CSS-variables mode](#css-variables-theming-mode) |
+| `styleExtraction` | `boolean` | `false` | Put the values of a component into its `style` attribute as CSS variables. Components that differ only in values then share a class. |
+| `component` | `string` | `'div'` | The tag of `Element` when you do not set one |
+| `textComponent` | `string` | `'span'` | The tag of `Text` when you do not set one |
+| `css`, `styled`, `keyframes` | functions | from `@pyreon/styler` | The CSS engine |
+
+`@pyreon/elements` reads `component`, `textComponent` and the CSS engine once, when it loads. Put this call into its own file, and import that file first:
+
+```ts title="src/ui-setup.ts"
+import { init } from '@pyreon/ui-core'
+
+init({ component: 'section' })
+```
+
+```ts title="src/main.ts"
+import './ui-setup'
+import { App } from './App'
+```
+
+`config` is the object that holds the current settings. The other UI packages read it. In an app, use `init()` to change it.
 
 ## Low-Level Context & Provider
 
-`PyreonUI` is the right mount in almost every case. The raw `context` and the low-level `Provider` are exported for advanced/internal use.
-
 ```tsx
-import { Provider, context } from '@pyreon/ui-core'
+import { context, Provider } from '@pyreon/ui-core'
 ```
 
-- `context` — the core `CoreContextValue` reactive context (`{ theme, mode, isDark, isLight }`). Because it's a reactive context, `useContext(context)` returns a getter — call it to read.
-- `Provider` (`CoreProvider`) — the low-level theme provider that `@pyreon/rocketstyle`'s `Provider` delegates to. It is supported and does not warn, but app code should still mount `PyreonUI`, which sets up every context layer.
+- `context` holds `{ theme, mode, isDark, isLight }`. `useContext(context)` returns a function. Call it to read the current values. For the mode alone, use [`useColorMode()`](#usecolormode-read-the-mode).
+- `Provider` sets only this context. The `Provider` of rocketstyle is built on it. In an app, use `PyreonUI`, which also sets the theme for styler and unistyle.
 
 ## The theme-engine registration seam (`getThemeEngine` / `setThemeEngine`)
 
-`@pyreon/ui-core` is the FOUNDATION of the UI system and must not depend on `@pyreon/unistyle` — but `<PyreonUI>` needs unistyle's `enrichTheme` / `themeToCssVars` / `cpseRewrite` to do anything useful. The two packages avoid a dependency cycle (`unistyle` already depends on `ui-core`) through a registration seam:
+`PyreonUI` needs `@pyreon/unistyle` to prepare a theme, but ui-core does not depend on it. Unistyle registers itself when it is imported. If your theme has no effect and the development console says that unistyle is not loaded, import something from `@pyreon/unistyle`, for example `breakpoints`. `@pyreon/elements` imports it for you.
 
-```tsx
-import { getThemeEngine, setThemeEngine } from '@pyreon/ui-core/internal'
-```
-
-Both live on the internal `@pyreon/ui-core/internal` subpath: they are plumbing between the `@pyreon` UI packages, which ship in lockstep, and carry no semver promise (see [What counts as public API](/docs/stability-and-direction#what-counts-as-public-api)).
-
-`@pyreon/unistyle` calls `setThemeEngine({ enrichTheme, themeToCssVars, cpseRewrite, responsiveStyles })` at **module load** — its own `package.json` marks this a side effect so bundlers cannot tree-shake it away. `<PyreonUI>` reads the registered engine **lazily**, at each use-site, via `getThemeEngine()` — never eagerly at setup, since the root provider mounts before any child that pulls in unistyle.
-
-If `@pyreon/unistyle` is never imported anywhere in your app — a bare `@pyreon/rocketstyle`-only setup, for example — `getThemeEngine()` returns a minimal **fallback engine** (identity `enrichTheme`, no CSS variables, no CPSE) and dev-warns once, so `<PyreonUI>` degrades gracefully instead of crashing.
-
-:::tip
-Seeing an un-enriched theme (missing default breakpoints/spacing, no `--px-*` CSS variables)? The most common cause is that `@pyreon/unistyle` was never imported anywhere reachable from your app's module graph — `import '@pyreon/unistyle'` (or anything that transitively pulls it, which is every styled `@pyreon` UI package except bare rocketstyle) fixes it.
-:::
-
-App code never calls either function: `setThemeEngine` exists for `@pyreon/unistyle` to register itself.
+The two functions behind this are in `@pyreon/ui-core/internal`. They connect the `@pyreon` packages with each other and can change in any release (see [What counts as public API](/docs/stability-and-direction#what-counts-as-public-api)). Apps do not call them.
 
 ## Utilities
 
-`@pyreon/ui-core` ships zero-dependency helpers used across the UI system. They're available to apps too.
+The UI packages share these helpers. You can use them in your app too.
 
 ### Object Helpers
 
-```tsx
-import { merge, omit, pick, get, set } from '@pyreon/ui-core'
+```ts
+import { get, merge, omit, pick, set } from '@pyreon/ui-core'
 
-merge({ a: 1 }, { b: 2 }) // { a: 1, b: 2 } — deep merge, plain-object recursion
+merge({}, { a: 1 }, { b: 2 }) // { a: 1, b: 2 }; arrays and JSX are replaced
 omit({ a: 1, b: 2, c: 3 }, ['b']) // { a: 1, c: 3 }
 pick({ a: 1, b: 2, c: 3 }, ['a']) // { a: 1 }
-get({ a: { b: 1 } }, 'a.b') // 1 (dot/bracket paths; default value supported)
+get({ a: { b: 1 } }, 'a.b') // 1
+get({}, 'a.b', 'none') // 'none'
 set({}, 'a.b', 1) // { a: { b: 1 } }
 ```
 
-:::note
-`omit` and `pick` copy own property **descriptors**, not values — so getter-shaped reactive props (the `<Comp prop={signal()}>` shape produced by the compiler) survive the copy with their reactive subscription intact. For plain data the behaviour is identical to value-copying. `get` / `set` guard against prototype-pollution keys (`__proto__`, `prototype`, `constructor`). `omit` also accepts a pre-built `Set<string>` for hot paths that reuse the same key list.
-:::
+- `merge` merges nested plain objects and replaces arrays. It changes and returns its **first** argument, so start with `{}` to keep your data as it is. `set` also changes the object you pass.
+- `omit` and `pick` work on component props: a prop that follows a signal still does so in the copy. `omit` also takes a `Set` of names.
+- `get`, `set` and `merge` ignore the keys `__proto__`, `prototype` and `constructor`, so a path from outside cannot change the prototype of all objects.
 
-### Comparison Helpers
+### Empty Check
 
-```tsx
-import { isEqual, isEmpty } from '@pyreon/ui-core'
+```ts
+import { isEmpty } from '@pyreon/ui-core'
 
-isEqual({ a: 1 }, { a: 1 }) // true — deep structural equality
 isEmpty({}) // true
 isEmpty([]) // true
 isEmpty(null) // true
 isEmpty({ a: 1 }) // false
 ```
 
+Use `isEmpty` for objects and arrays. It returns `true` for everything else, such as a string.
+
 ### Throttle
 
-```tsx
+```ts
 import { throttle } from '@pyreon/ui-core'
 
-const onScroll = throttle(handleScroll, 100, { leading: true, trailing: true })
-onScroll.cancel() // cancel a pending trailing invocation
+const onScroll = throttle(() => console.log(window.scrollY), 100)
+
+window.addEventListener('scroll', onScroll)
+onScroll.cancel() // drops a call that is still waiting
 ```
 
-`leading` and `trailing` both default to `true`. The returned function carries a `.cancel()` method that clears any pending trailing call.
+The function runs at most once per 100 ms: at the first call, and once more at the end with the latest arguments. Turn one of them off with a third argument, `{ leading: false }` or `{ trailing: false }`.
 
 ### Component Composition
 
-```tsx
-import { compose, hoistNonReactStatics } from '@pyreon/ui-core'
+```ts
+import { compose } from '@pyreon/ui-core'
 
-// compose applies higher-order components RIGHT-TO-LEFT (rightmost runs first)
-const Enhanced = compose(withAuth, withTheme, withLogger)(BaseComponent)
-// equivalent to withAuth(withTheme(withLogger(BaseComponent)))
+const shout = compose(
+  (text: string) => `${text}!`,
+  (text: string) => text.toUpperCase(),
+)
 
-// hoistNonReactStatics copies non-framework statics from source to target
-hoistNonReactStatics(WrappedComponent, OriginalComponent)
+shout('hi') // 'HI!'
 ```
 
-:::warning
-`compose` applies functions **right-to-left** (`reduceRight`) — the rightmost HOC wraps the base component first, the leftmost wraps last (outermost). This matches the standard functional `compose` order, not left-to-right pipe order.
-:::
+`compose` runs from right to left: the last function first.
+
+`hoistNonReactStatics(target, source)` copies the extra properties of one component to another. Use it when you wrap a component and want to keep its own properties.
 
 ### Stable Values
 
-```tsx
-import { useStableValue } from '@pyreon/ui-core'
+To keep one and the same object while its content stays equal, tell a computed what equal means:
 
-// Returns a referentially stable reference — the identity only changes
-// when the value is no longer deeply equal to the previous one.
-const stable = useStableValue(derivedConfig)
+```ts
+import { computed, signal } from '@pyreon/reactivity'
+
+const status = signal('open')
+const filter = computed(() => ({ status: status() }), { equals: (a, b) => a.status === b.status })
 ```
 
 ### Slot & Component Helpers
 
+These are for authors of components that take content as a prop, as `beforeContent` of `Element` does:
+
 ```tsx
-import { render, resolveSlot, isPyreonComponent } from '@pyreon/ui-core'
+import { resolveSlot } from '@pyreon/ui-core'
+import type { VNodeChild } from '@pyreon/core'
+
+function Field(props: { icon?: VNodeChild; children?: VNodeChild }) {
+  return (
+    <label>
+      {() => resolveSlot(props.icon)}
+      {props.children}
+    </label>
+  )
+}
 ```
 
-- `render(content, attachProps?)` — flexible element renderer: primitives and arrays pass through, component functions mount via `h()`, render props are called with `attachProps`, falsy values return `null`. Used by the bases to normalize slot content.
-- `resolveSlot(value)` — resolves a slot value inside a reactive accessor. A component-reference (`beforeContent={Header}`) mounts as `h(Header, null)`; an anonymous reactive accessor (`() => <Icon name={signal()} />`) is called bare so its signal reads land in the enclosing reactive scope. Returns the resolved atom.
-- `isPyreonComponent(value)` — discriminates a component-reference from a plain reactive-accessor function (both are `typeof === 'function'`). Uses framework markers (`IS_ROCKETSTYLE` / `PYREON__COMPONENT` / `pkgName`) first, then a naming convention (explicit `displayName`, or a PascalCase `.name`).
+- `resolveSlot(value)` accepts text, an element, a component (`icon={StarIcon}`) or a function that returns content. Call it inside `{() => …}`, so that signals in the content are followed.
+- `render(content, attachProps?)` returns text, numbers, lists and elements as they are. It renders a function as a component with `attachProps`. For `null`, `undefined`, `false` and `''` it returns `null`.
+- `isPyreonComponent(value)` is `true` for a component and `false` for a function that returns content. It goes by a marker of the UI packages, a `displayName`, or a name that starts with a capital letter.
 
 ## HTML Tag Constants
 
-`@pyreon/ui-core` exports the canonical HTML tag lists the Element / Text bases use for tag dispatching and prop filtering.
-
-```tsx
+```ts
 import { HTML_TAGS, HTML_TEXT_TAGS } from '@pyreon/ui-core'
 
-// HTML_TAGS      — every valid HTML tag name
-// HTML_TEXT_TAGS — tags that carry inline text content (span, p, label, …)
+HTML_TAGS.includes('button') // true
+HTML_TEXT_TAGS.includes('p') // true
 ```
 
-The matching types are `HTMLTags`, `HTMLTextTags`, `HTMLElementAttrs`, and `HTMLTagAttrsByTag<T>` (the attribute shape for a given tag).
+`HTML_TAGS` lists the tags for page content, and `HTML_TEXT_TAGS` those that usually hold text. `head`, `script`, `style`, `meta`, `link` and `title` are not in the lists.
+
+The matching types are `HTMLTags` and `HTMLTextTags`. `HTMLTagAttrsByTag<'a'>` gives the DOM type of a tag, here `HTMLAnchorElement`.
 
 ## API Reference
 
 ### `PyreonUI(props)`
 
-| Prop       | Type                                                        | Description                                                              |
-| ---------- | ---------------------------------------------------------- | ------------------------------------------------------------------------ |
-| `theme`    | `PyreonTheme`                                               | Enriched theme object. Inherited from ancestor when omitted              |
-| `mode`     | `'light' \| 'dark' \| 'system' \| (() => ThemeModeInput)`  | Color mode; `'system'` follows OS preference. Inherited when omitted     |
-| `inversed` | `boolean`                                                  | Flip the resolved mode for this subtree only                            |
-| `children` | `VNodeChild`                                               | Subtree                                                                  |
+| Prop | Type | Description |
+| --- | --- | --- |
+| `theme` | `PyreonTheme \| (() => PyreonTheme)` | The theme. Without it, the one of the nearest `PyreonUI` around. |
+| `mode` | `ColorModeInput \| (() => ColorModeInput)` | `'light'`, `'dark'` or `'system'`. Without it, the mode of the nearest `PyreonUI` or `ColorModeProvider` around, or `'light'`. |
+| `inversed` | `boolean` | Swap light and dark for this section. |
+| `children` | `VNodeChild` | The content. |
 
 ### Exports
 
-| Export                     | Type      | Description                                                                  |
-| -------------------------- | --------- | ---------------------------------------------------------------------------- |
-| `PyreonUI`                 | Component | Unified provider — theme + mode + config in one mount                       |
-| `useMode`                  | Hook      | Returns `Signal<'light' \| 'dark'>` — the reactive resolved mode             |
-| `init`                     | Function  | Escape-hatch config: CSS engine connector + `cssVariables`/`styleExtraction` |
-| `config`                   | Object    | The configuration singleton (current engine wiring + flags)                 |
-| `resolveCssVariables`      | Function  | Returns the defaulted `{ enabled, prefix, attribute }` config               |
-| `cssVariablesPrePaintScript` | Function | Builds the blocking `<head>` FOUC script for CSS-variables mode             |
-| `Provider`                 | Component | Low-level theme provider (default export) — prefer `PyreonUI`               |
-| `context`                  | Context   | The core `CoreContextValue` reactive context                                |
-| `compose`                  | Function  | HOC composition (right-to-left)                                             |
-| `render`                   | Function  | Flexible element/slot renderer                                              |
-| `resolveSlot`              | Function  | Resolve a slot value inside a reactive accessor                             |
-| `isPyreonComponent`        | Function  | Discriminate a component reference from a reactive accessor                 |
-| `hoistNonReactStatics`     | Function  | Copy non-framework statics between components                               |
-| `useStableValue`           | Hook      | Referentially stable value (identity changes only on deep inequality)       |
-| `merge`                    | Function  | Deep merge of plain objects                                                 |
-| `omit`                     | Function  | Copy without keys (descriptor-preserving)                                   |
-| `pick`                     | Function  | Copy only keys (descriptor-preserving)                                      |
-| `get`                      | Function  | Get nested value by dot/bracket path                                        |
-| `set`                      | Function  | Set nested value by path (prototype-pollution-safe)                         |
-| `throttle`                 | Function  | Throttle a function (`leading`/`trailing`, `.cancel()`)                     |
-| `isEqual`                  | Function  | Deep structural equality                                                    |
-| `isEmpty`                  | Function  | Check if a value is empty                                                   |
-| `HTML_TAGS`                | Array     | All valid HTML tag names                                                    |
-| `HTML_TEXT_TAGS`           | Array     | Text-content HTML tags                                                      |
+| Export | Type | Description |
+| --- | --- | --- |
+| `PyreonUI` | Component | Gives the theme and the mode to its content |
+| `useThemeValue` | Hook | One theme value, by path |
+| `useRootSize` | Hook | The root font size, `pxToRem` and `remToPx` |
+| `useSpacing` | Hook | A function for spacing steps |
+| `init` | Function | Settings for the whole UI system |
+| `config` | Object | The current settings |
+| `resolveCssVariables` | Function | The CSS-variables settings with defaults: `{ enabled, prefix, attribute }` |
+| `cssVariablesPrePaintScript` | Function | The script for the `<head>` that sets the mode before the first paint |
+| `Provider` | Component | Low-level provider for `context`, use `PyreonUI` |
+| `context` | Context | `{ theme, mode, isDark, isLight }` |
+| `compose` | Function | Combine functions, right to left |
+| `render` | Function | Render content of any kind |
+| `resolveSlot` | Function | Render a content prop inside a reactive function |
+| `isPyreonComponent` | Function | Tell a component from a function that returns content |
+| `hoistNonReactStatics` | Function | Copy extra properties between components |
+| `merge` | Function | Merge nested objects into the first one |
+| `omit` | Function | Copy an object without some keys |
+| `pick` | Function | Copy only some keys of an object |
+| `get` | Function | Read a nested value by path |
+| `set` | Function | Write a nested value by path |
+| `throttle` | Function | Limit how often a function runs |
+| `isEmpty` | Function | Check for an object or array without content |
+| `HTML_TAGS` | Array | HTML tags for page content |
+| `HTML_TEXT_TAGS` | Array | HTML tags that usually hold text |
 
 ### Types
 
-| Type                          | Description                                                              |
-| ----------------------------- | ------------------------------------------------------------------------ |
-| `PyreonUIProps`               | Props of `PyreonUI`                                                      |
-| `ThemeMode`                   | `'light' \| 'dark'` (resolved mode)                                     |
-| `ThemeModeInput`              | `'light' \| 'dark' \| 'system'` (the `mode` prop input)                 |
-| `CoreContextValue`            | `{ theme, mode, isDark, isLight }` — the internal context shape         |
-| `CSSEngineConnector`          | Shape of the CSS-in-JS engine (`css`, `styled`, `keyframes`)            |
-| `CssVariablesConfig`          | `{ prefix?, attribute? }` — CSS-variables options                       |
-| `ResolvedCssVariablesConfig`  | `{ enabled, prefix, attribute }` — defaulted config                     |
-| `CssVariablesPrePaintOptions` | `{ attribute?, storageKey?, fallback? }` for the pre-paint script        |
-| `Breakpoints`                 | Breakpoint size map (e.g. `{ sm: 576, md: 768 }`)                       |
-| `BreakpointKeys`              | Key union of `Breakpoints`                                              |
-| `HTMLTags`                    | Union of all valid HTML tag names                                       |
-| `HTMLTextTags`                | Union of text-content HTML tags                                         |
-| `HTMLElementAttrs`            | Per-tag attribute map                                                   |
-| `HTMLTagAttrsByTag<T>`        | Attribute shape for a given tag `T`                                     |
-| `Render`                      | Type of the `render` helper                                             |
-| `IsEmpty`                     | Type of the `isEmpty` helper                                            |
+| Type | Description |
+| --- | --- |
+| `PyreonUIProps` | Props of `PyreonUI` |
+| `PyreonTheme` | A theme: `rootSize?`, `breakpoints?` and your own keys |
+| `ColorMode` | `'light' \| 'dark'` |
+| `ColorModeInput` | `'light' \| 'dark' \| 'system'` |
+| `CoreContextValue` | `{ theme, mode, isDark, isLight }` |
+| `CSSEngineConnector` | The CSS engine: `css`, `styled`, `keyframes` |
+| `CssVariablesConfig` | `{ prefix?, attribute? }` |
+| `ResolvedCssVariablesConfig` | `{ enabled, prefix, attribute }` |
+| `CssVariablesPrePaintOptions` | `{ attribute?, storageKey?, fallback? }` |
+| `Breakpoints` | Screen sizes by name, such as `{ sm: 576, md: 768 }` |
+| `BreakpointKeys` | The names in `Breakpoints` |
+| `HTMLTags`, `HTMLTextTags` | The tag names of the two lists |
+| `HTMLElementAttrs` | The DOM type of each tag |
+| `HTMLTagAttrsByTag<T>` | The DOM type of the tag `T` |
+| `Render` | Type of `render` |
+| `IsEmpty` | Type of `isEmpty` |
+| `UseThemeValue`, `UseRootSize`, `UseSpacing` | Types of the three theme hooks |
 
-## Key Features
+## Next
 
-- `PyreonUI({ theme, mode, inversed })` — single provider replacing the old theme + mode + config split; calls `init()` internally.
-- `mode="system"` auto-detects the OS preference via `matchMedia` and updates reactively, with one document-lifetime subscription shared across all `useMode()` readers.
-- `useMode()` returns the resolved `'light' \| 'dark'` mode as a reactive signal, honoring `system` and `inversed`.
-- `init({ cssVariables: true })` opts into CSS-variables theming — a dark/light flip is one `documentElement` attribute write with zero re-resolution or className churn.
-- `cssVariablesPrePaintScript()` builds the blocking `<head>` script that prevents the dark-mode flash before first paint.
-- `init()` is callable directly for tests and SSR-without-`PyreonUI` environments.
-- Zero-dependency utilities (`get`, `set`, `merge`, `pick`, `omit`, `throttle`, `isEmpty`, `isEqual`) and slot/composition helpers (`render`, `resolveSlot`, `compose`, `hoistNonReactStatics`, `useStableValue`).
-- `HTML_TAGS` / `HTML_TEXT_TAGS` constants drive Element / Text base tag dispatching.
+- [Build a design system](/docs/guides/styling-theming): a theme, a base and a button in a whole app
+- [Rocketstyle](/docs/rocketstyle): components with variants
+- [Unistyle](/docs/unistyle): screen sizes and all property names

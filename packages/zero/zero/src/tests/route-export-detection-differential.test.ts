@@ -250,7 +250,7 @@ describe('detectRouteExports — differential vs the TypeScript parser', () => {
       const captured: [Name, string | undefined][] = [
         ['meta', r.metaLiteral],
         ['renderMode', r.renderModeLiteral],
-        ['revalidate', r.revalidateLiteral],
+        ['revalidate', r.revalidate?.status === 'value' ? String(r.revalidate.value) : undefined],
       ]
       for (const [name, text] of captured) {
         if (!literals.has(name as 'meta' | 'renderMode' | 'revalidate')) continue

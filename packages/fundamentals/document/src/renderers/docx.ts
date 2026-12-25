@@ -5,7 +5,7 @@ import type {
   PageOrientation,
   PageSize,
   RenderOptions,
-  TableColumn,
+  DocTableColumn,
 } from '../types'
 import { getInlineRuns, getTextContent, hasLinkRun, warnUnknownNodeType } from '../nodes'
 
@@ -13,7 +13,7 @@ import { getInlineRuns, getTextContent, hasLinkRun, warnUnknownNodeType } from '
  * DOCX renderer — lazy-loads the 'docx' npm package on first use.
  */
 
-function resolveColumn(col: string | TableColumn): TableColumn {
+function resolveColumn(col: string | DocTableColumn): DocTableColumn {
   return typeof col === 'string' ? { header: col } : col
 }
 
@@ -264,7 +264,7 @@ function renderImage(ctx: DocxCtx, n: DocNode): void {
 function renderDocxTable(ctx: DocxCtx, n: DocNode): void {
   const { docx, children, alignmentMap } = ctx
   const p = n.props
-  const columns = ((p.columns ?? []) as (string | TableColumn)[]).map(resolveColumn)
+  const columns = ((p.columns ?? []) as (string | DocTableColumn)[]).map(resolveColumn)
   const rows = (p.rows ?? []) as (string | number)[][]
   const hs = p.headerStyle as { background?: string; color?: string } | undefined
   const bordered = p.bordered as boolean | undefined
@@ -410,7 +410,7 @@ export const docxRenderer: DocumentRenderer = {
       docx = await import('docx')
     } catch {
       throw new Error(
-        '[@pyreon/document] DOCX renderer requires "docx" package. Install it: bun add docx',
+        '[@pyreon/document] DOCX renderer requires "docx" package. Install it: bun add docx (or npm/pnpm/yarn)',
       )
     }
     const children: unknown[] = []

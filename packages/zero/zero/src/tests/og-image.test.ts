@@ -8,19 +8,19 @@ describe('ogImagePath', () => {
   })
 
   it('returns path with locale', () => {
-    expect(ogImagePath('default', 'de')).toBe('/og/default-de.png')
+    expect(ogImagePath('default', { locale: 'de' })).toBe('/og/default-de.png')
   })
 
   it('respects custom outDir', () => {
-    expect(ogImagePath('hero', 'en', 'images')).toBe('/images/hero-en.png')
+    expect(ogImagePath('hero', { locale: 'en', outDir: 'images' })).toBe('/images/hero-en.png')
   })
 
   it('handles jpeg format', () => {
-    expect(ogImagePath('photo', 'fr', 'og', 'jpeg')).toBe('/og/photo-fr.jpg')
+    expect(ogImagePath('photo', { locale: 'fr', outDir: 'og', format: 'jpeg' })).toBe('/og/photo-fr.jpg')
   })
 
   it('returns png by default', () => {
-    expect(ogImagePath('card', undefined, 'og', 'png')).toBe('/og/card.png')
+    expect(ogImagePath('card', { outDir: 'og', format: 'png' })).toBe('/og/card.png')
   })
 })
 

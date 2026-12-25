@@ -43,6 +43,8 @@ import { blogCollection } from '@pyreon/zero-content/blog'
 export default defineConfig({ collections: { blog: blogCollection() } })
 ```
 
+Add `.pyreon/**/*` to the `include` of your `tsconfig.json`. The first `dev` or `build` writes the types of your collections there, and the declaration of the module that step 3 imports.
+
 **3. The blog.** One `defineBlog` call holds everything the pages need. The side-effect import fills the collection registry the static build reads.
 
 ```ts
@@ -167,7 +169,7 @@ Set `coverSize` to the intrinsic size of your covers: it becomes `og:image:width
 
 ## Styling and replacing parts
 
-The components render plain HTML with `pyreon-blog-*` classes. The optional stylesheet gives every rule the specificity of one class, so a site's element resets do not break the layout and any later class rule of the site wins. Colours follow the surrounding text unless you set the variables:
+The components render plain HTML with `pyreon-blog-*` classes. The optional stylesheet gives every rule the specificity of one class, so a site's element resets do not break the layout and any later class rule of the site wins. Colours follow the surrounding text unless you set [the shared ones](/docs/patterns/styler-theming#the-packages-that-bring-their-own-look) (`--pyreon-accent`, …) or the variables of the blog:
 
 ```css
 .pyreon-blog,

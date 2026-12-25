@@ -72,7 +72,7 @@ describe('#5112: guard push loops on the server', () => {
       await macrotask()
       expect(holder.calls).toBe(11)
       expect(timerFired).toBe(true)
-      expect(router.loading()).toBe(false)
+      expect(router.pending()).toBe(false)
     })
   }
 

@@ -1,13 +1,13 @@
 ---
 title: URL State
-description: Reactive signals synced to URL query parameters — auto type coercion, debounce, SSR-safe.
+description: The parameters of the address as writable signals, for filters, tables, queries and the router.
 ---
 
 <ProductPitch id="urlstate" />
 
 <LiveDemo id="urlstate" />
 
-`@pyreon/url-state` turns URL search parameters into reactive signals. Read `?page=2` into a signal, write it back with `page.set(3)`, and the browser URL updates automatically — no manual `URLSearchParams` plumbing, no `popstate` listeners, no `typeof window` checks. Each parameter is a fine-grained signal, so a component that reads `page()` re-renders only when `page` changes.
+`@pyreon/url-state` makes the parameters of the address writable signals. Such a **URL cell** goes wherever a signal goes: a form control, the key of a query, the sorting of a table. Reload, back, forward and a shared link show the same page again, and so does the first HTML from the server.
 
 <PackageBadge name="@pyreon/url-state" href="/docs/url-state" />
 
@@ -33,7 +33,7 @@ yarn add @pyreon/url-state
 
 :::
 
-Peer dependency: `@pyreon/reactivity`. Optional: `@pyreon/router` (for [router integration](#router-integration)).
+Peer dependency: `@pyreon/reactivity`. It works with [`@pyreon/router`](/docs/router) and without.
 
 ## Quick Start
 
@@ -43,40 +43,66 @@ import { useUrlState } from '@pyreon/url-state'
 
 const page = useUrlState('page', 1)
 
-page()        // 1 — or the value parsed from ?page=… if present
-page.set(2)   // URL → ?page=2 (via history.replaceState)
-page.reset()  // back to the default (1) — removes ?page from the URL
-page.remove() // removes ?page entirely and resets the signal to 1
+page()        // 1, or the value of ?page=…
+page.set(2)   // ?page=2
+page.reset()  // back to 1, out of the address
+page.remove() // out of the address, whatever the options say
 ```
 
 <Example file="./examples/url-state/url-synced-state" title="URL-synced State" />
 
-The default value (`1`) does two jobs: it is the value used when the parameter is absent from the URL, **and** it determines how the raw string is coerced — a number default coerces to a number, a boolean default coerces to a boolean, and so on.
+## The `search` of a Route
 
-## Why URL State?
-
-Some state belongs in the URL: the current page of a paginated list, the active tab, a search query, applied filters, a selected sort order. Putting it there makes the view **shareable, bookmarkable, and back-button-friendly** — paste the URL to a teammate and they see exactly what you see.
-
-Done by hand, that means reading `window.location.search`, parsing it, coercing strings to the right types, writing changes back with `history.replaceState`, listening to `popstate` for back/forward navigation, and guarding every access for SSR. `useUrlState` collapses all of that into a single signal:
+A list page has one state and four readers: the filter form, the table, the query and the address bar. Say once what the address may hold, as the [`search` of the route](/docs/router#search). The loader and the cells read the address by that one rule, so they cannot disagree:
 
 ```tsx
-// ❌ By hand — parsing, coercion, write-back, popstate, SSR guards
-function readPage() {
-  if (typeof window === 'undefined') return 1
-  const raw = new URLSearchParams(window.location.search).get('page')
-  return raw === null ? 1 : Number(raw)
-}
-// ...plus a popstate listener, plus a replaceState writer, plus a signal
+// src/routes/orders.tsx
+import { useQuery } from '@pyreon/query'
+import { defineSearch } from '@pyreon/router'
+import { controlled, useTable } from '@pyreon/table'
+import { useUrlState } from '@pyreon/url-state'
+import { s } from '@pyreon/validate'
 
-// ✅ With useUrlState — one line
-const page = useUrlState('page', 1)
+export const search = defineSearch(
+  s.object({
+    q: s.string().default(''),
+    status: s.enum(['open', 'paid']).optional(),
+    sort: s.enum(['date', '-date', 'total', '-total']).default('-date'),
+    page: s.coerce.number().int().min(1).default(1),
+  }),
+)
+
+export default function Orders() {
+  const { q, status, sort, page } = useUrlState(search, { resets: 'page' })
+
+  const orders = useQuery(() => ({
+    queryKey: ['orders', q(), status(), sort(), page()],
+    queryFn: () => listOrders({ q: q(), status: status(), sort: sort(), page: page() }),
+  }))
+
+  const state = controlled({ sorting: sort, pagination: { page, size: 20 }, columnFilters: { status } })
+  const table = useTable(() => ({ ...state, features, columns, data: orders.data()?.rows ?? [] }))
+
+  return (
+    <>
+      <input value={q()} onInput={(e) => q.set(e.currentTarget.value)} />
+      {/* the table, the pager: table.nextPage() writes ?page=2 */}
+    </>
+  )
+}
 ```
 
-Because the result is a signal, it composes with the rest of Pyreon: read it in JSX or a `computed`, derive from it, pass it to `@pyreon/query` as part of a query key. The URL becomes just another reactive source.
+Any synchronous [Standard Schema](https://standardschema.dev) works (Pyreon's [`s`](/docs/validate), Zod, Valibot, ArkType), and so does a function `(raw) => object`. Without a router hand it to `useUrlState` as it is, without `defineSearch`. The cells are made when they are first read, one per key the schema gives.
 
-## Single Parameter
+- **A value the schema refuses counts as absent.** `?page=abc&q=tea` is page 1 with `q` kept.
+- Give every key a default, or make it optional. An address without a **required** key is the not-found page of the route.
+- A filter that can be off is an optional key (`.optional()`), not an extra value like `'all'`: `undefined` filters nothing in a table and stands nowhere in the address.
 
-`useUrlState(key, default)` binds one search parameter. The return type matches the default:
+The [table page](/docs/table#state-the-page-owns-controlled) has the details of `controlled()`.
+
+## One Parameter
+
+`useUrlState(key, default)` binds one parameter. The type comes from the default:
 
 ```tsx
 const page = useUrlState('page', 1)        // UrlStateSignal<number>
@@ -85,474 +111,231 @@ const q = useUrlState('q', '')             // UrlStateSignal<string>
 const tags = useUrlState('tags', ['a'])    // UrlStateSignal<string[]>
 ```
 
-Read by calling, write with `.set()`:
+An object of defaults binds several at once. Options in the second argument are for all of them:
 
 ```tsx
-function Pagination() {
-  const page = useUrlState('page', 1)
-  return (
-    <div>
-      <button onClick={() => page.set(page() - 1)}>Prev</button>
-      <span>Page {page()}</span>
-      <button onClick={() => page.set(page() + 1)}>Next</button>
-    </div>
-  )
-}
+const { sort, desc } = useUrlState({ sort: 'name', desc: false }, { replace: false })
 ```
 
-`page()` is reactive: the `<span>` re-renders when `page` changes — including when the user presses the browser **back** button (see [Back/Forward Navigation](#backforward-navigation)).
+### Type Coercion
 
-## Type Coercion
+| Default | Address | Value |
+| --- | --- | --- |
+| `number` | `?page=42` | `42`. Empty or not a number: the default |
+| `boolean` | `?dark=true` | `true` and `1`, `false` and `0`; anything else: the default |
+| `string` | `?q=hello` | the text |
+| array | `?tags=a,b,c` | `['a', 'b', 'c']`. The elements have the type of the default's first one (`[0]`: numbers), text for an empty default; one that does not fit: the default. See [Array Parameters](#array-parameters) |
+| object | `?filter={"a":1}` | JSON with the shape of the default, else the default |
 
-The serializer/deserializer pair is inferred from the **type of the default value**. The raw URL string is coerced on read; the value is stringified on write.
-
-| Default type     | URL string  | Read value        | Notes                                                       |
-| ---------------- | ----------- | ----------------- | ----------------------------------------------------------- |
-| `number`         | `"42"`      | `42`              | `Number(raw)`; falls back to the default if `NaN` or empty  |
-| `boolean`        | `"true"`    | `true`            | `"true"`/`"1"` → `true`, `"false"`/`"0"` → `false`; anything else → the default |
-| `string`         | `"hello"`   | `"hello"`         | Used verbatim                                               |
-| array            | `"a,b,c"`   | `['a', 'b', 'c']` | Comma-joined by default (a `,` inside an element is escaped); element type inferred from the default's first element (`[0]` → numbers) — see [Array Parameters](#array-parameters) |
-| `object`         | `'{"a":1}'` | `{ a: 1 }`        | Auto `JSON.stringify` / `JSON.parse`                        |
+An object from the address must have **every key of the default**, with the same JSON type, at any depth, and array elements like the default's first one:
 
 ```tsx
-const page = useUrlState('page', 1)
-// URL ?page=42  →  page() === 42  (number)
-// URL ?page=xyz →  page() === 1   (NaN → falls back to default)
-
-const active = useUrlState('active', false)
-// URL ?active=true  →  active() === true
-// URL ?active=1     →  active() === true   ("true" and "1" are true, "false" and "0" false)
-// URL ?active=yes   →  active() === false  (anything else is the default)
+const range = useUrlState('range', { min: 0, max: 100 })
+// ?range={"min":5,"max":50}    { min: 5, max: 50 }
+// ?range={"min":"5","max":50}  { min: 0, max: 100 }  `min` is text
+// ?range={"min":5}             { min: 0, max: 100 }  `max` is missing
 ```
 
-:::warning[Match the default's type to the desired coercion]
-Coercion is driven entirely by the default value's type. `useUrlState('page', 1)` coerces `?page=2` to the number `2`; `useUrlState('page', '1')` keeps it as the **string** `"1"`. If you read a number out of a `string`-defaulted signal, you'll be doing math on strings. Always supply the default in the type you want back.
-:::
+- A key the default does not have is kept, so leave an **optional** field out of the default.
+- `null` in the default accepts any value: use it for a **nullable** field.
+- `[]` and `{}` accept any array and any object.
+- For any other rule use a schema, or your own [`deserialize`](#custom-serializers).
 
-:::note[Object defaults use JSON automatically]
-An object default (`useUrlState('filter', { min: 0 })`) is serialized with `JSON.stringify` and parsed with `JSON.parse` — no custom serializer needed. The URL value will be the URL-encoded JSON. For shorter URLs or non-JSON encodings, supply a [custom serializer](#custom-serializers).
-:::
-
-## Schema Mode
-
-Pass an object to bind several parameters in one call. Each key becomes its own `UrlStateSignal`:
+In development `set()` warns when a reload would not show the value again:
 
 ```tsx
-const params = useUrlState({ page: 1, sort: 'name', q: '' })
-
-params.page()      // 1
-params.sort()      // 'name'
-params.q()         // ''
-
-params.page.set(2)     // ?page=2
-params.sort.set('date') // ?sort=date
-params.q.reset()        // removes ?q
+const filter = useUrlState<{ a?: string; b?: number }>('filter', { a: '' })
+filter.set({ b: 1 })
+// [Pyreon] url-state: a reload does not show the value just set for ?filter:
+// value.a is missing, the default has string. …
 ```
 
-Destructuring works too:
+Here `a` is optional, so the default should be `{}`. Other values that do not survive: `NaN`, objects in an array, and `[]` in the `repeat` format when the default has elements.
+
+## What an Address May Hold
+
+Anyone can write an address and send it to your visitor, so a value is checked before any code sees it, and one that does not fit is the default. The page renders in every case. These hold for schemas and defaults alike:
+
+- A value over **8192 characters** is refused before it is parsed.
+- JSON deeper than **32 levels**, or with a key `__proto__`, `constructor` or `prototype`, is refused.
+- The cost of all checks grows with the length of the address and not faster.
+
+A text that passes is still text of a stranger: escape it where you build HTML, a query or a path from it, as with any input.
+
+## Writing
+
+A write shows in the cell, and in every other cell of the parameter, at once. The address follows at the end of the tick with everything else that was written until then: **one navigation, one history entry**.
 
 ```tsx
-const { page, sort, q } = useUrlState({ page: 1, sort: 'name', q: '' })
-page.set(2)
+q.set('tea')
+status.set('open')
+page.set(1)
+// one navigation: ?q=tea&status=open
 ```
 
-Schema mode is exactly `useUrlState(key, default)` called once per key — each signal is independent. Setting `page` does not touch `sort`. Per-key type coercion follows the same rules as single-parameter mode, inferred from each default value.
+A cell is a `Signal`, so `update(fn)`, `peek()` and `subscribe()` work as on any other. To run an effect that reads several cells once instead of once per write, wrap the writes in [`batch`](/docs/reactivity#batch).
 
-Options apply to **all** keys in the schema (the second argument):
+### Reset the Page Number: `resets`
+
+A filter change on page 7 has to go back to page 1. `resets` names the parameters a change of the cell takes out, in the same history entry:
 
 ```tsx
-const filters = useUrlState({ q: '', sort: 'name' }, { debounceMs: 300 })
-// both q and sort debounce their URL writes by 300ms
+const { q, status, page } = useUrlState(search, { resets: 'page' })
+q.set('tea')  // ?q=tea, no ?page
+page.set(2)   // ?q=tea&page=2: a cell never resets itself
 ```
 
-## Reading Reactively
+It holds for every writer of the cell: the form, the table, a button elsewhere. It belongs to the change: with `debounceMs` the page number goes when the filter does, whatever happened in between.
 
-Components run once in Pyreon — reactivity comes from *where* you read the signal. Read `state()` inside JSX, an `effect`, or a `computed` to track changes:
+### History Entries: `replace`
+
+By default a write replaces the current history entry, so typing does not fill the back button. `{ replace: false }` makes an entry, and Back undoes the change. When cells with both settings are written in one tick, it is one new entry. Call `useUrlState` twice to give the cells of one schema different options:
 
 ```tsx
-const q = useUrlState('q', '')
-
-// ✅ Reactive — the <p> updates when q changes (typing, back button, etc.)
-function SearchLabel() {
-  return <p>Searching for: {q()}</p>
-}
-
-// ✅ Reactive — derive other state from the URL
-const isSearching = computed(() => q().length > 0)
-
-// ⚠️ Captured once — `current` never updates after setup
-const current = q()
+// Typing: no history entries, and the loader waits for a pause
+const { q } = useUrlState(search, { resets: 'page', debounceMs: 200 })
+// Steps that Back undoes
+const { sort, page } = useUrlState(search, { resets: 'page', replace: false })
 ```
 
-:::warning[Don't snapshot the value at setup]
-`const current = q()` reads the URL **once** and freezes it. To track URL changes, call the signal inside a reactive scope — JSX, `effect`, or `computed`. This is the same rule as every Pyreon signal.
-:::
+### Debounced Updates
 
-## Updating the URL
-
-A `UrlStateSignal` exposes three mutators:
+`debounceMs` waits that long after the last write before the address follows. The cell itself changes at once, so the field stays responsive:
 
 ```tsx
-const page = useUrlState('page', 1)
+const q = useUrlState('q', '', { debounceMs: 300 })
 
-page.set(5)   // signal → 5, URL → ?page=5
-page.reset()  // signal → default (1), URL param removed
-page.remove() // signal → default (1), URL param removed, any pending debounce cancelled
+<input value={q()} onInput={(e) => q.set(e.currentTarget.value)} />
 ```
 
-`set` and `reset` go through the debounce timer (if configured); `remove` writes **immediately** and cancels a pending debounced write so a removed parameter can't be resurrected by a stale timer.
+A query keyed on the cell reads the new value at once; a loader runs when the address follows. When the query should wait, too, debounce what it reads, for example with [`useDebouncedValue`](/docs/hooks).
 
-### Default values clean the URL
+Browsers limit how often a page may write its address (Safari: 100 times in 10 seconds). A cell keeps a value the browser refused to write, and the address follows with the next write it accepts.
 
-When a value equals the default, the parameter is **dropped from the URL** rather than written as `?page=1`. This keeps URLs short and canonical — the default state has no query string:
+### Defaults in the Address: `clearOnDefault`
 
-```tsx
-const page = useUrlState('page', 1)
-
-page.set(3)  // ?page=3
-page.set(1)  // back to default → URL has no ?page at all (not ?page=1)
-```
-
-`reset()` relies on this: it sets the signal to the default, which removes the parameter. `remove()` force-removes the parameter regardless of the current value.
-
-### Keeping the default in the URL
-
-If a parameter must stay in the URL even at its default — for canonical shareable links, or so analytics always sees an explicit value — pass `clearOnDefault: false`:
+A parameter that has its default is not written, so the plain page has the plain address. `clearOnDefault: false` always writes it; `remove()` takes it out even then.
 
 ```tsx
 const sort = useUrlState('sort', 'name', { clearOnDefault: false })
-
-sort.set('date') // ?sort=date
-sort.set('name') // stays ?sort=name (not dropped)
+sort.set('name') // ?sort=name
 ```
-
-`clearOnDefault` defaults to `true` (drop the param at the default). It applies to `.set()` and `.reset()`; `.remove()` always strips the parameter.
-
-## Cross-Hook Sync
-
-Two `useUrlState('page', 1)` calls in different components are **independent signals bound to the same parameter** — and they stay in sync. A raw `history.replaceState` does not emit `popstate`, so this needs coordination the hook provides: after any signal writes a key, every other signal bound to that key re-reads the URL and updates (firing its `onChange`).
-
-```tsx
-// In <Header/>
-const a = useUrlState('page', 1)
-// In <Pagination/>
-const b = useUrlState('page', 1)
-
-a.set(5)  // b() is now 5 too — b's onChange fires, a's does not
-```
-
-You don't have to lift the signal into a store to share URL state across the tree — binding the same key is enough. (Sharing one signal is still fine and marginally cheaper; cross-hook sync exists for the case where two independently-authored components happen to bind the same param.) The subscription is tied to the owning reactive scope, so a disposed component stops being notified.
-
-## Batched Updates
-
-Each `.set()` writes the URL once. Applying several parameters at once — an "apply filters" button, a saved-view restore — would therefore produce one history operation **per parameter**. Wrap the writes in `batchUrlUpdates` to collapse them into a single history entry:
-
-```tsx
-import { useUrlState, batchUrlUpdates } from '@pyreon/url-state'
-
-const { page, q, sort } = useUrlState({ page: 1, q: '', sort: 'name' })
-
-batchUrlUpdates(() => {
-  page.set(1)
-  q.set('hello')
-  sort.set('date')
-}) // → one replaceState: ?q=hello&sort=date
-```
-
-Inside a batch:
-
-- **Signal values update synchronously** — `page()` reflects the new value immediately; only the URL write is deferred to the end of the batch.
-- **Reactive notifications coalesce** — a subscriber reading several of the params re-runs once, not once per `.set()`.
-- **Debounce is bypassed** — batched writes land in the single flush, so a debounced signal writes immediately as part of the batch.
-- **One history op** — `replaceState` by default; if any write in the batch used `replace: false`, the single batched write is a `pushState`.
-
-:::warning[Batching matters most with `replace: false`]
-Without a batch, a three-parameter update with `replace: false` pushes **three** history entries, so the browser back button steps through each intermediate state. `batchUrlUpdates` makes the whole update one back-stack entry.
-:::
-
-## Options
-
-```tsx
-const q = useUrlState('q', '', {
-  debounceMs: 300,
-  replace: true,
-  arrayFormat: 'comma',
-  serialize: (v) => v,
-  deserialize: (raw) => raw,
-  onChange: (value) => trackSearch(value),
-})
-```
-
-| Option           | Type                     | Default     | Description                                                              |
-| ---------------- | ------------------------ | ----------- | ------------------------------------------------------------------------ |
-| `replace`        | `boolean`                | `true`      | `true` → `history.replaceState` (no history entry); `false` → `history.pushState` |
-| `debounceMs`       | `number`                 | `0`         | Debounce URL writes by this many milliseconds (signal still updates instantly) |
-| `arrayFormat`    | `'comma' \| 'repeat'`    | `'comma'`   | Array encoding: `?tags=a,b` vs `?tags=a&tags=b`                           |
-| `clearOnDefault` | `boolean`                | `true`      | Drop the param from the URL when it equals the default. `false` keeps it written |
-| `serialize`      | `(value: T) => string`   | inferred    | Custom value → string. Must be paired with `deserialize`                 |
-| `deserialize`    | `(raw: string) => T`     | inferred    | Custom string → value. Must be paired with `serialize`                   |
-| `onChange`       | `(value: T) => void`     | —           | Called on **external** changes only (popstate, or another signal writing the same param) |
-
-:::note[`serialize` and `deserialize` are a pair]
-Custom (de)serialization only takes effect when **both** `serialize` and `deserialize` are supplied. If you pass only one, the inferred serializer for the default's type is used instead.
-:::
-
-## Debounced Updates
-
-High-frequency inputs (search boxes, sliders) would otherwise fire a `replaceState` on every keystroke. `debounceMs` batches URL writes — the **signal updates synchronously** (so the input stays responsive), and only the URL write is delayed until the user pauses:
-
-```tsx
-function Search() {
-  const q = useUrlState('q', '', { debounceMs: 300 })
-  return (
-    <input
-      value={q()}                                   // signal updates instantly
-      onInput={(e) => q.set(e.currentTarget.value)} // URL updates 300ms after last keystroke
-    />
-  )
-}
-```
-
-Typing `hello` fires a single URL update 300ms after the last keystroke, not five.
-
-:::warning[Don't pair `replace: false` with a debounced high-frequency input]
-`replace: false` adds a browser history entry per write. Even debounced, on a frequently-edited field this pollutes the back stack — every pause becomes a back-button step. Keep `replace: true` (the default) for anything the user edits rapidly. `replace: false` is for navigations the user should be able to step back through (e.g. moving between distinct pages).
-:::
 
 ## Array Parameters
 
-Arrays of strings are supported with two encodings, selected via `arrayFormat`:
-
 ```tsx
-// Comma format (default): ?tags=react,vue,pyreon
-const tags = useUrlState('tags', ['react'], { arrayFormat: 'comma' })
+const tags = useUrlState('tags', [] as string[])
+tags.set(['react', 'vue']) // ?tags=react,vue
 
-// Repeat format: ?tags=react&tags=vue&tags=pyreon
-const tags = useUrlState('tags', ['react'], { arrayFormat: 'repeat' })
-
-tags.set(['react', 'vue']) // updates the URL in the chosen format
+const repeated = useUrlState('tags', [] as string[], { arrayFormat: 'repeat' })
+repeated.set(['react', 'vue']) // ?tags=react&tags=vue
 ```
 
-Both formats round-trip cleanly:
-
-```tsx
-const tags = useUrlState('tags', [] as string[], { arrayFormat: 'repeat' })
-tags.set(['typescript', 'pyreon'])  // ?tags=typescript&tags=pyreon
-tags()                              // ['typescript', 'pyreon']
-```
-
-An empty array (or one equal to the default array) removes the parameter, consistent with the [default-cleanup rule](#default-values-clean-the-url).
-
-:::note[`comma` vs `repeat`]
-Use `comma` for the shortest URLs. A value that contains a comma still round-trips: the comma format escapes `,` inside an element (and `%`, so the escape is reversible), so `["a,b", "c"]` reads back as two entries, `"a,b"` and `"c"`. Use `repeat` when another system reads or writes the URL and expects `?tags=a&tags=b`.
-:::
+The comma format is the shorter one. A `,` inside an element is escaped, so `['a,b', 'c']` reads back as two elements. Use `repeat` when another system reads or writes the address and expects one parameter per element.
 
 ## Custom Serializers
 
-For types without built-in coercion, or to control the wire format, supply a `serialize`/`deserialize` pair. A common use is compacting an object into a short token:
+`serialize` and `deserialize` give a value your own text. One of them alone is fine, the other comes from the default. Throw in `deserialize` to refuse a text; the cell has its default then. With `arrayFormat: 'repeat'` both work on one element.
 
 ```tsx
-const filters = useUrlState(
-  'f',
-  { status: 'active', role: 'admin' },
-  {
-    serialize: (v) => btoa(JSON.stringify(v)),
-    deserialize: (s) => JSON.parse(atob(s)),
+const range = useUrlState('range', { from: 0, to: 100 }, {
+  serialize: (r) => `${r.from}-${r.to}`, // ?range=10-20
+  deserialize: (raw) => {
+    const match = /^(\d{1,6})-(\d{1,6})$/.exec(raw)
+    if (!match) throw new Error('expected 10-20')
+    return { from: Number(match[1]), to: Number(match[2]) }
   },
-)
-```
-
-Your serializer is responsible for producing a URL-safe string. (Plain objects already work via the built-in JSON serializer — reach for a custom pair only when you need a different encoding.)
-
-## Back/Forward Navigation
-
-`useUrlState` listens for the browser's `popstate` event. Pressing **back** or **forward** re-reads the parameter from the URL and updates the signal — so anything reading it re-renders to match the restored URL:
-
-```tsx
-const page = useUrlState('page', 1)
-// User: page.set(2) → page.set(3) → presses Back
-// → popstate fires → page() reflects the previous URL value
-```
-
-`onChange` fires for exactly these external updates (popstate, or another `useUrlState` instance writing the same parameter) — **not** for your own `.set()` / `.reset()` calls:
-
-```tsx
-const q = useUrlState('q', '', {
-  onChange: (value) => analytics.track('search_restored', { q: value }),
 })
 ```
 
-The listener is registered inside an `effect`, so it's tied to the owning reactive scope: created when the signal is created, and torn down (along with any pending debounce timer) when that scope is disposed.
+## Following the Address
+
+Back, forward, a link and `router.push` change the address, and every cell follows. `onChange` runs when the value changed from outside the cell (navigation, or another cell of the same parameter), not for its own `set()`, `reset()` or `remove()`:
+
+```tsx
+const q = useUrlState('q', '', {
+  onChange: (value) => track('search_restored', { q: value }),
+})
+```
+
+A cell made in a component or in an effect stops with it. One made in a module lives as long as the page.
+
+Like every signal, a cell is reactive where it is **read**: call it inside JSX, an `effect` or a `computed`. `const current = q()` in a component body keeps the value of that moment.
 
 ## Router Integration
 
-By default URL writes go through `history.replaceState` / `history.pushState`. A replace keeps the entry's `history.state` (a router's per-entry stamp, another library's state); a push starts a new entry with no state. If you use `@pyreon/router`, call `setUrlRouter(router)` once at app setup so URL updates route through the router instead — keeping route guards, middleware, and scroll management consistent:
+There is nothing to connect. A cell made in a component uses the [`@pyreon/router`](/docs/router) above it, one made in a module uses the active router of the page, and without a router it uses `location.search` and `history`. `@pyreon/url-state` does not depend on `@pyreon/router`.
 
-```tsx
-import { useRouter } from '@pyreon/router'
-import { setUrlRouter } from '@pyreon/url-state'
+A write is a navigation of that router:
 
-const router = useRouter()
-setUrlRouter(router)
-// useUrlState now writes through the router: router.replace(url) by default,
-// router.push(url) for a signal created with { replace: false }
-```
-
-`setUrlRouter` takes any object with a `replace(path)` method (the `UrlRouter` interface) — you are not forced to use `@pyreon/router`.
-
-:::note[The `replace` option with a router]
-With a router registered, a write goes through `router.replace(url)`, and a write from a signal created with `replace: false` goes through `router.push(url)`, so the user can press Back to undo it. Both pass `{ scroll: false, viewTransition: false }` as the second argument, because a parameter write edits the current page. A router without a `push` method falls back to `replace` and warns once in development. Register the router before any `useUrlState` write that should be routed; calling `setUrlRouter` afterwards only affects subsequent writes.
-:::
-
-:::note[Register the router after it exists]
-Don't call `setUrlRouter` before the router instance is available (e.g. during early SSR setup where no router exists yet). Wire it up where you have a live router — typically your client entry or root component setup. On the server `setUrlRouter` does nothing (url-state reads no URL there), so a component that also renders on the server can call it without one request's router staying in memory for the next.
-:::
+- **The page stays mounted** and does not scroll. A search box keeps its focus on every key, and no view transition runs.
+- **The loader runs when what it reads changed.** A route with a `search` is keyed on what that `search` gives.
+- **Guards and blockers may refuse it.** The cell then shows the address again. A write during another navigation waits until that one has settled.
+- **The parameters live where the router keeps them:** in `location.search`, in the fragment for a hash router (`#/products?page=3`), in the router itself in memory mode. Read the cell, not `location.search`.
 
 ## SSR
 
-`useUrlState` is SSR-safe with no environment checks in your component code:
+A cell reads the address of the request, through the router that renders it. `?page=3` is page 3 in the first HTML, and the browser takes over the same page. Nothing is kept between requests, and a write during a server render changes that render only.
 
-- On the **server** (`isClient === false`): reads return `null`, so every signal initializes to its **default value**. No `popstate` listener is attached, and no `history` calls are made.
-- On the **client**: signals initialize from `window.location.search`, the `popstate` listener is registered, and writes hit `history` (or the router).
+**Make the cell in the component that needs it**, or in a store. A module is loaded once for all requests, so on a server a cell made in one belongs to no request: it shows its default, and a write is ignored, with a console error in development. The same holds for a cell made after the first `await` of an async component, and for one made in a function that the component hands on: a `<For>` row, the function child of `<Show>`, a `{() => ...}` in the markup, a `computed`. Give such a row a component of its own. Development says so when the address has a value for the cell. In the browser all of them work.
 
-```tsx
-// Renders identically on server and client — no typeof window guard needed
-function Tabs() {
-  const tab = useUrlState('tab', 'overview')
-  return <nav class={tab() === 'overview' ? 'active' : ''}>…</nav>
-}
-```
+On a server without a router a cell shows its default.
 
-:::warning[Server renders use defaults, not the request URL]
-On the server, parameters fall back to their **default values** — the server-rendered HTML reflects the default state, and the actual URL parameters are applied on the client after hydration. If a parameter must be present in the server-rendered output (e.g. for SEO of a filtered list), read it from your route/loader layer and seed your render from there rather than relying on `useUrlState` to surface it during SSR.
-:::
-
-## TypeScript
-
-The signal's type is inferred from the default value — no manual annotations needed in the common case:
-
-```tsx
-const page = useUrlState('page', 1)     // UrlStateSignal<number>
-const q = useUrlState('q', '')          // UrlStateSignal<string>
-const tags = useUrlState('tags', [] as string[]) // annotate empty arrays
-```
-
-The public types are exported for advanced usage:
-
-```ts
-import type {
-  ArrayFormat,     // 'comma' | 'repeat'
-  Serializer,      // { serialize, deserialize } pair for a type
-  UrlStateOptions, // the options object
-  UrlStateSignal,  // the returned signal accessor
-} from '@pyreon/url-state'
-
-import type { UrlRouter } from '@pyreon/url-state' // the setUrlRouter argument shape
-```
+**Prerendered and cached pages** (`ssg`, `isr`) are rendered once and answered for many addresses. The page hydrates as it was rendered and then goes to the address of the visitor. An island on such a page that hydrates later, for example with `hydrate: 'visible'`, finds the visitor's address already: where its markup shows a parameter, development reports one text mismatch, and the island shows the right value. ISR keeps one page per result of the route's `search`; see [ISR](/docs/zero#isr-incremental-static-regeneration-runtime).
 
 ## On iOS and Android
 
-The address bar is the web's own surface, so history entries, `popstate`, `batchUrlUpdates` and custom serializers stay web. On iOS and Android (PMTC), `useUrlState(key, default)` with a literal **string, number or boolean** default lowers to the native router's query parameters (`PyreonRouter.query` / `setQueryParam`), with the same coercion as the web (an integer default lowers to an Int, a fractional one to a Double). Object defaults and a non-literal key or default stay web. Native writes are immediate and replace the current entry, lists use the comma format, and the codec is the one inferred from the default; the options that ask for something else (`serialize`, `deserialize`, `debounceMs` other than 0, `replace: false`, `arrayFormat: 'repeat'`, `onChange`) are not applied natively, and the compiler warns about each one by name. `clearOnDefault` only changes the URL text, never the value read.
+The address bar is the web's own surface, so history entries, schemas, several keys in one call and custom serializers stay web. On iOS and Android (PMTC), `useUrlState(key, default)` with a literal **string, number or boolean** default lowers to the native router's query parameters (`PyreonRouter.query` / `setQueryParam`), with the same coercion as the web (an integer default lowers to an Int, a fractional one to a Double), and an array default of literals of one type to a list. Object defaults and a non-literal key or default stay web. Native writes are immediate and replace the current entry; the options that ask for something else (`serialize`, `deserialize`, `debounceMs` other than 0, `replace: false`, `resets`, `arrayFormat: 'repeat'`, `onChange`) are not applied natively, and the compiler warns about each one by name. `clearOnDefault` only changes the text of the address, never the value read.
 
 ## API Reference
 
-### `useUrlState(key, default, options?)`
-
-Single-parameter overload. Returns a [`UrlStateSignal<T>`](#urlstatesignalt).
-
-| Parameter      | Type                  | Description                                                 |
-| -------------- | --------------------- | ----------------------------------------------------------- |
-| `key`          | `string`              | The URL search-parameter name                               |
-| `defaultValue` | `T`                   | Value when the param is absent; its type drives coercion    |
-| `options`      | `UrlStateOptions<T>?` | See [`UrlStateOptions`](#urlstateoptionst)                  |
+### `useUrlState`
 
 ```ts
-function useUrlState<T>(
-  key: string,
-  defaultValue: T,
-  options?: UrlStateOptions<T>,
-): UrlStateSignal<T>
-```
+// The cells of a route's `search`
+function useUrlState<S extends SearchSchema | SearchReader>(
+  search: S,
+  options?: UrlWriteOptions,
+): UrlCells<S>
 
-### `useUrlState(schema, options?)`
+// One parameter
+function useUrlState<T>(key: string, defaultValue: T, options?: UrlStateOptions<T>): UrlStateSignal<T>
 
-Schema overload. Returns an object mapping each schema key to its own `UrlStateSignal`.
-
-| Parameter | Type                       | Description                                            |
-| --------- | -------------------------- | ------------------------------------------------------ |
-| `schema`  | `Record<string, unknown>`  | Object of `key → defaultValue`                         |
-| `options` | `UrlStateOptions?`         | Applied to **every** parameter in the schema           |
-
-```ts
+// Several, each with its default
 function useUrlState<T extends Record<string, unknown>>(
-  schema: T,
+  defaults: T,
   options?: UrlStateOptions,
 ): { [K in keyof T]: UrlStateSignal<T[K]> }
 ```
 
-### `setUrlRouter(router)`
-
-Configure `useUrlState` to write URLs through a router instead of the raw history API. Module-level — affects all `useUrlState` instances. Pass `null` to clear.
-
-```ts
-function setUrlRouter(router: UrlRouter | null): void
-
-interface UrlRouter {
-  replace(path: string, options?: UrlNavigateOptions): void | Promise<unknown>
-  // Optional: used for writes from a signal created with { replace: false }
-  push?(path: string, options?: UrlNavigateOptions): void | Promise<unknown>
-  // Optional: where the route lives ('history' when absent). @pyreon/router's useRouter() provides it.
-  mode?: 'history' | 'hash' | 'memory'
-}
-```
-
-### `batchUrlUpdates(fn)`
-
-Collapse every `useUrlState` write invoked inside `fn` into ONE history entry (one `replaceState` / `pushState` / `router.replace` / `router.push`). Returns whatever `fn` returns. Signal values update synchronously inside the batch; debounce is bypassed; if any write used `replace: false`, the batched write is a `pushState`.
-
-```ts
-function batchUrlUpdates<T>(fn: () => T): T
-```
-
 ### `UrlStateSignal<T>`
 
-The callable signal returned for each parameter.
+Extends `Signal<T>` (`cell()`, `peek()`, `set(value)`, `update(fn)`, `subscribe(listener)`).
 
-| Member       | Signature              | Description                                                                 |
-| ------------ | ---------------------- | --------------------------------------------------------------------------- |
-| `()`         | `() => T`              | Read the current value reactively                                           |
-| `.set(value)`| `(value: T) => void`   | Update the signal and write the URL (debounced if `debounceMs` is set)        |
-| `.reset()`   | `() => void`           | Set the signal to the default; the param is removed from the URL            |
-| `.remove()`  | `() => void`           | Reset the signal to the default and **immediately** remove the param (cancels any pending debounced write) |
+| Member | Description |
+| --- | --- |
+| `reset()` | Back to the default |
+| `remove()` | Out of the address at once, even with `clearOnDefault: false` |
 
-### `UrlStateOptions<T>`
+### Options
 
-| Property         | Type                   | Default   | Description                                                              |
-| ---------------- | ---------------------- | --------- | ------------------------------------------------------------------------ |
-| `replace`        | `boolean`              | `true`    | `replaceState` (true) vs `pushState` (false); with a router, `router.replace` vs `router.push` |
-| `debounceMs`       | `number`               | `0`       | Milliseconds to debounce URL writes (signal updates stay synchronous)    |
-| `arrayFormat`    | `ArrayFormat`          | `'comma'` | Array encoding strategy                                                  |
-| `clearOnDefault` | `boolean`              | `true`    | Drop the param when it equals the default; `false` keeps it written      |
-| `serialize`      | `(value: T) => string` | inferred  | Custom serializer; only used when paired with `deserialize`              |
-| `deserialize`    | `(raw: string) => T`   | inferred  | Custom deserializer; only used when paired with `serialize`              |
-| `onChange`       | `(value: T) => void`   | —         | Called on external param changes (popstate / another signal), not on local writes |
+`UrlWriteOptions`, for every form:
 
-### `ArrayFormat`
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `replace` | `boolean` | `true` | `false` makes a history entry |
+| `resets` | key or keys | | Parameters a change of the cell takes out in the same entry |
+| `debounceMs` | `number` | `0` | Wait this long after the last write before the address follows |
+| `clearOnDefault` | `boolean` | `true` | `false` keeps the parameter in the address when it has its default |
 
-```ts
-type ArrayFormat =
-  | 'comma'  // ?tags=a,b
-  | 'repeat' // ?tags=a&tags=b
-```
+`UrlStateOptions<T>`, with a default, has these as well:
 
-### `Serializer<T>`
-
-```ts
-interface Serializer<T> {
-  serialize: (value: T) => string
-  deserialize: (raw: string) => T
-}
-```
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `serialize` | `(value: T) => string` | from the default | Value to text |
+| `deserialize` | `(raw: string) => T` | from the default | Text to value; throw to refuse it |
+| `arrayFormat` | `'comma' \| 'repeat'` | `'comma'` | `?tags=a,b` or `?tags=a&tags=b` |
+| `onChange` | `(value: T) => void` | | The value changed from outside the cell |
 
 <BenchCallout id="urlstate" />
 

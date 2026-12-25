@@ -38,8 +38,9 @@ export function sanitizeColor(value: string | undefined): string {
   if (/^#[0-9a-fA-F]{3,8}$/.test(trimmed)) return trimmed
   // Named colors (common subset)
   if (/^[a-zA-Z]{1,20}$/.test(trimmed)) return trimmed
-  // rgb/rgba/hsl/hsla
-  if (/^(rgb|hsl)a?\(\s*[\d.,\s%]+\)$/.test(trimmed)) return trimmed
+  // rgb/rgba/hsl/hsla. Leading whitespace is part of the class, so the pattern has a
+  // single repeat and takes linear time.
+  if (/^(rgb|hsl)a?\([\d.,\s%]+\)$/.test(trimmed)) return trimmed
   // transparent, inherit, currentColor — also matched by L30 named-colors regex
   // (all letters, ≤ 20 chars) so this is defense-in-depth, dead in practice.
   /* v8 ignore next — subset of named-colors regex above */

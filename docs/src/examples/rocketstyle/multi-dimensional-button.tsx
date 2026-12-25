@@ -1,62 +1,85 @@
-import { h } from '@pyreon/core'
 import { Element } from '@pyreon/elements'
 import { signal } from '@pyreon/reactivity'
 import rocketstyle from '@pyreon/rocketstyle'
 
-const rs = rocketstyle({ useBooleans: false })
+const states = ['primary', 'danger', 'neutral'] as const
+const sizes = ['small', 'medium', 'large'] as const
+const variants = ['solid', 'outline'] as const
 
-// The factory's `component` is typed as a real ComponentFn (rs({name,
-// component: 'hr'}) directly is NOT valid — only `.config({component:
-// 'hr'})`, LATER in the chain, accepts a bare tag string). To START from
-// a plain HTML tag, base on Element and set it via `.attrs({ tag })`.
-//
-// One dimension per axis — resolved + merged at render time, so this is
-// 3 states × 3 sizes × 2 variants = 18 combinations from 8 declared
-// slices, not 18 hand-written cases.
-const Button = rs({ name: 'Button', component: Element })
+const Button = rocketstyle()({ name: 'Button', component: Element })
   .attrs({ tag: 'button' })
-  .theme(() => ({ border: 'none', cursor: 'pointer', fontWeight: 600 }))
+  .theme({ borderWidth: 2, borderStyle: 'solid', borderRadius: 6 })
   .states({
-    primary: { backgroundColor: '#2196f3', color: '#ffffff' },
-    danger: { backgroundColor: '#dc3545', color: '#ffffff' },
-    ghost: { backgroundColor: 'transparent', color: 'inherit', border: '1px solid var(--border)' },
+    primary: { backgroundColor: '#1d4ed8', borderColor: '#1d4ed8', color: '#ffffff' },
+    danger: { backgroundColor: '#b91c1c', borderColor: '#b91c1c', color: '#ffffff' },
+    neutral: { backgroundColor: '#4b5563', borderColor: '#4b5563', color: '#ffffff' },
   })
   .sizes({
-    sm: { fontSize: '12px', paddingVertical: 4, paddingHorizontal: 8 },
-    md: { fontSize: '14px', paddingVertical: 8, paddingHorizontal: 14 },
-    lg: { fontSize: '16px', paddingVertical: 10, paddingHorizontal: 18 },
+    small: { fontSize: 12, paddingX: 8, paddingY: 4 },
+    medium: { fontSize: 14, paddingX: 14, paddingY: 8 },
+    large: { fontSize: 18, paddingX: 20, paddingY: 12 },
   })
   .variants({
     solid: {},
-    outline: { backgroundColor: 'transparent', border: '2px solid currentColor' },
+    outline: { backgroundColor: 'transparent', color: 'var(--text)' },
   })
 
-type State = 'primary' | 'danger' | 'ghost'
-type Size = 'sm' | 'md' | 'lg'
-type Variant = 'solid' | 'outline'
+type ChoiceProps<T extends string> = {
+  label: string
+  options: readonly T[]
+  value: T
+  onChange: (value: T) => void
+}
 
-const select = <T extends string>(value: T, options: T[], onChange: (v: T) => void) =>
-  h('select', { onChange: (e: Event) => onChange((e.target as HTMLSelectElement).value as T) },
-    ...options.map((o) => h('option', { value: o, selected: o === value }, o)),
+function Choice<T extends string>(props: ChoiceProps<T>) {
+  const choose = (value: string) => {
+    const option = props.options.find((entry) => entry === value)
+    if (option) props.onChange(option)
+  }
+
+  return (
+    <label class="row">
+      {props.label}
+      <select value={props.value} onChange={(e) => choose(e.currentTarget.value)}>
+        {props.options.map((option) => (
+          <option value={option}>{option}</option>
+        ))}
+      </select>
+    </label>
   )
+}
 
 /**
- * The live counterpart to the "Why Rocketstyle?" snippet above — pick a
- * state/size/variant and rocketstyle resolves + merges the matching
- * slices into one class, live. Same `Button` instance the whole time —
- * only its PROPS change.
+ * Choose a state, a size and a variant. Each one is a prop of `Button` and is described once,
+ * and the three together make 18 different buttons.
  */
 export default function MultiDimensionalButton() {
-  const state = signal<State>('primary')
-  const size = signal<Size>('md')
-  const variant = signal<Variant>('solid')
+  const state = signal<(typeof states)[number]>('primary')
+  const size = signal<(typeof sizes)[number]>('medium')
+  const variant = signal<(typeof variants)[number]>('solid')
 
-  return h('div', { class: 'col' },
-    h('div', { class: 'row', style: { gap: '8px', marginBottom: '10px' } },
-      select(state(), ['primary', 'danger', 'ghost'], (v) => state.set(v)),
-      select(size(), ['sm', 'md', 'lg'], (v) => size.set(v)),
-      select(variant(), ['solid', 'outline'], (v) => variant.set(v)),
-    ),
-    h(Button, { state: () => state(), size: () => size(), variant: () => variant() }, 'Submit'),
+  return (
+    <div class="col">
+      <div class="row">
+        <Choice
+          label="State"
+          options={states}
+          value={state()}
+          onChange={(value) => state.set(value)}
+        />
+        <Choice label="Size" options={sizes} value={size()} onChange={(value) => size.set(value)} />
+        <Choice
+          label="Variant"
+          options={variants}
+          value={variant()}
+          onChange={(value) => variant.set(value)}
+        />
+      </div>
+      <div style={{ minHeight: '56px' }}>
+        <Button state={state()} size={size()} variant={variant()}>
+          Submit
+        </Button>
+      </div>
+    </div>
   )
 }

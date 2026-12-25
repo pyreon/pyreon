@@ -28,5 +28,6 @@ export default defineNodeConfig({
   // is only a few seconds slower — a reliability win that costs almost nothing.
   // The per-test tick-counted deadlines stay as the belt-and-braces backstop.
   // See `src/tests/ws-relay.test.ts` header for the flake history.
-  overrides: { test: { fileParallelism: false } },
+  // `--expose-gc`: reset-scope.test.ts proves that a sign-out reaches what outlives the object it was made with.
+  overrides: { test: { fileParallelism: false, execArgv: ['--expose-gc'] } },
 })

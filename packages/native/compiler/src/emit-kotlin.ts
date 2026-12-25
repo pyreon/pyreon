@@ -4,7 +4,9 @@
 // `var x by remember { mutableStateOf(initial) }`, computeds to
 // `derivedStateOf { ... }`, JSX elements to Composable function calls.
 
+import { componentReads, componentScope, NO_COMPONENT_SCOPE, type ComponentScope } from './component-reads'
 import { describeAccess, freshArrayCall } from './value-alias'
+import { isNumericSearchMethod, NUMERIC_SEARCH_HELPERS, searchesNumbersByValue } from './numeric-search'
 import { accessorBody, blockOnValuePropWarning } from './block-accessor-lift'
 import { unloweredSignalMethodWarning } from './signal-object-methods'
 import { bitwiseHelper, integerOpHelper, isNumericConstant, numericKind } from './integer-arithmetic'
@@ -14,9 +16,11 @@ import { lowerNumberGlobal, lowerNumberStatic } from './number-constants'
 import { indexReadsOptionally } from './destructure-absence'
 import { dateFieldWarning, kotlinDateSerializer } from './date-json'
 import { isDoubleLiteralValue, wholeDoubleLiteral } from './number-literal'
-import { hasOptionalChain, interpolandAbsentSpelling, isUntypedTextChild, optionalTextCall } from './optional-text'
-import { isModuleState, moduleStateClassName, moduleStateDecls, shadowingNames } from './module-state'
-import { type ComponentScopes, resolveComponentScopes } from './scope-resolve'
+import { looseNilComparison, nilOnlyKind, refuseNilIntoUntyped, refuseNilKindDependentRead, strictNilComparison } from './nil-only'
+import { typeofCode, typeofOperandHasEffects, typeofUnknownWarning, typeofWords } from './typeof-lowering'
+import { absentSpelling, asReceiver, hasOptionalChain, interpolandAbsentSpelling, isUntypedTextChild, optionalTextCall } from './optional-text'
+import { callableNames, functionNames, namesDeclared, isModuleState, moduleStateClassName, moduleStateDecls, shadowingNames } from './module-state'
+import { type ComponentScopes, resolveComponentScopes, resolveModuleScopes } from './scope-resolve'
 import { GESTURE_EVENT_NAMES, GESTURE_EVENTS } from './gesture-events'
 import { effectReadCandidates, effectTriggerPaths, isComponentStateName } from './effect-deps'
 import {
@@ -30,6 +34,7 @@ import {
   rethrowingCallbackArgs,
   KOTLIN_THROWN_PREAMBLE,
   statementsThrowUncaught,
+  breaksSwitch,
   uncaughtThrowWarning,
 } from './throw-lowering'
 import { CANVAS_SHAPES, isCanvasShape, shapeColorLiteral } from './canvas-shapes'
@@ -48,15 +53,22 @@ import {
 import { LayoutScopeTracker, lowerWebViewGrow } from './webview-sizing'
 import {
   asyncValueReturnWarning,
+  functionResultWarning,
+  returnsFunction,
   bodyAwaitsFallible,
   bodyReturns,
   bodyReturnsValue,
+  branchesIntoVoidHelperCall,
+  isVoidHelperCall,
   indentLines,
   KOTLIN_UNHANDLED_ASYNC,
 } from './async-function'
+import { isSignalWrite, withoutResult, withoutReturnedValues } from './callback-body'
+import { isTypedArrow, updatedValue, updateWarning } from './signal-update'
 import { kotlinStr } from './string-literals'
 import { resolveDateFieldShape, type DateBound } from './date-field-shape'
-import { componentNamesTakingAValue, namesTakingAValue, withValueArgument } from './value-change-handler'
+import { functionInJsonWarning } from './function-in-json'
+import { callbackProp, calledCallback, calledHandler, componentArities, functionArities, type HandlerScope, NO_ARGUMENTS, readsResult } from './handler-call'
 import { resolveFieldShape } from './field-shape'
 import { resolveSelectOptions } from './select-shape'
 import {
@@ -91,6 +103,7 @@ import {
   pluginAsyncState,
   persistenceFor,
   pluginDeclIsCallable,
+  pluginDeclIsSnapshot,
   kotlinLifecycleLines,
   tailLifecycleDecls,
   serviceFor,
@@ -98,10 +111,20 @@ import {
   rewritePluginElement,
 } from './registry-lookup'
 import { createPluginScope, type PluginScope } from './plugin-scope'
+import {
+  hidesService,
+  moduleFunctionTypes,
+  outerFunctionType,
+  runtimeStructNamed,
+  runtimeStructValue,
+  serviceCallArguments,
+  typeServiceArgumentsFromUse,
+} from './service-arguments'
 import { renderKotlinService, type ServiceDescriptor } from './services'
 import {
   ICON_MAP,
   isCanonicalPrimitive,
+  refuseOwnComponentTag,
   FIELD_KEYBOARD_KOTLIN,
   TEXT_SIZE_PT,
   TEXT_WEIGHT_KOTLIN,
@@ -114,10 +137,10 @@ import {
 import { missingTabRootWarning, planRouterTabs, planSplitSidebar, planTabs, tabRootRoute } from './navigation-lowering'
 import type { RouterTabIR } from './navigation-lowering'
 import { intrinsicElementWarning, isIntrinsicElementTag } from './intrinsic-element-warning'
+import { kotlinTruth, optionalTruthTest, truthTest, type TruthTest } from './truthiness'
 import {
   buildComponentConstMap,
   chainHasOptional,
-  substituteIdentifier,
   buildJsonLiteralParts,
   type JsonLiteralPart,
   subsetStructName,
@@ -141,6 +164,7 @@ import {
   untypeableLiteralConsequence,
   untypeableTupleLabel,
 } from './expr-utils'
+import { guardedName } from './guard-reach'
 import {
   nilCoalesceTernary,
   buildArraySpreadConcat,
@@ -178,9 +202,11 @@ import {
   widenFloatSignals,
   isValueAccessorForFunction,
   enumTyping,
-  annotatedBindingType,
+  localBindingType,
+  mapAnnotation,
   namedEnum,
   spellsEnumCase,
+  bindsCallable,
   exprIsFunctionValued,
   typeIsFunctionOrOptionalFunction,
 } from './infer-type'
@@ -216,10 +242,11 @@ import {
   isWholeValued,
   typeWantsInteger,
 } from './integer-field-coercion'
+import { planMapSpread } from './map-spread'
 import { buildObjectConstFields, planObjectSpread, resolveSpreadFields, spreadNilWarning } from './spread-lowering'
 import { argumentFitWarning, propertyWriteClashWarning, widenLiteralForSlot } from './type-unify'
 import { literalValuesFit, structHoldingWrittenNils, structLiteralNilWarning, untypedNilLocalWarning } from './nil-kind'
-import { sourceLocationOf } from './source-location'
+import { sourceLocationOf, thrownIn } from './source-location'
 import { collectJsxFnNames, jsxHelperCallName, jsxHelperCallWarning } from './jsx-helper-call'
 import type { SpreadResolver } from './spread-lowering'
 import {
@@ -241,28 +268,40 @@ import {
 } from './style-to-native'
 import { recordEmptyValue } from './record-dot-read'
 import {
+  deniedShowsFallback,
   type FlatRouteEntry,
-  flattenRouteTree,
-  hasNestedRoutes,
-  isRedirectRoute,
-  isWildcardRoute,
-  resolveRouteTarget,
+  declaredParams,
+  type DeclaredParams,
+  layoutNames,
+  planRoutes,
+  ROUTE_PARAMS,
+  readsParams,
+  routedParams,
+  type RoutedParams,
+  ROUTE_PATH,
+  redirectTable,
+  refuseGuardWarnings,
+  type RoutePlan,
 } from './route-ir-helpers'
 import { literalColorMode } from './color-mode'
 import { readTransitionBounce, transitionBounce, unknownTransitionPresetWarning } from './transition-presets'
 import {
   binderName,
+  coalesceNeverFires,
   narrowExpr,
   narrowingFor,
   narrowingLogical,
   narrowingTernary,
   narrowStmts,
   planGuard,
+  readsName,
   readsSubject,
+  statementBinder,
   stmtExprs,
   isNarrowablePath,
   truthinessFor,
   nonPathSubjectWarning,
+  truthGapWarning,
   unnarrowableSubject,
   unnarrowableWarning,
   type Narrowing,
@@ -327,7 +366,9 @@ import type {
   ExprIR,
   ModuleDeclIR,
   CrossFileFacts,
+  RouteGuardIR,
   StatementIR,
+  ShapeScope,
   StructIR,
   TypeIR,
   ExtModuleItem,
@@ -350,6 +391,29 @@ function constEnumCaseKotlin(name: string): string | undefined {
 }
 
 /**
+ * The web's text of a value of type `t` as an ARRAY element, or undefined when Kotlin's own `toString` is it (a string,
+ * a Long, a Boolean). An absent element is "", a Double prints as JavaScript prints it, a nested array is its own
+ * elements joined by ",". `depth` names the nested lambdas' parameters apart (`it`, then `e1`, `e2`, …).
+ */
+function kotlinElementText(t: TypeIR, v: string, depth: number): string | undefined {
+  if (absentSpelling(t) !== null) return `pyreonOptionalText(${v}, "")`
+  const n = normalizeNumericAlias(t)
+  if (n.kind === 'number' && n.float === true) return `pyreonNumberString(${v})`
+  if (n.kind === 'array') return kotlinArrayText(n, v, '","', '.', depth + 1)
+
+  return undefined
+}
+
+/** The web's text of an array (`String(xs)`, `${xs}`, `'a' + xs`, `xs.toString()`, `xs.join(sep)`). */
+function kotlinArrayText(t: Extract<TypeIR, { kind: 'array' }>, v: string, sep = '","', dot = '.', depth = 0): string {
+  const param = depth === 0 ? 'it' : `e${depth}`
+  const text = kotlinElementText(t.element, param, depth)
+  const lambda = text === undefined ? '' : depth === 0 ? ` { ${text} }` : ` { ${param} -> ${text} }`
+
+  return `${v}${dot}joinToString(${sep})${lambda}`
+}
+
+/**
  * One template-literal interpoland. A Double goes through the runtime's
  * `pyreonNumberString`, because Kotlin interpolation prints a whole-valued
  * Double as `7.0` where JavaScript's `String(number)` prints `7`.
@@ -363,6 +427,8 @@ function kotlinTemplatePart(expr: ExprIR, indent: number): string {
   const spelling = interpolandAbsentSpelling(expr, (x) => inferType(x, _kotlinExprInferCtx))
   if (spelling !== null) return optionalTextCall(emitted, spelling)
   const t = normalizeNumericAlias(inferType(expr, _kotlinExprInferCtx))
+  // An array prints its elements joined by "," (Kotlin's own text is `[7.0, 0.5]`).
+  if (t.kind === 'array') return kotlinArrayText(t, asReceiver(expr, emitted))
 
   return t.kind === 'number' && t.float === true ? `pyreonNumberString(${emitted})` : emitted
 }
@@ -492,8 +558,12 @@ let _moduleViewHelpersKotlin: Map<string, ViewHelper> = new Map()
  * call of one is a call (`stamp()`), never the bare value a zero-argument signal read lowers to.
  */
 let _moduleClosureNames: ReadonlySet<string> = new Set()
+/** Each module function's signature, for one named as a value in a service argument (service-arguments.ts). */
+let _moduleFunctionTypes: ReadonlyMap<string, Extract<TypeIR, { kind: 'function' }>> = new Map()
 let _viewHelpersKotlin: Map<string, ViewHelper> = new Map()
 let _activeComponentName = ''
+/** What the component being emitted owns (`ComponentInfo.reads`). */
+let _componentScope: ComponentScope = NO_COMPONENT_SCOPE
 /** The top-level function being emitted, for a warning that names where it was raised (restored per function). */
 let _activeFunctionName: string | undefined
 
@@ -694,6 +764,8 @@ function kotlinListIndex(obj: ExprIR, index: ExprIR, indent: number): string {
       base.kind === 'object' ||
       (base.kind === 'typeRef' && base.name === 'Record'))
   ) {
+    // A map keyed by a union takes the key against that enum: `counts['b-x']` is `counts[Mode.B_X]`, never the String.
+    if (base.kind === 'map' && namedEnum(base.key, _enumTypingKotlin) !== undefined) return emitKotlinAgainst(base.key, index, indent)
     const key = emitKotlinExpr(index, indent)
     // An enum key into a String-keyed map is its raw value (enum-string.ts).
     return isStringKeyedIndex({ kind: 'index', object: obj, index }, _kotlinExprInferCtx) ? (kotlinEnumRaw(index, key) ?? key) : key
@@ -786,7 +858,8 @@ let _expectedTypeKotlin: TypeIR | undefined
 
 /** The struct `_expectedTypeKotlin` names, when it accepts the literal's fields (every unset field may be absent). */
 function expectedStructForKotlin(fields: readonly { name: string }[]): string | null {
-  const t = _expectedTypeKotlin
+  // An optional position (`o: O | undefined`, `return … as O | undefined`) wants an `O` all the same (#5198).
+  const t = _expectedTypeKotlin === undefined ? undefined : unwrapOptionalType(_expectedTypeKotlin)
   if (t === undefined || t.kind !== 'typeRef') return null
   const st = [..._declaredStructs, ..._synthExprStructs].find((s) => s.name === t.name)
   if (st === undefined) return null
@@ -809,9 +882,52 @@ function enumAnnotationKotlin(t: TypeIR | undefined): TypeIR | undefined {
 /** Mirror of emit-swift's `_returnsFromTypedFunction`: a `return` of the function itself, not of a nested lambda. */
 let _returnsFromTypedFunctionKotlin = false
 
+/** Mirror of emit-swift's `outerFunction`. */
+const outerFunction = (v: ExprIR): Extract<TypeIR, { kind: 'function' }> | undefined =>
+  outerFunctionType(v, _moduleFunctionTypes, (name, ref) => _componentScopes?.resolve(name, ref), _kotlinExprInferCtx)
+
 /** Mirror of emit-swift's `emitSwiftAgainst`: THE funnel for a value written into an enum-typed position (#4972). */
 function emitKotlinAgainst(expected: TypeIR | undefined, value: ExprIR, indent: number): string {
   return kotlinIntoEnum(expected, value, indent) ?? withExpectedTypeKotlin(expected, () => emitKotlinExpr(value, indent))
+}
+
+/** Mirror of emit-swift's `swiftMapEntry`: the key against the map's key type, the value through the enum funnel. */
+function kotlinMapEntry(name: string, value: ExprIR, mt: Extract<TypeIR, { kind: 'map' }>, indent: number): readonly [string, string] {
+  const key = namedEnum(mt.key, _enumTypingKotlin) === undefined ? kotlinStr(name) : emitKotlinAgainst(mt.key, { kind: 'literal', value: name }, indent)
+
+  return [key, emitKotlinAgainst(mt.value, asFloatLiteral(value, mt.value), indent)]
+}
+
+/** Mirror of emit-swift's `swiftMapSpread`. `also` with a named receiver: `apply` would shadow the `this` a source reads. */
+function kotlinMapSpread(e: Extract<ExprIR, { kind: 'object' }>, indent: number): string | undefined {
+  const plan = planMapSpread(e, _expectedTypeKotlin, (x) => inferType(x, _kotlinExprInferCtx), (t) => kotlinType(t))
+  if (plan === null) return undefined
+  if (plan.refusal !== undefined) pushEmitWarning(plan.refusal)
+  const mt = plan.type
+  const steps = plan.parts.map((part) => {
+    if (part.kind === 'entry') {
+      const [k, v] = kotlinMapEntry(part.name, part.value, mt, indent)
+
+      return `__pyreonMap[${k}] = ${v}`
+    }
+    const source = emitKotlinAgainst(mt, part.source, indent)
+
+    return part.optional ? `(${source})?.let { __pyreonMap.putAll(it) }` : `__pyreonMap.putAll(${source})`
+  })
+
+  return `mutableMapOf<${kotlinType(mt.key)}, ${kotlinType(mt.value)}>().also { __pyreonMap -> ${steps.join('; ')} }`
+}
+
+/**
+ * The value written by `target = value` where the target is an element (`r['a'] = 'list-view'`, `xs[0] = m`): against
+ * the element's enum type, as an object literal, `new Map` and `.set` already write it. Undefined for any other write.
+ */
+function kotlinElementWrite(target: ExprIR, op: string, value: ExprIR, indent: number): string | undefined {
+  if (op !== '=' || target.kind !== 'index') return undefined
+  const element = unwrapOptionalType(inferType(target, _kotlinExprInferCtx))
+  if (namedEnum(element, _enumTypingKotlin) === undefined) return undefined
+
+  return emitKotlinAgainst(element, value, indent)
 }
 
 /**
@@ -978,6 +1094,8 @@ function moduleFunctionNamesKotlin(): Set<string> {
 let _scopeModuleFunctions: ReadonlySet<string> = new Set()
 /** What each name means where the active component writes it (scope-resolve.ts). */
 let _componentScopes: ComponentScopes | undefined
+/** The same for the code outside the components: helpers, constants, stores. */
+let _moduleScopes: ComponentScopes | undefined
 /**
  * The active component's FUNCTION-typed props (name → parameter count) when it reads them as `props.x`. Natively each
  * is a parameter of the composable, and Kotlin resolves `fmt()` to an applicable invocable local before a top-level
@@ -1048,53 +1166,53 @@ function kotlinModuleCallableRef(ref: Extract<ExprIR, { kind: 'identifier' }>): 
 }
 
 /**
- * Whether `x` names a top-level helper FUNCTION where it is written (a value position takes `::name` in Kotlin). In a
- * component, by lexical scope (a `catch (stamp)` or a handler's `const stamp` is that binding, not the helper); in a
- * module-level body, unless a local of the body has the name.
+ * Whether `x` names a function declared with `fun` (a helper of the module, a function of the component) where it is
+ * written: by lexical scope, so a loop variable, a callback's parameter, a `catch` or a block's `const` of the same name
+ * is that binding, which is a value already.
  */
-function isHelperFunctionRefKotlin(x: ExprIR): x is Extract<ExprIR, { kind: 'identifier' }> {
-  if (x.kind !== 'identifier' || !_helperFnNames.has(x.name)) return false
-  if (_componentScopes === undefined || !_scopeModuleFunctions.has(x.name)) return !_kotlinExprInferCtx.locals.has(x.name)
-
-  return _componentScopes.resolve(x.name, x).kind === 'module'
-}
-
-/** Whether `x` names a function declared with `fun` (a top-level helper or a component handler) where it is written. */
 function isFunDeclRefKotlin(x: ExprIR): x is Extract<ExprIR, { kind: 'identifier' }> {
-  if (x.kind !== 'identifier') return false
-  // Read before the helper check: its type guard narrows `x` to `never` on the false branch.
-  const { name } = x
+  if (x.kind !== 'identifier' || (!_helperFnNames.has(x.name) && !_componentFunNamesK.has(x.name))) return false
+  const scopes = _componentScopes ?? _moduleScopes
+  const written = scopes?.find(x)
+  // A node the emit built itself has no place in the source: the names in scope around it decide.
+  if (written === undefined && _kotlinExprInferCtx.locals.has(x.name)) return false
+  const binding = written ?? scopes?.resolve(x.name)
 
-  return isHelperFunctionRefKotlin(x) || (_componentFunNamesK.has(name) && !_kotlinExprInferCtx.locals.has(name))
+  return binding?.kind === 'local' ? binding.declared === true : _helperFnNames.has(x.name)
 }
 
-/** Whether a value names a `fun`, directly or as a branch of `?:` / `??`: it then needs `emitKotlinFunctionValue`. */
+/** A branch of an `if` / `when` expression. Braces there are a block that runs, so a lambda as the value stands in parentheses. */
+const kotlinBranch = (value: string): string => (value.startsWith('{') ? `(${value})` : value)
+
+/** The store whose member is written, and its own functions. */
+let _memberFunctionsKotlin: { readonly owner: string; readonly names: ReadonlySet<string> } | undefined
+
+/** The name of the function that `x` names, when it is one of the store whose member is written, by lexical scope as `isFunDeclRefKotlin` finds it. */
+function memberFunctionKotlin(x: ExprIR): string | undefined {
+  if (x.kind !== 'identifier' || _memberFunctionsKotlin?.names.has(x.name) !== true) return undefined
+  const written = _moduleScopes?.find(x)
+  const isOwn = written === undefined ? !_kotlinExprInferCtx.locals.has(x.name) : written.own === true
+
+  return isOwn ? kotlinIdent(x.name) : undefined
+}
+
+/** What a call calls: a function by its bare name, where the same name as a value is `::name`. */
+function emitKotlinCallee(callee: ExprIR, indent: number): string {
+  // `label!(1)` calls `label`: the `!` says nothing about a declared function.
+  const fn = callee.kind === 'unary' && callee.op === 'non-null' ? unparenExpr(callee.argument) : callee
+  const own = memberFunctionKotlin(fn)
+  if (own !== undefined) return own
+
+  return isFunDeclRefKotlin(fn) ? kotlinModuleCallableRef(fn) : emitKotlinExpr(callee, indent)
+}
+
+/** Whether a value names a `fun`, directly or as a branch of `?:` / `??`. */
 function refersToFunDecl(e: ExprIR): boolean {
   const u = unparenExpr(e)
   if (isFunDeclRefKotlin(u)) return true
   if (u.kind === 'ternary') return refersToFunDecl(u.then) || refersToFunDecl(u.otherwise)
 
   return u.kind === 'logical' && u.op === '??' && (refersToFunDecl(u.left) || refersToFunDecl(u.right))
-}
-
-/**
- * A function-valued expression in a VALUE position (a binding's initialiser, an assignment). A function declared with
- * `fun` is referenced as `::go`: the bare name is "function invocation 'go()' expected". A lambda `val` (a handler's
- * own `const f = () => …`) is a value already and is emitted as written.
- */
-function emitKotlinFunctionValue(e: ExprIR, indent: number): string {
-  const u = unparenExpr(e)
-  if (isFunDeclRefKotlin(u)) return `::${kotlinIdent(u.name)}`
-  if (u.kind === 'ternary' && (refersToFunDecl(u.then) || refersToFunDecl(u.otherwise))) {
-    const cond = kotlinCondition(u.cond, (x) => emitKotlinExpr(x, indent))
-
-    return `if (${cond}) ${emitKotlinFunctionValue(u.then, indent)} else ${emitKotlinFunctionValue(u.otherwise, indent)}`
-  }
-  if (u.kind === 'logical' && u.op === '??' && (refersToFunDecl(u.left) || refersToFunDecl(u.right))) {
-    return `(${kotlinElvisOperand(emitKotlinFunctionValue(u.left, indent), 'left')} ?: ${kotlinElvisOperand(emitKotlinFunctionValue(u.right, indent), 'right')})`
-  }
-
-  return emitKotlinExpr(e, indent)
 }
 
 /**
@@ -1134,10 +1252,10 @@ const _argExpectedTypesKotlin: WeakMap<object, TypeIR> = new WeakMap()
 let _zeroArgFnNames: Set<string> = new Set()
 /** File-scope half of `_zeroArgFnNames`, re-seeded per component. */
 let _zeroArgHelperNames: Set<string> = new Set()
-/** Per-component: the function names in scope that take a value (`value-change-handler.ts`). */
-let _valueArgFnNames: Set<string> = new Set()
-/** File-scope half of `_valueArgFnNames`. */
-let _valueArgHelperNames: Set<string> = new Set()
+/** Per-component: the how many parameters each function in scope takes (`handler-call.ts`). */
+let _fnArities: Map<string, number> = new Map()
+/** File-scope half of `_fnArities`. */
+let _helperArities: Map<string, number> = new Map()
 /**
  * C5.3: per-component map from router-decl name → its routes array.
  * Populated at the start of each `emitKotlinComponent` from the
@@ -1148,9 +1266,11 @@ let _valueArgHelperNames: Set<string> = new Set()
  * components AND for C4-style scaffold routers (no `routes` config
  * in source) — both fall back to the existing bare-content emit.
  */
-let _routerRoutes: Map<string, import('./types').RouteIR[]> = new Map()
+let _routerRoutes: Map<string, RoutePlan> = new Map()
 /** #4060: router-decl name → its `tabs` (per-tab back stacks). Mirrors emit-swift. */
 let _routerTabs: Map<string, RouterTabIR[]> = new Map()
+/** The routers with global `beforeEach` guards, whose root pages the runtime judges (`rootRefused`). */
+let _guardedRouters: Set<string> = new Set()
 
 /**
  * #4060: set while emitting the content of a `<RouterProvider>` whose router
@@ -1160,7 +1280,7 @@ let _routerTabs: Map<string, RouterTabIR[]> = new Map()
 let _activeRouterTabsKotlin: {
   routerName: string
   routerExpr: string
-  routes: import('./types').RouteIR[]
+  routes: RoutePlan
   tabs: RouterTabIR[]
   tab: RouterTabIR | null
 } | null = null
@@ -1187,23 +1307,56 @@ let _needsAndroidContext = false
 const PYREON_ANDROID_CONTEXT = 'pyreonContext'
 const PYREON_ASYNC_SCOPE = 'pyreonAsyncScope'
 
-/** Pre-pass: collect every layout-parent component name across all router
- * decls' nested route trees (mirror of emit-swift's collectLayoutComponentNames). */
-function collectLayoutComponentNamesKotlin(components: ComponentIR[]): Set<string> {
-  const names = new Set<string>()
-  for (const c of components) {
-    for (const d of c.decls) {
-      if (d.kind !== 'router' || d.routes === undefined) continue
-      if (!hasNestedRoutes(d.routes)) continue
-      for (const entry of flattenRouteTree(d.routes)) {
-        for (const layout of entry.layoutChain) {
-          if (layout.kind === 'identifier') names.add(layout.name)
-        }
-      }
-    }
+/** Index declared structs by shape: the first of a shape names it (emit-swift's twin). */
+function indexStructShapes(structs: readonly StructIR[]): void {
+  for (const s of structs) {
+    const key = structShapeKey(s.fields)
+    if (!_structTypedKeyToName.has(key)) _structTypedKeyToName.set(key, s.name)
+    const nameOnly = s.fields
+      .map((f) => f.name)
+      .sort()
+      .join(',')
+    if (!_structFieldsToName.has(nameOnly)) _structFieldsToName.set(nameOnly, s.name)
   }
+}
 
-  return names
+/**
+ * Render the prop types of `components`, in order, so each inline shape has its name; returns the classes each component
+ * declares. Each is indexed under its TYPED shape, so an object literal of exactly that shape at a call site
+ * (`<Card user={{ name: 'a' }} />`) resolves to `CardUser` whichever of caller and callee comes first. Only the typed
+ * index: a name-only entry would let a literal of a different field TYPE claim the class.
+ */
+function namePropShapes(components: readonly ComponentIR[]): Map<string, KotlinCtx['synthesizedDataClasses']> {
+  return new Map(
+    components.map((c) => {
+      const ctx: KotlinCtx = { synthesizedDataClasses: [], componentName: c.name }
+      const slotNames = new Set(slotPropsOf(c).map((slot) => slot.name))
+      for (const p of c.props) if (!slotNames.has(p.name)) kotlinType(p.type, ctx, p.name)
+      for (const cls of ctx.synthesizedDataClasses) {
+        const key = structShapeKey(cls.fields)
+        if (!_structTypedKeyToName.has(key)) _structTypedKeyToName.set(key, cls.name)
+      }
+
+      return [c.name, ctx.synthesizedDataClasses]
+    }),
+  )
+}
+
+/** Run `name` with the shape names of another file (`scope`), or of this one. */
+function namedIn(scope: ShapeScope | undefined, name: () => string): string {
+  if (scope === undefined) return name()
+  const [typed, byFields] = [_structTypedKeyToName, _structFieldsToName]
+  _structTypedKeyToName = new Map()
+  _structFieldsToName = new Map()
+  try {
+    indexStructShapes(scope.structs)
+    namePropShapes(scope.components)
+
+    return name()
+  } finally {
+    _structTypedKeyToName = typed
+    _structFieldsToName = byFields
+  }
 }
 
 /**
@@ -1262,11 +1415,6 @@ export function _pushKotlinEmitWarning(msg: string): void {
 
 /** Convert integer arguments when a known signature requires fractional number storage. */
 function kotlinTypedArgument(arg: ExprIR, expected: TypeIR | undefined, indent: number): string {
-  // A top-level helper passed as a VALUE (`renderChart(spec, measureText)`) is a function reference in Kotlin:
-  // the bare name is "function invocation expected". Swift takes the bare name.
-  if (isHelperFunctionRefKotlin(arg)) {
-    return `::${kotlinIdent(arg.name)}`
-  }
   // Through the parameter's type (mirror of the Swift twin): a string literal into an enum parameter is a case.
   const text = emitKotlinAgainst(expected, arg, indent)
   if (expected === undefined) return text
@@ -1349,7 +1497,7 @@ export function emitKotlin(
   _helperDecls = new Map(typedHelpers.map((h) => [h.name, h]))
   _helperParamTypesKotlin = new Map(typedHelpers.map((h) => [h.name, h.params.map((p) => p.type)]))
   _zeroArgHelperNames = new Set(typedHelpers.filter((h) => h.params.length === 0).map((h) => h.name))
-  _valueArgHelperNames = namesTakingAValue(typedHelpers)
+  _helperArities = functionArities(typedHelpers)
   _constStringMapKotlin = new Map()
   _enumTypingKotlin = enumTyping(enums, moduleDecls)
   // Declared structs for per-component inference (typed object-array
@@ -1403,15 +1551,7 @@ export function emitKotlin(
   _synthExprStructs = []
   _synthExprStructKeys = new Map()
   _synthStateClassesKotlin = new Map()
-  for (const s of structs) {
-    const key = structShapeKey(s.fields)
-    if (!_structTypedKeyToName.has(key)) _structTypedKeyToName.set(key, s.name)
-    const nameOnly = s.fields
-      .map((f) => f.name)
-      .sort()
-      .join(',')
-    if (!_structFieldsToName.has(nameOnly)) _structFieldsToName.set(nameOnly, s.name)
-  }
+  indexStructShapes(structs)
   // Build the user-component name set — mirror of emit-swift's logic.
   _componentNames = new Set(components.map((c) => c.name))
   _jsxFnNames = collectJsxFnNames(components, [], moduleDecls)
@@ -1427,6 +1567,7 @@ export function emitKotlin(
       .filter((md) => md.reactive === undefined && !_moduleViewHelpersKotlin.has(md.name) && isClosureInit(md.initial))
       .map((md) => md.name),
   )
+  _moduleFunctionTypes = moduleFunctionTypes(typedHelpers, [...moduleDecls, ...(crossFile?.moduleDecls ?? [])], _moduleClosureNames)
   _scrollFrames = []
   // A component imported from a sibling is judged by its real frames, exactly like a same-file one (#4970).
   const scrollComponents = [...importedComponents, ...components]
@@ -1439,6 +1580,10 @@ export function emitKotlin(
   // `k` — a swiftc and kotlinc error with no warning.
   _functionNames = moduleFunctionNamesKotlin()
   _scopeModuleFunctions = new Set()
+  _moduleScopes = resolveModuleScopes(
+    { decls: [...helperFns, ...moduleState], values: moduleDecls.map((md) => md.initial), items: moduleItems },
+    _functionNames,
+  )
   _viewHelpersKotlin = new Map(_moduleViewHelpersKotlin)
   // Per-file library preparations (`CompilerPlugin.prepareEmit`): a plugin records what it learns about the
   // file's components and may add components of its own, emitted after the file's.
@@ -1455,79 +1600,18 @@ export function emitKotlin(
     _componentPropsMapKotlin.set(prepared.name, prepared.props)
   }
   // Phase 3 — pre-pass: which components are layout parents (nested routes)?
-  _layoutComponentNames = collectLayoutComponentNamesKotlin(components)
-  // Pre-pass: register each component's `params` prop shape so router
-  // dispatchers (which emit in a DIFFERENT component) can construct the
-  // typed data class from matchPath's Map<String, String>. Mirror of
-  // emit-swift's `_componentParamsInfo`. The name MUST match what the
-  // component's own prop emit synthesizes via kotlinType →
-  // synthesizeDataClassName — both are pure functions of the same
-  // inputs, so they agree by construction.
-  // Render every component's prop types before any component is emitted (see `_componentPropClassesKotlin`), and
-  // index each class those props created under its TYPED shape, so an object literal of exactly that shape at a call
-  // site (`<Card user={{ name: 'a' }} />`) resolves to `CardUser` whichever of caller and callee comes first. Only the
-  // typed index: a name-only entry would let a literal of a different field TYPE claim the class.
-  _componentPropClassesKotlin = new Map()
-  // An imported component's inline prop shapes take the names ITS file declares them under (`CardUser`), first, so a
-  // literal passed here constructs the sibling's class; nothing is declared for them here (#4969).
-  for (const c of importedComponents) {
-    const propCtx: KotlinCtx = { synthesizedDataClasses: [], componentName: c.name }
-    const slotNames = new Set((_componentSlotsMapKotlin.get(c.name) ?? slotPropsOf(c)).map((sl) => sl.name))
-    for (const p of c.props) if (!slotNames.has(p.name)) kotlinType(p.type, propCtx, p.name)
-    for (const cls of propCtx.synthesizedDataClasses) {
-      const key = structShapeKey(cls.fields)
-      if (!_structTypedKeyToName.has(key)) _structTypedKeyToName.set(key, cls.name)
-    }
-  }
-  for (const c of components) {
-    const propCtx: KotlinCtx = { synthesizedDataClasses: [], componentName: c.name }
-    const slotNames = new Set((_componentSlotsMapKotlin.get(c.name) ?? slotPropsOf(c)).map((sl) => sl.name))
-    for (const p of c.props) if (!slotNames.has(p.name)) kotlinType(p.type, propCtx, p.name)
-    for (const cls of propCtx.synthesizedDataClasses) {
-      const key = structShapeKey(cls.fields)
-      if (!_structTypedKeyToName.has(key)) _structTypedKeyToName.set(key, cls.name)
-    }
-    _componentPropClassesKotlin.set(c.name, propCtx.synthesizedDataClasses)
-  }
+  _layoutComponentNames = new Set([...layoutNames(components), ...(crossFile?.layouts ?? [])])
+  // Render every component's prop types before any component is emitted (see `_componentPropClassesKotlin`). An imported
+  // component's inline prop shapes take the names ITS file declares them under (`CardUser`), first, so a literal passed
+  // here constructs the sibling's class; nothing is declared for them here (#4969).
+  namePropShapes(importedComponents)
+  _componentPropClassesKotlin = namePropShapes(components)
   _componentParamsInfoKotlin = new Map()
-  for (const c of components) {
-    const paramsProp = c.props.find((p) => p.name === 'params')
-    if (paramsProp === undefined) continue
-    // A NAMED struct (`params: UserParams`): construct it under its own name (emit-swift's twin explains).
-    const declaredParams =
-      paramsProp.type.kind === 'typeRef'
-        ? structs.find((st) => st.name === (paramsProp.type as { name: string }).name)
-        : undefined
-    if (declaredParams !== undefined) {
-      const fields = declaredParams.fields
-      const constructible = fields.every(
-        (f) => f.type.kind === 'string' || f.type.kind === 'number' || f.type.kind === 'boolean',
-      )
-      _componentParamsInfoKotlin.set(c.name, constructible ? { typeName: declaredParams.name, fields } : 'opaque')
-      continue
-    }
-    if (paramsProp.type.kind === 'object') {
-      const fields = paramsProp.type.fields
-      // Conservative: route params are flat strings — a nested
-      // object/array field can't be constructed from the dict. Fall
-      // back to the raw-dict emit (kotlinc names the mismatch).
-      const constructible = fields.every(
-        (f) => f.type.kind === 'string' || f.type.kind === 'number' || f.type.kind === 'boolean',
-      )
-      if (!constructible) {
-        _componentParamsInfoKotlin.set(c.name, 'opaque')
-        continue
-      }
-      // The SAME name the prop's own emit picks: a declared class of this exact shape is reused (`knownKotlinShape`),
-      // otherwise the synthesized one. Predicting only the synthesized name constructed `InlinePageParam(…)` for a
-      // parameter the renderer had typed `UserParams` — a type mismatch.
-      _componentParamsInfoKotlin.set(c.name, {
-        typeName: _structTypedKeyToName.get(structShapeKey(fields)) ?? synthesizeDataClassName(c.name, 'params'),
-        fields,
-      })
-    } else {
-      _componentParamsInfoKotlin.set(c.name, 'opaque')
-    }
+  for (const c of [...importedComponents, ...components]) {
+    const info = declaredParams(c, structs, (type) =>
+      namedIn(crossFile?.shapeScopes.get(c.name), () => (type.kind === 'object' ? knownKotlinShape(type) : undefined) ?? synthesizeDataClassName(c.name, 'params')),
+    )
+    if (info !== undefined) _componentParamsInfoKotlin.set(c.name, info)
   }
   const parts: string[] = []
   // The TS-compat prelude. It is file-private, so a file that reads `xs.length` on a list needs its own copy: a file
@@ -1545,7 +1629,7 @@ export function emitKotlin(
   for (const s of structs) if (!s.external) parts.push(emitKotlinStruct(s))
   _signalNames = new Set(_moduleStateNamesKt)
   if (moduleState.length > 0) parts.push(emitKotlinModuleState(moduleState))
-  for (const md of moduleDecls) parts.push(emitKotlinModuleDecl(md))
+  for (const md of moduleDecls) parts.push(emitJudged(md, () => emitKotlinModuleDecl(md)))
   // File-scope items declared before free helper functions.
   for (const item of itemsInSlot(moduleItems, 'bindings'))
     parts.push(...lowerPluginItem(item, 'kotlin', () => kotlinEmitContext(0)))
@@ -1555,7 +1639,8 @@ export function emitKotlin(
       synthesizedDataClasses: [],
       componentName: 'PyreonHelpers',
     }
-    parts.push(emitKotlinFunction(h, helperCtx))
+    // A synthesized guard is named by its number in THIS file, so it stays private to it: another file may have its own.
+    parts.push(`${h.name.startsWith('__pyreonGuard') ? 'private ' : ''}${emitKotlinFunction(h, helperCtx)}`)
     for (const synth of helperCtx.synthesizedDataClasses) {
       parts.push(emitKotlinStruct({ name: synth.name, fields: synth.fields }))
     }
@@ -1633,10 +1718,7 @@ export function emitKotlin(
  * dispatcher construction. See the pre-pass in `emitKotlin` + the
  * mirror declaration in emit-swift.ts for the full contract.
  */
-let _componentParamsInfoKotlin: Map<
-  string,
-  { typeName: string; fields: { name: string; type: TypeIR }[] } | 'opaque'
-> = new Map()
+let _componentParamsInfoKotlin: Map<string, DeclaredParams> = new Map()
 
 /** Map of model instance name → modelId for Kotlin use-site rewriting. */
 /** `useToggle`/`useCounter` bindings — their members rewrite at use sites. */
@@ -1751,7 +1833,7 @@ function emitKotlinStruct(s: StructIR): string {
   // (`P(qty = 3)`) — and kotlinx.serialization decodes a missing JSON key
   // to the default for defaulted properties. Mirrors emit-swift's
   // `var label: String? = nil`.
-  const serializable = !s.fields.some((f) => typeContainsFunction(f.type))
+  const serializable = !s.fields.some((f) => typeContainsFunction(f.type, _declaredStructs))
   // Two properties with one JVM getter (`a` / `A` → `getA`) cannot both be declared: name the keys (twin of the
   // Swift struct's redeclaration warning) rather than leave kotlinc's "platform declaration clash".
   for (const group of memberCollisions(s.fields.map((f) => f.name), kotlinGetterKey)) {
@@ -1883,8 +1965,6 @@ interface KotlinCtx {
    * through nested `if`/`else` blocks via the ctx pass-through.
    */
   lambdaLabel?: string
-  /** A void callback evaluates returned values for side effects, then returns Unit. */
-  discardReturnValue?: boolean
   /**
    * Type-inference context for the active component (signals / computeds /
    * fetches / locals / stores). Used by `emitKotlinFunction` to INFER a
@@ -1929,6 +2009,7 @@ function emitKotlinComponent(c: ComponentIR): string {
   // Local binding names may repeat in unrelated components. Seed the kind,
   // bounds and reset value together, and release them with this component.
   _activeComponentName = c.name
+  _componentScope = componentScope(c, pluginDeclIsSnapshot)
   // Component-scope const literals → static-attr resolution (mirror of Swift).
   _componentConstMapKotlin = buildComponentConstMap(c.decls)
   _componentObjectConstsKotlin = buildObjectConstFields(c.decls)
@@ -1985,7 +2066,7 @@ function emitKotlinComponent(c: ComponentIR): string {
   )
   _componentFunNamesK = new Set(c.decls.flatMap((d) => (d.kind === 'function' ? [d.name] : [])))
   _zeroArgFnNames = new Set(_zeroArgHelperNames)
-  _valueArgFnNames = componentNamesTakingAValue(c, _valueArgHelperNames)
+  _fnArities = componentArities(c, _helperArities)
   _serviceBindingsKotlin = bindServices(c.decls)
   _asyncDeclsKotlin = []
   // M4.5: fresh per component — set by emitKotlinAction if an async handler emits.
@@ -1994,10 +2075,11 @@ function emitKotlinComponent(c: ComponentIR): string {
   // C5.3: reset router-routes map (mirrors Swift emit's same state).
   _routerRoutes = new Map()
   _routerTabs = new Map()
+  _guardedRouters = new Set()
   // Phase 2 follow-up — track function-typed props so handler emit
   // calls them inside closures. Mirrors emit-swift.ts.
   for (const p of c.props) {
-    if (p.type.kind === 'function') _functionNames.add(p.name)
+    if (typeIsFunctionOrOptionalFunction(p.type)) _functionNames.add(p.name)
   }
   // Render props / view slots + view helpers in scope — see emit-swift.
   _activeSlotsKotlin = new Map(
@@ -2027,8 +2109,13 @@ function emitKotlinComponent(c: ComponentIR): string {
     // emit can produce a NavHost { composable(...) } block.
     if (d.kind === 'router') {
       _signalNames.add(d.name)
-      if (d.routes !== undefined) _routerRoutes.set(d.name, d.routes)
+      if (d.routes !== undefined) {
+        const plan = planRoutes(d.routes, d.beforeEach !== undefined)
+        _routerRoutes.set(d.name, plan)
+        _emitWarnings.push(...plan.leftOut)
+      }
       if (d.tabs !== undefined) _routerTabs.set(d.name, d.tabs)
+      if ((d.beforeEach ?? []).length > 0) _guardedRouters.add(d.name)
     }
     // C4: `const navigate = useNavigate()` returns a `(String) -> Unit`
     // closure — register under `_functionNames` so call sites
@@ -2045,6 +2132,8 @@ function emitKotlinComponent(c: ComponentIR): string {
   // infer-type.ts:widenFloatSignals. Idempotent (safe if Swift ran first).
   widenFloatSignals(c, _kotlinStructDefs, _moduleConstTypes, _moduleItems)
   _moduleStateShadowKt = shadowingNames(c.decls, c.props)
+  // Before inference: a binding passed to a service argument takes the argument's type (#5105).
+  typeServiceArgumentsFromUse(c, bindServices(c.decls))
   const inferCtx = buildInferenceCtx(
     [..._moduleStateAllKt.filter((d) => !_moduleStateShadowKt.has((d as { name: string }).name)), ...c.decls],
     _kotlinStructDefs,
@@ -2078,7 +2167,7 @@ function emitKotlinComponent(c: ComponentIR): string {
   _kotlinExprInferCtx = inferCtx
   // A component value bound to a function (`const h = go`, `const pick = c ? f : g`) is CALLED (`h()`, and `{ h() }`
   // as a handler), never read bare.
-  for (const d of c.decls) if (d.kind === 'value' && isFunctionValuedHere(d.expr)) _functionNames.add(d.name)
+  for (const d of c.decls) if (d.kind === 'value' && bindsCallableHere(d.expr)) _functionNames.add(d.name)
   // Pass 1: walk decls — emits decl bodies AND discovers synthesized
   // types from decl annotations. The actual decl text is buffered into
   // `declTexts` so it can be emitted later inside the function body
@@ -2086,7 +2175,7 @@ function emitKotlinComponent(c: ComponentIR): string {
   // on-mount decls emit at the harness level (LaunchedEffect(Unit), below).
   const declTexts = c.decls
     .filter((d) => d.kind !== 'on-mount' && d.kind !== 'effect' && pluginDeclFeatures(d)?.lifecycleOnly !== true)
-    .map((d) => emitKotlinDecl(d, ctx))
+    .map((d) => emitJudged(d, () => emitKotlinDecl(d, ctx)))
   // Pass 2: walk props — formats prop annotations AND ALSO discovers
   // synthesized types from PROP annotations. This pass must run BEFORE
   // emitting synth-class declarations: a prop like
@@ -2199,7 +2288,8 @@ function emitKotlinComponent(c: ComponentIR): string {
   for (const d of c.decls) {
     if (d.kind !== 'on-mount') continue
     const saved = seedHandlerLocals(d.body, _kotlinExprInferCtx)
-    const bodyLines = emitKotlinStmtLines(d.body, 4, ctx).join('\n')
+    // Kotlin leaves a lambda early by its label: the function it is given to.
+    const bodyLines = emitKotlinStmtLines(d.body, 4, { ...ctx, lambdaLabel: 'LaunchedEffect' }).join('\n')
     _kotlinExprInferCtx.locals = saved
     lines.push(`  LaunchedEffect(Unit) {`)
     lines.push(bodyLines)
@@ -2209,7 +2299,7 @@ function emitKotlinComponent(c: ComponentIR): string {
     if (d.cleanup !== undefined) {
       lines.push(`  DisposableEffect(Unit) {`)
       lines.push(`    onDispose {`)
-      lines.push(emitKotlinStmtLines(d.cleanup, 6, ctx).join('\n'))
+      lines.push(emitKotlinStmtLines(d.cleanup, 6, { ...ctx, lambdaLabel: 'onDispose' }).join('\n'))
       lines.push(`    }`)
       lines.push(`  }`)
     }
@@ -2279,6 +2369,7 @@ function emitKotlinComponent(c: ComponentIR): string {
   _asyncDeclsKotlin = []
   _routerRoutes = new Map()
   _routerTabs = new Map()
+  _guardedRouters = new Set()
   const finished = _pluginScope.finalize(lines.join('\n'))
   _pluginScope = outerPluginScope
 
@@ -2289,7 +2380,7 @@ function emitKotlinDataClass(synth: {
   name: string
   fields: { name: string; type: TypeIR }[]
 }): string {
-  const serializable = !synth.fields.some((f) => typeContainsFunction(f.type))
+  const serializable = !synth.fields.some((f) => typeContainsFunction(f.type, _declaredStructs))
   const params = synth.fields
     // `kotlinMember`, not the bare name: a quoted object key (`'my-key'`,
     // `'class'`) reaches this synth path unescaped, and the named data
@@ -2424,7 +2515,6 @@ function emitKotlinDecl(d: DeclIR, ctx: KotlinCtx): string {
       d.type !== undefined && (d.expr.kind === 'object' || d.expr.kind === 'array')
         ? d.type
         : undefined
-    if (refersToFunDecl(d.expr)) return `val ${kotlinIdent(d.name)} = ${emitKotlinFunctionValue(d.expr, 0)}`
     const value = withExpectedTypeKotlin(steer, () => emitKotlinExpr(d.expr, 0))
 
     return `val ${kotlinIdent(d.name)} = ${kotlinAtStringPosition(d.type, d.expr, value)}`
@@ -2492,35 +2582,32 @@ function emitKotlinDecl(d: DeclIR, ctx: KotlinCtx): string {
   // The createRouter() routes config is dropped — routes are wired
   // by the host via `NavHost { composable("/path") { ... } }`.
   if (d.kind === 'router') {
-    // Round-2 follow-up: when `createRouter({ beforeEach: [fn] })` /
-    // `afterEach: [fn]` is configured, emit a `remember { … }`
-    // block that constructs the router AND adds each guard fn ref
-    // (as `::fnName` member ref) before returning. Without guards,
-    // falls through to the bare init.
-    const hasGuards =
-      (d.beforeEach !== undefined && d.beforeEach.length > 0) ||
-      (d.afterEach !== undefined && d.afterEach.length > 0)
-    // #4060: a tab-bar router is constructed with its tabs (one stack each).
-    const ctor =
-      d.tabs === undefined
-        ? 'PyreonRouter()'
-        : `PyreonRouter(tabs = listOf(${d.tabs.map((t) => `PyreonRouterTab(${kotlinStr(t.name)}, ${kotlinStr(t.root)})`).join(', ')}))`
-    if (!hasGuards) {
-      return `val ${kotlinIdent(d.name)} = remember { ${ctor} }`
+    // The constructor takes everything the config declares (see the Swift emit): a guard must be there WHEN the router is
+    // built, because the constructor commits the initial path and gates it like any other navigation. The list's element
+    // type is written out: `listOf(::fn)` alone infers a KFunction, and a hook that returns a value is not one of Unit.
+    const args: string[] = []
+    if (d.tabs !== undefined) {
+      args.push(`tabs = listOf(${d.tabs.map((t) => `PyreonRouterTab(${kotlinStr(t.name)}, ${kotlinStr(t.root)})`).join(', ')})`)
     }
-    const inner: string[] = [`${ctor}.apply {`]
-    // The routers call a guard with the target path; a parameterless one is adapted, not passed bare.
-    const guardRef = (fn: string): string =>
-      (d.zeroArgGuards ?? []).includes(fn) ? `{ _ -> ${kotlinIdent(fn)}() }` : `::${kotlinIdent(fn)}`
-    for (const fn of d.beforeEach ?? []) {
-      inner.push(`    beforeEachGuards.add(${guardRef(fn)})`)
-    }
-    for (const fn of d.afterEach ?? []) {
-      inner.push(`    afterEachHooks.add(${guardRef(fn)})`)
-    }
-    inner.push('  }')
+    // The router calls a guard with the target path; a parameterless one is adapted, not passed bare. With redirects in
+    // the table, the path it judges is where the navigation lands (see the Swift emit).
+    const readsPath = [...(d.beforeEach ?? []), ...(d.afterEach ?? [])].some((fn) => !(d.zeroArgGuards ?? []).includes(fn))
+    const redirects = d.routes === undefined || !readsPath ? undefined : redirectTable(planRoutes(d.routes))
+    const guardRef = (fn: string): string => {
+      if ((d.zeroArgGuards ?? []).includes(fn)) return `{ _ -> ${kotlinIdent(fn)}() }`
 
-    return `val ${kotlinIdent(d.name)} = remember { ${inner.join('\n  ')} }`
+      return redirects === undefined ? `::${kotlinIdent(fn)}` : `{ to -> ${kotlinIdent(fn)}(__pyreonLanding(to)) }`
+    }
+    for (const [label, fns, result] of [['beforeEach', d.beforeEach, 'Boolean'], ['afterEach', d.afterEach, 'Unit']] as const) {
+      if (fns !== undefined && fns.length > 0) args.push(`${label} = listOf<(String) -> ${result}>(${fns.map(guardRef).join(', ')})`)
+    }
+    if (redirects !== undefined) {
+      const lines = [...kotlinRedirects(redirects), `PyreonRouter(${args.join(', ')})`]
+
+      return `val ${kotlinIdent(d.name)} = remember {\n${lines.map((l) => `    ${l}`).join('\n')}\n  }`
+    }
+
+    return `val ${kotlinIdent(d.name)} = remember { PyreonRouter(${args.join(', ')}) }`
   }
   // Phase B6: `const data = useLoaderData<User>()` → a `val` that calls
   // the runtime helper. The reified-generic `useLoaderData<T>()` reads
@@ -2756,6 +2843,7 @@ function kotlinSmartCasts(n: Narrowing): boolean {
 /** The bound subject, carrying JS truthiness for a string / number / boolean. */
 function kotlinBoundSubject(n: Narrowing, indent: number): string {
   const subj = emitKotlinExpr(n.subject, indent)
+  if (n.truth !== null) noteTruthTest(n.subject, !n.presentWhenTrue, false)
   if (n.truth === 'string') return `${subj}?.takeIf { it.isNotEmpty() }`
   if (n.truth === 'number') return `${subj}?.takeIf { it.toDouble() != 0.0 }`
   if (n.truth === 'boolean') return `${subj}?.takeIf { it }`
@@ -2781,12 +2869,12 @@ interface KotlinNarrowPlan {
 }
 
 /** Plan a narrowing for `cond` over the branch that will read the subject; null = nothing to do (or kotlinc smart-casts it). */
-function planKotlinNarrowing(cond: ExprIR, readers: readonly ExprIR[]): KotlinNarrowPlan | null {
+function planKotlinNarrowing(cond: ExprIR, readers: readonly ExprIR[], body?: readonly StatementIR[]): KotlinNarrowPlan | null {
   const n = narrowingFor(cond, _kotlinExprInferCtx, _activePropsParamName)
   if (n === null || kotlinSmartCasts(n)) return null
   if (!readers.some((r) => readsSubject(r, n.subject))) return null
 
-  return { n, binder: binderName(n.subject, readers) }
+  return { n, binder: body === undefined ? binderName(n.subject, readers) : statementBinder(n.subject, body) }
 }
 
 /**
@@ -2817,7 +2905,7 @@ function emitKotlinNarrowedTernary(
     emitKotlinExpr(rewritten, indent),
   )
 
-  return `when (val ${b} = ${kotlinBoundSubject(plan.n, indent)}) { null -> ${emitKotlinExpr(other, indent)} else -> ${inner} }`
+  return `when (val ${b} = ${kotlinBoundSubject(plan.n, indent)}) { null -> ${kotlinBranch(emitKotlinExpr(other, indent))} else -> ${kotlinBranch(inner)} }`
 }
 
 /** `{x && <B x/>}` → `x?.let { x -> B(x) }`. */
@@ -2854,16 +2942,16 @@ function isClosureInit(e: ExprIR): boolean {
 /**
  * Whether a binding holds a function, so a zero-argument call of it is a CALL (`cb()`), never the bare read a signal's
  * `count()` lowers to. By its declared type (a function, optional or not) or by what its initialiser evaluates to
- * (`exprIsFunctionValued`): `const cb = c() ? f : g` and `let g: (() => string) | undefined` were emitted as `cb`, a
+ * (`bindsCallable`): `const cb = c() ? f : g` and `let g: (() => string) | undefined` were emitted as `cb`, a
  * closure where a value was expected.
  */
 function bindsFunction(s: { expr: ExprIR; declaredType?: TypeIR | undefined }): boolean {
-  return typeIsFunctionOrOptionalFunction(s.declaredType) || isFunctionValuedHere(s.expr)
+  return typeIsFunctionOrOptionalFunction(s.declaredType) || bindsCallableHere(s.expr)
 }
 
-/** `exprIsFunctionValued` with this emitter's view of which names are functions where `e` is written. */
-function isFunctionValuedHere(e: ExprIR): boolean {
-  return exprIsFunctionValued(e, (ref) => isFunctionInScope(ref.name, ref), _kotlinExprInferCtx)
+/** `bindsCallable` with this emitter's view of which names are functions where `e` is written. */
+function bindsCallableHere(e: ExprIR): boolean {
+  return bindsCallable(e, (ref) => isFunctionInScope(ref.name, ref), _kotlinExprInferCtx)
 }
 
 /** A statement list with the early-return guard lowered (`val x = a.b ?: run { return 0 }`). */
@@ -2881,7 +2969,7 @@ function emitKotlinStmtLines(
   const savedFunctions = _functionNames
   _functionNames = new Set(savedFunctions)
   try {
-    return emitKotlinStmtLinesScoped(stmts, indent, ctx)
+    return emitJudged(stmts, () => emitKotlinStmtLinesScoped(stmts, indent, ctx))
   } finally {
     _functionNames = savedFunctions
     _kotlinExprInferCtx.locals = saved
@@ -2903,6 +2991,11 @@ function emitKotlinStmtLinesScoped(
   for (let i = 0; i < stmts.length; i++) {
     const s = stmts[i]!
     const g = planGuard(s, stmts.slice(i + 1), _kotlinExprInferCtx, _activePropsParamName)
+    if (g?.isRead === false) {
+      out.push(`${pad}${emitKotlinStatement(s, indent, ctx)}`, ...emitKotlinStmtLinesScoped(g.rest, indent, ctx))
+
+      return out
+    }
     if (g !== null && !kotlinSmartCasts(g.narrowing)) {
       const exitLines = emitKotlinStmtLines(g.exitBody, indent + 2, ctx).join('\n')
       const binder = kotlinIdent(g.binder)
@@ -2941,7 +3034,7 @@ function emitKotlinStmtLinesScoped(
     out.push(`${pad}${emitKotlinStatement(s, indent, ctx)}`)
     if (s.kind === 'let' && !_kotlinExprInferCtx.locals.has(s.name)) {
       const t = inferType(s.expr, _kotlinExprInferCtx)
-      const typed = t.kind === 'unknown' && s.declaredType !== undefined ? annotatedBindingType(s.declaredType, _kotlinExprInferCtx.enums) : t
+      const typed = localBindingType(s, t, _kotlinExprInferCtx)
       // Any known type, not only an optional one: every type-gated lowering of a nested local
       // (`Object.keys(r)` over a `Record`, a numeric coercion) needs it (#4588).
       if (typed.kind !== 'unknown') _kotlinExprInferCtx.locals.set(s.name, typed)
@@ -3204,13 +3297,13 @@ function kotlinParamType(t: TypeIR, ctx: KotlinCtx | undefined, name: string): s
 }
 
 function emitKotlinFunction(d: Extract<DeclIR, { kind: 'function' }>, ctx: KotlinCtx): string {
-  const outerFunction = _activeFunctionName
+  const outerFunctionName = _activeFunctionName
   _activeFunctionName = d.name
   try {
     // Any Kotlin function may throw — the error reaches its caller, as in JavaScript.
-    return withKotlinThrowCtx('throws', () => emitKotlinFunctionBody(d, ctx))
+    return withKotlinThrowCtx('throws', () => emitJudged(d, () => emitKotlinFunctionBody(d, ctx)))
   } finally {
-    _activeFunctionName = outerFunction
+    _activeFunctionName = outerFunctionName
   }
 }
 
@@ -3218,7 +3311,7 @@ function emitKotlinFunctionBody(d: Extract<DeclIR, { kind: 'function' }>, ctx: K
   // `async` → fire-and-forget on the composition's coroutine scope (the Swift twin wraps in `Task`). Emit the body as a
   // plain synchronous block, then move it inside `pyreonAsyncScope.launch { … }`.
   if (d.async === true) {
-    if (bodyReturnsValue(d.body)) _pushKotlinEmitWarning(asyncValueReturnWarning(d.name))
+    if (bodyReturnsValue(withoutReturnedValues(d.body, (e) => isSignalWrite(e, (name) => _kotlinExprInferCtx.signals.has(name))))) _pushKotlinEmitWarning(asyncValueReturnWarning(d.name))
     if (ctx.componentName === 'PyreonHelpers') {
       _pushKotlinEmitWarning(
         `async function \`${d.name}\` is a top-level helper: there is no composition scope to launch its coroutine on. Move it inside the component, or call it from an inline async handler.`,
@@ -3314,7 +3407,7 @@ function emitKotlinFunctionBody(d: Extract<DeclIR, { kind: 'function' }>, ctx: K
       conciseExpr,
       kotlinIntoEnum(_currentReturnTypeKotlin, conciseExpr, 0) ??
         withEnumReturnCtxKotlin(() =>
-          withExpectedTypeKotlin(conciseExpr.kind === 'object' ? _currentReturnTypeKotlin : undefined, () => emitKotlinExpr(conciseExpr, 0)),
+          withExpectedTypeKotlin(unparenExpr(conciseExpr).kind === 'object' ? _currentReturnTypeKotlin : undefined, () => emitKotlinExpr(conciseExpr, 0)),
         ),
     )
     // An expression that LOWERS to an assignment (`.set` / `.update` on
@@ -3332,6 +3425,9 @@ function emitKotlinFunctionBody(d: Extract<DeclIR, { kind: 'function' }>, ctx: K
 
     return `fun ${kotlinIdent(d.name)}(${params})${retType} = ${concise}`
   }
+  // `= expr` above takes its type from the value; a block body needs it written.
+  const isFunction = (value: ExprIR, isOwn: (name: string) => boolean): boolean => exprIsFunctionValued(value, (ref) => !isOwn(ref.name) && isFunctionInScope(ref.name, ref), _kotlinExprInferCtx)
+  if (d.returnType.kind === 'unknown' && returnsFunction(d, isFunction)) _pushKotlinEmitWarning(functionResultWarning(d.name, 'Android'))
   // Multi-statement block body. Unlike the concise `= expr` form (which
   // Kotlin type-infers) and the unwrapped-assignment form (which returns
   // Unit), a value-returning block body MUST declare its return type —
@@ -3366,6 +3462,8 @@ function emitKotlinFunctionBody(d: Extract<DeclIR, { kind: 'function' }>, ctx: K
  * aware `emitKotlinSignalRead` for `<Show when>`). Mirror of `swiftCondition`.
  */
 function kotlinCondition(e: ExprIR, emit: (x: ExprIR) => string): string {
+  const absent = kotlinAbsentTest(e, emit)
+  if (absent !== undefined) return absent
   // `if (v && v.length > 1)`: as a condition, a truthiness `&&` / `||` that narrows is its ternary (#5078).
   const narrowing = narrowingLogical(e, _kotlinExprInferCtx, _activePropsParamName, true, kotlinStaleSink)
   if (narrowing !== null && kotlinNeedsNarrowingTernary(narrowing)) return emit(narrowing)
@@ -3374,38 +3472,49 @@ function kotlinCondition(e: ExprIR, emit: (x: ExprIR) => string): string {
   // branch still smart-casts it.
   const t = truthinessFor(e, _kotlinExprInferCtx, _activePropsParamName)
   if (t !== null && t.truth !== null) {
-    const raw = emit(t.subject)
-    const x = isNarrowablePath(t.subject, _activePropsParamName) ? raw : `(${raw})`
-    const stable = t.subject.kind === 'identifier' && !_signalNames.has(t.subject.name)
-    if (t.truth === 'boolean') return t.presentWhenTrue ? `${x} == true` : `${x} != true`
-    const test = t.truth === 'string' ? 'isNotEmpty()' : 'toDouble() != 0.0'
-    if (stable) {
-      const neg = t.truth === 'string' ? 'isEmpty()' : 'toDouble() == 0.0'
-      return t.presentWhenTrue ? `${x} != null && ${x}.${test}` : `${x} == null || ${x}.${neg}`
-    }
-    // A number test is itself a comparison, so the safe-call form
-    // `x?.toDouble() != 0.0 == true` parses as `(null != 0.0) == true` and
-    // reads an ABSENT value as truthy. Coalesce to 0 first (JS
-    // `Boolean(undefined)` = `Boolean(0)` = false) — Swift's `(x ?? 0) != 0`.
-    if (t.truth === 'number')
-      return t.presentWhenTrue
-        ? `(${x}?.toDouble() ?: 0.0) != 0.0`
-        : `(${x}?.toDouble() ?: 0.0) == 0.0`
-
-    return t.presentWhenTrue ? `${x}?.${test} == true` : `${x}?.${test} != true`
+    return kotlinTruthOf(optionalTruthTest(t.subject, t.presentWhenTrue, t.unwrapped), emit)
   }
   const c = classifyOptionalCondition(e, _kotlinExprInferCtx)
+  if (c !== null && e.kind !== 'comparison') noteTruthTest(c.argument ?? e, c.form === 'absent', true)
   if (c?.form === 'absent') return `${emit(c.argument)} == null`
   if (c?.form === 'present') return `${emit(c.argument ?? e)} != null`
-  // JavaScript also coerces a non-optional string: only the empty string is falsy.
-  const negated = e.kind === 'unary' && e.op === '!'
-  const subject = negated ? e.argument : e
-  if (inferType(subject, _kotlinExprInferCtx).kind === 'string') {
-    const raw = `(${emit(subject)})`
-    return negated ? `${raw}.isEmpty()` : `${raw}.isNotEmpty()`
-  }
+  // A non-optional string or number is coerced too: `''`, `0` and `NaN` are falsy (truthiness.ts). A plain boolean
+  // is its own condition.
+  const test = truthTest(e, _kotlinExprInferCtx)
+  if (test !== null && !(test.kind === 'boolean' && !test.optional)) return kotlinTruthOf(test, emit)
 
   return emit(e)
+}
+
+/**
+ * The truth of an always-absent value (a nil-only helper's result, `Nothing?`, nil-only.ts) and of its `!`, through
+ * `pyreonIsAbsent`: kotlinc warns "condition is always 'true'" on `maybe(1L) == null`, and the build fails on warnings.
+ */
+function kotlinAbsentTest(e: ExprIR, emit: (x: ExprIR) => string): string | undefined {
+  // `!x`, `!!x`, …: each `!` flips the test.
+  let x = unparenExpr(e)
+  let negated = false
+  while (x.kind === 'unary' && x.op === '!') {
+    negated = !negated
+    x = unparenExpr(x.argument)
+  }
+  if (x.kind === 'literal' || nilOnlyKind(inferType(x, _kotlinExprInferCtx)) === undefined) return undefined
+
+  return `${negated ? '' : '!'}pyreonIsAbsent(${emit(x)})`
+}
+
+/**
+ * `kotlinTruth` over `test`, its subject emitted by `emit`. A local that is not a signal read is stable: the explicit
+ * `x != null && …` form lets the branch smart-cast it.
+ */
+function kotlinTruthOf(test: TruthTest, emit: (x: ExprIR) => string): string {
+  if (test.kind === 'presence') noteTruthTest(test.subject, !test.truthy, true)
+  const x = test.subject
+  const stable = x.kind === 'identifier' && !_signalNames.has(x.name)
+  const path = isNarrowablePath(x, _activePropsParamName)
+  const zero = kotlinZero(normalizeNumericAlias(unwrapOptionalType(inferType(x, _kotlinExprInferCtx))))
+
+  return kotlinTruth(test, { raw: emit(x), path, stable, zero })
 }
 
 // Kotlin twin of emit-swift's `_typedClosureLet`: only a let-bound arrow
@@ -3441,7 +3550,7 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
           const fnAnn =
             s.declaredType !== undefined && typeIsOptional(s.declaredType) ? `: ${kotlinType(s.declaredType, ctx)}` : ''
 
-          return `${s.mutable ? 'var' : 'val'} ${kotlinIdent(s.name)}${fnAnn} = ${emitKotlinFunctionValue(s.expr, indent)}`
+          return `${s.mutable ? 'var' : 'val'} ${kotlinIdent(s.name)}${fnAnn} = ${emitKotlinExpr(s.expr, indent)}`
         }
       }
     // `var` when a later `assign` reassigns this local (markReassigned-
@@ -3542,12 +3651,8 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
       }
     }
     case 'assign': {
-      // `g = go` into a function-holding local: a `fun` is referenced as `::go`.
-      if (s.op === '=' && s.target.kind === 'identifier' && _functionNames.has(s.target.name) && refersToFunDecl(s.value)) {
-        return `${emitKotlinExpr(s.target, indent)} = ${emitKotlinFunctionValue(s.value, indent)}`
-      }
       warnPropertyWriteClash(s.target, s.op, s.value, _kotlinExprInferCtx)
-      const value = emitKotlinExpr(s.value, indent)
+      const value = kotlinElementWrite(s.target, s.op, s.value, indent) ?? emitKotlinExpr(s.value, indent)
       // A plugin that owns the assignment's receiver may re-spell the VALUE (a Double-typed
       // config property takes a Double: a whole-number literal or an Int expression would not compile).
       const coerced =
@@ -3575,11 +3680,9 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
       // (e.g. multi-statement `derivedStateOf { … }` bodies) so kotlinc
       // doesn't reject with "'return' is prohibited here".
       const keyword = ctx.lambdaLabel ? `return@${ctx.lambdaLabel}` : 'return'
-      const ex = s.expr
-      if (ex === undefined) return keyword
-      if (ctx.discardReturnValue) {
-        return `${emitKotlinExpr(ex, indent)}\n${' '.repeat(indent)}${keyword}`
-      }
+      if (s.expr === undefined) return keyword
+      // Kotlin does not widen `0` to a Double result.
+      const ex = _returnsFromTypedFunctionKotlin ? asFloatLiteral(s.expr, _currentReturnTypeKotlin) : s.expr
       // A returned object literal takes the enclosing function's declared struct;
       // a returned string LITERAL takes its declared ENUM. Mirror of the Swift
       // branch — kotlinc rejects the raw string with "return type mismatch:
@@ -3588,7 +3691,11 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
       const intoEnum = _returnsFromTypedFunctionKotlin ? kotlinIntoEnum(_currentReturnTypeKotlin, ex, indent) : undefined
       if (intoEnum !== undefined) return `${keyword} ${intoEnum}`
 
-      return `${keyword} ${withEnumReturnCtxKotlin(() => withExpectedTypeKotlin(ex.kind === 'object' ? _currentReturnTypeKotlin : undefined, () => emitKotlinExpr(ex, indent)))}`
+      const value = withEnumReturnCtxKotlin(() => withExpectedTypeKotlin(unparenExpr(ex).kind === 'object' ? _currentReturnTypeKotlin : undefined, () => emitKotlinExpr(ex, indent)))
+      // `return n.set(1)` is an assignment, which is a statement in Kotlin and gives no value.
+      if (kotlinExprIsAssignment(value)) return `${value}\n${' '.repeat(indent)}${keyword}`
+
+      return `${keyword} ${value}`
     }
     case 'expr':
       // A bare `i++` / `i--` STATEMENT is side-effect-only → `i += 1` /
@@ -3624,6 +3731,7 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
       return emitKotlinExpr(s.expr, indent)
     case 'if': {
       const pad = ' '.repeat(indent)
+      let { then, elseBody } = s
       // An optional kotlinc cannot smart-cast, read by the narrowed body:
       // bind it once with `when (val x = …)` — see optional-narrowing.ts.
       {
@@ -3639,10 +3747,11 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
           probe === null ? undefined : probe.presentWhenTrue ? s.then : s.elseBody
         const otherBody = probe === null ? undefined : probe.presentWhenTrue ? s.elseBody : s.then
         const plan =
-          narrowedBody === undefined ? null : planKotlinNarrowing(s.cond, stmtExprs(narrowedBody))
+          narrowedBody === undefined ? null : planKotlinNarrowing(s.cond, stmtExprs(narrowedBody), narrowedBody)
         if (plan !== null && narrowedBody !== undefined) {
           const rewritten = narrowStmts(narrowedBody, plan.n.subject, plan.binder)
-          if (rewritten !== null) {
+          if (rewritten === null) warnUnnarrowableKotlin(plan.n, indent)
+          else if (readsName(rewritten, plan.binder)) {
             const inner = withKotlinLocals([[plan.binder, plan.n.unwrapped]], () =>
               emitKotlinStmtLines(rewritten, indent + 4, ctx).join('\n'),
             )
@@ -3656,8 +3765,8 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
               `${pad}  null -> {${otherLines === '' ? '}' : `\n${otherLines}\n${pad}  }`}\n` +
               `${pad}  else -> {\n${inner}\n${pad}  }\n${pad}}`
             )
-          }
-          warnUnnarrowableKotlin(plan.n, indent)
+          } else if (plan.n.presentWhenTrue) then = rewritten
+          else elseBody = rewritten
         }
       }
       const cond = kotlinCondition(s.cond, (x) => emitKotlinExpr(x, indent))
@@ -3683,15 +3792,15 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
       }
       let thenLines: string
       try {
-        thenLines = emitKotlinStmtLines(s.then, indent + 2, ctx).join('\n')
+        thenLines = emitKotlinStmtLines(then, indent + 2, ctx).join('\n')
       } finally {
         if (narrowName !== undefined && narrowPrev !== undefined) {
           _kotlinExprInferCtx.locals.set(narrowName, narrowPrev)
         }
       }
       const head = `if (${cond}) {\n${thenLines}\n${pad}}`
-      if (!s.elseBody) return head
-      const elseLines = emitKotlinStmtLines(s.elseBody, indent + 2, ctx).join('\n')
+      if (!elseBody) return head
+      const elseLines = emitKotlinStmtLines(elseBody, indent + 2, ctx).join('\n')
 
       return `${head} else {\n${elseLines}\n${pad}}`
     }
@@ -3798,6 +3907,11 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
     }
     case 'switch': {
       const pad = ' '.repeat(indent)
+      if (s.cases.some((c) => breaksSwitch(c.body))) {
+        _pushKotlinEmitWarning(
+          'A `break` inside an `if` in a `case` ends the `switch` on the web; Kotlin\'s `when` has no `break`, so on Android it ends the loop around the `switch`, or does not compile. Put what follows it in the case into an `else`.',
+        )
+      }
       const disc = emitKotlinExpr(s.discriminant, indent)
       const discT = inferType(s.discriminant, _kotlinExprInferCtx)
       const discEnumName =
@@ -3993,9 +4107,11 @@ export function kotlinType(t: TypeIR, ctx?: KotlinCtx, signalName?: string): str
       // `number` case gives: Swift's `Int` is 64-bit. Spelled verbatim it was the 32-bit `kotlin.Int`, so the integer
       // literals and `number` values PMTC emits as `Long` (`qty = 1L`, `row.qty + 1L`) failed to compile against it.
       if (t.name === 'Int' && t.args.length === 0 && !_declaredStructs.some((st) => st.name === 'Int')) return KOTLIN_INT
-      if (t.args.length === 0) return t.name
+      // A name that is not an identifier (`Book$`) is spelled as its declaration spells it (`kotlinIdent`), #5269.
+      const name = /^[A-Za-z_][\w.]*$/.test(t.name) ? t.name : kotlinIdent(t.name)
+      if (t.args.length === 0) return name
 
-      return `${t.name}<${t.args.map((a) => kotlinType(a, ctx, signalName)).join(', ')}>`
+      return `${name}<${t.args.map((a) => kotlinType(a, ctx, signalName)).join(', ')}>`
     }
     case 'function': {
       // Kotlin function types: `(P1, P2) -> R`. `unknown` return →
@@ -4032,7 +4148,8 @@ function kotlinUnionType(
     const inner = kotlinType(only, ctx, signalName)
     return only.kind === 'function' ? `(${inner})?` : `${inner}?`
   }
-  if (nonNullBranches.length === 0) return 'Any?'
+  // Only nils (a helper that returns only `null` / `undefined`): `Nothing?`, which every nullable type accepts.
+  if (nonNullBranches.length === 0) return 'Nothing?'
 
   return 'Any'
 }
@@ -4314,6 +4431,9 @@ function emitKotlinMapFromPairs(
   }
 }
 
+/** Array methods with an arm for a callback that takes the index. */
+const INDEXED_CALLBACK_METHODS: ReadonlySet<string> = new Set(['map', 'filter', 'forEach', 'some', 'every'])
+
 /** Array methods whose callback's FIRST param is the element (mirror of the Swift set). */
 const KOTLIN_ELEMENT_FIRST_CALLBACK_METHODS = new Set([
   'map',
@@ -4375,6 +4495,15 @@ function kotlinCallbackParamBindings(e: ExprIR): [string, TypeIR][] {
   return []
 }
 
+/** The callback of a timer: a function by its name is called, a body that leaves early gets a label. */
+function kotlinTimerClosure(cb: ExprIR, indent: number, name: string): string {
+  if (cb.kind === 'identifier') return `{ ${kotlinIdent(cb.name)}() }`
+  if (cb.kind !== 'arrow') return `{ ${emitKotlinCallee(cb, indent)}() }`
+  const leavesEarly = cb.async !== true && cb.stmts !== undefined && bodyReturns(cb.stmts)
+
+  return leavesEarly ? emitKotlinPlainCallback(withoutResult(cb), indent, name) : emitKotlinExpr(cb, indent)
+}
+
 /** The `PyreonTimers` lowering of a timer call, or `undefined` when `e` is not one (mirror of `swiftTimerCall`). */
 function kotlinTimerCall(e: Extract<ExprIR, { kind: 'call' }>, indent: number): string | undefined {
   if (e.callee.kind !== 'identifier') return undefined
@@ -4391,12 +4520,7 @@ function kotlinTimerCall(e: Extract<ExprIR, { kind: 'call' }>, indent: number): 
       `${name}(fn, ms, …args): the extra arguments (which the web passes to the callback) have no native lowering — they are dropped. Close over the values in the callback instead.`,
     )
   }
-  const closure =
-    cb.kind === 'arrow'
-      ? emitKotlinExpr(cb, indent)
-      : cb.kind === 'identifier'
-        ? `{ ${kotlinIdent(cb.name)}() }`
-        : `{ ${emitKotlinExpr(cb, indent)}() }`
+  const closure = kotlinTimerClosure(cb, indent, name)
   const ms = e.args[1] === undefined ? '0L' : emitKotlinExpr(e.args[1], indent)
 
   return `PyreonTimers.${name}(${ms}) ${closure}`
@@ -4448,11 +4572,22 @@ function kotlinReactivityPassthrough(e: Extract<ExprIR, { kind: 'call' }>, inden
 }
 
 function emitKotlinExpr(e: ExprIR, indent: number): string {
+  const guarded = guardedName(e)
+  try {
+    return guarded === undefined ? emitKotlinExprIn(e, indent) : guardedEmit(() => emitKotlinExprIn(e, indent), guarded)
+  } catch (cause) {
+    throw thrownIn(e, cause)
+  }
+}
+
+function emitKotlinExprIn(e: ExprIR, indent: number): string {
   // A lambda is its own throw context (see the Swift twin).
   // A callback of a rethrowing array method (`xs.map { … throw … }`) is not its own throw context: Kotlin's inline
   // lambdas propagate the exception out of the call, as JS does (see `case 'call'`).
   if (e.kind === 'arrow' && _kotlinThrowCtx !== 'none' && !_kotlinRethrowingArrows.has(e))
     return withKotlinThrowCtx('none', () => emitKotlinExpr(e, indent))
+  // A read whose web answer depends on which nil a value holds is a named error (see the Swift twin, nil-only.ts).
+  refuseNilKindDependentRead(e, (x) => inferType(x, _kotlinExprInferCtx))
   // A member of an enum value is a STRING member, read on its raw value (see the Swift twin, enum-string.ts).
   const onString = stringMemberOfEnum(e, (x) => (isSignalRef(x, _kotlinExprInferCtx, _signalNames) ? undefined : enumTypeOfExpr(x)))
   if (onString !== undefined) return emitKotlinExpr(onString, indent)
@@ -4528,8 +4663,13 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
       const numberGlobal = _kotlinExprInferCtx.locals.has(e.name) ? undefined : lowerNumberGlobal(e.name, 'kotlin')
       if (numberGlobal !== undefined) return numberGlobal
       if (isModuleStateReadKt(e.name)) return `${moduleStateClassName()}.${kotlinIdent(e.name)}`
+      const own = memberFunctionKotlin(e)
+      if (own !== undefined) return `this@${_memberFunctionsKotlin!.owner}::${own}`
+      const name = kotlinModuleCallableRef(e)
 
-      return kotlinModuleCallableRef(e)
+      // THE place a function is written as a value, whatever holds it (a field, a list or map entry, a branch, a
+      // result). A call's own callee goes through `emitKotlinCallee`; the file-scope alias is a `val` already.
+      return isFunDeclRefKotlin(e) && name === kotlinIdent(e.name) ? `::${name}` : name
     }
     case 'await':
       // M4.5: a Kotlin suspend call carries NO `await` keyword — the enclosing
@@ -4548,7 +4688,7 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
       // Double as `1.0`, exponents as `1.0E21`, and throws on NaN — so the
       // bytes that leave the device would differ from the web's.
       // `PyreonJson.stringify` rewrites those leaves into ECMAScript form.
-      return `PyreonJson.stringify(${emitKotlinExpr(e.arg, indent)})`
+      return kotlinJson('stringify', '`JSON.stringify(…)`', e.arg, indent)
     case 'json-parse':
       // A decode into the type the source named. Kotlin exceptions are unchecked, so only the uncaught position
       // needs saying — exactly as for a call to a throwing helper.
@@ -4559,6 +4699,7 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
 
       return `PyreonJson.parse<${kotlinType(e.type)}>(${emitKotlinExpr(e.arg, indent)})`
     case 'call': {
+      if (isTypedArrow(e.callee)) return emitKotlinCalledArrow(e.callee, e.callee.returnAnnot, e.args, indent)
       if (_kotlinThrowCtx !== 'none' && !_kotlinRethrowingCalls.has(e)) {
         const throwingCallbacks = rethrowingCallbackArgs(e, _kotlinThrowingFns)
         if (throwingCallbacks.length > 0) {
@@ -4668,7 +4809,12 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
         e.callee.object.kind === 'identifier' &&
         e.callee.object.name === 'console'
       ) {
-        const parts = e.args.map((a) => emitKotlinExpr(a, indent))
+        // An absent argument prints the web's `undefined` / `null`, not Kotlin's `null` for both (optional-text.ts).
+        const parts = e.args.map((a) => {
+          const spelling = interpolandAbsentSpelling(a, (x) => inferType(x, _kotlinExprInferCtx))
+          const text = emitKotlinExpr(a, indent)
+          return spelling !== null ? optionalTextCall(text, spelling) : text
+        })
         if (parts.length === 0) return 'println()'
         if (parts.length === 1) return `println(${parts[0]!})`
 
@@ -4698,6 +4844,7 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
         ) {
           return `pyreonNumberString(${sText})`
         }
+        if (sArgT.kind === 'array') return kotlinArrayText(sArgT, asReceiver(e.args[0]!, sText))
 
         return `(${sText}).toString()`
       }
@@ -4958,19 +5105,15 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
       // other optionals → `!= null`. Unresolvable arg type → raw emit + a
       // NAMED warning (kotlinc names the site — never a silent drop).
       if (e.callee.kind === 'identifier' && e.callee.name === 'Boolean' && e.args.length === 1) {
-        const t = inferType(e.args[0]!, _kotlinExprInferCtx)
-        const arg = emitKotlinExpr(e.args[0]!, indent)
-        if (t.kind === 'boolean') return arg
-        if (t.kind === 'number') return `(${arg} != ${kotlinZero(t)})`
-        if (t.kind === 'string') return `(${arg}).isNotEmpty()`
-        if (typeIsOptional(t)) {
-          const inner = unwrapOptionalType(t)
-          if (inner.kind === 'number')
-            return `((${arg} ?: ${kotlinZero(inner)}) != ${kotlinZero(inner)})`
-          if (inner.kind === 'string') return `(${arg} ?: "").isNotEmpty()`
+        // The same truthiness as `!!v` and a condition (truthiness.ts); a non-path argument is parenthesized, so an
+        // `if` expression keeps its grouping (`Boolean(c ? a : b)`, #5207).
+        const test = truthTest(e.args[0]!, _kotlinExprInferCtx)
+        if (test !== null) {
+          const truth = kotlinTruthOf(test, (x) => emitKotlinExpr(x, indent))
 
-          return `(${arg} != null)`
+          return test.kind === 'boolean' && !test.optional && test.truthy ? truth : `(${truth})`
         }
+        const arg = emitKotlinExpr(e.args[0]!, indent)
         _emitWarnings.push(
           `Boolean(${arg}): the argument's type could not be inferred, so the JS-truthiness lowering (!= 0 / isNotEmpty / != null) cannot be chosen — emitting the raw call, which does not compile on Kotlin. Give the argument a resolvable type (signal<T>, a typed param, a declared struct field).`,
         )
@@ -5004,6 +5147,21 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
           const base = `${kotlinIdent(e.callee.object.name)}.${kotlinIdent(e.callee.property)}`
           return svc.kotlinState?.includes(e.callee.property) === true ? `${base}.value` : base
         }
+      }
+      // Swift twin: a service method's arguments built as its declared parameter types (#5105).
+      if (e.callee.kind === 'member' && e.callee.object.kind === 'identifier') {
+        const svc = hidesService(e.callee.object) ? undefined : _serviceBindingsKotlin.get(e.callee.object.name)
+        const args =
+          svc === undefined
+            ? undefined
+            : serviceCallArguments(svc, `${e.callee.object.name}.${e.callee.property}`, e.callee.property, e.args, {
+                target: 'kotlin',
+                against: (t, v) => emitKotlinAgainst(t, v, indent),
+                closureHead: (ps) => (ps.length === 0 ? '{' : `{ ${ps.map(kotlinIdent).join(', ')} ->`),
+                typeOf: (v) => inferType(v, _kotlinExprInferCtx),
+                outerFunction,
+              })
+        if (args !== undefined) return `${kotlinIdent(e.callee.object.name)}.${kotlinIdent(e.callee.property)}(${args.join(', ')})`
       }
       // `parseInt(s)` / `parseFloat(s)` / `Number(s)` → Kotlin
       // `(s).toIntOrNull() ?: 0` / `(s).toDoubleOrNull() ?: 0.0`. JS returns
@@ -5077,18 +5235,9 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
       if (e.callee.kind === 'member' && e.callee.property === 'update' && e.args.length === 1) {
         const target = e.callee.object
         if (target.kind === 'identifier' && _signalNames.has(target.name)) {
-          const fn = e.args[0]!
-          if (fn.kind === 'arrow' && fn.params.length === 1) {
-            const read: ExprIR = target
-            const substituted = substituteIdentifier(fn.body, fn.params[0]!, read)
-            if (substituted !== null) {
-              const lhs = emitKotlinExpr(target, indent)
-              return `${lhs} = ${emitKotlinExpr(substituted, indent)}`
-            }
-          }
-          _emitWarnings.push(
-            '`.update(fn)` lowering supports a single-param expression-body arrow whose param is not shadowed by a nested arrow — this call keeps the raw `.update(` emit (a kotlinc error at the site). Use `.set(read().…)` or rename the colliding inner param.',
-          )
+          const value = updatedValue(e.args[0]!, target, inferType(target, _kotlinExprInferCtx))
+          if (value !== undefined) return `${emitKotlinExpr(target, indent)} = ${emitKotlinExpr(value, indent)}`
+          _emitWarnings.push(updateWarning('kotlin'))
         }
       }
       // `signal.set(x)` → `signal = x` (Kotlin's `by mutableStateOf` is a var).
@@ -5110,14 +5259,8 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
         // Enum-aware: when the target signal is enum-typed, set the
         // active-enum context so a string-literal arg rewrites to a
         // qualified enum case. Mirrors the Swift emit's pattern.
-        let prevEnumType: string | undefined
-        if (e.callee.object.kind === 'identifier') {
-          const enumType = _signalEnumTypes.get(e.callee.object.name)
-          if (enumType !== undefined) {
-            prevEnumType = _activeEnumType
-            _activeEnumType = enumType
-          }
-        }
+        const outerEnumType = _activeEnumType
+        if (e.callee.object.kind === 'identifier') _activeEnumType = _signalEnumTypes.get(e.callee.object.name)
         // Typed by the SIGNAL, not by the literal's shape — see the Swift twin.
         const targetType = inferType(e.callee.object, _kotlinExprInferCtx)
         // The enum ↔ String boundary (enum-string.ts): a String set on an enum signal is looked up by its raw value, an
@@ -5125,9 +5268,7 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
         const value = e.args[0]
           ? kotlinAtStringPosition(targetType, e.args[0], emitKotlinAgainst(targetType.kind === 'unknown' ? undefined : targetType, e.args[0], indent))
           : '0'
-        if (prevEnumType !== undefined || _activeEnumType !== undefined) {
-          _activeEnumType = prevEnumType
-        }
+        _activeEnumType = outerEnumType
 
         return `${target} = ${value}`
       }
@@ -5235,12 +5376,27 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
           }
         }
         markForEachBodyDiscarded(e, _discardedKotlin)
-        const argExprs = e.args.map((a) => emitKotlinExpr(a, indent))
+        // The arm of such a method writes its index callback itself: emitted here too, a body that returns would warn.
+        const indexed = recvKind === 'array' && INDEXED_CALLBACK_METHODS.has(prop) ? indexedArrayCallback(e.args) : null
+        const argExprs = e.args.map((a) => (a === indexed ? '' : emitKotlinExpr(a, indent)))
+        const byValue = kotlinNumericSearch(e, prop, objDot, obj, argExprs)
+        if (byValue !== undefined) return byValue
         warningsBeforeArms = _emitWarnings.length
         // Map/Set method vocabulary — mirror of the Swift rewrites, typed
         // off the receiver's inferred kind.
         {
-          const recvT = inferType(e.callee.object, _kotlinExprInferCtx)
+          const rawRecvT = inferType(e.callee.object, _kotlinExprInferCtx)
+          // An OPTIONAL `Map` / `Set` receiver (`find(1)?.has(k)`) reads through `?.`, as on Swift (#5340).
+          const optionalRecv = e.callee.optional === true || typeIsOptional(rawRecvT)
+          const recvT = optionalRecv ? unwrapOptionalType(rawRecvT) : rawRecvT
+          const recvDot = optionalRecv ? '?.' : objDot
+          if (optionalRecv && recvT.kind === 'map' && prop === 'get' && e.args.length === 1) {
+            return `${obj}?.get(${emitKotlinAgainst(recvT.key, e.args[0]!, indent)})`
+          }
+          if (optionalRecv && recvT.kind === 'map' && prop === 'has' && e.args.length === 1) {
+            return `${obj}?.containsKey(${emitKotlinAgainst(recvT.key, e.args[0]!, indent)})`
+          }
+          if (optionalRecv && recvT.kind === 'set' && prop === 'has' && e.args.length === 1) return `${obj}${recvDot}contains(${argExprs[0]!})`
           if (recvT.kind === 'map') {
             // Mirror of the Swift twin: key / value args take the MAP's types,
             // never the surrounding expectation (an enum comparison leaked
@@ -5504,7 +5660,14 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
             // (Kotlin's joinToString default is ", ", which differs).
             // (Kotlin String.split / .replace already match JS as-is.)
             if (e.args.length <= 1) {
-              return `${obj}${objDot}joinToString(${e.args.length === 1 ? argExprs[0]! : '","'})`
+              const sep = e.args.length === 1 ? argExprs[0]! : '","'
+              // A number prints as JavaScript prints it: `2.0.toString()` is "2.0" where the web gives "2" (#5199).
+              const jt = inferType(e.callee.object, _kotlinExprInferCtx)
+              // Each element as the web's `String(x)` gives it: an absent one as "" (`[undefined, 'x'].join('-')` is
+              // "-x"; Kotlin's is "null"), a Double as JavaScript prints it, a nested array as its elements joined by ",".
+              if (jt.kind === 'array') return kotlinArrayText(jt, obj, sep, objDot)
+
+              return `${obj}${objDot}joinToString(${sep})`
             }
             break
           case 'concat':
@@ -5696,6 +5859,11 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
               // integer is Long by default now; see KOTLIN_INT).
               return `${obj}${objDot}toString(${kotlinIntArg(e.args[0]!, indent)})`
             }
+            // A fractional number prints as JavaScript prints it, as `String(x)` does: `2.0.toString()` is "2.0" (#5199).
+            const fractional =
+              (tsT.kind === 'number' && tsT.float === true) || (tsT.kind === 'typeRef' && (tsT.name === 'Double' || tsT.name === 'Float'))
+            if (e.args.length === 0 && fractional && objDot === '.') return `pyreonNumberString(${obj})`
+            if (e.args.length === 0 && tsT.kind === 'array' && objDot === '.') return kotlinArrayText(tsT, obj)
             break
           }
           case 'toUpperCase':
@@ -5777,12 +5945,13 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
         )
         if (w !== undefined && !_emitWarnings.includes(w)) _emitWarnings.push(w)
       }
-      const callee = emitKotlinExpr(e.callee, indent)
+      const callee = emitKotlinCallee(e.callee, indent)
       const params =
         e.callee.kind === 'identifier' ? _helperParamTypesKotlin.get(e.callee.name) : undefined
       if (params !== undefined && e.callee.kind === 'identifier') {
         for (const [i, a] of e.args.entries()) {
           const p = params[i]
+          refuseNilIntoUntyped(a, inferType(a, _kotlinExprInferCtx), p, `the parameter ${i + 1} of \`${e.callee.name}\``)
           const w = p === undefined ? undefined : argumentFitWarning(e.callee.name, i, p, inferType(a, _kotlinExprInferCtx), a)
           if (w !== undefined && !_emitWarnings.includes(w)) _emitWarnings.push(w)
         }
@@ -5999,6 +6168,7 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
           if (t.kind === 'number' && t.float === true) {
             return `pyreonNumberString(${emitted})`
           }
+          if (t.kind === 'array') return kotlinArrayText(t, emitted)
 
           return t.kind === 'number' || t.kind === 'boolean' ? `(${emitted}).toString()` : emitted
         }
@@ -6035,6 +6205,11 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
       return s + '"'
     }
     case 'comparison': {
+      // `maybe(1) === null` over a helper that always returns a nil: the web's answer comes from which nil it returns.
+      // When the kinds match it is `== null` (true), else `!= null` (false); the call still runs (nil-only.ts).
+      // Through `pyreonIsAbsent`, which kotlinc cannot fold into an "always true" warning (`kotlinAbsentTest`).
+      const nilCmp = strictNilComparison(e, (x) => inferType(x, _kotlinExprInferCtx)) ?? looseNilComparison(e, (x) => inferType(x, _kotlinExprInferCtx))
+      if (nilCmp !== undefined) return `(${(e.op === '==') === nilCmp.sameKind ? '' : '!'}pyreonIsAbsent(${emitKotlinExpr(nilCmp.value, indent)}))`
       // Pyreon `===` / `!==` already coalesced to `==` / `!=` at parse;
       // Kotlin's `==` is structural-equality (matches what Pyreon source
       // expects). `!=` is the negation.
@@ -6060,16 +6235,14 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
       // kotlinc rejects with "operator '==' cannot be applied to
       // 'Position' and 'String'". Either side may be the enum.
       const left = e.left
-      let prevEnumType: string | undefined
       let enumType: string | undefined
       if (left.kind === 'call' && left.callee.kind === 'identifier' && left.args.length === 0) {
         enumType = _signalEnumTypes.get(left.callee.name)
       }
       enumType ??= enumTypeOfExpr(e.left) ?? enumTypeOfExpr(e.right)
-      if (enumType !== undefined) {
-        prevEnumType = _activeEnumType
-        _activeEnumType = enumType
-      }
+      // The operands are emitted against THEIR enum (or none), and the surrounding one is put back (see the Swift twin).
+      const outerEnumType = _activeEnumType
+      _activeEnumType = enumType
       // An INTEGER literal beside a Double operand must emit as a Double
       // literal: Kotlin has no Int/Double `==`/`!=` (`d != 0` is "operator
       // '!=' cannot be applied to 'Double' and 'Int'"), unlike JS where both
@@ -6079,9 +6252,7 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
       const rightIsDouble = isDoubleOperand(e.right)
       let leftStr = intLiteralAsDouble(e.left, rightIsDouble) ?? emitKotlinExpr(e.left, indent)
       let rightStr = intLiteralAsDouble(e.right, leftIsDouble) ?? emitKotlinExpr(e.right, indent)
-      if (prevEnumType !== undefined || _activeEnumType !== undefined) {
-        _activeEnumType = prevEnumType
-      }
+      _activeEnumType = outerEnumType
       // An enum against a String that is not a case literal: compare its raw value (see the Swift twin).
       if (enumType !== undefined) {
         const isString = (x: ExprIR): boolean =>
@@ -6093,6 +6264,17 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
       return `${leftStr} ${e.op} ${rightStr}`
     }
     case 'unary': {
+      // `typeof x`: the word for x's static type (typeof-lowering.ts).
+      if (e.op === 'typeof') {
+        const words = typeofWords(e.argument, normalizeNumericAlias(inferType(e.argument, _kotlinExprInferCtx)), enumTypeOfExpr(e.argument) !== undefined)
+        if (words === undefined) {
+          const w = typeofUnknownWarning(describeAccess(e.argument))
+          if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
+          return '""'
+        }
+
+        return typeofCode(words, emitKotlinExpr(e.argument, indent), typeofOperandHasEffects(e.argument), 'kotlin')
+      }
       // Mirror of the Swift truthiness lowering — JS `!x` / `!!x` on
       // non-Boolean args were SILENT fails ("argument type mismatch").
       // `x!` — Kotlin's `!!` on an optional only; on a non-null type it is a warning-level no-op we do not emit.
@@ -6100,18 +6282,24 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
         const arg = emitKotlinExpr(e.argument, indent)
         return typeIsOptional(inferType(e.argument, _kotlinExprInferCtx)) ? `(${arg})!!` : arg
       }
+      // `+s` / `-s` on a string is `Number(s)` (and its negation), as on the web; verbatim it did not build.
+      if ((e.op === '+' || e.op === '-') && normalizeNumericAlias(inferType(e.argument, _kotlinExprInferCtx)).kind === 'string') {
+        const n = `pyreonToNumber(${emitKotlinExpr(e.argument, indent)})`
+        return e.op === '+' ? n : `(-${n})`
+      }
       if (e.op === '!') {
-        const inner = e.argument
-        const isDoubleNeg = inner.kind === 'unary' && inner.op === '!'
-        const target = isDoubleNeg ? (inner as { argument: ExprIR }).argument : inner
-        const tT = inferType(target, _kotlinExprInferCtx)
-        const tStr = emitKotlinExpr(target, indent)
-        if (tT.kind === 'number')
-          return isDoubleNeg ? `(${tStr} != ${kotlinZero(tT)})` : `(${tStr} == ${kotlinZero(tT)})`
-        if (tT.kind === 'string')
-          return isDoubleNeg ? `(${tStr}).isNotEmpty()` : `(${tStr}).isEmpty()`
-        if (tT.kind === 'boolean') return isDoubleNeg ? tStr : `!${emitKotlinExpr(inner, indent)}`
-        if (typeIsOptional(tT)) return isDoubleNeg ? `(${tStr} != null)` : `(${tStr} == null)`
+        const absent = kotlinAbsentTest(e, (x) => emitKotlinExpr(x, indent))
+        if (absent !== undefined) return `(${absent})`
+        // JS truthiness of the operand by its type (truthiness.ts): `!''`, `!0`, `!NaN`, `!false` and `!undefined`
+        // are all true, an optional included.
+        const test = truthTest(e, _kotlinExprInferCtx)
+        if (test !== null) {
+          if (test.kind === 'boolean' && !test.optional) {
+            return test.truthy ? emitKotlinExpr(test.subject, indent) : `!${emitKotlinExpr(e.argument, indent)}`
+          }
+
+          return `(${kotlinTruthOf(test, (x) => emitKotlinExpr(x, indent))})`
+        }
       }
       // `~x` is 32-bit on the web; `-x` of a Long never wraps (`integer-arithmetic.ts`).
       if (e.op === '~') return `pyreonBitNot(${emitKotlinExpr(e.argument, indent)})`
@@ -6131,12 +6319,10 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
         // `x ?? null` (the web's undefined → null) is just `x` natively: one nullable stands for both, and kotlinc
         // flags `x ?: null` ("right operand of elvis operator is useless if it is null").
         if (e.right.kind === 'literal' && e.right.value === null) return emitKotlinExpr(e.left, indent)
-        const fnRef = (x: typeof e.left): string => {
-          const raw = emitKotlinExpr(x, indent)
-          // A top-level fn used as a VALUE needs the reference operator —
-          // `format ?: plainF` is "function invocation expected" without it.
-          return isHelperFunctionRefKotlin(x) ? `::${x.name}` : raw
-        }
+        // `subject?.items ?? []` in a branch that narrowed `subject`, `items` non-optional: the fallback never fires
+        // (kotlinc: "elvis operator always returns the left operand of non-nullable type").
+        const sure = coalesceNeverFires(e.left, _kotlinExprInferCtx)
+        if (sure !== null) return `(${emitKotlinExpr(sure, indent)})`
         // Mirror of the Swift branch: an enum-typed optional's DEFAULT is
         // written as the literal the union declares, and Kotlin rejects the
         // raw string just as swiftc does.
@@ -6144,7 +6330,7 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
         const prev = _activeEnumType
         if (enumType !== undefined) _activeEnumType = enumType
         try {
-          return `(${kotlinElvisOperand(fnRef(e.left), 'left')} ?: ${kotlinElvisOperand(fnRef(e.right), 'right')})`
+          return `(${kotlinElvisOperand(emitKotlinExpr(e.left, indent), 'left')} ?: ${kotlinElvisOperand(emitKotlinExpr(e.right, indent), 'right')})`
         } finally {
           _activeEnumType = prev
         }
@@ -6255,7 +6441,7 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
         else if (tf === 'int' && of === 'double') thenStr = `(${thenStr}).toDouble()`
       }
 
-      return `if (${condStr}) ${thenStr} else ${elseStr}`
+      return `if (${condStr}) ${kotlinBranch(thenStr)} else ${kotlinBranch(elseStr)}`
     }
     case 'update':
       // `x++` / `x--` post-increment/decrement in expression position.
@@ -6282,28 +6468,8 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
 
       // Kotlin's own `++x` / `x++` carry the same value semantics as JavaScript's.
       return e.prefix === true ? `${e.op}${emitKotlinExpr(e.argument, indent)}` : `${emitKotlinExpr(e.argument, indent)}${e.op}`
-    case 'arrow': {
-      // An ANNOTATED parameter's type is in scope for the body's inference (`(n: Double) => Math.trunc(n)`): unseeded,
-      // `n` inferred unknown and every numeric use converted it again (`n.toDouble()` on a Double — kotlinc's
-      // "redundant call of conversion method").
-      const seeded = (e.paramTypes ?? []).flatMap((t, i) =>
-        t !== undefined && t.kind !== 'unknown' && e.params[i] !== undefined ? [[e.params[i]!, t] as const] : [],
-      )
-      const prevParams = seeded.map(([n]) => [n, _kotlinExprInferCtx.locals.has(n), _kotlinExprInferCtx.locals.get(n)] as const)
-      const paramCtx = _kotlinExprInferCtx
-      for (const [n, t] of seeded) paramCtx.locals.set(n, t)
-      const prevReturnsFromTyped = _returnsFromTypedFunctionKotlin
-      _returnsFromTypedFunctionKotlin = false
-      try {
-        return emitKotlinArrow(e, indent)
-      } finally {
-        _returnsFromTypedFunctionKotlin = prevReturnsFromTyped
-        for (const [n, had, prev] of prevParams.reverse()) {
-          if (had) paramCtx.locals.set(n, prev!)
-          else paramCtx.locals.delete(n)
-        }
-      }
-    }
+    case 'arrow':
+      return emitKotlinArrow(e, indent)
     case 'new-collection': {
       // Mirror of the Swift emit. `val` is fine on Kotlin (the reference is
       // final; contents mutate through it).
@@ -6376,7 +6542,11 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
       // spread that already lowers to a new list (`[...m.keys()]` → `m.keys.toList()`) is left as it is.
       const lone = e.elements.length === 1 && e.elements[0]!.kind === 'spread' && !stringSpreads.has(e.elements[0]!.argument)
       if (spreadConcat !== null) return lone && !/\.to(Mutable)?List\(\)$/.test(spreadConcat) ? `${spreadConcat}.toList()` : spreadConcat
-      const elT = _expectedTypeKotlin?.kind === 'array' ? _expectedTypeKotlin.element : undefined
+      // With no expected type, the literal's own element type: an integer beside a fractional number (`[2, 0.5]`) is
+      // one JS number, so the list is a `List<Double>`, not a `List<Number>` that arithmetic and `filter` reject.
+      const own = inferType(e, _kotlinExprInferCtx)
+      const ownFloat = own.kind === 'array' && own.element.kind === 'number' && own.element.float === true ? own.element : undefined
+      const elT = _expectedTypeKotlin?.kind === 'array' ? _expectedTypeKotlin.element : ownFloat
 
       // An integer literal element of a `List<Double>` is spelled as a Double (`listOf(2L)` is a `List<Long>`); an
       // enum-typed element goes through the String → enum funnel.
@@ -6407,18 +6577,27 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
       // Swift twin's rationale: a MAP-typed expectation wants a dictionary, not
       // a data class. `kotlinType` renders `map` as `MutableMap<K, V>`, so the
       // literal has to be `mutableMapOf(…)` for the two to agree.
-      if (_expectedTypeKotlin?.kind === 'map' && (!e.spreads || e.spreads.length === 0)) {
-        const vT = _expectedTypeKotlin.value
-        const entries = e.fields
-          .map(
-            (f) =>
-              // Through the enum funnel: a String value of a `Record<string, Mode>` is looked up by its raw value.
-              `${kotlinStr(f.name)} to ${emitKotlinAgainst(vT, asFloatLiteral(f.value, vT), indent)}`,
-          )
-          .join(', ')
+      const mt = _expectedTypeKotlin === undefined ? undefined : unwrapOptionalType(_expectedTypeKotlin)
+      if (mt?.kind === 'map' && (!e.spreads || e.spreads.length === 0)) {
+        // Kotlin infers an empty map's types from nowhere (`mutableStateOf(mutableMapOf())` does not build).
+        if (e.fields.length === 0) return `mutableMapOf<${kotlinType(mt.key)}, ${kotlinType(mt.value)}>()`
+        const entries = e.fields.map((f) => kotlinMapEntry(f.name, f.value, mt, indent)).map(([k, v]) => `${k} to ${v}`)
 
-        return `mutableMapOf(${entries})`
+        return `mutableMapOf(${entries.join(', ')})`
       }
+      // Swift twin: a literal typed as a service's runtime struct is built by the service-argument funnel (#5105).
+      const runtimeStruct = runtimeStructNamed(_expectedTypeKotlin)
+      if (runtimeStruct !== undefined) {
+        return runtimeStructValue(runtimeStruct, e, {
+          target: 'kotlin',
+          against: (t, v) => emitKotlinAgainst(t, v, indent),
+          closureHead: (ps) => (ps.length === 0 ? '{' : `{ ${ps.map(kotlinIdent).join(', ')} ->`),
+          typeOf: (v) => inferType(v, _kotlinExprInferCtx),
+          outerFunction,
+        }, `an object literal typed \`${runtimeStruct.name}\``)
+      }
+      const mapSpread = kotlinMapSpread(e, indent)
+      if (mapSpread !== undefined) return mapSpread
       // G4 — partial-update form. When the object has EXACTLY ONE
       // spread and that spread argument is a bare identifier (typical
       // shape: `{ ...t, done: !t.done }` inside a `.map(t => ...)`
@@ -6654,6 +6833,8 @@ function kotlinMemberScope<T>(scope: MemberEmitScope, run: () => T): T {
   const savedProps = _activePropsParamName
   const savedReceiver = _activeMemberReceiverKotlin
   const savedContext = _activeKotlinCtx
+  const savedMember = _memberFunctionsKotlin
+  const savedShadow = _moduleStateShadowKt
   const decls = [...scope.declarations]
   const inference = buildInferenceCtx(
     decls,
@@ -6669,7 +6850,7 @@ function kotlinMemberScope<T>(scope: MemberEmitScope, run: () => T): T {
   _signalNames = new Set(
     decls.flatMap((d) => (d.kind === 'signal' || d.kind === 'computed' ? [d.name] : [])),
   )
-  _functionNames = new Set(decls.flatMap((d) => (d.kind === 'function' ? [d.name] : [])))
+  _functionNames = callableNames(decls, scope.leftOut, moduleFunctionNamesKotlin())
   _kotlinExprInferCtx = inference
   _helperParamTypesKotlin = new Map([
     ...savedParams,
@@ -6680,6 +6861,9 @@ function kotlinMemberScope<T>(scope: MemberEmitScope, run: () => T): T {
   _activePropsParamName = scope.receiver
   _activeMemberReceiverKotlin = scope.receiver
   _activeKotlinCtx = { componentName: scope.name, synthesizedDataClasses: [] }
+  // Behind a receiver (`self.add`) a bare name is the file's.
+  _moduleStateShadowKt = scope.receiver === undefined ? namesDeclared(decls, scope.leftOut) : new Set()
+  _memberFunctionsKotlin = scope.receiver === undefined ? { owner: scope.name, names: new Set(functionNames(decls)) } : undefined
   try {
     return run()
   } finally {
@@ -6690,30 +6874,32 @@ function kotlinMemberScope<T>(scope: MemberEmitScope, run: () => T): T {
     _activePropsParamName = savedProps
     _activeMemberReceiverKotlin = savedReceiver
     _activeKotlinCtx = savedContext
+    _memberFunctionsKotlin = savedMember
+    _moduleStateShadowKt = savedShadow
   }
 }
 
 type KotlinPluginHooks = Parameters<typeof createKotlinEmitContext>[0]
 
+/** The label an early `return` of a callback written in place leaves by. */
+const KOTLIN_CALLBACK_LABEL = 'pyreonCallback'
+
 /** A plugin's statement block, emitted with its extra locals and callback control in scope. */
-const emitKotlinPluginStatements: KotlinPluginHooks['statements'] = (stmts, at, locals, options) => {
+const emitKotlinPluginStatements: KotlinPluginHooks['statements'] = (given, at, locals, options) => {
   const saved = _kotlinExprInferCtx.locals
+  const isCallback = options?.callback === true
+  const stmts = isCallback || options?.kotlin?.discardReturnValue === true ? withoutReturnedValues(given) : given
   if (locals !== undefined) {
     _kotlinExprInferCtx.locals = new Map([...saved, ...locals])
     seedHandlerLocals([...stmts], _kotlinExprInferCtx)
   }
-  const control = options?.kotlin
-  const callbackCtx: KotlinCtx =
-    control === undefined
-      ? _activeKotlinCtx!
-      : {
-          ..._activeKotlinCtx!,
-          ...(control.returnLabel === undefined ? {} : { lambdaLabel: control.returnLabel }),
-          ...(control.discardReturnValue === undefined
-            ? {}
-            : { discardReturnValue: control.discardReturnValue }),
-        }
+  const endsEarly = isCallback && bodyReturns(stmts)
+  const label = endsEarly ? KOTLIN_CALLBACK_LABEL : options?.kotlin?.returnLabel
+  const callbackCtx: KotlinCtx = label === undefined ? _activeKotlinCtx! : { ..._activeKotlinCtx!, lambdaLabel: label }
   try {
+    // `kotlin.run`, because an app may have a function named `run`.
+    if (endsEarly) return [`kotlin.run ${KOTLIN_CALLBACK_LABEL}@{\n${emitKotlinStmtLines(stmts, at + 2, callbackCtx).join('\n')}\n${' '.repeat(at)}}`]
+
     return emitKotlinStmtLines(stmts, at, callbackCtx).map((l) => l.slice(at))
   } finally {
     _kotlinExprInferCtx.locals = saved
@@ -6818,6 +7004,7 @@ const kotlinComponentInfo: ComponentInfo = {
     return _componentValueConstExprsKotlin
   },
   isDeclared: (tag) => _componentNames.has(tag),
+  reads: (body, params) => componentReads(body, params, _componentScope),
 }
 
 /** The file's struct registry, as a plugin reads it. */
@@ -6914,6 +7101,8 @@ function warnUnreadKotlinAttrs(e: Extract<ExprIR, { kind: 'jsx-element' }>): voi
 const _kotlinLayout = new LayoutScopeTracker()
 
 function emitKotlinJsx(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: number): string {
+  refuseOwnComponentTag(e.tag, isAppComponentKotlin, 'kotlin')
+
   return _kotlinLayout.element(e.tag, () => emitKotlinJsxElement(e, indent))
 }
 
@@ -7050,14 +7239,8 @@ function emitKotlinJsxTag(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: n
   // Lowercase DOM tags a plugin gives meaning inside its own renderers (a flow's `<path>` / `<svg>`).
   const intrinsic = lowerPluginIntrinsic(e, 'kotlin', () => kotlinEmitContext(indent))
   if (intrinsic !== undefined) return intrinsic
-  // `<RouterLink>` from @pyreon/router is the SAME concept as `<Link>` and
-  // carries the same `to` prop, but it had no dispatch entry — so it fell
-  // through to the unknown-tag path and emitted `RouterLink(to:)` verbatim, a
-  // type that exists on neither target. Zero warnings, and the coverage gate
-  // called the package crossing because the gate only counts warnings; it
-  // never compiled the emit. Same class as the kinetic factory, reached by a
-  // different route (a missing mapping rather than a missing decline).
-  if (tag === 'Link' || tag === 'RouterLink') return emitKotlinLink(e, indent)
+  // One lowering for both web links: `Link` of @pyreon/primitives and of @pyreon/router.
+  if (tag === 'Link') return emitKotlinLink(e, indent)
   if (tag === 'RouterProvider') return emitKotlinRouterProvider(e, indent)
   if (tag === 'RouterView') return emitKotlinRouterView(e, indent)
   // 8 other canonical primitives fall through to generic emit until
@@ -7228,45 +7411,7 @@ function emitKotlinText(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: num
   )
   const weightArg =
     weightVal !== undefined && !typoArgs.includes('fontWeight') ? `, fontWeight = ${weightVal}` : ''
-  if (e.children.length === 0)
-    return `Text(text = ""${typoArgs}${colorArg}${sizeArg}${weightArg}${fontArg}${truncArgs}${modArg})`
-  if (e.children.length === 1 && e.children[0]!.kind === 'text') {
-    return `Text(text = ${kotlinStr(e.children[0]!.value)}${typoArgs}${colorArg}${sizeArg}${weightArg}${fontArg}${truncArgs}${modArg})`
-  }
-  const parts: string[] = []
-  for (const c of e.children) {
-    if (c.kind === 'text') {
-      parts.push(escapeKotlinInterp(c.value))
-      continue
-    }
-    // Unwrap a zero-arg accessor arrow so `{() => `Hi ${n}`}` still hits the
-    // template fast-path below (and `{() => sig()}` the value path) — see
-    // kotlinInterpSegment.
-    const childExpr = resolveAccessorChild(c.expr)
-    if (childExpr.kind === 'template') {
-      // Splice a template child's segments directly into the Text's own
-      // interpolation so `<Text>{`Hi ${n}`}</Text>` emits `Text(text = "Hi
-      // ${n}")` — not the redundant `Text(text = "${"Hi ${n}"}")`.
-      const t = childExpr
-      for (let i = 0; i < t.quasis.length; i++) {
-        parts.push(escapeKotlinStringSegment(t.quasis[i] ?? ''))
-        if (i < t.exprs.length) parts.push(`\${${kotlinTemplatePart(t.exprs[i]!, indent)}}`)
-      }
-    } else {
-      // A CALL to a JSX-returning helper reaches `<Text>{row("a")}</Text>`
-      // through this seam too, not only the container-child one — the same
-      // View-into-a-string interpolation, one emitter function over.
-      const helperInText = jsxHelperCallName(childExpr, _jsxFnNames)
-      if (helperInText !== null) {
-        const w = jsxHelperCallWarning(helperInText, 'kotlin')
-        if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
-        continue
-      }
-      parts.push(kotlinInterpSegment(childExpr, indent))
-    }
-  }
-
-  return `Text(text = "${parts.join('')}"${typoArgs}${colorArg}${sizeArg}${weightArg}${fontArg}${truncArgs}${modArg})`
+  return `Text(text = ${kotlinTextArg(e, indent)}${typoArgs}${colorArg}${sizeArg}${weightArg}${fontArg}${truncArgs}${modArg})`
 }
 
 /**
@@ -7283,7 +7428,13 @@ function kotlinInterpSegment(e: ExprIR, indent: number): string {
   // Same unwrap the `<Show when>` / modifier paths apply; unwrapping before
   // inferType also fixes optional inference (an arrow's type is never optional).
   const expr = resolveAccessorChild(e)
+  // `{m ?? 'none'}` over an optional enum: its raw-value form, as a template part takes it, never `m ?: Mode.none`.
+  const fallback = enumWithStringFallback(expr, enumTypeOfExpr) === undefined ? undefined : kotlinEnumRaw(expr, '')
+  if (fallback !== undefined) return `\${${fallback}}`
   const emitted = emitKotlinExpr(expr, indent)
+  // A helper that only returns `null` / `undefined` has no result natively: the web renders its nil as nothing, so
+  // the call runs and the text gets "" (an interpolated `Unit` printed `kotlin.Unit`).
+  if (isVoidHelperCall(expr, _helperDecls, (x) => inferType(x, _kotlinExprInferCtx))) return `\${run { ${emitted}; "" }}`
   const t = normalizeNumericAlias(inferType(expr, _kotlinExprInferCtx))
   // An absent JSX text child renders nothing on the web; a present Double prints `7`, not `7.0` (the old `?: ""`
   // printed `7.0`). An optional — an optional chain, or a read the inference cannot type (a plugin's `q.data`) —
@@ -7466,24 +7617,40 @@ function kotlinEnabledArg(e: Extract<ExprIR, { kind: 'jsx-element' }>): string {
   return /^[A-Za-z_][\w.]*(\(\))?$/.test(read) ? `enabled = !${read}` : `enabled = !(${read})`
 }
 
-/**
- * A value-change event (`<Field onChangeText>`, `<Toggle|Select|Tabs onChange>`) whose by-reference handler takes the
- * value, rewritten to pass it: `onChangeText={save}` → `(newValue) => save(newValue)`, and a signal setter `draft.set` alike
- * (value-change-handler.ts, #4544).
- */
-function kotlinValueChangeEvent<A extends Extract<AttrIR, { kind: 'event' }> | undefined>(attr: A): A {
-  return withValueArgument(attr, {
-    takesValue: (n) => _valueArgFnNames.has(n) && isFunctionInScope(n),
-    isSignal: (n) => _signalNames.has(n),
-    propsParam: _activePropsParamName,
-  })
+/** A value written as JSON by the runtime. A type that holds a function cannot be, and is named (function-in-json.ts). */
+function kotlinJson(fn: 'encode' | 'stringify', use: string, value: ExprIR, indent: number): string {
+  const warning = functionInJsonWarning(use, inferType(value, _kotlinExprInferCtx), _declaredStructs)
+  if (warning !== undefined && !_emitWarnings.includes(warning)) _emitWarnings.push(warning)
+
+  return `PyreonJson.${fn}(${emitKotlinExpr(value, indent)})`
 }
 
-function emitKotlinAction(handler: ExprIR, indent: number): string {
-  return withKotlinThrowCtx('none', () => emitKotlinActionBody(handler, indent))
+/** What the active component knows about the names a handler reads (handler-call.ts). */
+const kotlinHandlerScope = (): HandlerScope => ({
+  arity: (ref) => {
+    const name = typeof ref === 'string' ? ref : ref.name
+
+    return isFunctionInScope(name, typeof ref === 'string' ? undefined : ref) ? _fnArities.get(name) : undefined
+  },
+  isState: (name) => _signalNames.has(name),
+  propsParam: _activePropsParamName,
+  infer: (e) => inferType(e, _kotlinExprInferCtx),
+  warn: (message) => void (_emitWarnings.includes(message) || _emitWarnings.push(message)),
+})
+
+/** A value-change event (`<Field onChangeText>`, `<Toggle|Select|Tabs onChange>`) as a call that passes the value (#4544). */
+function kotlinValueChangeEvent<A extends Extract<AttrIR, { kind: 'event' }> | undefined>(attr: A, value: TypeIR): A {
+  return attr === undefined ? attr : { ...attr, handler: calledHandler(attr.handler, [value], kotlinHandlerScope()) }
 }
 
-function emitKotlinActionBody(handler: ExprIR, indent: number): string {
+/** `isRead`: the component a callback is given to reads its result (`readsResult`). */
+function emitKotlinAction(handler: ExprIR, indent: number, isRead = false): string {
+  return withKotlinThrowCtx('none', () => emitKotlinActionBody(handler, indent, isRead))
+}
+
+function emitKotlinActionBody(given: ExprIR, indent: number, isRead: boolean): string {
+  // An arrow, or the name of a function that takes no argument here (handler-call.ts).
+  const handler = withoutResult(calledHandler(given, NO_ARGUMENTS, kotlinHandlerScope()), isRead)
   if (handler.kind === 'arrow') {
     // Multi-statement block body (`() => { a.set(1); b.set(2) }`) — emit
     // EVERY statement. Pre-fix the parse kept only the first statement and
@@ -7594,7 +7761,7 @@ function emitKotlinActionBody(handler: ExprIR, indent: number): string {
     return `{ ${kotlinIdent(handler.property)}() }`
   }
 
-  return `{ ${emitKotlinExpr(handler, indent)} }`
+  return `{ ${emitKotlinCallee(handler, indent)}() }`
 }
 
 /** The label a synchronous handler lambda carries when its body returns early (`return@pyreonHandler`). */
@@ -7840,6 +8007,26 @@ function enterColorScope(
   const provider = findScopeProvider(e.tag, canAliasIntercept, _aliasImports.get(e.tag)?.imported)
   if (provider === undefined) return outer
   return provider.enter(e, { warn: pushEmitWarning, outer: outer ?? undefined }) ?? null
+}
+
+/**
+ * The emitted arguments of a method call. A search on a fractional array (`[1, 2.5].indexOf(1)`) takes a `Double`:
+ * Kotlin's `List<Double>.indexOf` rejects the `Long` an integer argument emits as ("type inference failed"), so the
+ * searched value is converted to the element type (`1.0`, `(n).toDouble()`), as JS compares one number type.
+ */
+/** A numeric list search compared by value (`numeric-search.ts`), or undefined. */
+function kotlinNumericSearch(
+  e: Extract<ExprIR, { kind: 'call' }>,
+  prop: string,
+  objDot: string,
+  obj: string,
+  args: readonly string[],
+): string | undefined {
+  if (!isNumericSearchMethod(prop) || objDot !== '.' || e.args.length < 1 || e.args.length > 2) return undefined
+  const recv = inferType((e.callee as { object: ExprIR }).object, _kotlinExprInferCtx)
+  if (!searchesNumbersByValue('kotlin', recv, inferType(e.args[0]!, _kotlinExprInferCtx))) return undefined
+
+  return `${NUMERIC_SEARCH_HELPERS[prop]}(${[obj, ...args].join(', ')})`
 }
 
 function pushEmitWarning(w: string): void {
@@ -8802,29 +8989,44 @@ const HEADING_TYPOGRAPHY: Record<1 | 2 | 3 | 4 | 5 | 6, string> = {
 }
 
 /**
- * Build the Compose `Text(...)` text-arg string from a primitive's
- * children — static text or `${expr}` interpolation. Shared by
- * `<Text>` and `<Heading>` emit.
+ * The Compose `Text(text = …)` string from a primitive's children — static text or `${expr}` interpolation. The ONE
+ * builder of `<Text>` and `<Heading>` text: a second, Heading-only copy interpolated a nil-only helper's result as
+ * `null` and a Double as `2.0`, where the Text path had long given "" and `2` (#5253).
  */
 function kotlinTextArg(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: number): string {
   if (e.children.length === 0) return '""'
-  if (e.children.length === 1 && e.children[0]!.kind === 'text') {
-    return kotlinStr(e.children[0]!.value)
-  }
+  if (e.children.length === 1 && e.children[0]!.kind === 'text') return kotlinStr(e.children[0]!.value)
   const parts: string[] = []
   for (const c of e.children) {
     if (c.kind === 'text') {
       parts.push(escapeKotlinInterp(c.value))
       continue
     }
-    // Unwrap a zero-arg accessor arrow — `<Heading>{() => sig()}</Heading>`
-    // arrives as an arrow and would otherwise emit `${{ sig }}` (a Kotlin
-    // lambda in the string template) → renders the lambda's toString. This is
-    // the Kotlin twin of the Text value-interpolation fix; `kotlinTextArg` is a
-    // SEPARATE (Heading-only) text builder, so it needs the same unwrap. (Swift
-    // Heading reuses the shared `emitSwiftTextCore` and so has no twin bug.)
+    // Unwrap a zero-arg accessor arrow so `{() => `Hi ${n}`}` still hits the
+    // template fast-path below (and `{() => sig()}` the value path) — see
+    // kotlinInterpSegment.
     const childExpr = resolveAccessorChild(c.expr)
-    parts.push(`\${${emitKotlinExpr(childExpr, indent)}}`)
+    if (childExpr.kind === 'template') {
+      // Splice a template child's segments directly into the Text's own
+      // interpolation so `<Text>{`Hi ${n}`}</Text>` emits `Text(text = "Hi
+      // ${n}")` — not the redundant `Text(text = "${"Hi ${n}"}")`.
+      const t = childExpr
+      for (let i = 0; i < t.quasis.length; i++) {
+        parts.push(escapeKotlinStringSegment(t.quasis[i] ?? ''))
+        if (i < t.exprs.length) parts.push(`\${${kotlinTemplatePart(t.exprs[i]!, indent)}}`)
+      }
+      continue
+    }
+    // A CALL to a JSX-returning helper reaches `<Text>{row("a")}</Text>`
+    // through this seam too, not only the container-child one — the same
+    // View-into-a-string interpolation, one emitter function over.
+    const helperInText = jsxHelperCallName(childExpr, _jsxFnNames)
+    if (helperInText !== null) {
+      const w = jsxHelperCallWarning(helperInText, 'kotlin')
+      if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
+      continue
+    }
+    parts.push(kotlinInterpSegment(childExpr, indent))
   }
 
   return `"${parts.join('')}"`
@@ -9048,7 +9250,8 @@ function emitKotlinWebView(e: Extract<ExprIR, { kind: 'jsx-element' }>): string 
   return `PyreonWebView(${args}${modifierArg}${trailing.map((a) => `, ${a}`).join('')})`
 }
 
-function emitKotlinMessageHandler(handler: ExprIR, defaultParamType: TypeIR = { kind: 'string' }): string {
+function emitKotlinMessageHandler(given: ExprIR, defaultParamType: TypeIR = { kind: 'string' }): string {
+  const handler = calledHandler(given, [defaultParamType], kotlinHandlerScope(), 'pyreonMsg')
   // The page-posted payload is ALWAYS a string (the runtime bridge hands over `String(m)`), so
   // an unannotated parameter is a `String`. Without that the receiver of `m.slice(2)` /
   // `m.startsWith(…)` is unknown and the string lowerings never fire: Kotlin happened to
@@ -9079,7 +9282,7 @@ function emitKotlinMessageHandler(handler: ExprIR, defaultParamType: TypeIR = { 
       return `{ ${param} -> ${emitKotlinExpr(handler.body, 0)} }`
     }
 
-    return `{ pyreonMsg -> ${emitKotlinExpr(handler, 0)}(pyreonMsg) }`
+    return emitKotlinAction(handler, 0)
   })
 }
 
@@ -9101,16 +9304,16 @@ function emitKotlinMessageHandler(handler: ExprIR, defaultParamType: TypeIR = { 
  */
 function kotlinWebViewDataArg(dataExpr: ExprIR): string {
   const parts = buildJsonLiteralParts(dataExpr)
-  if (parts === null) return `PyreonJson.encode(${emitKotlinExpr(dataExpr, 0)})`
+  if (parts === null) return kotlinJson('encode', '`<WebView data>`', dataExpr, 0)
   const render = (pieces: JsonLiteralPart[]): string => {
     const body = pieces
       .map((p) => {
         if ('static' in p)
           return p.static.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\$/g, '\\$')
-        if ('dyn' in p) return `\${PyreonJson.encode(${emitKotlinExpr(p.dyn, 0)})}`
+        if ('dyn' in p) return `\${${kotlinJson('encode', '`<WebView data>`', p.dyn, 0)}}`
         const segments = p.array.map((segment) =>
           'spread' in segment
-            ? `PyreonJson.encode(${emitKotlinExpr(segment.spread, 0)}).drop(1).dropLast(1)`
+            ? `${kotlinJson('encode', '`<WebView data>`', segment.spread, 0)}.drop(1).dropLast(1)`
             : render(segment.parts),
         )
 
@@ -10158,6 +10361,7 @@ function emitKotlinTabs(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: num
     e.attrs.find(
       (a): a is Extract<AttrIR, { kind: 'event' }> => a.kind === 'event' && a.name === 'change',
     ),
+    { kind: 'string' },
   )
   const { tabs, warnings } = planTabs(e)
   for (const w of warnings) pushKotlinNavWarning(w)
@@ -10294,9 +10498,13 @@ function emitKotlinTabStack(ctx: NonNullable<typeof _activeRouterTabsKotlin>, in
 
     return '// <RouterView> outside a <Tab> of a tab-bar router renders nothing on Android'
   }
-  const rootRoute = tabRootRoute(ctx.routes, tab.root)
+  const rootRoute = tabRootRoute(ctx.routes.routes, tab.root)
   if (rootRoute === undefined) pushKotlinNavWarning(missingTabRootWarning(tab))
-  const dispatch = emitKotlinRouteDispatch(ctx.routes, indent + 2, `${ctx.routerExpr}.tabTop(${kotlinStr(tab.name)})`)
+  const name = kotlinStr(tab.name)
+  const refusedRoot = _guardedRouters.has(ctx.routerName)
+    ? `${ctx.routerExpr}.tabPath(${name}).isEmpty() && ${ctx.routerExpr}.rootRefused(${name})`
+    : undefined
+  const dispatch = emitKotlinRouteDispatch(ctx.routes, indent + 2, `${ctx.routerExpr}.tabTop(${name})`, refusedRoot)
 
   return `PyreonTabStack(${ctx.routerExpr}, ${kotlinStr(tab.name)}) {\n${dispatch}\n${' '.repeat(indent)}}`
 }
@@ -10359,11 +10567,9 @@ function emitKotlinSplit(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: nu
  * zero-parameter arrow becomes a lambda that ignores its single argument (Kotlin
  * binds it to `it`), and a bare function reference is called with the event.
  */
-function emitKotlinGestureHandler(handler: ExprIR, name: GestureEventName, indent: number): string {
-  if (handler.kind !== 'arrow') {
-    return `{ pyreonEvent -> ${emitKotlinExpr(handler, indent)}(pyreonEvent) }`
-  }
-  const param = handler.params[0]
+function emitKotlinGestureHandler(given: ExprIR, name: GestureEventName, indent: number): string {
+  const handler = calledHandler(given, [GESTURE_EVENTS[name].type], kotlinHandlerScope(), 'pyreonEvent')
+  const param = handler.kind === 'arrow' ? handler.params[0] : undefined
   if (param === undefined) return emitKotlinAction(handler, indent)
 
   return withKotlinLocals([[param, GESTURE_EVENTS[name].type]], () => emitKotlinAction(handler, indent))
@@ -10671,6 +10877,35 @@ function kotlinFieldVisualTransformation(
 }
 
 /**
+ * A date / time kind is a different control — the runtime's PyreonDateField (Material 3 date / time picker dialogs) over
+ * the same String value. Mirror of the Swift branch; decided by date-field-shape.ts.
+ */
+function emitKotlinDateField(
+  e: Extract<ExprIR, { kind: 'jsx-element' }>,
+  shape: NonNullable<ReturnType<typeof resolveDateFieldShape>>,
+  valueExpr: string,
+  onValueChange: string,
+): string {
+  _emitWarnings.push(...shape.warnings)
+  const bound = (b: DateBound | undefined) =>
+    b === undefined ? undefined : b.kind === 'static' ? kotlinStr(b.value) : emitKotlinExpr(b.expr, 0)
+  const KIND: Record<string, string> = { date: 'Date', time: 'Time', datetime: 'DateTime' }
+  const args = [`value = ${valueExpr}`, `onValueChange = ${onValueChange}`, `kind = PyreonDateFieldKind.${KIND[shape.kind]}`]
+  const min = bound(shape.min)
+  const max = bound(shape.max)
+  if (min !== undefined) args.push(`min = ${min}`)
+  if (max !== undefined) args.push(`max = ${max}`)
+  const placeholder = kotlinFieldPlaceholder(e)
+  if (placeholder !== undefined) args.push(`placeholder = ${placeholder}`)
+  const enabled = kotlinEnabledArg(e)
+  if (enabled) args.push(enabled)
+  const modifier = emitKotlinLayoutModifier(e)
+  if (modifier) args.push(`modifier = ${modifier}`)
+
+  return `PyreonDateField(${args.join(', ')})`
+}
+
+/**
  * Emit `<Field value={signal} onChangeText={fn} kind?>` as Compose
  * `TextField(value = signal, onValueChange = { ... })`.
  *
@@ -10701,6 +10936,7 @@ function emitKotlinField(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: nu
       (a): a is Extract<AttrIR, { kind: 'event' }> =>
         a.kind === 'event' && (a.name === 'changetext' || a.name === 'change'),
     ),
+    { kind: 'string' },
   )
   // Signal-bound `value` is the contract that distinguishes the
   // specialized emit from the generic fallback. `onChangeText` is
@@ -10739,33 +10975,8 @@ function emitKotlinField(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: nu
     formBinding?.onChange ??
     (onChangeText ? emitKotlinAction(onChangeText.handler, indent + 2) : `{ ${sig} = it }`)
 
-  // A date / time kind is a different control — the runtime's PyreonDateField
-  // (Material 3 date / time picker dialogs) over the same String value. Mirror
-  // of the Swift branch; decided by date-field-shape.ts.
   const dateShape = resolveDateFieldShape(e, readStaticAttrKotlin)
-  if (dateShape !== undefined) {
-    _emitWarnings.push(...dateShape.warnings)
-    const bound = (b: DateBound | undefined) =>
-      b === undefined ? undefined : b.kind === 'static' ? kotlinStr(b.value) : emitKotlinExpr(b.expr, 0)
-    const KIND: Record<string, string> = { date: 'Date', time: 'Time', datetime: 'DateTime' }
-    const dateArgs = [
-      `value = ${valueExpr}`,
-      `onValueChange = ${onValueChange}`,
-      `kind = PyreonDateFieldKind.${KIND[dateShape.kind]}`,
-    ]
-    const min = bound(dateShape.min)
-    const max = bound(dateShape.max)
-    if (min !== undefined) dateArgs.push(`min = ${min}`)
-    if (max !== undefined) dateArgs.push(`max = ${max}`)
-    const placeholderDate = kotlinFieldPlaceholder(e)
-    if (placeholderDate !== undefined) dateArgs.push(`placeholder = ${placeholderDate}`)
-    const enabledDate = kotlinEnabledArg(e)
-    if (enabledDate) dateArgs.push(enabledDate)
-    const modDate = emitKotlinLayoutModifier(e)
-    if (modDate) dateArgs.push(`modifier = ${modDate}`)
-
-    return `PyreonDateField(${dateArgs.join(', ')})`
-  }
+  if (dateShape !== undefined) return emitKotlinDateField(e, dateShape, valueExpr, onValueChange)
 
   const args: string[] = [`value = ${valueExpr}`, `onValueChange = ${onValueChange}`]
 
@@ -10851,6 +11062,7 @@ function emitKotlinSelect(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: n
     e.attrs.find(
       (a): a is Extract<AttrIR, { kind: 'event' }> => a.kind === 'event' && a.name === 'change',
     ),
+    { kind: 'string' },
   )
   if (valueAttr === undefined || onChange === undefined) {
     _emitWarnings.push(
@@ -10945,6 +11157,7 @@ function emitKotlinToggle(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: n
     e.attrs.find(
       (a): a is Extract<AttrIR, { kind: 'event' }> => a.kind === 'event' && a.name === 'change',
     ),
+    { kind: 'boolean' },
   )
   const isSignalShape =
     valueAttr.value.kind === 'identifier' && _signalNames.has(valueAttr.value.name)
@@ -11092,10 +11305,14 @@ function emitKotlinRouterProvider(
   // `when`-on-currentPath dispatch — simpler, no nav-compose dep,
   // closes the state-disconnect bug + no-match throw.
   let routesBlock = ''
+  let refusedRoot: string | undefined
   if (routerAttr.value.kind === 'identifier') {
     const routes = _routerRoutes.get(routerAttr.value.name)
-    if (routes !== undefined && routes.length > 0) {
-      routesBlock = emitKotlinRouteDispatch(routes, indent + 2)
+    if (_guardedRouters.has(routerAttr.value.name)) {
+      refusedRoot = `${routerExpr}.path.value.isEmpty() && ${routerExpr}.rootRefused()`
+    }
+    if (routes !== undefined && routes.routes.length > 0) {
+      routesBlock = emitKotlinRouteDispatch(routes, indent + 2, `${routerExpr}.currentPath`, refusedRoot)
     }
   }
 
@@ -11106,7 +11323,7 @@ function emitKotlinRouterProvider(
     routerAttr.value.kind === 'identifier' ? _routerTabs.get(routerAttr.value.name) : undefined
   const tabRoutes =
     routerAttr.value.kind === 'identifier' ? _routerRoutes.get(routerAttr.value.name) : undefined
-  if (tabsCfg !== undefined && tabRoutes !== undefined && tabRoutes.length > 0) {
+  if (tabsCfg !== undefined && tabRoutes !== undefined && tabRoutes.routes.length > 0) {
     const prevTabs = _activeRouterTabsKotlin
     _activeRouterTabsKotlin = {
       routerName: (routerAttr.value as Extract<ExprIR, { kind: 'identifier' }>).name,
@@ -11136,7 +11353,7 @@ function emitKotlinRouterProvider(
   if (routesBlock !== '' && subtreeHasRouterView(e.children)) {
     const routes = _routerRoutes.get((routerAttr.value as { name: string }).name)!
     const prevDispatch = _activeRouteDispatchKotlin
-    _activeRouteDispatchKotlin = (at) => emitKotlinRouteDispatch(routes, at).trimStart()
+    _activeRouteDispatchKotlin = (at) => emitKotlinRouteDispatch(routes, at, `${routerExpr}.currentPath`, refusedRoot).trimStart()
     try {
       const lines = e.children.map((c) => pad + emitKotlinChild(c, indent + 2)).join('\n')
       return `RouterProvider(${routerExpr}) {\n${lines}\n${' '.repeat(indent)}}`
@@ -11194,125 +11411,145 @@ const KOTLIN_RECORD_MAP_MEMBERS: ReadonlySet<string> = new Set(['get', 'set', 'h
  *     architecture across both native targets
  *
  * Emit shape:
- *   val currentPath = router.currentPath
+ *   val __pyreonPath = router.currentPath
  *   when {
- *     currentPath == "/" -> HomePage()
- *     currentPath == "/about" -> AboutPage()
- *     PyreonRouter.matchPath(currentPath, "/users/:id") != null -> {
- *       val params = PyreonRouter.matchPath(currentPath, "/users/:id") ?: emptyMap()
- *       UserPage(params = params)
+ *     PyreonRouter.matchPath(__pyreonPath, "/about") != null -> AboutPage()
+ *     PyreonRouter.matchPath(__pyreonPath, "/users/:id") != null -> {
+ *       val __pyreonParams = PyreonRouter.matchPath(__pyreonPath, "/users/:id") ?: emptyMap()
+ *       UserPage(params = __pyreonParams)
  *     }
- *     else -> Text("Pyreon Router: no route for \${currentPath}")
+ *     else -> Text("Pyreon Router: no route for \${__pyreonPath}")
  *   }
  */
 function emitKotlinRouteDispatch(
-  routes: import('./types').RouteIR[],
+  plan: RoutePlan,
   indent: number,
-  // #4060: a tab's stack dispatches on THAT tab's top entry, not the URL's.
-  pathExpr = 'router.currentPath',
+  // The provided router's path; a tab's stack dispatches on THAT tab's top entry, not the URL's (#4060).
+  pathExpr: string,
+  // The stack shows its root page and the global guards refuse it: what every refused route shows, before any route.
+  refusedRoot?: string,
 ): string {
-  // Phase 3 (nested routes) — dispatch on FULL paths, wrapping each leaf in
-  // its layout chain via content lambdas. Flat tables keep the unchanged
-  // dispatch below — zero regression.
-  if (hasNestedRoutes(routes)) {
-    return emitKotlinNestedRouteDispatch(routes, indent, pathExpr)
-  }
   const pad = ' '.repeat(indent)
   const innerPad = ' '.repeat(indent + 2)
-  const lines: string[] = []
-  // Phase 3 — a bare `*` / `(.*)` route is the whole-route catch-all; its
-  // component becomes the `else ->` branch, not a `currentPath == "*"` case.
-  const wildcardRoute = routes.find(isWildcardRoute)
-  const wildcardComponent =
-    wildcardRoute !== undefined ? resolveRouteTarget(wildcardRoute, routes)?.component : undefined
-  // Phase 3 — guard-fail fallback (catch-all component if present, else a
-  // denial Text) + a helper that wraps a guarded route's render in an
-  // `if (<guard>) … else …` expression. Checked at navigation time, so the
-  // guarded view never renders for a failing guard.
-  const denyFallback =
-    wildcardComponent !== undefined
-      ? `${emitKotlinExpr(wildcardComponent, indent + 4)}()`
-      : `Text(text = "Pyreon Router: access denied to \${currentPath}")`
-  const guardWrap = (r: import('./types').RouteIR, renderCall: string): string =>
-    r.guard === undefined
-      ? renderCall
-      : `if (${emitKotlinExpr(r.guard, indent + 4)}) ${renderCall} else ${denyFallback}`
-  // Phase 3 — wrap a loader-bearing route's render in a `PyreonRouteLoader`
-  // host whose `LaunchedEffect` fires the loader once on enter-composition
-  // and stores the result via `router.setLoaderData(currentPath, …)`. The
-  // key is `currentPath` (the active path) — matching `useLoaderData()`'s
-  // `router.loaderData.value[router.currentPath]` read for BOTH literal and
-  // `:param` routes. Applied INSIDE the guard wrap (a guarded route only
-  // loads when its guard passes).
-  const loaderWrap = (r: import('./types').RouteIR, renderCall: string): string => {
-    if (r.loader === undefined) return renderCall
-    const loadBody = emitKotlinExpr(r.loader, indent + 4)
-    return `PyreonRouteLoader(path = currentPath, load = { ${loadBody} }) { ${renderCall} }`
+  const at = indent + 4
+  // `if (<guards>) … else …`, checked at navigation time, so a guarded page never renders for a failing guard. A
+  // redirect's page is judged as the route it leads to, every other on the path guards are given (`canonicalPath`).
+  const guarded = (entry: FlatRouteEntry, page: string, denied: string): string => {
+    const judged = entry.redirectTo === undefined ? `PyreonRouter.canonicalPath(${ROUTE_PATH})` : kotlinStr(entry.redirectTo)
+    const condition = kotlinGuardCondition(entry.guards, judged, at)
+
+    return condition === undefined ? page : `if (${condition}) ${page} else ${denied}`
   }
-  lines.push(`${pad}val currentPath = ${pathExpr}`)
-  lines.push(`${pad}when {`)
-  for (const route of routes) {
-    // Wildcard routes don't get a path branch — handled as the else-branch.
-    if (isWildcardRoute(route)) continue
-    // Phase 3 — resolve redirects to the route carrying a component.
-    // Dangling / cyclic redirects resolve to undefined → skip the branch
-    // (the `else` fallback handles the path as no-match).
-    const target = resolveRouteTarget(route, routes)
-    if (target === undefined || target.component === undefined) continue
-    if (isRedirectRoute(route)) {
-      // Compile-time alias: `currentPath == "/old" -> TargetComponent()`.
-      // v1 supports literal source AND literal target only.
-      if (route.path.includes(':') || target.path.includes(':')) continue
-      lines.push(
-        `${innerPad}PyreonRouter.matchPath(currentPath, ${kotlinStr(route.path)}) != null -> ${emitKotlinExpr(target.component, indent + 4)}()`,
-      )
+  const deniedText = `Text(text = "Pyreon Router: access denied to \${${ROUTE_PATH}}")`
+  // The wildcard's page (the app's own 404) stands in for a denied one, unless it has guards of its own.
+  const denied = deniedShowsFallback(plan) ? kotlinPage(plan.fallback!, at) : deniedText
+  const lines: string[] = [`${pad}val ${ROUTE_PATH} = ${pathExpr}`, `${pad}when {`]
+  if (refusedRoot !== undefined) lines.push(`${innerPad}${refusedRoot} -> ${denied}`)
+  for (const entry of plan.entries) {
+    const match = `PyreonRouter.matchPath(${ROUTE_PATH}, ${kotlinStr(entry.path)})`
+    const page = guarded(entry, kotlinPage(entry, at), denied)
+    if (!entry.isPattern) {
+      lines.push(`${innerPad}${match} != null -> ${page}`)
       continue
     }
-    const componentExpr = emitKotlinExpr(target.component, indent + 4)
-    const isPattern = route.path.includes(':')
-    if (isPattern) {
-      // Param-bearing route: matchPath returns Map<String, String> or null.
-      // Use `null != PyreonRouter.matchPath(...)` as the condition, then
-      // re-call inside the body to capture params (the matchPath helper
-      // is pure + cheap; double-call is fine. Alternative: `also` block
-      // pattern would be DRYer but kotlinc-stub-incompatible.)
-      //
-      // When the target component declares a typed `params` prop, the
-      // synthesized data class is constructed from the dict — a raw-Map
-      // pass where `UserPageParam` is expected is a kotlinc type error
-      // (the bug that kept native-router-demo/android red).
-      const inv = kotlinRouteParamsInvocation(target.component, indent + 4)
-      lines.push(
-        `${innerPad}PyreonRouter.matchPath(currentPath, ${kotlinStr(route.path)}) != null -> {`,
-      )
-      // Bind `params` when the COMPONENT uses it OR the route's `loader`
-      // reads `ctx.params.*` (lowered to `params["…"]`) — the loader body
-      // emits inside this branch, so `params` must be in scope.
-      if (inv.usesParams || route.loaderUsesParams === true) {
-        lines.push(
-          `${innerPad}  val params = PyreonRouter.matchPath(currentPath, ${kotlinStr(route.path)}) ?: emptyMap()`,
-        )
-      }
-      lines.push(`${innerPad}  ${guardWrap(route, loaderWrap(route, inv.call))}`)
-      lines.push(`${innerPad}}`)
-    } else {
-      // Literal route — direct == comparison.
-      lines.push(
-        `${innerPad}PyreonRouter.matchPath(currentPath, ${kotlinStr(route.path)}) != null -> ${guardWrap(route, loaderWrap(route, `${componentExpr}()`))}`,
-      )
-    }
+    lines.push(`${innerPad}${match} != null -> {`)
+    // The match is re-run inside the branch: the helper is pure.
+    if (readsParams(entry, (component) => kotlinRoutedParams(component, entry))) lines.push(`${innerPad}  val ${ROUTE_PARAMS} = ${match} ?: emptyMap()`)
+    lines.push(`${innerPad}  ${page}`, `${innerPad}}`)
   }
-  // R1.2 fallback — symmetric to Swift's else-branch. Phase 3: a bare
-  // `*` / `(.*)` route supplies the fallback component (the canonical 404
-  // page); without one, the dev-visible 404 Text.
-  const fallback =
-    wildcardComponent !== undefined
-      ? `${emitKotlinExpr(wildcardComponent, indent + 4)}()`
-      : `Text(text = "Pyreon Router: no route for \${currentPath}")`
-  lines.push(`${innerPad}else -> ${fallback}`)
-  lines.push(`${pad}}`)
+  // Symmetric to Swift's else-branch: the wildcard's page, or a text naming the unmatched path.
+  const { fallback } = plan
+  const unmatched =
+    fallback === undefined ? `Text(text = "Pyreon Router: no route for \${${ROUTE_PATH}}")` : guarded(fallback, kotlinPage(fallback, at), deniedText)
+  lines.push(`${innerPad}else -> ${unmatched}`, `${pad}}`)
 
   return lines.join('\n')
+}
+
+/** A guard that throws gives no answer, so it refuses, as on the web. */
+const refusingThrow = (check: string): string => `runCatching { ${check} }.getOrDefault(false)`
+
+/** The condition a guard list compiles to, for the path expression it judges; undefined without guards. */
+function kotlinGuardCondition(guards: readonly RouteGuardIR[], path: string, indent: number): string | undefined {
+  if (guards.length === 0) return undefined
+  const conditions = guards.map((g) => {
+    if (g.kind === 'fn') {
+      const call = `${kotlinIdent(g.name)}(${g.zeroArg === true ? '' : path})`
+
+      return _kotlinThrowingFns.has(g.name) ? refusingThrow(call) : call
+    }
+    const throwing = exprCallsThrowing(g.expr, _kotlinThrowingFns)
+    const expr = guardedEmit(() => withKotlinThrowCtx(throwing ? 'do' : 'none', () => emitKotlinExpr(g.expr, indent)))
+
+    return throwing ? refusingThrow(expr) : expr
+  })
+
+  return conditions.length === 1 ? conditions[0] : conditions.map((c) => `(${c})`).join(' && ')
+}
+
+/** Emit `node`; when a route guard evaluates it (`guard-reach.ts`), a construct only warned about is a compile error. */
+function emitJudged<T>(node: object, emit: () => T): T {
+  const name = guardedName(node)
+
+  return name === undefined ? emit() : guardedEmit(emit, name)
+}
+
+/** Run a guard's emit; a construct it could only warn about is a compile error (`refuseGuardWarnings`). */
+function guardedEmit<T>(emit: () => T, name?: string): T {
+  const before = _emitWarnings
+  const wasJudged = _judged
+  _emitWarnings = []
+  _judged = true
+  try {
+    const code = emit()
+    refuseGuardWarnings(_emitWarnings, name)
+
+    return code
+  } finally {
+    _emitWarnings = before
+    _judged = wasJudged
+  }
+}
+
+/** Whether a route guard evaluates what is being emitted. */
+let _judged = false
+
+/** `e` decides as a truth value: in a guard, name what its native test (of nil alone: `nilTest`) lets through. */
+function noteTruthTest(e: ExprIR, negated: boolean, nilTest: boolean): void {
+  const gap = _judged ? truthGapWarning(e, negated, nilTest, _kotlinExprInferCtx) : undefined
+  if (gap !== undefined && !_emitWarnings.includes(gap)) _emitWarnings.push(gap)
+}
+
+/** `__pyreonLanding`: the path a navigation lands on, through the route table's redirects (`redirectTable`). */
+function kotlinRedirects(table: NonNullable<ReturnType<typeof redirectTable>>): string[] {
+  const rows = table.rows.map((r) => `${kotlinStr(r.path)} to ${r.to === undefined ? 'null' : kotlinStr(r.to)}`).join(', ')
+  const otherwise = table.unmatched === undefined ? 'to' : kotlinStr(table.unmatched)
+
+  return [
+    `val __pyreonRedirects = listOf<Pair<String, String?>>(${rows})`,
+    `val __pyreonLanding = { to: String -> __pyreonRedirects.firstOrNull { PyreonRouter.matchPath(to, it.first) != null }.let { if (it == null) ${otherwise} else it.second ?: to } }`,
+  ]
+}
+
+/**
+ * A route's page, with its loader, inside its layouts: `Outer { Inner { Leaf() } }`, through each layout's `content`
+ * lambda. A layout that is itself the page (its own index) shows its chrome with an empty child slot.
+ */
+function kotlinPage(entry: FlatRouteEntry, indent: number): string {
+  const isLayout = entry.component.kind === 'identifier' && _layoutComponentNames.has(entry.component.name)
+  const leaf = kotlinRouted(entry.component, entry, isLayout ? '' : undefined, indent)
+
+  return entry.layoutChain.reduceRight((inner, layout) => kotlinRouted(layout, entry, inner, indent), kotlinLoaderHost(entry, leaf, indent))
+}
+
+/**
+ * The leaf route's loader wraps the LEAF, inside its layouts: a `PyreonRouteLoader` whose `LaunchedEffect` fires the
+ * loader once and stores the result via `router.setLoaderData(path, …)` — the key `useLoaderData()` reads.
+ */
+function kotlinLoaderHost(entry: FlatRouteEntry, leafCall: string, indent: number): string {
+  return entry.loader === undefined
+    ? leafCall
+    : `PyreonRouteLoader(path = ${ROUTE_PATH}, load = { ${emitKotlinExpr(entry.loader, indent)} }) { ${leafCall} }`
 }
 
 /**
@@ -11322,137 +11559,36 @@ function emitKotlinRouteDispatch(
  * the wire); number/boolean fields coerce with safe defaults.
  */
 function kotlinParamFieldExpr(f: { name: string; type: TypeIR }): string {
-  const read = `params[${kotlinStr(f.name)}] ?: ""`
-  if (f.type.kind === 'number') return `(${read}).toLongOrNull() ?: 0L`
-  if (f.type.kind === 'boolean') return `(${read}) == "true"`
+  const read = `${ROUTE_PARAMS}[${kotlinStr(f.name)}]`
+  const { kind } = unwrapOptionalType(f.type)
+  if (typeIsOptional(f.type)) return kind === 'number' ? `${read}?.toLongOrNull()` : kind === 'boolean' ? `${read}?.let { it == "true" }` : read
+  if (kind === 'number') return `(${read} ?: "").toLongOrNull() ?: 0L`
+  if (kind === 'boolean') return `(${read} ?: "") == "true"`
 
-  return read
+  return `${read} ?: ""`
 }
 
-/**
- * Build the invocation for a param-bearing route's target component.
- * Mirror of emit-swift's `swiftRouteParamsInvocation` — see its doc
- * comment for the three shapes.
- */
-function kotlinRouteParamsInvocation(
-  component: ExprIR,
-  indent: number,
-): { call: string; usesParams: boolean } {
-  const expr = emitKotlinExpr(component, indent)
-  if (component.kind === 'identifier') {
-    const info = _componentParamsInfoKotlin.get(component.name)
-    if (info === undefined && _componentNames.has(component.name)) {
-      return { call: `${expr}()`, usesParams: false }
-    }
-    if (info !== undefined && info !== 'opaque') {
-      const args = info.fields
-        .map((f) => `${kotlinIdent(f.name)} = ${kotlinParamFieldExpr(f)}`)
-        .join(', ')
+/** The `params` a page or a layout takes from the path of `entry` (`routedParams`). */
+function kotlinRoutedParams(component: ExprIR, entry: FlatRouteEntry): RoutedParams {
+  const name = component.kind === 'identifier' ? component.name : undefined
 
-      return { call: `${expr}(params = ${info.typeName}(${args}))`, usesParams: true }
-    }
-  }
-
-  return { call: `${expr}(params = params)`, usesParams: true }
+  return routedParams(component, entry, {
+    info: name === undefined ? undefined : _componentParamsInfoKotlin.get(name),
+    known: name !== undefined && (_componentNames.has(name) || _importedComponentNames.has(name)),
+    none: 'emptyMap()',
+    struct: (typeName, fields) => `${typeName}(${fields.map((f) => `${kotlinIdent(f.name)} = ${f.value}`).join(', ')})`,
+    field: kotlinParamFieldExpr,
+    missing: (type) => (typeIsOptional(type) ? 'null' : type.kind === 'number' ? '0L' : type.kind === 'boolean' ? 'false' : '""'),
+    warn: (message) => void (_emitWarnings.includes(message) || _emitWarnings.push(message)),
+  })
 }
 
-/**
- * Invoke a component, supplying an EMPTY content lambda when it's a layout
- * (layouts take a required `content: @Composable () -> Unit`, so bare
- * `Layout()` won't compile). A layout rendered as its own index shows its
- * chrome with an empty child slot.
- */
-function emitKotlinLayoutAwareInvocation(component: ExprIR, indent: number): string {
-  const expr = emitKotlinExpr(component, indent)
-  if (component.kind === 'identifier' && _layoutComponentNames.has(component.name)) {
-    return `${expr} {}`
-  }
+/** A routed component's call: a page (`User(params = …)`), or a layout around `content` (`Shell(params = …) { … }`). */
+function kotlinRouted(component: ExprIR, entry: FlatRouteEntry, content: string | undefined, indent: number): string {
+  const { arg } = kotlinRoutedParams(component, entry)
+  const args = arg === undefined ? '' : `(params = ${arg})`
 
-  return `${expr}()`
-}
-
-/**
- * Phase 3 (nested routes) — dispatch over a FLATTENED tree. Each leaf renders
- * `Outer { Inner { Leaf() } }` (the layout chain wrapping the leaf via the
- * `content` lambda each layout was emitted with). Mirror of
- * emitSwiftNestedNavigationDestination.
- */
-function emitKotlinNestedRouteDispatch(
-  routes: import('./types').RouteIR[],
-  indent: number,
-  pathExpr = 'router.currentPath',
-): string {
-  const pad = ' '.repeat(indent)
-  const innerPad = ' '.repeat(indent + 2)
-  const entries: FlatRouteEntry[] = flattenRouteTree(routes)
-  const wildcardRoute = routes.find(isWildcardRoute)
-  const wildcardComponent =
-    wildcardRoute !== undefined ? resolveRouteTarget(wildcardRoute, routes)?.component : undefined
-  const denyFallback =
-    wildcardComponent !== undefined
-      ? `${emitKotlinExpr(wildcardComponent, indent + 4)}()`
-      : `Text(text = "Pyreon Router: access denied to \${currentPath}")`
-  // Wrap a leaf call in its layout chain: [Outer, Inner] + "Leaf()" →
-  // "Outer { Inner { Leaf() } }".
-  const wrap = (chain: ExprIR[], leafCall: string): string => {
-    let acc = leafCall
-    for (let i = chain.length - 1; i >= 0; i--) {
-      acc = `${emitKotlinExpr(chain[i]!, indent + 4)} { ${acc} }`
-    }
-
-    return acc
-  }
-  const guardWrap = (guard: ExprIR | undefined, renderCall: string): string =>
-    guard === undefined
-      ? renderCall
-      : `if (${emitKotlinExpr(guard, indent + 4)}) ${renderCall} else ${denyFallback}`
-  // The leaf route's loader wraps the LEAF, inside its layouts — the same host the flat dispatch emits (`loaderWrap`).
-  const withLoader = (entry: FlatRouteEntry, leafCall: string): string =>
-    entry.loader === undefined
-      ? leafCall
-      : `PyreonRouteLoader(path = currentPath, load = { ${emitKotlinExpr(entry.loader, indent + 4)} }) { ${leafCall} }`
-  const lines: string[] = []
-  lines.push(`${pad}val currentPath = ${pathExpr}`)
-  lines.push(`${pad}when {`)
-  for (const entry of entries) {
-    const isLeafLayout =
-      entry.component.kind === 'identifier' && _layoutComponentNames.has(entry.component.name)
-    if (entry.isPattern) {
-      // Same typed-`params` construction contract as the flat dispatch.
-      const inv = isLeafLayout
-        ? {
-            call: emitKotlinLayoutAwareInvocation(entry.component, indent + 4),
-            usesParams: false,
-          }
-        : kotlinRouteParamsInvocation(entry.component, indent + 4)
-      lines.push(
-        `${innerPad}PyreonRouter.matchPath(currentPath, ${kotlinStr(entry.path)}) != null -> {`,
-      )
-      if (inv.usesParams || entry.loaderUsesParams === true) {
-        lines.push(
-          `${innerPad}  val params = PyreonRouter.matchPath(currentPath, ${kotlinStr(entry.path)}) ?: emptyMap()`,
-        )
-      }
-      lines.push(`${innerPad}  ${guardWrap(entry.guard, wrap(entry.layoutChain, withLoader(entry, inv.call)))}`)
-      lines.push(`${innerPad}}`)
-    } else {
-      const render = wrap(
-        entry.layoutChain,
-        withLoader(entry, emitKotlinLayoutAwareInvocation(entry.component, indent + 4)),
-      )
-      lines.push(
-        `${innerPad}PyreonRouter.matchPath(currentPath, ${kotlinStr(entry.path)}) != null -> ${guardWrap(entry.guard, render)}`,
-      )
-    }
-  }
-  const fallback =
-    wildcardComponent !== undefined
-      ? `${emitKotlinExpr(wildcardComponent, indent + 4)}()`
-      : `Text(text = "Pyreon Router: no route for \${currentPath}")`
-  lines.push(`${innerPad}else -> ${fallback}`)
-  lines.push(`${pad}}`)
-
-  return lines.join('\n')
+  return `${emitKotlinExpr(component, indent)}${content === undefined ? args || '()' : content === '' ? `${args} {}` : `${args} { ${content} }`}`
 }
 
 /**
@@ -11602,13 +11738,14 @@ function emitKotlinGeneric(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: 
         : undefined
       // A block arrow on a value prop is named BY ITS SHAPE; the arrow emit's own "multi-statement callback" warning
       // describes a different case, so it is replaced rather than added to.
+      if (isUserComponent) refuseNilIntoUntyped(a.value, inferType(a.value, _kotlinExprInferCtx), expected, `the prop \`${a.name}\` of \`${e.tag}\``)
       const blockOnValue = blockOnValuePropWarning(e.tag, a.name, a.value, expected && unwrapOptionalType(expected))
       const before = _emitWarnings.length
-      // An enum-typed prop takes its case (`<Badge mode="on" />` → `mode = Mode.on`).
+      // An enum-typed prop takes its case, an object literal for a record prop is the map (`<Badge mode="on" />` → `mode = Mode.on`).
       const value = kotlinAtStringPosition(
         expected,
         a.value,
-        kotlinIntoEnum(expected, a.value, indent) ?? withExpectedTypeKotlin(enumAnnotationKotlin(expected), () => emitKotlinExpr(a.value, indent)),
+        kotlinIntoEnum(expected, a.value, indent) ?? withExpectedTypeKotlin(enumAnnotationKotlin(expected) ?? mapAnnotation(expected), () => emitKotlinExpr(a.value, indent)),
       )
       if (blockOnValue !== undefined) {
         _emitWarnings.length = before
@@ -11618,8 +11755,8 @@ function emitKotlinGeneric(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: 
         `${kotlinIdent(safeIdent(a.name))} = ${isValueAccessorForFunction(a.value, expected, _kotlinExprInferCtx) ? `{ ${value} }` : value}`,
       )
     } else if (a.kind === 'event' && isUserComponent) {
-      const propName = `on${a.name[0]!.toUpperCase()}${a.name.slice(1)}`
-      argParts.push(`${kotlinIdent(propName)} = ${emitKotlinAction(a.handler, indent)}`)
+      const { name, type } = callbackProp(a.name, _componentPropsMapKotlin.get(e.tag) ?? [])
+      argParts.push(`${kotlinIdent(name)} = ${emitKotlinAction(calledCallback(a.handler, type, kotlinHandlerScope()), indent, readsResult(type))}`)
     } else if (a.kind === 'spread' && isUserComponent) {
       argParts.push(...expandKotlinSpread(a.argument, e.tag, explicitNames, indent))
     }
@@ -11693,6 +11830,8 @@ function kotlinExprProducesView(e: ExprIR): boolean {
 
 function emitKotlinChild(c: ChildIR, indent: number): string {
   if (c.kind === 'text') return `Text(text = ${kotlinStr(c.value)})`
+  // A parenthesized child is its inner expression (a nested conditional branch arrives as `(c ? a : b)`).
+  if (c.expr.kind === 'paren') return emitKotlinChild({ kind: 'expr', expr: unparenExpr(c.expr) }, indent)
   // A fragment child is transparent, as on the web and as SwiftUI's `Group`: its children are emitted in the parent's
   // place. Wrapping them in a `Column` (the fragment's expression form) would stack them vertically inside a `Row`.
   // It was stringified into `Text(text = "${Column { … }}")`, which does not compile.
@@ -11701,7 +11840,7 @@ function emitKotlinChild(c: ChildIR, indent: number): string {
   }
   const slotUse = emitKotlinSlotUse(c.expr, indent)
   if (slotUse !== null) return slotUse
-  if (!kotlinExprProducesView(c.expr)) {
+  if (!kotlinExprProducesView(c.expr) && !branchesIntoVoidHelperCall(c.expr, _helperDecls, (x) => inferType(x, _kotlinExprInferCtx))) {
     // Swift twin's rationale. Compose is the WORSE half of this bug: the
     // stringified list compiles and renders a debug description, where Swift
     // at least produces something visibly wrong in the same place.
@@ -11709,6 +11848,8 @@ function emitKotlinChild(c: ChildIR, indent: number): string {
       const w = jsxInStringifiedChildWarning('kotlin')
       if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
     }
+    // Swift twin: a call to a helper that returns nothing renders nothing; it runs as a statement (#5152).
+    if (isVoidHelperCall(c.expr, _helperDecls, (x) => inferType(x, _kotlinExprInferCtx))) return emitKotlinExpr(c.expr, indent)
     // Swift twin — a CALL to a JSX-returning helper. Here the emit was not
     // merely wrong but uncompilable (`row("a")` against a `fun row()` the
     // component emit gave no parameters), so the shape never shipped; it
@@ -11737,7 +11878,12 @@ function emitKotlinChild(c: ChildIR, indent: number): string {
   // in a Compose `@Composable` block, so lower it to the SAME
   // `if (cond) { view }` form `<Show>` emits. The RHS recurses through
   // `emitKotlinChild` so a nested `a && b && <X/>` lowers correctly.
-  if (c.expr.kind === 'logical' && c.expr.op === '&&' && kotlinExprProducesView(c.expr.right)) {
+  // Swift twin: a call with no result on the right runs only when the left holds.
+  if (
+    c.expr.kind === 'logical' &&
+    c.expr.op === '&&' &&
+    (kotlinExprProducesView(c.expr.right) || isVoidHelperCall(c.expr.right, _helperDecls, (x) => inferType(x, _kotlinExprInferCtx)) || branchesIntoVoidHelperCall(c.expr.right, _helperDecls, (x) => inferType(x, _kotlinExprInferCtx)))
+  ) {
     // Same optional-truthiness lowering as the ternary: `{t && <X/>}` where
     // `t` is NULLABLE (e.g. a `.find` result) → `if (t != null) { … }` (and `{!t
     // && <X/>}` → `if (t == null) { … }`), not the bare `if (t) { … }` kotlinc
@@ -11754,11 +11900,18 @@ function emitKotlinChild(c: ChildIR, indent: number): string {
   // which inside a `Row` stacked A and B vertically where the web and SwiftUI's `Group` keep them in the row. Each
   // branch becomes a block of children in the parent's place (`if (c) { A; B } else { C }`). A ternary whose branch
   // reads an optional kotlinc cannot smart-cast keeps its `when (val …)` lowering.
+  // The same per-branch form for a ternary with a branch that is not itself a view (#5253): a value (`'x'`, which
+  // becomes a `Text`), a call with no result (a statement), or a nested conditional. The expression form put the value
+  // in a Compose block bare (`if (on) maybe(1L) else "x"`, which shows nothing for "x").
   {
     const t = unparenExpr(c.expr)
+    const plainView = (x: ExprIR): boolean => {
+      const u = unparenExpr(x)
+      return u.kind !== 'jsx-fragment' && u.kind !== 'ternary' && u.kind !== 'logical' && kotlinExprProducesView(u)
+    }
     if (
       t.kind === 'ternary' &&
-      (unparenExpr(t.then).kind === 'jsx-fragment' || unparenExpr(t.otherwise).kind === 'jsx-fragment') &&
+      !(plainView(t.then) && plainView(t.otherwise)) &&
       emitKotlinNarrowedTernary(t, indent) === null
     ) {
       const cond = kotlinCondition(t.cond, (x) => emitKotlinExpr(x, indent))
@@ -11882,8 +12035,40 @@ function kotlinNumericKind(e: ExprIR): 'int' | 'double' | 'other' {
   return numericKind(inferType(e, _kotlinExprInferCtx))
 }
 
-/** The lambda / anonymous-function emit of an arrow (its parameter types already seeded by the caller). */
-function emitKotlinArrow(e: Extract<ExprIR, { kind: 'arrow' }>, indent: number): string {
+/** `result`: the type its `return`s are written for, when it is the type of the function itself. */
+function emitKotlinArrow(e: Extract<ExprIR, { kind: 'arrow' }>, indent: number, result?: TypeIR): string {
+  // An ANNOTATED parameter's type is in scope for the body's inference (`(n: Double) => Math.trunc(n)`): unseeded, `n`
+  // inferred unknown and every numeric use converted it again (`n.toDouble()` on a Double — kotlinc's "redundant call of
+  // conversion method").
+  const seeded = (e.paramTypes ?? []).flatMap((t, i) =>
+    t !== undefined && t.kind !== 'unknown' && e.params[i] !== undefined ? [[e.params[i]!, t] as const] : [],
+  )
+  const paramCtx = _kotlinExprInferCtx
+  const restore = seeded.map(([n]) => [n, paramCtx.locals.has(n), paramCtx.locals.get(n)] as const)
+  for (const [n, t] of seeded) paramCtx.locals.set(n, t)
+  const outer = [_returnsFromTypedFunctionKotlin, _currentReturnTypeKotlin] as const
+  _returnsFromTypedFunctionKotlin = result !== undefined
+  if (result !== undefined) _currentReturnTypeKotlin = result
+  try {
+    return emitKotlinArrowBody(e, indent)
+  } finally {
+    ;[_returnsFromTypedFunctionKotlin, _currentReturnTypeKotlin] = outer
+    for (const [n, had, prev] of restore.reverse()) {
+      if (had) paramCtx.locals.set(n, prev!)
+      else paramCtx.locals.delete(n)
+    }
+  }
+}
+
+/** A function that is called where it stands, written with the types it states. */
+function emitKotlinCalledArrow(arrow: Extract<ExprIR, { kind: 'arrow' }>, result: TypeIR, args: readonly ExprIR[], indent: number): string {
+  const fn = emitKotlinArrow(arrow, indent, result)
+
+  return `(${fn})(${args.map((arg) => emitKotlinExpr(arg, indent)).join(', ')})`
+}
+
+/** The lambda / anonymous-function emit of an arrow. */
+function emitKotlinArrowBody(e: Extract<ExprIR, { kind: 'arrow' }>, indent: number): string {
   return _pluginScope.withBindings(
     e.params.map((name) => ({ name })),
     () => {
@@ -11991,6 +12176,7 @@ function emitKotlinArrow(e: Extract<ExprIR, { kind: 'arrow' }>, indent: number):
  * and transforms unrelated fixtures in both orders against a fresh process.
  */
 function resetKotlinEmitState(): void {
+  _judged = false
   _kotlinVarNames = new Set()
   _enumNames = new Set()
   _enumCasesKotlin = new Map()
@@ -12012,9 +12198,12 @@ function resetKotlinEmitState(): void {
   _componentPropClassesKotlin = new Map()
   _activeSlotsKotlin = new Map()
   _moduleViewHelpersKotlin = new Map()
+  _moduleFunctionTypes = new Map()
   _moduleClosureNames = new Set()
   _viewHelpersKotlin = new Map()
   _activeComponentName = ''
+  _componentScope = NO_COMPONENT_SCOPE
+  _memberFunctionsKotlin = undefined
   _activeFunctionName = undefined
   _signalEnumTypes = new Map()
   _activeEnumType = undefined
@@ -12029,6 +12218,7 @@ function resetKotlinEmitState(): void {
   _helperFnNames = new Set()
   _scopeModuleFunctions = new Set()
   _componentScopes = undefined
+  _moduleScopes = undefined
   _activeFunctionProps = new Map()
   _kotlinModuleAliases = new Set()
   _helperReturns = new Map()
@@ -12037,10 +12227,11 @@ function resetKotlinEmitState(): void {
   _helperParamTypesKotlin = new Map()
   _zeroArgFnNames = new Set()
   _zeroArgHelperNames = new Set()
-  _valueArgFnNames = new Set()
-  _valueArgHelperNames = new Set()
+  _fnArities = new Map()
+  _helperArities = new Map()
   _routerRoutes = new Map()
   _routerTabs = new Map()
+  _guardedRouters = new Set()
   _activeRouterTabsKotlin = null
   _layoutComponentNames = new Set()
   _emittingLayoutComponentKotlin = false

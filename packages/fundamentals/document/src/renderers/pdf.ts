@@ -1,6 +1,6 @@
 import { isServer } from '@pyreon/reactivity'
 import { sanitizeHref } from '../sanitize'
-import type { DocNode, DocumentRenderer, RenderOptions, TableColumn } from '../types'
+import type { DocNode, DocumentRenderer, RenderOptions, DocTableColumn } from '../types'
 import { getInlineRuns, getTextContent, hasLinkRun, warnUnknownNodeType } from '../nodes'
 
 /**
@@ -19,7 +19,7 @@ import { getInlineRuns, getTextContent, hasLinkRun, warnUnknownNodeType } from '
  * ```
  */
 
-function resolveColumn(col: string | TableColumn): TableColumn {
+function resolveColumn(col: string | DocTableColumn): DocTableColumn {
   return typeof col === 'string' ? { header: col } : col
 }
 
@@ -179,7 +179,7 @@ function nodeToContent(node: DocNode): PdfContent | PdfContent[] | null {
     }
 
     case 'table': {
-      const columns = ((p.columns ?? []) as (string | TableColumn)[]).map(resolveColumn)
+      const columns = ((p.columns ?? []) as (string | DocTableColumn)[]).map(resolveColumn)
       const rows = (p.rows ?? []) as (string | number)[][]
       const hs = p.headerStyle as { background?: string; color?: string } | undefined
 
@@ -361,7 +361,7 @@ async function loadPdfMakeUncached(): Promise<any> {
     pdfFontsModule = await import('pdfmake/build/vfs_fonts')
   } catch {
     throw new Error(
-      '[@pyreon/document] PDF renderer requires "pdfmake" package. Install it: bun add pdfmake',
+      '[@pyreon/document] PDF renderer requires "pdfmake" package. Install it: bun add pdfmake (or npm/pnpm/yarn)',
     )
   }
 

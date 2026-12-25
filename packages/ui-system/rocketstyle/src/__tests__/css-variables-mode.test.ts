@@ -85,6 +85,17 @@ describe('cssVariables — mode(a, b) var-pair factory', () => {
   })
 })
 
+describe('cssVariables — an `inversed` definition', () => {
+  it('swaps the sides of its pairs: a theme without a mode has none to flip', () => {
+    init({ cssVariables: true })
+    const theme = (_: AnyTheme, mode: any) => ({ color: mode('white', 'black') })
+    const swapped = (_: AnyTheme, mode: any) => ({ color: mode('black', 'white') })
+
+    expect(getThemeFromChain([theme as any], {}, true)).toEqual(chain(swapped))
+    expect(getThemeFromChain([theme as any], {}, true)).not.toEqual(chain(theme))
+  })
+})
+
 describe('resolveModeVar — mode-pair resolution for non-CSS consumers', () => {
   it('resolves a mode(a,b) var reference to its raw value per mode', () => {
     init({ cssVariables: true })

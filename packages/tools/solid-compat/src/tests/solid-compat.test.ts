@@ -14,14 +14,12 @@ import {
   createStore,
   ErrorBoundary,
   For,
-  from,
   getOwner,
   indexArray,
   lazy,
   mapArray,
   Match,
   mergeProps,
-  observable,
   on,
   onCleanup,
   onMount,
@@ -448,7 +446,7 @@ describe('@pyreon/solid-compat', () => {
 
   it('splitProps separates props', () => {
     const props = { name: 'hello', class: 'btn', onClick: () => {} }
-    const [local, rest] = splitProps(props, 'name')
+    const [local, rest] = splitProps(props, ['name'])
     expect((local as Record<string, unknown>).name).toBe('hello')
     expect((local as Record<string, unknown>).class).toBeUndefined()
     expect((rest as Record<string, unknown>).class).toBe('btn')
@@ -470,7 +468,7 @@ describe('@pyreon/solid-compat', () => {
       configurable: true,
     })
 
-    const [local, rest] = splitProps(props as { count: number; label: string }, 'count')
+    const [local, rest] = splitProps(props as { count: number; label: string }, ['count'])
     expect((local as Record<string, unknown>).count).toBe(0)
     setCount(10)
     expect((local as Record<string, unknown>).count).toBe(10)
@@ -605,6 +603,8 @@ describe('@pyreon/solid-compat', () => {
       onMount(() => undefined)
     })
     expect(runner.ctx.pendingEffects).toHaveLength(1)
+    // The wrapper notes that the page shows it
+    runner.ctx.isMounted = true
     // Re-render — should NOT add another effect
     runner.run(() => {
       onMount(() => undefined)
@@ -727,7 +727,7 @@ describe('@pyreon/solid-compat', () => {
     const source = {} as Record<string, unknown>
     Object.defineProperty(source, 'a', { get: () => 99, enumerable: true, configurable: true })
     source.b = 2
-    const [local, rest] = splitProps(source as { a: number; b: number }, 'a')
+    const [local, rest] = splitProps(source as { a: number; b: number }, ['a'])
     expect((local as Record<string, unknown>).a).toBe(99)
     expect((rest as Record<string, unknown>).b).toBe(2)
   })
@@ -749,7 +749,7 @@ describe('@pyreon/solid-compat', () => {
       configurable: true,
     })
 
-    const [local, rest] = splitProps(props as { count: number; name: string }, 'name')
+    const [local, rest] = splitProps(props as { count: number; name: string }, ['name'])
     expect((local as Record<string, unknown>).name).toBe('test')
     expect((rest as Record<string, unknown>).count).toBe(0)
     setCount(42)
@@ -868,8 +868,7 @@ describe('@pyreon/solid-compat', () => {
 
   it('createResource with fetcher only', async () => {
     const [data] = createResource(() => Promise.resolve(42))
-    // While loading, data() throws the fetch promise (Suspense integration)
-    expect(() => data()).toThrow()
+    expect(data()).toBeUndefined()
     expect(data.loading).toBe(true)
 
     await new Promise((r) => setTimeout(r, 10))
@@ -1093,58 +1092,6 @@ describe('@pyreon/solid-compat', () => {
     })
     expect(ran).toBe(true)
     expect(isPending()).toBe(false)
-  })
-
-  // ─── observable ───────────────────────────────────────────────────────
-
-  it('observable converts signal to subscribable', () => {
-    createRoot((dispose) => {
-      const [count, setCount] = createSignal(0)
-      const obs = observable(count)
-      const values: number[] = []
-      const sub = obs.subscribe({ next: (v) => values.push(v) })
-
-      expect(values).toEqual([0])
-      setCount(1)
-      expect(values).toEqual([0, 1])
-
-      sub.unsubscribe()
-      setCount(2)
-      expect(values).toEqual([0, 1]) // no more updates
-
-      dispose()
-    })
-  })
-
-  // ─── from ─────────────────────────────────────────────────────────────
-
-  it('from with producer function', () => {
-    createRoot((dispose) => {
-      let setter: ((v: number) => void) | undefined
-      const value = from<number>((set) => {
-        setter = set
-        return () => {} // cleanup
-      })
-      expect(value()).toBeUndefined()
-      setter!(42)
-      expect(value()).toBe(42)
-      dispose()
-    })
-  })
-
-  it('from with observable', () => {
-    createRoot((dispose) => {
-      const [count, setCount] = createSignal(0)
-      const obs = observable(count)
-      const derived = from(obs)
-
-      // from subscribes to observable, initial value propagated
-      expect(derived()).toBe(0)
-      setCount(5)
-      expect(derived()).toBe(5)
-
-      dispose()
-    })
   })
 
   // ─── mapArray ─────────────────────────────────────────────────────────

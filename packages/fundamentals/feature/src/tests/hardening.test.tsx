@@ -3,7 +3,7 @@
 
 import { h } from '@pyreon/core'
 import { QueryClient, QueryClientProvider } from '@pyreon/query'
-import { signal } from '@pyreon/reactivity'
+import { resetScope, signal } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
@@ -140,13 +140,13 @@ describe('edit-mode load failure never lets a blank form overwrite the record', 
     const { result: form, unmount } = mountWith(new QueryClient(), () =>
       F.useForm({ mode: 'edit', id: 1, onError }),
     )
-    expect(form.isLoading()).toBe(true)
+    expect(form.record.pending()).toBe(true)
     await tick(50)
-    expect(form.isLoading()).toBe(false)
-    expect(form.loadError()).toBeInstanceOf(Error)
-    expect(form.submitError()).toBe(form.loadError())
+    expect(form.record.pending()).toBe(false)
+    expect(form.record.error()).toBeInstanceOf(Error)
+    expect(form.error()).toBe(form.record.error())
     expect(form.disabled()).toBe(true)
-    expect(onError).toHaveBeenCalledWith(form.loadError())
+    expect(onError).toHaveBeenCalledWith(form.record.error())
     await form.handleSubmit()
     expect(puts).toEqual([])
     unmount()
@@ -177,10 +177,70 @@ describe('edit-mode load failure never lets a blank form overwrite the record', 
     )
     await form.handleSubmit()
     expect(puts).toEqual([])
-    expect(String(form.submitError())).toMatch(/\[Pyreon\]/)
+    expect(String(form.error())).toMatch(/\[Pyreon\]/)
     release()
     await tick(20)
     unmount()
+  })
+})
+
+describe('an edit form that stays on the page after a sign-out', () => {
+  function editing(gate?: Promise<void>, client = new QueryClient()) {
+    const puts: unknown[] = []
+    const s = z.object({ name: z.string() })
+    const F = defineFeature<z.infer<typeof s>>({
+      name: uniq('signedout'),
+      schema: s,
+      api: '/api/u',
+      fetcher: (async (_url: string, init?: RequestInit) => {
+        if ((init?.method ?? 'GET') === 'PUT') puts.push(init?.body)
+        // Ignores the signal: the answer comes after the sign-out.
+        else await gate
+
+        return json({ name: 'Ada' })
+      }) as typeof fetch,
+    })
+
+    return { puts, ...mountWith(client, () => F.useForm({ mode: 'edit', id: 7 })) }
+  }
+
+  async function expectRefused({ puts, result: form, unmount }: ReturnType<typeof editing>) {
+    expect(form.values()).toEqual({ name: '' })
+    expect(form.record.pending()).toBe(false)
+    expect(form.record.data()).toBeUndefined()
+    expect(String(form.record.error())).toMatch(/\[Pyreon\].*signed out/)
+    expect(form.disabled()).toBe(true)
+    await form.handleSubmit()
+    expect(puts).toEqual([])
+    unmount()
+  }
+
+  it('does not write its blank fields over the record', async () => {
+    const edit = editing()
+    await vi.waitFor(() => expect(edit.result.values()).toEqual({ name: 'Ada' }))
+    await resetScope('user', { tabs: false })
+    await expectRefused(edit)
+  })
+
+  it('does not count as loaded when the load ends after the sign-out', async () => {
+    const gate = Promise.withResolvers<void>()
+    // The app says its queries are not the user's, so the sign-out cancels no load.
+    const edit = editing(gate.promise, new QueryClient({ defaultOptions: { queries: { perUser: false } } }))
+    await resetScope('user', { tabs: false })
+    gate.resolve()
+    await tick(50)
+    await expectRefused(edit)
+  })
+
+  it('still writes the record when nobody signed out', async () => {
+    const { puts, result: form, unmount } = editing()
+    await vi.waitFor(() => expect(form.values()).toEqual({ name: 'Ada' }))
+    await form.handleSubmit()
+    expect(puts).toHaveLength(1)
+    unmount()
+    // Gone: a later sign-out does not touch it.
+    await resetScope('user', { tabs: false })
+    expect(form.record.error()).toBeUndefined()
   })
 })
 
@@ -349,8 +409,10 @@ describe('coverage of the new edge arms', () => {
     const { result: form, unmount } = mountWith(new QueryClient(), () =>
       F.useForm({ mode: 'edit', id: 1 }),
     )
+    expect(form.record.data()).toBeUndefined()
     await tick(50)
     expect(form.values().due).toBe('garbage')
+    expect(form.record.data()).toEqual({ due: 'garbage' })
     unmount()
 
     const G = defineFeature<z.infer<typeof s>>({
@@ -361,7 +423,8 @@ describe('coverage of the new edge arms', () => {
     })
     const second = mountWith(new QueryClient(), () => G.useForm({ mode: 'edit', id: 1 }))
     await tick(50)
-    expect(second.result.isLoading()).toBe(false)
+    expect(second.result.record.pending()).toBe(false)
+    expect(second.result.record.data()).toBeUndefined()
     second.unmount()
   })
 
@@ -388,7 +451,7 @@ describe('coverage of the new edge arms', () => {
     fail()
     await tick(30)
     expect(onError).not.toHaveBeenCalled()
-    expect(form.loadError()).toBeUndefined()
+    expect(form.record.error()).toBeUndefined()
   })
 })
 

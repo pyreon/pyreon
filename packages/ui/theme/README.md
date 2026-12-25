@@ -8,7 +8,7 @@ The default theme object for the `@pyreon/ui-components` library — colors, spa
 
 ```tsx
 import { PyreonUI } from '@pyreon/ui-core'
-import theme from '@pyreon/ui-theme'
+import { theme } from '@pyreon/ui-theme'
 import { Button } from '@pyreon/ui-components'
 
 <PyreonUI theme={theme} mode="system">
@@ -16,19 +16,19 @@ import { Button } from '@pyreon/ui-components'
 </PyreonUI>
 ```
 
-Type augmentation runs as a side effect of importing this package; the `import '@pyreon/ui-theme'` (or any import that pulls it into the graph — including `import theme from '@pyreon/ui-theme'`) is what activates it.
+Type augmentation runs as a side effect of importing this package; the `import '@pyreon/ui-theme'` (or any import that pulls it into the graph — including `import { theme } from '@pyreon/ui-theme'`) is what activates it.
 
 ## Exports
 
 | Export | Description |
 |---|---|
-| `theme` (default export) | The default theme object. |
+| `theme` | The default theme object. |
 | `brandTheme` | The Pyreon brand theme: the default theme with ember primary, ink text on fills, Space Grotesk / JetBrains Mono and softer radii. See [Brand theme](#brand-theme). |
 | `brandPackageDefaults` | The brand's look for charts, toast, flow and document, as the options those packages accept. See [Package defaults](#package-defaults). |
 | `Theme` (type) | The theme contract: the default theme's shape with its values widened to `string` / `number`, so any theme with the same keys (for example `brandTheme`) is a `Theme`. |
 
 ```ts
-import theme, { brandTheme, type Theme } from '@pyreon/ui-theme'
+import { brandTheme, theme, type Theme } from '@pyreon/ui-theme'
 ```
 
 ## Theme shape
@@ -142,7 +142,7 @@ declare module '@pyreon/rocketstyle' {
 There is no `createTheme()` factory in this package — extend the default theme by spreading:
 
 ```ts
-import theme, { type Theme } from '@pyreon/ui-theme'
+import { theme, type Theme } from '@pyreon/ui-theme'
 
 const myTheme: Theme = {
   ...theme,
@@ -178,7 +178,7 @@ const myTheme: Theme = {
 <PyreonUI theme={theme} mode="light" inversed>…</PyreonUI>  // flips
 ```
 
-`useMode()` returns the resolved mode. Fills (`base`, `hover`) and the text on them (`contrast`) are the same in both modes. Text in a tone is not: components read `text` in light mode and `textDark` in dark mode through rocketstyle's `mode(light, dark)` helper. The neutral palettes (`light`, `dark`, `base`) are light-only: `@pyreon/ui-components` takes its opaque neutrals (surfaces, text) from mode-aware tones instead (`tones(t, m)` in its `factory.ts`), and reads the `base` steps only as translucent tints, which composite correctly on either page. `<PyreonUI>` does not paint the page, so set the app background to match the mode.
+`useColorMode()` from `@pyreon/core` returns the resolved mode as an accessor. Fills (`base`, `hover`) and the text on them (`contrast`) are the same in both modes. Text in a tone is not: components read `text` in light mode and `textDark` in dark mode through rocketstyle's `mode(light, dark)` helper. The neutral palettes (`light`, `dark`, `base`) are light-only: `@pyreon/ui-components` takes its opaque neutrals (surfaces, text) from mode-aware tones instead (`tones(t, m)` in its `factory.ts`), and reads the `base` steps only as translucent tints, which composite correctly on either page. `<PyreonUI>` does not paint the page, so set the app background to match the mode.
 
 ## Gotchas
 

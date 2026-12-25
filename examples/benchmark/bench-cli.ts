@@ -28,6 +28,7 @@
  * - No GC forcing, no bootstrap CI, no DOM verification, no page isolation
  * - Mean reported, not median + CI95
  */
+import type { NativeItem } from '@pyreon/core'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
@@ -364,7 +365,7 @@ async function runPyreonTpl(): Promise<Record<string, number>> {
   const _tpl = (runtimeDomRest as any)._tpl as (
     html: string,
     bind: (node: HTMLElement) => (() => void) | null,
-  ) => { __isNative: true; el: HTMLElement; cleanup: (() => void) | null }
+  ) => NativeItem
   const _bind = (reactivityRest as any)._bind as (fn: () => void) => () => void
   const _bindText = (runtimeDomRest as any)._bindText as (
     source: { _v: unknown; direct: (fn: () => void) => () => void },

@@ -40,6 +40,7 @@ const makeGrid = (): any =>
     threeUp: { gridTemplateColumns: { md: 'repeat(3, minmax(0, 1fr))' } },
     roomy: { gap: { md: 20 } },
     stepped: { paddingTop: [null, null, 16] },
+    unset: { paddingTop: [null, null], gap: { md: null } },
     flat: { gap: 0 },
     tinted: { color: 'red', hover: { color: { md: 'blue' } } },
   })
@@ -63,6 +64,10 @@ describe('a responsive modifier over the theme', () => {
 
   it('reads a mobile-first array the same way (null = from the theme)', () => {
     expect(resolve(Grid, { multiple: ['stepped'] }).paddingTop).toEqual({ xs: 2, md: 16 })
+  })
+
+  it('leaves the theme value when no breakpoint has one', () => {
+    expect(resolve(Grid, { multiple: ['unset'] })).toMatchObject({ paddingTop: 2, gap: { xs: 4, lg: 12 } })
   })
 
   it('a single value still replaces the whole responsive theme value', () => {

@@ -447,7 +447,7 @@ describe('svelte-compat child instance identity', () => {
     expect(log).toEqual(['A', 'B'])
   })
 
-  it('a parent re-render that throws after creating the child: unmounting still destroys the child once', async () => {
+  it('a parent re-render that throws after creating the child: the boundary shows its fallback and the child is gone once', async () => {
     const root = container()
     let destroyed = 0
     const boomStore = writable(false)
@@ -478,8 +478,9 @@ describe('svelte-compat child instance identity', () => {
     await tick()
     boomStore.set(true)
     await tick()
-    // The re-render threw; the mounted child is the first render's, still live.
-    expect(destroyed).toBe(0)
+    // The error of a later run reaches the boundary too, which removes what the first run showed.
+    expect(root.textContent).toBe('error')
+    expect(destroyed).toBe(1)
     dispose()
     await tick()
     expect(destroyed).toBe(1)

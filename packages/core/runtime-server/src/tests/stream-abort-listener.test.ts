@@ -26,8 +26,8 @@ function listenerBalance(signal: AbortSignal): { net: () => number } {
   return { net: () => net }
 }
 
-async function drain(stream: ReadableStream<string>): Promise<string> {
-  const reader = stream.getReader()
+async function drain(stream: ReadableStream<Uint8Array<ArrayBuffer>>): Promise<string> {
+  const reader = stream.pipeThrough(new TextDecoderStream()).getReader()
   let out = ''
   for (;;) {
     const { done, value } = await reader.read()
@@ -88,7 +88,7 @@ describe('renderToStream detaches from the caller’s signal', () => {
       signal: ac.signal,
       suspenseTimeoutMs: Infinity,
     })
-    const reader = stream.getReader()
+    const reader = stream.pipeThrough(new TextDecoderStream()).getReader()
     expect((await reader.read()).value).toContain('wait')
     ac.abort()
     // The never-settling boundary is abandoned and the stream ends.

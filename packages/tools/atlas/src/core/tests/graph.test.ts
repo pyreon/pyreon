@@ -83,7 +83,7 @@ describe('createCatalogGraph', () => {
 
   it('serializes toJSON', () => {
     const g = createCatalogGraph([ci({ name: 'A' })])
-    expect(g.toJSON()).toEqual({ version: 2, components: [ci({ name: 'A' })] })
+    expect(g.toJSON()).toEqual({ version: 2, closesRequests: true, components: [ci({ name: 'A' })] })
   })
 })
 

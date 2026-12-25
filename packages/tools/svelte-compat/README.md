@@ -4,53 +4,63 @@
 
 Svelte-compatible importable runtime — stores, lifecycle, context — running on Pyreon's reactive engine.
 
-`@pyreon/svelte-compat` shims the Svelte APIs your code actually `import`s — `svelte/store` (`writable` / `readable` / `derived` / `get` / `readonly`) and the `svelte` lifecycle / context / dispatch surface (`onMount`, `onDestroy`, `beforeUpdate`, `afterUpdate`, `tick`, `setContext` / `getContext` / `hasContext` / `getAllContexts`, `createEventDispatcher`, `mount` / `unmount` / `flushSync`) — all backed by Pyreon's signal-based reactivity. **This is a runtime shim, not a Svelte compiler.** Single-file components (`.svelte`), Svelte 5 rune *syntax* (`$state` / `$derived` / `$effect` / `$store` auto-subscription), and `<svelte:component>` directives are compiler constructs and are out of scope — only what code imports at runtime is covered (the same boundary `@pyreon/solid-compat` draws around Solid's compiler).
+`@pyreon/svelte-compat` shims the Svelte APIs your code actually `import`s — `svelte/store` (`writable` / `readable` / `derived` / `get` / `readonly`) and the `svelte` lifecycle / context / dispatch surface (`onMount`, `onDestroy`, `beforeUpdate`, `afterUpdate`, `tick`, `untrack`, `setContext` / `getContext` / `hasContext` / `getAllContexts` / `createContext`, `createEventDispatcher`, `mount` / `unmount` / `flushSync`) — all backed by Pyreon's signal-based reactivity. **This is a runtime shim, not a Svelte compiler.** Single-file components (`.svelte`), Svelte 5 rune *syntax* (`$state` / `$derived` / `$effect` / `$store` auto-subscription), and `<svelte:component>` directives are compiler constructs and are out of scope — only what code imports at runtime is covered (the same boundary `@pyreon/solid-compat` draws around Solid's compiler).
 
 ## Install
 
 ```bash
-bun add @pyreon/svelte-compat
+bun add @pyreon/svelte-compat @pyreon/core @pyreon/reactivity @pyreon/runtime-dom
+bun add -D vite @pyreon/vite-plugin
 ```
 
 ## Quick start
 
+**1. Turn the layer on** in the Vite config:
+
 ```ts
-import { writable, derived, get } from '@pyreon/svelte-compat/store'
+// vite.config.ts
+import pyreon from '@pyreon/vite-plugin'
+import { defineConfig } from 'vite'
 
-const count = writable(0)
-const doubled = derived(count, ($c) => $c * 2)
-
-const unsub = count.subscribe((c) => console.log(c))
-count.set(5)         // logs 5
-count.update((c) => c + 1)  // logs 6
-get(doubled)         // 12
-unsub()
+export default defineConfig({ plugins: [pyreon({ compat: 'svelte' })] })
 ```
+
+The option points `svelte` and `svelte/store` to this package, and it lets the layer handle the JSX of your app.
+
+**2. Keep your store code, and write the components in JSX.** The script and the markup of a `.svelte` file become one function:
 
 ```tsx
-import { onMount, onDestroy, setContext, getContext, createEventDispatcher } from '@pyreon/svelte-compat'
+import { mount } from 'svelte'
+import { derived, writable } from 'svelte/store'
 
-const THEME = Symbol('theme')
+const count = writable(0)
+const doubled = derived(count, (n) => n * 2)
 
-function ThemeProvider({ children }) {
-  setContext(THEME, { mode: 'dark' })
-  onMount(() => console.log('mounted'))
-  onDestroy(() => console.log('unmounted'))
-  return <div>{children}</div>
+function Counter() {
+  let current = 0
+  let twice = 0
+  count.subscribe((value) => (current = value)) // $count
+  doubled.subscribe((value) => (twice = value)) // $doubled
+
+  return (
+    <button onClick={() => count.update((n) => n + 1)}>
+      {current} times two is {twice}
+    </button>
+  )
 }
 
-function Child() {
-  const theme = getContext(THEME)
-  const dispatch = createEventDispatcher<{ click: { x: number } }>()
-  return <button onClick={() => dispatch('click', { x: 1 })}>{theme.mode}</button>
-}
+mount(Counter, { target: document.getElementById('app')! })
 ```
+
+Create every store outside the component. The body of a component runs again on every change here, so a store created inside it starts again.
+
+**With TypeScript**, set `"jsxImportSource": "@pyreon/svelte-compat"` in `tsconfig.json` and import from `@pyreon/svelte-compat`.
 
 ## Subpath exports
 
 | Subpath                                 | Surface                                                                                       |
 | --------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `@pyreon/svelte-compat`                 | Lifecycle / context / dispatch: `onMount`, `onDestroy`, `beforeUpdate`, `afterUpdate`, `tick`, `setContext`, `getContext`, `hasContext`, `getAllContexts`, `createEventDispatcher`, `mount`, `unmount`, `flushSync`. Control-flow re-exports: `<For>`, `<Show>`, `<Switch>`, `<Match>`, `<ErrorBoundary>`, `<Suspense>` |
+| `@pyreon/svelte-compat`                 | Lifecycle / context / dispatch: `onMount`, `onDestroy`, `beforeUpdate`, `afterUpdate`, `tick`, `untrack`, `setContext`, `getContext`, `hasContext`, `getAllContexts`, `createContext`, `createEventDispatcher`, `mount`, `unmount`, `flushSync`. Control-flow re-exports: `<For>`, `<Show>`, `<Switch>`, `<Match>`, `<ErrorBoundary>`, `<Suspense>` |
 | `@pyreon/svelte-compat/store`           | Stores: `writable`, `readable`, `derived`, `readonly`, `get`, plus type exports (`Subscriber`, `Invalidator`, `Unsubscriber`, `Updater`, `StartStopNotifier`, `Readable`, `Writable`) |
 | `@pyreon/svelte-compat/jsx-runtime`     | JSX automatic runtime (`jsx`, `jsxs`, `Fragment`)                                              |
 | `@pyreon/svelte-compat/jsx-dev-runtime` | Dev variant — same runtime                                                                     |
@@ -65,35 +75,14 @@ function Child() {
 | `readonly(store)`                    | Strips `set` / `update` from a writable.                                                |
 | `get(store)`                         | Synchronous one-shot read.                                                              |
 
-Stores are **NOT** Pyreon `Signal`s under the hood (load-bearing lesson PR #704 caught) — using `signal()` inside the wrapper would freeze the store after first write under compat-mode component re-renders. Stores are a plain subscriber-set + value-snapshot, matching Svelte's own runtime semantics.
-
-## Drop-in compat mode
-
-`@pyreon/vite-plugin` can alias every `svelte` / `svelte/store` / `svelte/internal` import to this package:
-
-```ts
-// vite.config.ts
-import pyreon from '@pyreon/vite-plugin'
-export default { plugins: [pyreon({ compat: 'svelte' })] }
-```
-
-`tsconfig.json`:
-
-```jsonc
-{
-  "compilerOptions": {
-    "jsx": "react-jsx",
-    "jsxImportSource": "@pyreon/svelte-compat"
-  }
-}
-```
+Stores are **NOT** Pyreon `Signal`s under the hood — using `signal()` inside the wrapper would freeze the store after first write under compat-mode component re-renders. Stores are a plain subscriber-set + value-snapshot, matching Svelte's own runtime semantics.
 
 ## Scope
 
 This is a **runtime** shim. It covers what code imports at runtime — the same boundary `@pyreon/solid-compat` draws around Solid's compiler.
 
 - ✅ `svelte/store` — `writable`, `readable`, `derived`, `get`, `readonly`
-- ✅ `svelte` — `onMount`, `onDestroy`, `beforeUpdate`, `afterUpdate`, `tick`, context, dispatch, mount/unmount/flushSync
+- ✅ `svelte` — `onMount`, `onDestroy`, `beforeUpdate`, `afterUpdate`, `tick`, `untrack`, context, dispatch, mount/unmount/flushSync
 - ❌ `.svelte` single-file-component compiler
 - ❌ Svelte 5 rune *syntax* (`$state` / `$derived` / `$effect` / `$store` auto-subscription)
 - ❌ Reactive `$:` statements
@@ -112,7 +101,6 @@ This is a **runtime-import shim, not a `.svelte` compiler**. The store contract 
 | Update model                                          | Fine-grained compiler-generated DOM updates                       | The compat component **re-renders its subtree** (teardown + rebuild) on store change — correct output, not Svelte's per-binding patch                                                        |
 | `onDestroy` / `onMount` cleanup                       | Fires once, on unmount                                            | Fires once, when the component is **removed**, not on a parent re-render that keeps it. The body re-runs on every re-render, so create resources in `onMount`, not in the body (see Gotchas) |
 | `beforeUpdate` / `afterUpdate`                        | Run before / after **every** reactive update                      | Map to a **post-first-render hook only** — no per-update diff, so they do **not** re-fire per update                                                                                         |
-| `getAllContexts()`                                    | Returns the full `Map` of provided context                        | Returns a **fresh empty `Map`** (best-effort stub) — Pyreon contexts are not enumerable per-component. `setContext` / `getContext` / `hasContext` resolve correctly                          |
 | `createEventDispatcher`                               | Compiler-forwarded `on:foo`, bubbles across the tree              | Forwards to the **direct parent's** matching prop (`on<Type>` / `on:<type>` / `on<type>`) with a `CustomEvent` — **no cross-level bubbling**. Props captured at the `createEventDispatcher()` call site |
 
 ## Gotchas
@@ -120,7 +108,7 @@ This is a **runtime-import shim, not a `.svelte` compiler**. The store contract 
 - **`onDestroy` and an `onMount`-returned cleanup run once, when the component is removed.** A parent re-render that keeps the child rebuilds its DOM but runs neither. The component body runs again on every re-render of the component, so each render registers its `onDestroy` again: the latest render's closure runs once on removal, and one registered in a branch that no longer runs is kept and runs on removal too. Create a resource in `onMount` (and release it in the cleanup it returns), not in the body.
 - **Compat-layer stores must NOT be backed by Pyreon signals.** The compat-mode component wrapper disposes inner effects on the next re-render — a signal-backed store would freeze after first write. This is implemented internally; you only need to know the consequence: store APIs work as documented even under multi-render-cycle compat-mode components.
 - **`createEventDispatcher` returns a callable**, mirroring Svelte. The dispatched event passes through Pyreon's standard handler invocation — the parent component sees `(e: CustomEvent<TDetail>) => …` shapes.
-- **`flushSync` / `tick`** map to Pyreon's batch-flush primitives — they don't drive a full Svelte render cycle.
+- **A component renders again at the end of the current task.** To read the page right after a store write, use `flushSync(() => store.set(value))` or `await tick()`.
 
 ## Known limitation: a parent re-render mounts its children again
 
@@ -128,7 +116,7 @@ When a component re-renders, the compat layer mounts its child components again 
 
 What works today:
 
-- Keep state that must survive in a store, or in a signal created outside the component, and read it from the child.
+- Keep state that must survive in a store, or in a signal created outside the component. A component that subscribes to a store in its body renders again when the store changes. It does not follow a signal that way: read the signal in a function, `{() => count()}`, because `{count()}` keeps the old value.
 - Drive the update through signals so the parent does not re-render: read a `@pyreon/reactivity` signal in a function child, `{() => count()}`, and only that part of the DOM updates.
 
 Real reconciliation, which updates children in place, is planned.

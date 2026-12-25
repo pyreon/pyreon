@@ -1,4 +1,6 @@
 import { isClient, signal } from '@pyreon/reactivity'
+import { _lasting } from '@pyreon/reactivity/internal'
+import { browserOnly } from './browser-only'
 import { onHookCleanup } from './lifecycle'
 
 export type SpeechControls = {
@@ -32,6 +34,10 @@ export type SpeechControls = {
  * ```
  */
 export function useSpeech(): SpeechControls {
+  return _lasting(useSpeech, null, makeSpeech)
+}
+
+function makeSpeech(): SpeechControls {
   const speaking = signal(false)
 
   const supported = () =>
@@ -61,7 +67,7 @@ export function useSpeech(): SpeechControls {
   }
 
   return {
-    supported,
+    supported: browserOnly(supported),
     speaking,
     stop,
 

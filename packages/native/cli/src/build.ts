@@ -17,11 +17,12 @@
 //   - Cross-file symbol resolution
 
 import { duplicateTypeWarnings } from './duplicate-types'
-import { readdirSync, readFileSync, mkdirSync, writeFileSync, statSync } from 'node:fs'
-import { dirname, join, relative, resolve, sep } from 'node:path'
+import { existsSync, readdirSync, readFileSync, realpathSync, mkdirSync, writeFileSync, statSync } from 'node:fs'
+import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import type { NativeCompiler, TargetLanguage } from '@pyreon/native-compiler'
 import { createModuleIndex, transform } from '@pyreon/native-compiler'
 import { duplicateBindingWarnings } from './duplicate-bindings'
+import { nearestPackageDir } from './native-sources'
 
 export interface BuildOptions {
   /** Configured compiler shared with check/editor diagnostics. */
@@ -81,6 +82,38 @@ const WEB_ONLY_IMPORT_RE = /\bfrom\s+['"]@pyreon\/(?:runtime-dom|runtime-server)
 
 export function isWebOnlyEntry(code: string): boolean {
   return WEB_ONLY_IMPORT_RE.test(code)
+}
+
+/** Folders whose scripts are no part of the app: packages, tests and stories, and what starts with a dot. */
+const NOT_THE_APP = /^(?:\..+|node_modules|__\w+__|tests?|testing|test-\w+|specs?|e2e|cypress|playwright|stories|fixtures|mocks)$/
+
+/** Folders of a package, beside its source, that hold what a build writes, a platform's project or the team's scripts. */
+const BESIDE_THE_APP = /^(?:dist|build|out|lib|coverage|public|ios|android|scripts|tools|bin)$/
+
+/** `bus.test.ts`, `Row.stories.tsx`, `vite.config.ts`, `test-setup.ts` */
+const NOT_APP_SCRIPT = /(?:^|[.-])(?:d|tests?|spec|stories|story|mocks?|bench|config|vitest|jest|setupTests)(?:[.-][\w.-]*)?\.[cm]?[jt]sx?$/
+
+const isScript = (path: string): boolean => /\.[cm]?[jt]sx?$/.test(path) && !NOT_APP_SCRIPT.test(basename(path))
+
+/**
+ * The app's scripts that are not in `compiled`: its web entries (`entry-web.tsx`, `main.ts`), and `.ts` files. No native
+ * file comes out of them, but the compiler reads them for what they give the rest of the app, such as a handler that
+ * sends the user to the login page (`ModuleIndexOptions.otherModules`). They are those of the app's package, which can
+ * have its entry beside the source tree or in another folder. An entry in another package is not found: the compiler
+ * then warns of the handler that nothing sets.
+ */
+export function findOtherScripts(sourceDir: string, compiled: readonly string[]): string[] {
+  const source = resolve(sourceDir)
+  const appDir = nearestPackageDir(source) ?? source
+  const isApp = (dir: string): boolean => {
+    const name = basename(dir)
+    if (NOT_THE_APP.test(name) || existsSync(join(dir, 'package.json'))) return false
+
+    return !(BESIDE_THE_APP.test(name) && dirname(dir) === appDir) || source === dir || source.startsWith(dir + sep)
+  }
+  const known = new Set(compiled)
+
+  return findFiles(appDir, isScript, isApp).filter((path) => !known.has(path))
 }
 
 /** Map a TSX source path to the target's expected file extension. */
@@ -601,17 +634,23 @@ export function importHeader(target: TargetLanguage): string {
   ].join('\n')
 }
 
-/** Walk a directory recursively, returning all `.tsx` files (excluding tests). */
-export function findTsxFiles(sourceDir: string): string[] {
+/** Every `.tsx` file of a directory and of the folders in it, without tests and stories. */
+export const findTsxFiles = (sourceDir: string): string[] => findFiles(sourceDir, (path) => path.endsWith('.tsx') && !/\.(?:test|spec|stories|story|bench)\.tsx$/.test(path))
+
+function findFiles(sourceDir: string, isWanted: (path: string) => boolean, isEntered = (dir: string): boolean => basename(dir) !== 'node_modules'): string[] {
   const found: string[] = []
+  // A link can lead back to a folder around it.
+  const entered = new Set<string>()
   function walk(dir: string): void {
-    const entries = readdirSync(dir)
-    for (const entry of entries) {
+    const at = realpathSync(dir)
+    if (entered.has(at)) return
+    entered.add(at)
+    for (const entry of readdirSync(dir)) {
       const path = join(dir, entry)
-      const stat = statSync(path)
-      if (stat.isDirectory()) {
-        walk(path)
-      } else if (stat.isFile() && path.endsWith('.tsx') && !path.endsWith('.test.tsx')) {
+      const stat = statSync(path, { throwIfNoEntry: false })
+      if (stat?.isDirectory() === true) {
+        if (isEntered(path)) walk(path)
+      } else if (stat?.isFile() === true && isWanted(path)) {
         found.push(path)
       }
     }
@@ -656,7 +695,7 @@ export function build(options: BuildOptions): BuildResult {
 
   // ONE module index for the whole build, with its real input set: what each file's imports bind in its siblings (each
   // sibling read once), which files declare what, and which exports another compiled file imports.
-  const moduleIndex = createModuleIndex({ compiledModules })
+  const moduleIndex = createModuleIndex({ compiledModules, otherModules: findOtherScripts(sourceAbs, compiledModules) })
   const compiler = options.compiler ?? { transform }
   for (const input of inputs) {
     const code = readFileSync(input, 'utf8')

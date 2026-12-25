@@ -88,7 +88,7 @@ describe('the agenda', () => {
     // the 30-day window does not reach the far event; agendaDays does
     expect(root.querySelector('[data-key^="far"]')).toBeNull()
     const long = make({ view: 'agenda', agendaDays: 90, events: () => list })
-    expect(css(long.root.querySelector('[data-key^="far"]')!, '--pcal-event')).toBe('#c00')
+    expect(css(long.root.querySelector('[data-key^="far"]')!, '--pyreon-calendar-event')).toBe('#c00')
   })
 
   it('renderEvent says whether the event goes on from the day before or into the next (its exclusive end is not a day it is on)', () => {
@@ -415,7 +415,7 @@ describe('the resource timeline', () => {
     const grid = root.querySelector('[role=grid]')!
     expect(grid.getAttribute('aria-label')).toBe(`Timeline, ${calendar.title()}`)
     expect(grid.getAttribute('aria-rowcount')).toBe('5')
-    expect(css(grid, '--pcal-tl-days')).toBe('7')
+    expect(css(grid, '--pyreon-calendar-tl-days')).toBe('7')
     expect(root.querySelector('.pcal-tl-corner')!.textContent).toBe('Resource')
     expect([...root.querySelectorAll('.pcal-tl-name')].map((n) => n.textContent)).toEqual(['Room A', 'Room B', 'Room C', 'Unassigned'])
     expect([...root.querySelectorAll('.pcal-tl-day')].map((d) => d.getAttribute('aria-label'))[2]).toBe('Wednesday 18 November')

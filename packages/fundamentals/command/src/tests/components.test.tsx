@@ -61,7 +61,7 @@ function focusedOpener(parent: HTMLElement = document.body): HTMLButtonElement {
 }
 
 function palette(options: Parameters<typeof createPalette>[0] = {}): Palette {
-  const p = createPalette({ commands: registry, hotkey: false, debounce: 0, ...options })
+  const p = createPalette({ commands: registry, hotkey: false, debounceMs: 0, ...options })
   cleanups.push(() => p.dispose())
 
   return p

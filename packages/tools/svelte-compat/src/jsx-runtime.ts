@@ -39,9 +39,9 @@ import {
   Suspense,
   Switch,
 } from '@pyreon/core'
-import { isNativeCompat } from '@pyreon/core/compat'
+import { _compatRuns, _setAppComponent, blanksOff, createRerender, elementRef, isNativeCompat } from '@pyreon/core/compat'
 import { runUntracked, signal } from '@pyreon/reactivity'
-import { _claimContextOwner } from '@pyreon/reactivity/internal'
+import { _claimContextOwner, _disposeAll, _requestOwner } from '@pyreon/reactivity/internal'
 
 export { Fragment }
 
@@ -54,12 +54,16 @@ export interface RenderContext {
   pendingEffects: EffectEntry[]
   /** Layout effect entries pending execution after render */
   pendingLayoutEffects: EffectEntry[]
+  /** The page has shown it. A body before that is not over yet, so the next one asks for its `onMount` again. */
+  isMounted?: boolean
   /** Set to true when the component is unmounted */
   unmounted: boolean
   /** Callbacks to run on unmount (lifecycle + effect cleanups) */
   unmountCallbacks: (() => void)[]
   /** The component cleanups registered by the render in progress (`registerRenderCleanup`) */
   renderCleanups?: (() => void)[] | undefined
+  /** The context map the render in progress made for this component (`setContext`, `getAllContexts`) */
+  contexts?: Map<unknown, unknown> | undefined
   /** Current component props — read by createEventDispatcher() */
   props?: Record<string, unknown>
 }
@@ -87,6 +91,7 @@ export function beginRender(ctx: RenderContext): void {
   ctx.pendingEffects = []
   ctx.pendingLayoutEffects = []
   ctx.renderCleanups = undefined
+  ctx.contexts = undefined
 }
 
 // The callbacks `registerRenderCleanup` added: the only entries of
@@ -125,6 +130,34 @@ export function endRender(): void {
   _hookIndex = 0
 }
 
+// ─── What waits for the end of the task ──────────────────────────────────────
+
+/** Re-renders, removals and `onMount` callbacks, in the order they were asked for. Empty again after each flush. */
+const waiting: (() => void)[] = []
+
+/** True while a component that rendered again puts its new content on the page. */
+let rebuilding = false
+
+function runLater(job: () => void): void {
+  if (waiting.push(job) === 1) queueMicrotask(flushWaiting)
+}
+
+/**
+ * Run what waits now, and what that asks for in turn. A job may flush itself
+ * (`flushSync` in `onMount`), so each one leaves the list before it runs. An
+ * error goes to the caller, and the jobs behind it run in a microtask: one
+ * mistake does not keep the others from running. Nothing runs in the middle of
+ * a render: the components on the page are not all there yet.
+ */
+export function flushWaiting(): void {
+  if (_currentCtx || rebuilding) return
+  try {
+    while (waiting.length > 0) waiting.shift()!()
+  } finally {
+    if (waiting.length > 0) queueMicrotask(flushWaiting)
+  }
+}
+
 // ─── Effect runners ──────────────────────────────────────────────────────────
 
 function runLayoutEffects(entries: EffectEntry[]): void {
@@ -137,7 +170,7 @@ function runLayoutEffects(entries: EffectEntry[]): void {
 
 function scheduleEffects(ctx: RenderContext, entries: EffectEntry[]): void {
   if (entries.length === 0) return
-  queueMicrotask(() => {
+  runLater(() => {
     for (const entry of entries) {
       if (ctx.unmounted) return
       if (entry.cleanup) entry.cleanup()
@@ -153,7 +186,6 @@ function scheduleEffects(ctx: RenderContext, entries: EffectEntry[]): void {
 interface ChildInstance {
   ctx: RenderContext
   version: ReturnType<typeof signal<number>>
-  updateScheduled: boolean
   /** The component this slot was created for; another component never reuses it. */
   type: Function
   /** The JSX key it was created with; a different key never reuses it. */
@@ -212,9 +244,7 @@ function wrapCompatComponent(solidComponent: Function): ComponentFn {
     }
     const ctx: RenderContext = existing?.ctx ?? {
       hooks: [],
-      scheduleRerender: () => {
-        // Will be replaced below after version signal is created
-      },
+      scheduleRerender: noop,
       pendingEffects: [],
       pendingLayoutEffects: [],
       unmounted: false,
@@ -228,16 +258,16 @@ function wrapCompatComponent(solidComponent: Function): ComponentFn {
 
     const version = existing?.version ?? signal(0)
 
-    // Use a shared updateScheduled flag (preserved across parent re-renders)
-    let updateScheduled = existing?.updateScheduled ?? false
-
-    ctx.scheduleRerender = () => {
-      if (ctx.unmounted || updateScheduled) return
-      updateScheduled = true
-      queueMicrotask(() => {
-        updateScheduled = false
-        if (!ctx.unmounted) version.set(version.peek() + 1)
-      })
+    // A reused instance keeps its own
+    if (ctx.scheduleRerender === noop) {
+      ctx.scheduleRerender = createRerender(ctx, solidComponent, () => {
+        rebuilding = true
+        try {
+          version.set(version.peek() + 1)
+        } finally {
+          rebuilding = false
+        }
+      }, runLater)
     }
 
     // Run the instance's cleanups when it is REMOVED. A re-render of an
@@ -256,11 +286,11 @@ function wrapCompatComponent(solidComponent: Function): ComponentFn {
       ctx.unmounted = true
       const callbacks = ctx.unmountCallbacks
       ctx.unmountCallbacks = []
-      for (const cb of callbacks) cb()
+      _disposeAll(callbacks)
     }
     onUnmount(() => {
       if (!existing) return remove()
-      queueMicrotask(() => {
+      runLater(() => {
         if (existing.claims === claimsAtMount && !ctx.unmounted) remove()
       })
     })
@@ -279,21 +309,38 @@ function wrapCompatComponent(solidComponent: Function): ComponentFn {
     // child events to the parent's on<Type> / on:<type> prop.
     ctx.props = cleanProps as Record<string, unknown>
 
-    // Return reactive accessor — Pyreon's mountChild calls mountReactive
-    return () => {
-      version() // tracked read — triggers re-execution when state changes
+    const body = (): VNodeChild => {
       beginRender(ctx)
       // runUntracked prevents signal reads (from createSignal getters) from
       // being tracked by this accessor — only the version signal should trigger re-renders
-      const result = runUntracked(() => (solidComponent as ComponentFn)(cleanProps as Props))
-      const layoutEffects = ctx.pendingLayoutEffects
-      const effects = ctx.pendingEffects
-      endRender()
+      try {
+        return runUntracked(() => (solidComponent as ComponentFn)(cleanProps as Props))
+      } finally {
+        endRender()
+        // Nothing is unmounted on a server: the instance ends with the request.
+        // After the body, because a request that has already ended (the reader
+        // left, a boundary timed out) ends it here.
+        _requestOwner()?.add(remove)
+      }
+    }
 
-      runLayoutEffects(layoutEffects)
-      scheduleEffects(ctx, effects)
+    const start = _compatRuns(ctx, solidComponent, body)
 
-      return result
+    // Return reactive accessor — Pyreon's mountChild calls mountReactive
+    return () => {
+      version() // tracked read — triggers re-execution when state changes
+      const run = start()
+      if (run.failed) return run.show()
+
+      // A server render mounts nothing, so no effect runs, as in Svelte.
+      if (!_requestOwner()) {
+        ctx.isMounted = true
+        const { pendingLayoutEffects, pendingEffects } = ctx
+        runLayoutEffects(pendingLayoutEffects)
+        scheduleEffects(ctx, pendingEffects)
+      }
+
+      return run.show()
     }
   }) as unknown as ComponentFn
 
@@ -302,7 +349,7 @@ function wrapCompatComponent(solidComponent: Function): ComponentFn {
   // and never gets here): `__loading` lets `<Suspense>` pick its fallback,
   // `__load` lets the SSR renderers WAIT for the chunk instead of rendering
   // nothing. Forwarding one without the other half-breaks the protocol.
-  for (const key of ['__loading', '__load'] as const) {
+  for (const key of ['__loading', '__load', '__view'] as const) {
     if (key in solidComponent) {
       ;(wrapped as unknown as Record<string, unknown>)[key] = (
         solidComponent as unknown as Record<string, unknown>
@@ -311,6 +358,8 @@ function wrapCompatComponent(solidComponent: Function): ComponentFn {
   }
 
   _wrapperCache.set(solidComponent, wrapped)
+  // A wrapper that comes back (a `lazy()` given to a route) is not wrapped again.
+  _wrapperCache.set(wrapped, wrapped)
 
   return wrapped
 }
@@ -330,7 +379,6 @@ function createChildInstance(type: Function, key: string | number | null): Child
       unmountCallbacks: [],
     },
     version: signal(0),
-    updateScheduled: false,
     claims: 0,
   }
 }
@@ -373,6 +421,21 @@ function resolveChildInstance(
 
   return instance
 }
+
+/**
+ * What to mount for a component of the app: the wrapper, so that its hooks run
+ * inside a render frame, or the component itself when it is marked
+ * `nativeCompat`. The choice `jsx()` makes, for a component that does not
+ * arrive as JSX: a page, a `lazy()` chunk, a slot.
+ */
+export function toCompatComponent<P extends object>(component: ComponentFn<P>): ComponentFn<P> {
+  return isNativeCompat(component)
+    ? component
+    : (wrapCompatComponent(component) as unknown as ComponentFn<P>)
+}
+
+// The framework asks here for the components it mounts itself: pages, `lazy()`, slots.
+_setAppComponent('svelte', toCompatComponent)
 
 // ─── JSX functions ───────────────────────────────────────────────────────────
 
@@ -434,6 +497,11 @@ export function jsx(
     return h(wrapped, componentProps)
   }
 
+  if (typeof type === 'string') blanksOff(type, propsWithKey, /^(?:hidden=$|itemscope=)/i)
+  const { ref } = propsWithKey
+  if (typeof type === 'string' && typeof ref === 'function') {
+    propsWithKey.ref = elementRef(ref, ref as (el: Element | null) => void)
+  }
   // DOM element or symbol (Fragment): children go in vnode.children
   const childArray = children === undefined ? [] : Array.isArray(children) ? children : [children]
 

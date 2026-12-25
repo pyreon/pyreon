@@ -1,14 +1,15 @@
 import { onMount } from '@pyreon/core'
 import { isServer, watch } from '@pyreon/reactivity'
+import { _lasting } from '@pyreon/reactivity/internal'
 
 export interface UseInertOthersOptions {
   /**
    * Whether the hook is armed. Pass a getter (`() => isOpen()`) to arm/disarm
    * reactively. Defaults to `true` — the element's own lifecycle then gates
    * the hook: application follows `getEl()` (null = nothing inert), so a
-   * dialog that renders only while open needs no explicit `active` at all.
+   * dialog that renders only while open needs no explicit `enabled` at all.
    */
-  active?: boolean | (() => boolean)
+  enabled?: boolean | (() => boolean)
 }
 
 // ---------------------------------------------------------------------------
@@ -121,7 +122,7 @@ function releaseInert(targets: HTMLElement[]): void {
  * - **Reactive**: the application follows `getEl()` — pass a signal-backed
  *   getter (`() => dialogRef()`) and the hook applies when the element
  *   mounts, releases when it unmounts (ref → null), and re-applies if the
- *   element identity changes. `active` additionally arms/disarms it without
+ *   element identity changes. `enabled` additionally arms/disarms it without
  *   unmounting.
  * - **Skipped subtrees**: `script`/`style`/`template`/`link`/`meta` and live
  *   regions (`[aria-live]`, `[data-live-announcer]`) are left alone — a live
@@ -130,7 +131,7 @@ function releaseInert(targets: HTMLElement[]): void {
  *
  * Siblings that mount AFTER application (a toast portaled to `document.body`
  * while the modal is open) are NOT retroactively inert-ed — that's usually
- * what you want (the toast should announce), but re-open or toggle `active`
+ * what you want (the toast should announce), but re-open or toggle `enabled`
  * to re-apply if needed.
  *
  * SSR-safe (no-op on the server), self-cleaning on unmount.
@@ -152,41 +153,48 @@ export function useInertOthers(
   if (isServer) return
 
   // Normalize the overloaded 2nd arg (same shape as useFocusTrap): a
-  // boolean / function is the `active` shorthand, an object the options bag.
+  // boolean / function is the `enabled` shorthand, an object the options bag.
   let opts: UseInertOthersOptions
   if (typeof options === 'object' && options !== null) {
     opts = options
   } else if (options === undefined) {
     opts = {}
   } else {
-    opts = { active: options }
+    opts = { enabled: options }
   }
 
-  const rawActive = opts.active
-  const isActive: () => boolean =
-    rawActive === undefined
-      ? () => true
-      : typeof rawActive === 'function'
-        ? rawActive
-        : () => rawActive
+  _lasting(useInertOthers, { getEl, opts }, (now) => {
+    let held: HTMLElement | null = null
+    let targets: HTMLElement[] = []
+    const hold = (el: HTMLElement | null): void => {
+      // The same element again keeps what it holds: a dialog that opened meanwhile, further out in the page, stays usable.
+      if (el === held) return
+      held = el
+      const last = targets
+      targets = el ? collectOthers(el) : []
+      acquireInert(targets)
+      releaseInert(last)
+    }
 
-  onMount(() => {
-    // The watch source combines arming + element identity, so flipping
-    // `active` OR the element mounting/unmounting (signal-backed ref) both
-    // re-run the application. The callback returns its release as the watch
-    // cleanup — `watch` runs it before the next application and on stop.
-    const stop = watch(
-      () => (isActive() ? getEl() : null),
-      (el) => {
-        if (!el) return
-        const targets = collectOthers(el)
-        acquireInert(targets)
-        return () => releaseInert(targets)
-      },
-      { immediate: true },
-    )
+    onMount(() => {
+      // Arming + element identity together, so flipping `enabled` OR the
+      // element mounting/unmounting (signal-backed ref) both apply it anew.
+      const stop = watch(
+        () => {
+          const { getEl: element, opts: { enabled = true } } = now()
+          const armed = typeof enabled === 'function' ? enabled() : enabled
 
-    return stop
+          return armed ? element() : null
+        },
+        hold,
+        { immediate: true },
+      )
+
+      return () => {
+        stop()
+        hold(null)
+      }
+    })
   })
 }
 

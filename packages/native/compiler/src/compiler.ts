@@ -1,6 +1,7 @@
 import { isAbsolute, resolve } from 'node:path'
 import {
-  verbatimPlatformWarnings,
+  survivesInOutput,
+  platformLeftovers,
   verbatimPyreonCallWarnings,
   verbatimPyreonTypeWarnings,
 } from './verbatim-call-warning'
@@ -9,10 +10,12 @@ import { createRegistries, withRegistries, type CompilerRegistries } from './act
 import { kotlinBackend, swiftBackend } from './backends'
 import { BUILT_IN_PLUGINS } from './built-in-plugins'
 import { isUntypeableLiteralWarning, moduleTag, untypeableLiteralSurvives, withSynthStructSuffix } from './expr-utils'
-import { parseSync } from 'oxc-parser'
 import { parsePyreon, prepareForInlining } from './parse'
+import { importPassedOnNamesDirectly } from './passed-on-imports'
+import { importedRefusals, raiseReachedRefusals, type ModuleRefusals } from './refusals'
 import { inlineCustomHooks, inlinedSibling } from './inline-hooks'
-import { createModuleIndex, exportedValueNames, importedDeclarations, withImportedItems, type ImportResolution, type ModuleIndex } from './module-index'
+import type { GuardImport, GuardRead, GuardReads } from './guard-reach'
+import { createModuleIndex, exportedValueNames, importedDeclarations, pathKey, withImportedItems, type ImportedDeclarations, type ImportResolution, type ModuleIndex } from './module-index'
 import {
   renameSwiftReservedNames,
   sourceSpelling,
@@ -35,8 +38,11 @@ import {
 } from './plugin'
 import { assertPluginExtensions, assertPluginShape } from './plugin-shape'
 import { orderPlugins, selectDiscovered } from './service-registry'
-import type { TargetLanguage, TransformResult, ExprIR, ComponentIR, TypeIR } from './types'
-import { carryIrSideTables } from './source-location'
+import { layoutNames } from './route-ir-helpers'
+import type { TargetLanguage, TransformResult, CrossFileFacts, ExprIR, ComponentIR, ShapeScope, TypeIR } from './types'
+import { carryIrSideTables, errorLocation } from './source-location'
+import { withSourceTrace } from './source-trace'
+import { parseModule } from './module-language'
 
 /** `structuredClone`, keeping the side-table facts (source positions, parse facts) of the nodes it copies (see `source-location.ts`). */
 function cloneWithLocations<T>(value: T): T {
@@ -92,14 +98,16 @@ function assertSync(value: unknown): void {
   }
 }
 
-function invoke<T>(owner: string, phase: string, callback: () => T): T {
+/** `whereOf` names the place in the source that an error is about: `App.tsx:12:7`. */
+function invoke<T>(owner: string, phase: string, callback: () => T, whereOf?: (cause: unknown) => string | undefined): T {
   try {
     const result = callback()
     assertSync(result)
     return result
   } catch (cause) {
+    const where = whereOf?.(cause)
     throw new Error(
-      `[Pyreon] Native compiler ${owner} failed in ${phase}: ${cause instanceof Error ? cause.message : String(cause)}`,
+      `[Pyreon] ${where === undefined ? '' : `${where}: `}Native compiler ${owner} failed in ${phase}: ${cause instanceof Error ? cause.message : String(cause)}`,
       { cause },
     )
   }
@@ -117,7 +125,8 @@ interface SwiftNames {
 /**
  * Swift: a user type named like a name the runtime sources spell bare shadows it inside the app target, so it is
  * renamed before anything reads the source; every later pass, and every plugin, sees the renamed source. An import of
- * an app module is renamed with it, including one through a `tsconfig` path alias the index resolves.
+ * an app module is renamed with it, including one through a `tsconfig` path alias the index resolves. A name that an
+ * app module only passes on from a package is imported from that package first, on every target.
  */
 function swiftNames(
   source: string,
@@ -128,9 +137,10 @@ function swiftNames(
 ): SwiftNames {
   const enabled = target === 'swift' && runtimeSource !== true
   const isAppImport = index === undefined || filename === undefined ? undefined : (spec: string) => index.isAppImport(filename, spec)
-  const reserved = enabled ? renameSwiftReservedNames(source, filename, isAppImport) : undefined
+  const direct = importPassedOnNamesDirectly(source, filename, index)
+  const reserved = enabled ? renameSwiftReservedNames(direct, filename, isAppImport) : undefined
 
-  return { enabled, source: reserved?.code ?? source, reserved }
+  return { enabled, source: reserved?.code ?? direct, reserved }
 }
 
 /**
@@ -160,10 +170,19 @@ function siblingResolution(
  * Parse `source` with what its imports bind in its compiled siblings (module-index.ts): resolved BEFORE the parse,
  * which must not mistake a sibling's store for an unknown import, then recorded on the module for the emitters.
  */
-function parseWithSiblings(source: string, filename: string | undefined, resolution: ImportResolution): CompilerModule {
+function parseWithSiblings(
+  source: string,
+  filename: string | undefined,
+  resolution: ImportResolution,
+  target: string,
+  guardRoots: readonly GuardRead[],
+): { module: CompilerModule; imported: ImportedDeclarations } {
   const imported = importedDeclarationsAfterInlining(source, filename, resolution)
   const importedElsewhere = /\buse[A-Z0-9]/.test(source) ? importedByBuild(filename, resolution) : undefined
-  const module = withImportedItems(imported.moduleItems, () => parsePyreon(source, filename, { resolution, importedElsewhere, collectDecodeEvidence: true }))
+  const module = withImportedItems(imported.moduleItems, () => parsePyreon(source, filename, { resolution, importedElsewhere, collectDecodeEvidence: true, guardRoots }))
+  recordUnreachableImports(module, imported)
+  const carried = importedRefusals(imported.bindings, (path) => siblingRefusals(path, resolution), target)
+  if (carried.length > 0) (module.refusals ??= []).push(...carried)
   module.moduleItems.push(...imported.moduleItems)
   module.warnings.push(...imported.warnings)
   // A sibling's type this file already has (copied in with an imported type) is not added twice.
@@ -175,9 +194,187 @@ function parseWithSiblings(source: string, filename: string | undefined, resolut
     components: imported.components,
     moduleDecls: imported.moduleDecls,
     helperFns: imported.helperFns,
+    ...routedFacts(module, filename, imported, resolution),
   }
 
-  return module
+  return { module, imported }
+}
+
+/** `name` as the file at `path` declares it, one key for the whole build. */
+const declarationKey = (path: string, name: string): string => `${pathKey(path)}#${name}`
+
+/** What this file must know of a component a route table renders when the table and the component are in two files. */
+function routedFacts(
+  module: CompilerModule,
+  filename: string | undefined,
+  imported: ImportedDeclarations,
+  resolution: ImportResolution,
+): Pick<CrossFileFacts, 'layouts' | 'shapeScopes'> {
+  const shapeScopes = new Map<string, ShapeScope>()
+  if (filename === undefined) return { layouts: [], shapeScopes }
+  const inBuild = layoutsOfBuild(resolution)
+  const layouts = module.components.map((c) => c.name).filter((name) => inBuild.has(declarationKey(filename, name)))
+  for (const { name, props } of imported.components) {
+    const home = imported.bindings.get(name)?.home
+    if (home === undefined) continue
+    if (inBuild.has(declarationKey(home.path, name))) layouts.push(name)
+    const scope = props.some((p) => p.name === 'params' && p.type.kind === 'object') ? shapeScopeOf(home.path, resolution) : undefined
+    if (scope !== undefined) shapeScopes.set(name, scope)
+  }
+
+  return { layouts, shapeScopes }
+}
+
+/**
+ * Every layout the build's route tables name, by its declaration. A layout is emitted with a slot for the page inside
+ * it, so the file that declares it and each file that renders it must agree, whichever file the table is in.
+ */
+function layoutsOfBuild(resolution: ImportResolution): ReadonlySet<string> {
+  const { index, view } = resolution
+
+  return index.memo(`layouts\0${view.key}`, () => {
+    const out = new Set<string>()
+    for (const file of index.compiledModules ?? []) {
+      const source = index.source(file, view)
+      // Only a table with `children` has a layout; an app's hook can bring one in from another file.
+      if (source === undefined || !(/\bchildren\b/.test(source) || importsAppHook(source, file, index))) continue
+      const program = index.program(file, view, (text) => resolution.parse(text, file))
+      const names = layoutNames(program?.components ?? [])
+      if (names.size === 0) continue
+      const { bindings } = importedDeclarationsAfterInlining(source, file, resolution)
+      for (const name of names) {
+        const home = bindings.get(name)?.home
+        out.add(home === undefined ? declarationKey(file, name) : declarationKey(home.path, home.name))
+      }
+    }
+
+    return out
+  })
+}
+
+/** What names the inline prop shapes of the file at `path`: its structs and components, with those it imports. */
+function shapeScopeOf(path: string, resolution: ImportResolution): ShapeScope | undefined {
+  const { index, view } = resolution
+
+  return index.memo(`shapes\0${view.key}\0${pathKey(path)}`, () => {
+    const program = index.program(path, view, (text) => resolution.parse(text, path))
+    if (program === undefined) return undefined
+    const imported = importedDeclarationsAfterInlining(index.source(path, view)!, path, resolution)
+    const own = new Set(program.structs.map((s) => s.name))
+
+    return { structs: [...program.structs, ...imported.structs.filter((s) => !own.has(s.name))], components: [...imported.components, ...program.components] }
+  })
+}
+
+/** The type of an expression where a component (or the module) reads it, for a plugin's pass. */
+function inferInModule(module: CompilerModule, expression: ExprIR, component?: ComponentIR, locals?: ReadonlyMap<string, TypeIR>): TypeIR {
+  const helpers = new Map(module.helperFns.map((fn) => [fn.name, fn.returnType]))
+  const constants = buildModuleConstTypes(module.moduleDecls, module.structs, helpers)
+  const inference = buildInferenceCtx(component?.decls ?? [], module.structs, component?.props ?? [], component?.propsParamName, helpers, constants, module.moduleItems)
+  if (locals !== undefined) inference.locals = new Map([...inference.locals, ...locals])
+
+  return inferType(expression, inference)
+}
+
+/** The guard check of one `transform`: what a guard in another file reads from this one, and what is already checked. */
+interface GuardCheck {
+  readonly roots: readonly GuardRead[]
+  /** Shared by every file one compile follows a guard into: files import each other, and each read is checked once. */
+  readonly seen: Set<string>
+}
+
+/**
+ * A compile emits only its own file, and a guard may read from others. So each file a guard reads from is compiled with
+ * those names held to the guard rule (`compileHome`; its output is not used), and an import native code cannot reach is
+ * an error here. In one Swift module / Kotlin package an unreachable name is not always a failed build: another file may
+ * declare the same one.
+ */
+function checkGuardImports(
+  reads: readonly GuardImport[],
+  imported: ImportedDeclarations,
+  filename: string | undefined,
+  seen: Set<string>,
+  compileHome: (path: string, roots: readonly GuardRead[]) => void,
+): void {
+  const homes = new Map<string, GuardRead[]>()
+  for (const { name, from, words } of reads) {
+    // A package's export is judged in the output (`refuseGuardLeftovers`); a file compiled from memory has no siblings.
+    const binding = imported.bindings.get(name)
+    if (binding === undefined) continue
+    if (binding.home === undefined || binding.unreachable !== undefined || !imported.names.has(name)) {
+      const why =
+        binding.unreachable ??
+        `\`${name}\` (from '${from}') has no native form another file can read. Export a function that answers there, and call it here: \`export function isAllowed(): boolean { … }\`. If it is already a function, declare its result: \`: boolean\`.`
+      throw new Error(`[Pyreon] ${filename}: a route guard cannot be lowered to iOS/Android: ${why}`)
+    }
+    const key = [binding.home.path, binding.home.name, ...words].join('\0')
+    if (seen.has(key)) continue
+    seen.add(key)
+    homes.set(binding.home.path, [...(homes.get(binding.home.path) ?? []), { name: binding.home.name, words }])
+  }
+  for (const [path, roots] of homes) {
+    try {
+      compileHome(path, roots)
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : String(cause)
+      // The parser names the file it read; the emitters do not know it.
+      if (/^\[Pyreon\] \S+\.[cm]?[jt]sx?:/.test(message)) throw cause
+      throw new Error(`[Pyreon] ${path}: ${message.replace(/^\[Pyreon\] /, '')}`, { cause })
+    }
+  }
+}
+
+/**
+ * A guard must not use something no native code declares, left in the output as written: a package's function no plugin
+ * lowered, a browser global, a method only JavaScript has.
+ */
+function refuseGuardLeftovers(
+  reads: GuardReads,
+  output: { readonly source: string; readonly code: string; readonly target: string },
+  filename: string | undefined,
+  isAppImport: (spec: string) => boolean,
+): void {
+  const refuse = (why: string): never => {
+    throw new Error(`[Pyreon] ${filename ?? 'input.tsx'}: a route guard cannot be lowered to iOS/Android: ${why}`)
+  }
+  for (const { name, from } of reads.imports) {
+    if (isAppImport(from) || !survivesInOutput(name, output.code)) continue
+    refuse(`it reads \`${name}\` from '${from}', which has no native code. Write the check in the app: a function, a signal or a store.`)
+  }
+  for (const { name, warning } of platformLeftovers(output.source, output.code, output.target, [])) if (reads.words.has(name)) refuse(warning)
+}
+
+/**
+ * An import nothing declares natively (`ImportBinding.undeclared`): a read of it would emit a name nothing declares
+ * natively, a build that fails with nothing but a warning from `check`. Recorded as a refusal, raised for a target whose
+ * emit reads it (`raiseReachedRefusals`); an import only read inside `<Web>`, or not read at all, stays a warning.
+ */
+function recordUnreachableImports(module: CompilerModule, imported: ImportedDeclarations): void {
+  const undeclared = [...imported.bindings].flatMap(([local, binding]) => (binding.undeclared && binding.unreachable !== undefined ? [{ local, why: binding.unreachable }] : []))
+  if (undeclared.length === 0) return
+  // The file's other warnings follow the cause: the refusal replaces the whole result they were part of.
+  const others = [...imported.warnings, ...module.warnings]
+  for (const { local, why } of undeclared) {
+    ;(module.refusals ??= []).push({ names: [local], message: `\`${local}\` is read here, and nothing declares it natively:`, reasons: [...new Set([why, ...others])] })
+  }
+}
+
+/** What the sibling at `path` refuses and imports, as its own compile records it; once per module and view. */
+function siblingRefusals(path: string, resolution: ImportResolution): ModuleRefusals | undefined {
+  // A file the build does not compile emits nothing: an import from it is refused as `undeclared`, whatever it holds.
+  if (!resolution.index.compiles(path)) return undefined
+
+  return resolution.index.memo(`refusals\0${resolution.view.key}\0${path}`, () => {
+    const program = resolution.index.program(path, resolution.view, (text) => resolution.parse(text, path))
+    const source = resolution.index.source(path, resolution.view)
+    if (program === undefined || source === undefined) return undefined
+    const imported = importedDeclarationsAfterInlining(source, path, resolution)
+    // The index's parse is shared: the sibling's unreachable imports are added to a copy of its refusals.
+    const facts = { ...program, refusals: [...(program.refusals ?? [])] }
+    recordUnreachableImports(facts, imported)
+
+    return { program: facts, imports: imported.bindings }
+  })
 }
 
 /**
@@ -206,7 +403,7 @@ function importsAppHook(source: string, filename: string, index: ModuleIndex): b
  */
 function valueImports(source: string, filename: string): { readonly spec: string; readonly names: readonly string[] }[] {
   if (!/\bimport\b/.test(source)) return []
-  const parsed = parseSync(filename, source, { sourceType: 'module', lang: 'tsx' })
+  const parsed = parseModule(filename, source)
   const out: { spec: string; names: string[] }[] = []
   type Specifier = { local: { name: string }; imported?: { name?: string; value?: string } }
   for (const stmt of parsed.program.body as { type: string; importKind?: string; source?: { value: string }; specifiers?: Specifier[] }[]) {
@@ -269,7 +466,7 @@ function moduleVisibleNames(source: string, filename: string | undefined, resolu
   if (filename === undefined || moduleDecls.size === 0 || !/\bexport\b/.test(source)) return new Set()
   const imported = importedByBuild(filename, resolution)
   if (imported.size === 0) return new Set()
-  const parsed = parseSync(filename, source, { sourceType: 'module', lang: 'tsx' })
+  const parsed = parseModule(filename, source)
   if (parsed.errors.length > 0) return new Set()
 
   return new Set([...exportedValueNames(parsed.program)].filter((name) => moduleDecls.has(name) && imported.has(name)))
@@ -297,6 +494,18 @@ function mergedTypeNames(module: () => CompilerModule, prepare: () => void): Set
   prepare()
 
   return new Set([...moduleTypeNames(module())].filter((n) => !before.has(n)))
+}
+
+/** Run `fn`; a `[Pyreon]` error it throws names the user's types and bindings as they spelled them. */
+function inSourceSpelling<T>(swift: SwiftNames, fn: () => T): T {
+  try {
+    return fn()
+  } catch (error) {
+    const user = swift.enabled ? (swift.reserved?.renamed ?? []) : []
+    if (user.length === 0 || !(error instanceof Error) || !error.message.startsWith('[Pyreon] ')) throw error
+    error.message = sourceSpelling(error.message, user)
+    throw error
+  }
 }
 
 /**
@@ -469,6 +678,7 @@ export function createCompiler<Target extends string = never>(
       requestSources: plugin.requestSources,
       destructureCalls: plugin.destructureCalls,
       componentOnlyCalls: plugin.componentOnlyCalls,
+      exportRoles: plugin.exportRoles,
       persistence: plugin.persistence,
       topLevel: plugin.topLevel,
       items: plugin.items,
@@ -500,7 +710,12 @@ export function createCompiler<Target extends string = never>(
     },
   })
 
-  function run(original: string, options: CompilerOptions<TargetLanguage | Target>): TransformResult {
+  /** One compile. Its warnings and errors name lines of `original`, so its rewriting steps are traced. */
+  function run(original: string, options: CompilerOptions<TargetLanguage | Target>, guard: GuardCheck = { roots: [], seen: new Set() }): TransformResult {
+    return withSourceTrace(original, () => compile(original, options, guard))
+  }
+
+  function compile(original: string, options: CompilerOptions<TargetLanguage | Target>, guard: GuardCheck): TransformResult {
     // Capture declared values once, including class/prototype getters.
     const { runtimeSource, moduleIndex } = options
     const resolvedOptions = resolveOptions(options)
@@ -515,38 +730,23 @@ export function createCompiler<Target extends string = never>(
       )
     }
     const swift = swiftNames(original, resolvedOptions.target, resolvedOptions.filename, runtimeSource, index)
-    let module = parseWithSiblings(swift.source, resolvedOptions.filename, siblingResolution({ target: resolvedOptions.target, runtimeSource, index }, registries))
+    const { filename, target } = resolvedOptions
+    const parsed = inSourceSpelling(swift, () => parseWithSiblings(swift.source, filename, siblingResolution({ target, runtimeSource, index }, registries), target, guard.roots))
+    let module = parsed.module
+    const { guardReads } = module
+    inSourceSpelling(swift, () =>
+      checkGuardImports(guardReads?.imports ?? [], parsed.imported, filename, guard.seen, (path, roots) => {
+        const home = index.readModule(path)
+        if (home !== undefined) run(home, { ...resolvedOptions, runtimeSource, moduleIndex: index, filename: path }, { roots, seen: guard.seen })
+      }),
+    )
     const warnings: string[] = []
     const context = (owner: string): CompilerContext =>
       Object.freeze({
         source: swift.source,
         options: resolvedOptions,
         services,
-        inferType(
-          passModule: CompilerModule,
-          expression: ExprIR,
-          component?: ComponentIR,
-          locals?: ReadonlyMap<string, TypeIR>,
-        ) {
-          const helpers = new Map(passModule.helperFns.map((fn) => [fn.name, fn.returnType]))
-          const constants = buildModuleConstTypes(
-            passModule.moduleDecls,
-            passModule.structs,
-            helpers,
-          )
-          const inference = buildInferenceCtx(
-            component?.decls ?? [],
-            passModule.structs,
-            component?.props ?? [],
-            component?.propsParamName,
-            helpers,
-            constants,
-            passModule.moduleItems,
-          )
-          if (locals !== undefined) inference.locals = new Map([...inference.locals, ...locals])
-
-          return inferType(expression, inference)
-        },
+        inferType: inferInModule,
         warn(message: string) {
           if (typeof message !== 'string') throw new Error('[Pyreon] Warnings must be strings.')
           warnings.push(`[Pyreon] ${owner}: ${message}`)
@@ -576,6 +776,7 @@ export function createCompiler<Target extends string = never>(
     // Runtime-provided external declarations don't alter module identity.
     const suffix = resolvedOptions.filename === undefined ? '' : `_${moduleTag(module)}`
     const merged = mergedTypeNames(() => module, () => runPasses('prepareIR'))
+    inSourceSpelling(swift, () => raiseReachedRefusals(module, target))
     const emitted = withSynthStructSuffix(suffix, () =>
       invoke(backend.owner, 'emit', () => {
         const result = backend.emit(
@@ -593,8 +794,12 @@ export function createCompiler<Target extends string = never>(
         }
 
         return result
-      }),
+      }, (cause) => [filename ?? 'input.tsx', errorLocation(cause, parsed.module)].filter((part) => part !== undefined).join(':')),
     )
+    if (guardReads !== undefined) {
+      const isAppImport = (spec: string): boolean => (filename === undefined ? spec.startsWith('.') : index.isAppImport(filename, spec))
+      inSourceSpelling(swift, () => refuseGuardLeftovers(guardReads, { source: swift.source, code: emitted.code, target }, filename, isAppImport))
+    }
     // An untypeable-literal warning about a literal a plugin discarded is not about the build (see the helper).
     const known = survivingWarnings([...module.warnings, ...warnings, ...emitted.warnings], emitted.code, resolvedOptions.target)
 
@@ -604,7 +809,7 @@ export function createCompiler<Target extends string = never>(
         ...known,
         ...verbatimPyreonCallWarnings(module.aliasImports, swift.source, emitted.code, known),
         ...verbatimPyreonTypeWarnings(module.typeImports, emitted.code, registries.runtimeTypes, known),
-        ...verbatimPlatformWarnings(swift.source, emitted.code, resolvedOptions.target, known),
+        ...platformLeftovers(swift.source, emitted.code, resolvedOptions.target, known).map((left) => left.warning),
       ]),
     }, merged, suffix)
   }

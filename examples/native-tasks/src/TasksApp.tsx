@@ -286,7 +286,7 @@ function LoginPage() {
         Continue
       </Button>
       <Text data-testid="sso-status">{sso.status()}</Text>
-      <Show when={() => sso.error() !== null}>
+      <Show when={() => sso.error() !== undefined}>
         <Text data-testid="sso-error">{sso.error() ?? ''}</Text>
       </Show>
       <Button onPress={() => sso.signIn()} data-testid="sso-signin">
@@ -467,7 +467,7 @@ function QuotesPage() {
   return (
     <Stack gap={3} padding={4} data-testid="quotes-page">
       <Text>Quotes</Text>
-      <Show when={quotes.isPending}>
+      <Show when={quotes.pending}>
         <Text data-testid="quotes-loading">Loading…</Text>
       </Show>
       <Show when={() => quotes.error() !== undefined}>
@@ -1043,7 +1043,7 @@ function RequestsScreen() {
 function LifecycleScreen() {
   const navigate = useNavigate()
   // Phase 2 device proof: real lifecycle semantics. Suspense reads the
-  // GOOD fetch's isPending (fallback → content on resolve); the
+  // GOOD fetch's pending (fallback → content on resolve); the
   // ErrorBoundary reads the BAD fetch's error (missing path → rejects →
   // fallback shows). The error path is the DETERMINISTIC discriminator
   // vs the old inert wrappers, which never showed the fallback. One
@@ -2158,7 +2158,7 @@ function ToolkitScreen() {
           </Button>
           <Text data-testid="toolkit-synced">{String(synced())}</Text>
           <Text data-testid="toolkit-crdt-map">{crdtMerged}</Text>
-          <Text data-testid="toolkit-crash-had">{String(crash.hadCrash)}</Text>
+          <Text data-testid="toolkit-crash-had">{String(crash.hadCrash())}</Text>
           <Text data-testid="toolkit-crash-note">{crashNote}</Text>
           <Button
             onPress={() => {

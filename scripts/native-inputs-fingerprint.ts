@@ -77,8 +77,12 @@ export interface Fingerprint {
 
 const JSX_COMPILER_CRATE = 'packages/core/compiler/native/'
 const WORKFLOW = '.github/workflows/native-device.yml'
-/** The workflow job that builds each platform; its block is that platform's definition. */
-const LANE_JOB: Record<Platform, string> = { ios: 'ios-build', android: 'android-build' }
+/**
+ * The workflow jobs that make up each platform's lane; their blocks are that
+ * platform's definition. iOS is the `ios-shard` matrix plus the `ios-build`
+ * aggregator that carries the required check name.
+ */
+const LANE_JOBS: Record<Platform, readonly string[]> = { ios: ['ios-shard', 'ios-build'], android: ['android-build'] }
 const SELF = 'scripts/native-inputs-fingerprint.ts'
 
 /** Directories whose content never reaches a device build input. */
@@ -314,13 +318,13 @@ export function nativeWorkspaces(lock: Lockfile): string[] {
 // ── fingerprint ──────────────────────────────────────────────────────────────
 
 /**
- * What of the device workflow defines `platform`'s lane: its job block plus the
+ * What of the device workflow defines `platform`'s lane: its job blocks plus the
  * inherited top-level sections (`native-workflow-surface.ts`). When the block
  * cannot be found the whole file stands in, which can only widen the hash.
  */
 export function laneDefinition(root: string, platform: Platform): string {
   const text = readFileSync(join(root, WORKFLOW), 'utf8')
-  return laneSurface(text, [LANE_JOB[platform]])?.text ?? text
+  return laneSurface(text, LANE_JOBS[platform])?.text ?? text
 }
 
 export function fingerprint(root: string): Fingerprint {

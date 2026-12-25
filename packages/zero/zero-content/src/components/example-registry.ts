@@ -81,28 +81,22 @@ export function resolveExample(file: string): ExampleLoader | null {
 /**
  * Load a resolved example loader and return its default export. The
  * loader returns the module record; we extract `.default`. Returns
- * null if the module has no default or doesn't load.
+ * null if the module has no default. A module that does not load rejects:
+ * the two need different advice.
  *
  * @internal exported for testing
  */
 export async function loadExampleComponent(
   loader: ExampleLoader,
 ): Promise<ComponentFn | null> {
-  try {
-    const mod = await loader()
-    if (mod === null || typeof mod !== 'object') return null
-    const m = mod as Record<string, unknown>
-    if (typeof m['default'] === 'function') {
-      return m['default'] as ComponentFn
-    }
-    return null
-  } catch (err) {
-    if (typeof console !== 'undefined') {
-      // eslint-disable-next-line no-console
-      console.error('[@pyreon/zero-content] Example load failed:', err)
-    }
-    return null
+  const mod = await loader()
+  if (mod === null || typeof mod !== 'object') return null
+  const m = mod as Record<string, unknown>
+  if (typeof m['default'] === 'function') {
+    return m['default'] as ComponentFn
   }
+
+  return null
 }
 
 /**

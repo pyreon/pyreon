@@ -54,6 +54,13 @@ describe('malformed percent-encoding does not throw', () => {
     expect(parseQueryMulti('a=%&a=%zz')).toEqual({ a: ['%', '%zz'] })
   })
 
+  it.each(['a%20b%zz', '%E0%A4', 'x+%', '%=v', '100%+a%2Cb', '%F0%9F', 'a=b%'])(
+    'a query value reads as `URLSearchParams` reads it, as a loader and a URL cell do: %s',
+    (raw) => {
+      expect(parseQuery(`q=${raw}`)).toEqual({ q: new URLSearchParams(`q=${raw}`).get('q') })
+    },
+  )
+
   it('matchPath does not throw on a malformed segment', () => {
     expect(matchPath('/posts/:id', '/posts/%')).toEqual({ id: '%' })
   })

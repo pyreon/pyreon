@@ -79,8 +79,10 @@ describe('gen-docs — reactivity snapshot', () => {
     // + 2 environment flags (isServer, isClient) + 3 Reactive Coverage
     // (startReactiveCoverage, takeReactiveCoverage, formatReactiveCoverage)
     // + 1 describeReactiveGraph (graph behavioral description)
-    // + 1 "why did this update?" (getUpdateCause / formatUpdateCause).
-    expect(Object.keys(record).length).toBe(48)
+    // + 1 "why did this update?" (getUpdateCause / formatUpdateCause)
+    // + 1 requestScopedSignal (moved from @pyreon/zero).
+    expect(Object.keys(record).length).toBe(52)
+    expect(Object.keys(record)).toContain('reactivity/requestScopedSignal')
     expect(Object.keys(record)).toContain('reactivity/describeReactiveGraph')
     expect(Object.keys(record)).toContain('reactivity/getUpdateCause')
     expect(Object.keys(record)).toContain('reactivity/isServer')

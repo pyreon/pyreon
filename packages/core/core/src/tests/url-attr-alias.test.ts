@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { EVENT_HANDLER_ATTRS, isUrlAttr, URL_ATTRS } from '../url-guard'
+import { isUrlAttr, URL_ATTRS } from '../url-guard'
 
 /**
  * `isUrlAttr` exists because the guard call sites are handed the JSX PROP name
@@ -37,28 +37,5 @@ describe('isUrlAttr resolves the attribute name before asking', () => {
   it('rejects an all-lowercase non-URL key without the alias lookup', () => {
     expect(isUrlAttr('placeholder')).toBe(false)
     expect(isUrlAttr('')).toBe(false)
-  })
-})
-
-/**
- * A NAME SET rather than `/^on[a-z]/`, because the broad regex also eats `once`
- * and `onyx`, which are ordinary attributes an existing SSR spec asserts must
- * still render. Every real handler name is refused; an unknown `on*` is kept.
- */
-describe('EVENT_HANDLER_ATTRS', () => {
-  it('holds the handler names, lowercase', () => {
-    for (const n of ['onclick', 'onerror', 'onload', 'onsubmit', 'onmouseover', 'onfocus']) {
-      expect(EVENT_HANDLER_ATTRS.has(n), n).toBe(true)
-    }
-  })
-
-  it('does NOT hold on-prefixed non-handlers', () => {
-    for (const n of ['once', 'onyx', 'only', 'on']) {
-      expect(EVENT_HANDLER_ATTRS.has(n), n).toBe(false)
-    }
-  })
-
-  it('is lowercase throughout — the camelCase form is matched by shape, not by name', () => {
-    for (const n of EVENT_HANDLER_ATTRS) expect(n, n).toBe(n.toLowerCase())
   })
 })

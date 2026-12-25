@@ -6,7 +6,7 @@
  */
 import { h } from '@pyreon/core'
 import { _mergePropsExcept, _pickProps } from '@pyreon/core/internal'
-import { getShouldBeEmpty } from '../../Element/utils'
+import { getShouldBeEmpty, hasHtmlContent } from '../../Element/utils'
 import { hasGetterProps, IS_DEVELOPMENT } from '../../utils'
 import { internElementBundle } from '../internElementBundle'
 import Styled from './styled'
@@ -61,6 +61,7 @@ const OWN_KEYS: Array<keyof Props | 'ref'> = [
 // remount). Static layout (the dominant case) keeps the interned plain
 // object — byte-identical resolution + elClassCache hits.
 const OWN_KEY_SET: ReadonlySet<PropertyKey> = /* @__PURE__ */ new Set(OWN_KEYS)
+const HTML_KEY: ReadonlySet<PropertyKey> = /* @__PURE__ */ new Set(['dangerouslySetInnerHTML'])
 
 const LAYOUT_KEYS = [
   'block',
@@ -91,14 +92,17 @@ const Component = (props: Partial<Props> & { ref?: unknown }) => {
   // Tag-derived gates are MOUNT-TIME by design (a reactive tag swap is
   // unsupported — it would mean unmounting one DOM element and mounting
   // another; see Text's `paragraph`/`tag` JSDoc for the same contract).
-  const needsFix = !own.dangerouslySetInnerHTML && isWebFixNeeded(own.tag)
+  const html = hasHtmlContent(props)
+  const needsFix = !html && isWebFixNeeded(own.tag)
 
   // Void HTML elements (hr, input, img, br, …) cannot have children. Even
   // a falsy `{own.children}` slot becomes `[undefined]` in the vnode and
   // trips runtime-dom's void-element warning. Element already skips passing
   // children to Wrapper for void tags; this guard makes sure the empty
   // slot is dropped here too instead of leaking into the JSX.
-  const isVoidTag = !own.dangerouslySetInnerHTML && getShouldBeEmpty(own.tag)
+  // The sanitized `innerHTML` is passed on with the other attributes and takes
+  // the place of children in the same way.
+  const hasNoChildren = !(html && 'dangerouslySetInnerHTML' in own) && (html || getShouldBeEmpty(own.tag))
 
   // dangerouslySetInnerHTML and children are mutually exclusive — both
   // become inner content (per `runtime-server/src/index.ts:228` and
@@ -106,8 +110,9 @@ const Component = (props: Partial<Props> & { ref?: unknown }) => {
   // moved into `own` by splitProps, and never re-attached to the rendered
   // vnode — so `<Logo dangerouslySetInnerHTML={...} />` rendered an empty
   // <div></div>. Forward the prop to the styled vnode and drop the
-  // children slot when innerHTML is set.
-  const innerHTML = own.dangerouslySetInnerHTML
+  // children slot when innerHTML is set. Handed on as it came: a getter
+  // stays one, so the content follows.
+  const innerHTML = html && 'dangerouslySetInnerHTML' in own ? _pickProps(own, HTML_KEY) : undefined
 
   if (!needsFix) {
     const bundle = layoutReactive
@@ -129,7 +134,7 @@ const Component = (props: Partial<Props> & { ref?: unknown }) => {
           gap: own.gap,
           extraStyles: own.extendCss,
         })
-    if (isVoidTag) {
+    if (hasNoChildren) {
       return h(
         Styled,
         _mergePropsExcept(OWN_KEY_SET, props as unknown as Record<string, unknown>, DEV_PROPS, {
@@ -146,10 +151,10 @@ const Component = (props: Partial<Props> & { ref?: unknown }) => {
           ref: own.ref,
           as: own.tag,
           $element: bundle,
-          dangerouslySetInnerHTML: innerHTML,
-        }),
+        }, innerHTML),
       )
     }
+
     return h(
       Styled,
       _mergePropsExcept(OWN_KEY_SET, props as unknown as Record<string, unknown>, DEV_PROPS, {
@@ -216,7 +221,7 @@ const Component = (props: Partial<Props> & { ref?: unknown }) => {
           as: asTag,
           $childFix: true,
           $element: childBundle,
-          dangerouslySetInnerHTML: innerHTML,
+          dangerouslySetInnerHTML: own.dangerouslySetInnerHTML,
         }),
       }),
     )

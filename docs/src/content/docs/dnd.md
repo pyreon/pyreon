@@ -35,17 +35,15 @@ yarn add @pyreon/dnd
 
 `@pyreon/dnd` declares `@pyreon/core` and `@pyreon/reactivity` as **peer dependencies** — install them alongside (they're already present in any Pyreon app).
 
-The `@atlaskit/pragmatic-drag-and-drop` engine (and its `-auto-scroll` and `-hitbox` companion packages) are regular **dependencies** of `@pyreon/dnd`, so your package manager installs them automatically. You never import them directly — you only touch the Pyreon hooks.
+The `@atlaskit/pragmatic-drag-and-drop` engine (and its `-auto-scroll` companion package) are regular **dependencies** of `@pyreon/dnd`, so your package manager installs them automatically. You never import them directly — you only touch the Pyreon hooks.
 
 :::note
-The three `@atlaskit/*` packages are runtime dependencies, not bundled into `@pyreon/dnd`'s output, so they tree-shake at your app's bundler the same way the hooks themselves do. Importing only `useDraggable` pulls in only the element adapter; `useFileDrop` pulls in only the external/file adapter; `useSortable` pulls in the auto-scroll + hitbox packages on top of the element adapter.
+The two `@atlaskit/*` packages are runtime dependencies, not bundled into `@pyreon/dnd`'s output, so they tree-shake at your app's bundler the same way the hooks themselves do. Importing only `useDraggable` pulls in only the element adapter; `useFileDrop` pulls in only the external/file adapter; `useSortable` pulls in the auto-scroll package on top of the element adapter. Closest-edge detection (`edges`) is @pyreon/dnd's own code, with no extra package.
 :::
 
-<Example file="./examples/dnd/drag-to-reorder-usesortable-distilled" title="Drag-to-reorder — useSortable distilled" />
+<Example file="./examples/dnd/drag-to-reorder-usesortable-distilled" title="Drag-to-reorder with useSortable" />
 
-:::info
-The interactive example above is a **distilled illustration** built with the raw HTML5 drag-and-drop API so it runs in the docs sandbox. `useSortable` (documented below) wraps this same reorder pattern with pointer-event dragging, auto-scroll, closest-edge detection, keyboard accessibility, and smoother motion — you don't write the `onDragStart` / `onDrop` plumbing yourself.
-:::
+The example is one `useSortable` call and a `<For>`. The hook also scrolls the list while you drag near its edge, and it tells screen readers where the row is.
 
 ## Why a hook layer over Pragmatic DnD?
 
@@ -180,9 +178,8 @@ Make an element a drop target and track hover state.
 
 ```tsx
 import { useDroppable } from '@pyreon/dnd'
-import type { DragData } from '@pyreon/dnd'
 
-function DropColumn(props: { onAdd: (id: string) => void }) {
+function DropColumn(props: { id: string; onAdd: (id: string) => void }) {
   let el: HTMLElement | null = null
 
   const { isOver } = useDroppable({
@@ -469,7 +466,7 @@ A native-file drop zone with MIME-type and count filtering. Built on Pragmatic D
 ```tsx
 import { useFileDrop } from '@pyreon/dnd'
 
-function ImageUploader(props: { onFiles: (files: File[]) => void }) {
+function ImageUploader(props: { uploading: boolean; onFiles: (files: File[]) => void }) {
   let zone: HTMLElement | null = null
 
   const { isOver, isDraggingFiles } = useFileDrop({

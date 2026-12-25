@@ -36,7 +36,7 @@ describe('SSG — a real duplicate in a lazy chunk still fails the page', () => 
   it('fails a second copy of an unloaded package and a third copy of an allowed one', async () => {
     // The copy the build process holds (a config file loaded it).
     registerSingleton('@pyreon/test-ssg-lazy-third', '0.0.0', 'file:///build-process/node_modules/third/lib/index.js')
-    await build({
+    const result = build({
       cacheDir: testCacheDir(),
       root: FIXTURE,
       configFile: false,
@@ -45,8 +45,9 @@ describe('SSG — a real duplicate in a lazy chunk still fails the page', () => 
       resolve: { conditions: ['bun'] },
       build: { outDir: OUT, emptyOutDir: true },
     })
+    await expect(result).rejects.toThrow('pages failed to prerender')
 
-    const errorsFile = join(OUT, '_pyreon-ssg-errors.json')
+    const errorsFile = join(FIXTURE, 'node_modules/.cache/pyreon-zero/ssg-errors.json')
     expect(existsSync(errorsFile)).toBe(true)
     const errors = readFileSync(errorsFile, 'utf8')
     expect(errors).toContain('Multiple instances of @pyreon/test-ssg-lazy-dup ')

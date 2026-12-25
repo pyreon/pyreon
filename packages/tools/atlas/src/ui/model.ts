@@ -320,8 +320,8 @@ export interface WorkbenchModel {
  * - `remount`: keys the catalog's `render` read while rendering. Changing one
  *   re-mounts the preview, so its bindings are rebuilt rather than updated.
  * - `changed`: keys whose value changed since the live values were created.
- * - `ignore`: Atlas's own nodes inside the preview (the window probes, the
- *   remount trigger) — never reported as the component's.
+ * - `ignore`: Atlas's own nodes inside the preview (the window probes) — never
+ *   reported as the component's.
  */
 export interface PreviewScope {
   component: string
@@ -839,8 +839,8 @@ export function createModel(
   // The workbench's own preview passes LIVE values (see ./live-args): a control
   // edit updates the mounted component in place, the way a parent passing a
   // reactive prop would, instead of throwing it away. Only a key the catalog's
-  // `render` reads while rendering re-mounts it (through `remountOn`). The
-  // Theme Lab's tiles keep plain values — they are snapshots, not the subject.
+  // `render` reads while rendering re-mounts it. The Theme Lab's tiles keep
+  // plain values — they are snapshots, not the subject.
   // Re-mount trigger for the preview alone. A restart that also re-mounts the
   // theme provider does NOT bump it: the provider's re-mount already builds
   // the preview afresh, and bumping both re-ran the old preview accessor too —
@@ -851,32 +851,6 @@ export function createModel(
   // per key, and a key that did not exist when it was built has no getter.
   const keySet = computed(() => Object.keys(vals()).join('\u0000'), { equals: (a, b) => a === b })
   let live: { id: string; epoch: number; args: LiveArgs } | null = null
-  // Re-mount trigger for the keys `render` read while rendering. The watcher
-  // bumps it from inside its own run, so the re-mount is queued behind the
-  // component's bindings of the same key: they update in place first (their
-  // fire is real and counted — locked by binding-rows-live.test.ts), and only
-  // then is the preview rebuilt. The watcher is Atlas's own node, so coverage
-  // ignores it.
-  const remountBump = signal(0)
-  let remountWatch: Effect | null = null
-  const watchRemount = (args: LiveArgs, keys: readonly string[]): Effect | null => {
-    if (keys.length === 0) return null
-    const cells = keys.map((k) => args.cell(k))
-    let first = true
-    const watch = detached(() =>
-      effect(() => {
-        for (const c of cells) c()
-        if (first) {
-          first = false
-          return
-        }
-        untrack(() => remountBump.update((n) => n + 1))
-      }),
-    )
-    const id = _rdNodeId(watch)
-    if (id !== undefined) ignored.add(id)
-    return watch
-  }
   let scope = emptyScope('')
   const ignored = new Set<number>()
   const liveFor = (id: string, epoch: number): LiveArgs => {
@@ -918,12 +892,13 @@ export function createModel(
     const { out, keys: readWhileRendering } = args.rendering(() =>
       entry.render(args.props(keys), renderCtx),
     )
-    // The keys `render` read itself: changing one re-mounts (see `watchRemount`).
-    void remountBump()
-    remountWatch?.dispose()
-    remountWatch = null
+    // The keys `render` read itself: changing one re-mounts. The preview reads
+    // them here, so the reactivity core sees that all of its content is about to
+    // be replaced and runs none of it first: a binding of such a key is always
+    // rebuilt, never updated, and `v.user ? <p>{v.user.name}</p> : …` does not
+    // read a name of `null` on its way out.
+    for (const key of readWhileRendering) args.cell(key)()
     const done = (): void => {
-      remountWatch = watchRemount(args, readWhileRendering)
       const end = probe()
       if (start === undefined || end === undefined) return
       // Deferred: this runs inside the mount, and a reader of the scope

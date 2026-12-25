@@ -1,5 +1,5 @@
 import type { ComponentFn } from '@pyreon/core'
-import { ErrorBoundary as CoreEB, Show as CoreShow, Suspense as CoreSuspense } from '@pyreon/core'
+import { ErrorBoundary as CoreEB, Suspense as CoreSuspense } from '@pyreon/core'
 import { mount } from '@pyreon/runtime-dom'
 import { children, createSignal, ErrorBoundary, onCleanup, onMount, Show, Suspense } from '../index'
 import { jsx } from '../jsx-runtime'
@@ -46,8 +46,7 @@ describe('DOM integration - children helper', () => {
     expect(container.innerHTML).toContain('<span>inner</span>')
   })
 
-  it('re-exported Show/Suspense/ErrorBoundary are same references as core', () => {
-    expect(Show).toBe(CoreShow)
+  it('re-exported Suspense/ErrorBoundary are same references as core', () => {
     expect(Suspense).toBe(CoreSuspense)
     expect(ErrorBoundary).toBe(CoreEB)
   })
@@ -56,7 +55,7 @@ describe('DOM integration - children helper', () => {
     const [visible] = createSignal(true)
 
     function App() {
-      return jsx(Show as ComponentFn, {
+      return jsx(Show, {
         when: visible,
         children: jsx('p', { children: 'visible!' }),
       })
@@ -152,7 +151,7 @@ describe('child instance preservation - no infinite re-render', () => {
       const addEvent = (msg: string) => setEvents((prev) => [...prev, msg])
 
       return jsx('div', {
-        children: jsx(Show as ComponentFn, {
+        children: jsx(Show, {
           when: show,
           children: jsx(Inner as ComponentFn, { onEvent: addEvent }),
         }),

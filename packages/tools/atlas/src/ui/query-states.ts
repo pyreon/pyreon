@@ -62,8 +62,9 @@ export function queryStateById(id: QueryStateId): QueryStatePreset {
  */
 export interface FakeQueryResult<TData = unknown> {
   data: Signal<TData | undefined>
-  error: Signal<Error | null>
+  error: Signal<Error | undefined>
   status: Signal<'pending' | 'error' | 'success'>
+  pending: Signal<boolean>
   isPending: Signal<boolean>
   isLoading: Signal<boolean>
   isFetching: Signal<boolean>
@@ -102,14 +103,16 @@ export function makeQueryResult<TData>(
 ): FakeQueryResult<TData> {
   const success = state === 'success' || state === 'refetching'
   const isFetching = state === 'loading' || state === 'refetching'
+  const isPending = signal(state === 'loading')
 
   return {
     data: signal<TData | undefined>(success ? data : undefined),
-    error: signal<Error | null>(state === 'error' ? error : null),
+    error: signal<Error | undefined>(state === 'error' ? error : undefined),
     status: signal<'pending' | 'error' | 'success'>(
       state === 'error' ? 'error' : success ? 'success' : 'pending',
     ),
-    isPending: signal(state === 'loading'),
+    pending: isPending,
+    isPending,
     // `isLoading` is TanStack's "first load": pending AND fetching. A refetch
     // is NOT loading, which is exactly the distinction this panel exists to
     // let someone see.

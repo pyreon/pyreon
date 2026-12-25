@@ -7,8 +7,11 @@
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import pyreon from '@pyreon/vite-plugin'
+import { resolveConfig } from 'vite'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { allPagesIslandsOnly, clientFlagsPlugin, isSpaEverywhere, mayDeclareIslandsOnly, mayDeclareServerIslands } from '../client-flags-plugin'
+import { allPagesIslandsOnly, clientFlagsPlugin, isSpaEverywhere, mayDeclareIslandsOnly, mayDeclareServerIslands, mayStorePages, mayUseSessions } from '../client-flags-plugin'
+import type { ZeroConfig } from '../types'
 
 const dirs: string[] = []
 
@@ -130,6 +133,56 @@ describe('clientFlagsPlugin', () => {
 })
 
 /**
+ * `__ZERO_STORED_PAGES__` — `false` compiles the hydration of a stored page out
+ * of `startClient`. A wrong `false` costs such a page its markup, a wrong
+ * `true` only bytes, so every doubt answers `true`.
+ */
+describe('mayStorePages', () => {
+  const LOADER = `export const loader = () => 1\n${PAGE}`
+
+  it('is false for an ssr or spa app that names no stored page', async () => {
+    const root = project({ 'index.tsx': PAGE, 'live.tsx': `export const renderMode = 'ssr'\n${PAGE}`, '../api.ts': 'export const x = 1\n' })
+    expect(await mayStorePages({}, 'ssr', root)).toBe(false)
+    expect(await mayStorePages({ routeRules: { '/a/**': { renderMode: 'spa' }, '/b': {} } }, 'ssr', root)).toBe(false)
+    expect(await mayStorePages({}, 'spa', root)).toBe(false)
+  })
+
+  it.each(['isr', 'ssg'] as const)('is true for %s: the app, a page, a layout, a rule', async (mode) => {
+    const plain = project({ 'index.tsx': PAGE })
+    expect(await mayStorePages({}, mode, plain)).toBe(true)
+    expect(await mayStorePages({}, 'ssr', project({ 'a/[id].tsx': `export const renderMode = '${mode}'\n${PAGE}` }))).toBe(true)
+    const layout = `export const renderMode = '${mode}'\nexport function layout() { return null }\n`
+    expect(await mayStorePages({}, 'ssr', project({ 'a/_layout.tsx': layout, 'a/index.tsx': PAGE }))).toBe(true)
+    // A rule for one path of a dynamic route matches no route pattern.
+    expect(await mayStorePages({ routeRules: { '/a/first': { renderMode: mode } } }, 'ssr', project({ 'a/[id].tsx': PAGE }))).toBe(true)
+  })
+
+  it("asks the inference in mode 'auto'", async () => {
+    expect(await mayStorePages({ _autoMode: true }, 'ssr', project({ 'index.tsx': PAGE, 'live.tsx': LOADER }))).toBe(true)
+    expect(await mayStorePages({ _autoMode: true }, 'ssr', project({ 'live.tsx': LOADER }))).toBe(false)
+  })
+
+  it('is true for a computed mode, a server wrapped in a page cache, and routes it cannot read', async () => {
+    const computed = project({ 'index.tsx': `import { MODE } from '../mode'\nexport const renderMode = MODE\n${PAGE}` })
+    expect(await mayStorePages({}, 'ssr', computed)).toBe(true)
+    const wrapped = project({ 'index.tsx': PAGE, '../entry-server.ts': `import { createISRHandler } from '@pyreon/zero/server'\n` })
+    expect(await mayStorePages({}, 'ssr', wrapped)).toBe(true)
+    const broken = project({ '../other.ts': 'export {}\n' })
+    writeFileSync(join(broken, 'src/routes'), 'not a directory')
+    expect(await mayStorePages({}, 'ssr', broken)).toBe(true)
+  })
+
+  it('the plugin defines it per build', async () => {
+    type ConfigHook = (c: object, e: { command: string; mode: string }) => Promise<{ define?: Record<string, string> } | undefined>
+    const root = project({ 'index.tsx': PAGE })
+    for (const [mode, value] of [['ssr', 'false'], ['isr', 'true']] as const) {
+      const hook = clientFlagsPlugin({}, mode).config as unknown as ConfigHook
+      expect((await hook({ root }, { command: 'build', mode: 'production' }))?.define?.__ZERO_STORED_PAGES__).toBe(value)
+    }
+  })
+})
+
+/**
  * `__ZERO_ISLANDS_ONLY__` (#4371) — `false` compiles the islands-only page
  * support out of `startClient`. A wrong `false` would leave a marked page
  * hydrated as an app with no loader data, so every doubt answers `true`.
@@ -227,14 +280,47 @@ describe('every page islands-only', () => {
     expect((await hook({ root: some }, { ...build, isSsrBuild: true }))?.build).toBeUndefined()
   })
 
-  it('mayDeclareServerIslands: an import of serverIsland in the app source', () => {
+  it('mayDeclareServerIslands: an import of serverIsland in the app source', async () => {
     const none = project({ 'index.tsx': PAGE })
-    expect(mayDeclareServerIslands(none)).toBe(false)
+    expect(await mayDeclareServerIslands(none)).toBe(false)
     const some = project({ 'index.tsx': `import { serverIsland } from '@pyreon/zero'\n${PAGE}` })
-    expect(mayDeclareServerIslands(some)).toBe(true)
+    expect(await mayDeclareServerIslands(some)).toBe(true)
     // A mention that is not an import (a comment, a doc string) does not count.
     const mention = project({ 'index.tsx': `// serverIsland() would go here\n${PAGE}` })
-    expect(mayDeclareServerIslands(mention)).toBe(false)
+    expect(await mayDeclareServerIslands(mention)).toBe(false)
+  })
+
+  it('mayUseSessions: any source of the project that names @pyreon/zero/session, a test aside', async () => {
+    const root = project({ 'index.tsx': PAGE })
+    expect(await mayUseSessions(root)).toBe(false)
+    writeFileSync(join(root, 'sign-in.test.ts'), "import { getSession } from '@pyreon/zero/session'\n")
+    expect(await mayUseSessions(root)).toBe(false)
+    writeFileSync(join(root, 'middleware.ts'), "export { sessionMiddleware } from '@pyreon/zero/session'\n")
+    expect(await mayUseSessions(root)).toBe(true)
+  })
+
+  it('mayUseSessions: a dependency that brings the sessions', async () => {
+    const lib = { pkg: { dependencies: { '@pyreon/zero': '*' } }, files: { 'lib/index.js': 'import{sessionMiddleware as s}from"@pyreon/zero/session";export{s}\n' } }
+    expect(await mayUseSessions(withDeps({ 'our-auth': lib }))).toBe(true)
+    // Also behind a package that has nothing to do with zero.
+    expect(await mayUseSessions(withDeps({ plain: { pkg: { dependencies: { 'our-auth': '*' } }, files: {} }, 'our-auth': lib }, ['plain']))).toBe(true)
+    expect(await mayUseSessions(withDeps({ other: { pkg: { dependencies: { '@pyreon/zero': '*' } }, files: { 'lib/index.js': '' } } }))).toBe(false)
+  })
+
+  it('the build is told: users without sessions, sessions, neither, and `users: true`', async () => {
+    const flags = async (source: string, config: ZeroConfig = {}, command: 'build' | 'serve' = 'build') => {
+      const root = withDeps({})
+      writeFileSync(join(root, 'src/app.ts'), source)
+      const { environments } = await resolveConfig({ root, configFile: false, logLevel: 'silent', plugins: [clientFlagsPlugin(config, 'ssr'), pyreon()] }, command)
+      const define = environments.client?.define
+
+      return [define?.__ZERO_SESSION__, define?.__ZERO_USERS__, define?.['globalThis.__PYREON_USERS__']]
+    }
+    expect(await flags("import { resetScope } from '@pyreon/reactivity'")).toEqual(['false', 'true', 'true'])
+    expect(await flags("import { getSession } from '@pyreon/zero/session'")).toEqual(['true', 'true', 'true'])
+    expect(await flags('export {}')).toEqual(['false', 'false', 'false'])
+    expect(await flags('export {}', { users: true })).toEqual(['false', 'true', 'true'])
+    expect(await flags('export {}', {}, 'serve')).toEqual([undefined, undefined, undefined])
   })
 
   /** A project whose package.json depends on `deps`, each installed under node_modules. */
@@ -262,20 +348,20 @@ describe('every page islands-only', () => {
       files: { 'lib/index.js': 'import { serverIsland as e } from "@pyreon/server/client";\nexport const Cart = e(() => import("./cart.js"), { name: "Cart" });\n' },
     }
     const root = withDeps({ 'ui-lib': lib })
-    expect(mayDeclareServerIslands(root)).toBe(true)
+    expect(await mayDeclareServerIslands(root)).toBe(true)
     // ...and the build's define says so (the value zero's client compiles against).
     const hook = clientFlagsPlugin({}, 'ssg').config as unknown as Hook
     expect((await hook({ root }, build))?.define?.__ZERO_SERVER_ISLANDS__).toBe('true')
     // Through a dependency of a dependency too.
     const outer = { pkg: { dependencies: { '@pyreon/zero': '*', 'ui-lib': '*' } }, files: { 'index.js': 'export {}\n' } }
-    expect(mayDeclareServerIslands(withDeps({ 'design-system': outer, 'ui-lib': lib }, ['design-system']))).toBe(true)
+    expect(await mayDeclareServerIslands(withDeps({ 'design-system': outer, 'ui-lib': lib }, ['design-system']))).toBe(true)
   })
 
   it('a dependency that cannot declare a server island is not scanned, and none means false', async () => {
     const plain = { pkg: { dependencies: { 'left-pad': '*' } }, files: { 'index.js': 'export const serverIsland = 1\n' } }
     const quiet = { pkg: { dependencies: { '@pyreon/server': '*' } }, files: { 'index.js': 'export const x = 1 // serverIsland\n' } }
     const root = withDeps({ plain, quiet })
-    expect(mayDeclareServerIslands(root)).toBe(false)
+    expect(await mayDeclareServerIslands(root)).toBe(false)
     const hook = clientFlagsPlugin({}, 'ssg').config as unknown as Hook
     expect((await hook({ root }, build))?.define?.__ZERO_SERVER_ISLANDS__).toBe('false')
     // zero({ serverIslands: true }) keeps it regardless.

@@ -1,6 +1,6 @@
 {
   "name": "@pyreon/solid-compat",
-  "version": "0.59.0",
+  "version": "0.60.1",
   "description": "SolidJS-compatible API shim for Pyreon — write Solid-style code that runs on Pyreon's reactive engine",
   "license": "MIT",
   "homepage": "https://github.com/pyreon/pyreon/tree/main/packages/tools/solid-compat#readme",
@@ -67,7 +67,8 @@
     "@pyreon/tsconfig": "workspace:*",
     "@pyreon/vitest-config": "workspace:*",
     "@vitest/browser-playwright": "^5.1.0",
-    "happy-dom": "^21.0.4"
+    "happy-dom": "^21.0.4",
+    "solid-js": "^1.9.19"
   },
   "engines": {
     "node": ">=22"

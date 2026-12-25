@@ -97,7 +97,7 @@ export default function DemoHooks() {
   const scheme = useColorScheme()
   const size = useWindowResize()
   const visibility = useDocumentVisibility()
-  const idle = useIdle(3000)
+  const idle = useIdle({ timeoutMs: 3000 })
   const ago = useTimeAgo(loaded)
   const toggle = useToggle(false)
   const { copy, copied } = useClipboard()
@@ -110,7 +110,7 @@ export default function DemoHooks() {
     { hook: 'useColorScheme()', value: live(() => scheme()) },
     { hook: 'useWindowResize()', value: live(() => `${size().width} × ${size().height}`) },
     { hook: 'useDocumentVisibility()', value: live(() => visibility()) },
-    { hook: 'useIdle(3000)', value: live(() => String(idle())) },
+    { hook: 'useIdle({ timeoutMs: 3000 })', value: live(() => String(idle())) },
     { hook: 'useTimeAgo(loaded)', value: live(() => ago()) },
   ]
 

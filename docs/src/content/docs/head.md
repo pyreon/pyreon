@@ -134,7 +134,7 @@ On the client, the reactive getter is wrapped in an `effect()` that re-evaluates
 
 <Example file="./examples/head/live-title-and-meta-preview" title="Reactive title + meta — live" />
 
-The demo above is a REAL `useHead()` call, not a mock — editing the fields genuinely rewrites `document.title` and the `<meta name="description">` tag, so your browser's own tab title updates as you type (check it!). It gets its own `HeadProvider`/`createHeadContext()` pair so it can't collide with this docs site's own head tags.
+This example calls `useHead()` for real: when you type a title, the title of this browser tab changes. Reload the page to get the old one back.
 
 ### Signature
 
@@ -146,7 +146,33 @@ function useHead(input: UseHeadInput | (() => UseHeadInput)): void
 
 ### Streaming SSR
 
-With `@pyreon/server`'s `mode: 'stream'` (zero's `ssr: { mode: 'stream' }`), the document's `<head>` goes out at the render's **first flush point**: the shell's first real wait (an awaited async component, a `lazy()` whose chunk is still loading, a Promise child or an async template hole, outside Suspense), its first 4 KB, or the end of the shell, whichever comes first. Every `useHead()` registered by then is in `<head>` of that first chunk, so a synchronous shell has its whole head there, as in string mode, and the stylesheets and preloads in your template are never held back longer than that synchronous render. A `useHead()` that registers later (after an await in the shell, or inside a Suspense boundary that resolves later) cannot change the `<head>` already sent: an inline script carries only what changed (added, changed or removed tags by key, the title, the `<html>` / `<body>` attributes), after the shell, after each Suspense swap and at the end. A tag whose key did not change is never touched, so an inline script in the head runs once; a script whose content changes is replaced, and so runs, once more. A shared key (the title, a `description`, `htmlAttrs.class`) goes to the component LATER IN THE TREE, as in string mode and on the client, whatever order Suspense boundaries resolve in: each registration is ranked by its render position (a late boundary takes its slot where it sits in the tree). Inline scripts without `src` or `key` get a per-component default key (`script-0`, `script-1`, …), so an inline script in the shell and the first inline script of a late boundary share `script-0`: the final head matches string mode (the later one in the tree), but in stream mode the shell's script has already run before the boundary's replaces it, where string mode runs only one. Give every inline head script its own `key` (`script: [{ key: 'consent-defaults', children: '…' }]`): scripts with different keys are both kept, and the late one is added without touching the shell's. A script with a `src` and no `key` is keyed by its `src`. The streamed head is the head of the document after every swap so far: a Suspense fallback's `useHead()` entries are retracted by the update written with its boundary's swap, and when a boundary times out, throws or is aborted (its fallback stays), the entries its discarded content registered are retracted. In the first chunk a fallback never overrides a key set outside it (the shell's title stays); a key only a fallback sets is written, because it is true of the document as sent, and goes away at the swap. Keep SEO head outside Suspense, and do not set the title in a fallback. The script carries the CSP nonce and is keyed like the client, so hydration adopts its tags. Crawlers that do not run scripts see only the first chunk's head: register a page's title and SEO meta before its first await and outside Suspense. `htmlAttrs` / `bodyAttrs` registered by the first flush point are written into the shell's `<html>` / `<body>` tags, with the same class-token rule and ownership markers as string mode, so a page that only sets `lang` needs no script; a later change goes through the inline script, which follows the client's rule (head removes only the class tokens it added). Under an enforced Trusted Types policy (`require-trusted-types-for 'script'`), a `<script>` tag delivered late is blocked; keep inline head scripts in the shell.
+With `mode: 'stream'` in `@pyreon/server` (zero: `ssr: { mode: 'stream' }`), a page is sent in parts. `<head>` is in the first part, and the server cannot change it after that. So one rule matters:
+
+**Register the title and the SEO tags before the first `await` and outside `<Suspense>`.** They are then in `<head>`, as in string mode. Crawlers and link previews that run no scripts see only this first part.
+
+**When the first part goes out.** At the first wait of the shell, after its first 4 KB, or at its end, whichever comes first. The shell is everything outside `<Suspense>`. A wait is an async component (also one whose data is already there), a `lazy()` component whose code is still loading, or a promise as a child. The stylesheets and preloads of your template are in this part too.
+
+**An async component before the page,** for example a navigation in the layout, sends `<head>` before the page has set its title. Put that component in `<Suspense>`, or load its data in a loader. Loaders finish before the first part goes out.
+
+**What registers later** arrives in small inline scripts: after the shell, after each `<Suspense>` that is ready, and at the end. A script changes only what is different, and hydration takes its tags over, so no tag appears twice. If you set a CSP nonce, the scripts carry it.
+
+**Two components set the same tag,** such as the title: the later one in the tree wins, as in string mode and in the browser. It does not matter which `<Suspense>` is ready first.
+
+**Fallbacks.** Do not set the title in a `<Suspense>` fallback. What a fallback registers is removed when its content arrives, and it never replaces a tag of the shell. If the content fails or takes too long, the fallback stays, and what the content registered is removed.
+
+**Inline scripts.** Give every inline script in the head a `key`:
+
+```ts
+useHead({
+  script: [{ key: 'consent', children: 'window.consentDefaults = { ads: false }' }],
+})
+```
+
+Scripts with different keys are all kept. Without a `key`, the first inline script of every component counts as the same tag, and only the one of the later component in the tree is kept. The other one is then missing, or, if it was already in the first part, both run. A script whose content changes runs once more. A script with a `src` uses the `src` as its key.
+
+**`htmlAttrs` and `bodyAttrs`** that are registered in time are in the `<html>` and `<body>` tags of the first part. Later changes arrive with the inline script, which removes only the class names that `useHead` added.
+
+**Trusted Types.** With `require-trusted-types-for 'script'`, the browser blocks a `<script>` tag that arrives late. Keep inline head scripts in the shell.
 
 ## UseHeadInput
 
@@ -169,6 +195,8 @@ interface UseHeadInput {
 }
 ```
 
+Each `meta`, `link`, `script` and `style` entry also takes `id` and `data-*`. A `link`, `script` or `style` entry takes `nonce` and `blocking` as well.
+
 ## Title
 
 Set the document title:
@@ -178,6 +206,8 @@ useHead({ title: 'My Page Title' })
 ```
 
 The title is rendered as a `<title>` tag and also updates `document.title` on the client. Titles are deduplicated by the key `"title"` -- if multiple components set a title, the innermost (last-registered) wins.
+
+When a page with a title leaves and the next one sets none, the tab keeps the last title. Only [`resetScope('user')`](/docs/guides/signing-out) empties it then, because it may name the user who signed out. Set a title in the root layout and every page has one.
 
 ### Title Templates
 
@@ -406,6 +436,8 @@ useHead({
 })
 ```
 
+`data-*` attributes go next to the others. A misspelled attribute is a type error. For a tag in a constant of its own, `WithDataAttributes<ScriptTag>` is the type that takes `data-*` as well.
+
 ## Style Tags
 
 Inject inline `<style>` tags:
@@ -577,7 +609,7 @@ useHead({
 
 `eagerness` controls when the browser acts: `'immediate'` / `'eager'` / `'moderate'` (≈ on hover/pointer-down) / `'conservative'` (≈ on pointer-down). `source: 'list'` takes explicit same-origin `urls`; `source: 'document'` takes a `where` predicate (e.g. `{ selector_matches }`, `{ href_matches }`).
 
-> **It is a hint, not a guarantee.** Like `<link rel="prefetch">`, the browser prefetches/prerenders at its own discretion (network conditions, Save-Data, memory). This is **complementary to** `RouterLink`'s `prefetch` prop — that warms loader _data_ for in-app client-side navigation; Speculation Rules warm the _document_ at the platform level for full navigations. Use both. Like JSON-LD, the tag is deduplicated by a single key (`"speculationrules"`) — the innermost component wins; emit one rule set per page.
+> **It is a hint, not a guarantee.** Like `<link rel="prefetch">`, the browser prefetches/prerenders at its own discretion (network conditions, Save-Data, memory). This is **complementary to** `Link`'s `prefetch` prop — that warms a route's _code_ (and the loaders of routes that opted in with `prefetchLoader: true`) for in-app client-side navigation; Speculation Rules warm the _document_ at the platform level for full navigations. A speculatively fetched document is a credentialed request: a server-rendered page runs its middleware, guards and loaders for it. List only URLs that are safe to fetch for a visitor who may never open them (static pages, pages without side effects), never a blanket rule over server routes. Like JSON-LD, the tag is deduplicated by a single key (`"speculationrules"`) — the innermost component wins; emit one rule set per page.
 
 The script body is JSON and is automatically escaped against `</script>` breakout, so user-derived URLs are safe to include.
 
@@ -684,7 +716,7 @@ Two links are one tag only when every attribute that gives them a distinct meani
 
 A meta without `name` or `property` is keyed by the header or item it declares (`http-equiv`, `itemprop`). Before 0.58 it was keyed by its position, so a layout's `charset` and a page's first `http-equiv` were one tag. A `charset` meta is still keyed by its position.
 
-Every derived key names its tag kind, so a meta named `title` or `base` never replaces the `<title>` or `<base>` tag. Before 0.58, a meta key was its bare name, so `meta: [{ name: 'title' }]` replaced the page title.
+Every derived key names its tag kind, so a meta named `title` or `base` never replaces the `<title>` or `<base>` tag.
 
 A position key is per `useHead` call, so the first inline script of two different components is `script-0` in both, and the later one in the tree replaces the earlier. To keep both, give each its own `key`. `meta`, `link`, `script`, `style` and `noscript` entries accept `key?: string`; it replaces the derived key, is scoped to its tag kind (a script and a style may share one), and is never written out as an attribute:
 
@@ -787,6 +819,8 @@ function Root() {
 }
 ```
 
+`provideHead(context?)` does the same from the body of a component and returns the context it uses.
+
 ### HeadProviderProps
 
 ```ts
@@ -824,7 +858,7 @@ const { html, head } = await renderWithHead(
 ```
 
 :::warning{title="Nested providers inherit, not isolate"}
-A `HeadProvider` nested inside another one (or inside `renderWithHead`) **inherits** the outer context by default -- both providers write into the same registry. If you genuinely want isolation, pass `context={createHeadContext()}` explicitly. Earlier versions auto-created a fresh context unconditionally, which silently shadowed the outer registry; the inheritance behavior is the structural fix.
+A `HeadProvider` nested inside another one (or inside `renderWithHead`) **inherits** the outer context by default -- both providers write into the same registry. If you genuinely want isolation, pass `context={createHeadContext()}` explicitly.
 :::
 
 ## createHeadContext
@@ -926,30 +960,31 @@ interface RenderWithHeadResult {
 
 ### SSR Template Example
 
+`applyDocumentAttrs` writes the collected attributes into the `<html>` and `<body>` tags of your template and merges them with the ones already there:
+
 ```tsx
-async function renderPage(App: ComponentFn): Promise<string> {
-  const { html, head, htmlAttrs, bodyAttrs } = await renderWithHead(<App />)
+import type { ComponentFn } from '@pyreon/core'
+import { applyDocumentAttrs, renderWithHead } from '@pyreon/head/ssr'
 
-  const htmlAttrStr = Object.entries(htmlAttrs)
-    .map(([k, v]) => ` ${k}="${escapeAttr(v)}"`)
-    .join('')
-
-  const bodyAttrStr = Object.entries(bodyAttrs)
-    .map(([k, v]) => ` ${k}="${escapeAttr(v)}"`)
-    .join('')
-
-  return `<!DOCTYPE html>
-<html${htmlAttrStr}>
+const template = `<!DOCTYPE html>
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    ${head}
+    <!--head-->
   </head>
-  <body${bodyAttrStr}>
-    <div id="app">${html}</div>
-    <script src="/client.js" defer></script>
+  <body>
+    <div id="app"><!--app--></div>
+    <script type="module" src="/client.js"></script>
   </body>
 </html>`
+
+export async function renderPage(App: ComponentFn): Promise<string> {
+  const { html, head, htmlAttrs, bodyAttrs } = await renderWithHead(<App />)
+
+  return applyDocumentAttrs(template, htmlAttrs, bodyAttrs)
+    .replace('<!--head-->', () => head)
+    .replace('<!--app-->', () => html)
 }
 ```
 
@@ -958,7 +993,7 @@ async function renderPage(App: ComponentFn): Promise<string> {
 On the server:
 
 - `useHead` with a static object registers tags synchronously during render
-- `useHead` with a reactive getter evaluates the getter once synchronously (no effects on the server)
+- `useHead` with a reactive getter evaluates the getter once, while the page renders
 - `renderWithHead` works with async components -- it awaits `renderToString` before resolving tags
 - The `head` string contains properly serialized HTML with escaped entities
 - Script and style content is not HTML-escaped (it is raw), but closing tags like `</script>` within content are escaped to prevent injection
@@ -1032,69 +1067,62 @@ function BlogPost() {
 
 ## Full Application Example
 
-### SEO-Optimized Layout
+### A Layout with Shared Tags
 
-```tsx
-import { defineComponent } from '@pyreon/core'
-import { createHeadContext, HeadProvider, useHead } from '@pyreon/head'
+The layout sets the tags that every page has. Each page adds its own, and its `title` goes into the `titleTemplate` of the layout:
 
-// Root layout with global head configuration
-const RootLayout = defineComponent((props) => {
+```tsx title="src/main.tsx"
+import type { VNodeChild } from '@pyreon/core'
+import { HeadProvider, useHead } from '@pyreon/head'
+import { mount } from '@pyreon/runtime-dom'
+
+function RootLayout(props: { children: VNodeChild }) {
   useHead({
-    titleTemplate: '%s | My SaaS App',
+    titleTemplate: '%s | Acme',
     meta: [
       { charset: 'UTF-8' },
       { name: 'viewport', content: 'width=device-width, initial-scale=1' },
       { name: 'theme-color', content: '#4f46e5' },
-      { property: 'og:site_name', content: 'My SaaS App' },
-      { name: 'twitter:site', content: '@mysaasapp' },
+      { property: 'og:site_name', content: 'Acme' },
     ],
     link: [
       { rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' },
-      { rel: 'icon', type: 'image/png', href: '/favicon.png' },
       { rel: 'apple-touch-icon', href: '/apple-touch-icon.png' },
-      { rel: 'preconnect', href: 'https://fonts.googleapis.com' },
-      { rel: 'preconnect', href: 'https://fonts.gstatic.com', crossorigin: '' },
-      {
-        rel: 'stylesheet',
-        href: 'https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap',
-      },
     ],
     htmlAttrs: { lang: 'en' },
     jsonLd: {
       '@context': 'https://schema.org',
       '@type': 'WebApplication',
-      name: 'My SaaS App',
+      name: 'Acme',
       url: 'https://app.example.com',
     },
   })
 
-  return () => <div class="app-layout">{props.children}</div>
-})
+  return <div class="layout">{props.children}</div>
+}
 
-// Individual page with specific meta
-const PricingPage = defineComponent(() => {
+function PricingPage() {
+  const description = 'Simple, clear prices for teams of every size.'
+
   useHead({
-    title: 'Pricing',
+    title: 'Pricing', // shown as "Pricing | Acme"
     meta: [
-      { name: 'description', content: 'Simple, transparent pricing for teams of all sizes.' },
+      { name: 'description', content: description },
       { property: 'og:title', content: 'Pricing' },
-      {
-        property: 'og:description',
-        content: 'Simple, transparent pricing for teams of all sizes.',
-      },
+      { property: 'og:description', content: description },
     ],
     link: [{ rel: 'canonical', href: 'https://app.example.com/pricing' }],
   })
 
-  return () => <main class="pricing">{/* ... */}</main>
-})
-
-// App entry point
-const headCtx = createHeadContext()
+  return (
+    <main>
+      <h1>Pricing</h1>
+    </main>
+  )
+}
 
 mount(
-  <HeadProvider context={headCtx}>
+  <HeadProvider>
     <RootLayout>
       <PricingPage />
     </RootLayout>
@@ -1103,26 +1131,35 @@ mount(
 )
 ```
 
-### Dynamic Page Title from Signal
+### A Title That Follows a Signal
+
+Pass a function to `useHead`, and the tags follow the signals that it reads:
 
 ```tsx
-const Dashboard = defineComponent(() => {
-  const notifications = signal(0)
+import { onMount } from '@pyreon/core'
+import { useHead } from '@pyreon/head'
+import { signal } from '@pyreon/reactivity'
+
+export function Dashboard() {
+  const unread = signal(0)
 
   useHead(() => ({
-    title: notifications() > 0 ? `(${notifications()}) Dashboard` : 'Dashboard',
+    title: unread() > 0 ? `(${unread()}) Dashboard` : 'Dashboard',
   }))
 
-  // Simulate receiving notifications
-  setInterval(() => notifications.update((n) => n + 1), 5000)
+  onMount(() => {
+    const messages = new EventSource('/api/messages')
+    messages.onmessage = () => unread.update((n) => n + 1)
+    return () => messages.close()
+  })
 
-  return () => (
+  return (
     <main>
       <h1>Dashboard</h1>
-      <span>Notifications: {notifications()}</span>
+      <p>Unread messages: {unread()}</p>
     </main>
   )
-})
+}
 ```
 
 ## Exports Summary
@@ -1131,6 +1168,7 @@ const Dashboard = defineComponent(() => {
 | ------------------- | --------- | -------------------------------------------- |
 | `useHead`           | Function  | Register head tags from a component          |
 | `HeadProvider`      | Component | Provide head context to component tree (CSR) |
+| `provideHead`       | Function  | The same from a component's body            |
 | `createHeadContext` | Function  | Create a head context store                  |
 | `HeadContext`       | Context   | The Pyreon context object (for advanced use) |
 | `renderWithHead`    | Function  | SSR: render app with head extraction (`@pyreon/head/ssr`) |
@@ -1148,6 +1186,7 @@ const Dashboard = defineComponent(() => {
 | `RenderWithHeadResult` | Return type of `renderWithHead` (`@pyreon/head/ssr`) |
 | `RenderWithHeadOptions` | Options for `renderWithHead` (`{ nonce? }`) (`@pyreon/head/ssr`) |
 | `MetaTag` / `LinkTag` / `ScriptTag` / `StyleTag` / `BaseTag` | Tag shapes accepted by `useHead` |
+| `WithDataAttributes<Tag>` | One of these shapes that also takes `data-*`, for a tag in a constant of its own |
 | `SpeculationRules` / `SpeculationRule` / `SpeculationEagerness` | Speculation Rules input types |
 
 ## Script Tags & Defer Default

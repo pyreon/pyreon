@@ -67,7 +67,7 @@ describe('<MapView> (web)', () => {
     const buttons = [...root.querySelectorAll('button')]
     expect(buttons.map((b) => b.textContent)).toEqual(['A', 'b'])
     buttons[1]!.click()
-    expect(map.selectedMarkerId).toBe('b')
+    expect(map.selectedMarkerId()).toBe('b')
     expect(buttons[1]!.getAttribute('aria-pressed')).toBe('true')
     unmount()
   })

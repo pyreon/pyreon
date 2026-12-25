@@ -87,16 +87,21 @@ async function boot(configName: keyof typeof CONFIG_SOURCE) {
     })
   }
 
-  /** An edit whose reload is NOT awaited, so the next one overlaps it. */
+  /**
+   * An edit whose reload is NOT awaited, so the next one overlaps it. The write
+   * IS awaited: two writes in flight to one file can land in either order.
+   */
   const editNoWait = async (file: string, source: string) => {
     await fs.writeFile(path.join(dir, file), source)
-    return (plugin.handleHotUpdate as (this: unknown, c: unknown) => Promise<unknown>).call(ctx, {
+    const reload = (plugin.handleHotUpdate as (this: unknown, c: unknown) => Promise<unknown>).call(ctx, {
       file: path.join(dir, file),
       modules: [],
       server,
       read: async () => source,
       timestamp: Date.now(),
     })
+
+    return { reload }
   }
 
   return { logged, watched, collections, edit, editNoWait }
@@ -127,10 +132,9 @@ describe.each(['content.config.ts', 'content.config.mjs'] as const)('dev loads %
 
   it('overlapping reloads (two quick edits) adopt the latest config', async () => {
     const h = await boot(configName)
-    const first = h.editNoWait('inner.cjs', "module.exports = 'v2'\n")
-    await new Promise((r) => setTimeout(r, 1))
-    const second = h.editNoWait('inner.cjs', "module.exports = 'v3'\n")
-    await Promise.all([first, second])
+    const first = await h.editNoWait('inner.cjs', "module.exports = 'v2'\n")
+    const second = await h.editNoWait('inner.cjs', "module.exports = 'v3'\n")
+    await Promise.all([first.reload, second.reload])
     expect(await h.collections()).toContain('"v3-a": {')
     expect(h.logged.filter((m) => m.includes('Failed to load content config'))).toEqual([])
   }, 60_000)

@@ -132,7 +132,7 @@ const SHAPES: Record<string, { jsx: string; has: string[]; not?: string[] }> = {
   },
   'spread on a DOM element: a shorthand property keeps the binding': {
     jsx: '<div {...{ items, render: () => <b /> }}>t</div>',
-    has: ['<div {...{ items, render: () => <b /> }}>t</div>'],
+    has: ['<div _spread0={() => ({ items, render: () => <b /> })}>t</div>'],
   },
   'spread: method, computed key and nested spread properties': {
     jsx: '<Comp {...{ ...base, [open ? "a" : "b"]: () => <Show when={open} />, render() { return <For each={items}>{(x) => x}</For> } }} />',
@@ -153,7 +153,7 @@ const SHAPES: Record<string, { jsx: string; has: string[]; not?: string[] }> = {
   },
   'spread on a DOM element that builds JSX bails to h()': {
     jsx: '<div {...{ render: () => <For each={items}>{(x) => x}</For> }}>t</div>',
-    has: ['<div {...{ render: () => <For each={_rp(() => items())}>'],
+    has: ['<div {..._wrapSpread({ render: () => <For each={_rp(() => items())}>'],
     not: ['_tpl(', '_applyProps('],
   },
 }
@@ -200,7 +200,6 @@ describe.runIf(nativeTransform !== null)('JSX in an attribute value: the native 
 
 describe('rocketstyle collapse: a peeled handler that builds JSX follows the handler rule', () => {
   const SITE = { templateHtml: '<button>Save</button>', lightClass: 'l', darkClass: 'd', rules: ['.l{}', '.d{}'], ruleKey: 'rk' }
-  const MODE = { name: 'useMode', source: '@pyreon/ui-core' }
 
   it('`__rsCollapseH` keeps a bare signal prop bare and an explicit read as written, in both backends', () => {
     const key = rocketstyleCollapseKey('Button', {}, 'Save')
@@ -208,7 +207,7 @@ describe('rocketstyle collapse: a peeled handler that builds JSX follows the han
       `import { signal } from '@pyreon/reactivity'\nconst count = signal(0)\n` +
       `export const C = () => <Button onClick={() => open(<Dialog v={count} w={count()} />)}>Save</Button>`
     const js = transformJSX_JS(src, 'collapse.tsx', {
-      collapseRocketstyle: { candidates: new Set(['Button']), sites: new Map([[key, SITE]]), mode: MODE } as never,
+      collapseRocketstyle: { candidates: new Set(['Button']), sites: new Map([[key, SITE]]), modeContext: { name: 'context', source: '@pyreon/ui-core' } } as never,
     }).code
     expect(js).toContain('__rsCollapseH(')
     expect(js).toContain('open(<Dialog v={count} w={count()} />)')
@@ -219,7 +218,7 @@ describe('rocketstyle collapse: a peeled handler that builds JSX follows the han
         false,
         null,
         false,
-        { candidates: ['Button'], sites: { [key]: SITE }, mode: MODE },
+        { candidates: ['Button'], sites: { [key]: SITE }, modeContext: { name: 'context', source: '@pyreon/ui-core' } },
       ).code
       expect(rs).toBe(js)
     }

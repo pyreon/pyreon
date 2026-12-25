@@ -47,7 +47,7 @@ describe('createResumeStore', () => {
     expect([...s.map.keys()][0]).toMatch(/^pyreon-upload:/)
   })
 
-  it('an entry older than maxAge (default seven days) is removed, not loaded', () => {
+  it('an entry older than maxAgeMs (default seven days) is removed, not loaded', () => {
     const s = memoryStorage()
     let now = 0
     const store = createResumeStore(s, { now: () => now })
@@ -59,11 +59,22 @@ describe('createResumeStore', () => {
     now += 1
     expect(store.load(f)).toBeUndefined()
     expect(s.map.size).toBe(0)
-    const short = createResumeStore(s, { maxAge: 10, now: () => now })
+    const short = createResumeStore(s, { maxAgeMs: 10, now: () => now })
 
     short.save(f, 'y')
     now += 11
     expect(short.load(f)).toBeUndefined()
+  })
+
+  it('stops for a lifetime under the name `maxAge`, which would keep the state for the default seven days', () => {
+    expect(() => createResumeStore(memoryStorage(), { maxAge: 10 } as object)).toThrow('[Pyreon] createResumeStore: `maxAge` is `maxAgeMs` (still milliseconds): rename the option.')
+
+    vi.stubEnv('NODE_ENV', 'production')
+    try {
+      expect(() => createResumeStore(memoryStorage(), { maxAge: 10 } as object)).toThrow(/^\[Pyreon\] maxAge$/)
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 
   it('a corrupt entry (not JSON, no time, no state) is removed', () => {
@@ -171,6 +182,26 @@ describe('the queue and its resume store', () => {
     await flush()
     t.calls[0]!.ctx.saveResumeState({ part: 3 })
     up.cancel(a!.id)
+    up.retry(a!.id)
+    await flush()
+    expect(t.calls[1]!.ctx.resumeState).toBeUndefined()
+    up.dispose()
+  })
+
+  it('a transport that saves `undefined` drops the state: from the store and for the next try', async () => {
+    const s = memoryStorage()
+    const t = fakeTransport()
+    const onResumeState = vi.fn()
+    const up = createUploader({ transport: t.transport, resume: createResumeStore(s), onResumeState })
+    const [a] = up.add([fileOf()])
+
+    await flush()
+    t.calls[0]!.ctx.saveResumeState({ part: 3 })
+    t.calls[0]!.ctx.saveResumeState(undefined)
+    expect(s.map.size).toBe(0)
+    expect(onResumeState.mock.calls).toEqual([[a, { part: 3 }], [a, undefined]])
+    t.calls[0]!.reject(uploadError('server', 'gone', { status: 404 }))
+    await flush()
     up.retry(a!.id)
     await flush()
     expect(t.calls[1]!.ctx.resumeState).toBeUndefined()

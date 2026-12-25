@@ -1,5 +1,5 @@
 import type { ComponentFn, VNodeChild } from '@pyreon/core'
-import { ErrorBoundary, h, lazy, registerErrorHandler } from '@pyreon/core'
+import { ErrorBoundary, h, lazy, registerErrorHandler, Suspense } from '@pyreon/core'
 import { useHead } from '@pyreon/head'
 import { NotFoundBoundary, notFound, redirect, RouterView } from '@pyreon/router'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
@@ -180,7 +180,7 @@ describe('createHandler — a page that showed a boundary fallback is not cached
     // the fallback (carried as a script string) in (#5185).
     const html = await res.text()
     expect(html).toContain('<h1>page</h1>')
-    expect(html).toMatch(/<!--\/\$--><!--pyreon-l:\d+--><template>[\s\S]*?<\/template><script>\(function\(i,k,s,h\)\{/)
+    expect(html).toMatch(/<!--\/\$--><!--pyreon-l:\d+--><template>[\s\S]*?<\/template><script>\(function\(i,k,s\)\{/)
     expect(html).toContain(
       '<template><!--$--><!--pyreon-eb:Error:late%20failure--><p id="fb">fallback</p><!--/$--></template><script>',
     )
@@ -385,7 +385,7 @@ describe('prerender — a page that showed a boundary fallback is not written', 
         const result = await prerender({ handler: createHandler({ App, routes, mode }), paths: ['/', '/fine'], outDir })
         expect(result.pages).toBe(1)
         expect(result.errors.map((e) => e.path)).toEqual(['/'])
-        expect(String((result.errors[0]!.error as Error).message)).toContain('was not prerendered: a component threw')
+        expect(String((result.errors[0]!.error as Error).message)).toContain('was not prerendered: a part of the page is missing. A component threw')
         expect(existsSync(`${outDir}/index.html`)).toBe(false)
         expect(existsSync(`${outDir}/fine/index.html`)).toBe(true)
       } finally {
@@ -393,6 +393,40 @@ describe('prerender — a page that showed a boundary fallback is not written', 
       }
     })
   }
+})
+
+describe('prerender — a page with a part that was not ready in time', () => {
+  test('is an error with its path, and not written', async () => {
+    const { existsSync } = await import('node:fs')
+    const { rm } = await import('node:fs/promises')
+    const { prerender } = await import('../ssg')
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const part = (ms: number): ComponentFn => () =>
+      h(Suspense, { fallback: h('i', null, 'wait') }, h((async () => {
+        await new Promise((resolve) => setTimeout(resolve, ms))
+
+        return h('p', null, 'part')
+      }) as never, null))
+    const handler = createHandler({
+      App: () => h(RouterView, null),
+      routes: [
+        { path: '/slow', component: part(100) },
+        { path: '/fast', component: part(1) },
+      ],
+      mode: 'stream',
+      suspenseTimeoutMs: 20,
+    })
+    const outDir = `/tmp/pyreon-ssg-late-part-${Date.now()}`
+    try {
+      const result = await prerender({ handler, paths: ['/slow', '/fast'], outDir })
+      expect([result.pages, result.errors.map((e) => e.path)]).toEqual([1, ['/slow']])
+      expect(String(result.errors[0]!.error)).toContain('/slow was not prerendered: a part of the page is missing')
+      expect([existsSync(`${outDir}/slow/index.html`), existsSync(`${outDir}/fast/index.html`)]).toEqual([false, true])
+    } finally {
+      warn.mockRestore()
+      await rm(outDir, { recursive: true, force: true })
+    }
+  })
 })
 
 // #5205 review: a component that fails after its boundary was released (the
@@ -422,7 +456,7 @@ describe('stream — a failure after the boundary released its children is never
     const res = await createHandler({ App, routes, mode: 'stream' })(new Request('http://localhost/'))
     const html = await res.text()
     expect(res.status).toBe(200)
-    expect(html).toMatch(/<!--pyreon-l:\d+--><template>[\s\S]*?<\/template><script>\(function\(i,k,s,h\)\{/)
+    expect(html).toMatch(/<!--pyreon-l:\d+--><template>[\s\S]*?<\/template><script>\(function\(i,k,s\)\{/)
     expect(html).toMatch(/<template><!--\$-->(?:<!--[^>]*-->)?<p>route error page<\/p><!--\/\$--><\/template><script>/)
   })
 

@@ -21,11 +21,9 @@
  *
  *  - **`non-literal-revalidate-export`** (PR I limitation): a route
  *    file exports `export const revalidate = TTL` (variable reference)
- *    or `export const revalidate = ...` (expression). The literal-
- *    capture path in `extractLiteralExport` skips non-literals — the
- *    manifest's revalidate entry is omitted, platform-driven ISR is
- *    silently unconfigured for that route. The audit catches this so
- *    users inline the literal (`export const revalidate = 60`).
+ *    or `export const revalidate = ...` (expression). Zero cannot read
+ *    such a value without running the module, so it is a build error.
+ *    The audit says it earlier.
  *
  * Real-app coverage:
  *   - Per-code synthetic-fixture tests in `tests/ssg-audit.test.ts`
@@ -43,6 +41,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import ts from 'typescript'
+import { isBuildOutput } from './build-output'
 import { assertClassicTs } from './ts'
 
 export type SsgFindingCode =
@@ -109,7 +108,7 @@ function findMonorepoRoot(startDir: string): string | null {
 /**
  * Walk a directory looking for files under any `routes/` subdirectory.
  * fs-router treats files under `src/routes/` as routes; we mirror the
- * convention. Skips node_modules / lib / dist / test directories.
+ * convention. Skips node_modules, build output and test directories.
  */
 function findRouteFiles(rootDir: string, out: string[], depth = 0): void {
   if (depth > 12) return
@@ -121,7 +120,7 @@ function findRouteFiles(rootDir: string, out: string[], depth = 0): void {
   }
   for (const name of entries) {
     if (name.startsWith('.')) continue
-    if (name === 'node_modules' || name === 'lib' || name === 'dist') continue
+    if (name === 'node_modules' || isBuildOutput(rootDir, name, entries)) continue
     if (name === '__tests__' || name === 'tests') continue
     const full = join(rootDir, name)
     let isDir = false
@@ -433,12 +432,9 @@ function detectDynamicRouteMissingGetStaticPaths(
 /**
  * 3) `export const revalidate = X` where X is NOT a pure literal.
  *
- * PR I's `extractLiteralExport` skips re-export forms (`const x = 60;
- * export { x as revalidate }`) and non-literal expressions
- * (`export const revalidate = TTL` where TTL is a const elsewhere). The
- * manifest emission skips the entry silently — user thinks ISR is wired
- * but `_pyreon-revalidate.json` is missing the path. The audit catches
- * the syntactic shape and warns.
+ * Zero reads the value from the syntax tree, so it cannot follow a
+ * reference (`export const revalidate = TTL`) or an expression: a build
+ * error. The audit catches the syntactic shape and warns earlier.
  *
  * Valid literals: NumericLiteral (`60`), FalseKeyword (`false`).
  * Anything else — Identifier reference, BinaryExpression, CallExpression,

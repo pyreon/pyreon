@@ -1,22 +1,24 @@
 import type { Computed } from '@pyreon/reactivity'
 import { computed } from '@pyreon/reactivity'
-import type { FormState, ValidationError } from './types'
+import type { FormState, FieldError } from './types'
 
 // Dev-time counter sink. See packages/internals/perf-harness/COUNTERS.md.
 const _countSink = globalThis as { __pyreon_count__?: (name: string, n?: number) => void }
 
 export interface FormStateSummary<TValues extends Record<string, unknown>> {
-  isSubmitting: boolean
+  pending: boolean
   isValidating: boolean
   isValid: boolean
   isDirty: boolean
   submitCount: number
   isSubmitted: boolean
   isSubmitSuccessful: boolean
-  submitError: unknown
+  /** What the submit failed with, or `undefined`. What is wrong with the fields is `errors`. */
+  error: unknown
   touchedFields: Partial<Record<keyof TValues, boolean>>
   dirtyFields: Partial<Record<keyof TValues, boolean>>
-  errors: Partial<Record<keyof TValues, ValidationError>>
+  /** What is wrong with the fields, by name. What the submit failed with is `error`. */
+  errors: Partial<Record<keyof TValues, FieldError>>
 }
 
 /**
@@ -26,11 +28,11 @@ export interface FormStateSummary<TValues extends Record<string, unknown>> {
  *
  * @example
  * const state = useFormState(form)
- * // state() => { isSubmitting, isValid, isDirty, errors, ... }
+ * // state() => { pending, isValid, isDirty, errors, ... }
  *
  * @example
  * // Use a selector for fine-grained reactivity
- * const canSubmit = useFormState(form, (s) => s.isValid && !s.isSubmitting)
+ * const canSubmit = useFormState(form, (s) => s.isValid && !s.pending)
  */
 export function useFormState<TValues extends Record<string, unknown>>(
   form: FormState<TValues>,
@@ -50,7 +52,7 @@ export function useFormState<TValues extends Record<string, unknown>, R>(
   // Pre-fix, `buildSummary()` always iterated every field (`for (const key of
   // Object.keys(form.fields))`) building touched/dirty/errors maps even if
   // the selector only read `isValid`. Result: a button gated on
-  // `s => s.isValid && !s.isSubmitting` re-ran on EVERY field write, scanning
+  // `s => s.isValid && !s.pending` re-ran on EVERY field write, scanning
   // 10k field signals each time (verified against the forms-stress benchmark:
   // `form.formStateScan.fieldsRead = 10000` for both no-selector AND
   // selector reads).
@@ -58,7 +60,7 @@ export function useFormState<TValues extends Record<string, unknown>, R>(
   // Fix: replace the eager-scan summary with a getter-backed object whose
   // map properties (touchedFields, dirtyFields, errors) are atomic computeds
   // — they only materialize when the selector reads them. Scalar properties
-  // (isValid, isSubmitting, etc.) are direct signal reads via getters; only
+  // (isValid, pending, etc.) are direct signal reads via getters; only
   // the signal the selector touches gets tracked.
   //
   // Backward-compat: the no-selector path materializes the full summary
@@ -74,8 +76,8 @@ export function useFormState<TValues extends Record<string, unknown>, R>(
   const _atoms = getOrCreateAtoms(form)
 
   const summary = {
-    get isSubmitting() {
-      return form.isSubmitting()
+    get pending() {
+      return form.pending()
     },
     get isValidating() {
       return form.isValidating()
@@ -95,8 +97,8 @@ export function useFormState<TValues extends Record<string, unknown>, R>(
     get isSubmitSuccessful() {
       return form.isSubmitSuccessful()
     },
-    get submitError() {
-      return form.submitError()
+    get error() {
+      return form.error()
     },
     get touchedFields() {
       return _atoms.touchedFields()
@@ -133,14 +135,14 @@ export function useFormState<TValues extends Record<string, unknown>, R>(
     const errors = summary.errors
     const dirtyFields = summary.dirtyFields
     return {
-      isSubmitting: summary.isSubmitting,
+      pending: summary.pending,
       isValidating: summary.isValidating,
       isValid: Object.keys(errors).length === 0,
       isDirty: Object.keys(dirtyFields).length > 0,
       submitCount: summary.submitCount,
       isSubmitted: summary.isSubmitted,
       isSubmitSuccessful: summary.isSubmitSuccessful,
-      submitError: summary.submitError,
+      error: summary.error,
       touchedFields: summary.touchedFields,
       dirtyFields,
       errors,
@@ -159,7 +161,7 @@ export function useFormState<TValues extends Record<string, unknown>, R>(
 interface FormAtoms<TValues extends Record<string, unknown>> {
   touchedFields: Computed<Partial<Record<keyof TValues, boolean>>>
   dirtyFields: Computed<Partial<Record<keyof TValues, boolean>>>
-  errors: Computed<Partial<Record<keyof TValues, ValidationError>>>
+  errors: Computed<Partial<Record<keyof TValues, FieldError>>>
 }
 
 const _atomsCache = new WeakMap<object, FormAtoms<Record<string, unknown>>>()

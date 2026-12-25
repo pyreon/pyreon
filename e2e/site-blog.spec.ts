@@ -1,7 +1,7 @@
 import { expect, type Browser, type Page, test } from '@playwright/test'
 import { type ChildProcess, spawn } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { join, relative, resolve } from 'node:path'
 import blogCopy from '../docs/src/site/content/pages/channels/blog.json'
 import { auditContrast, SITE_WIDTHS } from './site-audit'
 import { waitForIsland, waitForNav } from './site-islands'
@@ -13,7 +13,8 @@ import { waitForIsland, waitForNav } from './site-islands'
  *   - docs/dist-scheduled, built on 12 Nov 2026, before the first post's
  *     date: no post is published. The index still has its hero, every post
  *     under "Up next" (not linked) and the subscribe strip; no post has a
- *     page, a feed item, a sitemap entry or its URL anywhere in the build.
+ *     page, a feed item, a sitemap entry or its URL anywhere in the build,
+ *     except where a docs page links to a post that is out today.
  *     Served here on its own port by the same static server.
  *   - docs/dist (the served build, every post published): the featured post,
  *     the tag filter, and a post's rail (table of contents, copy link), bench
@@ -23,6 +24,7 @@ const ROOT = resolve(__dirname, '..')
 const DIST = resolve(ROOT, 'docs/dist')
 const SCHEDULED = resolve(ROOT, 'docs/dist-scheduled')
 const POSTS_DIR = resolve(ROOT, 'docs/src/content/blog')
+const DOCS_DIR = resolve(ROOT, 'docs/src/content/docs')
 const SCHEDULED_PORT = 5192
 const SCHEDULED_URL = `http://localhost:${SCHEDULED_PORT}`
 const WIDTHS = SITE_WIDTHS
@@ -36,6 +38,14 @@ function front(slug: string): { slug: string; title: string; description: string
   const get = (key: string) => src.match(new RegExp(`^${key}: (.+)$`, 'm'))?.[1] ?? ''
   return { slug, title: JSON.parse(get('title')) as string, description: JSON.parse(get('description')) as string, date: get('date') }
 }
+const docsText = readdirSync(DOCS_DIR, { recursive: true, encoding: 'utf8' })
+  .filter((f) => f.endsWith('.md'))
+  .map((f) => readFileSync(join(DOCS_DIR, f), 'utf8'))
+  .join('\n')
+/** The posts a docs page links to by hand: a build of any date has that link. */
+const linkedFromDocs = slugs.filter((slug) => new RegExp(`\\]\\(/blog/${slug}[)#]`).test(docsText))
+/** Finds the URL of one of these posts. */
+const urlOf = (posts: string[]) => new RegExp(`/blog/(${posts.join('|')})(?![\\w-])`)
 /** How many scheduled posts the index shows as cards, read from the module that decides it (the spec cannot import app code). */
 const UP_NEXT_CARDS = Number(/UP_NEXT_CARDS = (\d+)/.exec(readFileSync(resolve(ROOT, 'docs/src/blog/planned.ts'), 'utf8'))?.[1])
 
@@ -103,8 +113,17 @@ test.describe('a build before the first post (docs/dist-scheduled)', () => {
       const res = await fetch(`${SCHEDULED_URL}/blog/${slug}`)
       expect(res.status, `/blog/${slug}`).toBe(404)
     }
-    const urls = new RegExp(`/blog/(${slugs.join('|')})\\b`)
-    for (const f of textFiles(SCHEDULED)) expect(readFileSync(f, 'utf8').match(urls)?.[0], f).toBeUndefined()
+    const anyPost = urlOf(slugs)
+    const notLinked = urlOf(slugs.filter((slug) => !linkedFromDocs.includes(slug)))
+    for (const f of textFiles(SCHEDULED)) {
+      const ofTheBlog = /^(?:blog\/|sitemap)/.test(relative(SCHEDULED, f))
+      expect(readFileSync(f, 'utf8').match(ofTheBlog ? anyPost : notLinked)?.[0], f).toBeUndefined()
+    }
+  })
+
+  test('a docs page links only to posts that are out today', () => {
+    const today = new Date().toISOString().slice(0, 10)
+    expect(linkedFromDocs.map(front).filter(({ date }) => date > today)).toEqual([])
   })
 
   test('/blog shows the hero, the soonest posts under "Up next" (not linked), the count of the rest and the subscribe strip', async ({ page }) => {

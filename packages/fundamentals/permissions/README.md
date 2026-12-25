@@ -43,7 +43,7 @@ function PostActions(props: { post: Post }) {
 }
 
 // Provide via context (recommended for SSR / testing isolation)
-;<PermissionsProvider instance={can}>
+;<PermissionsProvider value={can}>
   <App />
 </PermissionsProvider>
 ```
@@ -66,7 +66,7 @@ function PostActions(props: { post: Post }) {
 ### `PermissionsProvider` / `usePermissions()`
 
 ```tsx
-<PermissionsProvider instance={can}>
+<PermissionsProvider value={can}>
   <App />
 </PermissionsProvider>
 
@@ -76,7 +76,7 @@ function ProtectedRoute() {
 }
 ```
 
-`usePermissions()` throws if used outside a `<PermissionsProvider>`. The provider is marked `nativeCompat` so it works correctly under `@pyreon/{react,preact,vue,solid}-compat`.
+`providePermissions(can)` does the same from the body of a component. `usePermissions()` throws if used outside a `<PermissionsProvider>`. The provider is marked `nativeCompat` so it works correctly under `@pyreon/{react,preact,vue,solid}-compat`.
 
 ## Permission values
 
@@ -147,6 +147,10 @@ can.patch({
 })
 ```
 
+## Sign-out
+
+`resetScope('user')` (from `@pyreon/reactivity`) takes ALL grants away, the initial ones too: nothing is granted until you `set()` the next user's. A set every user of the browser shares stays with `createPermissions(flags, { perUser: false })`.
+
 ## SSR / testing isolation
 
 Per-request permissions via the provider:
@@ -156,7 +160,7 @@ Per-request permissions via the provider:
 const can = createPermissions(fromRole(req.user.role))
 
 renderToString(
-  <PermissionsProvider instance={can}>
+  <PermissionsProvider value={can}>
     <App />
   </PermissionsProvider>,
 )

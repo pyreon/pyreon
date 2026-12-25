@@ -4,8 +4,10 @@ import type {
   CallExprRecognizer,
   CallRecognizer,
   CompilerPlugin,
+  ExtItemSpec,
   ExtPayload,
   MemberCallLowering,
+  ModuleParseContext,
   ReceiverLowering,
   ReceiverSite,
   TypeIR,
@@ -140,10 +142,32 @@ const handleCall = (method: string): MemberCallLowering => ({
       : undefined,
 })
 
+const NO_SEARCH = 'it is the `search` of a route, which does not run on iOS/Android. Check the values where the page reads the query.'
+
+/** `const search = defineSearch(…)`: the `search` of a route. The route table names it as left out on iOS/Android. */
+const recognizeSearch = (node: AstNode, ctx: ModuleParseContext): ExtItemSpec | undefined => {
+  const declaration = (node.type === 'ExportNamedDeclaration' ? node.declaration : node) as AstNode | null | undefined
+  const [own, ...others] = (declaration?.type === 'VariableDeclaration' ? declaration.declarations : []) as readonly AstNode[]
+  const id = own?.id as (AstNode & { name?: string }) | undefined
+  const callee = (own?.init as AstNode | null | undefined)?.callee as (AstNode & { name?: string }) | undefined
+  if (others.length > 0 || id?.type !== 'Identifier' || callee?.type !== 'Identifier') return undefined
+  const from = ctx.binding(callee.name!)
+
+  return from?.kind === 'import' && from.module === '@pyreon/router' && /^(?:define|lazy)Search$/.test(from.name) ? { type: 'search', name: id.name!, noValue: NO_SEARCH } : undefined
+}
+
 export const routerPlugin: CompilerPlugin = {
   name: '@pyreon/router',
   apiVersion: 2,
   modules: ['@pyreon/router'],
+  exportRoles: {
+    createRouter: 'router',
+    useRouter: 'router-handle',
+    useNavigate: 'navigate',
+    redirect: 'redirect',
+    notFound: 'not-found',
+    routerTabs: 'definition',
+  },
   calls: {
     useNavigate: () => ({ type: 'navigate', payload: { hook: 'navigate' } }),
     // `const router = useRouter()` → a handle with push / replace / back / forward. Other members of the web Router
@@ -154,6 +178,8 @@ export const routerPlugin: CompilerPlugin = {
   },
   patternCalls: { useParams: recognizePattern, useLoaderData: recognizeLoader },
   callExprs: recognizeImmediateLoaderCall,
+  topLevel: recognizeSearch,
+  items: { search: { swift: () => [], kotlin: () => [] } },
   memberCalls: { push: handleCall('push'), replace: handleCall('replace') },
   receivers: { loader: loaderReceiver },
   decls: {
@@ -175,6 +201,7 @@ export const routerPlugin: CompilerPlugin = {
     params: {
       legacyKind: 'router-hook',
       usesRouter: true,
+      snapshot: true,
       swift: (decl, ctx) =>
         `private var ${ctx.ident(decl.name)}: [String: String] { useParams(router: pyreonRouter) }`,
       kotlin: (decl, ctx) => `val ${ctx.ident(decl.name)} = useParams()`,
@@ -182,6 +209,7 @@ export const routerPlugin: CompilerPlugin = {
     loader: {
       legacyKind: 'useLoaderData',
       usesRouter: true,
+      snapshot: true,
       // Non-optional: the root gate (Swift) / early return (Kotlin) guarantees the data exists before any read.
       swift: (decl, ctx) =>
         `private var ${ctx.ident(decl.name)}: ${loaderTypeText(decl.payload.type as unknown as TypeIR, ctx)} { useLoaderData(router: pyreonRouter)! }`,
@@ -201,6 +229,7 @@ export const routerPlugin: CompilerPlugin = {
       legacyKind: 'params-destructure',
       legacyName: false,
       usesRouter: true,
+      snapshot: true,
       swift: (decl, ctx) =>
         (decl.payload.params as unknown as { key: string; local: string }[])
           .map(

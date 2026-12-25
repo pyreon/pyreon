@@ -13,10 +13,10 @@ export const toastStyles = /* css */ `
 
 .pyreon-toast {
   pointer-events: auto;
-  background: #fff;
-  color: #1a1a1a;
+  background: var(--pyreon-toast-bg, var(--pyreon-bg, #fff));
+  color: var(--pyreon-toast-fg, var(--pyreon-fg, #1a1a1a));
   padding: 12px 16px;
-  border-radius: 8px;
+  border-radius: var(--pyreon-toast-radius, var(--pyreon-radius, 8px));
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
   display: flex;
   align-items: center;
@@ -68,22 +68,22 @@ export const toastStyles = /* css */ `
 .pyreon-toast__description {
   font-size: 13px;
   line-height: 1.3;
-  color: #6b7280;
+  color: var(--pyreon-toast-muted, var(--pyreon-muted, #6b7280));
 }
 
 .pyreon-toast__action {
   background: none;
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--pyreon-toast-border, var(--pyreon-border, #e5e7eb));
   border-radius: 4px;
   padding: 4px 8px;
   font-size: 13px;
   cursor: pointer;
-  color: #3b82f6;
+  color: var(--pyreon-toast-accent, var(--pyreon-accent, #3b82f6));
   white-space: nowrap;
 }
 
 .pyreon-toast__action:hover {
-  background: #f3f4f6;
+  background: color-mix(in srgb, var(--pyreon-toast-fg, var(--pyreon-fg, #1a1a1a)) 6%, transparent);
 }
 
 .pyreon-toast__dismiss {
@@ -92,12 +92,12 @@ export const toastStyles = /* css */ `
   cursor: pointer;
   padding: 2px 4px;
   font-size: 16px;
-  color: #9ca3af;
+  color: var(--pyreon-toast-muted, var(--pyreon-muted, #9ca3af));
   line-height: 1;
 }
 
 .pyreon-toast__dismiss:hover {
-  color: #4b5563;
+  color: var(--pyreon-toast-fg, var(--pyreon-fg, #4b5563));
 }
 
 @media (prefers-reduced-motion: reduce) {

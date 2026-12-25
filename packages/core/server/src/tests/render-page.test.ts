@@ -7,9 +7,9 @@
  * request-locals bridging, 404 status via the notFoundComponent chain, and
  * routeModules extraction.
  */
-import type { ComponentFn } from '@pyreon/core'
-import { h } from '@pyreon/core'
-import { createRouter, lazy, redirect, RouterView, useLoaderData } from '@pyreon/router'
+import type { ComponentFn, VNodeChild } from '@pyreon/core'
+import { ErrorBoundary, h } from '@pyreon/core'
+import { createRouter, lazy, notFound, NotFoundBoundary, redirect, RouterView, useLoaderData } from '@pyreon/router'
 import { useRequestLocals } from '../middleware'
 import { renderPage } from '../render-page'
 
@@ -184,6 +184,29 @@ describe('renderPage — unmatched', () => {
     const router = makeRouter([{ path: '/', component: Page }], '/nope')
     const result = await renderPage(() => h(RouterView, null), router as never, '/nope')
     expect(result.kind).toBe('html')
+  })
+
+  test('caughtError says whether a fallback stands for an error or for notFound()', async () => {
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const boom = new Error('boom')
+    const Crash: ComponentFn = () => {
+      throw boom
+    }
+    const Missing: ComponentFn = () => notFound()
+    const crashed = h(ErrorBoundary, { fallback: () => h('p', null, 'crashed') }, h(Crash, null))
+    const missing = h(NotFoundBoundary, { fallback: () => h('p', null, 'missing') }, h(Missing, null))
+    const render = async (...parts: VNodeChild[]) => {
+      const router = makeRouter([{ path: '/', component: () => h('main', null, ...parts) }], '/')
+      const result = await renderPage(() => h(RouterView, null), router as never, '/')
+
+      return result.kind === 'html' ? [result.status, result.showedFallback, result.caughtError] : result.kind
+    }
+
+    expect(await render('ok')).toEqual([200, false, null])
+    expect(await render(missing)).toEqual([404, true, null])
+    expect(await render(crashed)).toEqual([200, true, { error: boom }])
+    expect(await render(missing, crashed)).toEqual([404, true, { error: boom }])
+    quiet.mockRestore()
   })
 
   test('notFoundComponent chain renders with status 404', async () => {

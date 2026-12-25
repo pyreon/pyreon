@@ -11,11 +11,11 @@
 //
 // MEMBER NAMES AND TRANSITION SEMANTICS MIRROR `PyreonPayments` EXACTLY:
 //
-//   products          [PyreonProduct]  -> PyreonProduct[]
-//   ownedProductIds   Set<String>      -> ReadonlySet<string>
-//   purchasing        String?          -> string | null   (the compiler's
+//   products          [PyreonProduct]  -> () => PyreonProduct[]
+//   ownedProductIds   Set<String>      -> () => ReadonlySet<string>
+//   purchasing        String?          -> () => string | null   (the compiler's
 //                       SERVICE_OPTIONAL_FIELDS types it `string`)
-//   error             Error?           -> string | null
+//   error             Error?           -> () => string | undefined
 //   owns(id)          convenience membership read
 //   the transitions   productsStarted / productsLoaded / productsFailed /
 //                     purchaseStarted / purchaseSucceeded / purchaseFailed /
@@ -60,6 +60,7 @@
 //     carrying a number here would diverge from what native can render.
 
 import { batch, signal, type Signal } from '@pyreon/reactivity'
+import { _lasting } from '@pyreon/reactivity/internal'
 
 /** An in-app product — id + display name + pre-formatted localized price. */
 export interface PyreonProduct {
@@ -119,13 +120,13 @@ export interface PyreonPaymentActions {
 /** Purchase-state handle. Mirrors the native `PyreonPayments`. */
 export interface UsePaymentsResult {
   /** The available products (loaded from the store). */
-  readonly products: PyreonProduct[]
+  products: () => PyreonProduct[]
   /** Product ids the user owns (purchased or restored). Only grows. */
-  readonly ownedProductIds: ReadonlySet<string>
+  ownedProductIds: () => ReadonlySet<string>
   /** The product id of the latest purchase while it runs, or `null` when idle. */
-  readonly purchasing: string | null
-  /** The latest failure, or `null`. Cleared only as the `usePayments` contract states — never by a stale result. */
-  readonly error: string | null
+  purchasing: () => string | null
+  /** The latest failure, or `undefined`. Cleared only as the `usePayments` contract states — never by a stale result. */
+  error: () => string | undefined
   /** Convenience: does the user own `productId`? */
   owns(productId: string): boolean
   /** Begin a catalog load. Report its result with the token. */
@@ -201,7 +202,7 @@ interface PaymentSignals {
   products: Signal<PyreonProduct[]>
   owned: Signal<ReadonlySet<string>>
   purchasing: Signal<string | null>
-  error: Signal<string | null>
+  error: Signal<string | undefined>
 }
 
 /** The token each result method takes: the warning names what the METHOD expected, whatever was passed. */
@@ -254,7 +255,7 @@ function createTransitions({ products, owned, purchasing, error }: PaymentSignal
   }
   const clearError = (): void => {
     errorOwner = null
-    error.set(null)
+    error.set(undefined)
   }
   const own = (ids: readonly string[]): void => {
     owned.set(new Set([...owned.peek(), ...ids]))
@@ -343,28 +344,24 @@ function createTransitions({ products, owned, purchasing, error }: PaymentSignal
  * `usePayments` story. See the header for the exact native mirror contract.
  */
 export function usePayments(): UsePaymentsResult {
+  return _lasting(usePayments, null, makePayments)
+}
+
+function makePayments(): UsePaymentsResult {
   const signals: PaymentSignals = {
     products: signal<PyreonProduct[]>([]),
     owned: signal<ReadonlySet<string>>(new Set()),
     purchasing: signal<string | null>(null),
-    error: signal<string | null>(null),
+    error: signal<string | undefined>(undefined),
   }
   const { transitions, reportMissingStore } = createTransitions(signals)
   let actions: PyreonPaymentActions | null = null
 
   return {
-    get products() {
-      return signals.products()
-    },
-    get ownedProductIds() {
-      return signals.owned()
-    },
-    get purchasing() {
-      return signals.purchasing()
-    },
-    get error() {
-      return signals.error()
-    },
+    products: signals.products,
+    ownedProductIds: signals.owned,
+    purchasing: signals.purchasing,
+    error: signals.error,
     owns(productId) {
       return signals.owned().has(productId)
     },

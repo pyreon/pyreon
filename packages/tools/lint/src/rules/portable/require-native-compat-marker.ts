@@ -7,16 +7,15 @@ import { isPortablePath, portablePathsFrom } from '../../utils/portable-paths'
  * `nativeCompat()` marker.
  *
  * The `*-compat` JSX runtimes wrap every user component in
- * `wrapCompatComponent` so React/Preact/Vue/Solid-style state semantics work
- * inside Pyreon's mount pipeline. A component whose body calls `provide()` or
- * `onMount()` then has its setup running in the WRAPPER's accessor rather than
- * Pyreon's setup frame: the provide lands in a context stack that is torn down,
- * and effects re-run without live signal access.
+ * `wrapCompatComponent`, because a component of their framework runs its body
+ * again with each render. In React and Preact mode that also happens to a
+ * Pyreon component nobody marked: when its parent renders again, and when a
+ * signal changes that its body reads. `onMount()`, `effect()` and the other
+ * hooks then end and start again, and a signal made in the body goes back to
+ * its first value. A marked component runs its body once.
  *
- * What makes this worth a static rule is that it is invisible to unit tests.
- * A synchronous mount preserves the provided context even when wrapped, so the
- * obvious test passes; the failure needs a second render cycle, and the repo
- * currently catches it with exactly one e2e.
+ * What makes this worth a static rule is that the obvious test passes: with a
+ * single render nothing is wrong. It takes a second one to see it.
  *
  * `nativeCompat(Component)` routes the component through `h(type, props)`
  * directly and costs one call.
@@ -29,7 +28,7 @@ export const requireNativeCompatMarker: Rule = {
     id: 'pyreon/require-native-compat-marker',
     category: 'portable',
     description:
-      'A component using `provide()` / `onMount()` without `nativeCompat()` breaks under the compat JSX runtimes — its setup runs in the wrapper, not Pyreon’s setup frame, and unit tests cannot see it.',
+      'A component using `provide()` / `onMount()` without `nativeCompat()` — in a React or Preact compat app its body runs again with each render, so its hooks start again and a signal made in it loses its value. A test that renders once cannot see it.',
     severity: 'warn',
     optIn: true,
     fixable: false,
@@ -74,7 +73,7 @@ export const requireNativeCompatMarker: Rule = {
       if (found === null) return
 
       context.report({
-        message: `\`${name}\` calls \`${found}()\` at setup but nothing in this file marks a component with \`nativeCompat()\`. Under the \`*-compat\` JSX runtimes every component is wrapped, so this setup runs in the wrapper's accessor instead of Pyreon's setup frame — the provide lands in a torn-down context stack and effects lose live signal access. A synchronous mount still passes, which is why unit tests do not catch it. Wrap the export: \`export default nativeCompat(${name})\`.`,
+        message: `\`${name}\` calls \`${found}()\` at setup but nothing in this file marks a component with \`nativeCompat()\`. In a React or Preact compat app the body of an unmarked component runs again when its parent renders again, and when a signal changes that the body reads: its hooks and effects start again, and a signal made in it goes back to its first value. A test that renders once does not see it. Wrap the export: \`export default nativeCompat(${name})\`.`,
         span: getSpan(id),
       })
     }

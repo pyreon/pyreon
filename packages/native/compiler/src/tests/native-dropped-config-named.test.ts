@@ -61,6 +61,30 @@ export function App() {
     expect(w.filter((m) => m.includes('useQuery'))).toEqual([])
   })
 
+  it('useQuery / useInfiniteQuery: `transfer` is silent, because it is about the server-rendered page only', () => {
+    const one = `import { useQuery } from '@pyreon/query'
+type Todo = { id: number; title: string }
+export function App() {
+  const q = useQuery<Todo>(() => ({ queryKey: ['t'], queryFn: () => fetch('https://x/t').then((r) => r.json()), transfer: false }))
+  return <Text>{q.data()?.title ?? ''}</Text>
+}`
+    const pages = `import { useInfiniteQuery } from '@pyreon/query'
+type Page = { items: string[]; next: string | undefined }
+export function App() {
+  const q = useInfiniteQuery<Page>(() => ({ queryKey: ['p'], queryFn: ({ pageParam }) => fetch(\`https://x/p?c=\${pageParam}\`).then((r) => r.json()), initialPageParam: '0', getNextPageParam: (last) => last.next, transfer: true }))
+  return <Text>{q.isPending() ? 'loading' : 'ready'}</Text>
+}`
+    for (const src of [one, pages]) {
+      expect(warningsOf(src)).toEqual([])
+      // The option changes nothing in the native code either.
+      const without = src.replace(/, transfer: (true|false)/, '')
+      expect(without).not.toBe(src)
+      for (const target of ['swift', 'kotlin'] as const) {
+        expect(transform(src, { target }).code).toBe(transform(without, { target }).code)
+      }
+    }
+  })
+
   it('useForm: a function-reference onSubmit, a non-string initial value and an unknown option are named', () => {
     const w = warningsOf(`import { useForm } from '@pyreon/form'
 import { signal } from '@pyreon/reactivity'

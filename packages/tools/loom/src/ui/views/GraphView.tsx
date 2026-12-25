@@ -121,10 +121,7 @@ export function GraphView(props: { model: ObservatoryModel }) {
         // handler are how SVG content is made operable.
         // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role
         role="button"
-        // Lowercase `tabindex` through a spread: SvgAttributes types only
-        // `tabIndex`, which the runtime writes verbatim as a camelCase
-        // attribute Chromium ignores on SVG (pyreon/pyreon#4466).
-        {...{ tabindex: '-1' }}
+        tabindex={-1}
         aria-label={`${n.id}, depth ${n.depth}${findings ? `, ${findings} finding${findings === 1 ? '' : 's'}` : ''}`}
         onClick={() => m.select(n.id)}
         onKeyDown={(e: KeyboardEvent) => {

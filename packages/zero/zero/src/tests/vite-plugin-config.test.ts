@@ -1,3 +1,8 @@
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import pyreon from '@pyreon/vite-plugin'
+import { resolveConfig } from 'vite'
 import { afterEach, describe, expect, it } from 'vitest'
 
 // `zeroPlugin()` returns Plugin[] — `[mainPlugin]` for non-SSG modes,
@@ -51,6 +56,46 @@ describe('zero vite-plugin config', () => {
     // Nonexistent root — no @pyreon packages found
     const config = await plugin.config({ root: '/tmp/nonexistent-project' })
     expect(config.optimizeDeps.exclude).toEqual([])
+  })
+
+  it('finds the packages of the project when the root is a subfolder of it', async () => {
+    const { zeroPlugin } = await vitePluginModulePromise
+    const project = mkdtempSync(join(tmpdir(), 'pyreon-zero-root-'))
+    const installed = join(project, 'node_modules/@pyreon')
+    mkdirSync(join(installed, 'runtime-server'), { recursive: true })
+    const root = join(project, 'apps/site')
+    // The app has packages of its own, one of them also further up.
+    for (const name of ['charts', 'zero']) {
+      mkdirSync(join(root, 'node_modules/@pyreon', name), { recursive: true })
+    }
+    const config = await getMainPlugin(zeroPlugin()).config({ root })
+    rmSync(project, { recursive: true })
+    expect(config.optimizeDeps.exclude.sort()).toEqual([
+      '@pyreon/charts',
+      '@pyreon/runtime-server',
+      '@pyreon/zero',
+    ])
+  })
+
+  // A package that zero keeps out of the optimizer brings its CommonJS to the browser as it is, unless `pyreon()` names that
+  // library. So `pyreon()` has to find every package that zero finds, whatever the app's own package.json says.
+  it.each([
+    ['a package of the workspace has it', { dependencies: { '@acme/ui': '1.0.0' } }],
+    ['it is a peer dependency', { peerDependencies: { '@pyreon/dnd': '1.0.0' } }],
+  ])('names the CommonJS of an installed package: %s', async (_, manifest) => {
+    const { zeroPlugin } = await vitePluginModulePromise
+    const project = realpathSync(mkdtempSync(join(tmpdir(), 'pyreon-zero-commonjs-')))
+    const put = (folder: string, content: object): void => {
+      mkdirSync(join(project, folder), { recursive: true })
+      writeFileSync(join(project, folder, 'package.json'), JSON.stringify(content))
+    }
+    for (const name of ['@pyreon/dnd', '@atlaskit/pragmatic-drag-and-drop', 'bind-event-listener']) put(`node_modules/${name}`, { name, version: '1.0.0' })
+    put('apps/web', { name: 'web', ...manifest })
+    const root = join(project, 'apps/web')
+    const { optimizeDeps } = await resolveConfig({ root, configFile: false, plugins: [pyreon(), zeroPlugin()] }, 'serve')
+    rmSync(project, { recursive: true })
+    expect(optimizeDeps.exclude).toContain('@pyreon/dnd')
+    expect(optimizeDeps.include).toContain('@pyreon/dnd > @atlaskit/pragmatic-drag-and-drop > bind-event-listener')
   })
 
   it('config() includes define for __ZERO_MODE__ and __ZERO_BASE__', async () => {
@@ -199,7 +244,7 @@ describe('zero vite-plugin config', () => {
       // actually applies; the define must reflect it so startClient's
       // router base matches the served asset prefix. Without this sync
       // a `vite --base=/sub/` build would emit assets at /sub/* but
-      // bake __ZERO_BASE__ = '/', producing broken RouterLink hrefs.
+      // bake __ZERO_BASE__ = '/', producing broken Link hrefs.
       const { zeroPlugin } = await vitePluginModulePromise
       const plugin = getMainPlugin(zeroPlugin())
       const resolved = {
@@ -248,15 +293,15 @@ describe('zero vite-plugin config', () => {
       // + the always-on build-summary plugin (appended LAST in every mode;
       // opt-out via buildSummary: false)
       // + `pyreon-zero:client-flags` (build-time client defines), always 2nd.
-      expect(plugins.map((p: { name: string }) => p.name)).toEqual(['pyreon-zero', 'pyreon-zero:client-flags', 'pyreon-zero-build-summary'])
+      expect(plugins.map((p: { name: string }) => p.name)).toEqual(['pyreon-zero', 'pyreon-zero:client-flags', 'pyreon-zero:route-server-exports', 'pyreon-zero-host-headers', 'pyreon-zero-build-summary'])
     })
 
-    it('mode: "ssg" returns main plugin AND ssg plugin', async () => {
+    it('mode: "ssg" returns main plugin AND ssg plugin AND the preview of a static build', async () => {
       const { zeroPlugin } = await vitePluginModulePromise
       const plugins = zeroPlugin({ mode: 'ssg', image: false, font: false }) as any
       expect(Array.isArray(plugins)).toBe(true)
       // + `pyreon-zero:client-flags` (build-time client defines), always 2nd.
-      expect(plugins.map((p: { name: string }) => p.name)).toEqual(['pyreon-zero', 'pyreon-zero:client-flags', 'pyreon-zero-ssg', 'pyreon-zero-build-summary'])
+      expect(plugins.map((p: { name: string }) => p.name)).toEqual(['pyreon-zero', 'pyreon-zero:client-flags', 'pyreon-zero:route-server-exports', 'pyreon-zero-ssg', 'pyreon-zero-static-preview', 'pyreon-zero-host-headers', 'pyreon-zero-build-summary'])
     })
 
     it('mode: "ssr" returns main plugin AND ssr plugin', async () => {
@@ -272,7 +317,7 @@ describe('zero vite-plugin config', () => {
       // runs before ssr so prerendered files exist when adapter staging
       // copies the client dir.
       // + `pyreon-zero:client-flags` (build-time client defines), always 2nd.
-      expect(plugins.map((p: { name: string }) => p.name)).toEqual(['pyreon-zero', 'pyreon-zero:client-flags', 'pyreon-zero-ssg', 'pyreon-zero-ssr', 'pyreon-zero-build-summary'])
+      expect(plugins.map((p: { name: string }) => p.name)).toEqual(['pyreon-zero', 'pyreon-zero:client-flags', 'pyreon-zero:route-server-exports', 'pyreon-zero-ssg', 'pyreon-zero-ssr', 'pyreon-zero-host-headers', 'pyreon-zero-build-summary'])
     })
 
     it('mode: "isr" returns main plugin AND ssr plugin (same plugin handles both)', async () => {
@@ -283,7 +328,7 @@ describe('zero vite-plugin config', () => {
       const plugins = zeroPlugin({ mode: 'isr', image: false, font: false }) as any
       expect(Array.isArray(plugins)).toBe(true)
       // + `pyreon-zero:client-flags` (build-time client defines), always 2nd.
-      expect(plugins.map((p: { name: string }) => p.name)).toEqual(['pyreon-zero', 'pyreon-zero:client-flags', 'pyreon-zero-ssg', 'pyreon-zero-ssr', 'pyreon-zero-build-summary'])
+      expect(plugins.map((p: { name: string }) => p.name)).toEqual(['pyreon-zero', 'pyreon-zero:client-flags', 'pyreon-zero:route-server-exports', 'pyreon-zero-ssg', 'pyreon-zero-ssr', 'pyreon-zero-host-headers', 'pyreon-zero-build-summary'])
     })
 
     it('default mode (no config) is "ssr" → returns main plugin AND ssr plugin', async () => {
@@ -293,7 +338,7 @@ describe('zero vite-plugin config', () => {
       const plugins = zeroPlugin({ image: false, font: false }) as any
       expect(Array.isArray(plugins)).toBe(true)
       // + `pyreon-zero:client-flags` (build-time client defines), always 2nd.
-      expect(plugins.map((p: { name: string }) => p.name)).toEqual(['pyreon-zero', 'pyreon-zero:client-flags', 'pyreon-zero-ssg', 'pyreon-zero-ssr', 'pyreon-zero-build-summary'])
+      expect(plugins.map((p: { name: string }) => p.name)).toEqual(['pyreon-zero', 'pyreon-zero:client-flags', 'pyreon-zero:route-server-exports', 'pyreon-zero-ssg', 'pyreon-zero-ssr', 'pyreon-zero-host-headers', 'pyreon-zero-build-summary'])
     })
   })
 })

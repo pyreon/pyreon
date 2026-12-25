@@ -7,15 +7,17 @@ You'll build a working **todo app** — add items, check them off, filter, delet
 
 By the end you'll have used the whole core toolkit: `signal`, `computed`, `<For>`, `<Show>`, controlled inputs, and the one rule that makes Pyreon click — **components run once; reactivity lives in the thunks you pass to JSX**.
 
-> **Prerequisites:** five minutes with [Getting Started](/docs/getting-started) (install + Vite setup). Coming from another framework? The [React](/docs/migrating-from-react) and [Solid](/docs/migrating-from-solid) guides map the concepts.
+> **Prerequisites:** none. The [Quickstart](/docs/quickstart) is a good first stop if you have not created an app yet. Coming from another framework? The [React](/docs/migrating-from-react) and [Solid](/docs/migrating-from-solid) guides map the concepts.
 
 ## Set up a project
 
 The fastest start is the scaffolder — it wires Vite, the compiler, and a dev server:
 
 ```bash
-npm create @pyreon/zero@latest my-todos
-cd my-todos && npm run dev
+npm create @pyreon/zero@latest my-todos -- --yes
+cd my-todos
+npm install
+npm run dev
 ```
 
 Everything below lives in a single component file. Drop it into a route (or `src/App.tsx`) and follow along — or just read the live examples here, which run the exact code shown.
@@ -165,8 +167,8 @@ const visible = computed(() => {
 Put it together and add **delete** + **clear completed** (note the `<Show when={hasCompleted}>` — it mounts the button only when there's something to clear):
 
 ```tsx
-import { signal, computed, type Signal } from '@pyreon/reactivity'
-import { For, Show } from '@pyreon/core'
+import { computed } from '@pyreon/reactivity'
+import { Show } from '@pyreon/core'
 
 const remaining = computed(() => todos().filter((t) => !t.done()).length)
 const hasCompleted = computed(() => todos().some((t) => t.done()))

@@ -7,8 +7,7 @@
  */
 import { hash } from './hash'
 import { clearNormCache } from './resolve'
-import { replaceLiveRules } from './replace-live-rules'
-import { isUrlOpen, type LayeredRule, skipQuoted, splitAtRules } from './split-at-rules'
+import { closeCSS, type LayeredRule, scan, splitAtRules } from './split-at-rules'
 
 /**
  * The framework's cascade-layer order, lowest first:
@@ -27,6 +26,9 @@ export const LAYER_ORDER = ['elements', 'rocketstyle', 'instance'] as const
 // bundlers in every import of this package (`useTheme` alone paid for it).
 // `layer-order.test.ts` asserts it matches `LAYER_ORDER`.
 export const LAYER_ORDER_STATEMENT = '@layer elements, rocketstyle, instance;'
+
+/** What a name from `keyframes` starts with. */
+export const KEYFRAMES = 'pyr-kf-'
 
 
 /**
@@ -97,11 +99,9 @@ export function unwrapLayers(cssText: string, split: (s: string) => string[]): s
  * Split CSS text into individual top-level rules.
  * `CSSStyleSheet.insertRule()` only accepts one rule at a time.
  *
- * String/comment/url-aware: braces inside `"…"`/`'…'` strings (incl.
- * backslash escapes), inside block comments, and inside unquoted
- * `url(…)` tokens do NOT count toward nesting depth — a naive counter
- * split `.a{background:url("a}b.png")}` mid-string and silently lost both
- * halves. Also emits semicolon-terminated at-STATEMENTS (`@layer a, b;`,
+ * Reads the text with `scan`, so a brace in a string, a comment, a `url(…)`
+ * token, parentheses or an escape does not split a rule. Also emits
+ * semicolon-terminated at-STATEMENTS (`@layer a, b;`,
  * `@import …;`, `@namespace …;`, `@charset …;`) as their own slices — a
  * brace-only splitter swallowed them everywhere, silently corrupting the
  * user's cascade order even on modern @layer-supporting browsers.
@@ -111,70 +111,22 @@ export function unwrapLayers(cssText: string, split: (s: string) => string[]): s
  */
 export function splitTopLevelRules(cssText: string): string[] {
   const rules: string[] = []
-  const len = cssText.length
-  let depth = 0
   let start = 0
-  let i = 0
 
-  // `charCodeAt(i)` returns a primitive int; `cssText[i]` allocates a
-  // fresh 1-char string per iteration. Ported from vitus-labs `c483cabc`.
-  while (i < len) {
-    const ch = cssText.charCodeAt(i)
-    if (ch === 47 /* / */ && cssText.charCodeAt(i + 1) === 42 /* * */) {
-      const close = cssText.indexOf('*/', i + 2)
-      i = close === -1 ? len : close + 2
-      continue
-    }
-    if (ch === 34 /* " */ || ch === 39 /* ' */) {
-      i = skipQuoted(cssText, i)
-      continue
-    }
-    if ((ch === 117 || ch === 85) /* u/U */ && isUrlOpen(cssText, i)) {
-      let j = i + 4
-      while (j < len && cssText.charCodeAt(j) <= 32 /* ws */) j++
-      const q = cssText.charCodeAt(j)
-      if (q === 34 /* " */ || q === 39 /* ' */) {
-        // Quoted url — the generic string handler above covers the body.
-        i += 4
-      } else {
-        // Unquoted url TOKEN — may legally contain `{`/`}`; skip to `)`.
-        const close = cssText.indexOf(')', j)
-        i = close === -1 ? len : close + 1
-      }
-      continue
-    }
-    if (ch === 123 /* { */) {
-      depth++
-    } else if (ch === 125 /* } */) {
-      if (depth > 0) {
-        depth--
-        if (depth === 0) {
-          const rule = cssText.slice(start, i + 1).trim()
-          // The slice ends at this depth-0 `}` (index i), so it always
-          // contains at least one `}` and the trim can never be empty —
-          // the false arm is unreachable. Kept as a defensive guard.
-          /* v8 ignore next */
-          if (rule) rules.push(rule)
-          start = i + 1
-        }
-      } else {
-        // Stray close brace at the top level — CSS error recovery drops
-        // it (a naive counter went to depth -1 and silently dropped
-        // EVERYTHING after it).
-        start = i + 1
-      }
-    } else if (ch === 59 /* ; */ && depth === 0) {
+  scan(cssText, (char, i) => {
+    if (char === '}') rules.push(cssText.slice(start, i + 1).trim())
+    else if (char === ';') {
+      // Also where a `}` closes nothing: dropped with the text in front of it.
       // Semicolon-terminated at-STATEMENT — a real rule with no braces.
-      const stmt = cssText.slice(start, i + 1).trim()
-      if (stmt.charCodeAt(0) === 64 /* @ */) rules.push(stmt)
       // Non-@ content before a top-level `;` is invalid CSS (a stray
       // declaration outside any block) — dropped, matching browser error
       // recovery; without the reset it would prefix (and break) the NEXT
       // rule's insertRule.
-      start = i + 1
-    }
-    i++
-  }
+      const stmt = cssText.slice(start, i + 1).trim()
+      if (stmt[0] === '@') rules.push(stmt)
+    } else return
+    start = i + 1
+  })
 
   if (process.env.NODE_ENV !== 'production') {
     // Unbalanced input (`.x{` missing its close brace) leaves a non-empty
@@ -206,7 +158,23 @@ const _countSink = globalThis as { __pyreon_count__?: (name: string, n?: number)
 // (Vite/Rolldown-only — silent in a Webpack/esbuild/Bun consumer).
 const PREFIX = 'pyr'
 const ATTR = 'data-pyreon-styler'
+/** Marks the element of the root variables: see `setRootVariables`. */
+const VARS_ATTR = 'data-pyreon-vars'
+/** The rules of a streamed page, one element for each part that has some. */
+const STREAMED = `style[data-pyreon-stream]:not([${VARS_ATTR}])`
 const DEFAULT_MAX_CACHE_SIZE = 10000
+
+/** The server writes a `<style>`. A static page can have the CSS in a file. */
+type RootVarsElement = HTMLStyleElement | HTMLLinkElement
+
+/** Whether the rules can be changed: the browser hides the ones of a file from another origin. */
+const isWritable = ({ sheet }: RootVarsElement): boolean => {
+  try {
+    return !!sheet?.cssRules
+  } catch {
+    return false
+  }
+}
 
 export interface StyleSheetOptions {
   /**
@@ -232,69 +200,107 @@ export interface StyleSheetOptions {
   nonce?: string
 }
 
+/** Server: the rules of one key. In a request, `rules` is empty once a stream has sent them. */
+interface PlacedRules {
+  /** The place among the rules of a request: see `pushSSR`. */
+  order: number
+  rules: readonly string[]
+}
+
+/** The order of what is inserted while rendering: after every definition, first come first. */
+const RENDERED = 1e9
+/** The order of what has no place among the definitions, such as `keyframes`: before all of them. */
+const AMBIENT = -1
+
+/** The rules a stream has not sent yet, in their order. Equal places keep the order of their first use. */
+const unsentRules = (st: StylerSSRState): string[] =>
+  [...st.used.values()].sort((a, b) => a.order - b.order).flatMap((entry) => entry.rules)
+
 /**
  * Per-request SSR accumulation state. Held behind `StyleSheet#_ssr` so it can be
  * scoped to one streaming render (see `_ssr`), preventing two CONCURRENT streams
- * from sharing one rule buffer + flush watermark.
+ * from sharing one record of used and sent rules.
  */
 interface StylerSSRState {
-  buffer: string[]
-  /** Index of the first rule not yet emitted by `flushSSRPending()` (streaming). */
-  flushedIdx: number
-  /** Index into the sheet's ambient keys already flushed (scoped streams only). */
-  ambientIdx: number
+  /** The rules a stream has sent, in the order it sent them. */
+  sent: string[]
+  /**
+   * The rules THIS request uses, by cache key (className / keyframe name /
+   * global key). The className dedup (`cache`) is per-INSTANCE and lives for the
+   * process, so a class an earlier request inserted has to reach this request's
+   * page through its own record.
+   *
+   * It lives as long as the request: a request bag's map dies with it, and the
+   * instance state's is cleared by `resetSSRBuffer` / `reset` / `clearAll`. It is
+   * deliberately NOT pruned by `evictKeys`: the page already names the class.
+   */
+  used: Map<string, PlacedRules>
   /** Whether the streaming `@layer` ordering statement was emitted this request. */
   layerDeclEmitted: boolean
-  /**
-   * Cache keys (className / keyframe name / global key) whose rules THIS
-   * request's buffer already carries. The className dedup (`cache`) is
-   * per-INSTANCE and lives for the process, so a second request rendering a
-   * class the first one already inserted hits `cache` and — before this set
-   * existed — pushed NOTHING into its own buffer: its flush was `''` and the
-   * page shipped class names with no CSS on every streamed request after the
-   * first. Dedup of the SSR BUFFER has to be scoped like the buffer itself.
-   *
-   * Lifetime is the buffer's: a request bag's set dies with the request, and
-   * the instance state's is cleared alongside `buffer` by `resetSSRBuffer` /
-   * `reset` / `clearAll`, so it introduces no retention the buffer beside it
-   * did not already have. It is deliberately NOT pruned by `evictKeys` — a
-   * key evicted mid-capture is one this capture's buffer already carries, so
-   * dropping it from `seen` would re-emit the rule rather than free anything.
-   */
-  seen: Set<string>
   /**
    * This request's root-variables block (`setRootVariables`), emitted AHEAD of
    * every other rule. One slot, replaced, never appended: a theme swap mid-
    * render leaves exactly the latest block.
    */
   rootVars: string
-  /** The `rootVars` text the last `flushSSRPending()` emitted (streaming). */
+  /** The `rootVars` text the last `takePending()` returned (streaming). */
   rootVarsFlushed: string
 }
 
 /** Empty a request's SSR state in place (request boundary / buffer reset). */
 const resetSSRState = (st: StylerSSRState): void => {
-  st.buffer = []
-  st.flushedIdx = 0
-  st.ambientIdx = 0
+  st.sent = []
   st.layerDeclEmitted = false
-  st.seen.clear()
+  st.used.clear()
   st.rootVars = ''
   st.rootVarsFlushed = ''
 }
 
 const freshSSRState = (): StylerSSRState => ({
-  buffer: [],
-  flushedIdx: 0,
-  ambientIdx: 0,
+  sent: [],
+  used: new Map(),
   layerDeclEmitted: false,
-  seen: new Set(),
   rootVars: '',
   rootVarsFlushed: '',
 })
 
+/**
+ * The text of a rule, the same for one from the server and one of the client. The
+ * server writes no `<` that opens a tag (`getStyleTag`, and `styleText` of a stream),
+ * and a browser gives a custom property back as it was written, escapes included.
+ */
+const textOf = (rule: CSSRule): string => rule.cssText.replace(/\\3c |<[ \\]/g, '<')
+
+/**
+ * What a component's rule is cached under and its class is hashed from. It holds
+ * everything that changes the rule: the CSS text, the layer it is wrapped in, and
+ * the class of the level `below`, which its place depends on (`insertLevels`).
+ * The layer that was asked for, also where the browser does not support `@layer`:
+ * the server cannot know that, and both have to name the class the same.
+ */
+const ruleKey = (cssText: string, layer: string | undefined, below = ''): string =>
+  cssText + (layer ? `\0L:${layer}` : '') + (below ? `\0B:${below}` : '')
+
+/**
+ * The CSS of one level of `styled(styled('a'))`, the layer it asks for, and its
+ * place among the definitions when no prop changes it (`nextDefinition`).
+ */
+export type StyledLevel = readonly [cssText: string, layer?: string | undefined, order?: number | undefined]
+
+const classOf = (key: string): string => `${PREFIX}-${hash(key)}`
+
+/** Starts the classes of `hold`, so that no class of a component is one of them. */
+const HELD = `${PREFIX}-_`
+
+// The `<style>` elements that have a sheet. A second sheet on the page shares the
+// element, and must not remove what the first one counts on.
+const taken = /* @__PURE__ */ new WeakSet<RootVarsElement>()
+
 export class StyleSheet {
-  private cache = new Map<string, string>()
+  // Every key that has its rules in this sheet, in the order they were written, with
+  // the class of the level below (`insertLevels`): '' when there is none, `undefined`
+  // for a rule of the server's page that no component of this page has asked for yet.
+  private cache = new Map<string, string | undefined>()
   private insertCache = new Map<string, string>()
   // Reverse index: cache key (className / keyframe name / global key) →
   // the insertCache keys that resolve to it. Lets eviction drop the
@@ -307,14 +313,16 @@ export class StyleSheet {
   // and remove the exact DOM rules without fragile index bookkeeping.
   private domRules = new Map<string, CSSRule[]>()
   private sheet: CSSStyleSheet | null = null
+  // Client only: every sheet with rules of this one. The parts of a streamed
+  // page, then `sheet`, which gets all new rules.
+  private sheets: CSSStyleSheet[] = []
   // The `<style>` element backing `sheet` (client only) — its document is the
   // one the live-DOM eviction guard scans.
   private styleEl: HTMLStyleElement | null = null
 
-  // Per-request SSR accumulation state, reached ONLY through `_ssr`. The buffer
-  // holds rules for `getStyleTag()` (SSG / string SSR) and the streaming flush
-  // watermark (`flushedIdx`) lets the pipeline emit `<style>` inline per Suspense
-  // boundary. Under a per-request styler scope (runtime-server, concurrent
+  // Per-request SSR accumulation state, reached ONLY through `_ssr`. `used` holds
+  // the rules for `getStyleTag()` (SSG / string SSR), and a stream moves them to
+  // `sent` when it emits a `<style>` inline per Suspense boundary. Under a per-request styler scope (runtime-server, concurrent
   // streaming) these live on the request bag; otherwise on this instance object.
   // Inlined rather than `= freshSSRState()`. A class FIELD initializer that
   // calls a function is a call the bundler cannot prove pure, and that defeats
@@ -325,26 +333,24 @@ export class StyleSheet {
   // nothing. `freshSSRState()` is still used from METHOD bodies, where a call
   // is not part of the construction the annotation is about.
   private readonly _instanceSSR: StylerSSRState = {
-    buffer: [],
-    flushedIdx: 0,
-    ambientIdx: 0,
+    sent: [],
+    used: new Map(),
     layerDeclEmitted: false,
-    seen: new Set(),
     rootVars: '',
     rootVarsFlushed: '',
   }
 
-  // Client only: the ONE owned root-variables slot (`setRootVariables`). The
-  // text currently applied, and the live rules that carry it, so a new block
-  // REPLACES the old one in place instead of piling up behind it.
-  private rootVarsCss = ''
-  private rootVarsRules: CSSRule[] = []
+  // Client only: the root variables that are applied (`setRootVariables`), and
+  // their element. Both are unset until the first call.
+  private rootVarsCss: string | undefined
+  private rootVarsEl: RootVarsElement | undefined
 
   // SSR only: the final rule text per cache key, so a request whose render
   // references a class the instance-wide `cache` already knows can still push
-  // that class's rules into ITS OWN buffer (see `StylerSSRState.seen`).
+  // that class's rules into ITS OWN buffer (see `StylerSSRState.used`). `order`
+  // is the lowest one that a user of the key has given: see `pushSSR`.
   // Evicted in lockstep with `cache` (`evictKeys`) and cleared with it.
-  private ssrRules = new Map<string, string[]>()
+  private ssrRules = new Map<string, PlacedRules>()
 
   // SSR only: cache keys whose rules belong to EVERY request rather than to the
   // render that happened to insert them — `@keyframes` and static
@@ -353,11 +359,15 @@ export class StyleSheet {
   // and nothing re-inserts them per render, so a request-scoped buffer (see
   // `_ssr`) would carry them only for the request that happened to evaluate
   // the module first. A scoped read (`getStyleTag` / `getStyleRules` /
-  // `getStyles` / `flushSSRPending`) therefore emits these AHEAD of the
-  // request's own rules. Insertion-ordered, deduped; bounded by the number of
+  // `getStyles` / `flushSSRPending`) therefore adds them to the request's own
+  // rules, each at its order (see `pushSSR`). Bounded by the number of
   // distinct keyframes/global bodies the app declares; cleared with `cache`.
-  private ambientKeys: string[] = []
-  private ambientSet = new Set<string>()
+  private ambient = new Map<string, number>()
+
+  // Client only: the rules of the server's `<style>` that belong to no component
+  // and to no `keyframes`. `insertGlobal` takes its own out of it. The browser
+  // builds `cssText` on every read, so the text is kept once it was needed.
+  private serverRules: { rule: CSSRule; text?: string }[] = []
 
   // Keys eviction must never drop, with a hold count. Two owners:
   //  - DEFINITION-owned rules that nothing re-inserts: `@keyframes` and static
@@ -372,8 +382,9 @@ export class StyleSheet {
   private held = new Map<string, number>()
 
   /**
-   * Bumped whenever a key LEAVES `cache` (eviction, `reset`, `clearCache`,
-   * `clearAll`). Caches above the sheet hand class names out without calling
+   * Bumped whenever a key of a component LEAVES `cache` (eviction, `reset`,
+   * `clearCache`, `clearAll`; no cache keeps a class of `hold`). Caches above
+   * the sheet hand class names out without calling
    * `insert()`; while this is 0 nothing was ever removed, so every name they
    * hold is still live and `isLive` needs no lookup.
    */
@@ -388,8 +399,8 @@ export class StyleSheet {
    * `globalThis.__PYREON_STYLER_REQUEST_STATE__`; the styler owns the shape and
    * stashes it under one key. With no scope active (SSG, direct callers, the
    * client — where SSR pushes never run) it returns the instance state, exactly
-   * as before. This is what stops two concurrent streams from sharing a buffer +
-   * watermark (request A's flush advancing past request B's rules).
+   * as before. This is what stops two concurrent streams from sharing one
+   * record (request A's flush marking request B's rules as sent).
    */
   private get _ssr(): StylerSSRState {
     // `typeof`, not `?.()`: in a browser, markup with this `id` makes the
@@ -413,45 +424,37 @@ export class StyleSheet {
     return this._instanceSSR
   }
 
-  /** Record a key as ambient (see `ambientKeys`). SSR only. */
-  private addAmbient(key: string): void {
-    if (this.ambientSet.has(key)) return
-    this.ambientSet.add(key)
-    this.ambientKeys.push(key)
-  }
-
-  /** Ambient rules from `from` onward, in declaration order. */
-  private ambientRules(from = 0): string[] {
-    const out: string[] = []
-    for (let i = from; i < this.ambientKeys.length; i++) {
-      const rules = this.ssrRules.get(this.ambientKeys[i] as string)
-      if (rules) for (const r of rules) out.push(r)
-    }
-
-    return out
+  /** Record a key as ambient (see `ambient`) and use it. The first definition decides the order. SSR only. */
+  private addAmbient(key: string, order: number): void {
+    if (!this.ambient.has(key)) this.ambient.set(key, order)
+    this.pushSSR(key, order)
   }
 
   /**
-   * The rule list a READ of the active SSR state emits. Unscoped (instance
-   * state — SSG legacy callers, the collapse resolver, direct `renderToString`
-   * users): the buffer exactly as before. Request-scoped: ambient rules first,
-   * then the rules THIS request's render touched. Either way the root-variables
-   * slot (`setRootVariables`) leads.
+   * The active SSR state, for a READ. Unscoped (instance state — SSG legacy
+   * callers, the collapse resolver, direct `renderToString` users): the rules it
+   * holds. Request-scoped: every ambient rule is part of the request too.
    */
-  private collectedRules(): string[] {
+  private readSSR(): StylerSSRState {
     const st = this._ssr
-    let own = st.buffer
-    if (st !== this._instanceSSR) {
-      const amb = this.ambientRules()
-      if (amb.length > 0) own = amb.concat(st.buffer)
-    }
+    if (st !== this._instanceSSR) this.ambient.forEach((order, key) => this.pushSSR(key, order))
 
-    return st.rootVars ? [st.rootVars, ...own] : own
+    return st
+  }
+
+  /** The rules of the active request in their order, behind its root variables (`setRootVariables`). */
+  private collectedRules(): string[] {
+    const st = this.readSSR()
+    const own = [...st.sent, ...unsentRules(st)]
+    if (st.rootVars) own.unshift(st.rootVars)
+
+    return own
   }
 
   /**
    * Mark a cache key (className, keyframe name, global key) as USED by the
    * render in progress, so its rules land in the active request's SSR buffer.
+   * It takes what `insertLevels` returns, several classes included.
    *
    * The styler's own caches above the sheet — the static-component class
    * computed once at `styled()` time, `styled`'s rocketstyle/`$element` class
@@ -462,9 +465,11 @@ export class StyleSheet {
    * every rule any earlier page had inserted (the cross-request CSS leak).
    * Every render site that hands out a cached className calls this instead.
    * A no-op on the client.
+   *
+   * `order` is the place of a static component among the definitions: see `pushSSR`.
    */
-  markUsed(key: string): void {
-    if (this.isSSR && key) this.pushSSR(key)
+  markUsed(key: string, order?: number): void {
+    if (this.isSSR && key) for (const name of key.split(' ')) this.pushSSR(name, order)
   }
 
   private isSSR: boolean
@@ -490,8 +495,8 @@ export class StyleSheet {
     // to flush, so dropping the registration with the sheet is correct.
     if (options.registerSSRFlush && this.isSSR) {
       ;(
-        globalThis as { __PYREON_STYLER_FLUSH__?: () => string }
-      ).__PYREON_STYLER_FLUSH__ = () => this.flushSSRPending()
+        globalThis as { __PYREON_STYLER_FLUSH__?: () => readonly [variables: string, rules: string] }
+      ).__PYREON_STYLER_FLUSH__ = () => this.takePending()
       // Non-streaming (string-mode) SSR twin of the flush hook above.
       //
       // `renderPage` (@pyreon/server) is the ONE choke point every string-mode
@@ -504,9 +509,8 @@ export class StyleSheet {
       // which is what the per-call-site approach could not guarantee.
       //
       // Deliberately NOT used by the streaming pipeline: that path drives the
-      // buffer through `flushSSRPending()`'s watermark and emits per-boundary
-      // tags. The two are independent (`getStyleTag()` never moves
-      // `ssrFlushedIdx`), so a mixed process — a streaming app with an `isr`
+      // buffer through the hook above and emits per-boundary tags. The two are independent (`getStyleTag()` marks nothing as
+      // sent), so a mixed process — a streaming app with an `isr`
       // route forced to string mode — stays correct on both paths.
       ;(
         globalThis as { __PYREON_STYLER_COLLECT__?: (nonce?: string) => string }
@@ -523,24 +527,22 @@ export class StyleSheet {
     /* v8 ignore next */
     if (this.isSSR) return
     // Reuse existing <style> tag from SSR hydration
-    const existing = document.querySelector(`style[${ATTR}]`) as HTMLStyleElement | null
-
-    if (existing) {
-      this.styleEl = existing
-      this.sheet = existing.sheet ?? null
-      this.hydrateFromTag(existing)
-    } else {
-      const el = document.createElement('style')
-      el.setAttribute(ATTR, '')
-      // CSP: tag the client <style> with the nonce so a strict
-      // `style-src 'nonce-…'` policy admits the element. (CSSOM insertRule
-      // mutations below are CSP-exempt regardless — this covers the element
-      // itself.)
-      if (this.nonce) el.setAttribute('nonce', this.nonce)
-      document.head.appendChild(el)
-      this.styleEl = el
-      this.sheet = el.sheet ?? null
+    const el
+      = document.querySelector<HTMLStyleElement>(`style[${ATTR}]`)
+        ?? document.head.appendChild(this.createStyle(document, ATTR))
+    const mine = !taken.has(el)
+    this.styleEl = el
+    this.sheet = el.sheet
+    // The styles of a streamed page are in tags of their own, in front of this one.
+    for (const { sheet } of [...document.querySelectorAll<HTMLStyleElement>(STREAMED), el]) {
+      if (!sheet) continue
+      this.sheets.push(sheet)
+      for (const rule of sheet.cssRules) {
+        if (!this.hydrateRule(rule, mine ? rule : null) && mine) this.serverRules.push({ rule })
+      }
     }
+
+    taken.add(el)
 
     // Inject CSS @layer ordering for the framework's cascade (`LAYER_ORDER`):
     // `elements` (base layout primitives) < `rocketstyle` (themed component
@@ -558,7 +560,7 @@ export class StyleSheet {
     // base styles.
     if (this.sheet) {
       try {
-        this.sheet.insertRule(LAYER_ORDER_STATEMENT, 0)
+        if (this.sheet.cssRules[0]?.cssText !== LAYER_ORDER_STATEMENT) this.sheet.insertRule(LAYER_ORDER_STATEMENT, 0)
         this.supportsLayer = true
       } catch {
         // @layer not supported — falls back to source order
@@ -566,37 +568,49 @@ export class StyleSheet {
     }
   }
 
-  /** Extract className from a selector like ".pyr-abc" or ".pyr-abc.pyr-abc" → "pyr-abc" */
-  private extractClassName(selectorText: string): string | null {
-    if (selectorText[0] !== '.') return null
-    const dotIdx = selectorText.indexOf('.', 1)
-    return dotIdx > 0 ? selectorText.slice(1, dotIdx) : selectorText.slice(1)
+  private createStyle(doc: Document, attr: string): HTMLStyleElement {
+    const el = doc.createElement('style')
+    el.setAttribute(attr, '')
+    // CSP: tag the client <style> with the nonce so a strict
+    // `style-src 'nonce-…'` policy admits the element. (CSSOM insertRule
+    // mutations are CSP-exempt regardless — this covers the element itself.)
+    if (this.nonce) el.setAttribute('nonce', this.nonce)
+
+    return el
   }
 
-  /** Parse existing rules from SSR-rendered <style> tag into cache. */
-  private hydrateFromTag(el: HTMLStyleElement) {
-    const sheet = el.sheet
-    if (!sheet) return
+  /**
+   * Take over a rule of the server's `<style>`: its class or keyframes are there,
+   * so `insert` does not write them again. The rule can be inside any block
+   * (`@layer`, `@media`, …), and the class names the layer it was asked for.
+   * Only the exact selector of `insert` counts: a global rule may name a
+   * generated class without being its rule. `top` is what eviction removes. It is
+   * `null` when that block holds other rules too, or belongs to another sheet.
+   *
+   * Returns whether the rule belongs to a component or to `keyframes`.
+   */
+  private hydrateRule(rule: CSSRule, top: CSSRule | null): boolean {
+    const { cssRules, name, selectorText } = rule as CSSStyleRule & CSSKeyframesRule
+    if (name?.startsWith(KEYFRAMES)) {
+      this.cache.set(name, '')
+      this.held.set(name, 1)
 
-    for (let i = 0; i < sheet.cssRules.length; i++) {
-      const rule = sheet.cssRules[i]
-
-      if (rule instanceof CSSStyleRule) {
-        const className = this.extractClassName(rule.selectorText)
-        if (className) this.cache.set(className, className)
-      }
-
-      // Handle split @media rules that wrap our selectors
-      if (typeof CSSMediaRule !== 'undefined' && rule instanceof CSSMediaRule) {
-        for (let j = 0; j < rule.cssRules.length; j++) {
-          const inner = rule.cssRules[j]
-          if (inner instanceof CSSStyleRule) {
-            const className = this.extractClassName(inner.selectorText)
-            if (className) this.cache.set(className, className)
-          }
-        }
-      }
+      return true
     }
+    if (selectorText) {
+      const className = /^\.(pyr-\w+)$/.exec(selectorText)?.[1]
+      if (className) {
+        this.cache.set(className, undefined)
+        this.trackDomRule(className, top)
+      }
+
+      // `.pyr-1:hover` is a rule of the component too.
+      return selectorText.startsWith(`.${PREFIX}-`)
+    }
+    let known = false
+    for (const inner of cssRules ?? []) known = this.hydrateRule(inner, cssRules.length > 1 ? null : top) || known
+
+    return known
   }
 
   /** Record that `icKey` resolves to `cacheKey` (for lockstep eviction). */
@@ -628,9 +642,7 @@ export class StyleSheet {
    * `<style>` tag's `cssRules` grew unbounded for the app's lifetime,
    * which is the actual memory leak this method exists to prevent.
    */
-  private evictKeys(keys: string[]): void {
-    if (keys.length === 0) return
-    this.removals++
+  private evictKeys(keys: Iterable<string>): void {
     const ruleRefs = new Set<CSSRule>()
     for (const key of keys) {
       this.cache.delete(key)
@@ -646,14 +658,13 @@ export class StyleSheet {
         this.domRules.delete(key)
       }
     }
-    if (this.sheet && ruleRefs.size > 0) {
+    for (const sheet of this.sheets) {
       // Descending walk: deleting at i never shifts a not-yet-visited
       // lower index, so identity matching stays correct mid-loop.
-      for (let i = this.sheet.cssRules.length - 1; i >= 0; i--) {
-        const r = this.sheet.cssRules[i]
-        if (r && ruleRefs.has(r)) {
+      for (let i = sheet.cssRules.length - 1; i >= 0 && ruleRefs.size > 0; i--) {
+        if (ruleRefs.delete(sheet.cssRules[i] as CSSRule)) {
           try {
-            this.sheet.deleteRule(i)
+            sheet.deleteRule(i)
           } catch {
             // Rule already gone (e.g. external clearAll) — ignore.
           }
@@ -680,6 +691,9 @@ export class StyleSheet {
    *
    * Upper caches that still map to an evicted name revalidate on their next
    * hit (`isLive`) and re-insert, so eviction never leaves a dangling name.
+   *
+   * A rule goes together with the ones of the levels above it (`insertLevels`):
+   * written again, it would stand behind them.
    */
   private evictIfNeeded() {
     if (this.cache.size <= this.maxCacheSize) return
@@ -721,12 +735,13 @@ export class StyleSheet {
     // this is the classic 10% batch; a deferred client pass may run after a
     // whole burst of inserts and must take the cache back under the cap.
     const toDelete = this.cache.size - this.maxCacheSize + Math.floor(this.maxCacheSize * 0.1)
-    const evicted: string[] = []
-    for (const key of this.cache.keys()) {
-      if (evicted.length >= toDelete) break
+    const evicted = new Set<string>()
+    for (const [key, below] of this.cache) {
       if (this.held.has(key) || live?.has(key)) continue
-      evicted.push(key)
+      // Nobody has said yet which level of a component a rule of the server's page is.
+      if (evicted.size < toDelete || below === undefined || evicted.has(below)) evicted.add(key)
     }
+    this.removals += evicted.size
     this.evictKeys(evicted)
   }
 
@@ -736,9 +751,12 @@ export class StyleSheet {
    * `$element` class caches, static components, CPSE's shape cache) must ask
    * before returning a cached name — a `false` means "re-resolve and
    * re-insert". O(1); a constant `true` until the first removal ever.
+   *
+   * Of the classes of several levels (`insertLevels`) the last one answers: its rule
+   * is there only while those below it are.
    */
   isLive(key: string): boolean {
-    return this.removals === 0 || key === '' || this.cache.has(key)
+    return this.removals === 0 || key === '' || this.cache.has(key.slice(key.lastIndexOf(' ') + 1))
   }
 
   /**
@@ -760,6 +778,85 @@ export class StyleSheet {
   }
 
   /**
+   * A class for CSS whose variants depend on the visitors and not on the code,
+   * such as the variables of a theme that a visitor chooses. `insert` keeps a
+   * rule for the next use. This one ends with its users:
+   *
+   * - in the browser, `release` drops the rule when nobody else holds the class
+   *   and no element carries it any more. An element that is still there, for
+   *   example in a leave animation, keeps it as a rule of `insert`, up to
+   *   `maxCacheSize`.
+   * - on the server, the rule belongs to the active request, and `release` does
+   *   nothing. Without a request it stays until `reset`.
+   *
+   * Equal CSS has one class and one rule. The rule is in no layer. The class is
+   * for the element of the caller: a cache must not keep it.
+   *
+   * @param className the class that an earlier call gave for the SAME text, so
+   *   that a long text is not hashed again.
+   */
+  hold(cssText: string, className: string = HELD + hash(cssText)): { className: string; release: () => void } {
+    if (process.env.NODE_ENV !== 'production') this.validateDevCss(cssText)
+    if (this.isSSR) {
+      const { used } = this._ssr
+      if (!used.has(className)) used.set(className, { order: RENDERED, rules: this.rulesOf(cssText, className) })
+
+      return { className, release: () => {} }
+    }
+    if (!this.cache.has(className)) {
+      this.evictIfNeeded()
+      this.write(className, this.rulesOf(cssText, className))
+    }
+    const release = this.retain(className)
+
+    return {
+      className,
+      release: () => {
+        release()
+        // The change in progress takes the class off its element, or removes the element.
+        if (!this.held.has(className)) queueMicrotask(() => this.drop(className))
+      },
+    }
+  }
+
+  /** Client: remove the rule of a class that `hold` gave, unless somebody uses it. */
+  private drop(className: string): void {
+    // `mount()` set the element.
+    const { ownerDocument } = this.styleEl as HTMLStyleElement
+    if (!this.held.has(className) && !ownerDocument.getElementsByClassName(className)[0]) this.evictKeys([className])
+  }
+
+  /** The final rules for `cssText` as the class `className`, in `layer`. */
+  private rulesOf(cssText: string, className: string, layer?: string | undefined): string[] {
+    const selector = `.${className}`
+    // Split nested at-rules into separate top-level rules
+    const { base, atRules, layered } = splitAtRules(cssText, selector)
+    if (base) atRules.unshift(`${selector}{${base}}`)
+
+    // Apply @layer wrapping. In SSR, always apply layers (output goes to real
+    // browsers). In client, skip if @layer isn't supported (e.g. happy-dom in
+    // tests). Hoisted `@layer <name>{…}` blocks from the CSS go into their own layer.
+    return this.layerRules(atRules, layered, this.isSSR || this.supportsLayer ? layer : undefined)
+  }
+
+  /** Record a class that is new, and in the browser write its rules. */
+  private write(className: string, rules: string[]): void {
+    this.cache.set(className, '')
+    if (this.isSSR || !this.sheet) return
+    for (const rule of rules) {
+      try {
+        const at = this.sheet.insertRule(rule, this.sheet.cssRules.length)
+        this.trackDomRule(className, this.sheet.cssRules[at])
+      } catch (_e) {
+        if (process.env.NODE_ENV !== 'production') {
+          // oxlint-disable-next-line no-console
+          console.warn('[styler] Failed to insert CSS rule:', rule, _e)
+        }
+      }
+    }
+  }
+
+  /**
    * The final rules for one class: the component's own rules wrapped in its
    * layer, then the hoisted `@layer` rules in theirs. Where `@layer` is
    * unsupported (happy-dom, pre-2022 engines) every rule is emitted unwrapped
@@ -775,14 +872,12 @@ export class StyleSheet {
   }
 
   /**
-   * Compute a className from CSS text without injecting (pure function).
+   * The class `insert(cssText, layer)` returns, without injecting anything.
    */
-  getClassName(cssText: string): string {
-    const cached = this.insertCache.get(cssText)
-    if (cached) return cached
-    const h = hash(cssText)
+  getClassName(cssText: string, layer = this.layer): string {
+    const key = ruleKey(cssText, layer)
 
-    return `${PREFIX}-${h}`
+    return this.insertCache.get(key) ?? classOf(key)
   }
 
   // Dedup set for the dev-mode resolved-CSS validator — one warning per
@@ -845,8 +940,9 @@ export class StyleSheet {
 
   /**
    * Insert CSS rules for a component. Returns the class name (deterministic, hash-based).
-   * Deduplicates: same CSS text always produces the same class name and
-   * the rules are only injected once.
+   * Deduplicates: the same CSS text in the same layer always produces the same
+   * class name, and its rules are only injected once. The same text in another
+   * layer is another rule, so it has its own class.
    *
    * @param cssText - CSS declarations to insert
    * @param insertLayer - CSS @layer to wrap this rule in (e.g. 'rocketstyle').
@@ -855,8 +951,6 @@ export class StyleSheet {
    */
   insert(cssText: string, insertLayer?: string, use = true): string {
     if (process.env.NODE_ENV !== 'production') {
-      _countSink.__pyreon_count__?.('styler.sheet.insert')
-      this.validateDevCss(cssText)
       // The old signature was `insert(css, boost, layer, use)`. A JavaScript
       // caller still passing a boolean second argument would silently lose
       // its layer (or wrap the rule in `@layer true`).
@@ -867,106 +961,104 @@ export class StyleSheet {
         )
       }
     }
-    // Fast path: skip hash computation on repeated insertions of same CSS text
-    const icKey = insertLayer ? `${cssText}\0L:${insertLayer}` : cssText
-    const icHit = this.insertCache.get(icKey)
-    if (icHit) {
-      if (process.env.NODE_ENV !== 'production')
-        _countSink.__pyreon_count__?.('styler.sheet.insert.hit')
-      if (this.isSSR && use) this.pushSSR(icHit)
-      return icHit
+
+    return this.insertLevels([[cssText, insertLayer]], use)
+  }
+
+  /**
+   * The classes for the CSS of a component and of those it restyles, innermost
+   * first and joined by a space: one for each level. A component has the class of
+   * `Base` that way, so whatever names that class goes on applying to it.
+   *
+   * The class of a level is hashed from its CSS and from the class below. So its
+   * rule is always written after the one it restyles, also when a level depends on
+   * props or an unrelated component has the same CSS. What is written between the
+   * two, such as a global style, keeps its place. No level, no class.
+   *
+   * @internal
+   */
+  insertLevels(levels: readonly StyledLevel[], use = true): string {
+    // Not between two levels, or the server could drop the one that was just used.
+    if (this.isSSR) this.evictIfNeeded()
+    let below = ''
+    let names = ''
+    for (const [cssText, layer = this.layer, order] of levels) {
+      below = this.insertLevel(cssText, layer, below, use, order)
+      names += names ? ` ${below}` : below
     }
 
-    const h = hash(cssText)
-    const className = `${PREFIX}-${h}`
+    return names
+  }
 
-    if (this.cache.has(className)) {
+  private insertLevel(cssText: string, layer: string | undefined, below: string, use: boolean, order = RENDERED): string {
+    if (process.env.NODE_ENV !== 'production') {
+      _countSink.__pyreon_count__?.('styler.sheet.insert')
+      this.validateDevCss(cssText)
+    }
+    // Fast path: skip hash computation on repeated insertions of same CSS text
+    const icKey = ruleKey(cssText, layer, below)
+    const icHit = this.insertCache.get(icKey)
+    const className = icHit ?? classOf(icKey)
+    if (icHit) {
+      if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('styler.sheet.insert.hit')
+    } else {
+      if (!this.cache.has(className)) {
+        const rules = this.rulesOf(cssText, className, layer)
+        this.write(className, rules)
+        if (this.isSSR) this.ssrRules.set(className, { order, rules })
+        // Only for a new rule: the browser looks for the classes of the whole page.
+        else this.evictIfNeeded()
+      }
+      this.cache.set(className, below)
       this.insertCache.set(icKey, className)
       this.trackIcKey(className, icKey)
-      if (this.isSSR && use) this.pushSSR(className)
-
-      return className
     }
-
-    this.evictIfNeeded()
-    this.cache.set(className, className)
-
-    const selector = `.${className}`
-
-    // Split nested at-rules into separate top-level rules
-    const { base, atRules, layered } = splitAtRules(cssText, selector)
-
-    const rules: string[] = []
-    if (base) rules.push(`${selector}{${base}}`)
-    rules.push(...atRules)
-
-    // Apply @layer wrapping — per-insert layer takes precedence over sheet-level layer.
-    // In SSR, always apply layers (output goes to real browsers).
-    // In client, skip if @layer isn't supported (e.g. happy-dom in tests).
-    // Hoisted `@layer <name>{…}` blocks from the CSS go into their own layer.
-    const layerName = this.isSSR || this.supportsLayer ? (insertLayer ?? this.layer) : undefined
-    const finalRules = this.layerRules(rules, layered, layerName)
-
-    if (this.isSSR) {
-      this.ssrRules.set(className, finalRules)
-      if (use) this.pushSSR(className)
-    } else if (this.sheet) {
-      for (const rule of finalRules) {
-        try {
-          const at = this.sheet.insertRule(rule, this.sheet.cssRules.length)
-          this.trackDomRule(className, this.sheet.cssRules[at])
-        } catch (_e) {
-          if (process.env.NODE_ENV !== 'production') {
-            // oxlint-disable-next-line no-console
-            console.warn('[styler] Failed to insert CSS rule:', rule, _e)
-          }
-        }
-      }
-    }
-
-    this.insertCache.set(icKey, className)
-    this.trackIcKey(className, icKey)
+    if (this.isSSR) this.pushSSR(className, order, use)
 
     return className
   }
 
   /**
-   * Push a cache key's rules into the ACTIVE request's SSR buffer, once per
-   * request. Every SSR-side emit goes through here — the scoped insert, the
-   * cache-hit early returns, keyframes and globals — so the per-request dedup
-   * is one predicate, not four.
+   * Add a cache key's rules to the ACTIVE request, once per request. Every
+   * SSR-side emit goes through here — the scoped insert, the cache-hit early
+   * returns, keyframes and globals — so the per-request dedup is one predicate,
+   * not four.
+   *
+   * `order` puts the rules where the client has them. The client writes the rule
+   * of a static component when it is defined, so `styled(Base)` comes after
+   * `Base` and wins. A server renders the outer component first, so the order of
+   * the renders would let `Base` win. Components with the same CSS share the place
+   * of the first definition, also in a request that renders only a later one. So a
+   * definition gives its place too, but it is no `use` of the rule.
    */
-  private pushSSR(key: string): void {
-    const st = this._ssr
-    if (st.seen.has(key)) return
-    // Ambient keys are emitted by every scoped read already (see
-    // `collectedRules`) — pushing them into the request buffer would emit twice.
-    if (st !== this._instanceSSR && this.ambientSet.has(key)) return
-    const rules = this.ssrRules.get(key)
-    if (!rules) return
-    st.seen.add(key)
-    for (const rule of rules) st.buffer.push(rule)
+  private pushSSR(key: string, order = RENDERED, use = true): void {
+    const kept = this.ssrRules.get(key)
+    if (kept) kept.order = Math.min(kept.order, order)
+    if (!use) return
+    const { used } = this._ssr
+    const known = used.get(key)
+    if (known) known.order = Math.min(known.order, kept?.order ?? order)
+    else if (kept) used.set(key, { ...kept })
   }
 
   /** Insert a @keyframes rule. Deduplicates by animation name. */
   insertKeyframes(name: string, body: string): void {
     if (this.cache.has(name)) {
-      if (this.isSSR) this.pushSSR(name)
+      if (this.isSSR) this.pushSSR(name, AMBIENT)
       return
     }
 
     this.evictIfNeeded()
-    this.cache.set(name, name)
+    this.cache.set(name, '')
     // Definition-owned: `keyframes` inserts once, at module evaluation, and
     // nothing re-inserts it — so it must never be evicted (see `held`).
     this.held.set(name, 1)
 
-    const rule = `@keyframes ${name}{${body}}`
+    const rule = `@keyframes ${name}{${closeCSS(body)}}`
 
     if (this.isSSR) {
-      this.ssrRules.set(name, [rule])
-      this.addAmbient(name)
-      this.pushSSR(name)
+      this.ssrRules.set(name, { order: AMBIENT, rules: [rule] })
+      this.addAmbient(name, AMBIENT)
     } else if (this.sheet) {
       try {
         const at = this.sheet.insertRule(rule, this.sheet.cssRules.length)
@@ -980,8 +1072,13 @@ export class StyleSheet {
     }
   }
 
-  /** Insert global CSS rules (no wrapper selector). Deduplicates by hash. */
-  insertGlobal(cssText: string, ambient = false): string {
+  /**
+   * Insert global CSS rules (no wrapper selector). Deduplicates by hash.
+   *
+   * `ambient` is a static global style, and `order` its place among the
+   * definitions: see `pushSSR`.
+   */
+  insertGlobal(cssText: string, ambient = false, order = AMBIENT): string {
     const h = hash(cssText)
     const key = `global-${h}`
     // A static (`ambient`) global is definition-owned: inserted once at
@@ -989,21 +1086,21 @@ export class StyleSheet {
     if (ambient && !this.held.has(key)) this.held.set(key, 1)
 
     if (this.cache.has(key)) {
-      if (this.isSSR) {
-        if (ambient) this.addAmbient(key)
-        this.pushSSR(key)
-      }
+      if (this.isSSR) this.useGlobal(key, ambient, order)
 
       return key
     }
 
     this.evictIfNeeded()
-    this.cache.set(key, key)
+    this.cache.set(key, '')
+
+    // Closed, so the rules after it in the page's <style> stay whole. A text that
+    // is not is written as the same rules the client inserts.
+    const css = closeCSS(cssText)
 
     if (this.isSSR) {
-      this.ssrRules.set(key, [cssText])
-      if (ambient) this.addAmbient(key)
-      this.pushSSR(key)
+      this.ssrRules.set(key, { order: RENDERED, rules: css === cssText ? [css] : splitTopLevelRules(css) })
+      this.useGlobal(key, ambient, order)
     } else if (this.sheet) {
       // When @layer isn't supported (e.g. happy-dom in tests, pre-2022
       // engines), the init probe leaves `supportsLayer` false. The scoped
@@ -1026,12 +1123,18 @@ export class StyleSheet {
       // layer-order inversions in pre-@layer browsers need a different
       // strategy (specificity / source order).
       const rules = this.supportsLayer
-        ? splitTopLevelRules(cssText)
-        : unwrapLayers(cssText, splitTopLevelRules)
+        ? splitTopLevelRules(css)
+        : unwrapLayers(css, splitTopLevelRules)
       for (const rule of rules) {
         try {
           const at = this.sheet.insertRule(rule, this.sheet.cssRules.length)
-          this.trackDomRule(key, this.sheet.cssRules[at])
+          const written = this.sheet.cssRules[at] as CSSRule
+          // The browser writes both the same way, so equal text is the same rule.
+          // The one from the server stays, at its place among the components.
+          const text = textOf(written)
+          const known = this.serverRules.findIndex((sent) => (sent.text ??= textOf(sent.rule)) === text)
+          if (known >= 0) this.sheet.deleteRule(at)
+          this.trackDomRule(key, known < 0 ? written : this.serverRules.splice(known, 1)[0]?.rule)
         } catch (_e) {
           if (process.env.NODE_ENV !== 'production') {
             // oxlint-disable-next-line no-console
@@ -1042,6 +1145,12 @@ export class StyleSheet {
     }
 
     return key
+  }
+
+  /** Server: rules without a class are part of every request (`ambient`) or of the one that renders them. */
+  private useGlobal(key: string, ambient: boolean, order = AMBIENT): void {
+    if (ambient) this.addAmbient(key, order)
+    else this.pushSSR(key)
   }
 
   /**
@@ -1056,8 +1165,12 @@ export class StyleSheet {
   getStyleTag(nonce?: string): string {
     const n = nonce ?? this.nonce
     const nonceAttr = n ? ` nonce="${n.replace(/["'<>]/g, '')}"` : ''
+    const tag = (attr: string, css: string) =>
+      `<style ${attr}=""${nonceAttr}>${css.replace(/<\/style/gi, '<\\/style')}</style>`
     const rules = this.collectedRules()
-    if (rules.length === 0) return `<style ${ATTR}=""${nonceAttr}></style>`
+    // In a tag of their own, which the client takes over: see `setRootVariables`.
+    const vars = this._ssr.rootVars ? tag(VARS_ATTR, rules.shift() as string) : ''
+    if (rules.length === 0) return vars || tag(ATTR, '')
     // Emit the layer ordering declaration for SSR output so the cascade
     // is correct when the browser parses the SSR HTML. On the client side
     // this ordering is injected via insertRule in mount().
@@ -1066,9 +1179,8 @@ export class StyleSheet {
       : this.layer
         ? `@layer ${this.layer};`
         : ''
-    const css = (layerDecl + rules.join('')).replace(/<\/style/gi, '<\\/style')
 
-    return `<style ${ATTR}=""${nonceAttr}>${css}</style>`
+    return vars + tag(ATTR, layerDecl + rules.join(''))
   }
 
   /**
@@ -1082,15 +1194,17 @@ export class StyleSheet {
    * internal buffer.
    */
   getStyleRules(): readonly string[] {
-    return this.collectedRules().slice()
+    return this.collectedRules()
   }
 
-  // Idempotency guard for injectRules — keyed by the FNV hash the
-  // collapse resolver computes over the rule set. A second injection of
-  // the same resolved bundle (e.g. the module re-evaluated under HMR, or
-  // two collapsed call sites resolving to the same dimension combo) is a
-  // no-op instead of duplicate live `cssRules`.
-  private injectedBundles = new Set<string>()
+  // Client only: the rules of `injectRules` per key. A second injection of the
+  // same bundle (the module evaluated again under HMR, or two collapsed call
+  // sites that resolve to the same dimension combo) is a no-op instead of
+  // duplicate live `cssRules`. The text is kept because the callers inject once
+  // (a collapsed module when it is evaluated, a `mode()` pair when its theme
+  // resolves), so only the sheet can put the rules back after `clearAll()`.
+  // Bounded by the bundles and pairs that the app declares.
+  private injectedBundles = new Map<string, readonly string[]>()
 
   /**
    * Inject pre-resolved CSS rule text (from `getStyleRules()` captured at
@@ -1101,39 +1215,33 @@ export class StyleSheet {
    * Idempotent by `key` (the resolver's FNV hash of the bundle).
    */
   injectRules(rules: readonly string[], key: string, ambient = false): void {
-    // SSR keys the buffer push on a NAMESPACED key, because `injectedBundles`
-    // is per-INSTANCE (process-lifetime) exactly like `cache` — so a second
-    // request rendering a collapsed component the first one already injected
-    // would hit the dedup, push nothing into ITS buffer, and ship the
-    // collapsed class names with no rules. Same bug, same fix, same predicate
-    // as `insert`/`insertKeyframes`/`insertGlobal` (see `pushSSR`); the
-    // `bundle-` prefix keeps a bundle hash from colliding with a className or
-    // a user-chosen keyframe name in the shared `ssrRules` map.
-    const ssrKey = `bundle-${key}`
-    if (this.injectedBundles.has(key)) {
-      if (this.isSSR) {
-        if (ambient) this.addAmbient(ssrKey)
-        this.pushSSR(ssrKey)
-      }
-
-      return
-    }
-    this.injectedBundles.add(key)
     if (this.isSSR) {
-      this.ssrRules.set(ssrKey, [...rules])
-      if (ambient) this.addAmbient(ssrKey)
-      this.pushSSR(ssrKey)
+      // Every request that renders the bundle needs its rules, also when an
+      // earlier one injected them: the text is kept per instance, and `pushSSR`
+      // copies it once per request. The `bundle-` prefix keeps a bundle hash
+      // from colliding with a className or a user-chosen keyframe name in the
+      // shared `ssrRules` map.
+      const ssrKey = `bundle-${key}`
+      if (!this.ssrRules.has(ssrKey)) this.ssrRules.set(ssrKey, { order: RENDERED, rules: [...rules] })
+      this.useGlobal(ssrKey, ambient)
 
       return
     }
-    if (!this.sheet) return
+    if (this.injectedBundles.has(key)) return
+    this.injectedBundles.set(key, rules)
+    this.appendRules(this.sheet, rules)
+  }
+
+  /** Client: write whole rules at the end of a live sheet. */
+  private appendRules(sheet: CSSStyleSheet | null | undefined, rules: readonly string[]): void {
+    if (!sheet) return
     for (const rule of rules) {
       try {
-        this.sheet.insertRule(rule, this.sheet.cssRules.length)
+        sheet.insertRule(rule, sheet.cssRules.length)
       } catch (_e) {
         if (process.env.NODE_ENV !== 'production') {
           // oxlint-disable-next-line no-console
-          console.warn('[styler] injectRules: failed to insert collapsed rule:', rule, _e)
+          console.warn('[styler] Failed to insert rule:', rule, _e)
         }
       }
     }
@@ -1143,9 +1251,14 @@ export class StyleSheet {
    * Set the document's ROOT VARIABLES block (e.g. `:root { --px-…: … }` from
    * `themeToCssVars`). One owned slot per sheet, REPLACED on every call —
    * never appended — so swapping themes A -> B -> A shows A again and the
-   * sheet holds exactly one block however many themes were seen. An empty
+   * page holds exactly one block however many themes were seen. An empty
    * string removes it. Server side the slot is per request (the active SSR
-   * state) and is emitted ahead of every other rule; `reset()` clears it.
+   * state); `reset()` clears it.
+   *
+   * The block comes ahead of every other rule, on the server and on the client,
+   * so a global style can change a variable of the theme. It has an element of
+   * its own: the client takes over the one of the server without having to tell
+   * which rules in a shared one are the variables.
    *
    * Use this, not `injectRules`, for any block whose CONTENT changes under a
    * stable identity: `injectRules` is append-only and deduped by key.
@@ -1157,14 +1270,40 @@ export class StyleSheet {
     }
     if (css === this.rootVarsCss) return
     this.rootVarsCss = css
-    this.applyRootVariables()
+    this.rootVarsEl ??= this.openRootVars()
+    const sheet = this.rootVarsEl?.sheet
+    while (sheet?.cssRules.length) sheet.deleteRule(0)
+    this.appendRules(sheet, splitTopLevelRules(css))
   }
 
-  /** Client: replace the live root-variables rules with `rootVarsCss`. */
-  private applyRootVariables(): void {
-    if (!this.sheet) return
-    const rules = this.rootVarsCss ? splitTopLevelRules(this.rootVarsCss) : []
-    this.rootVarsRules = replaceLiveRules(this.sheet, this.rootVarsRules, rules)
+  /**
+   * Client: the element of the server's root variables, or a new `<style>` in
+   * front of the rules. A link that cannot be changed gives its place to a new
+   * `<style>`, but not where a CSP refuses that one: the page then keeps the
+   * variables of the server, and `undefined` lets the next call try again.
+   */
+  private openRootVars(): RootVarsElement | undefined {
+    // `mount()` set the element.
+    const rules = this.styleEl as HTMLStyleElement
+    const doc = rules.ownerDocument
+    const found = doc.querySelector<RootVarsElement>(`[${VARS_ATTR}]`)
+    // A second sheet does not take the one of the first.
+    const served = found && !taken.has(found) ? found : null
+    let el = served
+    if (!el || !isWritable(el)) {
+      el = this.createStyle(doc, VARS_ATTR)
+      // A global style can be in a file right behind the link.
+      ;(served ?? rules).before(el)
+      if (!el.sheet) {
+        el.remove()
+
+        return undefined
+      }
+      served?.remove()
+    }
+    taken.add(el)
+
+    return el
   }
 
   /**
@@ -1190,7 +1329,7 @@ export class StyleSheet {
    * `injectedBundles` runtime dedup at consumer sites silently breaks
    * even when the underlying rule bundles are identical.
    *
-   * Clears the per-request "seen" set with the buffer, so a className the
+   * The buffer is also the record of what the request has, so a className the
    * instance-wide `cache` already knows is pushed AGAIN into the fresh
    * buffer on its next `insert()` (`pushSSR`). What this can NOT do is
    * reach cache layers ABOVE the styler (styled.tsx `classCache` /
@@ -1215,51 +1354,43 @@ export class StyleSheet {
   /**
    * Streaming SSR — return CSS rules added to the buffer since the last
    * `flushSSRPending()` call, joined as a raw CSS body (no `<style>`
-   * wrapper). Advances an internal watermark so subsequent calls return
-   * only newer rules. Returns `''` when no new rules.
+   * wrapper). Marks them as sent, so subsequent calls return only newer
+   * rules. Returns `''` when no new rules.
    *
-   * Used by `@pyreon/runtime-server`'s streaming pipeline to emit
-   * `<style data-pyreon-stream>` tags inline next to each Suspense
-   * boundary's resolved HTML — so boundary content arrives at the
-   * browser with its styles already present, instead of FOUCing until
-   * the final consolidated `<style>` flushes at end-of-stream.
-   *
-   * Discovery contract: runtime-server reads this via
-   * `globalThis.__PYREON_STYLER_FLUSH__` (set by sheet.ts on module
-   * load when running under SSR). This avoids a hard
-   * `runtime-server → styler` dependency — the streamer is no-op when
-   * no styler is loaded. Mirrors the `__pyreon_count__` perf-counter
-   * pattern.
-   *
-   * Idempotent on the watermark: `flushSSRPending()` immediately after
+   * Idempotent: `flushSSRPending()` immediately after
    * another `flushSSRPending()` returns `''` regardless of any prior
-   * `getStyleTag()` / `reset()` calls. The watermark resets to 0 when
+   * `getStyleTag()` / `reset()` calls. Everything is new again when
    * the buffer is reset (via `reset()` / `resetSSRBuffer()` /
    * `clearAll()` — request boundaries).
    *
    * NOT meant to be used WITH `getStyleTag()` on the same render —
    * `getStyleTag()` returns ALL buffered rules (SSG / non-streaming
-   * SSR). Streaming SSR drives the buffer entirely through
-   * `flushSSRPending()`.
+   * SSR).
    */
   flushSSRPending(): string {
-    const st = this._ssr
-    // The root-variables slot, when it changed since the last flush. Emitted
-    // first; a later re-emission (theme swapped mid-stream) wins the cascade
-    // by source order, exactly like the client slot's replacement.
-    let ambient = ''
-    if (st.rootVars !== st.rootVarsFlushed) {
-      ambient = st.rootVars
-      st.rootVarsFlushed = st.rootVars
-    }
-    // Scoped streams also emit ambient rules (keyframes / static globals)
-    // declared since the last flush — AHEAD of the request's own rules, the
-    // same order a scoped `getStyleTag()` uses. Unscoped: unchanged.
-    if (st !== this._instanceSSR && st.ambientIdx < this.ambientKeys.length) {
-      ambient += this.ambientRules(st.ambientIdx).join('')
-      st.ambientIdx = this.ambientKeys.length
-    }
-    if (st.buffer.length === st.flushedIdx) return ambient
+    return this.takePending().join('')
+  }
+
+  /**
+   * What `flushSSRPending` returns, with the root variables apart from the rules,
+   * for they have a tag of their own on the page (`setRootVariables`).
+   *
+   * `@pyreon/runtime-server` calls it while it streams a page, as
+   * `globalThis.__PYREON_STYLER_FLUSH__` (set in the constructor on the server):
+   * for the `<head>`, and in front of the content of each late boundary. So the
+   * renderer does not depend on the styler, and nothing happens without it.
+   */
+  private takePending(): readonly [variables: string, rules: string] {
+    const st = this.readSSR()
+    // The root-variables slot, when it changed since the last flush. A theme
+    // swapped mid-stream gives a new block, which takes the place of the one
+    // that went out, exactly like the client slot's replacement.
+    const rootVars = st.rootVars === st.rootVarsFlushed ? '' : st.rootVars
+    st.rootVarsFlushed = st.rootVars
+    const rules = unsentRules(st)
+    if (rules.length === 0) return [rootVars, '']
+    st.sent.push(...rules)
+    for (const entry of st.used.values()) entry.rules = []
     // Emit the `@layer` ordering declaration ONCE per stream, as soon as it can
     // be decided — then never again (a second declaration is redundant).
     //
@@ -1274,25 +1405,24 @@ export class StyleSheet {
     // the statement precedes it. A CONFIGURED custom `this.layer` still decides
     // upfront on the first flush (its behaviour is unchanged).
     let prefix = ''
-    if (!this._ssr.layerDeclEmitted) {
-      const sliceHasLayered = this._ssr.buffer
-        .slice(this._ssr.flushedIdx)
-        .some((r) => r.startsWith('@layer '))
+    if (!st.layerDeclEmitted) {
+      const sliceHasLayered = rules.some((r) => r.startsWith('@layer '))
       if (this.layer) {
         prefix = sliceHasLayered ? LAYER_ORDER_STATEMENT : `@layer ${this.layer};`
-        this._ssr.layerDeclEmitted = true
+        st.layerDeclEmitted = true
       } else if (sliceHasLayered) {
         prefix = LAYER_ORDER_STATEMENT
-        this._ssr.layerDeclEmitted = true
+        st.layerDeclEmitted = true
       }
     }
-    const slice = this._ssr.buffer.slice(this._ssr.flushedIdx).join('')
-    this._ssr.flushedIdx = this._ssr.buffer.length
 
-    return prefix + ambient + slice
+    return [rootVars, prefix + rules.join('')]
   }
 
-  /** Returns collected CSS rules as a raw string (useful for streaming SSR). */
+  /**
+   * The collected CSS as bare text, for an e-mail or a file. A page that the
+   * browser hydrates needs the tags of `getStyleTag()`, which the client takes over.
+   */
   getStyles(): string {
     const rules = this.collectedRules()
     if (rules.length === 0) return ''
@@ -1321,8 +1451,7 @@ export class StyleSheet {
     this.ssrRules.clear()
     this.cache.clear()
     this.insertCache.clear()
-    this.ambientKeys = []
-    this.ambientSet.clear()
+    this.ambient.clear()
     this.icKeysByClass.clear()
     this.domRules.clear()
   }
@@ -1333,8 +1462,7 @@ export class StyleSheet {
     this.held.clear()
     this.cache.clear()
     this.ssrRules.clear()
-    this.ambientKeys = []
-    this.ambientSet.clear()
+    this.ambient.clear()
     this.insertCache.clear()
     this.icKeysByClass.clear()
     this.domRules.clear()
@@ -1342,8 +1470,14 @@ export class StyleSheet {
   }
 
   /**
-   * Full cleanup: clear cache and remove all CSS rules from the DOM.
+   * Full cleanup: clear the caches and remove the CSS rules from the DOM.
    * Intended for HMR / dev-time reloads where stale styles must be purged.
+   *
+   * What is written once and cannot be out of date stays: the order of the
+   * layers, `keyframes`, the classes of `hold`, the root variables and the
+   * bundles of `injectRules`.
+   * A static `createGlobalStyle` is written once too, but its old version would
+   * go on styling the page: it comes back when its module runs again.
    *
    * Also fires `onSheetClear` subscribers so downstream caches (e.g.
    * `styled.tsx`'s static-component cache) reset alongside the sheet.
@@ -1356,32 +1490,36 @@ export class StyleSheet {
     this.held.clear()
     this.cache.clear()
     this.ssrRules.clear()
-    this.ambientKeys = []
-    this.ambientSet.clear()
+    this.ambient.clear()
     this.insertCache.clear()
     this.icKeysByClass.clear()
     this.domRules.clear()
     clearNormCache()
     resetSSRState(this._ssr)
-    if (this.sheet) {
-      while (this.sheet.cssRules.length > 0) {
-        this.sheet.deleteRule(0)
+    this.serverRules = []
+    for (const sheet of this.sheets) {
+      for (let i = sheet.cssRules.length - 1; i >= 0; i--) {
+        const rule = sheet.cssRules[i] as CSSKeyframesRule
+        // `keyframes` and `hold` insert once, and the name holds the hash of the
+        // content, so the rule is never out of date. It stays, and an animation
+        // goes on.
+        if (rule.name?.startsWith(KEYFRAMES) || rule.cssText.includes(`.${HELD}`)) this.hydrateRule(rule, rule)
+        else sheet.deleteRule(i)
       }
     }
-    // The root variables are owned STATE (the current theme), not a cache:
-    // re-apply them, or an HMR purge leaves every `var(--…)` unresolved
-    // until the theme next changes.
-    this.rootVarsRules = []
-    this.applyRootVariables()
+    // `mount` declares the order of the layers once.
+    if (this.supportsLayer) this.sheet?.insertRule(LAYER_ORDER_STATEMENT, 0)
+    // Whoever injected the bundles does not do it again. (The root variables are
+    // not in this sheet, and stay.)
+    this.injectedBundles.forEach((rules) => this.appendRules(this.sheet, rules))
     fireSheetClearSubscribers()
   }
 
   /**
-   * Compute className and full CSS rule text without injecting.
+   * The class and the full rule text of `insert(cssText, layer)`, without injecting.
    */
-  prepare(cssText: string): { className: string; rules: string } {
-    const h = hash(cssText)
-    const className = `${PREFIX}-${h}`
+  prepare(cssText: string, layer = this.layer): { className: string; rules: string } {
+    const className = classOf(ruleKey(cssText, layer))
     const selector = `.${className}`
     const { base, atRules, layered } = splitAtRules(cssText, selector)
 
@@ -1389,7 +1527,7 @@ export class StyleSheet {
     if (base) allRules.push(`${selector}{${base}}`)
     allRules.push(...atRules)
 
-    const finalRules = this.layer ? allRules.map((r) => `@layer ${this.layer}{${r}}`) : allRules
+    const finalRules = layer ? allRules.map((r) => `@layer ${layer}{${r}}`) : allRules
     for (const l of layered) finalRules.push(`@layer ${l.name}{${l.rule}}`)
 
     return { className, rules: finalRules.join('') }

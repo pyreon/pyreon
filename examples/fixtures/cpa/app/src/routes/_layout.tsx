@@ -1,7 +1,7 @@
 import { QueryClientProvider } from '@pyreon/query'
 import { RouterView } from '@pyreon/router'
+import { ColorModeToggle } from '@pyreon/zero/color-mode'
 import { Link } from '@pyreon/zero/link'
-import { ThemeToggle } from '@pyreon/zero/theme'
 
 import { getQueryClient } from '../lib/query-client'
 import { useAppStore } from '../stores/app'
@@ -16,7 +16,7 @@ export function layout() {
       <header class="app-header">
         <div class="app-header-inner">
           <Link
-            href="/"
+            to="/"
             class="app-logo"
           >
             <span class="logo-mark">Z</span>
@@ -24,36 +24,36 @@ export function layout() {
           </Link>
           <nav class="app-nav">
             <Link
-              href="/"
+              to="/"
               prefetch="viewport"
               exactActiveClass="nav-active"
             >
               Home
             </Link>
             <Link
-              href="/counter"
-              prefetch="hover"
+              to="/counter"
+              prefetch="intent"
               exactActiveClass="nav-active"
             >
               Counter
             </Link>
             <Link
-              href="/posts"
-              prefetch="hover"
+              to="/posts"
+              prefetch="intent"
               activeClass="nav-active"
             >
               Posts
             </Link>
             <Link
-              href="/about"
-              prefetch="hover"
+              to="/about"
+              prefetch="intent"
               exactActiveClass="nav-active"
             >
               About
             </Link>
             <Link
-              href="/dashboard"
-              prefetch="hover"
+              to="/dashboard"
+              prefetch="intent"
               exactActiveClass="nav-active"
             >
               Dashboard
@@ -66,7 +66,7 @@ export function layout() {
             >
               {() => (sidebarOpen() ? '◀' : '▶')}
             </button>
-            <ThemeToggle class="theme-toggle" />
+            <ColorModeToggle class="theme-toggle" />
           </nav>
         </div>
       </header>

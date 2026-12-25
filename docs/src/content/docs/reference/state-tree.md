@@ -35,6 +35,7 @@ See [Multiplatform](/docs/multiplatform) for the capability matrix and [Multipla
 - addMiddleware — action interception chain (sync + async)
 - .create(initial) for instances, .asHook(id) for singleton hooks
 - Devtools subpath export with WeakRef-based registry
+- resetScope('user') ends every `asHook` singleton at sign-out; `asHook(id, { perUser: false })` keeps one
 
 ## Complete example
 
@@ -375,7 +376,7 @@ addMiddleware(counter, (call, next) => {
 (instance: ModelInstance) => void
 ```
 
-Tear down a model instance: run its `beforeDestroy` handlers (from `.lifecycle()`), recursively destroy field-nested child models, drop all subscriptions (patch listeners + middleware), and mark it dead (`isAlive` → false). Idempotent. NOTE: this tears down SUBSCRIPTIONS + runs cleanup — it does NOT free memory. Pyreon signals have no per-signal dispose; the instance is reclaimed by GC once you drop your references. After `destroy`, actions + schema mutation helpers dev-warn and no-op; direct signal writes (`self.field.set`) stay unguarded.
+Tear down a model instance: run its `beforeDestroy` handlers (from `.lifecycle()`), recursively destroy field-nested child models, drop all subscriptions (patch listeners + middleware), and mark it dead (`isAlive` → false). Idempotent. NOTE: this ends the instance — it does NOT free memory. Pyreon signals have no per-signal dispose; the instance is reclaimed by GC once you drop your references. The instance is still alive while its `beforeDestroy` handler runs; a child model that a handler adds in that moment is destroyed too. After `destroy`, actions, schema mutation helpers and field writes (`self.field.set(v)`) dev-warn and do nothing. Inside an action, `destroy(self)` works: `self` is the instance.
 
 **Example**
 
@@ -388,7 +389,7 @@ isAlive(clock)   // false
 **Common mistakes**
 
 - Expecting `destroy` to free memory immediately — it clears subscriptions + runs `beforeDestroy`; GC reclaims the signals once you drop your references
-- Writing state via `self.field.set(v)` after destroy — direct signal writes are NOT guarded (only actions + schema helpers warn). Stop mutating a destroyed instance
+- Writing state via `self.field.set(v)` after destroy — the write is dropped with a dev warning, like an action. Create a new instance
 - Calling actions on a destroyed instance — they no-op + dev-warn; this usually means a stale event handler outlived the instance
 
 **See also:** `isAlive` · `model` · `clone`
@@ -673,7 +674,7 @@ const user = resolveIdentifier(store, User, 'u-42')
 resetHook(id: string) => void; resetAllHooks() => void
 ```
 
-Destroy `.asHook(id)` singletons. `.asHook(id)` stores ONE instance per id in a MODULE-LEVEL registry (created lazily on first call, shared for the process — or for the REQUEST, when rendering under `@pyreon/runtime-server`, which isolates the registry so concurrent requests never share an instance), so every consumer of `useX = Model.asHook("x")` gets the SAME instance — great for app-global state, a hazard for tests. `resetHook(id)` deletes that one singleton so the next `asHook(id)` call re-creates a fresh instance; `resetAllHooks()` clears the whole registry. Both are for TEST isolation (and hot-reload).
+Destroy `.asHook(id)` singletons. `.asHook(id)` stores ONE instance per id in a MODULE-LEVEL registry (created lazily on first call, shared for the process — or for the REQUEST, when rendering under `@pyreon/runtime-server`, which isolates the registry so concurrent requests never share an instance), so every consumer of `useX = Model.asHook("x")` gets the SAME instance — great for app-global state, a hazard for tests. `resetHook(id)` destroys that one singleton, and the next `asHook(id)` call makes a new instance; `resetAllHooks()` does it for all of them. At sign-out and between tests `resetScope()` (from `@pyreon/reactivity`) does this with every other package.
 
 **Example**
 
@@ -686,7 +687,7 @@ afterEach(() => resetAllHooks())   // else a mutation in one test leaks to the n
 **Common mistakes**
 
 - Not resetting between tests — the `asHook` singleton lives in a module-level Map for the whole process (per REQUEST only inside an SSR render), NOT per-test. State mutated in one test persists into the next; call `resetAllHooks()` (or `resetHook(id)`) in `afterEach`.
-- Expecting `resetHook` to `destroy()` the old instance's subscriptions — it only DROPS the registry entry so the next `asHook` re-creates. If code still holds the old reference, call `destroy()` on it yourself.
+- Keeping the instance in a variable over a reset — it is destroyed: its writes and actions do nothing. Call the hook where you need it.
 
 **See also:** `model` · `destroy`
 
@@ -699,3 +700,5 @@ afterEach(() => resetAllHooks())   // else a mutation in one test leaks to the n
 > **Snapshot serialization:** `getSnapshot` reads via `.peek()` so it does not subscribe to signals. The snapshot is a one-time read, not a reactive computed.
 
 > **Devtools:** Import `@pyreon/state-tree/devtools` for a WeakRef-based registry of live model instances. Tree-shakeable — zero cost unless imported.
+
+> **Sign-out:** An `asHook` singleton belongs to the signed-in user: `resetScope('user')` (from `@pyreon/reactivity`) sets it back to its initial state and destroys it, and the next use makes a new one. `asHook(id, { perUser: false })` keeps one every user of the browser shares. An instance you made with `.create()` is yours: put it in a component, or clear it with `registerReset()`.

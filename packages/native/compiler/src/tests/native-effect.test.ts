@@ -187,7 +187,7 @@ export function App(props: { onTick: () => void }) {
     expect(emit(src, 'swift').warnings.join('\n')).toContain('effect() reads `onTick`, whose value Swift cannot compare')
   })
 
-  it('an `effect` imported from another module is not the framework effect', () => {
+  it('an `effect` imported from another module is not the framework effect: it can do anything, so the build stops', () => {
     const src = `import { signal } from '@pyreon/reactivity'
 import { effect } from './my-effects'
 import { Stack, Text } from '@pyreon/primitives'
@@ -196,8 +196,8 @@ export function App() {
   effect(() => n.set(1))
   return (<Stack><Text>{n()}</Text></Stack>)
 }`
-    const { code } = emit(src, 'swift')
-    expect(code).not.toContain('__pyEffect0')
+    expect(() => emit(src, 'swift')).toThrow("`effect` cannot be read: './my-effects' was not found")
+    expect(() => emit(src.replace('./my-effects', '@acme/effects'), 'swift')).toThrow("the compiler cannot read the package '@acme/effects'")
   })
 })
 

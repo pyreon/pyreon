@@ -16,8 +16,7 @@
  *   3. measures reactive coverage with the PAGE's own
  *      `@pyreon/reactivity/coverage` (same instances the components run on),
  *   4. screenshots the preview and compares against a per-scenario baseline
- *      (`pixel-diff.ts`, a perceptual YIQ comparison that forgives
- *      anti-aliasing — byte equality would false-fail on it),
+ *      (`pixel-diff.ts`: every pixel of another colour counts),
  *   5. merges both verdicts into `atlas-catalog.json`, recomputing
  *      `ok`/`checked` with the registry's own derivation rules.
  *
@@ -33,19 +32,33 @@
  * a human (or a configured gate later) judge. It FAILS only when measurement
  * itself errored, and SKIPS when the dev build exposes no registry.
  *
- * `snapshot` passes when the preview matches the stored baseline within
- * tolerance, CREATES the baseline on first run (pass, with a finding saying
- * so — a created baseline is not a verified one), and fails on a real visual
- * diff, writing the actual next to the baseline for eyeballing, plus a
- * `<id>.diff.png` marking which pixels differ.
+ * `snapshot` passes only when the preview was COMPARED with a stored baseline
+ * and no pixel differs. `maxDiffPixels` is the only tolerance. It is a number
+ * of pixels, never a share of the image: the preview area is wide and mostly
+ * empty, and one percent of it is more than all the text of a badge. On a
+ * failure the actual is written next to the baseline for eyeballing, plus a
+ * `<id>.diff.png` marking which pixels differ. Without a baseline it is a SKIP:
+ * nothing was compared, and on a fresh CI machine that is every scenario. A
+ * baseline is written only on request (`updateSnapshots`), and recording one is
+ * a skip as well.
  */
-import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { CheckStatus, VerifyCheck, VerifyVerdict } from '../core'
 import { CHECK_KEYS, finding } from '../core'
 import { skipped } from '../plugins/registry'
+import {
+  type AllowRequests,
+  requestRule,
+  type SeenRequest,
+  type SuppressedRequest,
+  suppressedRequestsOf,
+  withSuppressedRequests,
+} from '../verify/requests'
 import { pixelDiff } from './pixel-diff'
 import { decodePng, encodePng } from './png'
+import { type ContextLike, guardRequests } from './request-guard'
+import { type RequestProxy, startRequestProxy } from './request-proxy'
 import {
   DEFAULT_SETTLE_MS,
   DEFAULT_SETTLE_TIMEOUT_MS,
@@ -61,10 +74,12 @@ export interface BrowserVerifyOptions {
   dir?: string
   /** Where baselines live, relative to cwd (default `atlas-snapshots`). */
   snapshotDir?: string
-  /** Max fraction of differing pixels before a snapshot FAILS (default 0.01). */
-  maxDiffPixelRatio?: number
-  /** Overwrite every stored baseline with the current render (re-baseline). */
+  /** How many pixels may differ from the baseline before a snapshot FAILS (default 0). */
+  maxDiffPixels?: number
+  /** Record the current render of every scenario as its baseline, instead of comparing. */
   updateSnapshots?: boolean
+  /** `false`: take no screenshots (coverage and axe-core only). */
+  snapshots?: boolean
   port?: number
   /**
    * How long the preview must be UNCHANGED (DOM, geometry, canvas pixels)
@@ -85,6 +100,8 @@ export interface BrowserVerifyOptions {
    * `minor`: everything); `rules` toggles individual axe rules.
    */
   axe?: false | { minImpact?: AxeImpact; rules?: Record<string, { enabled: boolean }> }
+  /** Where components may send requests; wins over the config's `allowRequests`. */
+  allowRequests?: AllowRequests
 }
 
 export type AxeImpact = 'minor' | 'moderate' | 'serious' | 'critical'
@@ -100,8 +117,18 @@ export interface ScenarioBrowserResult {
 
 export interface BrowserVerifySummary {
   scenarios: number
-  snapshotsCreated: number
+  /** Screenshots compared with a stored baseline, whatever the comparison said. */
+  snapshotsCompared: number
+  /** Baselines written by this run (`updateSnapshots`). */
+  snapshotsRecorded: number
+  /** Scenarios with no stored baseline: they were NOT compared. */
+  snapshotsMissing: string[]
+  /** Visual diffs, plus scenarios whose screenshot could not be taken. */
   snapshotsFailed: number
+  /** Why each of them failed. The scenarios in `unsettled` are not repeated here. */
+  snapshotFailures: { id: string; message: string; fix?: string }[]
+  /** Stored baselines that belong to no scenario of this run: renamed or removed since. */
+  snapshotsUnused: string[]
   coverageMeasured: number
   /** Scenarios axe-core actually ran on (a run that errored is not counted). */
   axeChecked: number
@@ -134,6 +161,8 @@ export interface BrowserVerifySummary {
    * animation). They were NOT screenshotted; each counts as a failed snapshot.
    */
   unsettled: string[]
+  /** Requests that were closed, with the scenarios that tried to send them. */
+  suppressedRequests?: readonly SuppressedRequest[]
   catalogPath?: string
 }
 
@@ -258,32 +287,37 @@ export function mergeBrowserVerdict(
   return next
 }
 
-export interface PngComparison {
-  /** Fraction of pixels that differ perceptibly (0..1). A size mismatch is 1. */
-  ratio: number
-  /**
-   * The diff image as a PNG (differences red, forgiven anti-aliasing yellow,
-   * matching pixels a faded greyscale of the baseline), or `null` when the
-   * sizes differ and there is no pixel correspondence to draw.
-   */
-  diffPng: Buffer | null
-}
+/** Two images of different sizes have no matching pixels to count or to draw. */
+export type PngComparison =
+  | { sameSize: false; sizes: string }
+  | {
+      sameSize: true
+      /** Pixels of another colour, however close it is. */
+      differing: number
+      /** The diff image as a PNG: differences red, the rest a faded greyscale of the baseline. */
+      diffPng: Buffer
+    }
 
 /**
- * Compare two PNG screenshots. The threshold (0.1) is the one the pixelmatch
- * dependency ran with before `pixel-diff.ts` replaced it — baselines recorded
- * under the old comparator keep their verdicts.
+ * Compare two PNG screenshots. Nothing is forgiven, because the limit on the
+ * number of pixels cannot see what was not counted. The colour threshold that
+ * pixelmatch suggests hides a red that became darker. Its rule for smoothed
+ * edges takes every pixel between a darker and a brighter area for one, so it
+ * hides the new colour of a sharp 1px border.
  */
 export function comparePngs(a: Buffer, b: Buffer): PngComparison {
   const imgA = decodePng(a)
   const imgB = decodePng(b)
-  if (imgA.width !== imgB.width || imgA.height !== imgB.height) return { ratio: 1, diffPng: null }
-  const out = Buffer.alloc(imgA.data.length)
-  const diff = pixelDiff(imgA.data, imgB.data, out, imgA.width, imgA.height, { threshold: 0.1 })
-  return {
-    ratio: diff / (imgA.width * imgA.height),
-    diffPng: encodePng(imgA.width, imgA.height, out),
+  if (imgA.width !== imgB.width || imgA.height !== imgB.height) {
+    return { sameSize: false, sizes: `${imgA.width}x${imgA.height} before, ${imgB.width}x${imgB.height} now` }
   }
+  const out = Buffer.alloc(imgA.data.length)
+  const differing = pixelDiff(imgA.data, imgB.data, out, imgA.width, imgA.height, {
+    threshold: 0,
+    includeAA: true,
+  })
+
+  return { sameSize: true, differing, diffPng: encodePng(imgA.width, imgA.height, out) }
 }
 
 /**
@@ -360,13 +394,14 @@ export async function runBrowserVerify(
 ): Promise<BrowserVerifySummary> {
   const cwd = options.cwd ?? '.'
   const snapshotDir = join(cwd, options.snapshotDir ?? 'atlas-snapshots')
-  const maxRatio = options.maxDiffPixelRatio ?? 0.01
+  const maxDiffPixels = options.maxDiffPixels ?? 0
+  const takeSnapshots = options.snapshots !== false
 
   // Optional peers, resolved up front so the failure is one actionable
   // message, not a stack trace mid-run.
   let chromium: {
-    launch(): Promise<{
-      newPage(): Promise<PageLike>
+    launch(options: RequestProxy['launch']): Promise<{
+      newContext(): Promise<ContextLike & { newPage(): Promise<PageLike> }>
       close(): Promise<void>
     }>
   }
@@ -375,7 +410,7 @@ export async function runBrowserVerify(
     chromium = pw.chromium
   } catch {
     throw new Error(
-      '[Pyreon] atlas verify-browser needs Playwright:\n\n    bun add -d playwright-core && bunx playwright-core install chromium\n\n  (`playwright` works too.) `atlas scan` keeps working without it.',
+      '[Pyreon] atlas verify-browser needs Playwright (with Bun here; npm, pnpm and yarn work too):\n\n    bun add -D playwright-core && bunx playwright-core install chromium\n\n  (`playwright` works too.) `atlas scan` keeps working without it.',
     )
   }
   const { startDevServer } = await import('../dev/server')
@@ -383,12 +418,14 @@ export async function runBrowserVerify(
     cwd,
     ...(options.dir ? { dir: options.dir } : {}),
     port: options.port ?? 5219,
+    ...(options.allowRequests !== undefined ? { allowRequests: options.allowRequests } : {}),
   })
+  const rule = requestRule(server.allowRequests, new URL(server.url).origin)
 
   const results: ScenarioBrowserResult[] = []
   const notDriven: string[] = []
   const unmatched: string[] = []
-  const snapshotOutcomes: SnapshotOutcome[] = []
+  const snapshotOutcomes: (SnapshotOutcome & { id: string })[] = []
   const unsettled: string[] = []
   let coverageMeasured = 0
   const navigatedAway: { id: string; url: string }[] = []
@@ -398,9 +435,14 @@ export async function runBrowserVerify(
   const settleMs = options.settleMs ?? DEFAULT_SETTLE_MS
   const settleTimeoutMs = options.settleTimeoutMs ?? DEFAULT_SETTLE_TIMEOUT_MS
 
-  const browser = await chromium.launch()
+  let whileLoading: SeenRequest[] = []
+
+  const proxy = await startRequestProxy(rule)
+  const browser = await chromium.launch(proxy.launch)
   try {
-    const page = await browser.newPage()
+    const context = await browser.newContext()
+    const takeRequests = await guardRequests(context, rule, proxy)
+    const page = await context.newPage()
 
     // Side effects the in-page guard cannot reach are caught from OUTSIDE the
     // document: a dialog is dismissed, a popup closed, a download cancelled,
@@ -438,6 +480,7 @@ export async function runBrowserVerify(
       })()`
 
     await bootWorkbench()
+    whileLoading = takeRequests()
 
     const catalog = (await page.evaluate(
       `(() => { const m = globalThis.__ATLAS_MODEL__; return { components: m.catalog.components.map((c) => ({ id: c.id, name: c.name, scenarios: (c.scenarios ?? []).map((s) => ({ id: s.id })) })) } })()`,
@@ -457,7 +500,7 @@ export async function runBrowserVerify(
       }
     }
 
-    mkdirSync(snapshotDir, { recursive: true })
+    if (options.updateSnapshots === true && takeSnapshots) mkdirSync(snapshotDir, { recursive: true })
 
     for (const component of catalog.components) {
       for (const scenario of component.scenarios ?? []) {
@@ -542,6 +585,7 @@ export async function runBrowserVerify(
         // A replaced document means the component navigated away in a way the
         // guard cannot stop. Reload the workbench, reselect the scenario (so
         // axe + the snapshot judge the un-interacted render) and carry on.
+        const requests = takeRequests()
         if (!(await docAlive())) {
           const url = navigations.at(-1) ?? 'an unknown location'
           navigatedAway.push({ id: scenario.id, url })
@@ -556,6 +600,8 @@ export async function runBrowserVerify(
             // The next scenario retries the boot; this one's axe/snapshot
             // report their own failure rather than aborting the run.
           }
+          // The reload mounted the workbench's first scenario and this one again.
+          takeRequests()
         }
 
         let reactivityCoverage: VerifyCheck
@@ -623,21 +669,33 @@ export async function runBrowserVerify(
         // Snapshot the preview surface. Counting is derived from the verdict,
         // so every failing path — a thrown screenshot included — reaches the
         // tally the CLI exits on.
-        const { snapshot, created } = await (settle.status === 'settled'
-          ? snapshotScenario(page, scenario.id, {
-              snapshotDir,
-              maxRatio,
-              updateSnapshots: options.updateSnapshots === true,
-            })
-          : Promise.resolve(unsettledOutcome(settle, settleMs, settleTimeoutMs)))
-        snapshotOutcomes.push({ snapshot, created })
-        if (settle.status === 'unsettled') unsettled.push(scenario.id)
+        let snapshot = skipped('not-run', 'screenshots were switched off for this run (`--no-snapshots`)')
+        if (takeSnapshots) {
+          const outcome =
+            settle.status === 'settled'
+              ? await snapshotScenario(page, scenario.id, {
+                  snapshotDir,
+                  maxDiffPixels,
+                  updateSnapshots: options.updateSnapshots === true,
+                })
+              : unsettledOutcome(settle, settleMs, settleTimeoutMs)
+          snapshot = outcome.snapshot
+          snapshotOutcomes.push({ id: scenario.id, ...outcome })
+          if (settle.status === 'unsettled') unsettled.push(scenario.id)
+        }
 
-        results.push({ id: scenario.id, reactivityCoverage, snapshot, ...(a11y ? { a11y } : {}) })
+        requests.push(...takeRequests())
+        results.push({
+          id: scenario.id,
+          reactivityCoverage: withSuppressedRequests(reactivityCoverage, requests),
+          snapshot,
+          ...(a11y ? { a11y } : {}),
+        })
       }
     }
   } finally {
     await browser.close()
+    await proxy.close()
     await server.close()
   }
 
@@ -670,11 +728,15 @@ export async function runBrowserVerify(
     wrote = catalogPath
   }
 
-  const { created: snapshotsCreated, failed: snapshotsFailed } = countSnapshots(snapshotOutcomes)
+  const { compared, recorded, failed } = countSnapshots(snapshotOutcomes)
   return {
     scenarios: results.length,
-    snapshotsCreated,
-    snapshotsFailed,
+    snapshotsCompared: compared,
+    snapshotsRecorded: recorded,
+    snapshotsMissing: snapshotOutcomes.filter(({ image }) => image === 'missing').map(({ id }) => id),
+    snapshotsFailed: failed,
+    snapshotFailures: snapshotFailures(snapshotOutcomes.filter(({ id }) => !unsettled.includes(id))),
+    snapshotsUnused: takeSnapshots ? unusedBaselines(snapshotDir, new Set(results.map(({ id }) => id))) : [],
     coverageMeasured,
     axeChecked,
     axeFailed,
@@ -682,6 +744,10 @@ export async function runBrowserVerify(
     unmatched,
     navigatedAway,
     unsettled,
+    ...suppressedRequestsOf(
+      results.map(({ id, reactivityCoverage }) => ({ id, checks: [reactivityCoverage] })),
+      whileLoading,
+    ),
     ...(wrote ? { catalogPath: wrote } : {}),
   }
 }
@@ -698,7 +764,7 @@ export function unsettledOutcome(
 ): SnapshotOutcome {
   if (settle.status === 'error') {
     return {
-      created: false,
+      image: 'none',
       snapshot: {
         status: 'fail',
         findings: [finding('snapshot-failed', `could not wait for the preview to settle before capturing: ${settle.reason}`)],
@@ -706,7 +772,7 @@ export function unsettledOutcome(
     }
   }
   return {
-    created: false,
+    image: 'none',
     snapshot: {
       status: 'fail',
       findings: [
@@ -720,10 +786,23 @@ export function unsettledOutcome(
   }
 }
 
-/** One scenario's snapshot verdict plus whether it wrote a baseline. */
+const RECORD_FIX = 'Record it with `atlas verify-browser --update-snapshots`, on the machine that compares.'
+
+const UNCHANGED_FIX =
+  'If the component did not change, look for a date, a time or a random value in it and give it a fixed one, and record on the same system, with the same fonts and the same Chromium.'
+
+/** One scenario's snapshot verdict, and what happened to its image. */
 export interface SnapshotOutcome {
   snapshot: VerifyCheck
-  created: boolean
+  /**
+   * `compared` with its baseline, `recorded` as the new one, `missing` its
+   * baseline, or `none`: no usable image could be taken.
+   */
+  image: 'compared' | 'recorded' | 'missing' | 'none'
+}
+
+function differs(message: string, fix: string): SnapshotOutcome {
+  return { image: 'compared', snapshot: { status: 'fail', findings: [finding('snapshot-differs', message, fix)] } }
 }
 
 /**
@@ -733,16 +812,48 @@ export interface SnapshotOutcome {
  * "0 visual diff(s)" and the CLI exited 0.
  */
 export function countSnapshots(outcomes: readonly SnapshotOutcome[]): {
-  created: number
+  compared: number
+  recorded: number
   failed: number
 } {
-  let created = 0
-  let failed = 0
-  for (const o of outcomes) {
-    if (o.created) created += 1
-    if (o.snapshot.status === 'fail') failed += 1
+  const count = (matches: (outcome: SnapshotOutcome) => boolean): number => outcomes.filter(matches).length
+  return {
+    compared: count(({ image }) => image === 'compared'),
+    recorded: count(({ image }) => image === 'recorded'),
+    failed: count(({ snapshot }) => snapshot.status === 'fail'),
   }
-  return { created, failed }
+}
+
+/** Each failed snapshot with its reason, for the terminal: a run without a catalog has no other place for it. */
+export function snapshotFailures(
+  outcomes: readonly (SnapshotOutcome & { id: string })[],
+): BrowserVerifySummary['snapshotFailures'] {
+  return outcomes
+    .filter(({ snapshot }) => snapshot.status === 'fail')
+    .flatMap(({ id, snapshot }) =>
+      (snapshot.findings ?? []).map(({ message, fix }) => ({ id, message, ...(fix ? { fix } : {}) })),
+    )
+}
+
+/**
+ * The baselines in `snapshotDir` that no scenario of the run has. A component
+ * that was renamed, removed or no longer loads is not compared, so its image
+ * is the only trace of it. Nothing is deleted here.
+ */
+export function unusedBaselines(snapshotDir: string, scenarioIds: ReadonlySet<string>): string[] {
+  let files: string[]
+  try {
+    files = readdirSync(snapshotDir)
+  } catch {
+    // No folder: nothing was ever recorded.
+    return []
+  }
+
+  return files
+    .filter((file) => file.endsWith('.png') && !/\.(?:actual|diff)\.png$/.test(file))
+    .map((file) => file.slice(0, -'.png'.length))
+    .filter((id) => !scenarioIds.has(id))
+    .sort()
 }
 
 /**
@@ -758,79 +869,66 @@ export async function snapshotScenario(
   scenarioId: string,
   opts: {
     snapshotDir: string
-    maxRatio: number
+    maxDiffPixels: number
     updateSnapshots: boolean
   },
 ): Promise<SnapshotOutcome> {
-  const { snapshotDir, maxRatio } = opts
+  const { snapshotDir, maxDiffPixels } = opts
   try {
     const shot = await page.locator('[data-testid="canvas-preview"]').screenshot({
       animations: 'disabled',
     })
     const baselinePath = join(snapshotDir, `${scenarioId}.png`)
-    // Read the baseline directly — a missing file is just a read miss
-    // (ENOENT), not a state to pre-check. An exists-then-use pair is the
-    // TOCTOU shape CodeQL rightly flags (js/file-system-race).
-    let baseline: Buffer | null = null
-    if (!opts.updateSnapshots) {
-      try {
-        baseline = readFileSync(baselinePath)
-      } catch {
-        baseline = null
-      }
-    }
     if (opts.updateSnapshots) {
       writeFileSync(baselinePath, shot)
       return {
-        created: true,
-        snapshot: {
-          status: 'pass',
-          findings: [finding('baseline-updated', 'baseline UPDATED this run (re-baselined on request)')],
-        },
+        image: 'recorded',
+        snapshot: skipped('baseline-updated', 'recorded as the baseline on request, so nothing was compared'),
       }
     }
-    if (baseline === null) {
-      writeFileSync(baselinePath, shot)
+    // Read the baseline directly — a missing file is just a read miss
+    // (ENOENT), not a state to pre-check. An exists-then-use pair is the
+    // TOCTOU shape CodeQL rightly flags (js/file-system-race).
+    let baseline: Buffer
+    try {
+      baseline = readFileSync(baselinePath)
+    } catch (err) {
+      // One that is stored and cannot be read is a failure, below.
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
+      // Not a pass, and not written here: a CI machine that starts empty would
+      // record whatever it renders, and no change could ever fail.
       return {
-        created: true,
-        snapshot: {
-          status: 'pass',
-          findings: [
-            finding(
-              'baseline-created',
-              'baseline created this run — a created baseline is recorded, not yet compared',
-            ),
-          ],
-        },
+        image: 'missing',
+        snapshot: skipped('baseline-missing', 'no baseline is stored for this scenario, so it was not compared', RECORD_FIX),
       }
     }
-    const { ratio, diffPng } = comparePngs(baseline, shot)
-    if (ratio <= maxRatio) return { created: false, snapshot: { status: 'pass' } }
+    const comparison = comparePngs(baseline, shot)
+    if (comparison.sameSize && comparison.differing <= maxDiffPixels) {
+      return { image: 'compared', snapshot: { status: 'pass' } }
+    }
     const actualPath = join(snapshotDir, `${scenarioId}.actual.png`)
     writeFileSync(actualPath, shot)
-    const diffPath = diffPng ? join(snapshotDir, `${scenarioId}.diff.png`) : null
-    if (diffPng && diffPath) writeFileSync(diffPath, diffPng)
-    return {
-      created: false,
-      snapshot: {
-        status: 'fail',
-        findings: [
-          finding(
-            'snapshot-differs',
-            `visual diff ${(ratio * 100).toFixed(2)}% of pixels (limit ${(maxRatio * 100).toFixed(2)}%) — actual written to ${actualPath}` +
-              (diffPath ? `, diff image to ${diffPath}` : ' (sizes differ, so there is no diff image)'),
-            `Compare ${actualPath} against the baseline${diffPath ? ` (${diffPath} marks the differing pixels red)` : ''}. If the change is intended, re-run with --update-snapshots.`,
-          ),
-        ],
-      },
+    const advice = `If the change is intended, re-run with --update-snapshots. ${UNCHANGED_FIX}`
+    if (!comparison.sameSize) {
+      return differs(
+        `the preview has another size than its baseline (${comparison.sizes}); actual written to ${actualPath}`,
+        `Compare ${actualPath} against the baseline. ${advice}`,
+      )
     }
+    const diffPath = join(snapshotDir, `${scenarioId}.diff.png`)
+    writeFileSync(diffPath, comparison.diffPng)
+
+    return differs(
+      `${comparison.differing} pixel(s) differ from the baseline, the limit is ${maxDiffPixels} (--max-diff-pixels); actual written to ${actualPath}, diff image to ${diffPath}`,
+      `Compare ${actualPath} against the baseline (${diffPath} marks the differing pixels red). ${advice}`,
+    )
   } catch (err) {
     return {
-      created: false,
+      image: 'none',
       snapshot: {
         status: 'fail',
         findings: [
-          finding('snapshot-failed', `screenshot failed: ${err instanceof Error ? err.message : String(err)}`),
+          finding('snapshot-failed', `the screenshot could not be taken or compared: ${err instanceof Error ? err.message : String(err)}`),
         ],
       },
     }

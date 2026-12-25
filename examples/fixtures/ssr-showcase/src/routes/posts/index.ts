@@ -1,5 +1,5 @@
 import { For, h } from '@pyreon/core'
-import { RouterLink, useLoaderData } from '@pyreon/router'
+import { Link, useLoaderData } from '@pyreon/router'
 
 interface Post {
   id: number
@@ -20,7 +20,7 @@ export default function PostsPage() {
         by: (post: Post) => post.id,
         children: (post: Post) =>
           h('div', { class: 'post-item', 'data-testid': 'post-item' },
-            h(RouterLink, { to: `/posts/${post.id}` }, post.title),
+            h(Link, { to: `/posts/${post.id}` }, post.title),
           ),
       }),
     ),

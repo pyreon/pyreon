@@ -1,5 +1,7 @@
 import { name as __pkgName, version as __pkgVersion } from '../package.json' with { type: 'json' }
 import { effectScope, getContextOwner, registerSingleton, setContextOwner } from '@pyreon/reactivity'
+import { _of } from '@pyreon/reactivity/internal'
+import { heldBy } from './held'
 
 // Singleton sentinel — fail-loud detection of duplicate @pyreon/runtime-dom
 // instances in the same heap. See @pyreon/reactivity/singleton-sentinel for
@@ -23,6 +25,9 @@ export {
   onHydrationMismatch,
 } from './hydration-debug'
 export type { KeepAliveProps } from './keep-alive'
+export { _lateNode } from './late-node'
+export { _afterContent, _customSpread } from './custom-element'
+export { _liveSpread } from './live-spread'
 export { KeepAlive } from './keep-alive'
 // `_mountChild` is the compiler-facing entry (same underscore convention as
 // `_setAttr` / `_setStyle` / `_applyProps`): the template emit appends an
@@ -33,9 +38,11 @@ export { KeepAlive } from './keep-alive'
 // instead of mounting a second one — see `template.ts`'s MOUNT HOLES section.
 export { bindPolymorphicText, mountChild } from './mount'
 export type { SanitizeFn } from './props'
-// `<select value>` whose option arrives after mount (#4820); the compiler emits
-// the call for modules that render `<select value>`.
-export { _selectWait } from './select-wait'
+// The compiler emits these calls for the modules that need them; an app without
+// the compiler makes them itself. `_selectWait` is the name that modules
+// compiled before 0.60 import.
+export { trackInputLimits } from './input-limits'
+export { trackSelectOptions, trackSelectOptions as _selectWait } from './select-wait'
 export {
   applyAttrProp as _setAttr,
   applyClassProp as _setClass,
@@ -48,7 +55,7 @@ export {
   applyProps,
   // The compiled `<div {...props}>` template path lowers to `_applyProps`; it
   // must wire a spread `ref` (the h()/hydrate paths do it separately). See
-  // `applyPropsWithRef`. Dynamic spreads (`{...make()}`) use `_bindSpread`.
+  // `applyPropsWithRef`. A live spread (`{...make()}`) goes to `_liveSpread`.
   applyPropsWithRef as _applyProps,
   bindSpread as _bindSpread,
   // The "adjust foreign attributes" resolver. Exported so the parity test can
@@ -73,6 +80,7 @@ export {
   sanitizeHtml,
   setSanitizer,
 } from './props'
+export { createTemplate } from './create-template'
 export {
   _bindDirect,
   _bindText,
@@ -89,7 +97,6 @@ export {
   _rsCollapseDynH,
   _rsCollapseH,
   _tpl,
-  createTemplate,
 } from './template'
 export { _cond } from './cond'
 export { _dispose2, _dispose3, _dispose4, _disposeN } from './dispose-helpers'
@@ -101,7 +108,7 @@ export { TransitionGroup } from './transition-group'
 import type { VNodeChild } from '@pyreon/core'
 import { setupDelegation } from './delegate'
 import { installDevTools } from './devtools'
-import { mountChild } from './mount'
+import { mountRoot } from './mount'
 
 // Dev-mode gate: see `pyreon/no-process-dev-gate` lint rule for why this
 // uses `import.meta.env.DEV` instead of `typeof process !== 'undefined'`.
@@ -109,7 +116,7 @@ import { mountChild } from './mount'
 const _countSink = globalThis as { __pyreon_count__?: (name: string, n?: number) => void }
 
 /**
- * Mount a VNode tree into a container element.
+ * Mount a VNode tree into a container: an element or a shadow root.
  * Clears the container's existing content first (`container.innerHTML = ''`),
  * then mounts the given child.
  *
@@ -132,7 +139,7 @@ const _countSink = globalThis as { __pyreon_count__?: (name: string, n?: number)
  * // later:
  * unmount()
  */
-export function mount(root: VNodeChild, container: Element): () => void {
+export function mount(root: VNodeChild, container: Element | ShadowRoot): () => void {
   if (process.env.NODE_ENV !== 'production' && container == null) {
     throw new Error(
       '[Pyreon] [pyreon] mount() called with a null/undefined container. Make sure the element exists in the DOM, e.g. document.getElementById("app")',
@@ -157,15 +164,23 @@ export function mount(root: VNodeChild, container: Element): () => void {
   // the returned unmount closure and keep the root vnode (and its props)
   // alive for the app's lifetime.
   const prevOwner = getContextOwner()
-  if (prevOwner === null) setContextOwner(effectScope())
+  const rootOwner = prevOwner === null ? effectScope() : null
+  if (rootOwner !== null) setContextOwner(rootOwner)
   let unmount: () => void
+  const mark = _of.l.length
   try {
-    unmount = mountChild(root, container, null)
+    unmount = mountRoot(root, container, null)
+    // A root belongs to the handle it returns, not to a setup that mounts it.
+    _of.l.length = mark
   } finally {
     setContextOwner(prevOwner)
   }
-  return () => {
+
+  return heldBy(container, () => {
     if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('runtime.unmount')
     unmount()
-  }
+    // A computed that outlives this tree (one in a store) now resolves context
+    // where it is read, as after any other owner has stopped.
+    rootOwner?.dispose()
+  })
 }

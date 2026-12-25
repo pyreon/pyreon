@@ -34,9 +34,9 @@ const SVG_SCRIPT = '<svg><script>alert(1)</script></svg>'
 // Accumulate whatever chunks a stream emitted, even when it errors — so we can
 // assert the payload was NEVER enqueued before the throw surfaced.
 async function collectStreamPartial(
-  stream: ReadableStream<string>,
+  stream: ReadableStream<Uint8Array<ArrayBuffer>>,
 ): Promise<{ out: string; error: unknown }> {
-  const reader = stream.getReader()
+  const reader = stream.pipeThrough(new TextDecoderStream()).getReader()
   let out = ''
   let error: unknown = null
   try {

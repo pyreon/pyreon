@@ -17,11 +17,11 @@ import { announce } from '@pyreon/a11y'
 
 announce('Settings saved')                              // polite (queued)
 announce('Connection lost', { politeness: 'assertive' }) // interrupts — errors only
-announce('Copied to clipboard', { clearAfter: 1000 })    // auto-clear after 1s
+announce('Copied to clipboard', { clearAfterMs: 1000 })    // auto-clear after 1s
 ```
 
 - `politeness`: `'polite'` (default — queued, spoken when idle) or `'assertive'` (interrupts; reserve for errors / time-critical alerts).
-- `clearAfter`: ms after which the region is emptied, so stale text isn't re-read.
+- `clearAfterMs`: ms after which the region is emptied, so stale text isn't re-read.
 - Both regions are created on the first call and messages are written ~100ms later, so even the first announcement lands in a region the screen reader has already seen.
 - Messages announced together (same politeness, within that window) are joined into one announcement instead of overwriting each other.
 - Identical consecutive messages are still re-announced (the region is cleared, then re-written).
@@ -114,7 +114,7 @@ function App({ router }) {
 }
 ```
 
-Customize the message with `format`, or opt into `assertive` / `clearAfter` / `announceInitial`:
+Customize the message with `format`, or opt into `assertive` / `clearAfterMs` / `announceInitial`:
 
 ```tsx
 <RouteAnnouncer format={(to) => `${to.meta.title ?? to.path} page`} />
@@ -122,13 +122,13 @@ Customize the message with `format`, or opt into `assertive` / `clearAfter` / `a
 
 The hook form `useRouteAnnouncer(options?)` is equivalent — call it once from a long-lived component.
 
-**Overlap with `@pyreon/router`'s built-in announcements**: the root `<RouterView>` already announces route changes by default (its `announceRouteChanges` prop) — mounting `<RouteAnnouncer>` alongside it produces DOUBLE announcements, so pass `<RouterView announceRouteChanges={false}>` when you use `<RouteAnnouncer>` (a dev warning fires when both announce) (reach for it when you need `format` / politeness / `clearAfter` control the built-in doesn't offer).
+**Overlap with `@pyreon/router`'s built-in announcements**: the root `<RouterView>` already announces route changes by default (its `announceRouteChanges` prop) — mounting `<RouteAnnouncer>` alongside it produces DOUBLE announcements, so pass `<RouterView announceRouteChanges={false}>` when you use `<RouteAnnouncer>` (a dev warning fires when both announce) (reach for it when you need `format` / politeness / `clearAfterMs` control the built-in doesn't offer).
 
 Imported from the `@pyreon/a11y/router` subpath (with `@pyreon/router` as an **optional** peer dependency), so the base `@pyreon/a11y` entry stays router-free for consumers who only use `announce()` / `<VisuallyHidden>` / `createA11yId`. SSR-safe — the hook registers only in `onMount` and `announce()` no-ops on the server.
 
 ## Native (iOS / Android)
 
-The imperative `announce("msg", { politeness })` call lowers to `PyreonA11y` (a VoiceOver / TalkBack announcement); the DOM-based helpers (`VisuallyHidden`, `LiveRegion`, `SkipLink`) have no native lowering. The compile-time half ships in this package (`src/native-plugin/`, declared in `package.json` as `pyreon.native.plugin` and discovered by `pyreon native`), not in `@pyreon/native-compiler`. `--no-plugins` builds treat the package like any unclaimed library.
+The imperative `announce("msg", { politeness })` call lowers to `PyreonA11y` (a VoiceOver / TalkBack announcement); the DOM-based helpers (`VisuallyHidden`, `LiveRegion`, `SkipLink`) have no native lowering. The compile-time half ships in this package (`src/native-plugin/`, declared in `package.json` as `pyreon.native.plugin` and discovered by `pyreon-native`), not in `@pyreon/native-compiler`. `--no-plugins` builds treat the package like any unclaimed library.
 
 ## License
 

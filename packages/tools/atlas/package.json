@@ -1,6 +1,6 @@
 {
   "name": "@pyreon/atlas",
-  "version": "0.59.0",
+  "version": "0.60.1",
   "description": "AI-native component workbench for the Pyreon ecosystem \u2014 derives, verifies, and serves a machine-readable component catalog.",
   "license": "MIT",
   "engines": {
@@ -125,7 +125,7 @@
     "@pyreon/vitest-config": "workspace:*",
     "@pyreon/zero": "workspace:*",
     "happy-dom": "^21.0.4",
-    "playwright-core": ">=1.40",
+    "playwright-core": ">=1.48",
     "vite": "^8.3.8",
     "zod": "^4.6.7"
   },
@@ -138,7 +138,7 @@
     "@pyreon/vite-plugin": "workspace:*",
     "@pyreon/zero": "workspace:*",
     "happy-dom": ">=15",
-    "playwright-core": ">=1.40",
+    "playwright-core": ">=1.48",
     "vite": "^8.3.8"
   },
   "peerDependenciesMeta": {

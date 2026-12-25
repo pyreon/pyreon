@@ -79,13 +79,13 @@ describe.each(targets)('package frontend seams (%s)', (target) => {
       createCompiler({ plugins: [reactivityPlugin] }).transform(imported, { target }).code,
     ).toContain(state)
     expect(
-      createCompiler().transform(imported.replace('@pyreon/reactivity', './foreign'), { target })
+      createCompiler().transform(imported.replace('@pyreon/reactivity', '@acme/foreign'), { target })
         .code,
     ).not.toContain(state)
   })
 
   it('retains foreign imports instead of claiming their similarly named functions', () => {
-    const source = `import { signal } from './foreign'
+    const source = `import { signal } from '@acme/foreign'
       function App() { const value = signal(2); return <Text>{value}</Text> }`
     const result = createCompiler({ plugins: [reactivityPlugin] }).transform(source, { target })
     expect(result.code).not.toContain(target === 'swift' ? '@State' : 'mutableStateOf')

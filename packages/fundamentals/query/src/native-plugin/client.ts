@@ -83,6 +83,8 @@ export const UNLOWERED_CLIENT_METHODS: readonly string[] = [
   'prefetchQuery',
   'fetchQuery',
   'ensureQueryData',
+  'query',
+  'infiniteQuery',
   'setQueriesData',
   'getQueriesData',
   'clear',

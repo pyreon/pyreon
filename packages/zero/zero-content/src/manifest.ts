@@ -84,7 +84,7 @@ const docs = await getCollection('docs')
     {
       name: 'defineConfig',
       kind: 'function',
-      signature: "defineConfig(config: Omit<ContentConfig, 'collections'> & { collections?: ContentConfig['collections'] }): ContentConfig",
+      signature: "defineConfig<TSchemas>(config: Omit<ContentConfig, 'collections'> & { collections?: { [K in keyof TSchemas]: CollectionDefinition<TSchemas[K]> } }): ContentConfig & { collections: { [K in keyof TSchemas]: CollectionDefinition<TSchemas[K]> } }",
       summary:
         "Top-level configuration helper. Pass-through factory that preserves the literal type of `collections` so downstream type inference works. Lives in `content.config.ts` at the project root; the plugin auto-discovers it. `collections` may be omitted (a config that only sets `components` / `mdxDir` for markdown rendering); it then defaults to `{}`. A config that fails to load stops a build with a `[Pyreon] zero-content: Failed to load content config …` error carrying the original error's message and stack.",
       example: `// content.config.ts — BYO validator (zod / valibot / arktype / typia)
@@ -468,7 +468,7 @@ graph TD
 // In JSX:
 <Mermaid>{\`graph TD\\n  A --> B\`}</Mermaid>`,
       mistakes: [
-        'Not installing the `mermaid` peer dependency and expecting a rendered diagram — without it, every `<Mermaid>` falls back to plain source text (by design, not a bug)',
+        'Not installing the `mermaid` peer dependency and expecting a rendered diagram — without it, every `<Mermaid>` falls back to plain source text, and the browser console says in development what to install',
       ],
       seeAlso: ['Math'],
     },
@@ -486,7 +486,7 @@ E = mc^2
 // In JSX, inline:
 <Math inline>x^2 + y^2 = r^2</Math>`,
       mistakes: [
-        'Not installing the `katex` peer dependency and expecting a rendered formula — without it, every `<Math>` falls back to a plain `<code>` element',
+        'Not installing the `katex` peer dependency and expecting a rendered formula — without it, every `<Math>` falls back to a plain `<code>` element, and the browser console says in development what to install',
       ],
       seeAlso: ['Mermaid'],
     },
@@ -564,19 +564,24 @@ E = mc^2
       name: 'Search / useSearch',
       kind: 'hook',
       signature:
-        "useSearch(options?: UseSearchOptions) => UseSearchResult · <Search catalogUrl? debounceMs?=150 maxResults?=8 minQueryLength?=2> — UseSearchResult: { open, query, results, status: 'idle'|'searching'|'ready', toggle, close }",
+        "useSearch(options?: UseSearchOptions) => UseSearchResult · <Search catalogUrl? debounceMs?=150 maxResults?=8 minQueryLength?=2 noResultsText? errorText?> — UseSearchResult: { open, query, results, status: 'idle'|'searching'|'ready'|'error', toggle, close }",
       summary:
-        "`useSearch` is the headless search state — build a custom search UI on top of it. `<Search />` wraps it with default styling + keyboard shortcuts (⌘K-style open). Both load a MiniSearch index lazily via `loadSearchIndex` (a module-level cache, reference-counted across mounts so it is not re-fetched per component instance) and debounce the query (`debounceMs`, default 150ms) before searching. `status` exists specifically to avoid a \"No results\" flash: `'idle'` (query empty or below `minQueryLength`), `'searching'` (in flight), `'ready'` (a search COMPLETED for the current query — only then is an empty `results` a genuine \"no matches\"). `minQueryLength` defaults to 2 (single letters hit too broad a result set on docs-sized corpora).",
+        "`useSearch` is the headless search state — build a custom search UI on top of it. `<Search />` wraps it with default styling + keyboard shortcuts (⌘K-style open). Both load a MiniSearch index lazily via `loadSearchIndex` (a module-level cache per `catalogUrl` and `fetch`, reference-counted across mounts so it is not re-fetched per component instance; a failed load is not kept) and debounce the query (`debounceMs`, default 150ms) before searching. `status` exists specifically to avoid a \"No results\" flash: `'idle'` (query empty or below `minQueryLength`), `'searching'` (in flight), `'ready'` (a search COMPLETED for the current query — only then is an empty `results` a genuine \"no matches\"), `'error'` (the index could not be loaded; the next search or the next opening loads it again, and the cause is logged to the console). `<Search />` shows `noResultsText(query)` when nothing matches and `errorText(query)` on `'error'`. `minQueryLength` defaults to 2 (single letters hit too broad a result set on docs-sized corpora).",
       example: `const search = useSearch({ maxResults: 5 })
 search.query.set('signal')
 <Show when={() => search.status() === 'ready' && search.results().length === 0}>
   <p>No results.</p>
+</Show>
+<Show when={() => search.status() === 'error'}>
+  <p>Search could not load. Please try again.</p>
 </Show>
 
 // Or the ready-made overlay:
 <Search />`,
       mistakes: [
         'Gating the empty state on `results().length === 0` alone — during the debounce/index-load window results are momentarily empty for a query that WILL match; gate on `status() === \'ready\'` too, as shown above',
+        'Showing "Searching…" for every status but `\'ready\'` — after a failed load the status is `\'error\'`, and a UI that does not handle it looks as if it still searched',
+        'Keeping the promise of `loadSearchIndex()` in a variable of your own — a failed load stays failed there; call `loadSearchIndex()` again, it returns the cached index or loads a new one',
         'Building a search index yourself instead of calling `loadSearchIndex` — the module-level cache is what keeps the ~200 KB index from being fetched/parsed once per mounted search UI',
       ],
     },

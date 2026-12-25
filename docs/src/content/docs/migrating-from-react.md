@@ -1,162 +1,262 @@
 ---
 title: Coming from React
-description: A concept-by-concept map from React to Pyreon — the one mental-model shift, the hook equivalents, the gotchas, and how to migrate incrementally with @pyreon/react-compat.
+description: What stays the same, what replaces each hook and library, and how to move an app one component at a time.
 ---
 
-If you know React, you already know 90% of Pyreon's syntax — it's JSX, components are functions, props flow down. The other 10% is one idea that changes everything else.
+You already know JSX, components and props, and they work the same way here. One idea is different, and the rest of this page follows from it.
 
-## The one shift: components run once
+## Components run once
 
-In React, your component function runs on **every** state change, and you spend effort stopping work you didn't want (`useMemo`, `useCallback`, `React.memo`, dependency arrays).
+In React, a component runs again on every state change. `useMemo`, `useCallback`, `memo` and dependency arrays are there to avoid the work you did not want.
 
-In Pyreon, a component function runs **exactly once**. State lives in signals. When a signal changes, only the specific DOM expression that read it re-runs — never the component.
+In Pyreon, a component runs once. Its state is in signals, and when a signal changes, only the text, attribute or effect that read it changes.
 
 ```tsx
-// React: this whole function re-runs every time count changes.
-function Counter() {
+// React: every click runs the whole function again.
+import { useState } from 'react'
+
+export function Counter() {
   const [count, setCount] = useState(0)
-  console.log('render') // logs on every click
+
   return <button onClick={() => setCount(count + 1)}>{count}</button>
 }
 ```
 
 ```tsx
-// Pyreon: this function runs ONCE. Only the {count()} text node updates.
-function Counter() {
+// Pyreon: the function runs once. A click changes the number and nothing else.
+import { signal } from '@pyreon/reactivity'
+
+export function Counter() {
   const count = signal(0)
-  console.log('setup') // logs once, ever
+
   return <button onClick={() => count.set(count() + 1)}>{count()}</button>
 }
 ```
 
-Internalize that and everything below follows.
+To try it in a new app:
 
-## Hook-by-hook map
+```bash
+npm create @pyreon/zero@latest my-app
+```
 
-| React | Pyreon | Notes |
+## Hooks
+
+`signal`, `computed`, `effect` and `watch` come from `@pyreon/reactivity`. Everything else in this table comes from `@pyreon/core`.
+
+| React | Pyreon | |
 | --- | --- | --- |
-| `useState(0)` | `signal(0)` | Read with `count()`, write with `count.set(1)` or `count.update(n => n + 1)` |
-| `useEffect(fn, deps)` | `effect(fn)` | **No dependency array** — `effect` tracks whatever signals it reads, automatically |
-| `useEffect(fn, [])` (mount) | `onMount(fn)` | Runs once after mount; return a cleanup function |
-| `useMemo(fn, deps)` | `computed(fn)` | Auto-tracked; no deps array |
-| `useCallback` | *(nothing)* | Functions are stable by default — the component runs once, so the closure is created once |
-| `useRef(null)` | `let el; <div ref={e => (el = e)} />` | Callback refs; receives `el` on mount, `null` on unmount |
-| `useContext(Ctx)` | `useContext(Ctx)` | Same idea; reactive contexts return an accessor — call it to read |
-| `useReducer` | `createStore` / `@pyreon/store` | Or a signal + an update function |
+| `useState(0)` | `signal(0)` | Read it with `count()`. Write it with `count.set(1)` or `count.update((n) => n + 1)`. |
+| `useMemo(fn, deps)` | `computed(fn)` | Read it with a call, like a signal. |
+| `useEffect(fn, [])` | `onMount(fn)` | Runs once, in the browser, when the elements of the component exist. It may return a cleanup. [Focus and measure one microtask later](/docs/core#onmount). |
+| `useEffect(fn, deps)` | `effect(fn)` | Runs again when a signal it read changes. It may return a cleanup, as in React. Unlike in React, it also runs during server rendering. |
+| `useRef(null)` for an element | `createRef()` | `ref={field}`, then `field.current`. |
+| `useRef(0)` for a value | `let timer = 0` | The component runs once, so a plain variable keeps its value. |
+| `useCallback`, `memo` | nothing | A function is created once. |
+| `useContext(Theme)` | `useContext(Theme)` | Give a value with `provide(Theme, value)` in a component. There is no `Theme.Provider`. |
+| `useId()` | `createUniqueId()` | |
+| `useReducer` | `signal` and a function | Or a store from [`@pyreon/store`](/docs/store). |
+| `forwardRef` | nothing | `ref` is an ordinary prop: `props.ref`. |
+| `lazy`, `Suspense`, `createPortal` | `lazy`, `Suspense`, `Portal` | |
 
-The headline: **no dependency arrays, anywhere.** `effect` and `computed` track the signals they actually read at runtime. You can't forget a dependency, and you can't over-specify one.
+There are no dependency arrays. `effect` and `computed` follow whatever they read, and the list is made new on every run.
 
-## JSX differences
+## JSX
 
 | React | Pyreon |
 | --- | --- |
-| `className="x"` | `class="x"` (standard HTML attribute) |
-| `onChange` (on inputs) | `onInput` (fires per keystroke, native DOM event) |
-| `htmlFor` | `for` |
-| `{items.map(i => <li key={i.id}>…)}` | `<For each={items} by={i => i.id}>{i => <li>…</li>}</For>` |
-| `{cond && <X/>}` | `<Show when={cond}><X/></Show>` (or `{() => cond() && <X/>}`) |
-| `style={{color:'red'}}` | `style={{ color: 'red' }}` (same) or `style="color:red"` |
+| `className="card"` | `class="card"`, or `class={{ card: true, open: open() }}` |
+| `htmlFor="email"` | `for="email"` |
+| `onChange` on a text field | `onInput`. `onChange` is the event of the browser: it comes when the field loses focus. |
+| `<select defaultValue="b">` | `<select value="b">`: a plain value is where it starts, and the user can change it |
+| `tabIndex`, `readOnly`, `autoComplete` | The same, or the HTML spelling: `tabindex`, `readonly`, `autocomplete` |
+| `{open && <Menu />}` | `{open() && <Menu />}` or `<Show when={open()}><Menu /></Show>` |
+| `{items.map((item) => <li key={item.id}>…</li>)}` | `<For each={items()} by={(item) => item.id}>{(item) => <li>…</li>}</For>` |
+| `style={{ color: 'red' }}` | The same, or text: `style="color: red"` |
 
-`<For>` and `<Show>` aren't required, but they're the efficient path: `<For>` does keyed reconciliation, `<Show>` avoids re-evaluating a branch on every change.
+`Show` and `For` come from `@pyreon/core`. `<For>` keeps the elements of the items that stay, as `key` does in React.
 
-## Reading state: the gotcha that bites everyone
+## Three habits to change
 
-In React, `count` is a value. In Pyreon, `count` is a **getter you call**: `count()`. This is the single most common mistake coming from React.
+**Read a signal with a call.** `count` is the signal, `count()` is its value.
 
 ```tsx
 const name = signal('Ada')
 
-// ✅ reactive — re-runs when name changes
-<h1>{name()}</h1>
+const title = <h1>{name()}</h1> // follows the signal
+const first = name() // the value at this moment
 
-// ✅ also reactive — inside JSX the compiler auto-calls a bare signal it
-//    can see declared, but the explicit name() is clearer
-<h1>{name}</h1>
-
-// ❌ outside JSX a signal is a function — read it with name().
-const n = name()         // a plain snapshot: it won't track later changes
+name.set('Grace') // writes
 ```
 
-And writing is `.set`, not a call:
+**Read a signal where the value is used.** A read in JSX, in an `effect` or in a `computed` follows the signal. A read in the body of a component gives the value at the start, because the body does not run again.
 
 ```tsx
-name.set('Grace')        // ✅ write
-name('Grace')            // ❌ this READS and ignores the argument (dev mode warns)
+const count = signal(1)
+
+const fixed = count() * 2 // stays 2
+const doubled = computed(() => count() * 2) // follows: read it with doubled()
 ```
 
-## Don't destructure props
-
-In React, `function C({ title }) {…}` is fine. In Pyreon it **breaks reactivity** — destructuring reads the prop once, at setup, and the local never updates.
+**Do not take props apart.** Destructuring reads a prop once.
 
 ```tsx
-// ❌ title is captured once
-function Card({ title }) { return <h2>{title}</h2> }
+// The title never changes.
+function Card({ title }: { title: string }) {
+  return <h2>{title}</h2>
+}
 
-// ✅ read props.title at the use site, inside the reactive scope
-function Card(props) { return <h2>{props.title}</h2> }
+// The title follows the parent.
+function Card(props: { title: string }) {
+  return <h2>{props.title}</h2>
+}
 ```
 
-(`splitProps(props, ['title'])` exists when you need to carve out a group while keeping reactivity.)
+To set some props aside and pass on the rest, use `splitProps(props, ['title'])` from `@pyreon/core`.
 
-## Effects: where, not whether
+[Reactivity rules](/docs/reactivity-rules) has the whole list of what follows a signal and what does not.
 
-React conditions reactivity on a dependency array. Pyreon conditions it on **where you read a signal**. Reading a signal inside JSX, an `effect`, or a `computed` tracks it; reading it in plain setup code captures it once. This is the whole model — see [Reactivity Rules](/docs/reactivity-rules).
-
-## Migrate incrementally with @pyreon/react-compat
-
-You don't have to rewrite everything at once. [`@pyreon/react-compat`](/docs/react-compat) ships the full hooks surface (`useState`, `useEffect`, `useReducer`, `useRef`, `useId`, `useSyncExternalStore`, `useTransition`, `forwardRef`, `memo`, `lazy`, `Suspense`, `createContext`, `createPortal`, …) so a lot of existing React code runs on Pyreon's runtime with minimal changes.
-
-```tsx
-import { useState, useEffect } from '@pyreon/react-compat'
-// existing React-style component — runs on Pyreon's runtime
-```
-
-**Honest caveat:** the compat layer runs Pyreon's runtime under a React-shaped API. It's a *migration aid* — it lets you bring code over and convert it gradually to native signals — not a way to run React's whole ecosystem unchanged. Complex libraries that lean on React internals (concurrent features, `findDOMNode`-style escapes, their own renderers) may not work. Convert hot paths to native signals to get the performance and the simpler mental model.
-
-## A realistic conversion
+## A component, before and after
 
 ```tsx
 // React
-function TodoList() {
-  const [todos, setTodos] = useState([])
-  const [filter, setFilter] = useState('all')
-  const visible = useMemo(
-    () => todos.filter(t => filter === 'all' || t.status === filter),
-    [todos, filter],
+import { useEffect, useMemo, useState } from 'react'
+
+interface Todo {
+  id: number
+  text: string
+  done: boolean
+}
+
+export function Todos({ initial }: { initial: Todo[] }) {
+  const [todos, setTodos] = useState(initial)
+  const [onlyOpen, setOnlyOpen] = useState(false)
+  const visible = useMemo(() => todos.filter((todo) => !onlyOpen || !todo.done), [todos, onlyOpen])
+
+  useEffect(() => {
+    localStorage.setItem('todos', JSON.stringify(todos))
+  }, [todos])
+
+  const finish = (id: number) => setTodos(todos.map((todo) => (todo.id === id ? { ...todo, done: true } : todo)))
+
+  return (
+    <>
+      <button onClick={() => setOnlyOpen(!onlyOpen)}>{onlyOpen ? 'Show all' : 'Show open'}</button>
+      <ul>
+        {visible.map((todo) => (
+          <li key={todo.id}>
+            {todo.text} <button onClick={() => finish(todo.id)}>Done</button>
+          </li>
+        ))}
+      </ul>
+    </>
   )
-  useEffect(() => { document.title = `${todos.length} todos` }, [todos])
-  return <ul>{visible.map(t => <li key={t.id}>{t.text}</li>)}</ul>
 }
 ```
 
 ```tsx
-// Pyreon — no deps arrays, no key prop name, component runs once
-function TodoList() {
-  const todos = signal([])
-  const filter = signal('all')
-  const visible = computed(() =>
-    todos().filter(t => filter() === 'all' || t.status === filter()),
-  )
-  // useHead from @pyreon/head (needs a <HeadProvider>; Zero adds one).
-  // A bare `effect` that writes document.* at setup is flagged by the
-  // no-imperative-effect-on-create lint rule.
-  useHead(() => ({ title: `${todos().length} todos` }))
+// Pyreon
+import { For, onMount } from '@pyreon/core'
+import { computed, effect, signal } from '@pyreon/reactivity'
+
+interface Todo {
+  id: number
+  text: string
+  done: boolean
+}
+
+export function Todos(props: { initial: Todo[] }) {
+  const todos = signal(props.initial)
+  const onlyOpen = signal(false)
+  const visible = computed(() => todos().filter((todo) => !onlyOpen() || !todo.done))
+
+  onMount(() => {
+    effect(() => localStorage.setItem('todos', JSON.stringify(todos())))
+  })
+
+  const finish = (id: number) => todos.update((list) => list.map((todo) => (todo.id === id ? { ...todo, done: true } : todo)))
+
   return (
-    <ul>
-      <For each={visible()} by={t => t.id}>{t => <li>{t.text}</li>}</For>
-    </ul>
+    <>
+      <button onClick={() => onlyOpen.set(!onlyOpen())}>{onlyOpen() ? 'Show all' : 'Show open'}</button>
+      <ul>
+        <For each={visible()} by={(todo) => todo.id}>
+          {(todo) => (
+            <li>
+              {todo.text} <button onClick={() => finish(todo.id)}>Done</button>
+            </li>
+          )}
+        </For>
+      </ul>
+    </>
   )
 }
 ```
 
-## Cheat sheet
+The effect is inside `onMount` because `localStorage` exists only in the browser. It stops by itself when the component goes away.
 
-- `useState` → `signal`; read `s()`, write `s.set(v)`
-- `useEffect` → `effect` (no deps) or `onMount` (once)
-- `useMemo` → `computed`; `useCallback` → delete it
-- `className` → `class`, `onChange` → `onInput`
-- `.map()` → `<For by={...}>`, `cond && x` → `<Show when>`
-- Don't destructure props; read `props.x` at the use site
-- It's `s()` to read and `s.set()` to write — never `s` bare, never `s(v)`
+## Libraries
 
-Start with [Getting Started](/docs/getting-started), keep [Reactivity Rules](/docs/reactivity-rules) open, and migrate hot paths off `react-compat` to native signals as you go.
+| You use | Here |
+| --- | --- |
+| Next.js, Remix | [`@pyreon/zero`](/docs/zero): pages from files, server rendering, static pages, API routes, server actions |
+| React Router, TanStack Router | [`@pyreon/router`](/docs/router): included in Zero |
+| TanStack Query, SWR | [`@pyreon/query`](/docs/query) |
+| React Hook Form, Formik | [`@pyreon/form`](/docs/form) |
+| Redux, Zustand, Jotai | [`@pyreon/store`](/docs/store), or a signal in a module |
+| styled-components, Emotion | [`@pyreon/styler`](/docs/styler) |
+| Framer Motion | [`@pyreon/kinetic`](/docs/kinetic) |
+| TanStack Table, TanStack Virtual | [`@pyreon/table`](/docs/table), [`@pyreon/virtual`](/docs/virtual) |
+| react-i18next | [`@pyreon/i18n`](/docs/i18n) |
+| React Testing Library | `@pyreon/testing`, see [Testing](/docs/guides/testing) |
+| React Native, Expo | [Coming from React Native](/docs/migrating-from-react-native) |
+
+## Moving an app step by step
+
+You do not have to rewrite everything at once. With [`@pyreon/react-compat`](/docs/react-compat), hooks such as `useState`, `useEffect` and `useMemo` run on Pyreon, and your files keep importing from `react`.
+
+1. Add the package and turn the layer on:
+
+   ```bash
+   npm install @pyreon/react-compat
+   ```
+
+   ```ts title="vite.config.ts"
+   import pyreon from '@pyreon/vite-plugin'
+   import { defineConfig } from 'vite'
+
+   export default defineConfig({ plugins: [pyreon({ compat: 'react' })] })
+   ```
+
+2. Move state into signals, in files of their own. A React component that reads `likes()` renders again when the signal changes, so old and new components can share it.
+
+   ```ts title="src/likes.ts"
+   import { signal } from '@pyreon/reactivity'
+
+   export const likes = signal(0)
+   ```
+
+3. Convert components one at a time. While the layer is on, it handles the JSX of the whole app, so a converted component needs two extra things: wrap it in `nativeCompat`, and write each read in its JSX as a function:
+
+   ```tsx title="src/LikeButton.tsx"
+   /** @jsxImportSource @pyreon/core */
+   import { nativeCompat } from '@pyreon/core'
+   import { likes } from './likes'
+
+   export const LikeButton = nativeCompat((props: { label: string }) => (
+     <button onClick={() => likes.update((n) => n + 1)}>
+       {() => props.label}: {() => likes()}
+     </button>
+   ))
+   ```
+
+   The first line is for TypeScript: inside this file it checks the JSX as Pyreon JSX. Your React components can use the result like any other component.
+
+4. When nothing imports from `react` any more, remove `compat` from `vite.config.ts`. Then `{likes()}` works as on the rest of this page, and `nativeCompat` and the first line can go.
+
+A library that needs the inside of React, such as a component library with its own renderer, does not run on the compat layer. [React compat](/docs/react-compat#third-party-react-libraries) lists the libraries that were tried.
+
+## Next
+
+- [Quick start](/docs/getting-started): a first app
+- [Reactivity rules](/docs/reactivity-rules): what follows a signal
+- [Data fetching](/docs/guides/data-fetching) and [Forms](/docs/guides/forms)

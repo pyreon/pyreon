@@ -8,7 +8,7 @@ description: "Common context & provider mistakes in Pyreon and how to fix them."
 ### A component reading context bare while sibling hooks use a fallback
 
 Route every consumer of a context+singleton pair through one resolver.
-  - `@pyreon/router` hooks and `RouterLinkImpl` resolve through `getActiveRouter()` (context, then the active router). A bare `useContext` read made `<RouterLink>` render a `#/path` href and swallow clicks after `setActiveRouter(router)` with no provider.
+  - `@pyreon/router` hooks and `LinkImpl` resolve through `getActiveRouter()` (context, then the active router). A bare `useContext` read made `<Link>` render a `#/path` href and swallow clicks after `setActiveRouter(router)` with no provider.
   - A component that cannot resolve its dependency degrades to native behaviour (plain `href`, unintercepted click, dev warning). Guard-bails run before `preventDefault()`.
   - Test: `packages/core/router/src/tests/link-dx.test.ts`.
 
@@ -46,16 +46,25 @@ A nullish handler is legal and ignored (`applyEventProp` in `runtime-dom/src/pro
 
 ### Pyreon-flavored helper components in compat-mode apps without `nativeCompat()`
 
-The `*-compat` JSX runtimes wrap user components in `wrapCompatComponent`, so a helper using `provide()` / `onMount()` / `onUnmount()` / `effect()` at body scope runs outside Pyreon's setup frame and breaks on re-render.
+The `*-compat` JSX runtimes wrap user components in `wrapCompatComponent`, and in React and Preact mode a wrapped body runs again when its parent renders again or a signal it reads changes. `onMount()` / `onUnmount()` / `effect()` begin and end with each run, and a signal made in the body starts over (`provide()` works); the hooks of `@pyreon/hooks` last (`_lasting`).
+  - In Vue, Solid and Svelte mode every child is mounted again when its parent renders again, a marked one too (#5256): state that has to last belongs outside of the component.
   - Call `nativeCompat(MyHelper)` from `@pyreon/core` (`core/src/compat-marker.ts`) so compat runtimes route it through `h()`. Framework components (`RouterView`, `PyreonUI`, `FormProvider`, …) are already marked.
-  - Unit tests cannot see this (a single synchronous mount keeps context); the compat runtime suite (`e2e/cpa-app-compat.spec.ts`, run by the `cpa-smoke-app-<x>-compat` cells of `scripts/scaffold-smoke.ts` against fresh `--compat` scaffolds) catches it.
+  - A test that renders once cannot see this; the compat runtime suite (`e2e/cpa-app-compat.spec.ts`, run by the `cpa-smoke-app-<x>-compat` cells of `scripts/scaffold-smoke.ts` against fresh `--compat` scaffolds) catches it.
+
+---
+
+### Mounting a component you were GIVEN with a bare `h()`
+
+In a compat app the hooks of an app component live in its layer's wrapper. `RouterView`, `lazy()`, `styled(Own)` and slots mounted it with core's `h()`, so the first `useState` of a page threw "Hook called outside of a component render".
+  - Write `h(_appComponent(C), props)` (`@pyreon/core/internal`). To call a given component in your own body, use `_renderAppComponent`. A component of ours that takes this way needs `nativeCompat`. In the React and Preact layers a given component without a hook of the layer runs again only for a changed prop its body read, and never when the body registered something (`run()` in `compat-instance.ts`).
+  - Gate: `check-app-components` finds every `h(X)` / `<X>` whose `X` its file does not know. Tests: `{react,preact}-compat/src/tests/given-components.test.ts`.
 
 ---
 
 ### A compat bail-out that compares the live props object with itself
 
-The `*-compat` wrapper hands the SAME props object to every render of an instance, so `memo` comparing `prevProps` (that object) with `props` was always equal and returned the cached result on the component's own `useState` update — the update was silently dropped. React skips only a parent-driven render with shallow-equal props.
-  - Compare a `{ ...props }` snapshot, and never skip a render with `ctx._selfUpdate` set (the wrapper sets it when the render came from the instance's own version bump). On a bail-out call `skipRemainingHooks()` so the dev hook-order check stays quiet.
+A compat wrapper that hands the SAME props object to every render of an instance makes `memo` compare that object with itself: always equal, so it returned the cached result on the component's own `useState` update and the update was silently dropped. React skips only a parent-driven render with shallow-equal props.
+  - Give each render its own props object, and never skip a render that the component asked for itself (`x.self` in `compat-hooks.ts`). A bail-out calls `keepLast(x, shown)`: the hooks of the skipped body count as called, and the signals its last run read are still followed.
   - Test: `{react,preact}-compat/src/tests/memo-and-ref-parity.test.ts`.
 
 ---

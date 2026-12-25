@@ -1,6 +1,6 @@
 /**
  * Lazy-signal allocation contract for `useQuery` / `useMutation` /
- * `useSuspenseQuery` / `useInfiniteQuery`.
+ * `useInfiniteQuery`.
  *
  * Each result field (`data`, `error`, `isPending`, etc.) is allocated on
  * FIRST property access and stays allocated for the lifetime of the hook.
@@ -16,6 +16,7 @@
  *      proves it via `reactivity.signalCreate` counters — see the PR
  *      description for the full diff).
  */
+import { h } from '@pyreon/core'
 import { mount } from '@pyreon/runtime-dom'
 import { QueryClient } from '@tanstack/query-core'
 import { describe, expect, it } from 'vitest'
@@ -24,8 +25,6 @@ import {
   useInfiniteQuery,
   useMutation,
   useQuery,
-  useSuspenseInfiniteQuery,
-  useSuspenseQuery,
 } from '../index'
 
 function makeClient() {
@@ -45,7 +44,7 @@ describe('lazy signal allocation — contract', () => {
 
     const unmount = mount(
       <QueryClientProvider client={client}>
-        {() => {
+        {h(() => {
           const q = useQuery(() => ({
             queryKey: ['lazy-identity'],
             queryFn: () => Promise.resolve(42),
@@ -56,7 +55,7 @@ describe('lazy signal allocation — contract', () => {
           firstRead = q.data
           secondRead = q.data
           return null
-        }}
+        }, null)}
       </QueryClientProvider>,
       el,
     )
@@ -75,7 +74,7 @@ describe('lazy signal allocation — contract', () => {
 
     const unmount = mount(
       <QueryClientProvider client={client}>
-        {() => {
+        {h(() => {
           const q = useQuery(() => ({
             queryKey: ['lazy-update'],
             queryFn: () => Promise.resolve(7),
@@ -83,7 +82,7 @@ describe('lazy signal allocation — contract', () => {
           dataReader = () => q.data() as number | undefined
           isFetchingReader = () => q.isFetching()
           return null
-        }}
+        }, null)}
       </QueryClientProvider>,
       el,
     )
@@ -109,14 +108,14 @@ describe('lazy signal allocation — contract', () => {
 
     const unmount = mount(
       <QueryClientProvider client={client}>
-        {() => {
+        {h(() => {
           const m = useMutation({
             mutationFn: (n: number) => Promise.resolve(n),
           })
           firstRead = m.isPending
           secondRead = m.isPending
           return null
-        }}
+        }, null)}
       </QueryClientProvider>,
       el,
     )
@@ -135,14 +134,14 @@ describe('lazy signal allocation — contract', () => {
 
     const unmount = mount(
       <QueryClientProvider client={client}>
-        {() => {
+        {h(() => {
           const m = useMutation({
             mutationFn: (n: number) => Promise.resolve(n * 2),
           })
           dataReader = () => m.data() as number | undefined
           triggerMutate = (n) => m.mutate(n)
           return null
-        }}
+        }, null)}
       </QueryClientProvider>,
       el,
     )
@@ -176,7 +175,7 @@ describe('lazy signal allocation — full-getter coverage', () => {
 
     const unmount = mount(
       <QueryClientProvider client={client}>
-        {() => {
+        {h(() => {
           q = useQuery<number>(() => ({
             queryKey: ['lazy-coverage-q'],
             queryFn: () => Promise.resolve(11),
@@ -193,7 +192,7 @@ describe('lazy signal allocation — full-getter coverage', () => {
           void q.isError()
           void q.isSuccess()
           return null
-        }}
+        }, null)}
       </QueryClientProvider>,
       el,
     )
@@ -204,7 +203,7 @@ describe('lazy signal allocation — full-getter coverage', () => {
     expect(q).not.toBeNull()
     expect(q!.data()).toBe(11)
     expect(q!.isSuccess()).toBe(true)
-    expect(q!.error()).toBeNull()
+    expect(q!.error()).toBeUndefined()
     // refetch() is the surface API — exercised here to cover that arm too.
     await q!.refetch()
     expect(q!.data()).toBe(11)
@@ -222,7 +221,7 @@ describe('lazy signal allocation — full-getter coverage', () => {
 
     const unmount = mount(
       <QueryClientProvider client={client}>
-        {() => {
+        {h(() => {
           m = useMutation<number, Error, number>({
             mutationFn: (n) => Promise.resolve(n + 1),
           })
@@ -235,7 +234,7 @@ describe('lazy signal allocation — full-getter coverage', () => {
           void m.isError()
           void m.isIdle()
           return null
-        }}
+        }, null)}
       </QueryClientProvider>,
       el,
     )
@@ -262,7 +261,7 @@ describe('lazy signal allocation — full-getter coverage', () => {
 
     const unmount = mount(
       <QueryClientProvider client={client}>
-        {() => {
+        {h(() => {
           q = useInfiniteQuery<number>(() => ({
             queryKey: ['lazy-coverage-iq'],
             queryFn: ({ pageParam }) => Promise.resolve((pageParam as number) * 2),
@@ -283,7 +282,7 @@ describe('lazy signal allocation — full-getter coverage', () => {
           void q.hasNextPage()
           void q.hasPreviousPage()
           return null
-        }}
+        }, null)}
       </QueryClientProvider>,
       el,
     )
@@ -300,84 +299,4 @@ describe('lazy signal allocation — full-getter coverage', () => {
     el.remove()
   })
 
-  it('useSuspenseQuery: every field materializes', async () => {
-    const client = makeClient()
-    const el = document.createElement('div')
-    document.body.appendChild(el)
-
-    let q: ReturnType<typeof useSuspenseQuery<number>> | null = null
-
-    const unmount = mount(
-      <QueryClientProvider client={client}>
-        {() => {
-          q = useSuspenseQuery<number>(() => ({
-            queryKey: ['lazy-coverage-sq'],
-            queryFn: () => Promise.resolve(99),
-          }))
-          void q.result()
-          void q.data()
-          void q.error()
-          void q.status()
-          void q.isPending()
-          void q.isFetching()
-          void q.isError()
-          void q.isSuccess()
-          return null
-        }}
-      </QueryClientProvider>,
-      el,
-    )
-
-    await new Promise((r) => setTimeout(r, 0))
-    await new Promise((r) => setTimeout(r, 0))
-
-    expect(q).not.toBeNull()
-    expect(q!.isSuccess()).toBe(true)
-
-    unmount()
-    el.remove()
-  })
-
-  it('useSuspenseInfiniteQuery: every field materializes', async () => {
-    const client = makeClient()
-    const el = document.createElement('div')
-    document.body.appendChild(el)
-
-    let q: ReturnType<typeof useSuspenseInfiniteQuery<number>> | null = null
-
-    const unmount = mount(
-      <QueryClientProvider client={client}>
-        {() => {
-          q = useSuspenseInfiniteQuery<number>(() => ({
-            queryKey: ['lazy-coverage-siq'],
-            queryFn: ({ pageParam }) => Promise.resolve((pageParam as number) + 100),
-            initialPageParam: 1,
-            getNextPageParam: (last) => (last < 105 ? last + 1 : undefined),
-          }))
-          void q.result()
-          void q.data()
-          void q.error()
-          void q.status()
-          void q.isFetching()
-          void q.isFetchingNextPage()
-          void q.isFetchingPreviousPage()
-          void q.isError()
-          void q.isSuccess()
-          void q.hasNextPage()
-          void q.hasPreviousPage()
-          return null
-        }}
-      </QueryClientProvider>,
-      el,
-    )
-
-    await new Promise((r) => setTimeout(r, 0))
-    await new Promise((r) => setTimeout(r, 0))
-
-    expect(q).not.toBeNull()
-    expect(q!.isSuccess()).toBe(true)
-
-    unmount()
-    el.remove()
-  })
 })

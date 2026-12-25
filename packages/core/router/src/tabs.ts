@@ -2,7 +2,7 @@ import { h, provide, useContext } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
 import { computed, signal, untrack } from '@pyreon/reactivity'
 import type { Computed, Signal } from '@pyreon/reactivity'
-import { resolveRoute } from './match'
+import { resolvePage } from './match'
 import { RouterTabContext } from './tab-context'
 import type { ResolvedRoute, RouteRecord, Router, RouterInstance, RouterTab } from './types'
 
@@ -154,7 +154,7 @@ function tabState(
     const path = top()
     if (path !== lastTop || lastRoute === undefined) {
       lastTop = path
-      lastRoute = resolveRoute(path, routes)
+      lastRoute = resolvePage(path, routes)
     }
 
     return lastRoute

@@ -104,7 +104,8 @@ describe('schema stubs are byte-for-byte copies of the runtime', () => {
   it('Kotlin conversion helpers', () => {
     const re = /(?:inline )?fun (?:<reified T> )?pyreonSchema\w+\([^)]*\): [^=\n{]+/g
     const stub = signatures(KOTLIN_COMPOSE_STUBS, re)
-    expect(stub.length).toBe(14)
+    // 15 with `pyreonSchemaObjectOf`, which the validation plugin's safe-parse emit calls (runtime-helper-gates.test.ts).
+    expect(stub.length).toBe(15)
     expect(stub.filter((sig) => !signatures(kotlin, re).includes(sig))).toEqual([])
   })
 })

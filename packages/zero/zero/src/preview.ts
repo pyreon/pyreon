@@ -25,13 +25,14 @@
  * This module is client-safe (Web Crypto only, no `node:*`, no runtime import
  * of `@pyreon/server`), so `isPreview` can be imported from shared code.
  */
-import { classifyRedirectTarget } from '@pyreon/router'
-import { requestUrl } from './data-request'
+import { classifyRedirectTarget, safeRedirectLocation } from '@pyreon/router'
+import { _baseOf, requestUrl } from './data-request'
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
+import { redirectStatus } from './redirect-status'
 import {
   createSigner,
-  markPrivate,
   normalizeSecrets,
+  privateMarker,
   readCookie,
   replaceSetCookie,
   serializeCookie,
@@ -63,7 +64,11 @@ export interface PreviewHandlerOptions extends PreviewOptions {
    * the signing secret so it can be rotated independently. ≥ 32 characters.
    */
   token: string
-  /** Endpoint path. `<path>` enables, `<path>/exit` disables. Default `'/api/preview'`. */
+  /**
+   * Endpoint path. `<path>` enables, `<path>/exit` disables. Default
+   * `'/api/preview'`. In an app with a `base`, name the whole path the CMS calls
+   * (`'/app/api/preview'`).
+   */
   path?: string
 }
 
@@ -94,13 +99,14 @@ async function tokensEqual(a: string, b: string): Promise<boolean> {
   return diff === 0
 }
 
-/** Only same-origin relative paths — never an open redirect. */
-function safeRedirect(target: string | null): string {
-  if (!target) return '/'
+/** Only paths of this origin (never an open redirect), with the app's `base` in front; else the home page. */
+function safeRedirect(target: string | null, base: string): string {
   // Judge the same normalized bytes the browser will navigate to. Tabs and
   // newlines inside /<control>/host become an authority delimiter.
-  const verdict = classifyRedirectTarget(target)
-  return verdict.kind === 'internal' && verdict.url.startsWith('/') ? verdict.url : '/'
+  const verdict = classifyRedirectTarget(target ?? '/')
+  const isPath = verdict.kind === 'internal' && verdict.url.startsWith('/')
+
+  return safeRedirectLocation(isPath ? verdict.url : '/', base)
 }
 
 /**
@@ -134,14 +140,15 @@ export function previewMiddleware(options: PreviewOptions): Middleware {
     if (payload !== true) return
     previewRequests.add(ctx.req)
     ctx.locals[PREVIEW_LOCAL] = true
-    markPrivate(ctx.headers)
+    privateMarker(ctx)()
   }
 }
 
 /**
  * Enable/disable endpoint. `GET <path>?token=…&redirect=/draft-page` sets the
  * cookie and 307-redirects; `GET <path>/exit?redirect=/` clears it. A wrong
- * token answers `401`. `redirect` must be a same-origin path.
+ * token answers `401`. `redirect` must be a path of the app; under a `base` it
+ * gets the base in front, unless it has it already.
  *
  * @example
  * ```ts
@@ -164,14 +171,14 @@ export function createPreviewHandler(options: PreviewHandlerOptions): Middleware
     const { pathname } = url
     if (pathname !== path && pathname !== `${path}/exit`) return
     const headers = new Headers({ 'cache-control': 'private, no-store' })
-    const location = safeRedirect(url.searchParams.get('redirect'))
+    const location = safeRedirect(url.searchParams.get('redirect'), _baseOf(ctx))
     if (pathname === `${path}/exit`) {
       headers.append(
         'set-cookie',
         serializeCookie(PREVIEW_COOKIE, '', { ...cookieAttrs(ctx.url), maxAge: 0 }),
       )
       headers.set('location', location)
-      return new Response(null, { status: 307, headers })
+      return new Response(null, { status: redirectStatus(ctx.req.method, 307), headers })
     }
     const token = url.searchParams.get('token') ?? ''
     if (!(await tokensEqual(token, options.token))) {
@@ -188,7 +195,7 @@ export function createPreviewHandler(options: PreviewHandlerOptions): Middleware
     )
     headers.set('location', location)
 
-    return new Response(null, { status: 307, headers })
+    return new Response(null, { status: redirectStatus(ctx.req.method, 307), headers })
   }
 }
 

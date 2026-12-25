@@ -301,7 +301,7 @@ describe('Transition', () => {
     const show = signal(false)
     const onAfterEnter = vi.fn()
 
-    setupTransition({ show, timeout: 1000, onAfterEnter })
+    setupTransition({ show, timeoutMs: 1000, onAfterEnter })
 
     show.set(true)
 

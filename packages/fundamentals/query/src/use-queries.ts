@@ -1,6 +1,5 @@
-import { onUnmount } from '@pyreon/core'
 import type { Signal } from '@pyreon/reactivity'
-import { signal } from '@pyreon/reactivity'
+import { computed, signal } from '@pyreon/reactivity'
 import type {
   DefaultError,
   QueryKey,
@@ -8,9 +7,12 @@ import type {
   QueryObserverResult,
 } from '@tanstack/query-core'
 import { QueriesObserver } from '@tanstack/query-core'
-import { subscribeWhenRestored, useIsRestoring } from './is-restoring'
+import { _trackField } from './client'
+import { subscribeWhenRestored } from './is-restoring'
 import { observeOptions } from './observe-options'
 import { _useHookClient } from './query-client'
+import { errorOf } from './result-proto'
+import type { TransferOption } from './transfer-option'
 
 export type UseQueriesOptions<TQueryKey extends QueryKey = QueryKey> = QueryObserverOptions<
   unknown,
@@ -18,7 +20,8 @@ export type UseQueriesOptions<TQueryKey extends QueryKey = QueryKey> = QueryObse
   unknown,
   unknown,
   TQueryKey
->
+> &
+  TransferOption
 
 /**
  * One entry of `useQueries`. Same as `UseQueriesOptions`, except `select` may
@@ -44,10 +47,35 @@ export type QueriesResults<T extends readonly unknown[]> = {
   -readonly [K in keyof T]: QueryObserverResult<QueriesEntryData<T[K]>>
 }
 
+/** The data of `useQueries`, index-aligned and typed per entry. */
+export type QueriesData<T extends readonly unknown[]> = {
+  -readonly [K in keyof T]: QueriesEntryData<T[K]>
+}
+
+/**
+ * What `useQueries` returns: the signal of all results, which is also ONE
+ * source over them, so `<Async of={…}>` takes it as it is.
+ */
+export interface UseQueriesResult<T extends readonly unknown[]> extends Signal<QueriesResults<T>> {
+  /** True while any query has no data yet and is not in error. */
+  pending: () => boolean
+  /**
+   * While data is missing: what a query without data failed with. Once every
+   * query has data: what the last reload of any of them failed with. Else
+   * `undefined`.
+   */
+  error: () => DefaultError | undefined
+  /** The data of all queries, or `undefined` until every query has data. */
+  data: () => QueriesData<T> | undefined
+}
+
 /**
  * Subscribe to multiple queries in parallel. Returns a single signal containing
  * the array of results — index-aligned with the `queries` array, and typed per
  * entry from each `queryFn` (or `select`).
+ *
+ * The signal also carries `pending`, `error` and `data` over all queries, so
+ * `<Async of={results}>` shows the content once every query has data.
  *
  * `queries` is a reactive function so signal-based keys trigger re-evaluation
  * automatically.
@@ -65,9 +93,8 @@ export type QueriesResults<T extends readonly unknown[]> = {
  */
 export function useQueries<const T extends readonly UseQueriesInput[]>(
   queries: () => T,
-): Signal<QueriesResults<T>> {
+): UseQueriesResult<T> {
   const client = _useHookClient()
-  const isRestoring = useIsRestoring()
   // The per-entry types exist for the CALLER; the observer is untyped by
   // design (TanStack's QueriesObserver takes a homogeneous options array).
   const observer = observeOptions(
@@ -80,18 +107,37 @@ export function useQueries<const T extends readonly UseQueriesInput[]>(
     QueryObserverResult[]
   >
 
-  const unsub = subscribeWhenRestored(
-    observer,
-    isRestoring,
-    (results: readonly QueryObserverResult[]) => {
-      resultSig.set(results as QueryObserverResult[])
-    },
-  )
-
-  onUnmount(() => {
-    unsub()
-    observer.destroy()
+  subscribeWhenRestored(client, observer, (results: readonly QueryObserverResult[]) => {
+    resultSig.set(results as QueryObserverResult[])
   })
 
-  return resultSig as unknown as Signal<QueriesResults<T>>
+  // During a server request, a read of a field counts under its own name: `pending()` alone sends no data.
+  const field = <V>(name: string, sig: () => V) => _trackField(observer, name, sig as Signal<unknown>) as Signal<V>
+  let lastData: readonly unknown[] = []
+  const all = {
+    pending: field('pending', computed(() => resultSig().some((r) => r.isPending))),
+    error: field(
+      'error',
+      computed(() => {
+        const results = resultSig()
+        const missing = results.filter((r) => r.data === undefined)
+        const failed = (missing.length > 0 ? missing : results).find((r) => r.isError)
+
+        return failed && errorOf(failed)
+      }),
+    ),
+    // The same array for the same items: a refetch without news notifies nobody.
+    data: field(
+      'data',
+      computed(() => {
+        const next = resultSig().map((r) => r.data)
+        if (next.includes(undefined)) return undefined
+        if (next.length !== lastData.length || next.some((d, i) => d !== lastData[i])) lastData = next
+
+        return lastData
+      }),
+    ),
+  }
+
+  return Object.assign(_trackField(observer, 'results', resultSig), all) as unknown as UseQueriesResult<T>
 }

@@ -270,6 +270,8 @@ describe('@pyreon/svelte-compat — svelte lifecycle', () => {
     runner.run(() => onMount(fn))
     expect(runner.ctx.pendingEffects).toHaveLength(1)
     expect(runner.ctx.hooks).toHaveLength(1)
+    // The wrapper notes that the page shows it
+    runner.ctx.isMounted = true
     // Re-render: beginRender clears pendingEffects; the hook-index guard
     // must NOT re-push (onMount runs exactly once, Svelte semantics).
     runner.run(() => onMount(fn))
@@ -415,8 +417,9 @@ describe('@pyreon/svelte-compat — svelte context', () => {
     expect(outside).toBe(false)
   })
 
-  it('getAllContexts returns a Map (best-effort)', () => {
-    expect(getAllContexts()).toBeInstanceOf(Map)
+  it('getAllContexts returns a Map outside a component too', () => {
+    getAllContexts().set('kept', 1)
+    expect(getAllContexts()).toEqual(new Map())
   })
 
   it('setContext returns the provided value', () => {

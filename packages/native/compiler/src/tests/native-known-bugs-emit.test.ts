@@ -124,8 +124,8 @@ describe('2a. positioned searches lower faithfully instead of re-emitting the we
   it('Swift: a string position is a UTF-16 offset, clamped by the runtime', () => {
     expect(rhs(sw.code, 'c')).toBe('pyreonIndexOf(s, "o", 5)')
   })
-  it('Kotlin: List.indexOf has no fromIndex — subList + offset; String.indexOf(s, i) IS JS', () => {
-    expect(rhs(kt.code, 'a')).toContain('__pyRecv.subList(__pyFrom, __pyRecv.size).indexOf(2L)')
+  it('Kotlin: a numeric list search takes the position through the by-value helper; String.indexOf(s, i) IS JS', () => {
+    expect(rhs(kt.code, 'a')).toBe('pyreonNumIndexOf(xs, 2L, 2L)')
     expect(rhs(kt.code, 'c')).toBe('s.indexOf("o", 5)')
   })
   it('Kotlin: startsWith clamps a negative position (Kotlin returns false for one)', () => {
@@ -192,7 +192,6 @@ describe('2b. arguments JS itself ignores are dropped (and named), never re-emit
 
 describe('2c. every other uncovered shape of a mapped method is named, on both targets', () => {
   const cases: [string, string][] = [
-    ['lastIndexOf', 'xs().lastIndexOf(2, 1)'],
     ['flat', 'xs().flat(2)'],
     ['concat', 'xs().concat([1], [2])'],
     ['fill', 'xs().fill(0, 1, 2)'],
@@ -209,6 +208,14 @@ describe('2c. every other uncovered shape of a mapped method is named, on both t
         r.warnings.some((w) => w.startsWith(`\`.${method}(…)\``) && w.includes(`has no ${target} lowering for this argument shape`)),
         `${target}: ${r.warnings.join(' | ')}`,
       ).toBe(true)
+    }
+  })
+  // A numeric list's `lastIndexOf(v, from)` is lowered through the by-value helper on both targets (`numeric-search.ts`).
+  it('`.lastIndexOf(v, from)` on a numeric list goes through pyreonNumLastIndexOf, unwarned', () => {
+    const src = methods('  const v = xs().lastIndexOf(2, 1)', '<Text>{String(v)}</Text>')
+    for (const r of [swift(src), kotlin(src)]) {
+      expect(r.warnings.filter((w) => w.includes('lastIndexOf'))).toEqual([])
+      expect(r.code).toContain('pyreonNumLastIndexOf(xs, ')
     }
   })
   it('a shape the native stdlib spells identically stays quiet (Kotlin `find(pred)`, `reduce(fn)`)', () => {

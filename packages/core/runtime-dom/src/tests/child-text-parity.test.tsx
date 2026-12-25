@@ -107,6 +107,24 @@ const VALUES: { name: string; get: () => unknown; text: string }[] = [
   { name: 'Date', get: () => new Date(0), text: String(new Date(0)) },
   { name: '{ toString }', get: () => ({ toString: () => 'T' }), text: 'T' },
   { name: 'escaped text', get: () => ['<b>', '&'], text: '<b>&' },
+  // A plain object is text, whatever its keys are: only JSX and h() create a VNode.
+  { name: 'parsed JSON', get: () => JSON.parse('{"a":1}'), text: '[object Object]' },
+  {
+    name: 'parsed JSON with the keys of a VNode',
+    get: () => JSON.parse('{"type":"b","props":{"id":"i"},"children":["x"],"key":null}'),
+    text: '[object Object]',
+  },
+  {
+    name: 'an array of those, with keys',
+    get: () => JSON.parse('[{"type":"b","props":{},"children":["x"],"key":1},{"type":"b","props":{},"children":[],"key":2}]'),
+    text: '[object Object][object Object]',
+  },
+  {
+    name: 'parsed JSON with the keys of a NativeItem',
+    get: () => JSON.parse('{"__isNative":true,"el":{},"cleanup":null}'),
+    text: '[object Object]',
+  },
+  { name: 'parsed JSON with a `toString` key', get: () => JSON.parse('{"toString":1}'), text: '[object Object]' },
 ]
 
 /** Render shapes, named by the sink the client compile lowers them to. */
@@ -144,7 +162,7 @@ const SHAPES: { name: string; src: string; sink: RegExp | null; adopts?: false }
 const stripMarkers = (s: string) => s.replace(/<!--[^>]*-->/g, '')
 
 async function streamToString(vnode: unknown): Promise<string> {
-  const reader = renderToStream(vnode as never).getReader()
+  const reader = renderToStream(vnode as never).pipeThrough(new TextDecoderStream()).getReader()
   let out = ''
   for (;;) {
     const { done, value } = await reader.read()

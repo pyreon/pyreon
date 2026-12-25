@@ -29,6 +29,7 @@ import {
   VERCEL_ADAPTER_OUTPUT,
 } from '../../adapters/contract'
 import { cloudflareAdapter, denoAdapter, netlifyAdapter, nodeAdapter, vercelAdapter } from '../../adapters'
+import { EDGE_INIT_FILE } from '../../adapters/edge-wrapper'
 import type { ZeroConfig } from '../../types'
 import { zeroPlugin } from '../../vite-plugin'
 
@@ -124,6 +125,7 @@ describe('vercel', () => {
       runtime: 'nodejs22.x',
       handler: 'index.js',
       launcherType: 'Nodejs',
+      supportsResponseStreaming: true,
     })
     const edgeDir = join(fn, `${VERCEL_ADAPTER_OUTPUT.edgeFunctionName}.func`)
     expect(JSON.parse(readFileSync(join(edgeDir, '.vc-config.json'), 'utf-8'))).toEqual({
@@ -156,8 +158,9 @@ describe('vercel', () => {
     expect(res.body).toContain('node page')
   }, T)
 
-  it('an app with no declarations emits byte-identical output to before (config.json + .vc-config.json)', async () => {
-    await buildFixture({ mode: 'ssr', adapter: vercelAdapter() }, PLAIN_FIXTURE)
+  it('an app with no declarations and no public files: the exact config.json and .vc-config.json', async () => {
+    // The security headers are routes of their own (security-static.test.ts), and so is each public file (public-static-files.test.ts).
+    await buildFixture({ mode: 'ssr', adapter: vercelAdapter(), security: false }, PLAIN_FIXTURE)
     const out = join(PLAIN_FIXTURE, '.vercel', 'output')
     expect(readFileSync(join(out, 'config.json'), 'utf-8')).toBe(
       JSON.stringify(
@@ -165,7 +168,6 @@ describe('vercel', () => {
           version: 3,
           routes: [
             { src: '/assets/(.*)', headers: { 'Cache-Control': 'public, max-age=31536000, immutable' } },
-            { src: '/(favicon\\..*|site\\.webmanifest|robots\\.txt|sitemap\\.xml)', dest: '/$1' },
             { src: '/(.*)', dest: '/ssr' },
           ],
         },
@@ -242,9 +244,11 @@ describe('deno', () => {
       console.warn('[runtime-targets] deno is not installed — the Deno runner was NOT executed.')
       return
     }
+    // As the runner does: the init file, then the bundle.
+    const load = (file: string): string => `await import(${JSON.stringify(pathToFileURL(join(DIST, DENO_ADAPTER_OUTPUT.serverDir, file)).href)})`
     const out = execFileSync(
       'deno',
-      ['eval', `const m = await import(${JSON.stringify(pathToFileURL(join(DIST, DENO_ADAPTER_OUTPUT.serverDir, 'entry-server.js')).href)}); console.log(await (await m.default(new Request("http://x/edge"))).text())`],
+      ['eval', `${load(EDGE_INIT_FILE)}; const m = ${load('entry-server.js')}; console.log(await (await m.default(new Request("http://x/edge"))).text())`],
       { encoding: 'utf-8' },
     )
     expect(out).toContain('edge page')

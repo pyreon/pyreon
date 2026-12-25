@@ -289,7 +289,7 @@ Three patterns, in order of confidence:
 | Per-target entry (`src/App.tsx` + `src/web-only.ts` + `src/ios-only.swift`) | Need substantial platform-specific code | More boilerplate; clearer division |
 | Three separate apps with copy-paste source | Hard requirements for divergent behavior on each platform | Loses the one-source benefit; PMTC adds nothing |
 
-The canonical pattern is the first. Read `examples/native-todomvc/README.md` to see how each host consumes the SAME `examples/native-todomvc/src/TodoApp.tsx`.
+The canonical pattern is the first. [`examples/native-todomvc/`](https://github.com/pyreon/pyreon/tree/main/examples/native-todomvc) is such an app: its web, iOS and Android versions all come from `src/TodoApp.tsx`, and its README shows how to run each one.
 
 ---
 
@@ -363,5 +363,5 @@ If any of the three fail with errors about un-emitted shapes, check [`pmtc-suppo
 - [Multi-Platform (PMTC)](./multiplatform.md) — the architectural overview
 - [PMTC Supported TypeScript](./pmtc-supported-typescript.md) — what shapes compile
 - [`docs/create-multiplatform.md`](./create-multiplatform.md) — the scaffolder
-- [`examples/native-counter/ios/`](https://github.com/pyreon/pyreon/tree/main/examples/native-counter/ios) — minimal iOS reference
+- [`examples/native-showcase/`](https://github.com/pyreon/pyreon/tree/main/examples/native-showcase) — the smallest example with all three targets
 - [`examples/native-todomvc/`](https://github.com/pyreon/pyreon/tree/main/examples/native-todomvc) — full one-source 3-target reference

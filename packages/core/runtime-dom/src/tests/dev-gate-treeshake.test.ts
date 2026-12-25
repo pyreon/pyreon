@@ -56,14 +56,21 @@ const FILES_UNDER_TEST: FileContract[] = [
   {
     file: 'mount.ts',
     devWarningStrings: [
-      '[Pyreon] <Portal> received a falsy `target`',
-      '[Pyreon] <Portal> target must be a DOM node',
+      '[Pyreon] A vnode of the Portal type was built by hand',
       '[Pyreon] Invalid VNode type',
       'is a void element and cannot have children',
       // PZ-10 setup-throw diagnosis (diagnoseReactivePropCall) — the whole
       // helper is referenced only inside the dev gate, so both its strings
       // AND the function body must fold out of prod bundles.
       'compiler-wrapped reactive prop',
+    ],
+  },
+  {
+    // The code that mounts a Portal ships with `<Portal>` in core, which is external to the bundles above.
+    file: '../../core/src/portal.ts',
+    devWarningStrings: [
+      '[Pyreon] <Portal> received a falsy `target`',
+      '[Pyreon] <Portal> target must be a DOM node',
     ],
   },
   {

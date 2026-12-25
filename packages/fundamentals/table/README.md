@@ -45,10 +45,10 @@ const features = tableFeatures({
 })
 
 const columnHelper = createColumnHelper<typeof features, Person>()
-const columns = [
+const columns = columnHelper.columns([
   columnHelper.accessor('name', { header: 'Name' }),
   columnHelper.accessor('age', { header: 'Age', sortFn: 'basic' }),
-]
+])
 
 function UserTable() {
   const data = signal<Person[]>([
@@ -146,35 +146,68 @@ table.store.subscribe(fn)        // observe every change
 Both reads track inside a reactive scope, so a template can bind them directly:
 `{() => table.store.state.pagination.pageIndex + 1}`.
 
-### Controlled state
+### State the page owns: `controlled()`
 
-State is controlled **per slice** — the top-level `onStateChange` option is gone. Supplying
-an `on<Slice>Change` callback **replaces** the feature's own state updater, so the table stops
-self-updating that slice and you own the round trip: feed the value back through `state`.
+`controlled()` hands parts of the table's state to writable signals. A click on a header
+writes the signal, a write to the signal sorts the table, and the same signals can feed a
+form, a query and the address bar:
+
+```tsx
+import { controlled, useTable } from '@pyreon/table'
+import { useUrlState } from '@pyreon/url-state'
+
+const { q, status, sort, page } = useUrlState(search, { resets: 'page' })
+
+const orders = useQuery(() => ({
+  queryKey: ['orders', q(), status(), sort(), page()],
+  queryFn: () => listOrders({ q: q(), status: status(), sort: sort(), page: page() }),
+}))
+
+const state = controlled({ sorting: sort, pagination: { page, size: 20 }, columnFilters: { status }, globalFilter: q })
+const table = useTable(() => ({
+  ...state,
+  features,
+  columns,
+  data: orders.data()?.rows ?? [],
+  // The server sorts, filters and cuts the pages:
+  rowCount: orders.data()?.total ?? 0,
+  manualSorting: true,
+  manualFiltering: true,
+  manualPagination: true,
+}))
+```
+
+Call it once in the component, not inside the options function. Every part takes any
+`Signal<T>`, in the table's own shape or in the shape an address has:
+
+| Part | The table's shape | Or |
+| --- | --- | --- |
+| `sorting` | `Signal<SortingState>` | `Signal<string>`: `'-date,name'` is date descending, then name |
+| `pagination` | `Signal<PaginationState>` | `{ page, size }`: the page counts from 1, `size` is a number or a signal |
+| `columnFilters` | `Signal<ColumnFiltersState>` | one signal per column: `{ status, customer }`. `undefined`, `null`, `''` and `[]` filter nothing |
+| `globalFilter` | `Signal<string>` | |
+| `rowSelection` | `Signal<RowSelectionState>` | `Signal<string[]>`: the ids of the selected rows |
+
+Parts you leave out stay with the table. With `pagination`, new data keeps the page
+(`autoResetPageIndex: false`), so a link to page 3 opens on page 3; a filter resets the page
+with `resets: 'page'` of the URL cells, or with your own write.
+
+With the sorting as text, a click on a header turns the direction and does not take the
+sorting away: that would be the default of the signal again. When the default is no sorting,
+spread `enableSortingRemoval: true` after `...state`.
+
+TanStack's own way, one `on<Slice>Change` callback per part, works as well. The callback
+replaces the table's updater, so feed the value back through `state`, or the part does not move:
 
 ```ts
-import { signal } from '@pyreon/reactivity'
-import type { SortingState, PaginationState } from '@pyreon/table'
-
-const sorting = signal<SortingState>([])
-const pagination = signal<PaginationState>({ pageIndex: 0, pageSize: 10 })
-
 const table = useTable(() => ({
   features,
   data: data(),
   columns,
-  state: {
-    sorting: sorting(),
-    pagination: pagination(),
-  },
-  onSortingChange: (u) => sorting.set(typeof u === 'function' ? u(sorting.peek()) : u),
-  onPaginationChange: (u) =>
-    pagination.set(typeof u === 'function' ? u(pagination.peek()) : u),
+  state: { sorting: sorting() },
+  onSortingChange: (next) => sorting.set(typeof next === 'function' ? next(sorting.peek()) : next),
 }))
 ```
-
-Supplying a callback **without** feeding `state` back makes the slice appear frozen — the
-table asked you to update it and nothing did. Omit both to let the table own the slice.
 
 ## `flexRender(component, props)`
 
@@ -343,7 +376,7 @@ directly.
 
 ## Native (iOS / Android)
 
-`createTableState({ data, columns, pageSize })` lowers to the `PyreonTableState` engine on SwiftUI and Compose (sort / filter / paginate / select over a reactive row source). The TanStack-backed `useTable` render surface has no native analogue. The compile-time half ships in this package (`src/native-plugin/`, declared in `package.json` as `pyreon.native.plugin` and discovered by `pyreon native`), not in `@pyreon/native-compiler`. `--no-plugins` builds treat the package like any unclaimed library.
+`createTableState({ data, columns, pageSize, rowId, filterFn })` lowers to the `PyreonTableState` engine on SwiftUI and Compose (sort / filter / paginate / select over a reactive row source). A column is `{ id }` or `{ id, accessor: (row) => value }`; `rowId` is `(row, index) => string` and `filterFn` is `(row, query) => boolean`. Each callback must be an inline expression-body arrow, because it is compiled; `pageSize` and a column `id` must be literals or module-scope constants. Anything else (a block body, a callback held in a variable, the `columns` third parameter of `filterFn`, an unknown option) is refused by name in `pyreon-native check` and the table is not lowered; no option is dropped silently. A cell is a string, a number, a boolean, a string union (read as its string), an array or an object, or `null` / `undefined` for an empty cell; a `string | number` value and a `Date` are named in `pyreon-native check`, because natively they do not sort the way the web sorts them. An inline callback may read its own parameters and module-scope values only: one that reads the component's props, signals, constants or hook results is a compile error on both targets, since the native engine is built once outside the component's body (it would not build on iOS, and on Android a prop read there would keep its first value). So is a module-scope value with the name of one of the component's props, in a callback or in `data`, because natively the prop would be read instead (#5365). `data` follows the signals it reads, directly or through a computed; a prop, a route param, loader data or the colour scheme behind it is not followed, and that is named. The TanStack-backed `useTable` render surface has no native analogue. The compile-time half ships in this package (`src/native-plugin/`, declared in `package.json` as `pyreon.native.plugin` and discovered by `pyreon-native`), not in `@pyreon/native-compiler`. `--no-plugins` builds treat the package like any unclaimed library.
 
 ## Documentation
 

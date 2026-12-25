@@ -5,7 +5,6 @@ import {
   computeClientStartPreload,
   computeEntryHrefs,
   computeRoutePreloadHrefs,
-  joinBase,
   parseExistingModulePreloads,
   renderModulePreloadLinks,
   resolveManifestKey,
@@ -270,13 +269,7 @@ describe('parseExistingModulePreloads', () => {
   })
 })
 
-describe('joinBase / renderModulePreloadLinks', () => {
-  it('joins base + file handling trailing/leading slashes', () => {
-    expect(joinBase('/', 'assets/x.js')).toBe('/assets/x.js')
-    expect(joinBase('/blog/', 'assets/x.js')).toBe('/blog/assets/x.js')
-    expect(joinBase('/blog', '/assets/x.js')).toBe('/blog/assets/x.js')
-  })
-
+describe('renderModulePreloadLinks', () => {
   it('renders crossorigin modulepreload tags', () => {
     expect(renderModulePreloadLinks(['/assets/a.js', '/assets/b.js'])).toBe(
       '<link rel="modulepreload" href="/assets/a.js" crossorigin>\n' +

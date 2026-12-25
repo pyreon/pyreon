@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 // Pure helpers from the audit-types script (guarded by `import.meta.main`,
 // so importing here does NOT run the audit).
-import { blankRanges, stripComments } from '../../../../../scripts/audit-types'
+import { blankRanges, referencePattern, stripComments } from '../../../../../scripts/audit-types'
 
 describe('audit-types stripComments (oxc comment-range strip)', () => {
   it('still removes real block + line comments', () => {
@@ -39,5 +39,25 @@ describe('audit-types stripComments (oxc comment-range strip)', () => {
     const oldStrip = code.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')
     expect(oldStrip).not.toContain('perfAdvisor') // the bug this fix removes
     expect(stripComments(code, 't.ts')).toContain('perfAdvisor') // the fix
+  })
+})
+
+describe('audit-types referencePattern (whole names, `$` included)', () => {
+  const count = (field: string, code: string): number => code.match(referencePattern(field))?.length ?? 0
+
+  it.each(['node.$$x', "node['$$x']", '{ $$x: 1 }', 'const { $$x } = node', 'readonly $$x: symbol'])('counts a field that starts with $ in: %s', (code) => {
+    expect(count('$$x', code)).toBe(1)
+  })
+
+  it('counts a field without $ in the same places, and one that ends with $', () => {
+    expect(count('x', "node.x; node['x']; ({ x: 1 })")).toBe(3)
+    expect(count('x$', 'node.x$')).toBe(1)
+  })
+
+  it.each([
+    ['x', 'node.$x; node.$$x; node.x$; node.ax; node.x1; node._x'],
+    ['$x', 'node.$$x; node.a$x; node.$x$; node.$xy; node.x'],
+  ])('does not count %s inside a longer name', (field, code) => {
+    expect(count(field, code)).toBe(0)
   })
 })

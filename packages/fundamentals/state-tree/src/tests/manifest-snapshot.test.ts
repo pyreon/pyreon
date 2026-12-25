@@ -69,6 +69,8 @@ describe('gen-docs — state-tree snapshot', () => {
       > **Snapshot serialization**: \`getSnapshot\` reads via \`.peek()\` so it does not subscribe to signals. The snapshot is a one-time read, not a reactive computed.
       >
       > **Devtools**: Import \`@pyreon/state-tree/devtools\` for a WeakRef-based registry of live model instances. Tree-shakeable — zero cost unless imported.
+      >
+      > **Sign-out**: An \`asHook\` singleton belongs to the signed-in user: \`resetScope('user')\` (from \`@pyreon/reactivity\`) sets it back to its initial state and destroys it, and the next use makes a new one. \`asHook(id, { perUser: false })\` keeps one every user of the browser shares. An instance you made with \`.create()\` is yours: put it in a component, or clear it with \`registerReset()\`.
       "
     `)
   })

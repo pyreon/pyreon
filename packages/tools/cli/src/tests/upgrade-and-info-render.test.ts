@@ -20,11 +20,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   cleanVersion,
-  compareVersions,
   computeUpgradePlan,
   resolveTarget,
   rewriteDeps,
 } from '../upgrade'
+import { compareVersions } from '@pyreon/version-order'
 import { detectSkew } from '../info'
 
 const sign = (n: number): number => (n > 0 ? 1 : n < 0 ? -1 : 0)

@@ -1,33 +1,39 @@
+import { kinetic } from '@pyreon/kinetic'
 import { signal } from '@pyreon/reactivity'
-import { h } from '@pyreon/core'
+
+const Panel = kinetic('div')
+  .enter({ opacity: 0, transform: 'translateY(-12px)' })
+  .enterTo({ opacity: 1, transform: 'translateY(0)' })
+  .enterTransition('opacity 300ms ease-out, transform 300ms ease-out')
+  .leave({ opacity: 1, transform: 'translateY(0)' })
+  .leaveTo({ opacity: 0, transform: 'translateY(-12px)' })
+  .leaveTransition('opacity 200ms ease-in, transform 200ms ease-in')
 
 /**
- * Migrated from `<Playground>` — Animated transition — opacity + transform.
- *
- * The original playground ran inline JS inside an iframe via `mount(ui, app)`.
- * This is the same code as a real Pyreon component file: typechecked, lint-
- * covered, refactor-safe. See `<Example>` in docs/zero-content for the
- * inline-mount + signal-share contract.
+ * The panel fades and slides in, and does the reverse when it leaves.
+ * After the last frame it is removed from the page, which the status line reports.
  */
 export default function AnimatedTransitionOpacityTransform() {
-  // kinetic wraps a CSS transition over a signal-driven boolean.
-  // Here the visible signal drives both opacity AND a Y translation
-  // for a polished show/hide motion.
-  const visible = signal(true)
-  const toggle = () => visible.update(v => !v)
+  const open = signal(true)
+  const status = signal('The panel is on the page.')
 
-  return h('div', { class: 'col' },
-    h('button', { onClick: toggle }, () => visible() ? '▼ Hide' : '▶ Show'),
-    h('div', { class: 'card', style: () => ({
-      transition: 'opacity 260ms ease, transform 260ms ease',
-      opacity: visible() ? 1 : 0,
-      transform: visible() ? 'translateY(0)' : 'translateY(-8px)',
-      pointerEvents: visible() ? 'auto' : 'none',
-    }) },
-      h('div', { style: { fontWeight: '600' } }, 'Animated panel'),
-      h('div', { class: 'muted', style: { marginTop: '4px' } },
-        'opacity + transform driven by a signal — kinetic generalises this.',
-      ),
-    ),
+  return (
+    <div class="col" style={{ minHeight: '150px' }}>
+      <div class="row">
+        <button onClick={() => open.update((value) => !value)}>
+          {open() ? 'Hide' : 'Show'} the panel
+        </button>
+        <output class="muted">{status()}</output>
+      </div>
+      <Panel
+        class="card"
+        show={() => open()}
+        onEnter={() => status.set('The panel is on the page.')}
+        onAfterLeave={() => status.set('The panel is removed.')}
+      >
+        <strong>Order sent</strong>
+        <div class="muted">You will get an email in a few minutes.</div>
+      </Panel>
+    </div>
   )
 }

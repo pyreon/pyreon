@@ -12,7 +12,9 @@
  *  THIS SOFTWARE.
  */
 /**
- * The snapshot comparator behind `atlas verify-browser`.
+ * The snapshot comparator behind `atlas verify-browser`, which counts every
+ * difference (`threshold: 0`, `includeAA: true`; see `comparePngs`). By default
+ * it forgives as pixelmatch does.
  *
  * Two published techniques, reproduced so atlas's verdicts do not move when
  * this replaced the `pixelmatch` dependency:

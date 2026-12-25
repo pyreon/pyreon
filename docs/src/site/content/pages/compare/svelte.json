@@ -2,7 +2,7 @@
   "id": "svelte",
   "route": "/compare/svelte",
   "rival": "Svelte",
-  "rivalMeasured": "svelte 5.57.3",
+  "rivalMeasured": "svelte 5.57.3; svelte 5.60.2 for the bundle (2026-12-24)",
   "hook": {
     "eyebrow": "Pyreon vs Svelte",
     "title": "2,047 components. Mounted 3.1× faster than Svelte 5.",
@@ -18,7 +18,7 @@
     {
       "stat": "1.55×",
       "label": "faster compiled SSR at 100 rows (11.64 against 18.08 µs); 1.21× at 10 rows, 1.46× at 1,000",
-      "condition": "one run",
+      "condition": "one run under Bun, 2026-11-05",
       "source": "00-brief/BENCHMARKS-2026-11-05.md §5, lines 241–243"
     },
     {
@@ -42,7 +42,7 @@
       {
         "topic": "Compiled SSR, 10 / 100 / 1,000 rows",
         "pyreon": "1.80 / 11.64 / 109.9 µs",
-        "rival": "2.18 / 18.08 / 160.5 µs (one run)",
+        "rival": "2.18 / 18.08 / 160.5 µs (one run under Bun, 2026-11-05)",
         "verdict": "pyreon",
         "source": "00-brief/BENCHMARKS-2026-11-05.md §5, lines 241–243 (one run)"
       },
@@ -83,10 +83,10 @@
       },
       {
         "topic": "Bundle, same keyed-table app (gzip)",
-        "pyreon": "18.5 KB",
-        "rival": "16.1 KB: Svelte is 2.4 KB smaller",
+        "pyreon": "21.7 KB",
+        "rival": "18.4 KB: Svelte is 3.3 KB smaller",
         "verdict": "rival",
-        "source": "BENCHMARKS.md 2026-11-24 §7"
+        "source": "BENCHMARKS.md 2026-12-24 §7"
       },
       {
         "topic": "Authoring",
@@ -142,7 +142,7 @@
   "pickTheOther": {
     "title": "When to pick Svelte",
     "items": [
-      "The smallest output matters more than mount or update cost: the same app is 16.1 KB in Svelte and 18.5 KB in Pyreon.",
+      "The smallest output matters more than mount or update cost: the same app is 18.4 KB in Svelte and 21.7 KB in Pyreon.",
       "You like single-file components with template blocks and scoped CSS.",
       "You want SvelteKit and a stable major version with a long production record."
     ]
@@ -183,8 +183,8 @@
       "path": "00-brief/BENCHMARKS-2026-11-05.md §2, line 118"
     },
     {
-      "claim": "Bundle Svelte 16.1 KB vs Pyreon 18.5 KB",
-      "path": "BENCHMARKS.md 2026-11-24 §7"
+      "claim": "Bundle Svelte 18.4 KB vs Pyreon 21.7 KB",
+      "path": "BENCHMARKS.md 2026-12-24 §7"
     },
     {
       "claim": "Felte keystroke blur 700 vs 60 µs, one run",

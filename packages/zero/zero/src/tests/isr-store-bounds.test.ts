@@ -11,9 +11,9 @@
  *   (`revalidateNow`), forever, though an epoch only guards a render that is
  *   in flight.
  */
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
-  _isrEpochEntryCount,
+  _isrRendersInProgress,
   _isrTagIndexSize,
   createISRHandler,
   createMemoryStore,
@@ -79,17 +79,17 @@ describe('createMemoryStore — tag index bounded by the cache', () => {
   })
 })
 
-describe('createISRHandler — epochs only for renders in flight', () => {
-  it('revalidateNow for 10,000 distinct keys with nothing in flight keeps no epoch entries', async () => {
+describe('createISRHandler — tracks only the renders in flight', () => {
+  it('revalidateNow for 10,000 distinct keys with nothing in flight tracks nothing', async () => {
     const handler = createISRHandler(
       async () => new Response('<p>x</p>', { headers: { 'content-type': 'text/html' } }),
       { revalidate: 60 },
     )
     for (let i = 0; i < 10_000; i++) await handler.revalidateNow(`/p/${i}`)
-    expect(_isrEpochEntryCount(handler)).toBe(0)
+    expect(_isrRendersInProgress(handler)).toBe(0)
   })
 
-  it('a render in flight is still guarded, and its epoch entry is dropped when it settles', async () => {
+  it('a render in flight is still guarded, and forgotten when it settles', async () => {
     let release!: () => void
     const gate = new Promise<void>((r) => {
       release = r
@@ -104,13 +104,13 @@ describe('createISRHandler — epochs only for renders in flight', () => {
       { revalidate: 60 },
     )
     const pending = handler(new Request('http://x/a'))
-    await Promise.resolve()
-    expect(_isrEpochEntryCount(handler)).toBe(1)
+    await vi.waitFor(() => expect(renders).toBe(1))
+    expect(_isrRendersInProgress(handler)).toBe(1)
     // Invalidated while the cold render runs: its result must not be stored.
     await handler.revalidateNow('/a')
     release()
     await pending
-    expect(_isrEpochEntryCount(handler)).toBe(0)
+    expect(_isrRendersInProgress(handler)).toBe(0)
     await handler(new Request('http://x/a'))
     expect(renders).toBe(2)
   })
@@ -130,12 +130,13 @@ describe('createISRHandler — epochs only for renders in flight', () => {
       { revalidate: 60 },
     )
     const pending = handler(new Request('http://x/a'))
-    await Promise.resolve()
+    // A render that starts after the purge has the new data, and its page stays.
+    await vi.waitFor(() => expect(renders).toBe(1))
     await handler.revalidateAll()
     release()
     await pending
     await handler(new Request('http://x/a'))
     expect(renders).toBe(2)
-    expect(_isrEpochEntryCount(handler)).toBe(0)
+    expect(_isrRendersInProgress(handler)).toBe(0)
   })
 })

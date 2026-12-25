@@ -77,4 +77,18 @@ describe('<select value> — real Chromium', () => {
     expect(s2.value).toBe('c')
     unmount()
   })
+
+  it('a number selects the option that has its text', async () => {
+    const size = signal(20)
+    const options = [10, 20, 30].map((n) => h('option', { value: n }, String(n)))
+    const { container, unmount } = mountInBrowser(h('select', { value: () => size() }, ...options))
+    await flush()
+
+    const select = query<HTMLSelectElement>(container, 'select')
+    expect(select.value).toBe('20')
+    size.set(30)
+    await flush()
+    expect(select.value).toBe('30')
+    unmount()
+  })
 })

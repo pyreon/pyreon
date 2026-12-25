@@ -10,7 +10,7 @@
  * rendered through both `renderToString` and `renderToStream`.
  */
 import { transformJSX } from '@pyreon/compiler'
-import { _lc, Fragment, h } from '@pyreon/core'
+import { Fragment, h } from '@pyreon/core'
 import { transformSync } from 'esbuild'
 import { describe, expect, it } from 'vitest'
 import * as server from '../index'
@@ -36,13 +36,13 @@ function compile(src: string, scope: Record<string, unknown>): () => unknown {
     jsxFactory: 'h',
     jsxFragment: 'Fragment',
   }).code
-  const deps = { h, Fragment, _lc, ...SERVER_HELPERS, ...scope }
+  const deps = { h, Fragment, ...SERVER_HELPERS, ...scope }
 
   return new Function(...Object.keys(deps), `${js}\nreturn App`)(...Object.values(deps)) as () => unknown
 }
 
 async function streamToString(vnode: unknown): Promise<string> {
-  const reader = renderToStream(vnode as never).getReader()
+  const reader = renderToStream(vnode as never).pipeThrough(new TextDecoderStream()).getReader()
   let out = ''
   for (;;) {
     const { done, value } = await reader.read()

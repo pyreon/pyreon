@@ -89,7 +89,7 @@ export default defineManifest({
         'Look up any Pyreon API by `package` (e.g. `"flow"` or `"@pyreon/flow"`) and `symbol` (e.g. `"createFlow"`). Returns the canonical signature, example, foot-gun catalogue, and cross-references — drawn from `api-reference.ts`, which is regenerated from each package\\\'s `manifest.ts`. The single agent-facing entry point for "what does this API do and how do I avoid the common mistakes."',
       example: `// Agent-side
 get_api({ package: 'flow', symbol: 'createFlow' })
-get_api({ package: '@pyreon/router', symbol: 'useTypedSearchParams' })`,
+get_api({ package: '@pyreon/router', symbol: 'useSearch' })`,
       mistakes: [
         'Passing the package name with a typo or wrong scope — `get_api({ package: "pyreon-flow", ... })` returns nothing. Use `"flow"` or `"@pyreon/flow"`; the tool accepts both.',
         'Expecting `symbol` to match a method on a returned instance (e.g. `Posts.useList`) — only TOP-LEVEL exports are in api-reference. Method-on-instance APIs are documented in the parent symbol\'s `summary` / `example`.',
@@ -168,11 +168,11 @@ function Counter() {
       kind: 'constant',
       signature: 'tool: migrate_pyreon({ code: string; filename?: string }) → PyreonMigrationResult',
       summary:
-        "The Pyreon → correct-Pyreon codemod (parallel to `migrate_react`). Auto-fixes ONLY the mechanically-safe footguns `validate` / `explain_reactivity` flag — `sig(v)` → `sig.set(v)`, `<For key={k}>` → `<For by={k}>`, and dropping `x as unknown as VNodeChild` — and returns every OTHER detected footgun (props-destructured, on-click-undefined, raw-add-event-listener, …) as a manual-fix list. This is what makes those three `detectPyreonPatterns` codes report `fixable: true`; a conservative codemod (span-based, idempotent, non-overlapping) that never mangles code, so an agent can apply the result verbatim.",
+        "The Pyreon → correct-Pyreon codemod (parallel to `migrate_react`). Auto-fixes ONLY the mechanically-safe footguns `validate` / `explain_reactivity` flag — `sig(v)` → `sig.set(v)`, `<For key={k}>` → `<For by={k}>`, and dropping `x as unknown as VNodeChild` — and returns every OTHER detected footgun (props-destructured, on-click-undefined, raw-add-event-listener, …) as a manual-fix list. It changes a `signal`, `<For>` or `VNodeChild` that the code imports from Pyreon, or that it neither imports nor declares, since a snippet often comes without its imports; one from another package or of the code itself stays. The change keeps what the rest does and a second run changes nothing, so an agent can apply the result verbatim.",
       example: `migrate_pyreon({ code: \`
 const count = signal(0)
 count(1)                                       // → count.set(1)
-const list = <For each={a} key={k}>{…}</For>   // → <For each={a} by={k}>
+const list = <For each={a} key={(i) => i.id}>{…}</For>   // → <For each={a} by={(i) => i.id}>
 const node = (x as unknown as VNodeChild)      // → x
 \` })`,
       mistakes: [
@@ -395,14 +395,14 @@ get_api_client({ search: 'order' })`,
       kind: 'constant',
       signature: 'tool: get_pattern({ name?: string }) → PatternBody | string[]',
       summary:
-        'Fetch a canonical "how do I do X" pattern body from `docs/src/content/docs/patterns/` (the same files the docs site renders — one source, two surfaces). 18 foundational patterns ship: `controllable-state`, `data-fetching`, `dev-warnings`, `dynamic-fields`, `event-listeners`, `form-fields`, `imperative-toasts`, `islands`, `keyed-lists`, `multiplatform`, `offline-and-installable-apps`, `reactive-context`, `reactive-spread`, `routing-setup`, `signal-writes`, `ssr-safe-hooks`, `state-management`, `styler-theming`. Omit `name` to list available patterns. Drop a new `docs/src/content/docs/patterns/<slug>.md` file to add one — picked up on next call (no code change, no bundling step in dev; `scripts/copy-content.ts` mirrors it into this package\'s bundled `content/patterns/` for the published `bunx @pyreon/mcp` consumer case at build time).',
+        'Fetch a canonical "how do I do X" pattern body from `docs/src/content/docs/patterns/` (the same files the docs site renders — one source, two surfaces). The patterns: `calendar`, `command`, `controllable-state`, `data-fetching`, `dates-and-times`, `dev-warnings`, `dynamic-fields`, `event-listeners`, `form-fields`, `formatting`, `imperative-toasts`, `islands`, `keyed-lists`, `money`, `multiplatform`, `offline-and-installable-apps`, `reactive-context`, `reactive-spread`, `routing-setup`, `schedule`, `signal-writes`, `ssr-safe-hooks`, `state-management`, `styler-theming`, `upload`. Omit `name` to list available patterns. Drop a new `docs/src/content/docs/patterns/<slug>.md` file to add one — picked up on next call (no code change, no bundling step in dev; `scripts/copy-content.ts` mirrors it into this package\'s bundled `content/patterns/` for the published `bunx @pyreon/mcp` consumer case at build time).',
       example: `get_pattern({ name: 'controllable-state' })
 // → full canonical pattern body
 get_pattern({})
 // → [{ name: 'controllable-state', summary: '...' }, ...]`,
       mistakes: [
         'Passing a name in CamelCase or PascalCase — pattern names are kebab-case (`controllable-state`, not `ControllableState`). A wrong-case name 404s.',
-        'Expecting the pattern list to include every Pyreon idiom — `get_pattern` covers the 18 foundational shapes (data fetching, forms, signal writes, multiplatform, etc.). Specialized topics (PMTC internals, native compat shims, devtools wiring) live in the wider docs site, not as a `get_pattern` slug.',
+        'Expecting the pattern list to include every Pyreon idiom — `get_pattern` covers common tasks (data fetching, forms, signal writes, multiplatform, etc.). Specialized topics (PMTC internals, native compat shims, devtools wiring) live in the wider docs site, not as a `get_pattern` slug.',
         'Confusing patterns with anti-patterns — `get_pattern` returns "how to do X correctly"; `get_anti_patterns` returns "what to avoid". They\'re complementary.',
       ],
       seeAlso: ['get_anti_patterns'],
@@ -465,7 +465,7 @@ get_changelog({ package: '@pyreon/router', since: '0.12.0' })`,
       kind: 'constant',
       signature: 'tool: audit_islands({ json?: boolean }) → IslandAuditReport',
       summary:
-        'Project-wide cross-file islands audit (PR C of the islands DX roadmap). Walks `packages/` + `examples/` and runs five detectors that auto-registry can\\\'t reach (manual `hydrateIslands({...})` for non-Vite consumers / library authors) AND PR G\\\'s per-file `island-never-with-registry-entry` detector misses (it only catches the same-file shape): `duplicate-name`, `never-with-registry-entry`, `registry-mismatch`, `nested-island`, `dead-island`. Each finding ships with file path + line/column + actionable fix suggestion. Companion to the `pyreon doctor --only islands-audit` CLI flag (same scanner, same five detectors). Run before merging an island PR; CI gate by piping `--json` and grepping `findings.length > 0`.',
+        'Project-wide cross-file islands audit. Walks `packages/` + `examples/` and runs five detectors that auto-registry can\\\'t reach (manual `hydrateIslands({...})` for non-Vite consumers / library authors) AND PR G\\\'s per-file `island-never-with-registry-entry` detector misses (it only catches the same-file shape): `duplicate-name`, `never-with-registry-entry`, `registry-mismatch`, `nested-island`, `dead-island`. Each finding ships with file path + line/column + actionable fix suggestion. Companion to the `pyreon doctor --only islands-audit` CLI flag (same scanner, same five detectors). Run before merging an island PR; CI gate by piping `--json` and grepping `findings.length > 0`.',
       example: `audit_islands({})
 // → markdown-grouped report with one section per finding code
 

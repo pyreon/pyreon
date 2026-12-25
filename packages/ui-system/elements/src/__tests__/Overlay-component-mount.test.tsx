@@ -175,12 +175,12 @@ describe('Overlay component — active modal render (mount)', () => {
     // Exercises the full content-hover lifecycle: open (content mounts →
     // syncContentHoverListeners ATTACHES to the live contentEl) then close
     // (contentRef(null) → isContentLoaded flips false → DETACH from the node
-    // we bound to). The explicit `hoverDelay` also covers the configured
+    // we bound to). The explicit `hoverDelayMs` also covers the configured
     // (non-default) delay read.
     const { cleanup } = mountOverlay({
       openOn: 'hover',
       closeOn: 'hover',
-      hoverDelay: 1,
+      hoverDelayMs: 1,
       trigger: (p: { ref?: unknown }) =>
         h('button', { ref: p.ref, 'data-testid': 'trigger-5' }, 'hover me'),
       children: (p: { ref?: unknown }) =>
@@ -201,7 +201,7 @@ describe('Overlay component — active modal render (mount)', () => {
     await new Promise((r) => setTimeout(r, 20))
     expect(document.querySelector('[data-testid="content-5"]')).not.toBeNull()
 
-    // Pointer leaves the content → scheduleHide(hoverDelay) → close: content
+    // Pointer leaves the content → scheduleHide(hoverDelayMs) → close: content
     // unmounts and the sync pass detaches from the (now stale) content node.
     content.dispatchEvent(new MouseEvent('mouseleave', { bubbles: false }))
     await new Promise((r) => setTimeout(r, 20))

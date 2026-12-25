@@ -1,58 +1,13 @@
 /**
- * Typed route paths — build-time codegen + the type registry it augments.
+ * Typed route paths: the build-time codegen.
  *
- * Closes the "`<Link href>` is just `string`" DX gap: a generated `.d.ts`
- * augments `RegisteredRoutes` with every route path + its params, so `href` /
- * `navigate` autocomplete valid paths and reject typos at compile time — the
- * TanStack-Router / SvelteKit / Next-typed-routes bar, via the standard
- * module-augmentation-of-a-registry-interface pattern.
- *
- * Two halves:
- *   - the TYPES (`RegisteredRoutes` / `RoutePath` / `RouteParams`) — shipped here,
- *     empty by default so an app with no generated file falls back to `string`
- *     (never breaks existing code);
- *   - the CODEGEN (`generateRouteTypes`) — a pure function the vite plugin runs
- *     over the fs-router paths to emit the augmenting `.d.ts`.
+ * The registry it augments (`RegisteredRoutes`, with `RoutePath`,
+ * `RouteParams` and `RouteHref` on top) belongs to `@pyreon/router`, next to
+ * the `<Link to>` it types. `@pyreon/zero` re-exports it, and TypeScript merges
+ * an augmentation of the re-export into the original, so the generated
+ * `declare module '@pyreon/zero'` types every link in the app, and an app
+ * needs no direct dependency on the router for it.
  */
-
-/**
- * The route registry. Empty by default; the generated `.d.ts`
- * (`@pyreon/zero`'s plugin writes it) augments this with one entry per route,
- * mapping the route path to its params shape:
- *
- * ```ts
- * declare module '@pyreon/zero' {
- *   interface RegisteredRoutes {
- *     '/': Record<string, never>
- *     '/posts/:id': { id: string }
- *   }
- * }
- * ```
- */
-// oxlint-disable-next-line no-empty-interface -- augmentation target; empty by design
-export interface RegisteredRoutes {}
-
-/**
- * The union of registered route paths — or `string` when no routes have been
- * generated yet (so typing stays permissive in a fresh project / before the
- * first build).
- */
-export type RoutePath = keyof RegisteredRoutes extends never
-  ? string
-  : keyof RegisteredRoutes & string
-
-/** The params shape for a given route path (`{}` when unknown). */
-export type RouteParams<P extends RoutePath> = P extends keyof RegisteredRoutes
-  ? RegisteredRoutes[P]
-  : Record<string, string>
-
-/**
- * A route path that autocompletes the registered routes but still accepts any
- * string — so `href`/`to` get IDE completion + typo-rejection on known routes
- * WITHOUT breaking dynamic / runtime-constructed paths. This is the type to use
- * on `LinkProps.href` etc.
- */
-export type RouteHref = RoutePath | (string & {})
 
 // ─── Codegen ─────────────────────────────────────────────────────────────────
 

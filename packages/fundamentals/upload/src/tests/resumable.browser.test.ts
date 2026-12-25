@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createResumeStore, createUploader, type Transport, type UploadFile } from '../index'
+import { errorFromStatus } from '../errors'
 import { chunkedTransport } from '../transport-chunked'
 import { s3Transport } from '../transport-s3'
 import { tusTransport } from '../transport-tus'
@@ -174,7 +175,7 @@ describe('s3Transport against a server that mimics the S3 contract', () => {
 
     await until(() => settled(f!))
     expect(f!.status()).toBe('done')
-    expect(f!.result()).toMatchObject({ size: 1000 })
+    expect(f!.result()).toEqual({ key: 'small.bin', size: 1000 })
     expect((await getJson('/s3/state')).puts).toBe(before + 1)
     up.dispose()
   })
@@ -185,13 +186,13 @@ describe('s3Transport against a server that mimics the S3 contract', () => {
 
     await until(() => settled(f!))
     expect(f!.status()).toBe('done')
-    expect(f!.result()).toMatchObject({ size: 11 * MB, parts: 3 })
+    expect(f!.result()).toMatchObject({ key: 'multi.bin', size: 11 * MB, parts: 3 })
     expect((await getJson('/s3/state')).open).toBe(0)
     up.dispose()
   })
 
   it('a bad signature is a 403: not retried, the file fails', async () => {
-    const up = createUploader({ transport: s3Transport({ presign: async () => ({ url: '/__u/s3/obj?key=x&sig=bad' }) }), retry: { backoff: () => 5 } })
+    const up = createUploader({ transport: s3Transport({ presign: async () => ({ url: '/__u/s3/obj?key=x&sig=bad', key: 'x' }) }), retry: { backoff: () => 5 } })
     const [f] = up.add([bytes(100)])
 
     await until(() => settled(f!))
@@ -243,6 +244,32 @@ describe('s3Transport against a server that mimics the S3 contract', () => {
     expect(b!.status()).toBe('done')
     expect((await getJson('/s3/state')).puts - putsBefore).toBeGreaterThanOrEqual(3)
     up2.dispose()
+  })
+
+  it('a saved upload the server forgot (404 from list) starts a new one', async () => {
+    const storage = new Map<string, string>()
+    const store = createResumeStore({ getItem: (k) => storage.get(k) ?? null, setItem: (k, v) => void storage.set(k, v), removeItem: (k) => void storage.delete(k) })
+    const file = bytes(11 * MB, 'forgot-upload.bin')
+
+    store.save({ name: file.name, size: file.size, type: file.type, file }, { uploadId: 'does-not-exist', partSize: 5 * MB, parts: [{ partNumber: 1, etag: '"x"' }] })
+    const checked = options({ partSize: 5 * MB })
+
+    checked.multipart!.list = async (_f, u) => {
+      const response = await fetch(endpoint(`/list?uploadId=${u.uploadId}`))
+
+      if (!response.ok) throw errorFromStatus(response.status)
+
+      return response.json()
+    }
+    const up = createUploader({ transport: s3Transport(checked), resume: store })
+    const [f] = up.add([file])
+
+    await until(() => settled(f!))
+    expect(f!.status()).toBe('done')
+    expect(f!.attempt()).toBe(1)
+    expect(f!.result()).toMatchObject({ size: 11 * MB, parts: 3 })
+    expect(storage.size).toBe(0)
+    up.dispose()
   })
 
   it('cancel aborts the multipart upload on the server', async () => {

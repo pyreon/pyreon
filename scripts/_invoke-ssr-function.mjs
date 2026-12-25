@@ -15,6 +15,7 @@
  * Exits 0 on success; non-zero (with the failing checks on stderr) otherwise.
  */
 import { pathToFileURL } from 'node:url'
+import { serveVercelFunction } from './_vercel-launcher.mjs'
 
 const [, , funcPath, style, urlPath = '/posts', pageMarker] = process.argv
 if (!funcPath || !style) {
@@ -22,17 +23,19 @@ if (!funcPath || !style) {
   process.exit(2)
 }
 
-const mod = await import(pathToFileURL(funcPath).href)
+const load = () => import(pathToFileURL(funcPath).href)
 const req = new Request(new URL(urlPath, 'http://localhost'))
 
 let res
-if (style === 'cloudflare') {
-  res = await mod.default.fetch(req, {}, {})
+if (style === 'vercel') {
+  res = await fetch(new URL(urlPath, await serveVercelFunction(funcPath)))
+} else if (style === 'cloudflare') {
+  res = await (await load()).default.fetch(req, {}, {})
 } else if (style === 'netlify') {
-  res = await mod.default(req, {})
+  res = await (await load()).default(req, {})
 } else {
-  // vercel / node — default export is the (req) => Response handler.
-  res = await mod.default(req)
+  // node — default export is the (req) => Response handler.
+  res = await (await load()).default(req)
 }
 
 const html = await res.text()

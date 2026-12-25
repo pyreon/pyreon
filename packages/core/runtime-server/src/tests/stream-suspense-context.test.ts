@@ -12,8 +12,8 @@ import { renderToStream } from '../index'
 
 const Ctx = createContext<string>('default')
 
-async function readAll(stream: ReadableStream<string>): Promise<string> {
-  const reader = stream.getReader()
+async function readAll(stream: ReadableStream<Uint8Array<ArrayBuffer>>): Promise<string> {
+  const reader = stream.pipeThrough(new TextDecoderStream()).getReader()
   let out = ''
   for (;;) {
     const { done, value } = await reader.read()
@@ -39,7 +39,7 @@ describe('renderToStream — a late Suspense boundary sees its ancestors’ prov
     }
     const html = await readAll(renderToStream(h(Provider as ComponentFn, null)))
     expect(html).toContain('<div><b>provided</b>')
-    expect(html).toContain('<template id="pyreon-t-0"><!--$--><!--$pas--><b>provided</b>')
+    expect(html).toContain('<template id="pyreon-t-0"><!--$pas--><b>provided</b>')
   })
 
   it('concurrent boundaries under different providers each read their own', async () => {

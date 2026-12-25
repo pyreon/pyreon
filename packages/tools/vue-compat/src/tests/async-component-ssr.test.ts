@@ -23,8 +23,8 @@ const slow = <T,>(value: T, ms = 15) => new Promise<T>((r) => setTimeout(() => r
 const inSuspense = (child: VNodeChild) =>
   h('main', null, jsx(Suspense as unknown as ComponentFn, { fallback: h('s', null, 'fb'), children: child }))
 
-async function read(s: ReadableStream<string>): Promise<string> {
-  const r = s.getReader()
+async function read(s: ReadableStream<Uint8Array<ArrayBuffer>>): Promise<string> {
+  const r = s.pipeThrough(new TextDecoderStream()).getReader()
   let out = ''
   for (;;) {
     const { value, done } = await r.read()

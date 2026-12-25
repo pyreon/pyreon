@@ -1,5 +1,6 @@
 import type { PyreonHTMLAttributes, SvgAttributes, VNodeChild } from '@pyreon/core'
 import { splitProps } from '@pyreon/core'
+import { _appComponent } from '@pyreon/core/internal'
 
 // ─── Icon ───────────────────────────────────────────────────────────────────
 //
@@ -26,7 +27,7 @@ import { splitProps } from '@pyreon/core'
 //     `font-size`) controls the size.
 //   • `fill="currentColor"` → CSS `color` themes it (dark mode for free).
 //
-// Two layers (mirrors createLink/Link, createImage/Image):
+// Two layers (mirrors createImage/Image):
 //   1. createIcon(source) — factory: one component per loaded glyph
 //   2. Icon               — generic shell for a one-off loaded svg
 //
@@ -93,7 +94,7 @@ export function Icon(props: IconProps): VNodeChild {
   // Defaults first so consumer `rest` (spread) overrides them; JSX spread
   // is reactivity-safe (compiler wraps it with `_wrapSpread`).
   if (own.as) {
-    const As = own.as
+    const As = _appComponent(own.as)
     return <As fill="currentColor" style={FILL_STYLE} {...rest} />
   }
 

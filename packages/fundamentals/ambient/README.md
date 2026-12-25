@@ -42,6 +42,10 @@ const label = useNow({ every: () => ({ at: nextChangeOfMyLabel() }) })
 | Clock | `now`, `setClock`, `provideClock`, `useNow` |
 | Server hand-over | `clockScript`, `clockAttributes`, `releaseClock` |
 
+Locale resolution: the nearest locale source (`provideLocaleSource` from `@pyreon/core`, which `provideLocale`, an `<I18nProvider>` and zero's i18n routing call), then `setLocale`, then `navigator.language` or the runtime default. So `@pyreon/format`, `@pyreon/time` and `@pyreon/calendar` follow whichever package provides the source, and work alone when none does.
+
 Tickers: one per granularity (and one timer in total for every reader that asks for its own instant with `{ at }`), aligned to the wall-clock boundary (local hour and midnight in the active zone, exact on 23- and 25-hour days), refcounted, paused while the page is hidden, never created on a server or at import. On a server, `provideClock(instant)` plus `clockScript()` make the client's first render read the instant the server rendered at, so relative times hydrate without a mismatch.
+
+Tests: once `@pyreon/ambient/testing` is imported, `resetScope('test')` (from `@pyreon/reactivity`, run after each test by `@pyreon/testing/vitest`) puts the clock and the locale back.
 
 Full guide: [docs/ambient](https://pyreon.dev/docs/ambient).

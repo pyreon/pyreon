@@ -220,7 +220,7 @@ useQuery(() => {
 | timeout | **on**, 30s — covers the body read too (`.json()` / `.text()`) | `fetch` has none — a hung request otherwise hangs forever |
 | retry | **off** | query already retries 3×; a client default of 3 makes one logical query **nine** requests |
 | dedupe | off | query already dedupes by key. When on, method, URL, all normalized headers and credentials mode form the private in-flight key; bodies require an explicit custom key |
-| `bearer` scope | the `baseUrl` origin | a path that is an absolute URL leaves `baseUrl`; the token does not follow it (`bearer(token, { crossOrigin: true })` opts in) |
+| `bearer` scope | the `baseUrl` origin | a path that names another origin (an absolute URL, or `//host` under a root `baseUrl`) leaves `baseUrl`; the token does not follow it, and `fetch` drops it on a redirect to another origin (`bearer(token, { crossOrigin: true })` opts in). Put it after every middleware that changes `request.url`: the token goes along when a later one rewrites the URL |
 | throw on non-2xx | on | query needs a *rejected* promise to enter its error state |
 | credentials | `same-origin` | — |
 
@@ -231,7 +231,7 @@ RequestError                  base — catch this to cover everything
 ├── HttpError                 non-2xx (carries .status, .response, the decoded .body, .matched)
 │   ├── ClientError           4xx
 │   └── ServerError           5xx
-├── TimeoutError              exceeded `timeout`
+├── TimeoutError              exceeded `timeoutMs`
 ├── AbortError                cancelled — never retry, never report
 ├── NetworkError              failed before a response
 ├── ParseError                body did not decode
@@ -247,12 +247,12 @@ RequestError                  base — catch this to cover everything
 
 The request's signal says which one happened, the way `AbortSignal.timeout()` does.
 
-- **Timeout.** The client's `timeout` aborts `req.signal` with the request's own `TimeoutError`. The default transport rejects with that same object and the caller receives it, so a middleware can map a timeout to the app's own error before the caller sees it. A timeout on the caller's own signal (`AbortSignal.timeout(ms)`, or any abort reason named `TimeoutError`) is a timeout too: the request settles with a `TimeoutError` whose `timeout` is `undefined` and whose `cause` is that reason. A timeout never ends as a silent `AbortError`.
+- **Timeout.** The client's `timeoutMs` aborts `req.signal` with the request's own `TimeoutError`. The default transport rejects with that same object and the caller receives it, so a middleware can map a timeout to the app's own error before the caller sees it. A timeout on the caller's own signal (`AbortSignal.timeout(ms)`, or any abort reason named `TimeoutError`) is a timeout too: the request settles with a `TimeoutError` whose `timeoutMs` is `undefined` and whose `cause` is that reason. A timeout never ends as a silent `AbortError`.
 - **Cancellation.** Any other `controller.abort(reason)` leaves `reason` on `req.signal.reason` unchanged, and the request settles with an `AbortError`.
 - **Which errors are re-labelled.** The default transport (`createFetchTransport`) never reports an abort as a `NetworkError`. The client re-labels only the failure the abort itself produced: the signal's reason, or an abort-shaped rejection. A custom transport that rejects with its own error while the signal is aborted (its own `NetworkError`, say) is passed through unchanged, and so is an error a middleware mapped the abort to.
 - **`retry()`** replays neither, because the timeout covers the whole call, backoff included. A mapper below `retry()` works too: retry rethrows the mapped error without a replay.
 - **`dedupe()`** settles each caller itself, on that caller's own signal, and aborts the shared request with an `AbortError` once every caller has left. A mapper **below** `dedupe()` never sees a caller's timeout or cancellation, so put error mappers first in `use`, above `dedupe()`.
-- **On iOS and Android** the timeout covers the whole call too, as here: one deadline around the whole middleware chain, so every attempt `retry` makes and every backoff wait count against it, and when it passes the attempt in flight is cancelled and the call fails with a `TimeoutError` (the native `PyreonHttpTimeoutError`, with this message and name). The native `retry` never replays it. The default is the web's, 30 seconds, also for an endpoint that never sets `timeout`: on iOS that value used to be Apple's IDLE timeout (a long upload or download that kept transferring went on past it), and is now a hard deadline for the whole call. Give a long transfer a longer `timeout` (`timeout: 300_000`), or `timeout: false` for none. Android already cut each attempt at the deadline (OkHttp's `callTimeout`).
+- **On iOS and Android** the timeout covers the whole call too, as here: one deadline around the whole middleware chain, so every attempt `retry` makes and every backoff wait count against it, and when it passes the attempt in flight is cancelled and the call fails with a `TimeoutError` (the native `PyreonHttpTimeoutError`, with this message and name). The native `retry` never replays it. The default is the web's, 30 seconds, also for an endpoint that never sets `timeoutMs`: on iOS that value used to be Apple's IDLE timeout (a long upload or download that kept transferring went on past it), and is now a hard deadline for the whole call. Give a long transfer a longer `timeoutMs` (`timeoutMs: 300_000`), or `timeoutMs: false` for none. Android already cut each attempt at the deadline (OkHttp's `callTimeout`).
 
 ```ts
 const appErrors: HttpMiddleware = async (req, next) => {
@@ -289,10 +289,29 @@ client's `validate` mode. A body that fails its schema is still the same
 what the caller needs to see. Network failures and timeouts have no `matched`,
 so the union narrows cleanly.
 
+### Field issues (opt-in)
+
+A server that answers a 400 or 422 with `{ issues: [...] }` (zero's actions do)
+can have those issues land on a form's fields. Call `carryFieldIssues()` once at
+startup: from then on such a `ClientError` is a carrier, and
+`fieldIssuesOf(err)` from `@pyreon/validation/issues` returns the issues checked
+and bounded. A 401 / 403 / 404 / 409, a 5xx or any other body carries none.
+Without the call the protocol is not in your bundle.
+
+```ts
+import { carryFieldIssues } from '@pyreon/http/schema'
+
+carryFieldIssues()
+```
+
 Error **messages** carry the URL without its query string, fragment or
 userinfo — they end up in reporters and logs, and a query string is where
 signed-URL signatures and tokens live. The full URL is still on
 `error.request.url`.
+
+## Sign-out
+
+`resetScope('user')` (from `@pyreon/reactivity`) aborts every request in flight, on every client: the promise rejects with an `AbortError`, and nothing is retried. That includes writes, so send the sign-out request first and await it. The body of a `raw` response you read yourself is not covered; pass `resetSignal()`. `refresh({ refresh: async (signal) => … })` hands your token request a signal of its own that ends with the others.
 
 ## SSR
 
@@ -314,11 +333,24 @@ renders each see only their own request. (The naive shared slot forwards
 one user's session cookie into another user's render; there is a bisect-
 verified test for exactly that.)
 
-A relative URL resolves against the **inbound request's origin**. On a self-hosted server that origin comes from the client's `Host` header unless you pin it: set `ORIGIN=https://example.com` for zero's node, bun and deno runners (or pass `runWithRequest` a request whose URL you built from your own configured origin). Otherwise a request with `Host: 127.0.0.1:6379` turns `api.get('/users')` into a request to that internal address, rendered back to the caller.
+A relative URL resolves against the **inbound request's origin**. Set `ORIGIN` to your app's own address (`ORIGIN=https://example.com`). Relative URLs on the server go to that host. Zero's node, bun and deno runners read it. With a server of your own, pass `runWithRequest` a request whose URL you built from your configured address.
 
 `forwardHeaders` requires an explicit allowlist and **stops at the origin
 boundary by default**, so pointing `baseUrl` at a third party cannot leak
 cookies there.
+
+On a redirect to another origin `fetch` drops `authorization` and `cookie`, but not a header of your own such as `x-api-key`. Forward one only to an API you trust, or do not follow redirects:
+
+```ts
+import { createFetchTransport, createHttp } from '@pyreon/http'
+
+const api = createHttp({
+  baseUrl: '/api',
+  use: [forwardHeaders(['x-api-key'])],
+  // A redirect is now an `HttpError`: status 302 on the server, 0 in a browser.
+  transport: createFetchTransport((url, init) => fetch(url, { ...init, redirect: 'manual' })),
+})
+```
 
 ## Testing
 
@@ -337,7 +369,7 @@ expect(handle.calls).toHaveLength(1)
 
 ## Native (iOS / Android)
 
-The compile-time half of the endpoint DSL ships in this package (`src/native-plugin/`, declared in `package.json` as `pyreon.native.plugin` and discovered by `pyreon native`), not in `@pyreon/native-compiler`: a same-file `createHttp({ baseUrl })` + `client.endpoint('GET /users/:id')` is scanned as metadata that emits nothing, and a call of an endpoint resolves to a concrete request (URL templated and percent-encoded, query serialised, literal headers and json body baked, a runtime `:param` rendered as native string interpolation). `useFetch` (`@pyreon/hooks`) and `useQuery` / `useStream` (`@pyreon/query`) read it through the compiler's request-source seam. `--no-plugins` builds treat the package like any unclaimed library.
+The compile-time half of the endpoint DSL ships in this package (`src/native-plugin/`, declared in `package.json` as `pyreon.native.plugin` and discovered by `pyreon-native`), not in `@pyreon/native-compiler`: a same-file `createHttp({ baseUrl })` + `client.endpoint('GET /users/:id')` is scanned as metadata that emits nothing, and a call of an endpoint resolves to a concrete request (URL templated and percent-encoded, query serialised, literal headers and json body baked, a runtime `:param` rendered as native string interpolation). `useFetch` (`@pyreon/hooks`) and `useQuery` / `useStream` (`@pyreon/query`) read it through the compiler's request-source seam. `--no-plugins` builds treat the package like any unclaimed library.
 
 Every lowered request (`useFetch`, `useQuery`, `useMutation`, an awaited or fired endpoint call) runs through the client's `throwHttpErrors` check as its outermost middleware layer, so a non-2xx rejects with this package's `HttpError` message — `[Pyreon] <METHOD> <url> — HTTP <status>`, the URL redacted — named `ClientError` / `ServerError`. An answer without JSON (204 / 205 / 304 / empty) is `undefined`, as `.json()` makes it: `useFetch` settles with no data, a mutation succeeds with none, and a `useQuery` fails with TanStack's `<queryHash> data is undefined`.
 

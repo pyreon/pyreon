@@ -11,7 +11,7 @@ import { transformJSX } from '@pyreon/compiler'
 import { _rp, Fragment, h } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { transformSync } from 'esbuild'
-import { afterEach, beforeAll, afterAll, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, afterAll, describe, expect, it, vi } from 'vitest'
 import { renderToString } from '@pyreon/runtime-server'
 import { _bindDirect, _setAttr, _tpl, hydrateRoot, mount, setSanitizer } from '../index'
 
@@ -105,6 +105,20 @@ describe('property-only props: compiled path matches h() (#4473)', () => {
       expect(code).not.toContain(`"${name}"`)
     },
   )
+
+  it.each(['outerHTML', 'outerText'])('%s is on neither renderer, and the compiled element stays', async (name) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const s = signal('<i>one</i>')
+    const C = compile(`export function C() { return <section><p ${name}={s()}>text</p><b ${name}="lit">x</b></section> }`, s)
+    const { host, dispose } = mountInto(h(C as never, null))
+    s.set('<i>two</i>')
+    const rendered = '<section><p>text</p><b>x</b></section>'
+    expect(host.innerHTML).toBe(rendered)
+    const tree = h('section', null, h('p', { [name]: () => s() }, 'text'), h('b', { [name]: 'lit' }, 'x'))
+    expect(await renderToString(tree)).toBe(rendered)
+    dispose()
+    vi.restoreAllMocks()
+  })
 
   it('a server-rendered textContent hydrates in place and stays reactive', async () => {
     const s = signal('one')

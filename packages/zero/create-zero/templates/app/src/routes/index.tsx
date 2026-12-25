@@ -27,7 +27,7 @@ export default function Home() {
         </p>
         <div class="hero-actions">
           <Link
-            href="/counter"
+            to="/counter"
             class="btn btn-primary"
           >
             See it in action
@@ -238,19 +238,19 @@ export default function Home() {
         </p>
         <div style="display: flex; gap: var(--space-md); justify-content: center; flex-wrap: wrap;">
           <Link
-            href="/counter"
+            to="/counter"
             class="btn btn-secondary"
           >
             Signal Reactivity
           </Link>
           <Link
-            href="/posts"
+            to="/posts"
             class="btn btn-secondary"
           >
             Data Loading
           </Link>
           <Link
-            href="/about"
+            to="/about"
             class="btn btn-secondary"
           >
             About Zero

@@ -33,13 +33,13 @@ const FadeExample = () => (
 // CSS: .fade-enter-active, .fade-leave-active { transition: opacity 0.3s }
 //      .fade-enter-from, .fade-leave-to { opacity: 0 }
 
-// TransitionGroup — drives the list itself via items / keyFn / render (not <For> children)
+// TransitionGroup — drives the list itself via items / by / render (not <For> children)
 const items = signal([1, 2, 3])
 const ListExample = () => (
   <TransitionGroup
     name="list"
     items={() => items()}
-    keyFn={(i) => i}
+    by={(i) => i}
     render={(i) => <div>{i}</div>}
   />
 )
@@ -68,9 +68,9 @@ const TabExample = () => (
     {
       name: 'mount',
       kind: 'function',
-      signature: 'mount(root: VNodeChild, container: Element): () => void',
+      signature: 'mount(root: VNodeChild, container: Element | ShadowRoot): () => void',
       summary:
-        'Mount a VNode tree into a container element. Clears the container first, sets up event delegation, then mounts the given child. Returns an `unmount` function that removes everything and disposes all effects. In dev mode, throws if `container` is null/undefined with an actionable error message.',
+        'Mount a VNode tree into a container, an element or a shadow root. Clears the container first, sets up event delegation, then mounts the given child. Returns an `unmount` function that removes everything and disposes all effects. In dev mode, throws if `container` is null/undefined with an actionable error message.',
       example: `import { mount } from "@pyreon/runtime-dom"
 
 const dispose = mount(<App />, document.getElementById("app")!)
@@ -88,7 +88,7 @@ dispose()`,
     {
       name: 'hydrateRoot',
       kind: 'function',
-      signature: 'hydrateRoot(container: Element, root: VNodeChild): () => void',
+      signature: 'hydrateRoot(container: Element | ShadowRoot, root: VNodeChild): () => void',
       summary:
         'Hydrate server-rendered HTML. Walks the existing DOM and attaches reactive bindings without recreating elements. Expects the DOM to match the VNode tree structure — mismatches emit dev-mode warnings. Returns an unmount function. NOTE the argument order is `(container, root)` — the CONTAINER comes first, which is the REVERSE of `mount(root, container)`.',
       example: `import { hydrateRoot } from "@pyreon/runtime-dom"
@@ -105,7 +105,7 @@ hydrateRoot(document.getElementById("app")!, <App />)`,
       kind: 'component',
       signature: '<Transition name={name} show={boolean | (() => boolean)} appear={boolean} onAfterEnter={fn} onAfterLeave={fn}>{children}</Transition>',
       summary:
-        'CSS-based enter/leave animation wrapper. Visibility is driven by the REQUIRED `show` prop — a value or an accessor, like `<Show when>` (`show={open}` with a component-local signal, `show={open()}` and `show={() => open()}` are all reactive) — the child animates in when it flips true and out when it flips false (do NOT wrap the child in a `<Show>`; `show` is the toggle). Applies `{name}-enter-from`/`-enter-active`/`-enter-to` classes on enter and the corresponding `-leave-*` classes on leave. `appear` runs the enter transition on initial mount. Has a 5-second safety timeout — if `transitionend`/`animationend` never fires, the transition completes automatically. `onAfterEnter`/`onAfterLeave` fire when each phase settles.',
+        'CSS-based enter/leave animation wrapper. Visibility is driven by the REQUIRED `show` prop — a value or an accessor, like `<Show when>` (`show={open}` with a component-local signal, `show={open()}` and `show={() => open()}` are all reactive) — the child animates in when it flips true and out when it flips false (do NOT wrap the child in a `<Show>`; `show` is the toggle). Applies `{name}-enter-from`/`-enter-active`/`-enter-to` classes on enter and the corresponding `-leave-*` classes on leave. `appear` runs the enter transition on initial mount; an element that hydration takes over does not enter, because the visitor already sees it. A phase ends when every CSS transition and animation it started, on the element or inside it, has finished; if it started none (no CSS, or CSS that turns motion off for `prefers-reduced-motion`), it ends in the next frame. `onAfterEnter`/`onAfterLeave` fire when each phase settles.',
       example: `const visible = signal(true)
 
 <Transition name="fade" show={() => visible()}>
@@ -127,16 +127,16 @@ hydrateRoot(document.getElementById("app")!, <App />)`,
     {
       name: 'TransitionGroup',
       kind: 'component',
-      signature: '<TransitionGroup items={T[] | (() => T[])} keyFn={(item, i) => key} render={(item, i) => VNode} name={name} tag={tag} />',
+      signature: '<TransitionGroup items={T[] | (() => T[])} by={(item, i) => key} render={(item, i) => VNode} name={name} tag={tag} />',
       summary:
-        'Animate list item additions and removals with CSS transitions. Unlike `<Transition>`, it does NOT take `<For>` children — it drives the list itself via three required props: `items` (an accessor or an array — `items={list}` with a component-local signal stays reactive), `keyFn` (a stable key extractor), and `render` (returns ONE DOM-element VNode per item, whose `type` must be a string tag like `"li"` so a ref can be injected). Each item gets enter/leave classes on mount/unmount; `-move` classes FLIP-animate reordering. `tag` sets the wrapper element (default `"div"`).',
+        'Animate list item additions and removals with CSS transitions. Unlike `<Transition>`, it does NOT take `<For>` children — it drives the list itself via three required props: `items` (an accessor or an array — `items={list}` with a component-local signal stays reactive), `by` (a stable key extractor), and `render` (returns ONE DOM-element VNode per item, whose `type` must be a string tag like `"li"` so a ref can be injected). Each item gets enter/leave classes on mount/unmount; `-move` classes FLIP-animate reordering. `tag` sets the wrapper element (default `"div"`).',
       example: `const items = signal([{ id: 1, name: "a" }, { id: 2, name: "b" }])
 
 <TransitionGroup
   name="list"
   tag="ul"
   items={() => items()}
-  keyFn={(item) => item.id}
+  by={(item) => item.id}
   render={(item) => <li>{item.name}</li>}
 />
 
@@ -146,7 +146,7 @@ hydrateRoot(document.getElementById("app")!, <App />)`,
 .list-move { transition: transform 0.3s }
 */`,
       mistakes: [
-        'Passing a `<For>` as children — TransitionGroup owns iteration via `items`/`keyFn`/`render`, it is not a `<For>` wrapper',
+        'Passing a `<For>` as children — TransitionGroup owns iteration via `items`/`by`/`render`, it is not a `<For>` wrapper',
         'A `render` that returns a component or fragment — it must return a single DOM-element VNode (string `type`) so the group can inject a ref',
       ],
       seeAlso: ['Transition', 'For'],
@@ -173,7 +173,7 @@ hydrateRoot(document.getElementById("app")!, <App />)`,
       kind: 'function',
       signature: '_tpl(html: string, bind: (root: Element) => (() => void) | undefined, flags?: number, key?: string | number | null): NativeItem',
       summary:
-        'Compiler-internal: instantiate a cached template and run its bindings. The html string is parsed into a `<template>` ONCE per distinct string (module-level cache); every call `cloneNode(true)`s the content and invokes `bind(root)` — which wires reactive bindings and returns the cleanup. Returns a `NativeItem` (`{ __isNative, el, cleanup }`) that `mountChild`/`hydrateRoot` consume directly. Sole-dynamic-text children arrive with a BAKED `" "` placeholder text node in the html (grabbed via `.firstChild` — no createTextNode/appendChild per instantiation). The optional third argument is a bit set the compiler computes: `1` when a template is emitted as a component child (that item is built once but may be torn down and mounted again — `<Show>` re-showing — so its cleanup marks it dead and its next use rebuilds it, whichever boundary mounts it again: `mountChild`, the keyed reconciler, hydration), `2` when the template is rooted at a bare SVG element such as `<g>` or `<path>` (the string is parsed inside an `<svg>` wrapper so it lands in the SVG namespace), and `4` when it is rooted at a bare MathML element such as `<mi>` or `<mrow>` (parsed inside a `<math>` wrapper); the compiler decides both from the root tag, so the runtime carries no tag list. The optional fourth argument is the JSX `key` of a keyed root (`<tr key={row.id}>`, flag `1` always set): the item carries it as `key`, the same field a VNode carries its key in, so the keyed `.map()` reconciler and components reading the keys of their children see it unchanged, and the item builds only when it is mounted (a keyed `.map()` re-runs for every row and mounts only the new keys). Not intended for direct use — the JSX compiler emits `_tpl()` calls automatically.',
+        'Compiler-internal: instantiate a cached template and run its bindings. The html string is parsed into a `<template>` ONCE per distinct string (module-level cache); every call `cloneNode(true)`s the content and invokes `bind(root)` — which wires reactive bindings and returns the cleanup. Returns a `NativeItem` (the element and its cleanup) that `mountChild`/`hydrateRoot` consume directly. Sole-dynamic-text children arrive with a BAKED `" "` placeholder text node in the html (grabbed via `.firstChild` — no createTextNode/appendChild per instantiation). The optional third argument is a bit set the compiler computes: `1` when the element is built where it is mounted, once for each mount, and not where its JSX stands: one with a `key`, a direct child of an element, a fragment or a component, and any other element that is a value (a `const`, a prop) when it shows only what the compiler knows (fixed text, components, signals that the file makes); `2` when the template is rooted at a bare SVG element such as `<g>` or `<path>` (the string is parsed inside an `<svg>` wrapper so it lands in the SVG namespace); `4` when it is rooted at a bare MathML element such as `<mi>` or `<mrow>` (parsed inside a `<math>` wrapper). The compiler decides both from the root tag, so the runtime carries no tag list. `8` marks a part of a root fragment that has something in front of it, so that hydration does not give it the server node of that. `64` marks a root at a tag HTML shares with SVG (`<a>`, `<title>`, `<script>`, `<style>`, `<font>`): it is built in the namespace of the parent that is being mounted into (each template string is cached once per namespace), so the same component is HTML under a `<div>` and SVG under an `<svg>`, as the browser reads the server\'s markup. The optional fourth argument is the JSX `key` of a keyed root (`<tr key={row.id}>`, flag `1` always set): the item carries it as `key`, the same field a VNode carries its key in, so the keyed `.map()` reconciler and components reading the keys of their children see it unchanged. `bind` reads what it reads when the element is built. A plain value that belongs to the place where the JSX stands is an argument of a function around the call: `((__v0) => _tpl(html, (__root) => { … __v0 … }, 1))(n)`. Not intended for direct use — the JSX compiler emits `_tpl()` calls automatically.',
       example: `// Compiler output for <div class="box">{text()}</div>:
 _tpl("<div class=\\"box\\"> </div>", (__root) => {
   const __t0 = __root.firstChild as Text
@@ -213,14 +213,14 @@ _tpl("<div> </div>", (__root) => {
       kind: 'function',
       signature: 'sanitizeHtml(html: string): string',
       summary:
-        "Sanitize an HTML string. If a custom sanitizer was registered via `setSanitizer()` (e.g. DOMPurify) it is used; OTHERWISE a built-in DOMParser-based tag-allowlist runs (strips unsafe elements + attributes) — it is NOT an identity passthrough, and it never uses the browser Sanitizer API (that lives only in the runtime's `innerHTML` PROP sink, which prefers native `el.setHTML()` on Chrome 105+ and falls back to `sanitizeHtml`). DOM-only: the runtime invokes it only on the client `innerHTML` prop path — `dangerouslySetInnerHTML` is intentionally RAW (never sanitized; React parity), and SSR never calls it.",
+        "Sanitize an HTML string. If a custom sanitizer was registered via `setSanitizer()` (e.g. DOMPurify) it is used; OTHERWISE a built-in DOMParser-based tag-allowlist runs (strips unsafe elements + attributes; `@pyreon/vite-plugin` adds it to a module that uses the `innerHTML` prop; for `sanitizeHtml()` on its own, `import '@pyreon/runtime-dom/sanitizer'` once, or the call throws) — it is NOT an identity passthrough, and it never uses the browser Sanitizer API (that lives only in the runtime's `innerHTML` PROP sink, which uses a registered custom sanitizer first, then native `el.setHTML()` where the browser has it, then the built-in allowlist). DOM-only: the runtime invokes it only on the client `innerHTML` prop path — `dangerouslySetInnerHTML` is intentionally RAW (never sanitized; React parity), and SSR never calls it.",
       example: `import { setSanitizer, sanitizeHtml } from "@pyreon/runtime-dom"
 setSanitizer(DOMPurify.sanitize)
 const clean = sanitizeHtml(userInput)`,
       mistakes: [
         "Assuming `dangerouslySetInnerHTML` is sanitized — it is NOT: the runtime assigns `__html` RAW (React parity — the developer owns sanitization), and no `setSanitizer` policy applies to it; sanitize untrusted HTML yourself, e.g. `dangerouslySetInnerHTML={{ __html: sanitizeHtml(userHtml) }}`",
         "WITHOUT `setSanitizer` it is NOT a passthrough — a built-in tag-allowlist sanitizer strips unsafe elements/attributes; but that allowlist is CONSERVATIVE, so legitimate-but-uncommon markup may be stripped — register a policy via `setSanitizer(DOMPurify.sanitize)` if you need specific tags",
-        "`setSanitizer(fn)` is GLOBAL but does NOT cover every `innerHTML` sink — on browsers with the native Sanitizer API the `innerHTML` PROP path prefers `el.setHTML()` (bypassing your custom policy); only direct `sanitizeHtml()` calls and the no-`setHTML` fallback use it, and `dangerouslySetInnerHTML` never does",
+        "`setSanitizer(fn)` is GLOBAL and wins over the browser: the `innerHTML` prop and `sanitizeHtml()` both use it in every browser, including those with native `el.setHTML()`. It does not apply to `dangerouslySetInnerHTML`, `<iframe srcdoc>`, `createTemplate(html)` or a write through a `ref`, which are never sanitized",
         'It is DOM-only (uses DOMParser) — never call it during SSR; the runtime only invokes it on the client innerHTML prop path',
         '`setSanitizer(null)` RESTORES the built-in allowlist fallback — it does NOT disable sanitization',
       ],
@@ -256,6 +256,49 @@ declare function reportToTelemetry(name: string, data: unknown): void`,
       since: '0.52.0',
     },
     {
+      name: 'trackInputLimits',
+      kind: 'function',
+      signature: 'trackInputLimits(): void',
+      summary:
+        'Keep the value of an `<input>` right when its `type`, `min`, `max` or `step` is written after it or changes later. A range ends at 100 until it has another `max`, so the browser cuts a value of 150 that comes first; with this on, the app\'s value is written again after each of these attributes, until the user changes the field. The compiler emits the call for a module with such an `<input>`, so call it yourself only for a field that the compiler cannot see: `type: \'range\'` in a spread, in `h()`, or with a compat package. Once when the app starts; calling it again does nothing. In development a warning says when a range was cut for that reason.',
+      example: `import { h } from "@pyreon/core"
+import { mount, trackInputLimits } from "@pyreon/runtime-dom"
+
+trackInputLimits()
+mount(h("input", { value: 150, type: "range", max: 200 }), document.body) // shows 150, not 100`,
+      mistakes: [
+        'Calling it in an app that writes `<input type="range">` in JSX: the compiler does that already, also with a spread beside the literal `type`',
+        'Expecting it to bring back a value that the limits forbid: a range shows the nearest allowed value, and the app\'s value returns when the limits allow it',
+      ],
+      seeAlso: ['trackSelectOptions', 'mount'],
+      since: '0.60.0',
+    },
+    {
+      name: 'trackSelectOptions',
+      kind: 'function',
+      signature: 'trackSelectOptions(): void',
+      summary:
+        'Let a `<select value>` wait for its option. Setting the value selects an option only if it exists at that moment, so a list that loads after the mount would leave the first option selected. With this on, the select takes the value once the option arrives, unless the user has picked one before. It also gives the option of the first value the `selected` attribute, as the server does, so `form.reset()` goes back to it. The compiler emits the call for a module with a `<select value>` or a `<select {...spread}>`; call it yourself, once when the app starts, only when you build selects with `h()` or a compat package.',
+      example: `import { h, For } from "@pyreon/core"
+import { signal } from "@pyreon/reactivity"
+import { mount, trackSelectOptions } from "@pyreon/runtime-dom"
+
+const names = signal<string[]>([])
+
+trackSelectOptions()
+mount(
+  h("select", { value: "b" }, h(For, { each: names, by: (n: string) => n, children: (n: string) => h("option", { value: n }, n) })),
+  document.body,
+)
+names.set(["a", "b"]) // selects "b"`,
+      mistakes: [
+        'Calling it in an app that writes `<select value={…}>` in JSX: the compiler does that already',
+        'Expecting it to undo a choice: once the value was applied or the user picked an option, the selection is the user\'s; set the signal to select something else',
+      ],
+      seeAlso: ['trackInputLimits', 'mount'],
+      since: '0.60.0',
+    },
+    {
       name: '__PYREON_DEVTOOLS__',
       kind: 'constant',
       signature:
@@ -281,11 +324,11 @@ window.__PYREON_DEVTOOLS__.reactive.getGraph()  // { nodes, edges }`,
     },
     {
       label: 'Custom elements: property or attribute',
-      note: 'On a hyphenated tag (a custom element), a prop is a JS property when the value is an object or function, or when the element has a real property of that name (on its prototype, or an own property its class made, such as a class field; Pyreon deletes only an own property it created itself); otherwise it is an attribute (removed for null/undefined/false), so an element that reads `observedAttributes` sees it. Hyphenated names (`data-*`, `aria-*`, `camera-orbit`) are always attributes, and so is `tabindex` (the property is `tabIndex`). Decided at each write, the same on the compiled and h() paths, so an element defined after mount gets its properties from the next update.',
+      note: 'On a hyphenated tag (a custom element), a prop is a JS property when the value is an object or function, or when the element has a real property of that name (on its prototype, or an own property its class made, such as a class field; Pyreon deletes only an own property it created itself); otherwise it is an attribute (removed for null/undefined/false), so an element that reads `observedAttributes` sees it. A text, a boolean or `undefined` for an attribute every element has (`title`, `hidden`, `translate`) is written as on every other element, unless the class defines that property itself. Hyphenated names (`data-*`, `aria-*`, `camera-orbit`) are always attributes, and so is `tabindex` (the property is `tabIndex`). Decided at each write, the same on the compiled and h() paths, so an element defined after mount gets its properties from the next update.',
     },
     {
-      label: 'Transition 5s safety timeout',
-      note: 'If `transitionend` or `animationend` never fires (missing CSS, display:none, zero-duration), the transition completes automatically after 5 seconds to prevent stuck UI.',
+      label: 'When a transition ends',
+      note: '`<Transition>` and `<TransitionGroup>` read the running animations from the browser (`getAnimations`), so no duration is passed. All that the phase started, children included, are waited for; endless ones are not. With none, the phase ends in the next frame. Only a browser without `getAnimations` waits for the first end event, 5 seconds at most.',
     },
     {
       label: 'Dev warnings use bare process.env.NODE_ENV',

@@ -1,3 +1,4 @@
+import { _appComponent } from './app-component'
 import { effect, signal } from '@pyreon/reactivity'
 import { nearestErrorBoundary } from './component'
 import { Fragment, h } from './h'
@@ -260,12 +261,7 @@ export function Defer<P extends object>(props: DeferProps<P>): VNode {
   // Note: `on === 'visible'` is wired below alongside the wrapper element
   // because it needs a DOM target to observe.
 
-  // Inline accessor — type annotation deliberately omitted so the
-  // inferred return type narrows to `VNodeChildAtom | VNodeChildAtom[]`
-  // (what `h()`'s rest-args expect). Annotating as `VNodeChild` widens
-  // to include `VNodeChildAccessor`, which can't be returned from another
-  // accessor.
-  const renderContent = () => {
+  const renderContent: VNodeChildAccessor = () => {
     if (Failed()) return null
     const Comp = Loaded()
     if (!Comp) return props.fallback ?? null
@@ -277,7 +273,7 @@ export function Defer<P extends object>(props: DeferProps<P>): VNode {
     // `<Comp />` with no props as a best-effort fallback.
     const ch = props.children
     if (typeof ch === 'function') return ch(Comp)
-    return h(Comp as ComponentFn, {})
+    return h(_appComponent(Comp as ComponentFn), {})
   }
 
   if ('on' in props && props.on === 'visible') {
@@ -301,10 +297,6 @@ export function Defer<P extends object>(props: DeferProps<P>): VNode {
       ),
     )
     /* v8 ignore stop */
-    // Cast to VNodeChildAccessor — the inferred return type is the broader
-    // `VNodeChild` because `props.children` may return any VNodeChild. The
-    // runtime unwraps nested accessors via the same mountChild path that handles
-    // <Show>'s thunk shape; the type system doesn't model the unwrap.
     return h(
       'div',
       {
@@ -312,9 +304,9 @@ export function Defer<P extends object>(props: DeferProps<P>): VNode {
         ref: containerRef,
         style: 'display: contents',
       },
-      renderContent as VNodeChildAccessor,
+      renderContent,
     )
   }
 
-  return h(Fragment, null, renderContent as VNodeChildAccessor)
+  return h(Fragment, null, renderContent)
 }

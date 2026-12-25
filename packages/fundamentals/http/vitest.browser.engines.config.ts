@@ -13,6 +13,7 @@ import { defineBrowserConfig } from '@pyreon/vitest-config'
 // a non-Chromium engine can tell the two paths agree.
 export default defineBrowserConfig(playwright(), {
   test: {
+    globalSetup: ['./src/tests/two-origins.setup.ts'],
     browser: {
       instances: [{ browser: 'webkit' }, { browser: 'firefox' }],
     },

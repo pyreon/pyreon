@@ -40,7 +40,7 @@
 //      removed → the NAMED spec + cov-swift-c's `Any?` spec fail.
 
 import { describe, expect, it } from 'vitest'
-import { transform, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
+import { transform, transformOrRefusal, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
 import { isKotlincAvailable, isSwiftcAvailable } from '../validate'
 
 const swift = (src: string) => transform(src, { target: 'swift' })
@@ -101,11 +101,11 @@ describe('computed keys are never read as the identifier name', () => {
     expect(r.code).not.toMatch(/__pyDestr\d+\.k\b/)
   })
 
-  it('createRouter: a computed route key bails the table by name', () => {
-    const r = swift(
+  it('createRouter: a computed route key is a compile error naming the key', () => {
+    const compile = () => swift(
       `import { createRouter } from '@pyreon/router'\nimport { Text } from '@pyreon/primitives'\nfunction Home(){ return <Text>h</Text> }\nconst P = 'path'\nexport function App(){\n  const router = createRouter({ routes: [{ [P]: '/', component: Home }] })\n  return <Text>x</Text>\n}`,
     )
-    expect(warn(r)).toContain(`createRouter route: the computed key \`[P]\` ${DYN}`)
+    expect(compile).toThrow('a `createRouter` route cannot be lowered to iOS/Android: the computed key `[P]` may carry `beforeEnter`')
   })
 
   it('@pyreon/validate `.url({ [k]: re })` is named — whether it sets `protocol` is unknown', () => {
@@ -123,8 +123,8 @@ describe('computed keys are never read as the identifier name', () => {
     expect(r.code).not.toMatch(/\bvar k:|\bk: String/)
   })
 
-  it('an endpoint call with a computed `params` key is named and stays web', () => {
-    const r = swift(`import { createHttp } from '@pyreon/http'
+  it('an endpoint call with a computed `params` key is named, and the read of `u` refuses the compile', () => {
+    const r = transformOrRefusal(`import { createHttp } from '@pyreon/http'
 import { useFetch } from '@pyreon/query'
 import { Stack, Text } from '@pyreon/primitives'
 interface User { id: string }
@@ -134,7 +134,8 @@ export function S() {
   const key = 'id'
   const u = useFetch<User>(ep({ params: { [key]: '1' } }))
   return <Stack><Text>{u.data()?.id ?? ''}</Text></Stack>
-}`)
+}`, { target: 'swift' })
+    expect(r.refused).toMatch(/`u` is read in S, but its declaration/)
     expect(warn(r)).toContain('the `params` key `[key]` is computed')
     expect(r.code).not.toContain('"/api/users/1"')
   })

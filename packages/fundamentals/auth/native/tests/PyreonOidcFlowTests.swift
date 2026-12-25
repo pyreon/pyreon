@@ -25,6 +25,9 @@ final class FakeProvider: PyreonAuthTransport, @unchecked Sendable {
     var uniqueTokens = false
     var refreshDelayNanos: UInt64 = 0
     var jwksStatus = 200
+    var discoveryStatus = 200
+    /// Runs while a discovery request is in flight; the request answers with the status from before.
+    var duringDiscovery: (@MainActor () async -> Void)?
     var refreshExpiresIn = 3600
     var presentedRefreshTokens: [String] = []
     private var codeCount = 0
@@ -47,6 +50,12 @@ final class FakeProvider: PyreonAuthTransport, @unchecked Sendable {
             PyreonAuthResponse(status: 200, body: try! JSONSerialization.data(withJSONObject: o))
         }
         if r.url.hasSuffix("/.well-known/openid-configuration") {
+            let status = discoveryStatus
+            if let during = duringDiscovery {
+                duringDiscovery = nil
+                await during()
+            }
+            if status != 200 { return PyreonAuthResponse(status: status) }
             var m: [String: Any] = ["issuer": issuer, "authorization_endpoint": "\(issuer)/auth",
                                     "token_endpoint": "\(issuer)/token"]
             if advertiseJwks { m["jwks_uri"] = "\(issuer)/jwks" }
@@ -156,7 +165,7 @@ enum PyreonOidcFlowTests {
         expect((auth.expiresAt ?? 0) > Date().timeIntervalSince1970 * 1000, "expiresAt in ms")
         expect("\(auth.status)" == "signedIn", "status renders camelCase")
         expect(store.entries["pyreon.auth.session.app|https://idp.example"] != nil, "session persisted")
-        expect(!store.entries.keys.contains { $0.hasPrefix("pyreon.auth.flow.") }, "pending flow consumed")
+        expect(store.flows == 0, "pending flow consumed")
 
         // Rehydrate: a relaunch is signed in from the store, with no network at all.
         let before = p.requests.count
@@ -233,7 +242,7 @@ enum PyreonOidcFlowTests {
         for (label, call) in [
             ("refresh", { _ = try await PyreonOidcClient.refresh(insecure, clientId: "app", refreshToken: "rt", transport: counting) }),
             ("exchangeCode", {
-                let flow = PyreonAuthFlow(state: "s", nonce: "n", codeVerifier: "v", redirectUri: "r", issuer: "http://evil.example", createdAt: 0)
+                let flow = PyreonAuthFlow(state: "s", nonce: "n", codeVerifier: "v", redirectUri: "r", issuer: "http://evil.example", createdAt: 0, clientId: "app")
                 _ = try await PyreonOidcClient.exchangeCode(insecure, clientId: "app", flow: flow, code: "c", transport: counting)
             }),
         ] as [(String, () async throws -> Void)] {
@@ -699,6 +708,242 @@ enum PyreonOidcFlowTests {
         }
         expect(boP.presentedRefreshTokens.count - boBefore <= 1, "reads of an expired token start at most one refresh per 30 s (\(boP.presentedRefreshTokens.count - boBefore))")
         bo.dispose()
+
+        // A callback URL that answers no pending sign-in changes nothing while there is a session: not the state, the
+        // stored record or the provider.
+        let cbP = FakeProvider(), cbS = CountingStore(), cbB = FakeBrowser(cbP)
+        let cbAuth = make(cbP, cbS, cbB)
+        let sessionKey = "pyreon.auth.session.app|https://idp.example"
+        var usedCallback: URL?
+        cbB.rewrite = { usedCallback = $0; return $0 }
+        await cbAuth.signInNow()
+        cbB.rewrite = nil
+        let used = usedCallback!, record = cbS.entries[sessionKey], sent = cbP.requests.count
+        expect(record != nil, "signed in through a callback we kept")
+        let elsewhere = "com.other.app:/oauth?code=c&state=junk"
+        for u in [used.absoluteString, "com.example.app:/oauth?code=c&state=junk", "com.example.app:/oauth?error=access_denied&state=junk",
+                  "com.example.app:/oauth", elsewhere] {
+            await cbAuth.handleCallbackNow(URL(string: u)!)
+            expect(cbAuth.status == PyreonOidcStatus.signedIn && cbAuth.error == nil && cbAuth.accessToken == "at-0", "the session stays (\(cbAuth.error ?? "nil"))")
+            expect(cbS.entries[sessionKey] == record && cbP.requests.count == sent, "the stored session and the provider are untouched")
+        }
+        await cbAuth.refreshNow()
+        expect(cbAuth.status == PyreonOidcStatus.signedIn && cbAuth.accessToken == "at-1", "the refresh token still works (\(cbAuth.error ?? "nil"))")
+
+        // …nor does it end a sign-in or a refresh in flight.
+        cbP.duringToken = { _ in _Concurrency.Task { await cbAuth.handleCallbackNow(used) } }
+        await cbAuth.refreshNow()
+        for _ in 0..<500 { await _Concurrency.Task.yield() }
+        expect(cbAuth.status == PyreonOidcStatus.signedIn && cbAuth.accessToken == "at-2", "a refresh in flight lands (\(cbAuth.error ?? "nil"))")
+        let siP = FakeProvider(), siB = FakeBrowser(siP), siAuth = make(siP, CountingStore(), siB)
+        siP.duringToken = { _ in _Concurrency.Task { await siAuth.handleCallbackNow(used) } }
+        await siAuth.signInNow()
+        for _ in 0..<500 { await _Concurrency.Task.yield() }
+        expect(siAuth.status == PyreonOidcStatus.signedIn && siAuth.accessToken == "at-0", "a sign-in in flight lands (\(siAuth.error ?? "nil"))")
+
+        // Signed out, the same URLs report why nobody is signed in, and leave the store to its other instances.
+        let outS = CountingStore()
+        let outAuth = make(FakeProvider(), outS, FakeBrowser(FakeProvider()))
+        outS.entries[sessionKey] = record
+        await outAuth.handleCallbackNow(used)
+        expect(outAuth.status == PyreonOidcStatus.error && outAuth.error == "unknown_flow", "unknown_flow (\(outAuth.error ?? "nil"))")
+        expect(outS.entries[sessionKey] == record, "a refused callback does not remove a stored session")
+
+        // A sign-in this instance (or the one before a relaunch) started completes, once, and only at its address.
+        let lkP = FakeProvider(), lkS = CountingStore()
+        let lkUrl = try PyreonAuthCore(backend: lkS).begin(authorizationEndpoint: "https://idp.example/auth", issuer: "https://idp.example",
+                                                         clientId: "app", redirectUri: "com.example.app:/oauth")
+        let lkBack = lkP.authorize(lkUrl)
+        let lkAuth = make(lkP, lkS, FakeBrowser(lkP))
+        await lkAuth.handleCallbackNow(URL(string: lkBack.absoluteString.replacingOccurrences(of: "com.example.app:/oauth", with: "com.other.app:/oauth"))!)
+        expect(lkAuth.error == "redirect_mismatch", "another address is refused (\(lkAuth.error ?? "nil"))")
+        let lkOther = PyreonOidcAuth(issuer: "https://other.example", clientId: "app", redirectUri: "com.example.app:/other",
+                                     store: lkS, transport: lkP, browser: FakeBrowser(lkP))
+        await lkOther.handleCallbackNow(lkBack)
+        expect(lkOther.error == "issuer_mismatch", "another provider's instance leaves the sign-in pending (\(lkOther.error ?? "nil"))")
+        lkOther.dispose()
+        await lkAuth.handleCallbackNow(lkBack)
+        expect(lkAuth.status == PyreonOidcStatus.signedIn && lkAuth.accessToken == "at-0", "a pending sign-in completes (\(lkAuth.error ?? "nil"))")
+        await lkAuth.handleCallbackNow(lkBack)
+        expect(lkAuth.status == PyreonOidcStatus.signedIn && lkAuth.accessToken == "at-0", "its callback a second time changes nothing (\(lkAuth.error ?? "nil"))")
+
+        // One callback URL delivered twice to an instance that has not read the provider's metadata yet completes one sign-in.
+        let twP = FakeProvider(), twS = CountingStore()
+        func pending(_ p: FakeProvider, _ s: CountingStore) throws -> URL {
+            p.authorize(try PyreonAuthCore(backend: s).begin(authorizationEndpoint: "https://idp.example/auth", issuer: "https://idp.example",
+                                                             clientId: "app", redirectUri: "com.example.app:/oauth"))
+        }
+        let twBack = try pending(twP, twS)
+        let twAuth = make(twP, twS, FakeBrowser(twP))
+        let twOne = _Concurrency.Task { await twAuth.handleCallbackNow(twBack) }
+        let twTwo = _Concurrency.Task { await twAuth.handleCallbackNow(twBack) }
+        await twOne.value
+        await twTwo.value
+        expect(twAuth.status == PyreonOidcStatus.signedIn && twAuth.accessToken == "at-0" && twAuth.error == nil, "one of two deliveries signs in (\(twAuth.error ?? "nil"))")
+        expect(twS.entries[sessionKey] != nil && twP.requests.filter { $0.hasSuffix("/token") }.count == 1, "the session is stored, the code used once")
+
+        // The provider unreachable at the callback, before the code is used: the sign-in stays pending for another delivery.
+        let rtP = FakeProvider(), rtS = CountingStore()
+        let rtBack = try pending(rtP, rtS)
+        let rtAuth = make(rtP, rtS, FakeBrowser(rtP))
+        rtP.discoveryStatus = 503
+        await rtAuth.handleCallbackNow(rtBack)
+        expect(rtAuth.status == PyreonOidcStatus.error && rtAuth.error != nil && rtAuth.error != "unknown_flow", "the provider's error (\(rtAuth.error ?? "nil"))")
+        rtP.discoveryStatus = 200
+        await rtAuth.handleCallbackNow(rtBack)
+        expect(rtAuth.status == PyreonOidcStatus.signedIn && rtAuth.accessToken == "at-0", "the second delivery signs in (\(rtAuth.error ?? "nil"))")
+
+        // While discovery runs for a callback and then fails: the URL again changes nothing, and the sign-in is pending afterwards.
+        let ovP = FakeProvider(), ovS = CountingStore()
+        let ovBack = try pending(ovP, ovS)
+        let ovAuth = make(ovP, ovS, FakeBrowser(ovP))
+        ovP.discoveryStatus = 503
+        var ovDuring = ""
+        ovP.duringDiscovery = {
+            await ovAuth.handleCallbackNow(ovBack)
+            ovDuring = "\(ovAuth.status) \(ovAuth.error ?? "nil")"
+        }
+        await ovAuth.handleCallbackNow(ovBack)
+        expect(ovDuring == "signingIn nil", "still signing in (\(ovDuring))")
+        expect(ovAuth.status == PyreonOidcStatus.error && ovAuth.error != "unknown_flow" && ovS.flows == 1, "the provider's error, still pending (\(ovAuth.error ?? "nil"))")
+        ovP.discoveryStatus = 200
+        await ovAuth.handleCallbackNow(ovBack)
+        expect(ovAuth.status == PyreonOidcStatus.signedIn, "the next delivery signs in (\(ovAuth.error ?? "nil"))")
+
+        // A sign-out ends the sign-in: its callback does not sign the user in afterwards.
+        let soP = FakeProvider(), soS = CountingStore()
+        let soBack = try pending(soP, soS)
+        let soAuth = make(soP, soS, FakeBrowser(soP))
+        soP.discoveryStatus = 503
+        soP.duringDiscovery = { soAuth.signOut() }
+        await soAuth.handleCallbackNow(soBack)
+        expect(soAuth.status == PyreonOidcStatus.signedOut && soAuth.error == nil && soS.flows == 0, "signed out, nothing pending (\(soAuth.error ?? "nil"))")
+        soP.discoveryStatus = 200
+        await soAuth.handleCallbackNow(soBack)
+        expect(soAuth.error == "unknown_flow" && soAuth.accessToken == nil, "the callback is refused (\(soAuth.error ?? "nil"))")
+
+        // It also ends the ones still at the provider, for every instance over the store, so after a relaunch too.
+        // Also one at another redirect URI. Those of another client stay: another client id, or another provider.
+        let lsP = FakeProvider(), lsS = CountingStore()
+        let lsBacks = [try pending(lsP, lsS), try pending(lsP, lsS)]
+        for (issuer, clientId, redirectUri) in [("https://idp.example", "app", "com.example.app:/other"), ("https://idp.example", "other", "com.example.app:/oauth"),
+                                                 ("https://other.example", "app", "com.example.app:/oauth")] {
+            _ = try PyreonAuthCore(backend: lsS).begin(authorizationEndpoint: "\(issuer)/auth", issuer: issuer, clientId: clientId, redirectUri: redirectUri)
+        }
+        await make(lsP, lsS, FakeBrowser(lsP)).signOutNow()
+        expect(lsS.flows == 2, "the sign-ins of the other clients stay (\(lsS.flows))")
+        for back in lsBacks {
+            let later = make(lsP, lsS, FakeBrowser(lsP))
+            await later.handleCallbackNow(back)
+            expect(later.error == "unknown_flow" && later.accessToken == nil, "an answer after the sign-out is refused (\(later.error ?? "nil"))")
+        }
+        expect(!lsP.requests.contains { $0.hasSuffix("/token") }, "its code is not used")
+        let lsNew = make(lsP, lsS, FakeBrowser(lsP))
+        await lsNew.signInNow()
+        expect(lsNew.status == PyreonOidcStatus.signedIn && lsS.flows == 2, "the next sign-in works (\(lsNew.error ?? "nil"))")
+        // An issuer the app wrote with a final slash is the same provider, as for a callback.
+        let slS = CountingStore()
+        _ = try pending(lsP, slS)
+        await PyreonOidcAuth(issuer: "https://idp.example/", clientId: "app", redirectUri: "com.example.app:/oauth",
+                             store: slS, transport: lsP, browser: FakeBrowser(lsP)).signOutNow()
+        expect(slS.flows == 0, "the issuer with a final slash")
+
+        // A sign-out while the provider is asked for its configuration: no browser opens, and no code is used.
+        let dsP = FakeProvider(), dsS = CountingStore(), dsB = FakeBrowser(dsP)
+        let dsAuth = make(dsP, dsS, dsB)
+        dsP.duringDiscovery = { dsAuth.signOut() }
+        await dsAuth.signInNow()
+        expect(dsB.opened.isEmpty && dsS.flows == 0 && dsAuth.status == PyreonOidcStatus.signedOut, "no browser after a sign-out (\(dsAuth.status))")
+        let dkP = FakeProvider(), dkS = CountingStore()
+        let dkBack = try pending(dkP, dkS)
+        let dkAuth = make(dkP, dkS, FakeBrowser(dkP))
+        dkP.duringDiscovery = { dkAuth.signOut() }
+        await dkAuth.handleCallbackNow(dkBack)
+        expect(!dkP.requests.contains { $0.hasSuffix("/token") } && dkAuth.status == PyreonOidcStatus.signedOut, "no code after a sign-out (\(dkAuth.status))")
+
+        // Of a sign-in and a sign-out in the same moment, the later call counts.
+        let iqP = FakeProvider(), iqB = FakeBrowser(iqP)
+        let iqAuth = make(iqP, CountingStore(), iqB)
+        iqAuth.signIn()
+        iqAuth.signOut()
+        try await _Concurrency.Task.sleep(nanoseconds: 50_000_000)
+        expect(iqB.opened.isEmpty && iqAuth.status == PyreonOidcStatus.signedOut, "signIn(), signOut() (\(iqAuth.status))")
+        iqAuth.signOut()
+        iqAuth.signIn()
+        for _ in 0..<500 where iqAuth.status != PyreonOidcStatus.signedIn { try await _Concurrency.Task.sleep(nanoseconds: 2_000_000) }
+        expect(iqAuth.status == PyreonOidcStatus.signedIn, "signOut(), signIn() (\(iqAuth.status))")
+
+        // The same for an answer and a sign-out.
+        let haP = FakeProvider(), haS = CountingStore(), haBack = try pending(haP, haS)
+        let haAuth = make(haP, haS, FakeBrowser(haP))
+        haAuth.handleCallback(haBack.absoluteString)
+        haAuth.signOut()
+        try await _Concurrency.Task.sleep(nanoseconds: 50_000_000)
+        expect(haAuth.status == PyreonOidcStatus.signedOut && haAuth.error == nil && !haP.requests.contains { $0.hasSuffix("/token") },
+               "handleCallback(), signOut() (\(haAuth.status) \(haAuth.error ?? "nil"))")
+
+        // A sign-out reaches the sign-ins under way in every instance over the store, also in one that is not signed in.
+        let otP = FakeProvider(), otS = CountingStore(), otB = FakeBrowser(otP)
+        otP.revocationStatus = 200
+        let otOut = make(otP, otS, FakeBrowser(otP)), otAuth = make(otP, otS, otB)
+        func ended() -> Bool { otAuth.status == PyreonOidcStatus.signedOut && otAuth.error == nil && otAuth.accessToken == nil && otS.entries.isEmpty }
+        otP.duringDiscovery = { otOut.signOut() }
+        await otAuth.signInNow()
+        expect(otB.opened.isEmpty && ended(), "no browser after the sign-out of another instance (\(otAuth.status))")
+        let otAsking = make(otP, otS, otB), otBack = try pending(otP, otS)
+        otP.duringDiscovery = { otOut.signOut() }
+        await otAsking.handleCallbackNow(otBack)
+        expect(!otP.requests.contains { $0.hasSuffix("/token") } && otAsking.status == PyreonOidcStatus.signedOut && otS.entries.isEmpty,
+               "no code after the sign-out of another instance (\(otAsking.status))")
+        otP.duringToken = { _ in otOut.signOut() }
+        await otAuth.handleCallbackNow(try pending(otP, otS))
+        for _ in 0..<500 where otAuth.pendingRevocations > 0 { try await _Concurrency.Task.sleep(nanoseconds: 2_000_000) }
+        expect(ended() && otP.revoked.count == 2, "a token response after the sign-out of another instance is revoked (\(otAuth.status), \(otP.revoked.count))")
+        // It asks the provider nothing for an instance that has no session, and one over another store goes on.
+        let otSent = otP.requests.count
+        otOut.signOut()
+        try await _Concurrency.Task.sleep(nanoseconds: 20_000_000)
+        expect(otP.requests.count == otSent, "no request for the others (\(otP.requests.count - otSent))")
+        let elP = FakeProvider(), elAuth = make(elP, CountingStore(), FakeBrowser(elP))
+        elP.duringDiscovery = { otOut.signOut() }
+        await elAuth.signInNow()
+        expect(elAuth.status == PyreonOidcStatus.signedIn, "a sign-in over another store goes on (\(elAuth.status))")
+
+        // Two clients over one store that start in the same moment: both sign-ins are pending.
+        let twcP = FakeProvider(), twcS = CountingStore()
+        let twcAuths = ["app", "other"].map { client in
+            let b = FakeBrowser(twcP)
+            b.cancel = true
+            return PyreonOidcAuth(issuer: "https://idp.example", clientId: client, redirectUri: "com.example.app:/oauth", store: twcS, transport: twcP, browser: b)
+        }
+        for a in twcAuths { a.signIn() }
+        for _ in 0..<500 where twcAuths.contains(where: { $0.status == PyreonOidcStatus.signingIn }) { try await _Concurrency.Task.sleep(nanoseconds: 2_000_000) }
+        expect(twcS.flows == 2, "both are pending (\(twcS.flows))")
+
+        // A restored session waits for its refresh until the first use: after a sign-out it asks for none.
+        let lrP = FakeProvider(), lrS = CountingStore()
+        lrS.entries[sessionKey] = #"{"issuer":"https://idp.example","accessToken":"old","expiresAt":1,"refreshToken":"rt-0","claims":{"sub":"user-1"}}"#
+        let lrAuth = make(lrP, lrS, FakeBrowser(lrP)), lrOther = make(lrP, lrS, FakeBrowser(lrP))
+        lrAuth.signOut()
+        for a in [lrAuth, lrOther] {
+            a.start()
+            try await _Concurrency.Task.sleep(nanoseconds: 20_000_000)
+            expect(a.status == PyreonOidcStatus.signedOut && a.error == nil, "signed out (\(a.status) \(a.error ?? "nil"))")
+        }
+
+        // A new sign-in stays, and the one it replaced is not pending again.
+        let nwP = FakeProvider(), nwS = CountingStore()
+        let nwBack = try pending(nwP, nwS)
+        let nwAuth = make(nwP, nwS, FakeBrowser(nwP))
+        nwP.discoveryStatus = 503
+        nwP.duringDiscovery = {
+            nwP.discoveryStatus = 200
+            await nwAuth.signInNow()
+        }
+        await nwAuth.handleCallbackNow(nwBack)
+        expect(nwAuth.status == PyreonOidcStatus.signedIn && nwAuth.error == nil && nwS.flows == 0, "the new sign-in stays (\(nwAuth.error ?? "nil"))")
+        await nwAuth.handleCallbackNow(nwBack)
+        expect(nwAuth.status == PyreonOidcStatus.signedIn && nwAuth.error == nil, "the replaced callback changes nothing (\(nwAuth.error ?? "nil"))")
 
         // An expired session with no refresh token is dropped on relaunch, not restored.
         let es = CountingStore()

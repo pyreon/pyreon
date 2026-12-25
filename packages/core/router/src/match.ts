@@ -1,4 +1,4 @@
-import type { ResolvedRoute, RouteComponent, RouteMeta, RouteRecord } from './types'
+import type { GuardNotFoundState, ResolvedRoute, RouteComponent, RouteMeta, RouteRecord } from './types'
 
 // ─── Default chrome layout registration ──────────────────────────────────────
 //
@@ -7,7 +7,7 @@ import type { ResolvedRoute, RouteComponent, RouteMeta, RouteRecord } from './ty
 // `./components.tsx` (it needs JSX + RouterView), which sits ABOVE this file in
 // the dependency graph, so importing it here would create a cycle. Instead
 // `components.tsx` calls `_setDefaultChromeLayout(...)` at module load — and any
-// app touching `RouterProvider`/`RouterView`/`RouterLink` runs that before any
+// app touching `RouterProvider`/`RouterView`/`Link` runs that before any
 // `resolveRoute()` call.
 //
 // When the setter hasn't been called (unit tests exercising `resolveRoute` in
@@ -61,9 +61,17 @@ function safeDecodeURIComponent(raw: string): string {
   }
 }
 
-/** Decode a query component: `+` → space (per application/x-www-form-urlencoded), then URI-decode. */
+/**
+ * Decode a query component: `+` → space (per application/x-www-form-urlencoded),
+ * then URI-decode. A malformed escape reads as `URLSearchParams` reads it, so
+ * `to.query`, a loader's `request.url` and a URL cell agree on every address.
+ */
 function decodeQueryComponent(raw: string): string {
-  return safeDecodeURIComponent(raw.replace(/\+/g, ' '))
+  try {
+    return decodeURIComponent(raw.replace(/\+/g, ' '))
+  } catch {
+    return new URLSearchParams(`=${raw}`).get('')!
+  }
 }
 
 /**
@@ -92,16 +100,17 @@ function emptyQueryRecord<T>(): Record<string, T> {
  * source; a genuine app query param by these names has no legitimate use.
  */
 const DANGEROUS_QUERY_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
-// NOTE on CodeQL `js/remote-property-injection`: that query credits only
-// ALLOWLIST/constant-prefix sanitizers by design, so a blocklist guard like this
-// one is never recognized and the alerts on the write sites are DISMISSED with
-// rationale rather than "fixed". Arbitrary user-chosen keys are the PURPOSE of a
-// query-param record; the real risks are covered by the null-prototype record +
-// dropped dangerous keys above, both bisect-locked in tests/match.test.ts.
+
+/**
+ * The query record of these pairs. They are collected in a `Map` and become
+ * properties here, in one place, so no name from the address is the target of
+ * an assignment while the string is read.
+ */
+const toQueryRecord = <T>(pairs: Map<string, T>): Record<string, T> => Object.assign(emptyQueryRecord<T>(), Object.fromEntries(pairs))
 
 export function parseQuery(qs: string): Record<string, string> {
   if (!qs) return emptyQueryRecord()
-  const result = emptyQueryRecord<string>()
+  const pairs = new Map<string, string>()
   // A repeated key keeps its FIRST value, as `URLSearchParams.get()` returns:
   // a guard reading `to.query` and a loader reading its `request.url` must
   // see the same value (`?role=admin&role=x`).
@@ -109,16 +118,17 @@ export function parseQuery(qs: string): Record<string, string> {
     const eqIdx = part.indexOf('=')
     if (eqIdx < 0) {
       const key = decodeQueryComponent(part)
-      if (key in result) continue
-      if (key && !DANGEROUS_QUERY_KEYS.has(key)) result[key] = ''
+      if (pairs.has(key)) continue
+      if (key && !DANGEROUS_QUERY_KEYS.has(key)) pairs.set(key, '')
     } else {
       const key = decodeQueryComponent(part.slice(0, eqIdx))
-      if (key in result) continue
+      if (pairs.has(key)) continue
       const val = decodeQueryComponent(part.slice(eqIdx + 1))
-      if (key && !DANGEROUS_QUERY_KEYS.has(key)) result[key] = val
+      if (key && !DANGEROUS_QUERY_KEYS.has(key)) pairs.set(key, val)
     }
   }
-  return result
+
+  return toQueryRecord(pairs)
 }
 
 /**
@@ -130,7 +140,7 @@ export function parseQuery(qs: string): Record<string, string> {
  */
 export function parseQueryMulti(qs: string): Record<string, string | string[]> {
   if (!qs) return emptyQueryRecord()
-  const result = emptyQueryRecord<string | string[]>()
+  const pairs = new Map<string, string | string[]>()
   for (const part of qs.split('&')) {
     const eqIdx = part.indexOf('=')
     let key: string
@@ -143,16 +153,17 @@ export function parseQueryMulti(qs: string): Record<string, string | string[]> {
       val = decodeQueryComponent(part.slice(eqIdx + 1))
     }
     if (!key || DANGEROUS_QUERY_KEYS.has(key)) continue
-    const existing = result[key]
+    const existing = pairs.get(key)
     if (existing === undefined) {
-      result[key] = val
+      pairs.set(key, val)
     } else if (Array.isArray(existing)) {
       existing.push(val)
     } else {
-      result[key] = [existing, val]
+      pairs.set(key, [existing, val])
     }
   }
-  return result
+
+  return toQueryRecord(pairs)
 }
 
 export function stringifyQuery(query: Record<string, string>): string {
@@ -160,6 +171,7 @@ export function stringifyQuery(query: Record<string, string>): string {
   for (const [k, v] of Object.entries(query)) {
     parts.push(v ? `${encodeURIComponent(k)}=${encodeURIComponent(v)}` : encodeURIComponent(k))
   }
+
   return parts.length ? `?${parts.join('&')}` : ''
 }
 
@@ -227,14 +239,11 @@ interface FlattenedRoute {
   /** Minimum number of segments that must be present (excluding trailing optionals) */
   minSegments: number
   /**
-   * The chain's effective `validateSearch` fn, resolved leaf→root ONCE at
-   * flatten time (most-specific wins — leaf→root, first hit). `null` when
-   * no route in the chain defines one — the dominant
-   * case — letting every resolve skip the leaf→root property walk that
-   * previously ran per navigation. Same precompute strategy as `meta`
-   * (pre-merged + frozen at flatten time for the same per-resolve saving).
+   * The chain's records that declare a `search`, root to leaf, collected ONCE
+   * at flatten time. `null` when none does, the dominant case: a resolve then
+   * skips the search in one check.
    */
-  validateFn: ((raw: Record<string, string>) => Record<string, unknown>) | null
+  searches: RouteRecord[] | null
 }
 
 /** WeakMap cache: compile each RouteRecord[] once */
@@ -250,6 +259,7 @@ function compileSegment(raw: string): CompiledSegment {
   if (raw.startsWith(':')) {
     return { raw, isParam: true, isSplat: false, isOptional: false, paramName: raw.slice(1) }
   }
+
   return { raw, isParam: false, isSplat: false, isOptional: false, paramName: '' }
 }
 
@@ -297,6 +307,7 @@ function expandAliases(r: RouteRecord, c: CompiledRoute): CompiledRoute[] {
     const ac = compileRoute({ ...withoutAlias, path: aliasPath })
     ac.children = c.children
     ac.route = r
+
     return ac
   })
 }
@@ -315,6 +326,7 @@ function compileRoutes(routes: RouteRecord[]): CompiledRoute[] {
     compiled.push(...expandAliases(r, c))
   }
   _compiledCache.set(routes, compiled)
+
   return compiled
 }
 
@@ -341,17 +353,6 @@ function makeFlatEntry(
   if (hasOptional) {
     while (minSegs > 0 && segments[minSegs - 1]?.isOptional) minSegs--
   }
-  // Resolve the chain's validateSearch ONCE (leaf→root, most-specific
-  // wins). Per-resolve, the hot paths then do a null check instead of
-  // walking the chain.
-  let validateFn: FlattenedRoute['validateFn'] = null
-  for (let i = chain.length - 1; i >= 0; i--) {
-    const v = chain[i]?.validateSearch
-    if (v) {
-      validateFn = v as FlattenedRoute['validateFn']
-      break
-    }
-  }
   // `meta` is SHARED across every navigation resolving through this
   // FlattenedRoute (dynamic routes see the same object identity for /posts/42 and
   // /posts/99 — that sharing is the cache making resolveRoute O(1)). Freezing
@@ -370,7 +371,7 @@ function makeFlatEntry(
     isWildcard,
     hasOptional,
     minSegments: minSegs,
-    validateFn,
+    searches: searchesOf(chain),
   }
 }
 
@@ -384,6 +385,27 @@ function flattenRoutes(compiled: CompiledRoute[]): FlattenedRoute[] {
   return result
 }
 
+/**
+ * Development: a `search` the router cannot ask, or one under its old name.
+ * Resolving the route of a plain schema throws: a check that is there and does
+ * not run must never pass as none.
+ */
+function reportPlainSearch(record: RouteRecord): void {
+  if (process.env.NODE_ENV !== 'production' && 'validateSearch' in record) {
+    console.error(
+      `[Pyreon Router] The \`validateSearch\` of "${record.path}" is not read: its address goes unchecked. ` +
+        'Write `search: defineSearch(…)`, with `defineSearch` from "@pyreon/router", or run `pyreon upgrade`.',
+    )
+  }
+  if (process.env.NODE_ENV !== 'production' && record.search && !record.search._defineSearch) {
+    console.error(
+      `[Pyreon Router] The \`search\` of "${record.path}" is a plain schema or function. ` +
+        'Write `search: defineSearch(schema)`, with `defineSearch` from "@pyreon/router"; ' +
+        'for a schema in a module of its own, `search: lazySearch(() => import(…))`.',
+    )
+  }
+}
+
 function flattenWalk(
   result: FlattenedRoute[],
   routes: CompiledRoute[],
@@ -392,6 +414,7 @@ function flattenWalk(
   parentMeta: RouteMeta,
 ): void {
   for (const c of routes) {
+    if (process.env.NODE_ENV !== 'production') reportPlainSearch(c.route)
     const chain = [...parentChain, c.route]
     const meta = c.route.meta ? { ...parentMeta, ...c.route.meta } : { ...parentMeta }
     flattenOne(result, c, parentSegments, chain, meta)
@@ -410,6 +433,7 @@ function flattenOne(
     if (c.children && c.children.length > 0) {
       flattenWalk(result, c.children, parentSegments, chain, meta)
     }
+
     return
   }
 
@@ -489,6 +513,7 @@ interface NotFoundEntry {
   depth: number
   specificity: number
 }
+
 interface NotFoundTrieNode {
   layout: NotFoundEntry | null
   page: NotFoundEntry | null
@@ -561,6 +586,7 @@ function buildNotFoundTrie(routes: RouteRecord[]): NotFoundTrieNode {
     }
   }
   walk(routes, [], '')
+
   return root
 }
 
@@ -608,6 +634,7 @@ function findInTrie(
       }
     }
   }
+
   return { layout: bestLayout, page: bestPage }
 }
 
@@ -635,6 +662,7 @@ function buildBucketDispatch(bucket: FlattenedRoute[]): BucketDispatch | null {
     if (f.hasSplat || f.hasOptional) return null
     ;(exact[f.segmentCount] ??= []).push(f)
   }
+
   return { exact }
 }
 
@@ -753,6 +781,7 @@ function buildRouteIndex(routes: RouteRecord[]): RouteIndex {
     firstCharMask,
   }
   _indexCache.set(routes, index)
+
   return index
 }
 
@@ -777,6 +806,7 @@ function splitPath(path: string): string[] {
       segStart = i + 1
     }
   }
+
   return parts
 }
 
@@ -844,6 +874,7 @@ function scanCleanPath(path: string): number {
   }
   if (prevSlash && len > 1) return -1 // trailing slash
   _scanFirstSlash = firstSlash
+
   return count
 }
 
@@ -856,6 +887,7 @@ function scanCleanPath(path: string): number {
  * @internal
  */
 export const _scanCleanPathForTest = scanCleanPath
+
 /** @internal */
 export function _scanFirstSlashForTest(): number {
   return _scanFirstSlash
@@ -917,6 +949,7 @@ function matchFlattenedFast(
     }
     offset = end + 1
   }
+
   return params ?? {}
 }
 
@@ -952,6 +985,7 @@ function matchPatternSegment(
     params[pp.slice(1)] = safeDecodeURIComponent(pt)
     return 'continue'
   }
+
   return pp === pt ? 'continue' : 'fail'
 }
 
@@ -975,6 +1009,7 @@ export function matchPath(pattern: string, path: string): Record<string, string>
   }
 
   if (pathParts.length > patternParts.length) return null
+
   return params
 }
 
@@ -1001,6 +1036,7 @@ function captureSplat(pathParts: string[], from: number, pathLen: number): strin
     const decoded = p.indexOf('%') >= 0 ? safeDecodeURIComponent(p) : p
     result = result === '' ? decoded : `${result}/${decoded}`
   }
+
   return result
 }
 
@@ -1011,6 +1047,7 @@ function isSegmentCountCompatible(f: FlattenedRoute, pathLen: number): boolean {
   if (f.segmentCount === pathLen) return true
   if (f.hasSplat && pathLen >= f.segmentCount) return true
   if (f.hasOptional && pathLen >= f.minSegments && pathLen <= f.segmentCount) return true
+
   return false
 }
 
@@ -1055,6 +1092,7 @@ function matchFlattened(
       return null
     }
   }
+
   return params ?? {}
 }
 
@@ -1074,9 +1112,10 @@ function searchCandidates(
       // resolveRoute reuse it instead of re-running `mergeMeta` (a fresh alloc +
       // a per-record Object.assign loop) on every navigation — matching what the
       // static/wildcard fast paths already do.
-      return { params, matched: f.matchedChain, meta: f.meta, validateFn: f.validateFn }
+      return { params, matched: f.matchedChain, meta: f.meta, searches: f.searches }
     }
   }
+
   return null
 }
 
@@ -1087,26 +1126,8 @@ interface MatchResult {
   matched: RouteRecord[]
   /** Pre-merged route meta from the matched FlattenedRoute (cached, not re-merged) */
   meta: RouteMeta
-  /** Pre-resolved validateSearch fn from the matched FlattenedRoute (null = none in chain) */
-  validateFn: FlattenedRoute['validateFn']
-}
-
-/**
- * Apply a pre-resolved validateSearch fn to the parsed query. Same
- * semantics the per-resolve chain walk had (validator throw → raw query
- * copy; no validator → fresh empty object) but the fn was resolved once
- * at flatten time (`FlattenedRoute.validateFn`) — no walk per navigation.
- */
-function applyValidateFn(
-  validateFn: FlattenedRoute['validateFn'],
-  query: Record<string, string>,
-): Record<string, unknown> {
-  if (!validateFn) return {}
-  try {
-    return validateFn(query)
-  } catch {
-    return { ...query }
-  }
+  /** The matched FlattenedRoute's records with a `search` (null = none in the chain) */
+  searches: FlattenedRoute['searches']
 }
 
 // Shared frozen empties for the no-params / no-query / no-search cases —
@@ -1117,6 +1138,38 @@ function applyValidateFn(
 const EMPTY_PARAMS: Record<string, string> = Object.freeze(Object.create(null))
 const EMPTY_QUERY: Record<string, string> = Object.freeze(Object.create(null))
 const EMPTY_SEARCH: Record<string, unknown> = Object.freeze(Object.create(null))
+/** The `search` of a match whose schema refuses the address (see {@link resolvePage}). */
+const REFUSED: Record<string, unknown> = Object.freeze({})
+
+/** The `search` of the records that match `route`'s path refuses its query. */
+export const isRefused = (route: ResolvedRoute): boolean => route.search === REFUSED
+
+/** The records of `chain` that declare a `search`, `null` for none. */
+function searchesOf(chain: readonly RouteRecord[]): RouteRecord[] | null {
+  const out = chain.filter((record) => record.search)
+
+  return out.length > 0 ? out : null
+}
+
+/** The search of a match. Small, so the matcher's hot paths inline it: most routes declare none. */
+const searchAt = (records: readonly RouteRecord[] | null, query: Record<string, string>): Record<string, unknown> =>
+  records ? (records[0]!.search!._defineSearch.read(records, query) ?? REFUSED) : EMPTY_SEARCH
+
+/**
+ * @internal Why the route that serves the path of `rawPath` is not found at
+ * its query: its `search` refuses it. `undefined` when it does not. For the dev
+ * server's not-found page and a prerender.
+ */
+export function _searchProblem(rawPath: string, routes: RouteRecord[]): string | undefined {
+  const route = matchRoute(rawPath, routes)
+  if (!isRefused(route) || route.isNotFound) return undefined
+  for (const record of route.matched) {
+    const problem = record.search?._defineSearch.problem(record)
+    if (problem) return problem
+  }
+
+  return undefined
+}
 
 // Identity memo for the dominant single-router case: every navigation
 // passes the SAME RouteRecord[] reference, so an identity check replaces
@@ -1126,10 +1179,28 @@ let _lastRoutes: RouteRecord[] | null = null
 let _lastIndex: RouteIndex | null = null
 
 /**
- * Resolve a raw path (including query string and hash) against the route tree.
- * Uses flattened index for O(1) static lookup and first-segment dispatch.
+ * Resolve a raw path (including query string and hash) against the route tree:
+ * which records serve this PATH, whatever its query says. What decides over a
+ * page by its path (its guards, its middleware, its render mode) asks this.
+ * `search` is what the route's `search` read, `{}` when it refuses the query;
+ * the router itself then shows the not-found page.
  */
 export function resolveRoute(rawPath: string, routes: RouteRecord[]): ResolvedRoute {
+  return matchRoute(rawPath, routes)
+}
+
+/** `route`, or the page shown in its place when its `search` refuses the address. */
+const shown = (route: ResolvedRoute, routes: RouteRecord[]): ResolvedRoute =>
+  isRefused(route) ? route.matched.find((record) => record.search)!.search!._defineSearch.page(route, routes) : route
+
+/**
+ * The page the router shows at `rawPath`. An address the route's `search`
+ * refuses names no page: it resolves as a path without a route does.
+ */
+export const resolvePage = (rawPath: string, routes: RouteRecord[]): ResolvedRoute => shown(matchRoute(rawPath, routes), routes)
+
+/** Uses the flattened index for O(1) static lookup and first-segment dispatch. */
+function matchRoute(rawPath: string, routes: RouteRecord[]): ResolvedRoute {
   // Split the FRAGMENT first, then the query within the pre-hash part — WHATWG
   // URL order (`/path?query#hash`). Splitting `?` first leaked the hash into the
   // query (`/user/42?tab=posts#bio` -> `{ tab: 'posts#bio' }`) and misread a `?`
@@ -1168,7 +1239,7 @@ export function resolveRoute(rawPath: string, routes: RouteRecord[]): ResolvedRo
       hash,
       matched: staticMatch.matchedChain,
       meta: staticMatch.meta,
-      search: staticMatch.validateFn ? applyValidateFn(staticMatch.validateFn, query) : EMPTY_SEARCH,
+      search: searchAt(staticMatch.searches, query),
     }
   }
 
@@ -1203,26 +1274,12 @@ export function resolveRoute(rawPath: string, routes: RouteRecord[]): ResolvedRo
         hash,
         matched: w.matchedChain,
         meta: w.meta,
-        search: w.validateFn ? applyValidateFn(w.validateFn, query) : EMPTY_SEARCH,
+        search: searchAt(w.searches, query),
       }
     }
-    // Same not-found tail as the full pipeline (notFoundComponent walk →
-    // bare empty match) — the mask only skips MATCHING work, never
-    // changes what a non-match resolves to.
-    const nfb = findNotFoundFallback(routes, cleanPath, index.notFoundTrie)
-    if (nfb) {
-      return {
-        path: cleanPath,
-        params: {},
-        query,
-        hash,
-        matched: nfb,
-        meta: mergeMeta(nfb),
-        search: {},
-        isNotFound: true,
-      }
-    }
-    return { path: cleanPath, params: {}, query, hash, matched: [], meta: {}, search: {} }
+    // Same not-found tail as the full pipeline: the mask only skips MATCHING
+    // work, never changes what a non-match resolves to.
+    return unmatched(cleanPath, query, hash, routes, index)
   }
 
   // Split path for segment-based matching
@@ -1260,7 +1317,7 @@ export function resolveRoute(rawPath: string, routes: RouteRecord[]): ResolvedRo
                 hash,
                 matched: f.matchedChain,
                 meta: f.meta,
-                search: f.validateFn ? applyValidateFn(f.validateFn, query) : EMPTY_SEARCH,
+                search: searchAt(f.searches, query),
               }
             }
           }
@@ -1281,7 +1338,7 @@ export function resolveRoute(rawPath: string, routes: RouteRecord[]): ResolvedRo
           hash,
           matched: f.matchedChain,
           meta: f.meta,
-          search: f.validateFn ? applyValidateFn(f.validateFn, query) : EMPTY_SEARCH,
+          search: searchAt(f.searches, query),
         }
       }
     }
@@ -1294,7 +1351,7 @@ export function resolveRoute(rawPath: string, routes: RouteRecord[]): ResolvedRo
         hash,
         matched: w.matchedChain,
         meta: w.meta,
-        search: w.validateFn ? applyValidateFn(w.validateFn, query) : EMPTY_SEARCH,
+        search: searchAt(w.searches, query),
       }
     }
   } else {
@@ -1316,7 +1373,7 @@ export function resolveRoute(rawPath: string, routes: RouteRecord[]): ResolvedRo
             hash,
             matched: match.matched,
             meta: match.meta,
-            search: applyValidateFn(match.validateFn, query),
+            search: searchAt(match.searches, query),
           }
         }
       }
@@ -1331,7 +1388,7 @@ export function resolveRoute(rawPath: string, routes: RouteRecord[]): ResolvedRo
         hash,
         matched: dynMatch.matched,
         meta: dynMatch.meta,
-        search: applyValidateFn(dynMatch.validateFn, query),
+        search: searchAt(dynMatch.searches, query),
       }
     }
 
@@ -1344,34 +1401,32 @@ export function resolveRoute(rawPath: string, routes: RouteRecord[]): ResolvedRo
         hash,
         matched: w.matchedChain,
         meta: w.meta,
-        search: applyValidateFn(w.validateFn, query),
+        search: searchAt(w.searches, query),
       }
     }
   }
 
-  // Fallback: notFoundComponent walk. When the URL doesn't match any
-  // descendant route, look for the deepest parent `notFoundComponent`
-  // whose path is a prefix of this URL. Build a synthetic chain that
-  // renders the not-found component INSIDE its ancestor layouts so the
-  // 404 page carries the same chrome (headers, footers, navigation) as
-  // regular pages. Without this, SSG/SSR returns `matched: []` and the
-  // caller has to render the not-found component standalone, losing
-  // layout wrapping.
-  const nfb = findNotFoundFallback(routes, cleanPath, index.notFoundTrie)
-  if (nfb) {
-    return {
-      path: cleanPath,
-      params: {},
-      query,
-      hash,
-      matched: nfb,
-      meta: mergeMeta(nfb),
-      search: {},
-      isNotFound: true,
-    }
-  }
+  return unmatched(cleanPath, query, hash, routes, index)
+}
 
-  return { path: cleanPath, params: {}, query, hash, matched: [], meta: {}, search: {} }
+/**
+ * The route of a path no record matches: the deepest parent
+ * `notFoundComponent` whose path is a prefix of it, INSIDE its ancestor
+ * layouts, so the 404 page carries the same chrome (headers, footers,
+ * navigation) as regular pages. `matched` is empty when there is none, and
+ * the caller renders its own not-found page without a layout.
+ */
+function unmatched(
+  path: string,
+  query: Record<string, string>,
+  hash: string,
+  routes: RouteRecord[],
+  index: RouteIndex,
+): ResolvedRoute {
+  const nowhere: ResolvedRoute = { path, params: {}, query, hash, matched: [], meta: {}, search: {} }
+  const nfb = findNotFoundFallback(routes, path, index.notFoundTrie)
+
+  return nfb ? notFoundRoute(nowhere, nfb) : nowhere
 }
 
 /**
@@ -1381,19 +1436,43 @@ export function resolveRoute(rawPath: string, routes: RouteRecord[]): ResolvedRo
  * layouts — keeping the URL's path, params, query and hash. `matched` is
  * empty when no record carries a `notFoundComponent`; `isNotFound` is `true`
  * either way, so SSR answers 404.
+ *
+ * `guard.at` is the path the not-found page is looked up for (default: the
+ * route's own); `guard` is kept as `_guard`. A guard's `notFound()` (#5114)
+ * passes the path of a layout above the record that denied, chosen by
+ * `guardNotFoundPages()`; any path resolves, so a stale one is still a
+ * not-found page, never a throw.
  */
-export function resolveLoaderNotFound(route: ResolvedRoute, routes: RouteRecord[]): ResolvedRoute {
-  const nfb = findNotFoundFallback(routes, route.path, buildRouteIndex(routes).notFoundTrie)
-  return {
-    path: route.path,
-    params: route.params,
-    query: route.query,
-    hash: route.hash,
-    matched: nfb ?? [],
-    meta: nfb ? mergeMeta(nfb) : {},
-    search: {},
-    isNotFound: true,
-  }
+export function resolveLoaderNotFound(route: ResolvedRoute, routes: RouteRecord[], guard?: GuardNotFoundState): ResolvedRoute {
+  const nfb = findNotFoundFallback(routes, guard?.at ?? route.path, buildRouteIndex(routes).notFoundTrie)
+
+  return shown(notFoundRoute({ ...route, _guard: guard }, nfb ?? []), routes)
+}
+
+/** `matched` at the address of `at`. Its layouts read the search like on any other page. */
+export const servedBy = (at: Pick<ResolvedRoute, 'path' | 'params' | 'query' | 'hash'>, matched: RouteRecord[]): ResolvedRoute => ({
+  ...at,
+  matched,
+  meta: mergeMeta(matched),
+  search: searchAt(searchesOf(matched), at.query),
+})
+
+/** The route of a not-found chain at the address of `at`. */
+const notFoundRoute = (at: ResolvedRoute, matched: RouteRecord[]): ResolvedRoute => ({ ...servedBy(at, matched), isNotFound: true })
+
+/**
+ * What the app shows at the address of a route when no route serves its path:
+ * the catch-all route that the matcher finds first (`/files/:rest*`,
+ * `/:rest*`, then `*`), else the nearest `notFoundComponent`.
+ */
+export function unserved({ path, query, hash }: ResolvedRoute, routes: RouteRecord[]): ResolvedRoute {
+  const index = buildRouteIndex(routes)
+  const parts = splitPath(path)
+  // Not one that refuses the address itself: it may be the route this is about.
+  const rest = [...(index.segmentMap[parts[0]!] ?? []), ...index.dynamicFirst].filter((f) => f.hasSplat && searchAt(f.searches, query) !== REFUSED)
+  const { params, matched } = searchCandidates(rest, parts, parts.length) ?? { params: EMPTY_PARAMS, matched: index.wildcards[0]?.matchedChain }
+
+  return matched ? servedBy({ path, params, query, hash }, matched) : unmatched(path, query, hash, routes, index)
 }
 
 // ─── notFoundComponent walking ───────────────────────────────────────────────
@@ -1445,6 +1524,7 @@ function findNotFoundFallback(
       path: SYNTHETIC_NOT_FOUND_PATH,
       component: layout.record.notFoundComponent as RouteComponent,
     }
+
     return [...layout.chain, syntheticLeaf]
   }
 
@@ -1473,6 +1553,7 @@ function findNotFoundFallback(
       path: SYNTHETIC_NOT_FOUND_PATH,
       component: page.record.notFoundComponent as RouteComponent,
     }
+
     return [syntheticChromeLayout, syntheticLeaf]
   }
 
@@ -1485,6 +1566,7 @@ function countSegments(path: string): number {
   for (let i = 0; i < path.length; i++) {
     if (path.charCodeAt(i) === 47 /* / */ && i + 1 < path.length) count++
   }
+
   return count
 }
 
@@ -1550,6 +1632,7 @@ export function buildPath(pattern: string, params: Record<string, string>): stri
     if (!val) return ''
     return `/${encodeURIComponent(val)}`
   })
+
   return built.replace(/:([^/]+)\*?/g, (match, key) => {
     const val = params[key] ?? ''
     // Splat params contain slashes — don't encode them
@@ -1567,6 +1650,7 @@ export function findRouteByName(name: string, routes: RouteRecord[]): RouteRecor
       if (found) return found
     }
   }
+
   return null
 }
 
@@ -1583,5 +1667,6 @@ export function buildNameIndex(routes: RouteRecord[]): Map<string, RouteRecord> 
     }
   }
   walk(routes)
+
   return index
 }

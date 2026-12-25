@@ -47,12 +47,12 @@ describe('get_api lookup', () => {
   })
 
   // #5101 / #5049: names the scaffolded guidance teaches must resolve.
-  it('finds the Plain Mode markers through core/plain, and the theme script exports', () => {
+  it('finds the Plain Mode markers through core/plain, and the colour mode exports', () => {
     for (const symbol of ['state', 'state.raw', 'state.from', 'derived', 'derived.from', 'signalOf']) {
       expect(lookup.find('@pyreon/core/plain', symbol)?.key, symbol).toMatch(/^core\//)
     }
-    for (const symbol of ['themeScript', 'themeScriptCspHash', 'setSSRThemeDefault']) {
-      expect(lookup.find('zero', symbol)?.key, symbol).toMatch(/^zero\/theme /)
+    for (const symbol of ['colorModeScript', 'colorModeScriptCspHash', 'setSSRColorModeDefault']) {
+      expect(lookup.find('zero', symbol)?.key, symbol).toMatch(/^zero\/colorMode /)
     }
     expect(lookup.find('store', 'setStoreRegistryProvider')?.entry.example).not.toContain('?? new Map()')
   })

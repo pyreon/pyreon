@@ -18,6 +18,7 @@
  */
 import { h } from '@pyreon/core'
 import { mount } from '@pyreon/runtime-dom'
+import { expectCleanUpdate } from '@pyreon/test-utils'
 import { writable } from '../index'
 import { jsx } from '../jsx-runtime'
 
@@ -60,7 +61,7 @@ describe('a store write after unmount', () => {
 
     // The write that arrives too late — a resolved fetch, a websocket frame,
     // a timer. It must be a no-op for this component rather than an error.
-    expect(() => store.set(1)).not.toThrow()
+    expectCleanUpdate(() => store.set(1))
     await tick()
     expect(renders, 'an unmounted component must not re-render').toBe(afterMount)
   })

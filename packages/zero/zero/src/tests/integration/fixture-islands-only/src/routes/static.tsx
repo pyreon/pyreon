@@ -1,4 +1,4 @@
-import { RouterLink, useLoaderData } from '@pyreon/router'
+import { Link, useLoaderData } from '@pyreon/router'
 import { island } from '@pyreon/server/client'
 
 // Islands-only: static HTML plus its islands. The browser never starts the
@@ -17,9 +17,9 @@ export default function StaticPage() {
     <main data-testid="static-page" data-route-module="STATIC_ROUTE_MODULE_MARKER">
       <h1>{data()?.title}</h1>
       <Counter />
-      <RouterLink to="/" data-testid="to-app">
+      <Link to="/" data-testid="to-app">
         home
-      </RouterLink>
+      </Link>
     </main>
   )
 }

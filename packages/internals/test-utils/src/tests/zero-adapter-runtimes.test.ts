@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
+  invokeIsolated,
   renderProblems,
   runtimeProblems,
   vercelOutputProblems,
@@ -61,6 +62,24 @@ describe('zero-adapter-runtimes — Vercel Build Output API v3', () => {
     const p = vercelOutputProblems(vercelTree({ routes: [{ src: '(', destination: '/ssr' }] }), EOL, TODAY)
     expect(p.join()).toContain('not a valid regex')
     expect(p.join()).toContain('unknown key "destination"')
+  })
+})
+
+describe('zero-adapter-runtimes — a Vercel Node function, called by the rule of the launcher', () => {
+  const PAGE = '<i data-pyreon-router-view></i><script>__PYREON_LOADER_DATA__</script><script src="/assets/index-a1.js"></script>'
+  const invoke = (exported: string): void => {
+    const func = join(vercelTree(), 'functions/ssr.func')
+    writeFileSync(join(func, 'package.json'), '{ "type": "module" }')
+    writeFileSync(join(func, 'index.js'), `const answer = async (req) => new Response(req.url.endsWith('/posts') ? ${JSON.stringify(PAGE)} : '')\nexport default ${exported}`)
+    invokeIsolated(func, 'index.js', 'vercel')
+  }
+
+  it('an export with `fetch` answers with its Response', () => {
+    expect(() => invoke('{ fetch: answer }')).not.toThrow()
+  })
+
+  it('a plain function that returns a Response is refused', () => {
+    expect(() => invoke('answer')).toThrow('has no export with `fetch`')
   })
 })
 

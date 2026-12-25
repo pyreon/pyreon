@@ -23,6 +23,7 @@ export default defineManifest({
     'Reactive flow diagrams for Pyreon. Signal-native nodes and edges, pan/zoom via pointer events, ' +
     'auto-layout from a lazy-loaded built-in engine. No elkjs, no D3.',
   category: 'browser',
+  multiplatform: { tier: 'service-backend', rationale: 'One API with a web engine and a Swift/Kotlin port.' },
   peerDeps: ['@pyreon/runtime-dom'],
   features: [
     'createFlow<TData> generic over node data shape',

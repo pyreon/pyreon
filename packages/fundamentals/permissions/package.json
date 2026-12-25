@@ -1,6 +1,6 @@
 {
   "name": "@pyreon/permissions",
-  "version": "0.59.0",
+  "version": "0.60.1",
   "description": "Reactive permissions for Pyreon \u2014 type-safe, signal-driven, universal",
   "license": "MIT",
   "homepage": "https://github.com/pyreon/pyreon/tree/main/packages/fundamentals/permissions#readme",
@@ -47,8 +47,8 @@
     "bench:casl": "bun ../../../scripts/bench/folded.ts bench/permissions-bench.ts"
   },
   "peerDependencies": {
-    "@pyreon/core": "workspace:^",
-    "@pyreon/reactivity": "workspace:^",
+    "@pyreon/core": "workspace:*",
+    "@pyreon/reactivity": "workspace:*",
     "@pyreon/native-compiler": "workspace:^"
   },
   "peerDependenciesMeta": {

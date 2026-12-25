@@ -5,7 +5,8 @@ import { h } from '@pyreon/core'
 import { useQuery, useQueryClient } from '@pyreon/query'
 import { waitFor } from '@testing-library/dom'
 import { describe, expect, it } from 'vitest'
-import { createTestQueryClient, renderWithQueryClient } from '../query'
+import { render, renderHook } from '../index'
+import { createTestQueryClient, withQueryClient } from '../query'
 
 function Todos() {
   const query = useQuery(() => ({
@@ -42,42 +43,36 @@ describe('createTestQueryClient', () => {
   })
 })
 
-describe('renderWithQueryClient', () => {
+describe('withQueryClient', () => {
   it('provides a fresh isolated client per call', () => {
-    let seenA: unknown
-    let seenB: unknown
-    const a = renderWithQueryClient(<ClientProbe onClient={(c) => (seenA = c)} />)
-    const b = renderWithQueryClient(<ClientProbe onClient={(c) => (seenB = c)} />)
-    expect(seenA).toBe(a.client)
-    expect(seenB).toBe(b.client)
+    const seen: unknown[] = []
+    const a = withQueryClient()
+    const b = withQueryClient()
+    for (const query of [a, b]) render(<ClientProbe onClient={(c) => seen.push(c)} />, { wrap: [query] })
+    expect(seen).toEqual([a.client, b.client])
     expect(a.client).not.toBe(b.client)
   })
 
   it('a useQuery under the provider resolves against the test client', async () => {
-    const { container } = renderWithQueryClient(<Todos />)
+    const { container } = render(<Todos />, { wrap: [withQueryClient()] })
     await waitFor(() => {
       expect(container.textContent).toContain('write tests')
     })
   })
 
-  it('setQueryData passthrough seeds/patches the cache', () => {
-    const { client, setQueryData } = renderWithQueryClient(<div />)
-    setQueryData(['todos'], [{ id: 1 }])
-    expect(client.getQueryData(['todos'])).toEqual([{ id: 1 }])
+  it('its client is there before the tree: seeded data is on the first render', () => {
+    const query = withQueryClient()
+    query.client.setQueryData(['todos'], [{ id: 1, title: 'seeded' }])
+    expect(render(<Todos />, { wrap: [query] }).container.textContent).toBe('seeded')
   })
 
-  it('accepts a pre-seeded client', () => {
+  it('takes your own client', () => {
     const client = createTestQueryClient()
-    client.setQueryData(['n'], 42)
-    const { client: returned } = renderWithQueryClient(<div />, { client })
-    expect(returned).toBe(client)
-    expect(returned.getQueryData(['n'])).toBe(42)
+    expect(withQueryClient(client).client).toBe(client)
   })
 
-  it('composes an outer wrapper', () => {
-    const { container } = renderWithQueryClient(<span>inner</span>, {
-      wrapper: (children) => <section data-outer="1">{children}</section>,
-    })
-    expect(container.querySelector('[data-outer="1"]')!.textContent).toBe('inner')
+  it('goes around a hook too', () => {
+    const query = withQueryClient()
+    expect(renderHook(() => useQueryClient(), { wrap: [query] }).result.current).toBe(query.client)
   })
 })

@@ -57,18 +57,18 @@ describe('gen-docs — code snapshot', () => {
       })
       // binding.dispose() on unmount
 
-      // Lazy-load a language grammar:
-      await loadLanguage('python')
+      // Load a grammar ahead of time, so that the first editor has its colours at once:
+      await loadLanguage('typescript')
 
       // Tabbed editor — build an instance with createTabbedEditor, then mount it
       // via the component's \`instance\` prop (each Tab uses \`name\`, not \`label\`):
       const tabbed = createTabbedEditor({
         tabs: [
           { id: 'main', name: 'main.ts', language: 'typescript', value: 'export {}' },
-          { id: 'styles', name: 'styles.css', language: 'css', value: 'body {}' },
+          { id: 'config', name: 'config.json', language: 'json', value: '{}' },
         ],
       })
-      tabbed.openTab({ id: 'readme', name: 'README.md', language: 'markdown', value: '# Hi' })
+      tabbed.openTab({ id: 'notes', name: 'notes.txt', value: 'Hi' })
       <TabbedEditor instance={tabbed} style="height: 500px" />
       \`\`\`
 
@@ -86,7 +86,7 @@ describe('gen-docs — code snapshot', () => {
       >
       > **Lifecycle is user-owned**: \`<CodeEditor>\` does NOT auto-dispose the instance on unmount — the instance is user-owned and may be remounted (TabbedEditor, route revisits). Call \`editor.dispose()\` yourself when the instance is done for good.
       >
-      > **ruby / shell grammars**: \`ruby\` and \`shell\` highlighting come from \`@codemirror/legacy-modes\` (an optionalDependency). It installs by default; if your package manager skips optional deps, those two fall back to plain-text (empty extension) rather than throwing.
+      > **Grammars**: The grammars of JavaScript, TypeScript, JSX, TSX and JSON install with the package. Every other language needs its own package and \`registerLanguage\`, or \`@pyreon/code/languages-all\`. A language without its grammar shows as plain text, with a warning in development.
       "
     `)
   })

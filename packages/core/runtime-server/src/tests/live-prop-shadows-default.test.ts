@@ -6,7 +6,7 @@ import { renderToStream, renderToString } from '../index'
 // The live prop wins whenever it is non-nullish; a nullish one leaves the
 // default in place.
 async function streamed(node: ReturnType<typeof h>): Promise<string> {
-  const reader = renderToStream(node).getReader()
+  const reader = renderToStream(node).pipeThrough(new TextDecoderStream()).getReader()
   let out = ''
   for (;;) {
     const { done, value } = await reader.read()

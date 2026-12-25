@@ -43,12 +43,13 @@ A list page, a detail page, typed loader data, parsed search params and a 404 fo
 import { For } from '@pyreon/core'
 import {
   createRouter,
+  defineSearch,
   notFound,
-  RouterLink,
+  Link,
   RouterProvider,
   RouterView,
   useLoaderData,
-  useValidatedSearch,
+  useSearch,
 } from '@pyreon/router'
 import type { LoaderContext, LoaderData } from '@pyreon/router'
 import { mount } from '@pyreon/runtime-dom'
@@ -57,17 +58,16 @@ type Post = { id: number; title: string; body: string }
 
 type PostsSearch = { page: number; sort: 'newest' | 'oldest' }
 
-function parsePostsSearch(raw: Record<string, string>): PostsSearch {
+const postsSearch = defineSearch((raw): PostsSearch => {
   const page = Number(raw.page)
   return {
     page: Number.isInteger(page) && page > 0 ? page : 1,
     sort: raw.sort === 'oldest' ? 'oldest' : 'newest',
   }
-}
+})
 
-async function postsLoader({ query, signal }: LoaderContext) {
-  const { page, sort } = parsePostsSearch(query)
-  const res = await fetch(`/api/posts?page=${page}&sort=${sort}`, { signal })
+async function postsLoader({ search, signal }: LoaderContext<typeof postsSearch>) {
+  const res = await fetch(`/api/posts?page=${search.page}&sort=${search.sort}`, { signal })
   if (!res.ok) throw new Error(`Posts: HTTP ${res.status}`)
   return (await res.json()) as Post[]
 }
@@ -95,7 +95,7 @@ function NotFoundPage() {
 
 function PostsPage() {
   const posts = useLoaderData<LoaderData<typeof postsLoader>>()
-  const search = useValidatedSearch<PostsSearch>()
+  const search = useSearch<typeof postsSearch>()
   return (
     <section>
       <p>
@@ -105,12 +105,12 @@ function PostsPage() {
         <For each={posts()} by={(p) => p.id}>
           {(p) => (
             <li>
-              <RouterLink to={`/posts/${p.id}`}>{p.title}</RouterLink>
+              <Link to={`/posts/${p.id}`}>{p.title}</Link>
             </li>
           )}
         </For>
       </ul>
-      <RouterLink to={`/posts?page=${search().page + 1}&sort=${search().sort}`}>Next page</RouterLink>
+      <Link to={`/posts?page=${search().page + 1}&sort=${search().sort}`}>Next page</Link>
     </section>
   )
 }
@@ -136,7 +136,7 @@ const router = createRouter({
         {
           path: 'posts',
           component: PostsPage,
-          validateSearch: parsePostsSearch,
+          search: postsSearch,
           loader: postsLoader,
         },
         { path: 'posts/:id', component: PostPage, loader: postLoader },
@@ -153,13 +153,15 @@ mount(
 )
 ```
 
+*Updated for Pyreon 0.60. Up to 0.59 there is no `defineSearch`, and the route's `search`, `useSearch` and `Link` are called `validateSearch`, `useValidatedSearch` and `RouterLink`. `pyreon upgrade` rewrites them.*
+
 Four decisions in it carry over to any router.
 
 **Parse params where they enter.** `postLoader` throws `notFound()` for any id that is not a positive integer. Without it, `/posts/banana` sends `NaN` to your API and the user gets an error page; with it, the router renders the nearest `notFoundComponent` and a server render answers 404.
 
 **Derive the data type from the loader.** `LoaderData<typeof postLoader>` unwraps the loader's return type, so changing what the loader returns breaks the build of every page that reads it. A hand-written `useLoaderData<Post>()` drifts silently.
 
-**Parse search params once.** `validateSearch` runs `parsePostsSearch` on every navigation and `useValidatedSearch` reads the result. The loader runs the same function on the raw query, so a bad `?page=-3` becomes page 1 everywhere. You can pass a Zod schema's `.parse`, or `(raw) => v.parse(schema, raw)` with Valibot, instead of a hand-written function.
+**Parse search params once.** The route's `search` runs on every navigation, `useSearch` reads the result, and the loader gets the same result as `ctx.search`, so a bad `?page=-3` becomes page 1 everywhere. Instead of a hand-written function, `defineSearch` also takes a Zod or Valibot schema as it is.
 
 **Key the loader on what it reads.** This one has a symptom worth knowing.
 
@@ -167,7 +169,7 @@ Four decisions in it carry over to any router.
 
 **Symptom:** you click "Next page", the URL and the page number change, and the list shows the same posts.
 
-The router served a cached result whose key did not include the query. Pyreon's router caches loader results for five minutes by default, keyed by path, params and the query parameters the loader reads (`page` and `sort` above, through `parsePostsSearch(query)`), so `?page=2` runs the loader again while `?page=2&utm_source=x` reuses the cached page 2. Older Pyreon versions keyed on path and params only, and a `loaderKey` that includes what the loader reads was required. (`gcTime: 0` turns the cache off for a route instead.)
+The router served a cached result whose key did not include the query. Pyreon's router caches loader results for five minutes by default, keyed by path, params and the checked `search` of the route (`page` and `sort` above), so `?page=2` runs the loader again while `?page=2&utm_source=x` reuses the cached page 2. Older Pyreon versions keyed on path and params only, and a `loaderKey` that includes what the loader reads was required. (`gcTime: 0` turns the cache off for a route instead.)
 
 In any framework that caches route data, find out its cache key before a loader reads the query.
 
@@ -191,7 +193,7 @@ Related: `useParams()` is a snapshot. Pages are remounted when their params chan
 
 ## How do I make links type-safe?
 
-Register your routes, and `<RouterLink to>` rejects a misspelled internal path while still accepting dynamic strings and external URLs:
+Register your routes, and `<Link to>` rejects a misspelled internal path while still accepting dynamic strings and external URLs:
 
 ```ts
 declare module '@pyreon/router' {
@@ -226,7 +228,7 @@ import { redirect } from '@pyreon/router'
 import type { LoaderContext } from '@pyreon/router'
 
 export async function serverLoader({ request }: LoaderContext) {
-  const sid = /(?:^|;\s*)sid=([^;]+)/.exec(request?.headers.get('cookie') ?? '')?.[1]
+  const sid = /(?:^|; ?)sid=([^;]+)/.exec(request?.headers.get('cookie') ?? '')?.[1]
   // Look the session up in your own session service.
   const res = sid ? await fetch(`http://127.0.0.1:4000/sessions/${encodeURIComponent(sid)}`) : null
   const session = res?.ok ? ((await res.json()) as { name: string; role: string }) : null
@@ -242,7 +244,7 @@ On a server render this is an HTTP redirect before any HTML is written.
 - [ ] Every param is parsed in the loader, and a bad value throws `notFound()`.
 - [ ] Pages read loader data as `LoaderData<typeof loader>`, never a hand-written type.
 - [ ] Search params go through one parser, shared by the route and its loader.
-- [ ] A loader reads the query through `ctx.query` (or has a `loaderKey`), so its cache key covers what it reads.
+- [ ] The route has a `search` and its loader reads `ctx.search`, so the cache key covers what the loader reads.
 - [ ] Path strings live in one place; `useRoute<'…'>()` is treated as a claim.
 - [ ] Routes are registered, so a misspelled link fails to compile.
 - [ ] Protected data is gated in a server loader; guards only shape navigation.

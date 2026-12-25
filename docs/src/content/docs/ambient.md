@@ -35,28 +35,51 @@ Peer dependencies: `@pyreon/core` and `@pyreon/reactivity`, both required (the e
 
 ## Locale and time zone
 
-Resolution order, for both: the nearest `provide*` in the component tree, then the app default from `set*`, then the runtime's (`navigator.language` in the browser, the runtime default on a server). Every read is reactive, so a format in JSX or an effect updates when the value changes.
+Resolution order, for both: the nearest **locale source** in the component tree, then the app default from `set*`, then the runtime's (`navigator.language` in the browser, the runtime default on a server). Every read is reactive, so a format in JSX or an effect updates when the value changes.
+
+The locale source is one slot in `@pyreon/core` (`provideLocaleSource` / `useLocaleSource`), the same pattern as the colour mode: whichever package owns the locale provides it, and every reader follows it without depending on that package. `provideLocale` and `provideTimeZone` here are two of its providers. `useTimeAgo` from `@pyreon/hooks` follows the source too, and stays English without one: it does not read `setLocale` or the runtime's locale. With no provider the server and the browser each use their own default, which can differ: provide the same locale on both sides. That includes an app that sets `<html lang>` itself, because the formatters do not read the attribute. If the server writes `lang="de"`, also call `provideLocale('de')` in the root component, on the server and in the browser.
 
 ```ts
 // @check
 import { locale, setLocale, setTimeZone, timeZone } from '@pyreon/ambient'
 
 setLocale('cs-cz')
-locale() // 'cs-CZ': tags are canonicalised, and a malformed tag throws a [Pyreon] error that says how to fix it
+locale() // 'cs-CZ': tags are canonicalised, and setLocale throws a [Pyreon] error for a malformed one
 setTimeZone('Europe/Prague')
 timeZone() // 'Europe/Prague'
 ```
 
-`provideLocale` and `provideTimeZone` scope a subtree (owner-based on the client) or, on a server, one request. They take a value or an accessor, which is tracked: this is the seam `@pyreon/i18n` calls with `provideLocale(() => i18n.locale())`.
+`provideLocale` and `provideTimeZone` scope a subtree (owner-based on the client) or, on a server, one request. They take a value or an accessor, which is tracked. A nested `provideLocale` keeps the outer time zone.
 
 ```tsx
 import { provideLocale, provideTimeZone } from '@pyreon/ambient'
+import { signal } from '@pyreon/reactivity'
+
+const lang = signal('cs')
 
 function Root(props: { children?: unknown }) {
-  provideLocale(() => i18n.locale())
+  provideLocale(() => lang())
   provideTimeZone('Europe/Prague')
 
-  return props.children
+  return () => props.children
+}
+```
+
+The provided tag and zone are checked once, in core, so every reader gets the same value and a value from a cookie cannot break a render. Tags are put into canonical form (`de_DE` and `DE-de` read as `de-DE`). A malformed tag reads as `en`, and an unknown or empty zone as `UTC`, with a warning in development. Valid does not mean supported: match a visitor's tag against your own list before it chooses a message file. `setLocale` and `setTimeZone`, which run only in the browser, throw instead.
+
+`locale()` and `timeZone()` look the source up when they are called. JSX and `effect` restore the component's context, so they follow a switch. A `computed` does not: when it is first read outside a component (an event handler, a test) it misses the provided source ([#5360](https://github.com/pyreon/pyreon/issues/5360)). In a `computed`, capture the source in the component's setup and read its accessor:
+
+```tsx
+import { locale } from '@pyreon/ambient'
+import { useLocaleSource } from '@pyreon/core'
+import { computed } from '@pyreon/reactivity'
+
+function Price(props: { value: number }) {
+  const source = useLocaleSource()
+  const tag = source?.locale ?? locale
+  const text = computed(() => new Intl.NumberFormat(tag()).format(props.value))
+
+  return <span>{text()}</span>
 }
 ```
 

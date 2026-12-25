@@ -5,7 +5,7 @@ description: "65 signal-based hooks: state (useToggle/useCounter/usePrevious/use
 
 > **Generated** from `hooks`'s `src/manifest.ts` — the same source that powers `llms.txt` and MCP `get_api`. Do not edit this page by hand; edit the manifest. For the conceptual guide, see [hooks](/docs/hooks).
 
-Signal-based hooks for Pyreon — 65 reactive primitives covering state, DOM, responsive, timing, interaction, data, and composition. Every hook is SSR-safe (browser API access guarded), self-cleaning (registers `onUnmount` for listeners/observers/timers), and signal-native: hooks return `Signal<T>` / `Computed<T>` accessors, never plain values, so consumers compose with `effect`/`computed` without re-bridging. `useControllableState` is the canonical controlled/uncontrolled pattern used by every `@pyreon/ui-primitives` component — never reimplement the `isControlled + signal + getter` shape by hand.
+Signal-based hooks for Pyreon — 65 reactive primitives covering state, DOM, responsive, timing, interaction, data, and composition. Every hook is SSR-safe (browser API access guarded), self-cleaning (registers `onUnmount` for listeners/observers/timers), and signal-native: a value that can change is a signal, an accessor or a property that reads one, so consumers compose with `effect`/`computed` without re-bridging. `useControllableState` is the canonical controlled/uncontrolled pattern used by every `@pyreon/ui-primitives` component — never reimplement the `isControlled + signal + getter` shape by hand.
 
 ## Multiplatform
 
@@ -25,7 +25,7 @@ See [Multiplatform](/docs/multiplatform) for the capability matrix and [Multipla
 - Responsive: useBreakpoint, useMediaQuery, useColorScheme, useSizeClass, useReducedMotion
 - Timing: useDebouncedValue, useDebouncedCallback, useThrottledCallback, useInterval, useTimeout, useTimeAgo
 - Interaction: useClipboard, useHaptics, useShare, useLinking, useNotifications, useBiometrics, useDialog, useKeyboard, useOnline, useDocumentVisibility, useIdle
-- Data: useFetch — thin reactive JSON fetch (&#123; data, error, isPending, refetch &#125;); the web half of the multiplatform useFetch contract
+- Data: useFetch — thin reactive JSON fetch (&#123; data, error, pending, refetch &#125;); the web half of the multiplatform useFetch contract
 - Composition: useMergedRef, useUpdateEffect, useIsomorphicLayoutEffect
 - Every hook is SSR-safe and auto-cleans on unmount
 - Signal-native return shapes — compose with `effect` / `computed` without re-bridging
@@ -77,7 +77,7 @@ useInfiniteScroll(() => loadMore(), { threshold: 200, hasMore: () => more() })
 useFocusTrap(() => modalEl)                // traps Tab inside the element while it's present (null = inert)
 const scroll = useScrollLock()             // scroll.lock() / scroll.unlock() — one hold on the page lock shared with @pyreon/core lockScroll
 
-// 5. Responsive — driven by theme breakpoints, NOT raw media queries.
+// 5. Responsive — a breakpoint name, or the answer to one media query.
 const bp = useBreakpoint()                 // () => string — active breakpoint name ('xs'|'sm'|'md'|'lg'|'xl')
 const isMobile = useMediaQuery('(max-width: 640px)')
 const colorScheme = useColorScheme()       // Signal<'light' | 'dark'> from prefers-color-scheme
@@ -104,13 +104,13 @@ const notifs = useNotifications()           // local notification: notifs.notify
 // 8. Composition primitives.
 const merged = useMergedRef(localRef, props.ref)   // forward ref + capture local
 useUpdateEffect(() => value(), (v) => save(v))     // watch-style (source, cb); skips first run
-useIsomorphicLayoutEffect(() => measure())          // useLayoutEffect on client, no-op on SSR
+useIsomorphicLayoutEffect(() => queueMicrotask(measure))   // another name for onMount
 
 // 9. More state + lifecycle.
 const { count, inc, dec, reset } = useCounter(0, { min: 0, max: 10 })  // numeric counter, clamped
 const { position } = useWindowScroll()     // Signal<{ x, y }> scroll offset + scrollTo()
 const visibility = useDocumentVisibility()  // Signal<'visible' | 'hidden'> — pause work when hidden
-const idle = useIdle(30_000)               // Signal<boolean> — true after 30s of no activity
+const idle = useIdle({ timeoutMs: 30_000 })               // Signal<boolean> — true after 30s of no activity
 ```
 
 ## Exports
@@ -128,13 +128,13 @@ const idle = useIdle(30_000)               // Signal<boolean> — true after 30s
 | [`useBreakpoint`](#usebreakpoint-hook) | hook | Returns a reactive accessor for the currently active breakpoint NAME (`() => string` — e.g. |
 | [`useDebouncedValue`](#usedebouncedvalue-hook) | hook | Returns a debounced signal that only updates after `delayMs` of source-signal idle. |
 | [`useFetch`](#usefetch-hook) | hook | Thin reactive JSON fetch matching the multiplatform `useFetch<T>(url)` contract — the SAME call in a shared `.tsx`… |
-| [`useClipboard`](#useclipboard-hook) | hook | `navigator.clipboard.writeText` wrapped with a reactive `copied` flag that auto-resets after `options.timeout` ms… |
+| [`useClipboard`](#useclipboard-hook) | hook | `navigator.clipboard.writeText` wrapped with a reactive `copied` flag that auto-resets after `options.timeoutMs` ms… |
 | [`useDialog`](#usedialog-hook) | hook | Native `<dialog>` element wrapper. |
 | [`useTimeAgo`](#usetimeago-hook) | hook | Reactive "5 minutes ago" / "in 2 hours" relative-time string. |
 | [`useInfiniteScroll`](#useinfinitescroll-hook) | hook | `IntersectionObserver`-based infinite loading. |
 | [`useMergedRef`](#usemergedref-hook) | hook | Combine multiple refs into a single callback ref — used when forwarding `props.ref` while also keeping a local ref to… |
 | [`useUpdateEffect`](#useupdateeffect-hook) | hook | Watch-style effect that skips the initial run — tracks `source` and fires `callback(newVal, oldVal)` only when… |
-| [`useIsomorphicLayoutEffect`](#useisomorphiclayouteffect-hook) | hook | Runs a layout-phase effect on the client (synchronous, before paint) and a no-op on the server. |
+| [`useIsomorphicLayoutEffect`](#useisomorphiclayouteffect-hook) | hook | Another name for `onMount`: runs once, in the browser, and not on the server. |
 | [`useCounter`](#usecounter-hook) | hook | Reactive numeric counter — the numeric companion to useToggle. |
 | [`useWindowScroll`](#usewindowscroll-hook) | hook | Track the window scroll offset reactively via a passive `scroll` listener (auto-removed on unmount), plus an SSR-safe… |
 | [`useDocumentVisibility`](#usedocumentvisibility-hook) | hook | Track the Page Visibility state (`document.visibilityState`) reactively — `"hidden"` when the tab is… |
@@ -146,7 +146,7 @@ const idle = useIdle(30_000)               // Signal<boolean> — true after 30s
 | [`useColorScheme`](#usecolorscheme-hook) | hook | Reactive OS color-scheme accessor — `computed` over `(prefers-color-scheme: dark)` (wraps `useMediaQuery`). |
 | [`useSizeClass`](#usesizeclass-hook) | hook | Reactive size-class accessor — `computed` over `(min-width: 600px)` (wraps `useMediaQuery`), mapping wide → `'regular'`,… |
 | [`useReducedMotion`](#usereducedmotion-hook) | hook | Reactive accessor for `(prefers-reduced-motion: reduce)` (a thin `useMediaQuery` wrapper). |
-| [`useOnline`](#useonline-hook) | hook | Reactive network status accessor — seeded from `navigator.onLine` (or `true` on the server), updated by… |
+| [`useOnline`](#useonline-hook) | hook | Reactive network status accessor — seeded from `navigator.onLine` (`true` on the server), updated by `online`/`offline`… |
 | [`useDeviceInfo`](#usedeviceinfo-hook) | hook | Describe the device — platform branching, real screen geometry, device context for analytics. |
 | [`useSafeArea`](#usesafearea-hook) | hook | The safe-area insets of the current display — notch / Dynamic Island, home indicator, gesture bar, rounded corners. |
 | [`useSpeech`](#usespeech-hook) | hook | Speak text aloud — `speechSynthesis` on the web, `AVSpeechSynthesizer` on iOS, `TextToSpeech` on Android. |
@@ -259,10 +259,10 @@ function MyToggle(props: { checked?: boolean; defaultChecked?: boolean; onChange
 ### `useEventListener` `hook`
 
 ```ts
-<K extends keyof WindowEventMap>(event: K, handler: (e: WindowEventMap[K]) => void, options?: boolean | AddEventListenerOptions, target?: () => EventTarget | null) => void
+<K extends keyof WindowEventMap>(event: K, handler: (e: WindowEventMap[K]) => void, options?: boolean | (AddEventListenerOptions & { target?: EventTarget | (() => EventTarget | null) })) => void
 ```
 
-Register a DOM event listener with automatic cleanup on unmount. Signature is `(event, handler, options?, target?)` — event FIRST, and `target` is the optional last argument, a getter resolved ONCE at setup (defaults to `window`). Use this instead of raw `addEventListener` in primitives — never `addEventListener` / `removeEventListener` directly in component code (the cleanup is the hook's whole job). SSR-safe: no-ops on the server.
+Register a DOM event listener with automatic cleanup on unmount. Signature is `(event, handler, options?)` — event FIRST; `target` in the options is where to listen, an element or a getter resolved ONCE at setup (defaults to `window`). Use this instead of raw `addEventListener` in primitives — never `addEventListener` / `removeEventListener` directly in component code (the cleanup is the hook's whole job). SSR-safe: no-ops on the server.
 
 **Example**
 
@@ -271,14 +271,14 @@ useEventListener('resize', () => layoutSig.set(measure()))
 useEventListener('keydown', (e) => {
   if (e.key === 'Escape') setOpen(false)
 })
-// A specific element via the 4th (target) argument, resolved once at setup:
-useEventListener('click', onDocClick, {}, () => document)
+// A specific element, resolved once at setup:
+useEventListener('click', onDocClick, { target: () => document })
 ```
 
 **Common mistakes**
 
 - Using raw `addEventListener` instead of `useEventListener` — you lose automatic `onUnmount` cleanup
-- Passing the target FIRST (`useEventListener(window, "resize", fn)`) — the signature is event-first; the target is the optional 4th argument
+- Passing the target FIRST (`useEventListener(window, "resize", fn)`) — the signature is event-first; the target is `{ target }` in the options
 - Expecting the `target` getter to re-bind reactively — it is resolved ONCE at setup, so a ref that is still null then falls back to `window`; attach to a stable target or read a ref that is populated by setup time
 
 **See also:** `useClickOutside` · `useKeyboard`
@@ -329,17 +329,17 @@ effect(() => console.log('Box is', size().width, 'x', size().height))
 ### `useFocusTrap` `hook`
 
 ```ts
-(getEl: () => HTMLElement | null, options?: { active?: boolean | (() => boolean); initialFocus?: boolean | string | HTMLElement | (() => HTMLElement | null) } | boolean | (() => boolean)) => void
+(getEl: () => HTMLElement | null, options?: { enabled?: boolean | (() => boolean); initialFocus?: boolean | string | HTMLElement | (() => HTMLElement | null) } | boolean | (() => boolean)) => void
 ```
 
-Trap focus inside the element returned by `getEl()` — Tab/Shift+Tab edge wrapping PLUS focusin containment (a programmatic `.focus()` or mouse click that lands focus outside the container is recaptured back in; Tab-only trapping misses those escapes). Required for modals / drawers / fullscreen overlays to be keyboard-accessible. The getter is read live on every event, so the trap is INERT while `getEl()` returns null — render the trapped element conditionally and it turns on/off with it. Concurrent traps form a scope STACK: only the most recently ACTIVATED trap whose container exists handles events, and deactivating/unmounting it reactivates the one beneath (stacked modals no longer fight over the same Tab) — arm each trap with `active` tied to its open state so the stack tracks OPEN order, not mount order. The optional 2nd argument arms the trap reactively WITHOUT unmounting (`active: () => isOpen()`, or the positional shorthand `useFocusTrap(getEl, () => isOpen())`) and moves focus INTO the container on activation (`initialFocus: true` focuses the `[data-autofocus]` descendant when present, else the first tabbable; or a selector / element / getter; default is no focus move, backward-compatible). Initial focus is placed one microtask after activation, so content revealed by the same write (`hidden={!open()}`, a `<Show>`) is focusable by then. With focus already inside the container, `true` never moves it; a named target (selector / element / getter) moves it only on the first activation or when the activation ran inside a user event at the focused element (a toggle inside the trapped container), and never when focus is already inside that target — so re-arming while the user types in a field leaves the field alone. The focusable query is spec-grade — it includes `contenteditable`, `audio`/`video[controls]`, and `details > summary`; filters `display:none` / `visibility:hidden` / `[hidden]` / `inert` / disabled / zero-size nodes (via `checkVisibility` in real browsers); and orders positive-`tabindex` first. Restoring focus to the trigger on close is a SEPARATE concern — use `useFocusReturn`; making the background actually inert is `useInertOthers`.
+Trap focus inside the element returned by `getEl()` — Tab/Shift+Tab edge wrapping PLUS focusin containment (a programmatic `.focus()` or mouse click that lands focus outside the container is recaptured back in; Tab-only trapping misses those escapes). Required for modals / drawers / fullscreen overlays to be keyboard-accessible. The getter is read live on every event, so the trap is INERT while `getEl()` returns null — render the trapped element conditionally and it turns on/off with it. Concurrent traps form a scope STACK: only the most recently ACTIVATED trap whose container exists handles events, and deactivating/unmounting it reactivates the one beneath (stacked modals no longer fight over the same Tab) — arm each trap with `enabled` tied to its open state so the stack tracks OPEN order, not mount order. The optional 2nd argument arms the trap reactively WITHOUT unmounting (`enabled: () => isOpen()`, or the positional shorthand `useFocusTrap(getEl, () => isOpen())`) and moves focus INTO the container on activation (`initialFocus: true` focuses the `[data-autofocus]` descendant when present, else the first tabbable; or a selector / element / getter; default is no focus move, backward-compatible). Initial focus is placed one microtask after activation, so content revealed by the same write (`hidden={!open()}`, a `<Show>`) is focusable by then. With focus already inside the container, `true` never moves it; a named target (selector / element / getter) moves it only on the first activation or when the activation ran inside a user event at the focused element (a toggle inside the trapped container), and never when focus is already inside that target — so re-arming while the user types in a field leaves the field alone. The focusable query is spec-grade — it includes `contenteditable`, `audio`/`video[controls]`, and `details > summary`; filters `display:none` / `visibility:hidden` / `[hidden]` / `inert` / disabled / zero-size nodes (via `checkVisibility` in real browsers); and orders positive-`tabindex` first. Restoring focus to the trigger on close is a SEPARATE concern — use `useFocusReturn`; making the background actually inert is `useInertOthers`.
 
 **Example**
 
 ```tsx
 // Reactive arming + move focus to the first field on open.
 const modalRef = signal<HTMLElement | null>(null)
-useFocusTrap(() => modalRef(), { active: () => isOpen(), initialFocus: true })
+useFocusTrap(() => modalRef(), { enabled: () => isOpen(), initialFocus: true })
 useFocusReturn(() => isOpen())   // returns focus to the opener on close
 
 // Or the single-arg form: inert while getEl() is null, no focus move.
@@ -348,10 +348,10 @@ useFocusTrap(() => modalRef())
 
 **Common mistakes**
 
-- Keeping the element permanently mounted (e.g. `display: none`) and expecting the trap to disable when hidden — either unmount it (so `getEl()` returns null) or pass `active: () => isOpen()` to disarm without unmounting; visibility alone does not gate it
+- Keeping the element permanently mounted (e.g. `display: none`) and expecting the trap to disable when hidden — either unmount it (so `getEl()` returns null) or pass `enabled: () => isOpen()` to disarm without unmounting; visibility alone does not gate it
 - Expecting the trap to MOVE focus into the container on open — by default it only contains focus. Pass `initialFocus: true` (or a selector / element / getter) to place focus on activation, and pair with `useFocusReturn` to restore it on close
 - Expecting it to also RETURN focus to the trigger on close — that is useFocusReturn; useFocusTrap only contains focus within the container
-- Arming two stacked traps with the default lifetime-`active` — the stack then follows MOUNT order, not open order, so the wrong trap can own focus; tie each trap to its open state (`active: () => isOpen()`)
+- Arming two stacked traps with the default lifetime-`enabled` — the stack then follows MOUNT order, not open order, so the wrong trap can own focus; tie each trap to its open state (`enabled: () => isOpen()`)
 
 **See also:** `useFocusReturn` · `useInertOthers` · `useScrollLock` · `useDialog` · `useClickOutside`
 
@@ -360,10 +360,10 @@ useFocusTrap(() => modalRef())
 ### `useInertOthers` `hook`
 
 ```ts
-(getEl: () => HTMLElement | null, options?: { active?: boolean | (() => boolean) } | boolean | (() => boolean)) => void
+(getEl: () => HTMLElement | null, options?: { enabled?: boolean | (() => boolean) } | boolean | (() => boolean)) => void
 ```
 
-Apply the native `inert` attribute to everything OUTSIDE the element returned by `getEl()` — each ancestor level's sibling subtrees, from the element up to `document.body`. `aria-modal="true"` only TELLS assistive tech the background is inert; this makes it TRUE: the background becomes unfocusable, unclickable, and hidden from the accessibility tree for screen readers AND sighted keyboard users. Cleanup restores EXACTLY the prior state (an element that was already `inert` stays inert), and stacked overlays share a per-element refcount so an inner overlay's cleanup never un-inerts what the outer still needs. Application follows `getEl()` reactively — pass a signal-backed getter and it applies on mount, releases on unmount (ref → null), re-applies on identity change; `active` additionally arms/disarms without unmounting. `script`/`style`/`template`/`link`/`meta` and live regions (`[aria-live]`, `[data-live-announcer]`) are skipped so screen-reader announcements keep working while the overlay is open. Siblings mounted AFTER application (a toast portaled to body) are not retroactively inert-ed. SSR-safe, self-cleaning.
+Apply the native `inert` attribute to everything OUTSIDE the element returned by `getEl()` — each ancestor level's sibling subtrees, from the element up to `document.body`. `aria-modal="true"` only TELLS assistive tech the background is inert; this makes it TRUE: the background becomes unfocusable, unclickable, and hidden from the accessibility tree for screen readers AND sighted keyboard users. Cleanup restores EXACTLY the prior state (an element that was already `inert` stays inert), and stacked overlays share a per-element refcount so an inner overlay's cleanup never un-inerts what the outer still needs. Application follows `getEl()` reactively — pass a signal-backed getter and it applies on mount, releases on unmount (ref → null), re-applies on identity change; `enabled` additionally arms/disarms without unmounting. `script`/`style`/`template`/`link`/`meta` and live regions (`[aria-live]`, `[data-live-announcer]`) are skipped so screen-reader announcements keep working while the overlay is open. Siblings mounted AFTER application (a toast portaled to body) are not retroactively inert-ed. SSR-safe, self-cleaning.
 
 **Example**
 
@@ -372,13 +372,13 @@ const dialogRef = signal<HTMLElement | null>(null)
 
 // The dialog renders only while open, so the ref IS the lifecycle:
 useInertOthers(() => dialogRef())
-useFocusTrap(() => dialogRef(), { active: () => isOpen() })
+useFocusTrap(() => dialogRef(), { enabled: () => isOpen() })
 useFocusReturn(() => isOpen())
 ```
 
 **Common mistakes**
 
-- Passing a plain `let` ref captured once instead of a signal-backed getter for a conditionally-rendered element — the hook watches the getter reactively; a non-reactive getter is only sampled at mount / `active` flips, so the application never follows the element. Store the ref in a signal (`ref={el => dialogRef.set(el)}`)
+- Passing a plain `let` ref captured once instead of a signal-backed getter for a conditionally-rendered element — the hook watches the getter reactively; a non-reactive getter is only sampled at mount / `enabled` flips, so the application never follows the element. Store the ref in a signal (`ref={el => dialogRef.set(el)}`)
 - Restoring focus to the trigger SYNCHRONOUSLY in the same flush that closes the overlay — the trigger may still be inert at that point and `.focus()` silently no-ops; defer the restore a microtask (or use useFocusReturn, and let the element unmount first)
 - Expecting it to also trap Tab — `inert` makes the background unfocusable but the trap semantics (edge wrapping, recapture) are useFocusTrap; use both for a modal
 - Manually removing `inert` from a background element while an overlay is open — the hook's refcount still holds it and the cleanup bookkeeping will disagree; drive visibility through the hook's lifecycle instead
@@ -418,7 +418,7 @@ useFocusTrap(() => dialogRef())            // focus is trapped while the dialog 
 (breakpoints?: Record<string, number>) => () => string
 ```
 
-Returns a reactive accessor for the currently active breakpoint NAME (`() => string` — e.g. `"xs"` / `"sm"` / `"md"` / `"lg"` / `"xl"`), driven by the **theme** breakpoints, not raw media queries — reads `theme.breakpoints` so swapping themes (or unit systems) Just Works. Compare the read against a name; use `useMediaQuery` for one-off arbitrary queries.
+Returns a reactive accessor for the currently active breakpoint NAME (`() => string` — e.g. `"xs"` / `"sm"` / `"md"` / `"lg"` / `"xl"`), from the width of the window. The names start at 0, 576, 768, 992 and 1200 px; pass your own map to use other names and widths. It does not read the theme. Compare the read against a name; use `useMediaQuery` for one-off arbitrary queries.
 
 **Example**
 
@@ -429,7 +429,7 @@ const bp = useBreakpoint()
 
 **Common mistakes**
 
-- Using `useBreakpoint` for a one-off media query like `(prefers-contrast: more)` — `useBreakpoint` reads theme breakpoints only; use `useMediaQuery` for arbitrary media queries
+- Using `useBreakpoint` for a one-off media query like `(prefers-contrast: more)` — `useBreakpoint` knows window widths only; use `useMediaQuery` for arbitrary media queries
 
 **See also:** `useMediaQuery`
 
@@ -462,7 +462,7 @@ effect(() => fetchResults(debouncedSearch()))
 ### `useFetch` `hook`
 
 ```ts
-<T>(url: string, init?: { method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'; headers?: Record<string, string>; body?: string }) => { data: Signal<T | undefined>; error: Signal<unknown>; isPending: Signal<boolean>; refetch: () => void }
+<T>(url: string, init?: { method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'; headers?: Record<string, string>; body?: string }) => { data: Signal<T | undefined>; error: Signal<unknown>; pending: Signal<boolean>; refetch: () => void }
 ```
 
 Thin reactive JSON fetch matching the multiplatform `useFetch<T>(url)` contract — the SAME call in a shared `.tsx` compiles to native `PyreonFetch<T>` containers on iOS (`PyreonHttp` over URLSession in a `.task {}`) and Android (`PyreonHttp` over OkHttp in a `LaunchedEffect`, kotlinx-serialization) via PMTC, while this runs on web. A non-2xx rejects with this hook's own error on all three — `error()?.message` is `[Pyreon] useFetch <url>: HTTP <status>` (the URL as written); `useFetch(endpoint(…))` rejects with `@pyreon/http`'s `HttpError` instead and settles an answer without JSON (204 / empty) with no data, as the endpoint's promise resolves `undefined`. Fires once at component setup (client only — SSR renders the not-yet-loaded state); each `refetch()` aborts the previous in-flight request so a slow stale response can never clobber a fresh one; unmount aborts too. Deliberately thinner than `@pyreon/query`: no cache, no dedup, no retries.
@@ -472,7 +472,7 @@ Thin reactive JSON fetch matching the multiplatform `useFetch<T>(url)` contract 
 ```tsx
 type Quote = { id: number; text: string }
 const quotes = useFetch<Quote[]>('/api/quotes.json')
-<Show when={quotes.isPending}><Text>Loading…</Text></Show>
+<Show when={quotes.pending}><Text>Loading…</Text></Show>
 <For each={() => quotes.data() ?? []} by={(q) => q.id}>{(q) => <Text>{q.text}</Text>}</For>
 ```
 
@@ -493,10 +493,10 @@ const quotes = useFetch<Quote[]>('/api/quotes.json')
 ### `useClipboard` `hook`
 
 ```ts
-(options?: { timeout?: number }) => { copy: (text: string) => Promise<boolean>; copied: () => boolean; text: () => string }
+(options?: { timeoutMs?: number }) => { copy: (text: string) => Promise<boolean>; copied: () => boolean; text: () => string }
 ```
 
-`navigator.clipboard.writeText` wrapped with a reactive `copied` flag that auto-resets after `options.timeout` ms (default 2000). `copy` resolves `true` on success / `false` on failure (never throws). `text()` is the last successfully-copied string. Use the `copied` signal to flash a "Copied!" UI cue without manual timer management.
+`navigator.clipboard.writeText` wrapped with a reactive `copied` flag that auto-resets after `options.timeoutMs` ms (default 2000). `copy` resolves `true` on success / `false` on failure (never throws). `text()` is the last successfully-copied string. Use the `copied` signal to flash a "Copied!" UI cue without manual timer management.
 
 **Example**
 
@@ -507,7 +507,7 @@ const { copy, copied } = useClipboard()
 
 **Common mistakes**
 
-- Passing a bare number (`useClipboard(3000)`) — the argument is an options object: `useClipboard({ timeout: 3000 })`
+- Passing a bare number (`useClipboard(3000)`) — the argument is an options object: `useClipboard({ timeoutMs: 3000 })`
 
 **See also:** `useDialog` · `useOnline`
 
@@ -544,7 +544,7 @@ const dialog = useDialog()
 (date: Date | (() => Date), opts?: UseTimeAgoOptions) => Signal<string>
 ```
 
-Reactive "5 minutes ago" / "in 2 hours" relative-time string. Auto-updates on a sensible interval (every minute under an hour, every hour under a day, etc.) so the UI stays accurate without manual scheduling. Cleans up the interval on unmount.
+Reactive "5 minutes ago" / "in 2 hours" relative-time string. Auto-updates on a sensible interval (every minute under an hour, every hour under a day, etc.) so the UI stays accurate without manual scheduling. The text is in the language of the nearest locale source (an `<I18nProvider>`, `provideLocale`, zero's locale routing) and follows a switch; without one it is English, and `formatter` replaces it. Cleans up the interval on unmount.
 
 **Example**
 
@@ -560,15 +560,15 @@ const sent = useTimeAgo(message.sentAt)
 ### `useInfiniteScroll` `hook`
 
 ```ts
-(onLoadMore: () => void | Promise<void>, opts?: { threshold?: number; loading?: () => boolean; hasMore?: () => boolean; direction?: "up" | "down" }) => { ref: (el: HTMLElement | null) => void; triggered: () => boolean }
+(onLoadMore: () => void | Promise<void>, opts?: { threshold?: number; pending?: () => boolean; hasMore?: () => boolean; direction?: "up" | "down" }) => { ref: (el: HTMLElement | null) => void; triggered: () => boolean }
 ```
 
-`IntersectionObserver`-based infinite loading. Attach the returned `ref` to the SCROLL CONTAINER — the hook injects an invisible sentinel at the boundary; when it scrolls into view, `onLoadMore` fires. `triggered()` reflects whether the sentinel is currently visible. `loading` (skip while a load is in flight) and `hasMore` (stop once the last page is reached) are accessor guards; `threshold` is the px distance from the edge (default 100), `direction` picks the top/bottom boundary (default `down`).
+`IntersectionObserver`-based infinite loading. Attach the returned `ref` to the SCROLL CONTAINER — the hook injects an invisible sentinel at the boundary; when it scrolls into view, `onLoadMore` fires. `triggered()` reflects whether the sentinel is currently visible. `pending` (skip while a load is in flight) and `hasMore` (stop once the last page is reached) are accessor guards; `threshold` is the px distance from the edge (default 100), `direction` picks the top/bottom boundary (default `down`).
 
 **Example**
 
 ```tsx
-const { ref, triggered } = useInfiniteScroll(loadNextPage, { threshold: 200, loading: () => loading(), hasMore: () => hasMore() })
+const { ref, triggered } = useInfiniteScroll(loadNextPage, { threshold: 200, pending: () => loading(), hasMore: () => hasMore() })
 <div ref={ref} style={{ overflowY: 'auto', height: '400px' }}>
   <For each={items()} by={(i) => i.id}>{(item) => <Row data={item} />}</For>
 </div>
@@ -629,15 +629,17 @@ useUpdateEffect(() => value(), (val) => api.save(val))
 (fn: () => void | (() => void)) => void
 ```
 
-Runs a layout-phase effect on the client (synchronous, before paint) and a no-op on the server. Use when you need to read DOM measurements before the next paint without triggering an SSR mismatch warning.
+Another name for `onMount`: runs once, in the browser, and not on the server. To measure an element, wait one microtask.
 
 **Example**
 
 ```tsx
 const ref = signal<HTMLDivElement | null>(null)
 useIsomorphicLayoutEffect(() => {
-  const el = ref()
-  if (el) widthSig.set(el.getBoundingClientRect().width)
+  queueMicrotask(() => {
+    const el = ref()
+    if (el) widthSig.set(el.getBoundingClientRect().width)
+  })
 })
 ```
 
@@ -711,7 +713,7 @@ effect(() => { visibility() === 'hidden' ? pausePolling() : resumePolling() })
 ### `useIdle` `hook`
 
 ```ts
-(timeoutMs?: number, opts?: { events?: readonly string[]; initialState?: boolean }) => () => boolean
+(options?: { timeoutMs?: number; events?: readonly string[]; initialState?: boolean }) => () => boolean
 ```
 
 Reactive user-idle detection — `true` once no activity event (pointer / key / scroll / wheel by default) has fired for `timeoutMs` (default 60000), back to `false` on the next interaction. Every listener and the timer are removed on unmount. Use for auto-logout, "are you still there?" prompts, presence away-status, pausing background work. SSR-safe (listeners register in `onMount`).
@@ -719,7 +721,7 @@ Reactive user-idle detection — `true` once no activity event (pointer / key / 
 **Example**
 
 ```tsx
-const idle = useIdle(30_000)
+const idle = useIdle({ timeoutMs: 30_000 })
 effect(() => { if (idle()) showAwayBanner() })
 ```
 
@@ -906,7 +908,7 @@ const reduced = useReducedMotion()
 useOnline() => () => boolean
 ```
 
-Reactive network status accessor — seeded from `navigator.onLine` (or `true` on the server), updated by `online`/`offline` window events. SSR-safe (guards on `isClient`); listeners auto-removed via `onCleanup`.
+Reactive network status accessor — seeded from `navigator.onLine` (`true` on the server), updated by `online`/`offline` window events. SSR-safe (guards on `isClient`); listeners auto-removed via `onCleanup`.
 
 **Example**
 
@@ -1056,7 +1058,7 @@ const o = useScreenOrientation()
 ### `useCamera` `hook`
 
 ```ts
-useCamera() => { capture: () => Promise<string | null>; isAvailable: () => boolean }
+useCamera() => { capture: () => Promise<string | null>; supported: () => boolean }
 ```
 
 Take a photo with the device camera, through the SYSTEM capture UI on every target — `<input capture>` on the web, UIImagePickerController on iOS, an image-capture intent on Android. Mirrors `useImagePicker` exactly, since the two differ only in which system flow they open: `capture()` resolves a URI or `null`, and NEVER rejects — a cancel and an unavailable camera are the same outcome to a caller (no photo). Because the system UI owns the permission prompt, there is no permission plumbing to get subtly different per platform. A CUSTOM in-app viewfinder is deliberately out of scope: an AVCaptureSession layer, a CameraX PreviewView and a `<video>` element are not one thing wearing three hats — reach for `useNativeModule` there, the same escape hatch `useBluetooth` names for GATT.
@@ -1140,7 +1142,7 @@ onMount(() => { void wake.request() })
 ### `useBluetooth` `hook`
 
 ```ts
-useBluetooth() => { available: () => boolean; scanning: () => boolean; devices: () => BluetoothDevice[]; error: () => string; scan: () => void; stopScan: () => void }
+useBluetooth() => { supported: () => boolean; scanning: () => boolean; devices: () => BluetoothDevice[]; error: () => string; scan: () => void; stopScan: () => void }
 ```
 
 Bluetooth DISCOVERY only, on all three targets — Web Bluetooth, CoreBluetooth, and the Android adapter. GATT (connect / read / write a characteristic) is deliberately out of scope: it is where the three platforms stop resembling each other, and a surface that only half-crosses is worse than one that states what it covers. `devices` is FIRST-SEEN order deduped by id, asserted on every target rather than inherited from whatever the platform hands back.
@@ -1149,7 +1151,7 @@ Bluetooth DISCOVERY only, on all three targets — Web Bluetooth, CoreBluetooth,
 
 ```tsx
 const bt = useBluetooth()
-<Show when={() => bt.available()}>
+<Show when={() => bt.supported()}>
   <Button onClick={() => bt.scan()}>Scan</Button>
   <For each={bt.devices()} by={(d) => d.id}>{(d) => <Text>{d.name}</Text>}</For>
 </Show>
@@ -1158,7 +1160,7 @@ const bt = useBluetooth()
 **Common mistakes**
 
 - Expecting a connect/read/write surface — this is discovery only; use `useNativeModule` for GATT, which is genuinely platform-shaped.
-- Calling `scan()` without checking `available()` — it sets `error` and returns rather than throwing, so a missing check reads as a silently empty list.
+- Calling `scan()` without checking `supported()` — it sets `error` and returns rather than throwing, so a missing check reads as a silently empty list.
 - Assuming scanning stops on its own — BLE peripherals advertise continuously; call `stopScan()` or let scope disposal do it, or the radio stays on.
 
 **See also:** `useNativeModule` · `usePermissions`
@@ -1218,10 +1220,10 @@ const prev = usePrevious(() => count())
 ### `useWindowResize` `hook`
 
 ```ts
-useWindowResize(debounceMs?: number) => () => { width: number; height: number }
+useWindowResize(options?: { debounceMs?: number }) => () => { width: number; height: number }
 ```
 
-Reactive window size accessor (default debounce 200ms). Seeded from `window.innerWidth/Height` (or `{0,0}` on the server); a debounced `resize` listener updates it (listener + pending timer cleaned up on unmount).
+Reactive window size accessor (default debounce 200ms). Seeded from `window.innerWidth/Height` (`{ width: 0, height: 0 }` on the server); a debounced `resize` listener updates it (listener + pending timer cleaned up on unmount).
 
 **Example**
 
@@ -1232,7 +1234,7 @@ const size = useWindowResize()
 
 **Common mistakes**
 
-- Expecting real dimensions on the first render / SSR — it seeds `{ width: 0, height: 0 }` on the server and until mount.
+- Showing a value that was read once at setup (`const wide = size().width > 800`) — it does not follow a resize, and on a page the server rendered it is a hydration mismatch. Read it in the JSX, or through a function (`const wide = () => size().width > 800`).
 - Returns an accessor — call `size()`.
 
 **See also:** `useElementSize` · `useWindowScroll` · `useBreakpoint`
@@ -1459,7 +1461,7 @@ const share = useShare()
 useLinking() => { openUrl: (url: string) => void }
 ```
 
-Imperative external-link opener. `openUrl` calls `window.open(url, "_blank", "noopener,noreferrer")` on web and lowers to native `PyreonLinking` under PMTC. SSR-safe.
+Imperative external-link opener. `openUrl` calls `window.open(url, "_blank", "noopener,noreferrer")` on web and lowers to native `PyreonLinking` under PMTC. It opens `http:`, `https:`, `mailto:`, `tel:` and `sms:` URLs on every platform (and, on web, relative paths); any other URL is not opened. SSR-safe.
 
 **Example**
 
@@ -1504,7 +1506,7 @@ notifications.notify('Done', 'Your export is ready')
 ### `useFilePicker` `hook`
 
 ```ts
-useFilePicker() => { pick: (accept?: readonly string[]) => Promise<string | null>; isAvailable: () => boolean }
+useFilePicker() => { pick: (accept?: readonly string[]) => Promise<string | null>; supported: () => boolean }
 ```
 
 Pick a document/file from the device — UIDocumentPickerViewController (iOS), the Storage Access Framework `OpenDocument` (Android), a hidden file input (web). The document sibling of `useImagePicker` (any file — a PDF, a `.csv`, a `.zip` — not just photos), and the THIRD async-result hook: `pick()` returns a `Promise<string | null>` you `await`, resolving a URI string or `null` when the user cancels; it never rejects. `pick(accept)` limits the choice in the `<input accept>` vocabulary — MIME types (`application/pdf`), wildcards (`image/*`), extensions (`.csv`) — mapped to UTTypes on iOS and MIME types on Android; an entry a platform cannot resolve widens that pick to any file rather than hiding the one the user wants. Under PMTC the async-await lowering wraps the awaiting handler in a Swift `Task { … }` / Kotlin `pyreonAsyncScope.launch { … }`. Requires NO storage permission on either native platform — both system pickers run out of process and hand back only the chosen document, so there is no iOS entitlement and no Android runtime permission. Saving/exporting a file is a separate native flow and is intentionally out of scope (tracked follow-up).
@@ -1538,7 +1540,7 @@ const status = signal<'idle' | 'picked' | 'cancelled'>('idle')
 ### `useImagePicker` `hook`
 
 ```ts
-useImagePicker() => { pick: () => Promise<string | null>; isAvailable: () => boolean }
+useImagePicker() => { pick: () => Promise<string | null>; supported: () => boolean }
 ```
 
 Pick an image from the device's photo library — PHPickerViewController (iOS), the Android Photo Picker (`PickVisualMedia`), a hidden file input (web). The SECOND async-result hook (after `useBiometrics`): `pick()` returns a `Promise<string | null>` you `await`, resolving a URI string or `null` when the user cancels; it never rejects. Under PMTC the async-await lowering wraps the awaiting handler in a Swift `Task { … }` / Kotlin `pyreonAsyncScope.launch { … }`. Requires NO photo-library permission on either native platform — both system pickers run out of process and hand back only the chosen asset, so there is no Info.plist usage description and no Android runtime permission to request.
@@ -1603,10 +1605,10 @@ const change = async () => {
 ### `useBiometrics` `hook`
 
 ```ts
-useBiometrics() => { authenticate: (reason: string) => Promise<boolean>; isAvailable: () => boolean }
+useBiometrics() => { authenticate: (reason: string) => Promise<boolean>; supported: () => boolean }
 ```
 
-A biometric authentication gate — Face ID / Touch ID (iOS `LAContext`), BiometricPrompt (Android), feature-detected on the web. The FIRST @pyreon/hooks service with an ASYNC RESULT: `authenticate(reason)` returns a `Promise<boolean>` you `await`. Under PMTC this lowers to the native biometric APIs, and the async-await lowering wraps the awaiting handler in a Swift `Task { … }` / Kotlin `pyreonAsyncScope.launch { … }`. WEB v1: a real assertion is a WebAuthn ceremony (needs a server-issued challenge + a registered credential), so the web `authenticate` resolves `false` and `isAvailable` feature-detects `window.PublicKeyCredential` — native is the primary target.
+A biometric authentication gate — Face ID / Touch ID (iOS `LAContext`), BiometricPrompt (Android), feature-detected on the web. The FIRST @pyreon/hooks service with an ASYNC RESULT: `authenticate(reason)` returns a `Promise<boolean>` you `await`. Under PMTC this lowers to the native biometric APIs, and the async-await lowering wraps the awaiting handler in a Swift `Task { … }` / Kotlin `pyreonAsyncScope.launch { … }`. WEB v1: a real assertion is a WebAuthn ceremony (needs a server-issued challenge + a registered credential), so the web `authenticate` resolves `false` and `supported` feature-detects `window.PublicKeyCredential` — native is the primary target.
 
 **Example**
 
@@ -1634,17 +1636,17 @@ const status = signal<'idle' | 'unlocked' | 'denied'>('idle')
 ### `useGeolocation` `hook`
 
 ```ts
-(options?: { enableHighAccuracy?: boolean; timeout?: number; maximumAge?: number }) => { latitude: number | null; longitude: number | null; accuracy: number | null; error: string | null; isTracking: boolean; start(): void; stop(): void }
+(options?: { enableHighAccuracy?: boolean; timeout?: number; maximumAge?: number }) => { latitude: () => number | null; longitude: () => number | null; accuracy: () => number | null; error: () => string | undefined; isTracking: () => boolean; start(): void; stop(): void }
 ```
 
-Reactive device position, shared across web / iOS / Android — the web half of the hook PMTC has always lowered natively to `PyreonGeolocation`. Returned fields are GETTERS over signals (not plain values, so a component body reading `geo.latitude` re-reads on every access, matching the native `@Observable`/`mutableStateOf` container), and field NAMES mirror the native container exactly so one shared `.tsx` reads the same members on all three targets. `start()` begins `navigator.geolocation.watchPosition`; `stop()` clears it and also runs automatically on unmount. HONEST PLATFORM GAP: `start()` compiles on web and iOS only — Kotlin's native container needs a host closure argument (no default location transport), so `geo.start()` does not compile on Android; the reactive READS (`latitude`/`longitude`/`accuracy`) are shared on all three, only starting the watch is not.
+Reactive device position, shared across web / iOS / Android — the web half of the hook PMTC has always lowered natively to `PyreonGeolocation`. Returned fields are accessors: `geo.latitude()` in JSX, an effect or a computed follows the position, as the native `@Observable`/`mutableStateOf` container does, and field NAMES mirror the native container exactly so one shared `.tsx` reads the same members on all three targets. `start()` begins `navigator.geolocation.watchPosition`; `stop()` clears it and also runs automatically on unmount. HONEST PLATFORM GAP: `start()` compiles on web and iOS only — Kotlin's native container needs a host closure argument (no default location transport), so `geo.start()` does not compile on Android; the reactive READS (`latitude`/`longitude`/`accuracy`) are shared on all three, only starting the watch is not.
 
 **Example**
 
 ```tsx
 const geo = useGeolocation({ enableHighAccuracy: true })
 <Stack>
-  <span>{geo.latitude ?? 'no fix yet'}</span>
+  <span>{geo.latitude() ?? 'no fix yet'}</span>
   <Button onPress={() => geo.start()}>Locate</Button>
 </Stack>
 ```
@@ -1652,7 +1654,7 @@ const geo = useGeolocation({ enableHighAccuracy: true })
 **Common mistakes**
 
 - Calling `geo.start()` on Android in shared code without a `<NativeIOS>`/`<Web>` guard — the Kotlin container needs a registration closure the shared call site does not supply, so it will not compile there until the Android side grows a default transport
-- Destructuring `{ latitude }` at setup instead of reading `geo.latitude` inside JSX/an effect — the fields are getters over signals; destructuring captures the value ONCE and freezes it
+- Reading `geo.latitude()` in the component body — it runs once, before the first fix, so the value stays `null`; read it inside JSX or an effect
 - Forgetting `stop()` is idempotent by design — calling it before `start()`, or twice, is always safe (it also runs automatically on unmount)
 
 **See also:** `useMap` · `useWebSocket` · `useOnline`
@@ -1662,10 +1664,10 @@ const geo = useGeolocation({ enableHighAccuracy: true })
 ### `useMap` `hook`
 
 ```ts
-() => { camera: PyreonMapCamera; markers: PyreonMapMarker[]; selectedMarkerId: string | null; selectedMarker: PyreonMapMarker | null; setCamera(c): void; moveTo(lat, lng, zoom?): void; setMarkers(m[]): void; addMarker(m): void; removeMarker(id): void; selectMarker(id): void }
+() => { camera: () => PyreonMapCamera; markers: () => PyreonMapMarker[]; selectedMarkerId: () => string | null; selectedMarker: () => PyreonMapMarker | null; setCamera(c): void; moveTo(lat, lng, zoom?): void; setMarkers(m[]): void; addMarker(m): void; removeMarker(id): void; selectMarker(id): void }
 ```
 
-Map STATE — camera, markers, selection — shared across web / iOS / Android, mirroring the native `PyreonMapState` container field-for-field. Deliberately NOT a renderer: the actual drawing is MapKit / the Android Maps SDK natively, and on web this hook imposes no mapping-library choice — feed `map.camera`/`map.markers` to Leaflet, MapLibre, Google Maps, or a plain `<svg>`. Semantics worth knowing: `addMarker` UPSERTS by id and preserves the existing list position; `removeMarker` clears the selection if the removed marker was selected; `moveTo` keeps the CURRENT zoom when `zoom` is omitted; `selectedMarker` is DERIVED from `selectedMarkerId`, never stored separately. There is no `error` field by design — the container performs no I/O and cannot fail.
+Map STATE — camera, markers, selection — shared across web / iOS / Android, mirroring the native `PyreonMapState` container field-for-field. Deliberately NOT a renderer: the actual drawing is MapKit / the Android Maps SDK natively, and on web this hook imposes no mapping-library choice — feed `map.camera()`/`map.markers()` to Leaflet, MapLibre, Google Maps, or a plain `<svg>`. Semantics worth knowing: `addMarker` UPSERTS by id and preserves the existing list position; `removeMarker` clears the selection if the removed marker was selected; `moveTo` keeps the CURRENT zoom when `zoom` is omitted; `selectedMarker` is DERIVED from `selectedMarkerId`, never stored separately. There is no `error` field by design — the container performs no I/O and cannot fail.
 
 **Example**
 
@@ -1673,12 +1675,12 @@ Map STATE — camera, markers, selection — shared across web / iOS / Android, 
 const map = useMap()
 map.setCamera({ latitude: 51.5, longitude: -0.12, zoom: 12 })
 map.addMarker({ id: 'a', latitude: 51.5, longitude: -0.12, title: 'Here' })
-<Show when={() => map.selectedMarker}>{(m) => <span>{m.title}</span>}</Show>
+<Show when={() => map.selectedMarker()}>{(m) => <span>{m.title}</span>}</Show>
 ```
 
 **Common mistakes**
 
-- Expecting this hook to render a map — it is pure state; wire `map.camera`/`map.markers` into your mapping library of choice (or MapKit/Android Maps natively)
+- Expecting this hook to render a map — it is pure state; wire `map.camera()`/`map.markers()` into your mapping library of choice (or MapKit/Android Maps natively)
 - Calling `moveTo(lat, lng, 0)` to reset zoom — `0` is a valid zoom value, not "unset"; omit the third argument entirely to keep the current zoom
 - Expecting an `error` field — none exists on any target; the container never performs I/O
 
@@ -1703,7 +1705,7 @@ onMount(() => {
   map.addMarker({ id: 'castle', latitude: 50.0911, longitude: 14.4016, title: 'Prague Castle' })
 })
 <MapView map={map} height={320} />
-<Text>Selected: {map.selectedMarkerId ?? 'none'}</Text>
+<Text>Selected: {map.selectedMarkerId() ?? 'none'}</Text>
 ```
 
 **Common mistakes**
@@ -1718,25 +1720,25 @@ onMount(() => {
 ### `useWebSocket` `hook`
 
 ```ts
-(url: string) => { lastMessage: string | null; messages: string[]; isConnected: boolean; error: string | null; connect(): void; send(text): void; close(): void }
+(url: string) => { lastMessage: () => string | null; messages: () => string[]; isConnected: () => boolean; error: () => string | undefined; connect(): void; send(text): void; close(): void }
 ```
 
-A live TEXT socket, shared across web / iOS / Android, mirroring the native `PyreonWebSocket` container field-for-field (an implicit auto-connect-on-mount is synthesized on native; on web call `connect()` — or read `isConnected`/`lastMessage`, which start at their empty defaults). Getters over signals: `ws.isConnected` re-reads on every access rather than freezing at mount. HONEST LIMITS matching the native container exactly: TEXT frames only (a binary frame is silently ignored — the native side can never produce one); no automatic reconnect/backoff on any target; `messages` grows WITHOUT BOUND like the native `[String]` — a long-lived feed should read `lastMessage` and keep its own bounded history. `error` is a rendered STRING (not an `Error`) to match what the native optional-interpolation can produce.
+A live TEXT socket, shared across web / iOS / Android, mirroring the native `PyreonWebSocket` container field-for-field (an implicit auto-connect-on-mount is synthesized on native; on web call `connect()` — or read `isConnected`/`lastMessage`, which start at their empty defaults). Fields are accessors: read `ws.isConnected()` inside JSX or an effect. HONEST LIMITS matching the native container exactly: TEXT frames only (a binary frame is silently ignored — the native side can never produce one); no automatic reconnect/backoff on any target; `messages` grows WITHOUT BOUND like the native `[String]` — a long-lived feed should read `lastMessage` and keep its own bounded history. `error` is a rendered STRING (not an `Error`) to match what the native optional-interpolation can produce.
 
 **Example**
 
 ```tsx
 const ws = useWebSocket('wss://example.com/chat')
 onMount(() => ws.connect())
-<Show when={() => ws.isConnected}><span>{ws.lastMessage}</span></Show>
+<Show when={() => ws.isConnected()}><span>{ws.lastMessage()}</span></Show>
 <Button onPress={() => ws.send('ping')}>Ping</Button>
 ```
 
 **Common mistakes**
 
 - Sending a binary payload (`ArrayBuffer`/`Blob`) — `send()` is TEXT-only; a binary frame received from the server is silently ignored rather than stringified
-- Rendering `ws.messages` directly for a long-lived feed — it grows without bound on every target; keep your own bounded history and read `lastMessage` for the latest
-- Expecting automatic reconnect after a drop — none exists on web OR native; wire your own retry against `ws.error`/`ws.isConnected`
+- Rendering `ws.messages()` directly for a long-lived feed — it grows without bound on every target; keep your own bounded history and read `lastMessage` for the latest
+- Expecting automatic reconnect after a drop — none exists on web OR native; wire your own retry against `ws.error()`/`ws.isConnected()`
 
 **See also:** `useFetch` · `useOnline`
 
@@ -1745,10 +1747,10 @@ onMount(() => ws.connect())
 ### `useAuth` `hook`
 
 ```ts
-<User>() => { status: "signedOut" | "signingIn" | "signedIn" | "error"; user: User | null; error: string | null; isAuthenticated: boolean; isSigningIn: boolean; beginSignIn(): void; signInSucceeded(user): void; signInFailed(failure): void; signOut(): void }
+<User>() => { status: () => "signedOut" | "signingIn" | "signedIn" | "error"; user: () => User | null; error: () => string | undefined; isAuthenticated: () => boolean; pending: () => boolean; beginSignIn(): void; signInSucceeded(user): void; signInFailed(failure): void; signOut(): void }
 ```
 
-The device-proven auth-STATE container, shared across web / iOS / Android — mirrors the native `PyreonAuth<User>` field-for-field, including the exact `status` string spellings (`"signedOut"`/`"signingIn"`/`"signedIn"`/`"error"`) so `<Text>{auth.status}</Text>` renders identically on all three targets. Pure state machine — no I/O, no platform edge: the sign-in MECHANISM (an OAuth redirect, a POST, a biometric unlock) lives in your own code and drives the container through its explicit transitions. Non-obvious transition rules, each mirroring the native container line-for-line: `beginSignIn` keeps the PRIOR `user` (a token refresh while signed in must not blank the UI); `signInFailed` also keeps `user` (a failed refresh keeps the existing session visible); `signInSucceeded`/`beginSignIn`/`signOut` all clear `error`. Compose token persistence with `useSecureStorage` (store on `signInSucceeded`, clear on `signOut`).
+The device-proven auth-STATE container, shared across web / iOS / Android — mirrors the native `PyreonAuth<User>` field-for-field, including the exact `status` string spellings (`"signedOut"`/`"signingIn"`/`"signedIn"`/`"error"`) so `<Text>{auth.status()}</Text>` renders identically on all three targets. Pure state machine — no I/O, no platform edge: the sign-in MECHANISM (an OAuth redirect, a POST, a biometric unlock) lives in your own code and drives the container through its explicit transitions. Non-obvious transition rules, each mirroring the native container line-for-line: `beginSignIn` keeps the PRIOR `user` (a token refresh while signed in must not blank the UI); `signInFailed` also keeps `user` (a failed refresh keeps the existing session visible); `signInSucceeded`/`beginSignIn`/`signOut` all clear `error`. Compose token persistence with `useSecureStorage` (store on `signInSucceeded`, clear on `signOut`).
 
 **Example**
 
@@ -1763,13 +1765,13 @@ const signIn = async () => {
     auth.signInFailed(err)
   }
 }
-<Show when={() => auth.isAuthenticated}><span>{() => `Hi ${auth.user?.name}`}</span></Show>
+<Show when={() => auth.isAuthenticated()}><span>{() => `Hi ${auth.user()?.name}`}</span></Show>
 ```
 
 **Common mistakes**
 
-- Assuming `user` is `null` while `status === "signingIn"` — it is not; a token refresh keeps the PRIOR user visible so the UI does not blank during re-auth
-- Treating `status === "error"` as terminal — `error` can also be set with `user` still populated (a failed refresh); check `isAuthenticated` for "does the app have a usable session", not the absence of an error
+- Assuming `user` is `null` while `status() === "signingIn"` — it is not; a token refresh keeps the PRIOR user visible so the UI does not blank during re-auth
+- Treating `status() === "error"` as terminal — `error` can also be set with `user` still populated (a failed refresh); check `isAuthenticated` for "does the app have a usable session", not the absence of an error
 - Reimplementing session persistence by hand — pair `signInSucceeded`/`signOut` with `useSecureStorage`, not `useStorage` (plaintext) or a module-level variable (lost on reload)
 
 **See also:** `useSecureStorage` · `useBiometrics`
@@ -1779,7 +1781,7 @@ const signIn = async () => {
 ### `usePush` `hook`
 
 ```ts
-() => { token: string | null; lastNotification: PyreonPushNotification | null; notifications: PyreonPushNotification[]; isAuthorized: boolean; isRegistered: boolean; error: string | null; tokenReceived(t): void; notificationReceived(n): void; authorize(ok): void; fail(err): void; start(register): () => void; stop(): void }
+() => { token: () => string | null; lastNotification: () => PyreonPushNotification | null; notifications: () => PyreonPushNotification[]; isAuthorized: () => boolean; isRegistered: () => boolean; error: () => string | undefined; tokenReceived(t): void; notificationReceived(n): void; authorize(ok): void; fail(err): void; start(register): () => void; stop(): void }
 ```
 
 Push-notification STATE + INJECTED REGISTRATION, shared across web / iOS / Android, mirroring the native `PyreonPushNotifications` container. The device token cannot arrive through anything the container owns — natively it lands in the AppDelegate/FirebaseMessagingService, on web it comes out of a service-worker `PushManager.subscribe()` flow your app orchestrates — so `start(register)` hands your app a set of handler thunks (`onToken`, `onAuthorization`, `onNotification`) that drive the pure transitions; your code wires the actual SDK/permission-prompt call. `start` is IDEMPOTENT (a second call while registered does not re-invoke `register`); `stop` is safe when never started and safe to call twice. Transition rules to know: `tokenReceived` clears `error`; `notificationReceived`/`authorize` do NOT touch it; `fail` keeps the prior `token`/`notifications` (stale-while-error).
@@ -1793,7 +1795,7 @@ onMount(() => push.start((handlers) => {
   // subscribe via your service worker, then: handlers.tokenReceived(subscription)
   return () => {} // teardown
 }))
-<Show when={() => push.isAuthorized}><span>{push.lastNotification?.title}</span></Show>
+<Show when={() => push.isAuthorized()}><span>{push.lastNotification()?.title}</span></Show>
 ```
 
 **Common mistakes**
@@ -1809,7 +1811,7 @@ onMount(() => push.start((handlers) => {
 ### `usePayments` `hook`
 
 ```ts
-() => { products: PyreonProduct[]; ownedProductIds: ReadonlySet<string>; purchasing: string | null; error: string | null; owns(id): boolean; productsStarted(): PyreonProductsLoad; productsLoaded(load, products): void; productsFailed(load, failure: string): void; purchaseStarted(id): PyreonPurchase; purchaseSucceeded(purchase): void; purchaseFailed(purchase, failure: string): void; restoreStarted(): PyreonRestore; restored(restore, ids): void; restoreFailed(restore, failure: string): void; entitled(ids): void; connect(register: () => { purchase(purchase: PyreonPurchase): void; restore(restore: PyreonRestore): void }): void; connectStore(productIds: string[]): void; purchase(id): void; restore(): void }
+() => { products: () => PyreonProduct[]; ownedProductIds: () => ReadonlySet<string>; purchasing: () => string | null; error: () => string | undefined; owns(id): boolean; productsStarted(): PyreonProductsLoad; productsLoaded(load, products): void; productsFailed(load, failure: string): void; purchaseStarted(id): PyreonPurchase; purchaseSucceeded(purchase): void; purchaseFailed(purchase, failure: string): void; restoreStarted(): PyreonRestore; restored(restore, ids): void; restoreFailed(restore, failure: string): void; entitled(ids): void; connect(register: () => { purchase(purchase: PyreonPurchase): void; restore(restore: PyreonRestore): void }): void; connectStore(productIds: string[]): void; purchase(id): void; restore(): void }
 ```
 
 In-app-purchase STATE + INJECTED STORE ACTIONS, shared across web / iOS / Android, mirroring the native `PyreonPayments` container. The purchase MECHANISM (StoreKit/Play Billing natively; Stripe/Paddle/the Payment Request API on web) is async and app-orchestrated — `connect(() => actions)` hands the container your `{ purchase, restore }` implementations, and `purchase(id)`/`restore()` start the operation and hand it to them. `purchase(id)` is a TOTAL no-op when not connected — it does not even enter the purchasing state. `connect` is idempotent (a second call while already connected is a no-op). EVERY RESULT NAMES ITS OPERATION. Three operation kinds each start with a token: `purchaseStarted(id)` returns a `PyreonPurchase`, `restoreStarted()` a `PyreonRestore`, `productsStarted()` a `PyreonProductsLoad`. `purchase(id)`/`restore()` hand the token to your action, which reports with it: `purchaseSucceeded(p)`, `purchaseFailed(p, failure)`, `restored(r, ids)`, `restoreFailed(r, failure)`, `productsLoaded(l, products)`, `productsFailed(l, failure)`; ownership no user asked for (a purchase made elsewhere, launch-time entitlements) goes to `entitled(ids)`, which changes nothing else. ONE RULE FOR ALL THREE KINDS: a result of an operation that a newer operation of the same kind superseded is dropped, except the ownership a success grants (a fact). So `purchasing` belongs to the latest purchase; an older purchase's, restore's or catalog's late failure never writes `error`, and a superseded catalog never replaces a newer one. `error` is cleared only by a new purchase starting, by the latest restore when no failure was recorded AFTER it began, by the latest catalog when the error is a catalog failure, and by a purchase success for the same product as the failed purchase that reported it (Ask to Buy: pending, then the approval; or an earlier attempt that succeeded late). A token this container did not issue (another container's; on the web also a hand-built object, since the token types are nominal and cannot be constructed there) is ignored with a `[Pyreon] usePayments.<method>` warning — in development on the web, in debug builds on iOS, on stderr in every build on Android (the runtime cannot see `BuildConfig.DEBUG`); a stale token it did issue is ignored silently. `ownedProductIds` only grows, so a refund or an expired subscription stays owned until the container is recreated. Failures are strings on the web; the native runtimes take a message too (and their own `Error`/`Throwable`). `price` is a pre-formatted STRING (the store formats it per storefront) on every target. `connectStore(productIds)` connects the PLATFORM store with no app code: on iOS it is StoreKit 2 (`Product.products(for:)` in the given order, `Product.purchase()` with verified transactions finished, ownership from `Transaction.currentEntitlements` at connect and on `restore()`, `Transaction.updates` for the container lifetime, an approval completing the purchase StoreKit left pending), proven on the iOS Simulator against a local `.storekit` configuration. Android has no Google Play Billing edge yet (testing Billing needs a Play Console account): `connectStore` sets `error` and the compiler warns. The web has no platform store: `connectStore` sets `error` and warns once in development.
@@ -1818,7 +1820,10 @@ In-app-purchase STATE + INJECTED STORE ACTIONS, shared across web / iOS / Androi
 
 ```tsx
 // Your own provider. Each action reports its result WITH the operation it was handed.
-// (Native: lowering this object literal to PyreonPaymentActions is tracked in #5105.)
+// Web only as written: on iOS and Android the { purchase, restore } literal is built as the
+// runtime's PyreonPaymentActions, but a handler that chains a Promise (.then / await) does not
+// build there yet (#5487). Natively, use pay.connectStore([...]) or handlers that report
+// through their token without waiting on a Promise.
 declare const store: {
   buy(productId: string): Promise<void>
   restorePurchases(): Promise<string[]>
@@ -1843,9 +1848,9 @@ function Paywall() {
 
   return (
     <div>
-      <button onClick={() => pay.purchase('pro')}>{pay.purchasing === 'pro' ? 'Buying…' : 'Buy Pro'}</button>
+      <button onClick={() => pay.purchase('pro')}>{pay.purchasing() === 'pro' ? 'Buying…' : 'Buy Pro'}</button>
       <button onClick={() => pay.restore()}>Restore purchases</button>
-      <p>{pay.owns('pro') ? 'Pro unlocked' : pay.error}</p>
+      <p>{pay.owns('pro') ? 'Pro unlocked' : pay.error()}</p>
     </div>
   )
 }
@@ -1873,7 +1878,7 @@ function Paywall() {
 ### `useBackgroundTasks` `hook`
 
 ```ts
-() => { readonly runs: number; readonly lastRun: string; isScheduled(name: string): boolean; schedule(name: string, run: () => void): void; schedulePeriodic(name: string, everyMinutes: number, run: () => void): void; cancel(name: string): void }
+() => { runs: () => number; lastRun: () => string; isScheduled(name: string): boolean; schedule(name: string, run: () => void): void; schedulePeriodic(name: string, everyMinutes: number, run: () => void): void; cancel(name: string): void }
 ```
 
 Named deferred work from one shared source, run by each platform's own mechanism. Android: WorkManager (unique one-off / periodic work per name; the worker runs the handler on the main thread, so a task survives the app leaving the foreground, and a run with no mounted owner is retried). iOS: in-process (the main queue for `schedule`, a run-loop timer for `schedulePeriodic`) while the scheduling screen is shown, cancelled when it goes away; BGTaskScheduler is not used, and the compiler says so with a named warning. Web: idle time (`requestIdleCallback`, else a 0 ms timer) and `setInterval` while the page is open, with a one-time dev warning that the web has no background execution. On every target scheduling a name again replaces it, `schedulePeriodic` clamps to WorkManager's 15-minute floor, `isScheduled(name)` is reactive, and `runs` / `lastRun` count completed runs in this session.
@@ -1886,7 +1891,7 @@ const synced = signal(0)
 
 <Button onPress={() => bg.schedule('sync', () => synced.set(synced() + 1))}>Sync later</Button>
 <Button onPress={() => bg.schedulePeriodic('refresh', 15, () => refresh())}>Refresh every 15 min</Button>
-<Text>Runs: {bg.runs} (last: {bg.lastRun === '' ? 'none' : bg.lastRun})</Text>
+<Text>Runs: {bg.runs()} (last: {bg.lastRun() === '' ? 'none' : bg.lastRun()})</Text>
 ```
 
 **Common mistakes**
@@ -1903,7 +1908,7 @@ const synced = signal(0)
 ### `useDatabase` `hook`
 
 ```ts
-() => { insert(collection, record): void; get(collection, id): PyreonRecord | null; all(collection): PyreonRecord[]; delete(collection, id): boolean; find(collection, field, equals): PyreonRecord[]; count(collection): number }
+(options?: { perUser?: boolean }) => { insert(collection, record): void; get(collection, id): PyreonRecord | null; all(collection): PyreonRecord[]; delete(collection, id): boolean; find(collection, field, equals): PyreonRecord[]; count(collection): number }
 ```
 
 A tiny, SYNCHRONOUS document store, shared across web / iOS / Android, mirroring the native `PyreonDatabase` container (file-backed on both native targets — records survive relaunch). The API is synchronous because the native one is (`get` returns `PyreonRecord?`, not a promise) — that rules out IndexedDB for the web half, so `localStorage` backs it: synchronous, persistent across reloads, ~5 MB per origin. This is for small app-state record sets, NOT a real database: `find` is a linear scan (as it is natively), and every `PyreonRecord.fields` value is a STRING on every target (`[String: String]` natively) — serialize numbers/dates yourself.
@@ -1932,7 +1937,7 @@ const open = db.find('notes', 'done', 'false')
 ### `useCrashReporter` `hook`
 
 ```ts
-() => { lastCrash: string; hadCrash: boolean; recordError(message): void; breadcrumb(message): void; clear(): void; start(): void }
+() => { lastCrash: () => string; hadCrash: () => boolean; recordError(message): void; breadcrumb(message): void; clear(): void; start(): void }
 ```
 
 The web half of the cross-platform crash-reporter container (`PyreonCrashReporter` natively). Captures via `window.onerror` + `unhandledrejection`, persists to `localStorage` (the durable, cross-reload analogue of the native file/Keychain backing), and rehydrates the previous session's report on `start()`. `start()` installs the global-error hooks and is auto-called by the native emit on mount; on web call it once yourself (typically in `onMount`) — or skip it entirely if you only use `recordError` for manual capture. `breadcrumb(message)` maintains a ring buffer capped at 32 entries, attached to the next report. The vendor transport (actually uploading a report) is app-wired via `setCrashTransport`, mirroring the native transport registry — the hook itself only captures + persists, never fakes an upload. SSR-safe: every read returns the empty state and `start()` no-ops without `window`. `lastCrash` is a JSON-encoded `CrashReport` with the same shape on every platform (`platform`, `message`, `stack`, `breadcrumbs`, `timestamp`); native reports add the build identity a release stack needs to be read: `build` (`appId`, `version`, `buildNumber`, and on Android `mappingId` — the R8 map id the minified frames name), and on iOS `image` (the executable's LC_UUID, load address, arch) plus the raw return `addresses`. `pyreon-native symbolicate <report.json> --symbols=symbols` uses those to pick the release build's retained R8 `mapping.txt` / dSYM and run `retrace` / `atos`.
@@ -1942,7 +1947,7 @@ The web half of the cross-platform crash-reporter container (`PyreonCrashReporte
 ```tsx
 const crash = useCrashReporter()
 onMount(() => crash.start())
-<Show when={() => crash.hadCrash}>
+<Show when={() => crash.hadCrash()}>
   <Banner onDismiss={() => crash.clear()}>We're sorry — the app crashed last time.</Banner>
 </Show>
 // Elsewhere, in a top-level catch:
@@ -2011,10 +2016,12 @@ setCrashTransport((report) => fetch('/api/crashes', { method: 'POST', body: repo
 
 > **Use `useControllableState` for controlled/uncontrolled — never reimplement:** `useControllableState({ value, defaultValue, onChange })` is the canonical controlled/uncontrolled pattern. Every primitive in `@pyreon/ui-primitives` uses it. Reimplementing the `isControlled + signal + getter` shape by hand was the #1 anti-pattern across primitives before the helper landed. Pass `value` as a FUNCTION (`() => props.checked`) so the controlled prop read tracks reactively; `defaultValue` is a PLAIN value captured once as the uncontrolled initial.
 
-> **Hooks return signals, not plain values:** Every hook returns `Signal<T>` / `Computed<T>` / accessor objects — never plain values. Read by calling: `size().width`, `bp().md`, `online()`. This is the cost of fine-grained reactivity but the reward is composition: hooks chain into `effect` / `computed` directly without re-bridging into Pyreon's reactivity graph.
+> **Read a value:** Hooks give functions that you call: `size().width`, `online()`, `open()`, `geo.latitude()`. Call them in JSX, `effect` or `computed`, and the place follows the value. You can take them out by destructuring: `const { latitude } = useGeolocation()`, then `latitude()`.
 
 > **SSR-safe by construction:** Every hook that touches a browser API (`window`, `document`, `navigator`, `IntersectionObserver`, `ResizeObserver`, `MediaQueryList`) is guarded so SSR returns a sensible default and the listener is registered inside `onMount`. Do not wrap hook calls in `if (typeof window !== "undefined")` — the hook does it for you, and your wrapper would skip the hook on the SSR-rendered shell where it should still register no-op state.
 
 > **Auto-cleanup on unmount — never call `addEventListener` directly:** Every observer/listener/timer hook (`useEventListener`, `useClickOutside`, `useElementSize`, `useIntersection`, `useInterval`, `useTimeout`, `useIdle`, etc.) registers an `onUnmount` cleanup. In primitives, never reach for raw `addEventListener` / `removeEventListener` — use `useEventListener`. The framework lint rules `pyreon/no-raw-addeventlistener` and `pyreon/no-raw-setinterval` flag direct DOM listener / timer registration in component code.
 
-> **`useBreakpoint` reads the theme, `useMediaQuery` is raw:** `useBreakpoint()` reads `theme.breakpoints` so swapping themes (or unit systems) Just Works — use it for layout decisions tied to the design system. `useMediaQuery("(max-width: 640px)")` is a raw media-query escape hatch — use it for one-off queries that don't correspond to a theme breakpoint (`(prefers-contrast: more)`, `(orientation: landscape)`, etc.).
+> **`useBreakpoint` gives a name, `useMediaQuery` answers one query:** `useBreakpoint()` gives the name of the current breakpoint, such as `"md"`. It has its own widths and does not read the theme: pass your map, `useBreakpoint({ phone: 0, tablet: 768 })`, to use yours. `useMediaQuery("(prefers-contrast: more)")` is `true` or `false` for any media query.
+
+> **Sign-out:** `resetScope('user')` (from `@pyreon/reactivity`) clears what these hooks keep for the user: the collections of `useDatabase()` (also those an earlier page wrote; `useDatabase({ perUser: false })` keeps its own), the secrets of `useSecureStorage()`, picked files, and a crash report that waits to be sent. A `useDatabase()` or `useSecureStorage()` of a component writes nothing any more after its user signed out (`write` returns `false`). Theme and colour-scheme hooks keep their value.

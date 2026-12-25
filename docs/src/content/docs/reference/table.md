@@ -13,7 +13,7 @@ Reactive TanStack Table v9 adapter for Pyreon. Options are passed as a function 
 
 the TanStack-backed `useTable` (row model / faceting / virtual sizing) stays web; the dependency-free `createTableState` engine lowers to the native PyreonTableState port, rendered with `<For>` + primitives
 
-**What crosses natively:** PyreonTableState — `createTableState({ data, columns, pageSize })` (sort / filter / paginate / select over `<For each={t.rows()}>`); scalar columns with the default row[id] accessor
+**What crosses natively:** PyreonTableState — `createTableState({ data, columns, pageSize, rowId, filterFn })` (sort / filter / paginate / select over `<For each={t.rows()}>`); columns are `{ id }` or `{ id, accessor: (row) => value }`, callbacks are inline expression-body arrows that read their own parameters and module-scope values (one that reads the component is a compile error, never a stale value), and an option that cannot lower is refused by name instead of dropped
 
 See [Multiplatform](/docs/multiplatform) for the capability matrix and [Multiplatform libraries](/docs/multiplatform-libraries) for every package's tier.
 
@@ -22,6 +22,7 @@ See [Multiplatform](/docs/multiplatform) for the capability matrix and [Multipla
 - useTable(optionsFn) with reactive signal-driven options
 - flexRender for column def templates (strings, functions, VNodes)
 - flexRenderCell — fine-grained per-cell updates: an in-place data edit patches only the changed rows cells, no memo boilerplate
+- controlled(&#123; sorting, pagination, columnFilters, globalFilter, rowSelection &#125;) — signals of the page own parts of the table state: URL cells, a form, a query and the table share them
 - Full TanStack Table core re-exported — single import source
 - Pyreon signals ARE the table's reactive atoms (v9 coreReactivityFeature bindings) — no version counter, no accessor wrapper
 
@@ -106,6 +107,7 @@ const table = useTable(() => ({
 | Symbol | Kind | Summary |
 | --- | --- | --- |
 | [`useTable`](#usetable-hook) | hook | Create a reactive TanStack Table v9 instance. |
+| [`controlled`](#controlled-function) | function | Let writable signals of the page own parts of the table's state, without an `on…Change` updater: a click on a column… |
 | [`flexRender`](#flexrender-function) | function | Render a TanStack Table column definition template (header, cell, or footer). |
 | [`flexRenderCell`](#flexrendercell-function) | function | Fine-grained per-cell renderer for live cell values. |
 | [`visibleCells`](#visiblecells-function) | function | Fine-grained visible-cells accessor for a row — the cells-LIST companion to `flexRenderCell`, for the inner `<For>` of a… |
@@ -155,7 +157,41 @@ const table = useTable(() => ({
 - Using `.map()` on rows instead of `<For>` — loses Pyreon's keyed reconciliation, rebuilds the whole tbody on every change (worst-case DOM churn)
 - Binding a value that CHANGES (a cell value, column width from `getSize()`, a sort indicator) as a STATIC prop/attr/child through a keyed `<For>` — the keyed cell is reused on a state change and its body never re-runs, so the value freezes. Read it inside a reactive closure at the point of use: cell content via `<td>{() => flexRenderCell(table, row.id, cell.column.id)}</td>`, an attribute via `style={() => ({ width: table.getColumn(id).getSize() + "px" })}`
 
-**See also:** `flexRender` · `flexRenderCell`
+**See also:** `flexRender` · `flexRenderCell` · `controlled`
+
+---
+
+### `controlled` `function`
+
+```ts
+controlled({ sorting?, pagination?, columnFilters?, globalFilter?, rowSelection? }: ControlledCells): ControlledOptions
+```
+
+Let writable signals of the page own parts of the table's state, without an `on…Change` updater: a click on a column header writes the signal, and a write to the signal sorts the table. Call it once in the component and spread the result into the options of `useTable`. Each part takes a signal in the table's own shape or in the shape an address has: sorting as text (`'-date,name'` is date descending, then name), pagination as `{ page, size }` with the page counted from 1 and `size` a number or a signal, column filters as one signal per column (`{ status, customer }`), the selection as a list of row ids. `undefined`, `null`, `''` and `[]` filter nothing, and clearing a filter in the table calls `remove()` of a cell that has it (a URL cell, a storage signal). With `pagination` the page stays when new data arrives (`autoResetPageIndex: false`); let a filter reset it with `resets: 'page'` of the URL cells. With sorting as text a click on a header turns the direction and does not take the sorting away (`enableSortingRemoval: false`), because taken away it is the default of the signal again; spread `enableSortingRemoval: true` after it when the default is no sorting. Works with any `Signal<T>`. An app that does not import it does not pay for it.
+
+**Example**
+
+```tsx
+const { q, status, sort, page } = useUrlState(search, { resets: 'page' })
+
+const state = controlled({
+  sorting: sort,
+  pagination: { page, size: 20 },
+  columnFilters: { status },
+  globalFilter: q,
+})
+const table = useTable(() => ({ ...state, features, columns, data: orders.data()?.rows ?? [] }))
+```
+
+**Common mistakes**
+
+- Calling it inside the options function: that makes new state on every change of the data. Call it once, next to the signals.
+- Passing a value (`page: page()`) instead of the signal (`page: page`): the table has to write it, too.
+- Also passing `onSortingChange` or `state.sorting` for a part given to `controlled()`: one owner per part.
+- Sorting, filtering or paging on the server and leaving out `manualSorting`, `manualFiltering`, `manualPagination` and `rowCount`: the table would sort and cut the one page it has. `controlled()` only says where the state lives.
+- A column filter without a cell (`columnFilters: { status }` and a filter on `total`): it is dropped, with a warning in development. Add a cell, or set `enableColumnFilter: false` on the column.
+
+**See also:** `useTable`
 
 ---
 

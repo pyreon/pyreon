@@ -1,5 +1,5 @@
-import { computed } from '@pyreon/reactivity'
-import type { KeyOf, ReadableSignal } from './types'
+import { computed, type ReadonlySignal } from '@pyreon/reactivity'
+import type { KeyOf } from './types'
 import { isSignal, resolveKey } from './types'
 
 
@@ -9,26 +9,26 @@ const _countSink = globalThis as { __pyreon_count__?: (name: string, n?: number)
 function reactive<TIn, TOut>(source: TIn, fn: (val: any) => TOut): any {
   if (isSignal(source)) {
     if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('rx.transform.signal')
-    return computed(() => fn((source as ReadableSignal<any>)()))
+    return computed(() => fn((source as ReadonlySignal<any>)()))
   }
   if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('rx.transform.raw')
   return fn(source)
 }
 
 /** Count items in collection. */
-export function count<T>(source: ReadableSignal<readonly T[]>): ReturnType<typeof computed<number>>
+export function count<T>(source: ReadonlySignal<readonly T[]>): ReturnType<typeof computed<number>>
 export function count<T>(source: readonly T[]): number
-export function count<T>(source: ReadableSignal<readonly T[]> | readonly T[]): any {
+export function count<T>(source: ReadonlySignal<readonly T[]> | readonly T[]): any {
   return reactive(source, (arr: readonly T[]) => arr.length)
 }
 
 /** Sum numeric values. Optionally by key. */
 export function sum<T>(
-  source: ReadableSignal<readonly T[]>,
+  source: ReadonlySignal<readonly T[]>,
   key?: KeyOf<T>,
 ): ReturnType<typeof computed<number>>
 export function sum<T>(source: readonly T[], key?: KeyOf<T>): number
-export function sum<T>(source: ReadableSignal<readonly T[]> | readonly T[], key?: KeyOf<T>): any {
+export function sum<T>(source: ReadonlySignal<readonly T[]> | readonly T[], key?: KeyOf<T>): any {
   const getVal = key ? resolveKey(key) : (item: T) => item as unknown as number
   return reactive(source, (arr: readonly T[]) => {
     // A plain loop, not `reduce`: see `filter` in collections.ts for why.
@@ -42,11 +42,11 @@ export function sum<T>(source: ReadableSignal<readonly T[]> | readonly T[], key?
 
 /** Find minimum item. Optionally by key. */
 export function min<T>(
-  source: ReadableSignal<readonly T[]>,
+  source: ReadonlySignal<readonly T[]>,
   key?: KeyOf<T>,
 ): ReturnType<typeof computed<T | undefined>>
 export function min<T>(source: readonly T[], key?: KeyOf<T>): T | undefined
-export function min<T>(source: ReadableSignal<readonly T[]> | readonly T[], key?: KeyOf<T>): any {
+export function min<T>(source: ReadonlySignal<readonly T[]> | readonly T[], key?: KeyOf<T>): any {
   const getVal = key ? resolveKey(key) : (item: T) => item as unknown as number
   return reactive(source, (arr: readonly T[]) => {
     if (arr.length === 0) return undefined
@@ -65,11 +65,11 @@ export function min<T>(source: ReadableSignal<readonly T[]> | readonly T[], key?
 
 /** Find maximum item. Optionally by key. */
 export function max<T>(
-  source: ReadableSignal<readonly T[]>,
+  source: ReadonlySignal<readonly T[]>,
   key?: KeyOf<T>,
 ): ReturnType<typeof computed<T | undefined>>
 export function max<T>(source: readonly T[], key?: KeyOf<T>): T | undefined
-export function max<T>(source: ReadableSignal<readonly T[]> | readonly T[], key?: KeyOf<T>): any {
+export function max<T>(source: ReadonlySignal<readonly T[]> | readonly T[], key?: KeyOf<T>): any {
   const getVal = key ? resolveKey(key) : (item: T) => item as unknown as number
   return reactive(source, (arr: readonly T[]) => {
     if (arr.length === 0) return undefined
@@ -96,7 +96,7 @@ export function max<T>(source: ReadableSignal<readonly T[]> | readonly T[], key?
  * ```
  */
 export function reduce<T, U>(
-  source: ReadableSignal<readonly T[]>,
+  source: ReadonlySignal<readonly T[]>,
   reducer: (acc: U, item: T, index: number) => U,
   initial: U,
 ): ReturnType<typeof computed<U>>
@@ -106,7 +106,7 @@ export function reduce<T, U>(
   initial: U,
 ): U
 export function reduce<T, U>(
-  source: ReadableSignal<readonly T[]> | readonly T[],
+  source: ReadonlySignal<readonly T[]> | readonly T[],
   reducer: (acc: U, item: T, index: number) => U,
   initial: U,
 ): any {
@@ -132,12 +132,12 @@ export function reduce<T, U>(
  * ```
  */
 export function every<T>(
-  source: ReadableSignal<readonly T[]>,
+  source: ReadonlySignal<readonly T[]>,
   predicate: (item: T, index: number) => boolean,
 ): ReturnType<typeof computed<boolean>>
 export function every<T>(source: readonly T[], predicate: (item: T, index: number) => boolean): boolean
 export function every<T>(
-  source: ReadableSignal<readonly T[]> | readonly T[],
+  source: ReadonlySignal<readonly T[]> | readonly T[],
   predicate: (item: T, index: number) => boolean,
 ): any {
   return reactive(source, (arr: readonly T[]) => {
@@ -159,12 +159,12 @@ export function every<T>(
  * ```
  */
 export function some<T>(
-  source: ReadableSignal<readonly T[]>,
+  source: ReadonlySignal<readonly T[]>,
   predicate: (item: T, index: number) => boolean,
 ): ReturnType<typeof computed<boolean>>
 export function some<T>(source: readonly T[], predicate: (item: T, index: number) => boolean): boolean
 export function some<T>(
-  source: ReadableSignal<readonly T[]> | readonly T[],
+  source: ReadonlySignal<readonly T[]> | readonly T[],
   predicate: (item: T, index: number) => boolean,
 ): any {
   return reactive(source, (arr: readonly T[]) => {
@@ -178,11 +178,11 @@ export function some<T>(
 
 /** Average of numeric values. Optionally by key. */
 export function average<T>(
-  source: ReadableSignal<readonly T[]>,
+  source: ReadonlySignal<readonly T[]>,
   key?: KeyOf<T>,
 ): ReturnType<typeof computed<number>>
 export function average<T>(source: readonly T[], key?: KeyOf<T>): number
-export function average<T>(source: ReadableSignal<readonly T[]> | readonly T[], key?: KeyOf<T>): any {
+export function average<T>(source: ReadonlySignal<readonly T[]> | readonly T[], key?: KeyOf<T>): any {
   const getVal = key ? resolveKey(key) : (item: T) => item as unknown as number
   return reactive(source, (arr: readonly T[]) => {
     if (arr.length === 0) return 0

@@ -2,7 +2,7 @@
  * #5092 merged with #5106: the guarantees of both, through zero's production
  * entry (`createServer`) and the real client router.
  *
- * - The route's lazy `validateSearch` resolves BEFORE its guards, on the page
+ * - The route's lazy `search` resolves BEFORE its guards, on the page
  *   and on `/_pyreon/data`, so a guard and the server loader see the same
  *   validated search (a wizard guard reads `from` and the validated search).
  * - A lazy validator whose chunk fails on the server: the page answers 500,
@@ -21,8 +21,8 @@
  */
 import type { ComponentFn } from '@pyreon/core'
 import { h } from '@pyreon/core'
-import type { NavigationGuard, RouteRecord, SearchValidator } from '@pyreon/router'
-import { createRouter, lazyValidateSearch, RouterView, serverData, useLoaderData } from '@pyreon/router'
+import type { NavigationGuard, RouteRecord, RouteSearch } from '@pyreon/router'
+import { createRouter, lazySearch, RouterView, serverData, useLoaderData } from '@pyreon/router'
 import type { ServerErrorInfo } from '@pyreon/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createServer } from '../entry-server'
@@ -40,7 +40,7 @@ const Secret: ComponentFn = () => {
 }
 
 /** `?page=` as a number (the validated search a guard and a loader rely on). */
-const pageValidator: SearchValidator = (raw) => ({ page: Number(raw.page ?? '1') })
+const pageValidator: RouteSearch = (raw) => ({ page: Number(raw.page ?? '1') })
 
 interface Probe {
   /** `to.search` / `from.path` each guard call saw. */
@@ -53,7 +53,7 @@ interface Probe {
  * `hasServerLoader` + `serverData()` instead of the loader, as zero's
  * generated client routes do). `validator` is the lazy chunk's loader.
  */
-function trees(probe: Probe, opts: { validator?: () => Promise<SearchValidator>; guard?: NavigationGuard } = {}) {
+function trees(probe: Probe, opts: { validator?: () => Promise<RouteSearch>; guard?: NavigationGuard } = {}) {
   const load = opts.validator ?? (async () => pageValidator)
   const build = (server: boolean): RouteRecord[] => {
     const loader = (secret: string) =>
@@ -78,7 +78,7 @@ function trees(probe: Probe, opts: { validator?: () => Promise<SearchValidator>;
       {
         path: '/wiz/step2',
         component: Secret,
-        validateSearch: lazyValidateSearch(load),
+        search: lazySearch(load),
         // A wizard step: only from step 1, and only with a numeric page.
         beforeEnter: (to, from) => {
           probe.guardSaw.push({ search: { ...to.search }, from: from.path })
@@ -89,7 +89,7 @@ function trees(probe: Probe, opts: { validator?: () => Promise<SearchValidator>;
       {
         path: '/lazy',
         component: Secret,
-        validateSearch: lazyValidateSearch(load),
+        search: lazySearch(load),
         beforeEnter: guard,
         ...loader('LAZY-SECRET-42'),
       },
@@ -183,7 +183,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe('the data endpoint resolves a lazy validateSearch before the guards', () => {
+describe('the data endpoint resolves a lazy search before the guards', () => {
   it('the guard sees the validated search; the server loader runs after it, with the same query', async () => {
     const probe = newProbe()
     const res = await server(probe, string)(new Request(dataUrl('/lazy?page=3')))
@@ -240,7 +240,7 @@ describe('a lazy validator chunk that fails on the server fails closed', () => {
       )
       const body = await res.text()
       expect(res.status).toBe(500)
-      expect(res.headers.get('Cache-Control')).toBe('no-store')
+      expect(res.headers.get('Cache-Control')).toBe('private, no-store')
       expect(body).not.toContain('LAZY-SECRET-42')
       expect(body).not.toContain('TOP-SECRET')
       expect(probe.guardSaw).toEqual([])
@@ -284,7 +284,7 @@ describe('a lazy validator chunk that fails on the server fails closed', () => {
       try {
         await expect(settle(router.push('/lazy?page=1'))).rejects.toThrow(/HTTP 500/)
         expect(router.currentRoute().path).toBe('/')
-        expect(router.loading()).toBe(false)
+        expect(router.pending()).toBe(false)
         expect(probe.loaders).toBe(0)
         // As on main, a failed data request is not routed through onError.
         expect(reported).toEqual([])
@@ -310,7 +310,7 @@ describe('a throwing guard behind a lazy validator fails closed', () => {
       const res = await server(probe, config, { guard: throwing })(new Request(`${ORIGIN}/lazy?page=7`))
       const body = await res.text()
       expect(res.status).toBe(500)
-      expect(res.headers.get('Cache-Control')).toBe('no-store')
+      expect(res.headers.get('Cache-Control')).toBe('private, no-store')
       expect(body).not.toContain('LAZY-SECRET-42')
       expect(body).not.toContain('TOP-SECRET')
       expect(probe.guardSaw).toEqual([{ search: { page: 7 }, from: '/' }])
@@ -343,7 +343,7 @@ describe('one denial contract on data requests (client navigation)', () => {
     const router = createRouter({ routes: trees(newProbe()).client, mode: 'memory', url: '/' })
     try {
       const outcome = await router.push(to)
-      return { outcome, path: router.currentRoute().path, query: router.currentRoute().query, fetched, loading: router.loading() }
+      return { outcome, path: router.currentRoute().path, query: router.currentRoute().query, fetched, loading: router.pending() }
     } finally {
       router.destroy()
     }

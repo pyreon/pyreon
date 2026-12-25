@@ -188,7 +188,7 @@ describe('effect', () => {
     await new Promise((r) => setTimeout(r, 10))
     expect(updateCount).toBe(1)
 
-    scope.stop()
+    scope.dispose()
   })
 })
 

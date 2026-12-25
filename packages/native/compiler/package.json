@@ -1,6 +1,6 @@
 {
   "name": "@pyreon/native-compiler",
-  "version": "0.59.0",
+  "version": "0.60.1",
   "description": "Pyreon Multi-Target Compiler (PMTC): compiles Pyreon JSX to native Swift (SwiftUI) and Kotlin (Jetpack Compose).",
   "license": "MIT",
   "repository": {
@@ -30,6 +30,11 @@
       "bun": "./src/testing.ts",
       "import": "./lib/testing.js",
       "types": "./lib/types/testing.d.ts"
+    },
+    "./validators": {
+      "bun": "./src/validators.ts",
+      "import": "./lib/validators.js",
+      "types": "./lib/types/validators.d.ts"
     }
   },
   "scripts": {

@@ -46,7 +46,7 @@ export const meta = { title: 'Regex' }`)
       'const t = `a ${ { x: "}" }.x } b ${`inner \'${1}\'`} c`\nexport const loader = () => t\nexport const revalidate = 30',
     )
     expect(r.hasLoader).toBe(true)
-    expect(r.revalidateLiteral).toBe('30')
+    expect(r.revalidate).toEqual({ status: 'value', value: 30 })
   })
 
   it('export list, alias, and re-export forms', () => {
@@ -77,7 +77,7 @@ export const revalidate = 60 as const`)
     expect(r.hasLoader).toBe(true)
     expect(evalLiteral(r.metaLiteral)).toEqual({ title: 'A', tags: ['x', 'y'] })
     expect(evalLiteral(r.renderModeLiteral)).toBe('isr')
-    expect(r.revalidateLiteral).toBe('60')
+    expect(r.revalidate).toEqual({ status: 'value', value: 60 })
   })
 
   it('comments that contain `export const` do not register exports', () => {
@@ -145,12 +145,12 @@ function mode() { return 'ssg' }`)
     expect(r.hasMeta && r.hasRenderMode && r.hasRevalidate).toBe(true)
     expect(r.metaLiteral).toBeUndefined()
     expect(r.renderModeLiteral).toBeUndefined()
-    expect(r.revalidateLiteral).toBeUndefined()
+    expect(r.revalidate).toEqual({ status: 'not-literal' })
   })
 
   it('`.ts` files parse `<T>value` assertions', () => {
     const r = detectRouteExports(`export const revalidate = <number>60\nexport const loader = () => 1`, 'x.ts')
     expect(r.hasLoader).toBe(true)
-    expect(r.revalidateLiteral).toBe('60')
+    expect(r.revalidate).toEqual({ status: 'value', value: 60 })
   })
 })

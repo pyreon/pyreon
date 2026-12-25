@@ -12,7 +12,7 @@
 // camera, a marker list and a selection, and nothing else; the actual drawing
 // is MapKit on iOS and the Maps SDK on Android. The web half mirrors that
 // exactly, so it needs no mapping library and imposes no choice of one. Feed
-// `map.camera` / `map.markers` to Leaflet, MapLibre, Google Maps or an <svg> —
+// `map.camera()` / `map.markers()` to Leaflet, MapLibre, Google Maps or an <svg> —
 // the component body that reads them is identical on all three targets.
 //
 // Semantics are copied from the native container, including the parts that are
@@ -27,6 +27,7 @@
 // so adding one on web only would be a field that exists on exactly one target.
 
 import { batch, signal } from '@pyreon/reactivity'
+import { _lasting } from '@pyreon/reactivity/internal'
 
 /** One map marker. Mirrors the native `PyreonMapMarker`. */
 export interface PyreonMapMarker {
@@ -47,11 +48,11 @@ export interface PyreonMapCamera {
 
 /** Map state handle. Mirrors the native `PyreonMapState`. */
 export interface UseMapResult {
-  readonly camera: PyreonMapCamera
-  readonly markers: PyreonMapMarker[]
-  readonly selectedMarkerId: string | null
+  camera: () => PyreonMapCamera
+  markers: () => PyreonMapMarker[]
+  selectedMarkerId: () => string | null
   /** Derived from `selectedMarkerId`; `null` when nothing is selected. */
-  readonly selectedMarker: PyreonMapMarker | null
+  selectedMarker: () => PyreonMapMarker | null
   setCamera(camera: PyreonMapCamera): void
   /** Recenter, keeping the current zoom when `zoom` is omitted. */
   moveTo(latitude: number, longitude: number, zoom?: number): void
@@ -73,24 +74,21 @@ export interface UseMapOptions {
 const DEFAULT_CAMERA: PyreonMapCamera = { latitude: 0, longitude: 0, zoom: 1 }
 
 export function useMap(options: UseMapOptions = {}): UseMapResult {
+  return _lasting(useMap, null, () => makeMap(options))
+}
+
+function makeMap(options: UseMapOptions): UseMapResult {
   const camera = signal<PyreonMapCamera>(options.camera ?? DEFAULT_CAMERA)
   const markers = signal<PyreonMapMarker[]>(options.markers ?? [])
   const selectedMarkerId = signal<string | null>(null)
 
   return {
-    // Getters, not values: a component body runs ONCE, so returning resolved
-    // values here would freeze every field at its mount value. The native
-    // @Observable / MutableState fields do not behave that way.
-    get camera() {
-      return camera()
-    },
-    get markers() {
-      return markers()
-    },
-    get selectedMarkerId() {
-      return selectedMarkerId()
-    },
-    get selectedMarker() {
+    // Accessors, not values: a component body runs ONCE, so a value here would
+    // freeze at mount.
+    camera,
+    markers,
+    selectedMarkerId,
+    selectedMarker: () => {
       const id = selectedMarkerId()
       if (id === null) return null
       return markers().find((m) => m.id === id) ?? null

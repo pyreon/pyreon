@@ -179,7 +179,7 @@ describe('defineComponent props option — defaults and Boolean casting', () => 
     const Comp = defineComponent({
       props: ['title'],
       setup(_p, ctx) {
-        attrs = ctx!.attrs
+        attrs = ctx.attrs
         return null
       },
     })
@@ -194,6 +194,14 @@ describe('defineComponent props option — development warnings', () => {
     const u = mount(jsx(Comp as never, props), container())
     u()
   }
+
+  it('null in the list of types allows null, also for a required prop', () => {
+    const Comp = defineComponent({ name: 'Card', props: { id: { type: [String, null], required: true } }, setup: () => null })
+    expect(warnings(() => mountWith(Comp, { id: null }))).toEqual([])
+    expect(warnings(() => mountWith(Comp, { id: 'a' }))).toEqual([])
+    expect(warnings(() => mountWith(Comp, { id: 5 }))).toEqual([expect.stringContaining('expected String | null, got Number')])
+    expect(warnings(() => mountWith(Comp, {}))).toEqual([expect.stringContaining('missing required prop "id"')])
+  })
 
   it('warns for a missing required prop', () => {
     const Comp = defineComponent({ name: 'Card', props: { id: { type: String, required: true } }, setup: () => null })

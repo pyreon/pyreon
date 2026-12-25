@@ -55,17 +55,17 @@ describe('announce()', () => {
   })
 })
 
-describe('announce() — clearAfter bookkeeping', () => {
-  it('a new message cancels the previous clearAfter, and a negative clearAfter never clears', async () => {
-    announce('old', { clearAfter: 120 })
+describe('announce() — clearAfterMs bookkeeping', () => {
+  it('a new message cancels the previous clearAfterMs, and a negative clearAfterMs never clears', async () => {
+    announce('old', { clearAfterMs: 120 })
     await settle(150)
-    announce('new', { clearAfter: -1 })
+    announce('new', { clearAfterMs: -1 })
     await settle(300)
     expect(region('polite')!.textContent).toBe('new')
   })
 
-  it('clearAnnouncements() drops a pending clearAfter timer', async () => {
-    announce('x', { clearAfter: 500 })
+  it('clearAnnouncements() drops a pending clearAfterMs timer', async () => {
+    announce('x', { clearAfterMs: 500 })
     await settle(150)
     expect(() => clearAnnouncements()).not.toThrow()
     expect(region('polite')).toBeNull()

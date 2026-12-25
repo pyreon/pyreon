@@ -63,7 +63,7 @@ describe('defineAction(schema, handler)', () => {
     expect(handler.mock.calls[0]![1].request).toBeInstanceOf(Request)
   })
 
-  it('answers 422 with issues + per-field messages and never runs the handler on invalid input', async () => {
+  it('answers 422 with FieldIssues and never runs the handler on invalid input', async () => {
     const handler = vi.fn()
     _defineActionWithId('action_bad', postSchema, handler)
     const res = (await createActionMiddleware()(jsonCtx('action_bad', { title: '', n: 'x' }))) as Response
@@ -75,9 +75,86 @@ describe('defineAction(schema, handler)', () => {
         { message: 'Title is required', path: 'title' },
         { message: 'Not a number', path: 'n' },
       ],
-      fields: { title: ['Title is required'], n: ['Not a number'] },
     })
     expect(handler).not.toHaveBeenCalled()
+  })
+
+  it('issues are FieldIssues: code / key / primitive params travel, so a page can route and translate them', async () => {
+    const coded: StandardSchemaV1<unknown, unknown> = {
+      '~standard': {
+        version: 1,
+        vendor: 'test',
+        validate: () => ({
+          issues: [
+            { message: 'Too short', path: ['title'], code: 'too_small', key: 'validate.string.min', params: { min: 3, list: ['x'] } },
+          ] as StandardSchemaV1.Issue[],
+        }),
+      },
+    }
+    _defineActionWithId('action_coded', coded, vi.fn())
+    const res = (await createActionMiddleware()(jsonCtx('action_coded', { title: 'ab' }))) as Response
+    expect(((await res.json()) as ActionInputError).issues).toEqual([
+      { path: 'title', message: 'Too short', code: 'too_small', key: 'validate.string.min', params: { min: 3 } },
+    ])
+  })
+
+  // Bisect: building `issues` with every param the schema set (no
+  // `withDeclaredParams`) sends `actual`, the trimmed / case-changed value and
+  // the password length back, and the expectations below fail.
+  it('sends only schema-declared params: never the input, a transformed input or a length of it (JSON and form post)', async () => {
+    const leaky: StandardSchemaV1<unknown, unknown> = {
+      '~standard': {
+        version: 1,
+        vendor: 'test',
+        validate: (value) => {
+          const v = value as { password: string; invite: string }
+          return {
+            issues: [
+              { message: 'Too short', path: ['password'], code: 'too_small', params: { min: 12, actual: v.password.length } },
+              { message: 'Wrong', path: ['invite'], code: 'invalid_literal', params: { expected: 'open-sesame', actual: v.invite.trim().toUpperCase() } },
+              { message: 'Bad', path: ['invite'], params: { received: v.invite, input: v.invite, value: v.invite, hint: 'x' } },
+            ] as StandardSchemaV1.Issue[],
+          }
+        },
+      },
+    }
+    _defineActionWithId('action_secret', leaky, vi.fn())
+    const viaJson = (await createActionMiddleware()(jsonCtx('action_secret', { password: 'hunter2', invite: ' secret-invite ' }))) as Response
+    const jsonText = await viaJson.text()
+    expect(jsonText).not.toMatch(/hunter2|secret-invite|SECRET-INVITE|"actual"|"received"|"input"|"value"|"hint"/)
+    expect((JSON.parse(jsonText) as ActionInputError).issues.map((i) => i.params)).toEqual([
+      { min: 12 },
+      { expected: 'open-sesame' },
+      undefined,
+    ])
+
+    const mw = createFormActionMiddleware({ routes: [], render: async () => new Response('page'), options: resolveActionOptions(), base: '' })
+    const fd = new FormData()
+    fd.append('password', 'hunter2')
+    fd.append('invite', ' secret-invite ')
+    const url = 'http://h/p?_action=action_secret'
+    const req = new Request(url, { method: 'POST', headers: { 'X-Zero-Action': '1' }, body: fd })
+    const viaForm = await ((await mw({ req, url: new URL(url), path: '/p', locals: {}, headers: new Headers() })) as Response).text()
+    expect(viaForm).not.toMatch(/hunter2|secret-invite|SECRET-INVITE|"actual"/)
+  })
+
+  // Bisect: ignoring `publicParams` (always `withDeclaredParams`) drops `hint`.
+  it('a custom check marked publicParams: true sends all its params; unmarked, only declared ones', async () => {
+    const custom: StandardSchemaV1<unknown, unknown> = {
+      '~standard': {
+        version: 1,
+        vendor: 'test',
+        validate: () => ({
+          issues: [
+            { message: 'Taken', path: ['email'], code: 'custom', params: { hint: 'try another' }, publicParams: true },
+            { message: 'Taken', path: ['email'], code: 'custom', params: { hint: 'secret' } },
+          ] as StandardSchemaV1.Issue[],
+        }),
+      },
+    }
+    _defineActionWithId('action_custom', custom, vi.fn())
+    const body = (await ((await createActionMiddleware()(jsonCtx('action_custom', {}))) as Response).json()) as ActionInputError
+    expect(body.issues.map((i) => i.params)).toEqual([{ hint: 'try another' }, undefined])
   })
 
   it('validates a no-JS / enhanced FORM post (fields as an object) and exposes fields to the page', async () => {
@@ -92,14 +169,14 @@ describe('defineAction(schema, handler)', () => {
       const fd = new FormData()
       for (const [k, v] of Object.entries(fields)) fd.append(k, v)
       const url = 'http://h/p?_action=action_form'
-      const req = new Request(url, { method: 'POST', headers: { 'X-Zero-Action': '1' }, body: fd })
+      const req = new Request(url, { method: 'POST', headers: { 'X-Zero-Action': '1', Origin: 'http://h' }, body: fd })
       return mw({ req, url: new URL(url), path: '/p', locals: {}, headers: new Headers() }) as Promise<Response>
     }
     const bad = await post({ title: '', n: '1' })
     expect(await bad.json()).toMatchObject({
       kind: 'data',
       status: 422,
-      data: { fields: { title: ['Title is required'] } },
+      data: { issues: [{ path: 'title', message: 'Title is required' }] },
     })
     const good = await post({ title: 'T', n: '7' })
     expect(await good.json()).toMatchObject({ kind: 'data', status: 200, data: { title: 'T', n: 7 } })
@@ -111,7 +188,7 @@ describe('defineAction(schema, handler)', () => {
     expect(await ok.json()).toBe('got ABC')
     const bad = (await createActionMiddleware()(jsonCtx('action_fn', 1))) as Response
     expect(bad.status).toBe(422)
-    expect(((await bad.json()) as ActionInputError).fields).toEqual({ '': ['Expected a string'] })
+    expect(((await bad.json()) as ActionInputError).issues).toEqual([{ path: '', message: 'Expected a string' }])
   })
 
   it('a repeated form field becomes an array', async () => {
@@ -125,16 +202,51 @@ describe('defineAction(schema, handler)', () => {
     fd.append('tag', 'b')
     fd.append('one', 'x')
     const url = 'http://h/_zero/actions/action_tags'
-    const req = new Request(url, { method: 'POST', body: fd })
+    const req = new Request(url, { method: 'POST', headers: { Origin: 'http://h' }, body: fd })
     await createActionMiddleware()({ req, url: new URL(url), path: '/', locals: {}, headers: new Headers() })
     expect({ ...(seen[0] as object) }).toEqual({ tag: ['a', 'b'], one: 'x' })
+  })
+
+  it('reads the form in one pass: names in order, every value of a repeated name, any name', async () => {
+    const seen: unknown[] = []
+    const any: StandardSchemaV1 = {
+      '~standard': { version: 1, vendor: 't', validate: (v) => (seen.push(v), { value: v }) },
+    }
+    _defineActionWithId('action_one_pass', any, async () => 'ok')
+    const fd = new FormData()
+    for (const [name, value] of [
+      ['b', '1'],
+      ['a', '2'],
+      ['b', ''],
+      ['__proto__', 'x'],
+      ['b', '3'],
+      ['', 'no name'],
+    ] as const) {
+      fd.append(name, value)
+    }
+    const url = 'http://h/_zero/actions/action_one_pass'
+    const req = new Request(url, { method: 'POST', headers: { Origin: 'http://h' }, body: fd })
+    const getAll = vi.spyOn(FormData.prototype, 'getAll')
+
+    try {
+      await createActionMiddleware()({ req, url: new URL(url), path: '/', locals: {}, headers: new Headers() })
+      expect(getAll).not.toHaveBeenCalled()
+    } finally {
+      getAll.mockRestore()
+    }
+    expect(Object.entries(seen[0] as object)).toEqual([
+      ['b', ['1', '', '3']],
+      ['a', '2'],
+      ['__proto__', 'x'],
+      ['', 'no name'],
+    ])
   })
 
   it('a server-side direct call validates too and returns the failure instead of running the handler', async () => {
     const handler = vi.fn(async () => 'ran')
     const action = defineAction(postSchema, handler)
     const out = await action({ title: '', n: '1' })
-    expect(out).toMatchObject({ status: 422, data: { fields: { title: ['Title is required'] } } })
+    expect(out).toMatchObject({ status: 422, data: { issues: [{ path: 'title', message: 'Title is required' }] } })
     expect(handler).not.toHaveBeenCalled()
     expect(await action({ title: 'ok', n: '1' })).toBe('ran')
   })

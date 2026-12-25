@@ -267,7 +267,7 @@ describe('useFocusTrap', () => {
 
   it('initialFocus:true is a no-op when the container has no focusables', async () => {
     container.textContent = '' // strip the buttons — nothing focusable inside
-    useFocusTrap(() => container, { active: true, initialFocus: true })
+    useFocusTrap(() => container, { enabled: true, initialFocus: true })
     expect(() => {
       mountCallbacks.forEach((cb) => {
         cb()
@@ -309,7 +309,7 @@ describe('useFocusTrap', () => {
 
   it('accepts the options-object form for active', async () => {
     const active = signal(true)
-    useFocusTrap(() => container, { active: () => active() })
+    useFocusTrap(() => container, { enabled: () => active() })
     mountCallbacks.forEach((cb) => {
       cb()
     })
@@ -568,7 +568,7 @@ describe('useFocusTrap — named initialFocus with focus already inside', () => 
     it('first activation moves focus to the named target even from inside', async () => {
       const open = signal(false)
       btn1.focus()
-      useFocusTrap(() => container, { active: () => open(), initialFocus: () => btn3 })
+      useFocusTrap(() => container, { enabled: () => open(), initialFocus: () => btn3 })
       mountCallbacks.forEach((cb) => cb())
       open.set(true)
       await tick()
@@ -577,7 +577,7 @@ describe('useFocusTrap — named initialFocus with focus already inside', () => 
 
     it('a re-activation by the focused trigger\'s own event moves focus again', async () => {
       const open = signal(false)
-      useFocusTrap(() => container, { active: () => open(), initialFocus: () => btn3 })
+      useFocusTrap(() => container, { enabled: () => open(), initialFocus: () => btn3 })
       mountCallbacks.forEach((cb) => cb())
       open.set(true)
       await tick()
@@ -590,7 +590,7 @@ describe('useFocusTrap — named initialFocus with focus already inside', () => 
 
     it('a re-activation with no user event leaves focus where the user is working', async () => {
       const open = signal(false)
-      useFocusTrap(() => container, { active: () => open(), initialFocus: () => btn3 })
+      useFocusTrap(() => container, { enabled: () => open(), initialFocus: () => btn3 })
       mountCallbacks.forEach((cb) => cb())
       open.set(true)
       await tick()
@@ -606,7 +606,7 @@ describe('useFocusTrap — named initialFocus with focus already inside', () => 
       const outside = document.createElement('button')
       document.body.appendChild(outside)
       try {
-        useFocusTrap(() => container, { active: () => open(), initialFocus: () => btn3 })
+        useFocusTrap(() => container, { enabled: () => open(), initialFocus: () => btn3 })
         mountCallbacks.forEach((cb) => cb())
         open.set(true)
         await tick()
@@ -622,7 +622,7 @@ describe('useFocusTrap — named initialFocus with focus already inside', () => 
 
     it('focus on <body> is not a trigger, so a re-activation with an event moves focus in', async () => {
       const open = signal(false)
-      useFocusTrap(() => container, { active: () => open(), initialFocus: () => btn3 })
+      useFocusTrap(() => container, { enabled: () => open(), initialFocus: () => btn3 })
       mountCallbacks.forEach((cb) => cb())
       open.set(true)
       await tick()
@@ -636,7 +636,7 @@ describe('useFocusTrap — named initialFocus with focus already inside', () => 
     it('initialFocus: true never moves focus that is already inside', async () => {
       const open = signal(false)
       btn2.focus()
-      useFocusTrap(() => container, { active: () => open(), initialFocus: true })
+      useFocusTrap(() => container, { enabled: () => open(), initialFocus: true })
       mountCallbacks.forEach((cb) => cb())
       open.set(true)
       await tick()
@@ -651,7 +651,7 @@ describe('useFocusTrap — named initialFocus with focus already inside', () => 
       wrap.appendChild(inner)
       container.appendChild(wrap)
       inner.focus()
-      useFocusTrap(() => container, { active: () => open(), initialFocus: () => wrap })
+      useFocusTrap(() => container, { enabled: () => open(), initialFocus: () => wrap })
       mountCallbacks.forEach((cb) => cb())
       open.set(true)
       await tick()

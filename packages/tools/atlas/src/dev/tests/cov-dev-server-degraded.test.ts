@@ -29,6 +29,17 @@ vi.mock('../../cli/run', () => ({
   },
 }))
 
+/** A rescan runs in a child process, whose own output is lost. */
+vi.mock('../rescan', () => ({
+  scanInChild: async () => ({
+    components: [],
+    unhandledErrors: [
+      { scenario: 'hello--default', error: 'TypeError: data is undefined' },
+      { error: 'Error: Could not load' },
+    ],
+  }),
+}))
+
 import { startDevServer, type DevServerHandle } from '../server'
 
 let root: string
@@ -112,4 +123,26 @@ describe('a pipeline that throws something that is not an Error', () => {
       await handle?.close()
     }
   }, 120_000)
+})
+
+describe('a rescan in which a component left errors unhandled', () => {
+  it('prints them', async () => {
+    let handle: DevServerHandle | undefined
+    try {
+      handle = await startDevServer({ cwd: root, port: await freePort() })
+      const file = join(root, 'src', 'widgets', 'Hello.tsx')
+      const said = 'atlas: a component left this error unhandled after a request was closed'
+      await vi.waitFor(
+        () => {
+          // Again each time: the watcher may not be ready for the first one.
+          writeFileSync(file, `export const Hello = () => ${Date.now()}\n`, 'utf8')
+          expect(stderr).toContain(`${said}, in hello--default:\nTypeError: data is undefined\n`)
+          expect(stderr).toContain(`${said}:\nError: Could not load\n`)
+        },
+        { timeout: 20_000, interval: 500 },
+      )
+    } finally {
+      await handle?.close()
+    }
+  }, 60_000)
 })

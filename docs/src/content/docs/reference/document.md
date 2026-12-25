@@ -268,7 +268,7 @@ A paragraph / run of text with inline styling props (bold, italic, underline, st
 ### `Table` `component`
 
 ```ts
-(props: { columns: (string | TableColumn)[]; rows: (string | number)[][]; headerStyle?: { background?: string; color?: string; bold?: boolean }; striped?: boolean; bordered?: boolean; caption?: string; keepTogether?: boolean }) => DocNode
+(props: { columns: (string | DocTableColumn)[]; rows: (string | number)[][]; headerStyle?: { background?: string; color?: string; bold?: boolean }; striped?: boolean; bordered?: boolean; caption?: string; keepTogether?: boolean }) => DocNode
 ```
 
 A data table. `columns` (headers, each a string or &#123; header, width?, align? &#125;) and `rows` (a 2D array) are REQUIRED and live entirely in PROPS — Table has NO children. Every cell is a scalar `string | number`. Produces &#123; type: 'table', props, children: [] &#125;.
@@ -287,7 +287,7 @@ A data table. `columns` (headers, each a string or &#123; header, width?, align?
 
 - Putting rich content in a cell — cells are scalar `string | number` only; you cannot nest a Text/Link/Image DocNode inside a cell.
 - Passing rows as children — Table ignores children entirely (forced to []); all data goes in the `columns` + `rows` props.
-- `headerStyle` is its own 3-field shape (&#123; background?, color?, bold? &#125;) — not the full Text style object; per-column align lives on the `TableColumn` entries in `columns`.
+- `headerStyle` is its own 3-field shape (&#123; background?, color?, bold? &#125;) — not the full Text style object; per-column align lives on the `DocTableColumn` entries in `columns`.
 
 **See also:** `render`
 
@@ -439,7 +439,7 @@ The structural / layout primitives. `Page` is a page boundary (`size` 'A4'|'A3'|
 registerRenderer(format: string, renderer: DocumentRenderer | (() => Promise<DocumentRenderer>)) => void · unregisterRenderer(format: string) => void · isDocNode(value: unknown) => value is DocNode
 ```
 
-The extension + guard API. `registerRenderer` adds (or REPLACES) a format's renderer — pass a `DocumentRenderer` object (&#123; render(node, options?) &#125;) or a lazy `() => Promise<DocumentRenderer>` loader (every built-in format is a lazy loader; the resolved renderer is cached back into the registry on first use). `unregisterRenderer` deletes a format (no-op if absent). `isDocNode` checks for a DocNode: an object with a STRING `type`, `props`, `children`, and NO `key` — so a JSX / `h()` VNode (whose `type` is the primitive function and which carries a `key`) is NOT a DocNode, even though `render()` accepts one.
+The extension + guard API. `registerRenderer` adds (or REPLACES) a format's renderer — pass a `DocumentRenderer` object (&#123; render(node, options?) &#125;) or a lazy `() => Promise<DocumentRenderer>` loader (every built-in format is a lazy loader; the resolved renderer is cached back into the registry on first use). `unregisterRenderer` deletes a format (no-op if absent). `isDocNode` checks for a DocNode: an object with a STRING `type`, `props` and `children`. A document tree is plain data, so one from `JSON.parse` is a DocNode too; what JSX / `h()` creates is NOT, even though `render()` accepts it.
 
 **Example**
 
@@ -453,7 +453,7 @@ const rtf = await render(doc, 'rtf')
 **Common mistakes**
 
 - registerRenderer SILENTLY OVERWRITES an existing format (it is a bare Map.set, no guard) — re-registering `html` replaces the built-in renderer with no warning.
-- Trusting isDocNode to validate the tree — it only checks for a string `type`, `props` and `children` keys and no `key`; it does NOT verify `type` is a real node type or that the shapes are valid (a hand-rolled &#123; type: 'x', props: 0, children: 0 &#125; passes).
+- Trusting isDocNode to validate the tree — it only checks for a string `type`, `props` and `children` keys; it does NOT verify `type` is a real node type or that the shapes are valid (a hand-rolled &#123; type: 'x', props: 0, children: 0 &#125; passes).
 - Using isDocNode to test JSX output — `isDocNode(<Text>hi</Text>)` is FALSE (it is a VNode); call the primitive directly (`Text({ children: 'hi' })`) when you need a DocNode value, or just pass the JSX to render().
 - Rendering to an unregistered format — render() rejects with [@pyreon/document] No renderer registered for format 'X'. Available: … (the message enumerates the currently-registered keys). The markdown key is 'md', not 'markdown'.
 

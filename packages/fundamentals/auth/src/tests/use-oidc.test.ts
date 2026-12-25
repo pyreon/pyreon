@@ -2,7 +2,7 @@
  * useOidc — the shared (web + native) sign-in hook, exercised as a browser runs it: a full
  * page load to the provider and back, with only sessionStorage surviving in between.
  */
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { sessionStorageFlowStore, useOidc } from '../index'
 import { base64url } from '../pkce'
 import { isRedirectFor } from '../use-oidc'
@@ -10,7 +10,10 @@ import type { FetchLike, Jwk, PendingFlow } from '../index'
 import { _resetRedirectClaims } from '../redirects'
 
 // Redirect-URI claims are process-wide (see redirects.ts); each test starts with none.
-afterEach(() => _resetRedirectClaims())
+afterEach(() => {
+  vi.restoreAllMocks()
+  _resetRedirectClaims()
+})
 
 const issuer = 'https://idp.example'
 const enc = new TextEncoder()
@@ -88,8 +91,9 @@ describe('useOidc in a browser', () => {
     // Page 1: sign in → navigate away to the provider.
     const nav1 = page('https://app.example/', storage)
     const before = useOidc(opts(p.fetchImpl))
-    expect(before.status()).toBe('signedOut')
+    expect([before.status(), before.pending()]).toEqual(['signedOut', false])
     await before.signIn()
+    expect(before.pending()).toBe(true)
     const authorize = new URL(nav1.assigned[0]!)
     expect(authorize.origin + authorize.pathname).toBe(`${issuer}/auth`)
     p.setNonce(authorize.searchParams.get('nonce')!)
@@ -102,8 +106,9 @@ describe('useOidc in a browser', () => {
     expect(nav2.replaced).toEqual(['/callback?keep=1#top'])
     await new Promise((r) => setTimeout(r, 0))
     for (let i = 0; i < 50 && auth.status() !== 'signedIn' && auth.status() !== 'error'; i++) await new Promise((r) => setTimeout(r, 5))
-    expect(auth.error()).toBeNull()
+    expect(auth.error()).toBeUndefined()
     expect(auth.status()).toBe('signedIn')
+    expect(auth.pending()).toBe(false)
     expect(auth.isAuthenticated()).toBe(true)
     expect(auth.subject()).toBe('u1')
     expect(auth.claim('email')).toBe('a@example.com')
@@ -166,7 +171,9 @@ describe('sessionStorageFlowStore', () => {
     const storage = new MemStorage()
     storage.setItem('app.other', 'x')
     const s = sessionStorageFlowStore(storage)
+    const now = vi.spyOn(Date, 'now').mockReturnValue(0)
     for (let i = 0; i < 5; i++) s.save(`old${i}`, flow(`old${i}`, 0))
+    now.mockReturnValue(11 * 60_000)
     s.save('fresh', flow('fresh', 11 * 60_000))
     expect(storage.length).toBe(2) // the fresh flow + the app's own key
     for (let i = 0; i < 30; i++) s.save(`f${i}`, flow(`f${i}`, 11 * 60_000 + i))

@@ -37,20 +37,20 @@ beforeEach(() => {
 
 afterEach(async () => {
   for (const { persist, doc } of open.splice(0)) {
-    await persist.destroy()
-    doc.destroy()
+    await persist.dispose()
+    doc.dispose()
   }
   await deleteDatabase(dbName)
 })
 
 describe('persistViaIndexedDB in a real browser', () => {
-  it('an edit made right before destroy survives the reload', async () => {
+  it('an edit made right before dispose survives the reload', async () => {
     const first = await persisted()
     first.doc.yDoc.getMap('m').set('title', 'hello')
     first.doc.yDoc.getText('t').insert(0, 'text')
     // No wait: close() must let the pending writes finish.
-    await first.persist.destroy()
-    first.doc.destroy()
+    await first.persist.dispose()
+    first.doc.dispose()
 
     const second = await persisted()
     expect(second.doc.yDoc.getMap('m').get('title')).toBe('hello')
@@ -62,8 +62,8 @@ describe('persistViaIndexedDB in a real browser', () => {
     const b = await persisted()
     a.doc.yDoc.getMap('m').set('a', 1)
     b.doc.yDoc.getMap('m').set('b', 2)
-    await a.persist.destroy()
-    await b.persist.destroy()
+    await a.persist.dispose()
+    await b.persist.dispose()
 
     const next = await persisted()
     expect(next.doc.yDoc.getMap('m').toJSON()).toEqual({ a: 1, b: 2 })

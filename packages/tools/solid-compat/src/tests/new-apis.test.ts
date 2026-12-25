@@ -23,11 +23,9 @@ import {
   createSelector,
   createSignal,
   createStore,
-  from,
   indexArray,
   lazy,
   mapArray,
-  observable,
   onCleanup,
   onMount,
   produce,
@@ -36,15 +34,11 @@ import {
   catchError,
   createContext,
   createDeferred,
-  createReaction,
   createUniqueId,
   DEV,
-  Dynamic,
   hydrate,
-  Index,
   mergeProps,
   on,
-  Portal,
   reconcile,
   render,
   Show,
@@ -266,18 +260,13 @@ describe('lazy error handling', () => {
     expect(() => Lazy({})).toThrow('string-error')
   })
 
-  it('lazy catch handler sets error and resets promise', async () => {
-    // Verify the catch branch: err instanceof Error check + error.set + promise = null + re-throw
+  it('shows a failure once, and the next use loads again', async () => {
     const Lazy = lazy<Props>(() => Promise.reject(new Error('catch-test')))
+    await expect(Lazy.preload()).rejects.toThrow('catch-test')
 
-    // preload() returns the load promise
-    const p = Lazy.preload()
-    await expect(p).rejects.toThrow('catch-test')
-
-    // After rejection, error signal is set
-    expect(() => Lazy({})).toThrow('catch-test')
-    // __loading returns false because error is set
     expect(Lazy.__loading()).toBe(false)
+    expect(() => Lazy({})).toThrow('catch-test')
+    expect(Lazy.__loading()).toBe(true)
   })
 })
 
@@ -375,80 +364,13 @@ describe('createResource edge cases', () => {
 
     const [data] = createResource(() => promise)
     expect(data.loading).toBe(true)
-    // While loading, data() throws the fetch promise for Suspense
-    expect(() => data()).toThrow()
+    expect(data()).toBeUndefined()
 
     resolvePromise!('done')
     await new Promise((r) => setTimeout(r, 10))
 
     expect(data.loading).toBe(false)
     expect(data()).toBe('done')
-  })
-})
-
-// ─── observable / from edge cases ──────────────────────────────────────────
-
-describe('observable / from edge cases', () => {
-  it('observable multiple subscribers', () => {
-    createRoot((dispose) => {
-      const [count, setCount] = createSignal(0)
-      const obs = observable(count)
-      const values1: number[] = []
-      const values2: number[] = []
-
-      const sub1 = obs.subscribe({ next: (v) => values1.push(v) })
-      const sub2 = obs.subscribe({ next: (v) => values2.push(v) })
-
-      setCount(1)
-      expect(values1).toEqual([0, 1])
-      expect(values2).toEqual([0, 1])
-
-      sub1.unsubscribe()
-      setCount(2)
-      expect(values1).toEqual([0, 1]) // unsubscribed
-      expect(values2).toEqual([0, 1, 2]) // still active
-
-      sub2.unsubscribe()
-      dispose()
-    })
-  })
-
-  it('from with producer calls cleanup registration', () => {
-    // The `from` function calls pyreonOnCleanup internally.
-    // pyreonOnCleanup requires a reactive scope — this test verifies
-    // the producer path is exercised (setter is called, cleanup fn returned).
-    let setter: ((v: number) => void) | undefined
-    let cleanupFn: (() => void) | undefined
-
-    createRoot((dispose) => {
-      const val = from<number>((set) => {
-        setter = set
-        cleanupFn = () => {} // cleanup
-        return cleanupFn
-      })
-      setter!(42)
-      expect(val()).toBe(42)
-      dispose()
-    })
-    // The cleanup function was provided to pyreonOnCleanup
-    expect(cleanupFn).toBeDefined()
-  })
-
-  it('from with observable calls subscribe and returns value', () => {
-    let subscribed = false
-    createRoot((dispose) => {
-      const mockObs = {
-        subscribe: (observer: { next: (v: number) => void }) => {
-          subscribed = true
-          observer.next(10)
-          return { unsubscribe: () => {} }
-        },
-      }
-      const val = from(mockObs)
-      expect(subscribed).toBe(true)
-      expect(val()).toBe(10)
-      dispose()
-    })
   })
 })
 
@@ -484,6 +406,24 @@ describe('mapArray / indexArray edge cases', () => {
       expect(indices).toEqual([0, 1, 2])
       dispose()
     })
+  })
+
+  it('mapArray ends what an item started when it leaves, and the rest with its owner', () => {
+    const ended: string[] = []
+    createRoot((dispose) => {
+      const [list, setList] = createSignal(['a', 'b', 'c'])
+      const mapped = mapArray(list, (item) => {
+        onCleanup(() => ended.push(item))
+
+        return item
+      })
+      mapped()
+      setList(['c', 'a'])
+      expect(mapped()).toEqual(['c', 'a'])
+      expect(ended).toEqual(['b'])
+      dispose()
+    })
+    expect(ended.sort()).toEqual(['a', 'b', 'c'])
   })
 
   it('indexArray item accessor returns correct value', () => {
@@ -529,9 +469,9 @@ describe('splitProps edge cases', () => {
     const sym = Symbol('test')
     const props = { name: 'hello' } as Record<string | symbol, unknown>
     props[sym] = 'symbol-value'
-    const [local, rest] = (splitProps as Function)(props, 'name')
+    const [local, rest] = (splitProps as Function)(props, ['name'])
     expect(local.name).toBe('hello')
-    // Symbol keys always go to rest (they're not string keys in keySet)
+    // Nobody names a symbol, so it goes to the rest.
     expect(rest[sym]).toBe('symbol-value')
   })
 })
@@ -583,7 +523,7 @@ describe('jsx-runtime coverage', () => {
   it('native components (Show) pass through without wrapping', () => {
     const [visible] = createSignal(true)
     // Calling jsx with a native component should not wrap it
-    const vnode = jsx(Show as ComponentFn, {
+    const vnode = jsx(Show, {
       when: visible,
       children: jsx('span', { children: 'hi' }),
     })
@@ -860,7 +800,7 @@ describe('splitProps getter handling', () => {
 
     const [local, rest] = (splitProps as Function)(
       props as { static: string; dynamic: number },
-      'static',
+      ['static'],
     )
     expect(local.static).toBe('fixed')
     expect(rest.dynamic).toBe(0)
@@ -913,7 +853,7 @@ describe('jsx-runtime layout/schedule effects', () => {
   it('native component without children prop', () => {
     // Tests branch: native component jsx with children === undefined
     const [flag] = createSignal(true)
-    const vnode = jsx(Show as ComponentFn, { when: flag })
+    const vnode = jsx(Show, { when: flag })
     expect(vnode).toBeDefined()
     expect(vnode.type).toBe(Show)
   })
@@ -1156,7 +1096,7 @@ describe('createContext with Provider nesting', () => {
     }
 
     function App() {
-      return jsx(Ctx.Provider as ComponentFn, {
+      return jsx(Ctx.Provider, {
         value: 'inner',
         children: jsx(Consumer, {}),
       })
@@ -1223,24 +1163,6 @@ describe('unwrap', () => {
   })
 })
 
-// ─── Index component ────────────────────────────────────────────────────────
-
-describe('Index component', () => {
-  it('maps items with reactive accessor and static index', () => {
-    createRoot((dispose) => {
-      const items = ['a', 'b', 'c']
-      const result = Index({
-        each: items,
-        children: (item, index) => `${item()}-${index}`,
-      })
-      // Index returns a reactive accessor
-      const accessor = result as () => unknown[]
-      expect(accessor()).toEqual(['a-0', 'b-1', 'c-2'])
-      dispose()
-    })
-  })
-})
-
 // ─── createUniqueId ─────────────────────────────────────────────────────────
 
 describe('createUniqueId', () => {
@@ -1256,16 +1178,10 @@ describe('createUniqueId', () => {
 // ─── createResource Suspense integration ────────────────────────────────────
 
 describe('createResource Suspense integration', () => {
-  it('resource accessor throws promise when loading', () => {
+  it('resource accessor is undefined when loading, as in Solid', () => {
     const [data] = createResource(() => new Promise<number>((r) => setTimeout(() => r(42), 100)))
     expect(data.loading).toBe(true)
-    // data() should throw the promise for Suspense
-    try {
-      data()
-      expect.unreachable('should have thrown')
-    } catch (thrown) {
-      expect(thrown).toBeInstanceOf(Promise)
-    }
+    expect(data()).toBeUndefined()
   })
 
   it('resource accessor throws error when errored', async () => {
@@ -1498,155 +1414,7 @@ describe('createDeferred', () => {
   })
 })
 
-// ─── createReaction ─────────────────────────────────────────────────────────
-
-describe('createReaction', () => {
-  it('tracks dependencies and fires on invalidation', () => {
-    const invalidations: string[] = []
-    createRoot((dispose) => {
-      const [count, setCount] = createSignal(0)
-      const track = createReaction(() => {
-        invalidations.push('invalidated')
-      })
-
-      track(() => count()) // track the signal
-
-      expect(invalidations).toEqual([]) // first run doesn't call onInvalidate
-      setCount(1)
-      expect(invalidations).toEqual(['invalidated'])
-      setCount(2)
-      expect(invalidations).toEqual(['invalidated', 'invalidated'])
-      dispose()
-    })
-  })
-})
-
-// ─── Dynamic / Portal / render / hydrate (compat-audit additions) ────────────
-
-describe('Dynamic', () => {
-  it('renders a string tag chosen at runtime', () => {
-    const container = document.createElement('div')
-    mount(jsx(Dynamic as unknown as ComponentFn, { component: 'h2', children: 'Title' }), container)
-    expect(container.querySelector('h2')?.textContent).toBe('Title')
-  })
-
-  it('renders a component reference and forwards rest props', () => {
-    const container = document.createElement('div')
-    const Badge = (p: Props & { label?: string }) =>
-      h('span', { class: 'badge' }, p.label as string)
-    mount(
-      jsx(Dynamic as unknown as ComponentFn, {
-        component: Badge as ComponentFn,
-        label: 'NEW',
-      }),
-      container,
-    )
-    const span = container.querySelector('span.badge')
-    expect(span?.textContent).toBe('NEW')
-  })
-
-  it('is a faithful re-export of @pyreon/core Dynamic (same identity)', async () => {
-    const core = await import('@pyreon/core')
-    expect(Dynamic).toBe(core.Dynamic)
-  })
-
-  it('returns null for a falsy component prop', () => {
-    expect(Dynamic({ component: undefined as unknown as string })).toBeNull()
-  })
-})
-
-describe('Portal', () => {
-  it('renders children into document.body by default', () => {
-    const container = document.createElement('div')
-    document.body.appendChild(container)
-    mount(
-      jsx(Portal as unknown as ComponentFn, {
-        children: h('div', { id: 'portal-default' }, 'hi'),
-      }),
-      container,
-    )
-    // The portal content escapes the container into document.body
-    const portaled = document.body.querySelector('#portal-default')
-    expect(portaled?.textContent).toBe('hi')
-    expect(container.querySelector('#portal-default')).toBeNull()
-    document.body.removeChild(container)
-  })
-
-  it('renders children into an explicit mount target', () => {
-    const container = document.createElement('div')
-    const host = document.createElement('section')
-    host.id = 'overlay-root'
-    document.body.appendChild(host)
-    mount(
-      jsx(Portal as unknown as ComponentFn, {
-        mount: host,
-        children: h('div', { id: 'portal-explicit' }, 'yo'),
-      }),
-      container,
-    )
-    expect(host.querySelector('#portal-explicit')?.textContent).toBe('yo')
-    document.body.removeChild(host)
-  })
-
-  // NOTE: these assert the wrapper's host CREATION contract (the fix). The
-  // actual children-rendered-into-shadow/SVG behavior depends on real DOM
-  // shadow-root / SVG-namespace semantics that happy-dom does not faithfully
-  // reflect through Pyreon's mountChild — that is verified in the real-Chromium
-  // solid-compat.browser.test.ts (test-environment-parity rule).
-  it('useShadow creates a div host with an open shadow root under mount', () => {
-    const container = document.createElement('div')
-    const mountEl = document.createElement('div')
-    document.body.appendChild(mountEl)
-    mount(
-      jsx(Portal as unknown as ComponentFn, {
-        mount: mountEl,
-        useShadow: true,
-        children: h('span', { id: 'p-shadow' }, 'shadowed'),
-      }),
-      container,
-    )
-    const shadowHost = mountEl.firstElementChild as HTMLElement
-    expect(shadowHost).toBeTruthy()
-    expect(shadowHost.tagName.toLowerCase()).toBe('div')
-    expect(shadowHost.shadowRoot).not.toBeNull()
-    document.body.removeChild(mountEl)
-  })
-
-  it('isSVG creates an SVG-namespaced <g> host under mount', () => {
-    const container = document.createElement('div')
-    const mountEl = document.createElement('div')
-    document.body.appendChild(mountEl)
-    mount(
-      jsx(Portal as unknown as ComponentFn, {
-        mount: mountEl,
-        isSVG: true,
-        children: h('text', { id: 'p-svg' }, 'in-svg'),
-      }),
-      container,
-    )
-    const svgHost = mountEl.firstElementChild
-    expect(svgHost?.namespaceURI).toBe('http://www.w3.org/2000/svg')
-    expect(svgHost?.tagName.toLowerCase()).toBe('g')
-    document.body.removeChild(mountEl)
-  })
-
-  it('default (no flags) still portals straight into mount — unchanged', () => {
-    const container = document.createElement('div')
-    const mountEl = document.createElement('div')
-    document.body.appendChild(mountEl)
-    mount(
-      jsx(Portal as unknown as ComponentFn, {
-        mount: mountEl,
-        children: h('span', { id: 'p-plain' }, 'plain'),
-      }),
-      container,
-    )
-    // No wrapper host — children land directly under mount.
-    expect(mountEl.querySelector('#p-plain')?.textContent).toBe('plain')
-    expect((mountEl.firstElementChild as HTMLElement | null)?.shadowRoot ?? null).toBeNull()
-    document.body.removeChild(mountEl)
-  })
-})
+// ─── render / hydrate (compat-audit additions) ───────────────────────────────
 
 describe('render', () => {
   it('mounts a thunk-returning app and returns a dispose fn', () => {

@@ -5,7 +5,7 @@
   "date": "2026-11-11"
  },
  "current": {
-  "pageCount": 251,
+  "pageCount": 253,
   "pages": [
    {
     "path": "a11y.md",
@@ -189,7 +189,7 @@
    },
    {
     "path": "guides/data-fetching.md",
-    "title": "Data Fetching & Caching",
+    "title": "Load and change data",
     "href": "/docs/guides/data-fetching"
    },
    {
@@ -223,6 +223,11 @@
     "href": "/docs/guides/routing"
    },
    {
+    "path": "guides/signing-out.md",
+    "title": "Signing Out",
+    "href": "/docs/guides/signing-out"
+   },
+   {
     "path": "guides/ssr-ssg-isr.md",
     "title": "SSR, SSG & ISR",
     "href": "/docs/guides/ssr-ssg-isr"
@@ -233,8 +238,13 @@
     "href": "/docs/guides/state-management"
    },
    {
+    "path": "guides/style-your-app.md",
+    "title": "Style your app",
+    "href": "/docs/guides/style-your-app"
+   },
+   {
     "path": "guides/styling-theming.md",
-    "title": "Styling & Theming",
+    "title": "Build a design system",
     "href": "/docs/guides/styling-theming"
    },
    {
@@ -409,7 +419,7 @@
    },
    {
     "path": "native-compat.md",
-    "title": "Native marker contract",
+    "title": "Pyreon components in compat apps",
     "href": "/docs/native-compat"
    },
    {
@@ -1347,6 +1357,7 @@
       "guides/routing",
       "guides/forms",
       "guides/state-management",
+      "guides/signing-out",
       "guides/styling-theming",
       "guides/animations",
       "guides/ui-localization",
@@ -1758,7 +1769,7 @@
      "badge": {
       "kind": "proof",
       "text": "SSR 6.5×",
-      "source": "00-brief/BENCHMARKS-2026-11-05.md §5 compiled SSR (bench:ssr): 109.9 vs React 19 714.4 µs/render at 1,000 rows, overnight run, one run"
+      "source": "00-brief/BENCHMARKS-2026-11-05.md §5 compiled SSR (bench:ssr): 109.9 vs React 19 714.4 µs/render at 1,000 rows, one run under Bun"
      },
      "children": [
       {
@@ -2264,7 +2275,7 @@
        "href": "/docs/svelte-compat"
       },
       {
-       "title": "Native marker contract",
+       "title": "Pyreon components in compat apps",
        "href": "/docs/native-compat"
       }
      ]
@@ -2332,7 +2343,7 @@
      "href": "/docs/patterns/routing-setup"
     },
     {
-     "title": "Data fetching and caching",
+     "title": "Load and change data",
      "href": "/docs/guides/data-fetching"
     },
     {
@@ -2374,6 +2385,18 @@
     {
      "title": "Stores vs signals vs models",
      "href": "/docs/patterns/state-management"
+    },
+    {
+     "title": "Signing out",
+     "href": "/docs/guides/signing-out"
+    },
+    {
+     "title": "Style your app",
+     "href": "/docs/guides/style-your-app"
+    },
+    {
+     "title": "Build a design system",
+     "href": "/docs/guides/styling-theming"
     },
     {
      "title": "Styling and theming with styled + PyreonUI",
@@ -2997,9 +3020,9 @@
    },
    {
     "path": "native-compat.md",
-    "title": "Native marker contract",
+    "title": "Pyreon components in compat apps",
     "placedIn": "Developer tools › Migrate",
-    "note": "Contract for library authors (nativeCompat()), not a migration guide."
+    "note": "How to use Pyreon components, your own included, in an app on a compat layer."
    },
    {
     "path": "migrating-from-angular.md",

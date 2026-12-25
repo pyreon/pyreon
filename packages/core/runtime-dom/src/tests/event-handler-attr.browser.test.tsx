@@ -89,21 +89,16 @@ describe('event-handler attributes never reach the DOM (real Chromium)', () => {
     }
   })
 
-  // Engine-conditional by nature: the client asks the ELEMENT which names are
-  // handlers, so on an engine that does not compile `onmousewheel` (Firefox)
-  // the attribute is inert and writing it is correct — there is nothing to
-  // refuse. The premise used to be asserted, which failed the whole spec there.
-  it.runIf('onmousewheel' in document.createElement('button'))(
-    'vendor-legacy onmousewheel is refused on both client paths where the engine compiles it',
-    () => {
-      const btn = document.createElement('button')
-      document.body.append(btn)
-      applyProps(btn, { onmousewheel: 'window.__pwnG = 1' } as never)
-      expect(btn.getAttribute('onmousewheel')).toBeNull()
-      _setAttr(btn, 'onmousewheel', 'window.__pwnG = 1')
-      expect(btn.getAttribute('onmousewheel')).toBeNull()
-    },
-  )
+  // The rule is about the form of the name, so the answer is the same on an
+  // engine that does not compile `onmousewheel` (Firefox).
+  it('vendor-legacy onmousewheel is refused on both client paths', () => {
+    const btn = document.createElement('button')
+    document.body.append(btn)
+    applyProps(btn, { onmousewheel: 'window.__pwnG = 1' } as never)
+    expect(btn.getAttribute('onmousewheel')).toBeNull()
+    _setAttr(btn, 'onmousewheel', 'window.__pwnG = 1')
+    expect(btn.getAttribute('onmousewheel')).toBeNull()
+  })
 
   it('MathML elements are guarded too (their interface defines the global handlers)', () => {
     const mi = document.createElementNS('http://www.w3.org/1998/Math/MathML', 'mi')
@@ -115,10 +110,9 @@ describe('event-handler attributes never reach the DOM (real Chromium)', () => {
     expect(W.__pwnH).toBe(0)
   })
 
-  // The client decides "is this a handler?" by asking the ELEMENT (`key in el`)
-  // instead of shipping `EVENT_HANDLER_ATTRS`. This is the load-bearing proof
-  // that the two agree where it matters: EVERY `on*` handler the engine defines
-  // on each element family is refused by both client sinks.
+  // "Is this a handler?" is a rule about the form of the name. This is the proof
+  // where it matters: EVERY `on*` handler the engine defines on each element
+  // family is refused by both client sinks.
   it('every on* handler the element defines is refused (h() and compiled)', () => {
     const els: Element[] = [
       ...['div', 'body', 'video', 'input', 'dialog', 'button', 'form', 'img'].map((t) =>

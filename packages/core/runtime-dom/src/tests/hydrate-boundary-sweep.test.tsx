@@ -32,7 +32,7 @@
  * `hydrateRoot` call fails the two root cells; reverting the static-text
  * REPLACE fails the identity spec (`expected false to be true`).
  */
-import { _fuse, _lc, For, Fragment, h } from '@pyreon/core'
+import { _fuse, For, Fragment, h, _wrapSpread } from '@pyreon/core'
 import { _bind, signal, renderEffect } from '@pyreon/reactivity'
 import { vi } from 'vitest'
 import { renderToString } from '@pyreon/runtime-server'
@@ -42,7 +42,7 @@ import {
   _applyProps,
   _bindDirect,
   _bindProp,
-  _bindSpread,
+  _liveSpread,
   _bindText,
   _mountChild,
   _mountSlot,
@@ -368,7 +368,8 @@ const RUNTIME_DEPS = {
   _bindText,
   _bindProp,
   _bindDirect,
-  _bindSpread,
+  _liveSpread,
+  _wrapSpread,
   _applyProps,
   _setStyle,
   _setStyleOnce,
@@ -382,7 +383,6 @@ const RUNTIME_DEPS = {
   _setChildAt,
   _mountChild,
   _fuse,
-  _lc,
   bindPolymorphicText,
   h,
   Fragment,

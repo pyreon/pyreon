@@ -1,8 +1,11 @@
-import { h } from '@pyreon/core'
+import { h, popContext } from '@pyreon/core'
+import { getContextStackLength } from '@pyreon/core/internal'
+import { signal } from '@pyreon/reactivity'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { init, resolveCssVariables } from '../config'
 import { cssVariablesPrePaintScript } from '../cssVariablesPrePaint'
 import { PyreonUI } from '../PyreonUI'
+import { getThemeEngine, setThemeEngine, type ThemeEngine } from '../theme-engine'
 
 const provideSpy = vi.spyOn(await import('@pyreon/core'), 'provide')
 
@@ -16,6 +19,9 @@ const provideSpy = vi.spyOn(await import('@pyreon/core'), 'provide')
 const theme = { rootSize: 16, breakpoints: { xs: 0, sm: 576 }, spacing: { small: 8 } }
 
 afterEach(() => {
+  // A direct call has no component scope, so its contexts stay on the stack and
+  // the next provider would be a nested one.
+  while (getContextStackLength() > 0) popContext()
   init({ cssVariables: false })
   document.documentElement.removeAttribute('data-theme')
   document.documentElement.removeAttribute('data-mode')
@@ -53,14 +59,37 @@ describe('PyreonUI — cssVariables mode', () => {
     expect(result).toBe(child)
   })
 
+  /** The block with the variables of the theme. */
+  const variables = () =>
+    document.querySelector<HTMLStyleElement>('[data-pyreon-vars]')?.sheet?.cssRules[0]?.cssText ?? ''
+
+  it('the variables follow the theme also when no component reads it', () => {
+    init({ cssVariables: true })
+    const current = signal(theme)
+    PyreonUI({ theme: () => current(), children: h('i', null) })
+    expect(variables()).toContain('--px-spacing-small: 0.5rem')
+    current.set({ ...theme, spacing: { small: 32 } })
+    expect(variables()).toContain('--px-spacing-small: 2rem')
+  })
+
+  it('the variables follow the theme also when the engine is loaded later', () => {
+    init({ cssVariables: true })
+    const engine = getThemeEngine()
+    setThemeEngine(null as unknown as ThemeEngine)
+    const current = signal(theme)
+    const before = variables()
+    PyreonUI({ theme: () => current(), children: h('i', null) })
+    expect(variables()).toBe(before)
+    setThemeEngine(engine)
+    current.set({ ...theme, spacing: { small: 48 } })
+    expect(variables()).toContain('--px-spacing-small: 3rem')
+  })
+
   it('provides a var-leaf theme tree and injects the :root block', () => {
     init({ cssVariables: true })
     provideSpy.mockClear()
     PyreonUI({ theme, children: h('i', null) })
-    // First provide() call is the styler ThemeContext getter. Invoking it
-    // evaluates the (lazy) enrichedTheme computed — tokenization + the
-    // idempotent sheet injection happen exactly there, mirroring the first
-    // consumer read in a real mount.
+    // First provide() call is the styler ThemeContext getter.
     const themeGetter = provideSpy.mock.calls[0]![1] as () => Record<string, any>
     const provided = themeGetter()
     expect(provided.spacing.small).toBe('var(--px-spacing-small)')
@@ -110,8 +139,37 @@ describe('cssVariablesPrePaintScript', () => {
     })
     expect(s).toContain('"data-x"')
     expect(s).toContain('localStorage.getItem("my-key")')
-    // fallback used when no stored pref AND no dark system match
-    expect(s).toContain(':"dark"')
+  })
+
+  // What the script writes, for each answer of the system query.
+  const run = (system: 'light' | 'dark' | undefined, fallback: 'light' | 'dark'): string | null => {
+    vi.stubGlobal(
+      'matchMedia',
+      system && ((query: string) => ({ matches: query.includes(system) })),
+    )
+    document.documentElement.removeAttribute('data-theme')
+    new Function(cssVariablesPrePaintScript({ fallback }))()
+    vi.unstubAllGlobals()
+
+    return document.documentElement.getAttribute('data-theme')
+  }
+
+  it('follows the system, and uses the fallback only when there is no system query', () => {
+    expect(run('light', 'dark')).toBe('light')
+    expect(run('light', 'light')).toBe('light')
+    expect(run('dark', 'light')).toBe('dark')
+    expect(run('dark', 'dark')).toBe('dark')
+    expect(run(undefined, 'dark')).toBe('dark')
+    expect(run(undefined, 'light')).toBe('light')
+  })
+
+  it('follows the system when the storage is blocked', () => {
+    vi.stubGlobal('localStorage', {
+      getItem: () => {
+        throw new Error('blocked')
+      },
+    })
+    expect(run('dark', 'light')).toBe('dark')
   })
 
   it('the emitted script actually resolves a persisted preference (eval contract)', () => {

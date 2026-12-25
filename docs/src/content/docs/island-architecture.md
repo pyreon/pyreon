@@ -63,9 +63,9 @@ Rule of thumb: if you'd write `<App />` and hydrate the whole tree under it, use
 
 **Server side.** `island(loader, options)` wraps an async component import and returns a `ComponentFn`. During SSR/SSG it:
 
-1. Serializes the props to a JSON string (via the [prop codec](#props-serialization)).
+1. Serializes the props to a JSON string (via the [prop codec](#props-serialization)). A `hydrate: 'never'` island, and any island inside one, skips this step: nothing in the browser reads those props.
 2. Resolves the dynamic import and renders the component output **inside** a `<pyreon-island>` element, so the static HTML carries the island's first-paint content (good for SEO, no-JS visitors, and avoiding layout shift).
-3. Stamps the element with `data-component`, `data-props`, `data-hydrate`, and (when relevant) `data-prefetch` attributes.
+3. Stamps the element with `data-component`, `data-props` (not for `'never'`), `data-hydrate`, and (when relevant) `data-prefetch` attributes.
 
 Every non-island component renders to plain HTML with no client wiring.
 
@@ -233,7 +233,9 @@ export const DarkModeWidget = island(() => import('./components/DarkMode'), {
 
 ### `'never'` — render only, zero client JS
 
-The component renders during SSR but the client runtime short-circuits before fetching any JS. Useful for content that's "live" at the server (timestamps, counts, badges) but never needs client-side reactivity.
+The component renders during SSR but the client runtime short-circuits before fetching any JS. Useful for content that's "live" at the server (timestamps, counts, badges) but never needs client-side reactivity. Its props, and those of any island inside it, are not written to the page, so they can also be children, functions and class instances.
+
+Other data on the page is not affected: what a route's `loader` returns is still sent on a page that hydrates, and an island that hydrates around the `'never'` one still writes its own props. Keep a value that must stay on the server out of both.
 
 ```tsx
 export const StaticBadge = island(() => import('./components/StaticBadge'), {
@@ -276,13 +278,15 @@ Prefetch is suppressed (no `data-prefetch` attribute emitted) when paired with `
 
 ## Props serialization
 
-Island props are JSON-serialized into the `<pyreon-island data-props="…">` attribute on the server and decoded back on the client. Pyreon ships a roundtrip-preserving codec (`encodeIslandProps` / `decodeIslandProps`) that goes beyond naive `JSON.stringify`:
+The props of an island that hydrates are JSON-serialized into the `<pyreon-island data-props="…">` attribute on the server and decoded back on the client. Pyreon ships a roundtrip-preserving codec (`encodeIslandProps` / `decodeIslandProps`) that goes beyond naive `JSON.stringify`. The server renders the island from the same decoded props, so its HTML is what the browser renders:
 
 | Prop value                                                | Survives the SSR-to-client roundtrip?                                                                                  |
 | --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
 | Strings, finite numbers, booleans, `null`, arrays, plain objects | Yes — JSON-native, byte-identical.                                                                              |
 | `Date`, `Map`, `Set`, `RegExp`, `BigInt`                  | Yes — tagged with an internal `__pyreon_t` marker on the wire; the client decoder restores the real type, not an ISO string or empty object. |
-| Functions, symbols, `undefined`                           | Dropped silently on plain objects (mirrors `JSON.stringify`); replaced with `null` in arrays / `Map` values / `Set` items. |
+| Elements and fragments in a prop other than `children`, built with `h()` | Yes for an `island()`, without their functions (event handlers, accessors). A component becomes `null` with a dev-mode error, and so does any JSX in the props of a `serverIsland()`: those travel in a URL and carry data only. |
+| Functions                                                 | Dropped (`null` in arrays / `Map` values / `Set` items), with a dev-mode warning that names the island and the prop. Calling one while the island renders throws, on the server and in the browser. |
+| Symbols, `undefined`                                      | Dropped silently on plain objects (mirrors `JSON.stringify`); replaced with `null` in arrays / `Map` values / `Set` items. |
 | `children`                                                | Dropped (with a dev-mode warning — it's the most common surprise).                                                     |
 | Instances of custom classes                               | Fail loud — a dev-mode error naming the prop path + constructor; props fall back to `{}`.                              |
 | Circular references / nesting deeper than 100 levels      | Fail loud — same named-path error, falls back to `{}`. The error is caught so it never 500s the SSR.                   |
@@ -293,13 +297,15 @@ Island props are JSON-serialized into the `<pyreon-island data-props="…">` att
 <Pricing tiers={new Map([['pro', 29], ['team', 99]])} pattern={/\d+/g} id={42n} />
 
 // ❌ children are dropped — render content inside the island instead:
-<Widget>{someContent}</Widget>          // `someContent` never reaches the client
+<Widget>{someContent}</Widget>          // `someContent` is not rendered, on the server or in the browser
 
 // ❌ class instances fail loud — pass an ID and restore on the client:
 <Profile user={new User(...)} />        // dev error; use user={{ id, name }} or user-id
 ```
 
 For anything more complex than the supported set, pass an ID and have the island component fetch or restore the rich value on the client.
+
+A `hydrate: 'never'` island, and an island inside one, is rendered by the server alone, so it gets its props as they are, children and functions included.
 
 :::note{title="If your data literally has a __pyreon_t key"}
 If one of your plain objects legitimately uses `__pyreon_t` as an own key, the codec wraps it in an automatic escape marker (`'e'`) so the decoder doesn't mistake it for a tagged value — your object round-trips unchanged. You don't need to do anything.
@@ -312,8 +318,8 @@ If one of your plain objects legitimately uses `__pyreon_t` as an own key, the c
 Under `@pyreon/vite-plugin`, the client-side registry is **auto-discovered from your source**. The plugin pre-scans for `island(() => import('PATH'), { name, hydrate })` calls and emits a virtual module you import in your entry. This is enabled by default (`pyreon({ islands: true })` is the default; only `pyreon({ islands: false })` opts out).
 
 ```ts title="src/entry-client.ts"
+/// <reference types="@pyreon/server/islands-registry" />
 import { hydrateIslandsAuto } from '@pyreon/server/client'
-// @ts-expect-error virtual module — provided by @pyreon/vite-plugin
 import * as registry from 'virtual:pyreon/islands-registry'
 
 hydrateIslandsAuto(registry)
@@ -391,6 +397,7 @@ A zero page whose only interactive parts are islands can skip the app entirely: 
 Without zero, a route declares `meta: { hydrate: 'islands' }` and `createHandler` renders it the same way. Tell `@pyreon/server`'s `startClient` what to run on such a page instead of the app:
 
 ```ts
+/// <reference types="@pyreon/server/islands-registry" />
 import { hydrateIslandsAuto, islandsOnlyPages, startClient } from '@pyreon/server/client'
 import * as registry from 'virtual:pyreon/islands-registry'
 
@@ -421,6 +428,7 @@ Ending an island means, depending on how far it got:
 Navigating back to the page mounts one fresh instance; an island is never hydrated twice, even if `hydrateIslands()` runs again without its cleanup.
 
 ```ts title="entry-client.ts (static islands page)"
+/// <reference types="@pyreon/server/islands-registry" />
 import { hydrateIslandsAuto } from '@pyreon/server/client'
 import * as registry from 'virtual:pyreon/islands-registry'
 

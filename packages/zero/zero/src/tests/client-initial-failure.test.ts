@@ -17,8 +17,8 @@
  * router's own initial pipeline, so the failure arrives through `navigate`.
  */
 import { h } from '@pyreon/core'
-import type { RouteRecord } from '@pyreon/router'
-import { lazy, lazyValidateSearch, RouterView } from '@pyreon/router'
+import type { RouteRecord, RouteSearch } from '@pyreon/router'
+import { lazy, lazySearch, RouterView } from '@pyreon/router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { startClient } from '../client'
 
@@ -47,7 +47,7 @@ afterEach(() => {
 /** A lazy validator whose chunk always fails with `error()`; counts loads. */
 function failingValidator(error: () => Error) {
   const state = { loads: 0 }
-  const validator = lazyValidateSearch(async () => {
+  const validator = lazySearch(async () => {
     state.loads++
     await new Promise((r) => setTimeout(r, 1))
     throw error()
@@ -56,7 +56,7 @@ function failingValidator(error: () => Error) {
   return { validator, state }
 }
 
-function adminRoutes(validator: ReturnType<typeof lazyValidateSearch>, loader?: () => unknown): RouteRecord[] {
+function adminRoutes(validator: RouteSearch, loader?: () => unknown): RouteRecord[] {
   return [
     { path: '/', component: () => h('p', null, 'home') },
     {
@@ -66,7 +66,7 @@ function adminRoutes(validator: ReturnType<typeof lazyValidateSearch>, loader?: 
         {
           path: 'users',
           component: lazy(async () => () => h('p', null, 'SECRET-LEAF')),
-          validateSearch: validator,
+          search: validator,
           ...(loader ? { loader } : {}),
         },
       ],
@@ -128,7 +128,7 @@ describe('startClient: a deep link whose route code fails', () => {
   for (const ssrMarkup of [false, true]) {
     const label = ssrMarkup ? 'server markup without loader data' : 'SPA cold start'
     it(`${label}, success: the page renders and its loader runs once`, async () => {
-      const validator = lazyValidateSearch(async () => (raw: Record<string, string>) => ({ page: Number(raw.page ?? '1') }))
+      const validator = lazySearch(async () => (raw: Record<string, string>) => ({ page: Number(raw.page ?? '1') }))
       let runs = 0
       const errors: unknown[] = []
       const app = boot(

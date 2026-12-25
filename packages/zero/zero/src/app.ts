@@ -1,8 +1,10 @@
-import type { ComponentFn, Props } from '@pyreon/core'
-import { Fragment, h } from '@pyreon/core'
+import type { ComponentFn, Props, VNodeChild, VNodeChildAtom } from '@pyreon/core'
+import { Fragment, h, nativeCompat, UserScope } from '@pyreon/core'
+import { _appComponent } from '@pyreon/core/internal'
 import { HeadProvider } from '@pyreon/head'
 import type { LinkConfig, RouteRecord, RouterOptions } from '@pyreon/router'
 import { createRouter, queryReadKeys, RouterView } from '@pyreon/router'
+import { registeredLocaleRoot } from './i18n-routing-state'
 
 // ─── App assembly ────────────────────────────────────────────────────────────
 
@@ -24,12 +26,12 @@ export interface CreateAppOptions {
 
   /**
    * Base URL prefix for the deployed app (e.g. `/blog/`). Forwarded to
-   * `createRouter({ base })` so RouterLinks render correctly prefixed
+   * `createRouter({ base })` so Links render correctly prefixed
    * hrefs (`<a href="/blog/about">` instead of `<a href="/about">`) and
    * the router strips the prefix from incoming URLs before matching.
    *
    * Default: `'/'`. Pre-fix this was disconnected from `zero({ base })`
-   * — RouterLinks rendered un-prefixed hrefs even when Vite's asset URL
+   * — Links rendered un-prefixed hrefs even when Vite's asset URL
    * rewriting was correctly using the prefix, causing client-side
    * navigation to break against subpath deploys.
    */
@@ -60,6 +62,16 @@ export interface CreateAppOptions {
    * navigation of a throwing loader.
    */
   onError?: RouterOptions['onError'] | undefined
+
+  /**
+   * Forwarded to `createRouter({ guardNotFound })`, so a guard's `notFound()`
+   * renders the app's not-found page above the record that denied (#5114).
+   * A value, so the page selection is bundled only where it is passed:
+   * zero's browser client passes `lazyGuardNotFoundPages(...)` (loaded on the
+   * first denial in the browser), its dev server `guardNotFoundPages()`;
+   * SSG passes nothing (a guard-denied path is not prerendered).
+   */
+  guardNotFound?: RouterOptions['guardNotFound'] | undefined
 }
 
 /**
@@ -82,12 +94,13 @@ function hasClientLoader(r: RouteRecord): boolean {
   return !!r.loader || (!!r.children && r.children.some(hasClientLoader))
 }
 
-/** Does this record (or a descendant) declare loader data? */
+/** Does this record (or a descendant) need the router's loader engine? */
 function declaresLoader(r: RouteRecord): boolean {
   return (
     !!r.loader ||
     !!r.serverLoader ||
     !!r.hasServerLoader ||
+    !!r.hasServerMiddleware ||
     (!!r.children && r.children.some(declaresLoader))
   )
 }
@@ -98,6 +111,19 @@ function declaresLoader(r: RouteRecord): boolean {
  * Used internally by entry-server and entry-client.
  */
 declare const __ZERO_SERVER_ISLANDS__: boolean | undefined
+
+/** `false` in an app that signs nobody out (client-flags-plugin.ts). */
+declare const __ZERO_USERS__: boolean | undefined
+
+/**
+ * The app's own shell shows the user (a name, a menu), so it leaves the page
+ * with the pages when `resetScope('user')` runs; `<RouterView>` takes the pages
+ * off by itself. Without users nothing ever leaves: the accessor is there
+ * because a server build may not know, and both have the same markup.
+ */
+function inUserScope(shell: VNodeChildAtom): VNodeChild {
+  return typeof __ZERO_USERS__ === 'undefined' || __ZERO_USERS__ ? h(UserScope, null, shell) : h(Fragment, null, () => shell)
+}
 
 /**
  * A build that compiled server-island support out of the islands-only client
@@ -135,6 +161,7 @@ export function createApp(options: CreateAppOptions) {
     ...(options.links ? { links: options.links } : {}),
     ...(options.trailingSlash ? { trailingSlash: options.trailingSlash } : {}),
     onError: options.onError ?? reportNavigationError,
+    ...(options.guardNotFound ? { guardNotFound: options.guardNotFound } : {}),
     // Loader results keyed on the query parameters each loader reads (#5089).
     // With loaders compiled out (`__PYREON_ROUTER_LOADERS__` false) this
     // folds away and the tracking is not bundled.
@@ -165,7 +192,8 @@ export function createApp(options: CreateAppOptions) {
       '[Pyreon] `createApp({ layout })` was passed a component that is ALSO a parent route in the matched chain (likely an fs-router `_layout.tsx`). The explicit `layout` option is being ignored to prevent double-mount. Remove the `layout` argument from `createApp`/`startClient` — the fs-router-emitted route handles it.',
     )
   }
-  const Layout = hasLayoutInRoutes ? DefaultLayout : (options.layout ?? DefaultLayout)
+  // A `_layout.tsx` is part of the route chain.
+  const layout = hasLayoutInRoutes ? undefined : options.layout
 
   // App is router-AGNOSTIC. The RouterProvider lives at the CALL SITE
   // (createHandler in production SSR, renderSsr in dev, renderPath in SSG)
@@ -185,13 +213,18 @@ export function createApp(options: CreateAppOptions) {
   // router is fresh each time. Production `createServer` calls
   // `createApp` ONCE at module init, so the bug is production-only.
   // Fix: drop the inner RouterProvider; every caller supplies its own.
-  function App() {
-    return h(
-      HeadProvider,
-      null,
-      h(Layout, null, h(RouterView as ComponentFn<Props>, null)),
-    )
-  }
+  // With `zero({ i18n })` the routes module registered the app-root provider
+  // of the routed locale (it writes `<html lang dir>`); inside the head
+  // provider, around the layout, so everything the app renders reads it.
+  // `nativeCompat`: a component of ours, also in a compat app. The layout is the app's.
+  const App = nativeCompat(function App() {
+    const page = h(RouterView as ComponentFn<Props>, null)
+    const shell = layout ? inUserScope(h(_appComponent(layout), null, page)) : h(DefaultLayout, null, page)
+    const LocaleRoot = registeredLocaleRoot()
+
+    // door: the locale provider of zero
+    return h(HeadProvider, null, LocaleRoot ? h(LocaleRoot, null, shell) : shell)
+  })
 
   return { App, router }
 }

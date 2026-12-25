@@ -116,7 +116,7 @@ describe('createLiveArgs', () => {
     const live = createLiveArgs(() => values())
     const c = live.cell('a')
     setCurrentScope(prev)
-    scope.stop()
+    scope.dispose()
     values.set({ a: 2 })
     expect(c()).toBe(2) // still live after the creating scope stopped
     live.dispose()

@@ -1,5 +1,6 @@
 import { h } from '@pyreon/core'
 import type { ComponentFn, VNodeChildAtom } from '@pyreon/core'
+import { _appComponent } from '@pyreon/core/internal'
 import { isPyreonComponent } from './isPyreonComponent'
 import render from './render'
 
@@ -40,7 +41,7 @@ import render from './render'
 export const resolveSlot = (value: unknown): VNodeChildAtom | VNodeChildAtom[] => {
   if (typeof value === 'function') {
     if (isPyreonComponent(value)) {
-      return h(value as ComponentFn, null) as VNodeChildAtom
+      return h(_appComponent(value as ComponentFn), null) as VNodeChildAtom
     }
     return (value as () => VNodeChildAtom | VNodeChildAtom[])()
   }

@@ -10,9 +10,9 @@
  * URL-bearing attributes guarded against `javascript:` / `vbscript:` / `data:` injection.
  * `xlink:href` is SVG's URL attribute — its qualified name is not `href`, so a
  * plain `href` check misses `<a xlink:href="javascript:…">` inside inline SVG
- * (clickable in every browser). The DOMParser sanitizer already guards it by
- * `localName`; listing it here gives the h(), compiled-template and SSR
- * renderers the same verdict from the same set.
+ * (clickable in every browser). Listing it here gives the h(),
+ * compiled-template and SSR renderers and the sanitizer the same verdict from
+ * the same set.
  */
 export const URL_ATTRS = new Set([
   'href',
@@ -24,6 +24,17 @@ export const URL_ATTRS = new Set([
   'data',
   'xlink:href',
 ])
+
+/**
+ * An attribute name as the HTML parser and `setAttribute` read it: only ASCII
+ * letters are lowercased. The guards here and the renderer's `foreignAttrName`
+ * share it, so they read a name the same way.
+ *
+ * @internal
+ */
+export function lowerAttrName(name: string): string {
+  return name.replace(/[A-Z]/g, (c) => c.toLowerCase())
+}
 
 /**
  * Is this prop a URL-bearing attribute, under EITHER spelling?
@@ -49,156 +60,95 @@ export function isUrlAttr(key: string): boolean {
   // the only way to miss, and almost every prop is already lowercase.
   for (let i = 0; i < key.length; i++) {
     const c = key.charCodeAt(i)
-    if (c >= 65 && c <= 90) return URL_ATTRS.has(key.toLowerCase())
+    if (c >= 65 && c <= 90) return URL_ATTRS.has(lowerAttrName(key))
   }
   return false
 }
 
 /**
- * Event-handler CONTENT attributes, lowercase — the spelling that is
- * executable markup rather than a Pyreon prop.
+ * An attribute name of the form `on` + letters, in any case, is an event
+ * handler. The words in the pattern are the exceptions: ordinary attribute
+ * names no engine compiles. A name with any other character in it (`on-click`,
+ * `on:click`, `on1`) is ordinary data too, and so is `on`.
  *
- * Pyreon documents the camelCase form (`onClick`), and the SSR skip used to
- * require an uppercase third character. So the LOWERCASE spelling — the one
- * that is a real inline handler — fell straight through and was serialized:
+ * A rule about the FORM and not a list or a question to the element
+ * (`name in el`): the names differ per engine and change with every release.
+ * All known handler names are letters only
+ * (`event-handler-names.browser.test.tsx` runs them).
  *
- *   h('div', { onclick: 'alert(1)' })           -> <div onclick="alert(1)">
- *   h('img', { src: 'x', onerror: 'alert(1)' })  -> <img src="x" onerror="alert(1)">
- *
- * live in the server-rendered HTML, which the browser runs before any framework
- * code. The reachable vector is a spread of a user-keyed object — verbatim the
- * threat model `UNSAFE_ATTR_NAME_RE` already documents, and invisible to it
- * because `onclick` contains no breakout character.
- *
- * A NAME SET rather than `/^on[a-z]/`, deliberately. The broad regex also eats
- * `once` and `onyx`, which are not handlers and which an existing spec asserts
- * must still render — an attribute that merely starts with "on" is ordinary
- * data. So: every real handler name is refused, an unknown `on*` name is kept.
- * Adding a name can only ever refuse more; the cost of a missing one is this
- * bug, so err toward listing it.
- *
- * VOCABULARY — the set is a UNION, not one language's list. It was HTML-only,
- * which made it exactly 36 names short of what one shipping engine exposes, and
- * every one of those was a live sink on the paths below: SVG's SMIL handlers
- * (`onbegin`/`onend`/`onrepeat`) and the vendor-legacy ones Chromium still
- * compiles (`onmousewheel`, `onwebkit*`, `onbeforecopy`, `onsearch`, …) are as
- * executable as `onclick`. So the members come from three vocabularies:
- *
- *   1. HTML — the GlobalEventHandlers / Window-reflecting set.
- *   2. SVG — SMIL animation events plus the SVG 1.1 graphical/document events
- *      (`onactivate`, `onzoom`) Chromium no longer exposes but other engines
- *      and older content still carry.
- *   3. Vendor/legacy still live in a shipping engine (`-webkit-`/`-moz-`
- *      prefixed, `ondragexit`, `onoverflow`/`onunderflow`).
- *
- * A hand-maintained list of a moving target rots, so it is RATCHETED rather
- * than trusted: `event-handler-vocabulary.browser.test.tsx` enumerates every
- * `on*` IDL handler a real engine exposes on HTML, SVG and Window prototypes
- * and fails if any is missing here. It runs in Chromium, WebKit AND Firefox
- * (`test:browser:engines`) — Chromium alone missed ten WebKit-only names
- * (`onbeforeload`, `onorientationchange`, `onwebkit*`). A new browser handler
- * reds that gate instead of silently becoming an unguarded sink.
+ * `i` without `u`, so only ASCII letters count, as in an HTML attribute name.
+ * `@pyreon/compiler` cannot import core and has the rule twice (`jsx.ts` and
+ * `native/src/lib.rs`): `ssr-url-attrs-identity.test.ts` compares the three.
  */
-export const EVENT_HANDLER_ATTRS = new Set([
-  'onabort', 'onactivate', 'onafterprint', 'onanimationcancel', 'onanimationend',
-  'onanimationiteration', 'onanimationstart', 'onappinstalled', 'onauxclick', 'onbeforecopy',
-  'onbeforecut', 'onbeforeinput', 'onbeforeinstallprompt', 'onbeforeload', 'onbeforematch',
-  'onbeforepaste', 'onbeforeprint', 'onbeforetoggle', 'onbeforeunload', 'onbeforexrselect',
-  'onbegin', 'onblur', 'oncancel', 'oncanplay', 'oncanplaythrough', 'onchange', 'onclick',
-  'onclose', 'oncommand', 'oncontentvisibilityautostatechange', 'oncontextlost', 'oncontextmenu',
-  'oncontextrestored', 'oncopy', 'oncuechange', 'oncut', 'ondblclick', 'ondevicemotion',
-  'ondeviceorientation', 'ondeviceorientationabsolute', 'ondrag', 'ondragend', 'ondragenter',
-  'ondragexit', 'ondragleave', 'ondragover', 'ondragstart', 'ondrop', 'ondurationchange',
-  'onemptied', 'onencrypted', 'onend', 'onended', 'onenterpictureinpicture', 'onerror', 'onfocus',
-  'onfocusin', 'onfocusout', 'onformdata', 'onfullscreenchange', 'onfullscreenerror',
-  'ongamepadconnected', 'ongamepaddisconnected', 'ongotpointercapture', 'onhashchange', 'oninput', 'oninstallresult',
-  'oninvalid', 'onkeydown', 'onkeypress', 'onkeyup', 'onlanguagechange', 'onleavepictureinpicture',
-  'onload', 'onloadeddata', 'onloadedmetadata', 'onloadstart', 'onlostpointercapture', 'onmessage',
-  'onmessageerror', 'onmousedown', 'onmouseenter', 'onmouseleave', 'onmousemove', 'onmouseout',
-  'onmouseover', 'onmouseup', 'onmousewheel', 'onmozfullscreenchange', 'onmozfullscreenerror',
-  'onoffline', 'ononline', 'onorientationchange', 'onoverflow', 'onpagehide', 'onpagereveal',
-  'onpageshow', 'onpageswap', 'onpaste', 'onpause', 'onplay', 'onplaying', 'onpointercancel',
-  'onpointerdown', 'onpointerenter', 'onpointerleave', 'onpointermove', 'onpointerout',
-  'onpointerover', 'onpointerrawupdate', 'onpointerup', 'onpopstate', 'onprogress', 'onratechange',
-  'onrejectionhandled', 'onrepeat', 'onreset', 'onresize', 'onscroll', 'onscrollend',
-  'onscrollsnapchange', 'onscrollsnapchanging', 'onsearch', 'onsecuritypolicyviolation', 'onseeked',
-  'onseeking', 'onselect', 'onselectionchange', 'onselectstart', 'onslotchange', 'onstalled',
-  'onstorage', 'onsubmit', 'onsuspend', 'ontimeupdate', 'ontoggle', 'ontouchcancel', 'ontouchend',
-  'ontouchmove', 'ontouchstart', 'ontransitioncancel', 'ontransitionend', 'ontransitionrun',
-  'ontransitionstart', 'onunderflow', 'onunhandledrejection', 'onunload', 'onvolumechange',
-  'onwaiting', 'onwaitingforkey', 'onwebkitanimationend', 'onwebkitanimationiteration',
-  'onwebkitanimationstart', 'onwebkitcurrentplaybacktargetiswirelesschanged',
-  'onwebkitfullscreenchange', 'onwebkitfullscreenerror', 'onwebkitmouseforcechanged',
-  'onwebkitmouseforcedown', 'onwebkitmouseforceup', 'onwebkitmouseforcewillbegin',
-  'onwebkitneedkey', 'onwebkitplaybacktargetavailabilitychanged', 'onwebkitpresentationmodechanged',
-  'onwebkittransitionend', 'onwheel', 'onzoom',
-])
+const HANDLER_NAME_RE = /^on(?!(?:boarding|ce|demand|going|line|ly|screen|set|site|stage|to|tology|top|ward|yx)$)[a-z]+$/i
+
+/**
+ * Pyreon's own prop spelling, `on` + an uppercase letter (`onClick`,
+ * `onScreen`). Case-SENSITIVE on purpose: it is a rule about one spelling, and
+ * it wins over the ordinary words. An all-caps name (`ONLOAD`, `ONCE`) is a
+ * plain attribute name, so it is read like its lowercase form.
+ */
+export const CAMEL_HANDLER_RE = /^on[A-Z]/
 
 /**
  * Is `key` an event-handler prop/attribute that must never be written as a
  * content attribute?
  *
- * ONE predicate for every sink, for the reason this function exists at all: the
- * refusal used to live as an open-coded charCode probe in SSR's
- * `renderPropSkipped` and NOWHERE else, so it guarded exactly one cell of a
- * (renderer x namespace x vocabulary) matrix. The client `h()` path wrote
- * `onclick` as a live attribute on any SVG/MathML element (its foreign-namespace
- * branch returns before every later check), the compiled template sink
- * (`_setAttr`) wrote it on plain HTML too *and* INVOKED a function-valued one,
- * and the compiled SSR sink (`_ssrAttrGen`) serialized it. Measured in real
- * Chromium, all three executed the attribute's script.
+ * ONE predicate for every sink: `h()`, spreads and hydration in the browser,
+ * the compiled `_setAttr` and `_ssrAttrGen`, the server renderer and both of
+ * `@pyreon/head`'s writers. It runs for every attribute of every element, so
+ * the two letters are probed first (`| 32` lowercases an ASCII letter) and
+ * other names never reach a pattern.
  *
- * BOTH spellings, deliberately:
- *  - camelCase (`onClick`) is Pyreon's own prop spelling, and `setAttribute`
- *    LOWERCASES a qualified name on an HTML element — so writing one as an
- *    attribute produces a live `onclick`. It never reaches an attribute sink on
- *    the happy path (`applyProp` routes it to `applyEventProp` first), but the
- *    getter-shaped descriptor path bypasses that routing, so the shape alone is
- *    enough to refuse.
- *  - lowercase is HTML/SVG's spelling, where only the REAL handler names are
- *    executable markup — `once`, `onyx` and `only` are ordinary attributes and
- *    must still render, which is why this consults a name set.
+ * Both spellings are refused: `onClick` is Pyreon's prop spelling, which
+ * `setAttribute` would lowercase on an HTML element, and any other case is
+ * HTML's spelling. A handler is a listener (`onClick={fn}`), never markup.
  */
 export function isEventHandlerAttr(key: string): boolean {
-  // charCode probe, no regex machinery per prop — this runs for every attribute
-  // on every element on both renderers.
-  if (key.length <= 2) return false
-  if (key.charCodeAt(0) !== 111 /* 'o' */ || key.charCodeAt(1) !== 110 /* 'n' */) return false
-  const c = key.charCodeAt(2)
-  if (c >= 65 && c <= 90) return true
-  return c >= 97 && c <= 122 && EVENT_HANDLER_ATTRS.has(key)
+  return (
+    (key.charCodeAt(0) | 32) === 111 /* o */ &&
+    (key.charCodeAt(1) | 32) === 110 /* n */ &&
+    (CAMEL_HANDLER_RE.test(key) || HANDLER_NAME_RE.test(key))
+  )
 }
 
 /**
- * The CLIENT form of `isEventHandlerAttr`: asks the ELEMENT which lowercase
- * names are handlers instead of consulting `EVENT_HANDLER_ATTRS`.
- *
- * A content attribute `onfoo` is only compiled into a handler when the
- * element's own interface defines the `onfoo` event-handler IDL attribute, so
- * `key in el` is the engine's exact answer for that element — every namespace
- * (HTML, SVG, MathML), vendor-legacy names, and names no hand-kept list has
- * caught up with. camelCase (`onClick`) is refused exactly as
- * `isEventHandlerAttr` refuses it: `setAttribute` lowercases a qualified name on
- * an HTML element, so writing one would produce a live handler.
- *
- * Why a second predicate rather than the list everywhere: the ~160-name list is
- * the single largest item a client bundle pays for (~0.8 KB gzipped), and the
- * browser already holds the authoritative answer. SSR has no element to ask, so
- * it keeps the list, which `event-handler-vocabulary.browser.test.tsx` ratchets
- * as a superset of Chromium's names — so SSR only ever refuses MORE.
+ * `isEventHandlerAttr` for a sink that has the element: the same answer, except
+ * for a custom element whose class defines an ordinary property of that name
+ * (`onsale = false`). The value goes to that property, so it is not an
+ * attribute. An event-handler property holds `null` until set and a function
+ * after, so one of that shape is still refused.
  */
 export function isElementEventHandlerAttr(el: Element, key: string): boolean {
-  if (key.length <= 2 || key.charCodeAt(0) !== 111 /* o */ || key.charCodeAt(1) !== 110 /* n */)
-    return false
-  const c = key.charCodeAt(2)
-  if (c >= 65 && c <= 90) return true
-  if (c < 97 || c > 122 || !(key in el)) return false
-  // `in` alone is not enough: a custom element may define an ordinary property
-  // that merely STARTS with "on" (`online`, `onboarding`), and refusing its
-  // attribute would silently drop user data. An event-handler IDL attribute
-  // holds `null` until set and a function after, so require that shape.
+  if (!isEventHandlerAttr(key)) return false
+  if (CAMEL_HANDLER_RE.test(key) || !el.localName.includes('-') || !(key in el)) return true
   const v = (el as unknown as Record<string, unknown>)[key]
+
   return v === null || typeof v === 'function'
+}
+
+/**
+ * Is `key` a DOM property that swaps the element ITSELF for new content
+ * (`outerHTML`, `outerText`)? Neither can be a prop: a prop describes the
+ * element it is on, and a renderer keeps updating the element it created. No
+ * renderer writes one. `innerHTML`, `dangerouslySetInnerHTML` and
+ * `textContent` are the props for content. The names are properties, so they
+ * are case-sensitive.
+ *
+ * @internal Shared by `@pyreon/runtime-dom` + `@pyreon/runtime-server`.
+ */
+export function isElementReplacingProp(key: string): boolean {
+  return key === 'outerHTML' || key === 'outerText'
+}
+
+/**
+ * The names a CLIENT sink refuses on this element, whatever the value: the
+ * element-replacing properties and the element's event-handler attributes.
+ *
+ * @internal
+ */
+export function isRefusedName(el: Element, key: string): boolean {
+  return isElementReplacingProp(key) || isElementEventHandlerAttr(el, key)
 }
 
 /**
@@ -353,11 +303,66 @@ export function isSafeImageDataUri(tagName: string, key: string, value: string):
   return false
 }
 
+/**
+ * The text of one attribute value, exactly as it will be written, or `null`
+ * when it must not be written: THE decision about URL-bearing attributes, for
+ * every sink (`h()` and compiled output on both renderers, the `innerHTML`
+ * sanitizer, `@pyreon/head`, the compat layers).
+ *
+ * Whatever the value is (a string, an array, a `URL`, any object), it reaches
+ * the attribute as text. So: convert once, decide on that string, and write
+ * that string. A caller must write what this returns and never convert `value`
+ * again, because an object may answer differently the second time.
+ *
+ * `null`, `undefined`, `true` and `false` are not text: presence rules, which
+ * each renderer applies before it asks for a value's text. A sink that writes
+ * to an ELEMENT asks `safeDomValue`, which knows them.
+ *
+ * Names that are not URL-bearing just get their text, so a sink can route all
+ * of its attributes through here.
+ *
+ * @internal Shared by the packages that write attributes.
+ */
+export function safeAttrText(tagName: string, name: string, value: unknown): string | null {
+  const text = String(value)
+  return isUrlAttr(name) && isUnsafeUrl(text) && !isSafeImageDataUri(tagName, name, text) ? null : text
+}
+
+/**
+ * `safeAttrText` for a write to an element: what may be written, or `null` when
+ * the attribute must be absent (a refused URL, or a `null` value). An attribute
+ * that is not URL-bearing, `undefined` and booleans come back as they are.
+ *
+ * Two values are not turned into their text:
+ *  - a `TrustedScriptURL`, which a page that enforces Trusted Types requires on
+ *    `<script src>`. Its text is judged, and it cannot change;
+ *  - an OBJECT under `data` on a custom element: `data` is a URL on `<object>`,
+ *    while there it is the element's data set, assigned as a property and never
+ *    written as text (and too large to convert on every update).
+ *
+ * @internal
+ */
+export function safeDomValue(el: Element, name: string, value: unknown): unknown {
+  if (
+    value == null ||
+    typeof value === 'boolean' ||
+    !isUrlAttr(name) ||
+    (name === 'data' && typeof value === 'object' && el.localName.includes('-'))
+  )
+    return value
+  const text = safeAttrText(el.tagName, name, value)
+  const { trustedTypes } = globalThis as { trustedTypes?: { isScriptURL(value: unknown): boolean } }
+
+  return text !== null && trustedTypes?.isScriptURL(value) ? value : text
+}
+
 /** Decode an `image/svg+xml` data URI payload and test for executable content. */
-function svgDataUriHasScript(value: string): boolean {
+function svgDataUriHasScript(uri: string): boolean {
+  // The URL parser takes tabs and newlines out of a URL before anything reads it.
+  const value = uri.replace(/[\t\n\r]/g, '')
   const comma = value.indexOf(',')
   if (comma === -1) return true // malformed — treat as unsafe
-  const isBase64 = /;base64/i.test(value.slice(0, comma))
+  const isBase64 = /; *base64/i.test(value.slice(0, comma))
   let payload = value.slice(comma + 1)
   if (isBase64) {
     try {

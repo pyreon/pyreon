@@ -15,53 +15,60 @@
 
 import type {
   ComponentFn,
-  Context,
+  Context as CoreContext,
   LazyComponent,
   Props,
-  VNode,
   VNodeChild,
   VNodeChildAccessor,
+  VNodeChildAtom,
 } from '@pyreon/core'
 import {
-  Dynamic as PyreonDynamic,
   ErrorBoundary,
-  For,
-  Match,
-  nativeCompat,
   h as pyreonH,
-  Portal as PyreonPortal,
+  nativeCompat,
+  lazy as pyreonLazy,
   createContext as pyreonCreateContext,
   onMount as pyreonOnMount,
   onUnmount as pyreonOnUnmount,
   provide as pyreonProvide,
-  SuspenseBoundaryContext,
   useContext as pyreonUseContext,
-  Show,
   Suspense,
-  Switch,
+  SuspenseBoundaryContext,
 } from '@pyreon/core'
+import { _forInstance, _instanceOwner, _instanceScope } from '@pyreon/core/compat'
+import { _suspenseHydrating } from '@pyreon/core/internal'
 import {
   type EffectScope,
   effectScope,
+  getContextOwner,
   getCurrentScope,
   batch as pyreonBatch,
   computed as pyreonComputed,
   createSelector as pyreonCreateSelector,
   effect as pyreonEffect,
   onCleanup as pyreonOnCleanup,
-  onScopeDispose,
   signal as pyreonSignal,
   runUntracked,
+  runWithContextOwner,
   setCurrentScope,
 } from '@pyreon/reactivity'
-import { _hasSubscribers } from '@pyreon/reactivity/internal'
+import { _disposeAll, _hasSubscribers, _isPlainRecord, _ownerScope, _requestOwner, _t } from '@pyreon/reactivity/internal'
 import { hydrateRoot, mount as pyreonMount } from '@pyreon/runtime-dom'
 import {
   getCurrentCtx,
   getHookIndex,
+  getRenderingCtx,
+  getSignalCtx,
+  instanceSlot,
+  jsx,
   registerRenderCleanup,
+  type RenderContext,
+  runPart,
+  runServerPart,
   toCompatComponent,
 } from './jsx-runtime'
+import type { JSX } from './jsx-types'
+import { type List, matchRows, type Row } from './rows'
 import { _STORE_SIGNAL_CACHE } from './store-signal-cache'
 
 // Dev-mode counter sink — see packages/internals/perf-harness for contract.
@@ -84,30 +91,44 @@ export type Owner = EffectScope
 /** Solid-compatible component type */
 export type Component<P = object> = (props: P) => VNodeChild
 
-/** Solid-compatible parent component type (includes children) */
-export type ParentComponent<P = object> = (props: P & { children?: VNodeChild }) => VNodeChild
+/** Props with children that may be left out. */
+export type ParentProps<P = object> = P & { children?: VNodeChild }
+export type { ParentProps as PropsWithChildren }
+export type ParentComponent<P = object> = Component<ParentProps<P>>
 
-/** Solid-compatible flow component type */
-export type FlowComponent<P = object> = Component<P>
+/** Props with children that are needed, for example a function. */
+export type FlowProps<P = object, C = VNodeChild> = P & { children: C }
+export type FlowComponent<P = object, C = VNodeChild> = Component<FlowProps<P, C>>
 
-/** Solid-compatible void component type (no children) */
-export type VoidComponent<P = object> = Component<P>
+/** Props without children. */
+export type VoidProps<P = object> = P & { children?: never }
+export type VoidComponent<P = object> = Component<VoidProps<P>>
+
+export type ValidComponent = keyof JSX.IntrinsicElements | Component<any> | (string & {})
+
+/** The props of a component or an element. */
+export type ComponentProps<T extends ValidComponent> =
+  T extends Component<infer P> ? P : T extends keyof JSX.IntrinsicElements ? JSX.IntrinsicElements[T] : Props
+
+/** For the `ref` in the props of a component. */
+export type Ref<T> = T | ((value: T) => void)
+
+export type JSXElement = JSX.Element
 
 // ─── createSignal ────────────────────────────────────────────────────────────
 
 export type SignalGetter<T> = () => T
 export type SignalSetter<T> = (v: T | ((prev: T) => T)) => T
 
-export interface CreateSignalOptions<T> {
-  equals?: false | ((prev: T, next: T) => boolean)
+export interface EffectOptions {
+  /** Solid's debugger shows it. Here it changes nothing. */
+  name?: string
 }
 
-/** Hook entry for createSignal — stores signal + stable getter/setter references */
-interface SignalHookEntry<T> {
-  signal: ReturnType<typeof pyreonSignal<T>>
-  getter: SignalGetter<T>
-  setter: SignalSetter<T>
+export interface CreateSignalOptions<T> extends EffectOptions {
+  equals?: false | ((prev: T, next: T) => boolean)
 }
+export type { CreateSignalOptions as MemoOptions, CreateSignalOptions as SignalOptions }
 
 /**
  * When `equals: false`, Pyreon's internal `Object.is` dedup must be bypassed.
@@ -118,74 +139,61 @@ interface Boxed<T> {
   v: T
 }
 
+export function createSignal<T>(): [SignalGetter<T | undefined>, SignalSetter<T | undefined>]
 export function createSignal<T>(
   initialValue: T,
   options?: CreateSignalOptions<T>,
-): [SignalGetter<T>, SignalSetter<T>] {
-  const neverEqual = options?.equals === false
+): [SignalGetter<T>, SignalSetter<T>]
+export function createSignal<T>(
+  initialValue?: T,
+  options?: CreateSignalOptions<T | undefined>,
+): [SignalGetter<T | undefined>, SignalSetter<T | undefined>] {
   const ctx = getCurrentCtx()
-  if (ctx) {
-    const idx = getHookIndex()
-    if (idx >= ctx.hooks.length) {
-      const { scheduleRerender } = ctx
+  if (!ctx) return makeSignal(initialValue, options)
 
-      let getter: SignalGetter<T>
-      let setter: SignalSetter<T>
-
-      if (neverEqual) {
-        // Boxed mode — bypass Pyreon's Object.is dedup
-        const s = pyreonSignal<Boxed<T>>({ v: initialValue })
-        getter = () => s().v
-        setter = (v) => {
-          const prev = s.peek().v
-          const next = typeof v === 'function' ? (v as (prev: T) => T)(prev) : v
-          s.set({ v: next }) // new object always passes Object.is
-          scheduleRerender()
-          return next
-        }
-      } else {
-        const s = pyreonSignal<T>(initialValue)
-        getter = () => s()
-        setter = (v) => {
-          const prev = s.peek()
-          const next = typeof v === 'function' ? (v as (prev: T) => T)(prev) : v
-          if (shouldSkipUpdate(prev, next, options)) return next
-          s.set(next)
-          scheduleRerender()
-          return next
-        }
-      }
-
-      ctx.hooks[idx] = { signal: null, getter, setter } as unknown as SignalHookEntry<T>
-    }
-    const entry = ctx.hooks[idx] as SignalHookEntry<T>
-    return [entry.getter, entry.setter]
-  }
-
-  // Outside component — plain Pyreon signal
-  if (neverEqual) {
-    const s = pyreonSignal<Boxed<T>>({ v: initialValue })
-    const getter: SignalGetter<T> = () => s().v
-    const setter: SignalSetter<T> = (v) => {
-      const prev = s.peek().v
-      const next = typeof v === 'function' ? (v as (prev: T) => T)(prev) : v
-      s.set({ v: next })
-      return next
-    }
-    return [getter, setter]
-  }
-
-  const s = pyreonSignal<T>(initialValue)
-  const getter: SignalGetter<T> = () => s()
-  const setter: SignalSetter<T> = (v) => {
-    const prev = s.peek()
-    const next = typeof v === 'function' ? (v as (prev: T) => T)(prev) : v
-    if (shouldSkipUpdate(prev, next, options)) return next
-    s.set(next)
-    return next
-  }
-  return [getter, setter]
+  return (ctx.hooks[getHookIndex()] ??= makeSignal(initialValue, options)) as ReturnType<
+    typeof makeSignal<T | undefined>
+  >
 }
+
+function makeSignal<T>(
+  initialValue: T,
+  options: CreateSignalOptions<T> | undefined,
+): [SignalGetter<T>, SignalSetter<T>] {
+  const ctx = getSignalCtx()
+  const nextOf = (v: T | ((prev: T) => T), prev: T): T => (typeof v === 'function' ? (v as (prev: T) => T)(prev) : v)
+  if (options?.equals === false) {
+    const boxed = pyreonSignal<Boxed<T>>({ v: initialValue })
+
+    return [
+      () => boxed().v,
+      (v) => {
+        const next = nextOf(v, boxed.peek().v)
+        boxed.set({ v: next }) // a new object always passes Object.is
+        ctx?.scheduleRerender()
+
+        return next
+      },
+    ]
+  }
+  const value = pyreonSignal<T>(initialValue)
+
+  return [
+    () => value(),
+    (v) => {
+      const prev = value.peek()
+      const next = nextOf(v, prev)
+      if (shouldSkipUpdate(prev, next, options)) return next
+      value.set(next)
+      ctx?.scheduleRerender()
+
+      return next
+    },
+  ]
+}
+
+/** What Solid compares values with where nothing else is given. */
+export const equalFn = <T>(a: T, b: T): boolean => a === b
 
 /** Solid default: skip update when prev === next. Custom `equals` fn for user-defined comparison. */
 function shouldSkipUpdate<T>(prev: T, next: T, options?: CreateSignalOptions<T>): boolean {
@@ -196,7 +204,8 @@ function shouldSkipUpdate<T>(prev: T, next: T, options?: CreateSignalOptions<T>)
 // ─── createEffect ────────────────────────────────────────────────────────────
 
 /**
- * Solid-compatible `createEffect` — creates a reactive side effect.
+ * Solid-compatible `createEffect` — creates a reactive side effect. It does not
+ * run during a server render, as in Solid.
  *
  * Supports the `(prev) => next` signature with an optional initial value,
  * matching Solid's `createEffect<T>(fn: (prev: T) => T, initialValue: T)`.
@@ -206,65 +215,121 @@ function shouldSkipUpdate<T>(prev: T, next: T, options?: CreateSignalOptions<T>)
  * A re-entrance guard prevents infinite loops from signal writes inside
  * the effect.
  */
+interface Owned {
+  /** The body it was made in or, for what runs apart from a body, `null`. */
+  ctx: RenderContext | null
+  /** Give it a cleanup. */
+  add: (fn: () => void) => void
+  /** Its scope ends the effects made in it. Those of an effect or a memo have to be given to it. */
+  isRoot: boolean
+}
+
 /**
- * > 0 while a `createEffect` body runs. Solid's `onCleanup` registers on the
- * CURRENT owner, which inside an effect is that effect: the cleanup runs before
- * each re-run and on disposal, not at component unmount.
+ * The innermost effect, memo or root that runs now. Solid's `onCleanup` belongs
+ * to it: the cleanup runs before its next run and when it ends, not when the
+ * component is unmounted. It counts only for code of its own `ctx`, not for the
+ * body of a component that it caused to render.
  */
-let _effectDepth = 0
+let _owner: Owned | null = null
 
-export function createEffect<T>(fn: ((prev?: T) => T) | (() => void), initialValue?: T): void {
+function runOwned<T>(owner: Owned | null, fn: () => T): T {
+  const outer = _owner
+  _owner = owner
+  try {
+    return fn()
+  } finally {
+    _owner = outer
+  }
+}
+
+const inEffect: Owned = { ctx: null, add: pyreonOnCleanup, isRoot: false }
+
+/** An owner that keeps what it gets until `end()`: that of a memo or a resource. */
+function ownRun(): { owned: Owned; end: () => void } {
+  let cleanups: (() => void)[] = []
+
+  return {
+    owned: { ctx: null, add: (cleanup) => cleanups.push(cleanup), isRoot: false },
+    end() {
+      if (cleanups.length === 0) return
+      const due = cleanups
+      cleanups = []
+      runUntracked(() => _disposeAll(due))
+    },
+  }
+}
+
+/** An effect made in an effect or a memo ends with the run that made it. */
+function endWithRun(stop: () => void): void {
+  if (_owner !== null && !_owner.isRoot && getCurrentCtx() === null) _owner.add(stop)
+}
+
+/** The `createEffect` that runs now, as the reactivity knows it. */
+let _running: unknown = null
+
+/** The running code is an effect's own, and not of a page or a memo that it caused. */
+const isEffect = (): boolean =>
+  _running !== null && (_t.e === _running || (_t.e === null && getCurrentCtx() === null))
+
+export function createEffect<T>(
+  fn: ((prev?: T) => T) | (() => void),
+  initialValue?: T,
+  _options?: EffectOptions,
+): void {
+  if (!_requestOwner()) startEffect(fn, initialValue, true)
+}
+
+/** `quiet`: what it reads makes no `<Suspense>` wait. */
+function startEffect<T>(fn: ((prev?: T) => T) | (() => void), initialValue: T | undefined, quiet: boolean): void {
   const ctx = getCurrentCtx()
-  if (ctx) {
-    const idx = getHookIndex()
-    if (idx < ctx.hooks.length) return // Already registered on first render
+  const idx = ctx ? getHookIndex() : 0
+  if (ctx && idx < ctx.hooks.length) return // Already registered on first render
 
-    let prevValue: T | undefined = initialValue
-    let running = false
-    const e = pyreonEffect(() => {
-      if (running) return
+  const component = getSignalCtx()
+  let prevValue = initialValue
+  let running = false
+  const run = () => runPart(component, () => (fn as (prev?: T) => T)(prevValue))
+  const make = () =>
+    pyreonEffect(() => {
+      // In a component, a write to what the effect reads does not start it again.
+      if (ctx && running) return
+      const outer = _running
       running = true
-      _effectDepth++
+      _running = quiet ? _t.e : null
       try {
-        const result = (fn as (prev?: T) => T)(prevValue)
+        const result = runOwned(inEffect, run)
         if (result !== undefined) prevValue = result
       } finally {
-        _effectDepth--
+        _running = outer
         running = false
       }
     })
-    const stop = () => e.dispose()
-    ctx.hooks[idx] = stop
-    ctx.unmountCallbacks.push(stop)
-    return
+  if (ctx) ctx.hooks[idx] = _forInstance(ctx, make)
+  else {
+    const e = make()
+    endWithRun(() => e.dispose())
   }
-
-  // Outside component
-  let prevValue: T | undefined = initialValue
-  pyreonEffect(() => {
-    _effectDepth++
-    try {
-      const result = (fn as (prev?: T) => T)(prevValue)
-      if (result !== undefined) prevValue = result
-    } finally {
-      _effectDepth--
-    }
-  })
 }
 
 // ─── createRenderEffect ──────────────────────────────────────────────────────
 
 /**
- * Solid-compatible `createRenderEffect` — same as createEffect.
+ * Solid-compatible `createRenderEffect` — same as createEffect in a browser.
  * In Solid, this runs during the render phase; here it runs as a Pyreon effect.
+ * During a server render it runs once and never again, as in Solid.
  */
-export function createRenderEffect(fn: () => void): void {
-  createEffect(fn)
+export function createRenderEffect<T>(
+  fn: ((prev?: T) => T) | (() => void),
+  initialValue?: T,
+  _options?: EffectOptions,
+): void {
+  if (_requestOwner()) runServerPart(getCurrentCtx(), () => runUntracked(() => fn(initialValue)))
+  else startEffect(fn, initialValue, false)
 }
 
 // ─── createComputed (legacy Solid API) ───────────────────────────────────────
 
-export { createEffect as createComputed }
+export { createRenderEffect as createComputed }
 
 // ─── createMemo ──────────────────────────────────────────────────────────────
 
@@ -274,46 +339,103 @@ export { createEffect as createComputed }
  * Supports the `(prev) => next` signature with an optional initial value,
  * matching Solid's `createMemo<T>(fn: (prev: T) => T, initialValue: T)`.
  *
+ * `equals` says when a new value is the old one, so nobody hears of it; `false`
+ * is never.
+ *
  * In component context: hook-indexed, only created on first render.
  * Uses Pyreon's native computed for auto-tracking.
+ * During a server render it computes once and keeps that value, as in Solid.
  */
-export function createMemo<T>(fn: ((prev?: T) => T) | (() => T), initialValue?: T): () => T {
+export function createMemo<T>(
+  fn: ((prev?: T) => T) | (() => T),
+  initialValue?: T,
+  options?: CreateSignalOptions<T>,
+): () => T {
   const ctx = getCurrentCtx()
-  if (ctx) {
-    const idx = getHookIndex()
-    if (idx >= ctx.hooks.length) {
-      let prevValue: T | undefined = initialValue
-      const c = pyreonComputed(() => {
-        const result = (fn as (prev?: T) => T)(prevValue)
-        prevValue = result
-        return result
-      })
-      // Eager, as in Solid: computed now and on every change, not on first
-      // read — `fn` sees each intermediate `prev`, and side effects in it run
-      // when the dependency changes.
-      const keepHot = pyreonEffect(() => {
-        c()
-      })
-      ctx.unmountCallbacks.push(() => keepHot.dispose())
-      ctx.hooks[idx] = c
-    }
-    const c = ctx.hooks[idx] as ReturnType<typeof pyreonComputed<T>>
-    return () => c()
-  }
+  if (_requestOwner()) {
+    const value = runServerPart(ctx, () => runUntracked(() => fn(initialValue)))
 
-  // Outside component
-  let prevValue: T | undefined = initialValue
-  const c = pyreonComputed(() => {
-    const result = (fn as (prev?: T) => T)(prevValue)
-    prevValue = result
-    return result
-  })
-  // Eager (see above). The effect belongs to the current scope (`createRoot`),
-  // which disposes it.
-  pyreonEffect(() => {
-    c()
-  })
-  return () => c()
+    return () => value
+  }
+  if (!ctx) {
+    const memo = makeMemo(fn, initialValue, options)
+    runAtEnd(memo.dispose)
+
+    return memo.read
+  }
+  const memo = (ctx.hooks[getHookIndex()] ??= _forInstance(ctx, () => makeMemo(fn, initialValue, options))) as Memo<T>
+  // A component that is kept may stand below another `<Suspense>` than at its
+  // last render, one that does not know yet what it waits for.
+  memo.owner = getContextOwner()
+  for (const wait of memo.reads) wait(true)
+
+  return memo.read
+}
+
+interface Memo<T> {
+  read: () => T
+  /** Where it is: the `<Suspense>` around this waits for what the memo reads. */
+  owner: EffectScope | null
+  /** The resources it read last. */
+  reads: MadeResource<unknown>['wait'][]
+  dispose: () => void
+}
+
+/** `reads` of the memo that is computed now. */
+let _memoReads: Memo<unknown>['reads'] | null = null
+
+function makeMemo<T>(
+  fn: (prev?: T) => T,
+  initialValue: T | undefined,
+  options?: CreateSignalOptions<T>,
+): Memo<T> {
+  const isSame = options?.equals
+  let isFirst = true
+  const component = getSignalCtx()
+  let prev = initialValue
+  let failed: { error: unknown } | null = null
+  const { owned, end: endRun } = ownRun()
+  const run = () => runPart(component, () => fn(prev))
+  const compute = (): T | typeof failed => {
+    const outer = _memoReads
+    _memoReads = memo.reads = []
+    failed = null
+    endRun()
+    try {
+      const next = runWithContextOwner(memo.owner, () => runOwned(owned, run))
+      const stays = !isFirst && isSame && isSame(prev as T, next)
+      isFirst = false
+
+      return stays ? (prev as T) : (prev = next)
+    } catch (error) {
+      return (failed = { error })
+    } finally {
+      _memoReads = outer
+    }
+  }
+  const value = pyreonComputed(compute, isSame === false ? { equals: () => false } : undefined)
+  const memo: Memo<T> = {
+    owner: getContextOwner(),
+    reads: [],
+    // Whoever shows the memo gets its error, as in Solid.
+    read: () => {
+      const result = value()
+      if (failed) throw failed.error
+
+      return result as T
+    },
+    dispose() {
+      keepHot.dispose()
+      value.dispose()
+      endRun()
+    },
+  }
+  // Eager, as in Solid: computed now and on every change, not on first read:
+  // `fn` sees each intermediate `prev`, and side effects in it run when the
+  // dependency changes.
+  const keepHot = pyreonEffect(() => void memo.read())
+
+  return memo
 }
 
 // ─── createRoot ──────────────────────────────────────────────────────────────
@@ -321,9 +443,15 @@ export function createMemo<T>(fn: ((prev?: T) => T) | (() => T), initialValue?: 
 export function createRoot<T>(fn: (dispose: () => void) => T): T {
   const scope = effectScope()
   const prev = getCurrentScope()
+  const ctx = getCurrentCtx()
+  const make = () => fn(() => scope.dispose())
   setCurrentScope(scope)
   try {
-    return fn(() => scope.stop())
+    // In a browser the body of a component runs again and makes its roots again,
+    // so there the component stays the owner of what the body registers.
+    if (ctx !== null && !_requestOwner()) return make()
+
+    return runOwned({ ctx, add: (cleanup) => scope.add(cleanup), isRoot: true }, make)
   } finally {
     setCurrentScope(prev)
   }
@@ -382,32 +510,50 @@ export { pyreonBatch as batch }
 
 export { runUntracked as untrack }
 
+/** Solid's `getListener`: what follows the signals that are read now, or `null`. */
+export const getListener = (): (() => void) | null => _t.e
+
 // ─── onMount / onCleanup ─────────────────────────────────────────────────────
 
 /**
  * Solid-compatible `onMount` — runs once after the component's first render.
+ *
+ * It runs with the component as its owner, as in Solid: an `onCleanup`, an
+ * effect or a memo created inside it ends when the component is removed. A
+ * function it returns is a cleanup too.
  */
-type CleanupFn = () => void
-export function onMount(fn: () => CleanupFn | void | undefined): void {
+export function onMount(fn: () => void): void {
   const ctx = getCurrentCtx()
   if (ctx) {
     const idx = getHookIndex()
-    if (idx >= ctx.hooks.length) {
-      ctx.hooks[idx] = true
-      ctx.pendingEffects.push({
-        fn: () => {
-          fn()
-          return undefined
-        },
-        deps: undefined,
-        cleanup: undefined,
-      })
+    if (idx < ctx.hooks.length && ctx.isMounted) return
+    ctx.hooks[idx] = true
+    const run = () => {
+      const scope = _instanceScope(ctx)
+      const cleanup: unknown = scope.runInScope(fn)
+      if (typeof cleanup === 'function') scope.add(cleanup as () => void)
     }
+    ctx.pendingEffects.push({ fn: run, deps: undefined, cleanup: undefined })
     return
   }
 
-  // Outside component
-  pyreonOnMount(fn)
+  if (_requestOwner()) return
+  // In an effect, a memo or a root: once what they are part of is on the page.
+  const place = getContextOwner()
+  let cleanups: (() => void)[] | null = []
+  const isOwned = runAtEnd(() => {
+    const due = cleanups ?? []
+    cleanups = null
+    _disposeAll(due)
+  })
+  if (!isOwned) return pyreonOnMount(fn)
+  queueMicrotask(() => {
+    if (cleanups === null) return
+    const add = (cleanup: () => void) => cleanups?.push(cleanup)
+    const own = () => runOwned({ ctx: null, add, isRoot: false }, fn)
+    const cleanup = runUntracked(() => runWithContextOwner(place, own))
+    if (typeof cleanup === 'function') add(cleanup)
+  })
 }
 
 /**
@@ -416,122 +562,237 @@ export function onMount(fn: () => CleanupFn | void | undefined): void {
  * is disposed; in a component it runs on unmount; inside `createRoot` it runs
  * when the root is disposed. (It used to always mean "component unmount", so an
  * effect's cleanup never ran between runs, and a root's never ran at all.)
+ * A root made in the body of a component, in a browser, leaves this to the
+ * component. On a server the root owns it, and a component ends with the request.
  */
 export function onCleanup(fn: () => void): void {
-  if (_effectDepth > 0) {
-    pyreonOnCleanup(fn)
-    return
-  }
+  if (!runAtEnd(fn)) pyreonOnUnmount(fn)
+}
+
+/**
+ * Give `fn` to the owner of the running code, the innermost first: an effect,
+ * a root, a component, the scope or the server request around them. `false`
+ * when nothing owns it, for example at the top level of a module.
+ */
+function runAtEnd(fn: () => void): boolean {
   const ctx = getCurrentCtx()
-  if (ctx) {
-    registerRenderCleanup(ctx, fn)
-    return
+  if (_owner !== null && _owner.ctx === ctx) _owner.add(fn)
+  else if (ctx) registerRenderCleanup(ctx, fn)
+  else {
+    const scope = _ownerScope()
+    if (!scope) return false
+    scope.add(fn)
   }
 
-  // Outside a compat component: a `createRoot` (or any active scope) owns it.
-  if (getCurrentScope()) {
-    onScopeDispose(fn)
-    return
-  }
-  pyreonOnUnmount(fn)
+  return true
 }
 
 // ─── createSelector ──────────────────────────────────────────────────────────
 
-export function createSelector<T>(source: () => T): (key: T) => boolean {
-  const ctx = getCurrentCtx()
-  if (ctx) {
-    const idx = getHookIndex()
-    if (idx >= ctx.hooks.length) {
-      ctx.hooks[idx] = pyreonCreateSelector(source)
-    }
-    return ctx.hooks[idx] as (key: T) => boolean
-  }
+/**
+ * Solid-compatible `createSelector`: tells for a key whether it is the value of
+ * `source`, or what `matches` says. Only the readers of a key whose answer
+ * changes run again.
+ */
+export function createSelector<T, U = T>(
+  source: () => T,
+  matches?: (key: U, value: T) => boolean,
+): (key: U) => boolean {
+  const answer = (key: U, value: T): boolean => (matches ? matches(key, value) : (key as unknown) === value)
+  if (_requestOwner()) return (key) => runUntracked(() => answer(key, source()))
+  const make = () => {
+    const value = pyreonComputed(source)
+    const is = matches ? selectBy(value, matches) : (pyreonCreateSelector(value) as unknown as (key: U) => boolean)
 
-  return pyreonCreateSelector(source)
+    // Who does not follow the answer gets it from the value, as effects may not have run yet.
+    return (key: U) => (_t.e ? is(key) : answer(key, value()))
+  }
+  const ctx = getCurrentCtx()
+
+  return ctx ? instanceSlot(ctx, make) : make()
+}
+
+function selectBy<T, U>(source: () => T, matches: (key: U, value: T) => boolean): (key: U) => boolean {
+  const answers = new Map<U, ReturnType<typeof pyreonSignal<boolean>>>()
+  let value!: T
+  /** Drops the keys that nobody reads any more when there are this many. */
+  let sweepAt = 512
+  const sweep = () => {
+    for (const [key, answer] of answers) if (!_hasSubscribers(answer)) answers.delete(key)
+    sweepAt = answers.size * 2 + 512
+  }
+  pyreonEffect(() => {
+    value = source()
+    runUntracked(() => {
+      sweep()
+      pyreonBatch(() => {
+        for (const [key, answer] of answers) answer.set(matches(key, value))
+      })
+    })
+  })
+
+  return (key) => {
+    let answer = answers.get(key)
+    if (!answer) {
+      if (answers.size >= sweepAt) sweep()
+      answer = pyreonSignal(matches(key, value))
+      answers.set(key, answer)
+    }
+
+    return answer()
+  }
 }
 
 // ─── mergeProps ──────────────────────────────────────────────────────────────
 
-type UnionToIntersection<U> = (U extends unknown ? (k: U) => void : never) extends (
-  k: infer I,
-) => void
-  ? I
-  : never
+/** The props of what `mergeProps` takes: props, a function that returns them, or nothing. */
+type PropsOf<S> = S extends () => infer R ? PropsOf<R> : S extends object ? S : object
 
-type MergeProps<T extends object[]> = UnionToIntersection<T[number]>
+/** `B` over `A`, which stays where `B` may be `undefined`. */
+type Merged<A, B> = Omit<A, keyof B> & {
+  [K in keyof B]-?: undefined extends B[K] ? Exclude<B[K], undefined> | (K extends keyof A ? A[K] : undefined) : B[K]
+}
 
-export function mergeProps<T extends object[]>(...sources: [...T]): MergeProps<T> {
-  const target = {} as Record<PropertyKey, unknown>
+export type MergeProps<T extends readonly unknown[]> = T extends readonly [infer Only]
+  ? PropsOf<Only>
+  : T extends readonly [...infer Before, infer Last]
+    ? Merged<MergeProps<Before>, PropsOf<Last>>
+    : object
+
+/** A live prop is a getter: it moves on as one. */
+function copyProp(target: object, key: PropertyKey, { get, value }: PropertyDescriptor): void {
+  Object.defineProperty(target, key, {
+    ...(get ? { get } : { value, writable: true }),
+    enumerable: true,
+    configurable: true,
+  })
+}
+
+/** A prop over `before`, which stays while the prop is `undefined`. */
+function overProp(source: object, prop: PropertyDescriptor, before: PropertyDescriptor | undefined): PropertyDescriptor {
+  const get = prop.get?.bind(source)
+  if (!get) return before && prop.value === undefined ? before : prop
+  if (!before) return { get }
+
+  return {
+    get: () => {
+      const value = get()
+      if (value !== undefined) return value
+
+      return before.get ? before.get() : before.value
+    },
+  }
+}
+
+function merge(sources: readonly unknown[]): object {
+  const target = {}
   for (const source of sources) {
-    const descriptors = Object.getOwnPropertyDescriptors(source)
-    for (const key of Reflect.ownKeys(descriptors)) {
-      const desc = descriptors[key as string]
-      if (!desc) continue
-      // Preserve getters for reactivity
-      if (desc.get) {
-        Object.defineProperty(target, key, {
-          get: desc.get,
-          enumerable: true,
-          configurable: true,
-        })
-      } else {
-        Object.defineProperty(target, key, {
-          value: desc.value,
-          writable: true,
-          enumerable: true,
-          configurable: true,
-        })
-      }
+    if (typeof source !== 'object' || source === null) continue
+    for (const key of Reflect.ownKeys(source)) {
+      const prop = Object.getOwnPropertyDescriptor(source, key)
+      if (prop) copyProp(target, key, overProp(source, prop, Object.getOwnPropertyDescriptor(target, key)))
     }
   }
-  return target as MergeProps<T>
+
+  return target
+}
+
+/**
+ * Solid-compatible `mergeProps`: the props of all sources, the last one first.
+ * One that is `undefined` leaves the prop of the source before it, so defaults
+ * hold. A live prop stays live, and a source may be a function.
+ */
+export function mergeProps<T extends readonly unknown[]>(...sources: [...T]): MergeProps<T> {
+  if (!sources.some((source) => typeof source === 'function')) return merge(sources) as MergeProps<T>
+  const merged = createMemo(() => merge(sources.map((source) => (typeof source === 'function' ? source() : source))))
+
+  return new Proxy(
+    {},
+    {
+      get: (_target, key) => Reflect.get(merged(), key),
+      has: (_target, key) => key in merged(),
+      ownKeys: () => Reflect.ownKeys(merged()),
+      getOwnPropertyDescriptor: (_target, key) => Object.getOwnPropertyDescriptor(merged(), key),
+    },
+  ) as MergeProps<T>
 }
 
 // ─── splitProps ──────────────────────────────────────────────────────────────
 
-export function splitProps<T extends Record<string, unknown>, K extends (keyof T)[]>(
-  props: T,
-  ...keys: K
-): [Pick<T, K[number]>, Omit<T, K[number]>] {
-  const picked = {} as Pick<T, K[number]>
-  const rest = {} as Record<string, unknown>
-  const keySet = new Set<string>(keys.flat() as string[])
+type Names<T> = readonly (keyof T)[]
 
+export type SplitProps<T, K extends readonly Names<T>[]> = [
+  ...{ [At in keyof K]: Pick<T, K[At][number]> },
+  Omit<T, K[number][number]>,
+]
+
+/**
+ * Solid-compatible `splitProps`: one object for each list of names, and one
+ * with the other props. A name that is in two lists goes to the first.
+ */
+export function splitProps<T extends object, K extends [Names<T>, ...Names<T>[]]>(
+  props: T,
+  ...lists: K
+): SplitProps<T, K> {
+  if (process.env.NODE_ENV !== 'production' && !lists.every(Array.isArray)) {
+    throw new TypeError(
+      "[Pyreon] splitProps takes a list of names for each part, as in Solid: splitProps(props, ['a', 'b']) or splitProps(props, ['a'], ['b']).",
+    )
+  }
+  const parts: object[] = [...lists, null].map(() => ({}))
   const descriptors = Object.getOwnPropertyDescriptors(props)
   for (const key of Reflect.ownKeys(descriptors)) {
-    const desc = descriptors[key as string]
+    const desc = (descriptors as PropertyDescriptorMap)[key as string]
     if (!desc) continue
-    const target = typeof key === 'string' && keySet.has(key) ? picked : rest
-    if (desc.get) {
-      Object.defineProperty(target, key, {
-        get: desc.get,
-        enumerable: true,
-        configurable: true,
-      })
-    } else {
-      Object.defineProperty(target, key, {
-        value: desc.value,
-        writable: true,
-        enumerable: true,
-        configurable: true,
-      })
-    }
+    const at = lists.findIndex((names) => names.includes(key as keyof T))
+    copyProp(parts.at(at) as object, key, desc)
   }
 
-  return [picked, rest as Omit<T, K[number]>]
+  return parts as SplitProps<T, K>
 }
 
 // ─── children ────────────────────────────────────────────────────────────────
 
-export function children(fn: () => VNodeChild): () => VNodeChild {
-  const memo = createMemo(() => {
-    const result = fn()
-    // Resolve function children (reactive getters)
-    if (typeof result === 'function') return (result as () => VNodeChild)()
-    return result
+export type ResolvedChildren = VNodeChildAtom | VNodeChildAtom[]
+export type ChildrenReturn = Accessor<ResolvedChildren> & { toArray: () => VNodeChildAtom[] }
+
+/** Calls every function without arguments and puts all lists into one. */
+function resolveChildren(content: VNodeChild): ResolvedChildren {
+  if (typeof content === 'function' && content.length === 0) return resolveChildren(content())
+  if (!Array.isArray(content)) return content as VNodeChildAtom
+
+  return content.flatMap((child) => resolveChildren(child))
+}
+
+/**
+ * Solid-compatible `children`: the children as they are shown, for a component
+ * that looks at them. What a function child reads makes the component render again.
+ */
+export function children(fn: () => VNodeChild): ChildrenReturn {
+  const ctx = getCurrentCtx()
+  const given = createMemo(fn)
+  const resolved = createMemo(() => resolveChildren(given()))
+  if (ctx) {
+    const shown = instanceSlot(ctx, () => {
+      const last = { content: resolved() }
+      createEffect(() => {
+        if (resolved() !== last.content) ctx.scheduleRerender()
+      })
+
+      return last
+    })
+    // New children come with a render of the parent, which this one is part of.
+    shown.content = resolved()
+  }
+
+  return Object.assign(() => resolved(), {
+    toArray() {
+      const content = resolved()
+      if (Array.isArray(content)) return content
+
+      return content === null || content === undefined ? [] : [content]
+    },
   })
-  return memo
 }
 
 // ─── lazy ────────────────────────────────────────────────────────────────────
@@ -540,145 +801,78 @@ export function children(fn: () => VNodeChild): () => VNodeChild {
  * Solid-compatible `lazy()`. Loading starts on first use (first render, first
  * `<Suspense>` check, or `preload()`), not at definition — Solid's semantics.
  *
- * Implements the same lazy protocol as `@pyreon/core`'s `lazy()`:
- * `__loading()` drives `<Suspense>`'s fallback, and `__load()` resolves once the
- * chunk has settled (loaded or failed — it never rejects), which the SSR
- * renderers await so a still-loading chunk renders its content instead of
- * nothing. The lazy is marked `nativeCompat` so `jsx()` does not wrap it — a
- * wrapper would hide both members — and the loaded component is mounted the
- * way `jsx()` would mount it.
+ * `@pyreon/core`'s `lazy()` owns the load: what waits for it (`<Suspense>`, the
+ * SSR renderers, hydration), who shows a failure, and that the next use after
+ * a failure loads again. This adds the two things that are Solid's: the loaded
+ * component is mounted the way `jsx()` would mount it, and `preload()` gives
+ * the module. The lazy is marked `nativeCompat` so `jsx()` does not wrap it,
+ * which would hide core's side of it.
  */
 export function lazy<P extends Props>(
   loader: () => Promise<{ default: ComponentFn<P> }>,
 ): LazyComponent<P> & { preload: () => Promise<{ default: ComponentFn<P> }> } {
-  const loaded = pyreonSignal<ComponentFn<P> | null>(null)
-  const error = pyreonSignal<Error | null>(null)
-  let promise: Promise<{ default: ComponentFn<P> }> | null = null
+  let chunk: ReturnType<typeof loader>
+  let given: typeof chunk | null = null
+  const Lazy = pyreonLazy<P>(() => {
+    // A loader that throws rejects, for `preload()` too.
+    chunk = (async () => loader())()
+    given = null
 
-  const load = () => {
-    if (!promise) {
-      promise = loader()
-        .then((mod) => {
-          loaded.set(toCompatComponent(mod.default))
-          return mod
-        })
-        .catch((err) => {
-          const e = err instanceof Error ? err : new Error(String(err))
-          error.set(e)
-          promise = null
-          throw e
-        })
+    return chunk.then((module) => ({ default: toCompatComponent(module.default) }))
+  })
+  const { preload: start } = Lazy
+  const preload = () => {
+    const settled = start()
+    if (given === null) {
+      given = settled.then(() => chunk)
+      // The page shows the failure, so a caller may leave the promise alone.
+      given.catch(() => {})
     }
-    return promise
+
+    return given
   }
 
-  const LazyComp = ((props: P) => {
-    const err = error()
-    if (err) throw err
-    // Solid starts loading on first render. Without this a lazy that no
-    // `<Suspense>` asked about and nobody preloaded never loaded at all.
-    if (loaded.peek() === null) {
-      const settled = load().then(noopSettle, noopSettle)
-      // Below a `<Suspense>` (at any depth): the boundary shows its fallback
-      // until this chunk lands, as Solid's resource-driven Suspense does.
-      pyreonUseContext(SuspenseBoundaryContext)?.register(settled)
-    }
-    // Render REACTIVELY, like core's `lazy()`: a component body runs once, so
-    // reading `loaded()` here would render a lazy mounted while loading as
-    // nothing forever. The accessor also gives the server output a stable
-    // `<!--$-->` range, which hydration keeps standing while the chunk loads.
-    return () => {
-      const e = error()
-      if (e) return pyreonH(LazyLoadError as ComponentFn, { error: e })
-      const comp = loaded()
-      return comp ? pyreonH(comp as ComponentFn, props as Props) : null
-    }
-  }) as LazyComponent<P> & { preload: () => Promise<{ default: ComponentFn<P> }> }
-
-  // __loading() triggers load() on first call so loading starts when Suspense
-  // first encounters the component (not at module load time, not on first render).
-  LazyComp.__loading = () => {
-    const isLoading = loaded() === null && error() === null
-    if (isLoading) load()
-    return isLoading
-  }
-  // Settles, never rejects: a failed load is surfaced by the next render
-  // throwing, exactly like core's `lazy()`.
-  LazyComp.__load = () => load().then(noopSettle, noopSettle)
-  LazyComp.preload = load
-
-  return nativeCompat(LazyComp)
+  return Object.assign(nativeCompat(Lazy), { preload })
 }
-
-function noopSettle(): void {}
-
-/** Stands where a lazy whose chunk failed after mount was: its setup throws, so the nearest `<ErrorBoundary>` catches it. */
-const LazyLoadError = nativeCompat((props: { error: Error }): VNodeChild => {
-  throw props.error
-})
 
 // ─── createContext / useContext ───────────────────────────────────────────────
 
-const SOLID_CTX = Symbol.for('pyreon:solid-ctx')
+export type ContextProviderComponent<T> = FlowComponent<{ value: T }>
 
-/**
- * Solid-compatible context with a Provider component that uses Pyreon's
- * native tree-scoped context stack for proper nesting (inner Provider
- * overrides outer for its subtree).
- */
-export interface SolidContext<T> {
-  readonly [SOLID_CTX_BRAND]: true
-  readonly id: symbol
-  readonly defaultValue: T | undefined
-  Provider: (props: Record<string, unknown>) => unknown
+/** A context of `@pyreon/core` with the component that gives its value. */
+export interface SolidContext<T> extends CoreContext<T> {
+  Provider: ContextProviderComponent<T>
 }
 
-const SOLID_CTX_BRAND: typeof SOLID_CTX = SOLID_CTX
+export type { SolidContext as Context }
 
-/**
- * Solid-compatible `createContext` — creates a context with a `.Provider`
- * component. Uses Pyreon's native context stack for tree-scoped nesting.
- */
-export function createContext<T>(defaultValue?: T): SolidContext<T> {
-  const pyreonCtx = pyreonCreateContext<T>(defaultValue as T)
+/** Solid-compatible `createContext`. Without a default its value can be `undefined`. */
+export function createContext<T>(defaultValue?: undefined, options?: EffectOptions): SolidContext<T | undefined>
+export function createContext<T>(defaultValue: T, options?: EffectOptions): SolidContext<T>
+export function createContext<T>(defaultValue: T): SolidContext<T> {
+  const context = pyreonCreateContext(defaultValue)
+  const Provider: ContextProviderComponent<T> = (props) => {
+    pyreonProvide(context, props.value)
 
-  // Provider is a NATIVE Pyreon component — not compat-wrapped.
-  // It calls provide() once during setup to push onto the context stack.
-  const Provider = (props: Record<string, unknown>) => {
-    const { value, children: kids } = props as { value: T; children?: VNodeChild }
-    pyreonProvide(pyreonCtx, value)
-    return kids ?? null
+    return props.children ?? null
   }
-  nativeCompat(Provider)
 
-  const ctx: SolidContext<T> = {
-    [SOLID_CTX_BRAND]: true as const,
-    id: pyreonCtx.id,
-    defaultValue,
-    Provider,
-  }
-  return ctx
+  return { ...context, Provider: nativeCompat(Provider) }
 }
 
-/**
- * Solid-compatible `useContext` — reads the nearest provided value for a context.
- * Works with both compat contexts (from this module's `createContext`) and
- * Pyreon native contexts (from `@pyreon/core`).
- */
-export function useContext<T>(context: SolidContext<T> | Context<T>): T {
-  if (SOLID_CTX in context) {
-    const solidCtx = context as SolidContext<T>
-    // Reconstruct a Pyreon context with the same id to read from the stack
-    const pyreonCtx = { id: solidCtx.id, defaultValue: solidCtx.defaultValue as T } as Context<T>
-    return pyreonUseContext(pyreonCtx)
-  }
-  return pyreonUseContext(context as Context<T>)
+/** The nearest value of a context of this package or of `@pyreon/core`, or its default when there is none. */
+export function useContext<T>(context: CoreContext<T>): T {
+  const value = pyreonUseContext(context)
+
+  return value === undefined ? context.defaultValue : value
 }
 
 // ─── getOwner / runWithOwner ─────────────────────────────────────────────────
 
 export function getOwner(): EffectScope | null {
-  return getCurrentScope()
+  const ctx = getCurrentCtx()
+
+  return ctx ? _instanceOwner(ctx) : getCurrentScope()
 }
 
 export function runWithOwner<T>(owner: EffectScope | null, fn: () => T): T {
@@ -699,15 +893,15 @@ export function runWithOwner<T>(owner: EffectScope | null, fn: () => T): T {
  * with `.loading`, `.error`, `.latest`, and `.state` reactive properties.
  *
  * `.state` mirrors real SolidJS's `Resource.state` and is one of:
- * - `'unresolved'` — no value yet AND not loading (initial, before the first fetch)
- * - `'pending'`    — loading AND no resolved value yet (first load)
- * - `'ready'`      — has a resolved value, not loading
- * - `'refreshing'` — loading BUT a previous resolved value exists
- * - `'errored'`    — the fetch rejected
+ * - `'unresolved'` — nothing was asked for yet
+ * - `'pending'`    — the first request is running
+ * - `'ready'`      — has an answer or an `initialValue`, no request is running
+ * - `'refreshing'` — a later request is running
+ * - `'errored'`    — the last request failed
  *
- * When the resource is loading and read inside a Suspense boundary, the accessor
- * throws the fetch promise so Suspense can catch it. It also integrates with
- * Pyreon's `__loading` protocol so `<Suspense>` can detect it.
+ * While the first request is running, `resource()` is `undefined`, and the
+ * `<Suspense>` around the place that reads it waits. A later request makes it
+ * wait again, but not for a reader of `.latest`, nor inside `startTransition`.
  */
 export type ResourceState =
   | 'unresolved'
@@ -724,177 +918,354 @@ export interface Resource<T> {
   state: ResourceState
 }
 
-export type ResourceReturn<T> = [
-  Resource<T>,
-  { mutate: (v: T | ((prev: T | undefined) => T)) => void; refetch: () => void },
-]
+/** With an `initialValue` there always is one. */
+export interface InitializedResource<T> extends Resource<T> {
+  (): T
+  latest: T
+}
 
-export function createResource<T>(
-  fetcher: (info: { value: T | undefined }) => Promise<T> | T,
-  options?: { initialValue?: T },
-): ResourceReturn<T>
-export function createResource<T, S = true>(
-  source: (() => S) | true,
-  fetcher: (source: S, info: { value: T | undefined }) => Promise<T> | T,
-  options?: { initialValue?: T },
-): ResourceReturn<T>
-export function createResource<T, S = true>(
-  sourceOrFetcher:
-    | (() => S)
-    | true
-    | ((info: { value: T | undefined }) => Promise<T> | T),
-  maybeFetcherOrOptions?:
-    | ((source: S, info: { value: T | undefined }) => Promise<T> | T)
-    | { initialValue?: T },
-  maybeOptions?: { initialValue?: T },
-): ResourceReturn<T> {
-  const hasSource = typeof maybeFetcherOrOptions === 'function'
-  const source = hasSource ? (sourceOrFetcher as (() => S) | true) : (() => true as S)
-  const fetcher = (
-    hasSource ? maybeFetcherOrOptions : sourceOrFetcher
-  ) as (source: S, info: { value: T | undefined }) => Promise<T> | T
-  const opts = hasSource
-    ? maybeOptions
-    : (typeof maybeFetcherOrOptions === 'object' ? maybeFetcherOrOptions as { initialValue?: T } : undefined)
-  const initialValue = opts?.initialValue
+export interface ResourceFetcherInfo<T, R = unknown> {
+  /** The last value. */
+  value: T | undefined
+  /** What `refetch()` was called with, `true` without an argument, and `false` when the source asks. */
+  refetching: R | boolean
+}
 
-  const [data, setData] = createSignal<T | undefined>(initialValue)
-  const [loading, setLoading] = createSignal(false)
-  const [error, setError] = createSignal<Error | undefined>(undefined)
+export type ResourceFetcher<S, T, R = unknown> = (source: S, info: ResourceFetcherInfo<T, R>) => Promise<T> | T
 
-  let latestValue: T | undefined = initialValue
-  let fetchPromise: Promise<T> | null = null
-  // Version counter — each doFetch() bumps it. The success/error
-  // handlers compare their captured version against the current one;
-  // when a refetch overlaps an in-flight resolution, the OLD handlers
-  // become stale and their writes are discarded.
-  //
-  // Pre-fix `fetchPromise` was overwritten on refetch with no signal
-  // to the old promise's handlers — when the OLD promise resolved
-  // (e.g. SLOW response after a FAST refetch), `setData(oldVal)`
-  // would clobber the newer value with stale data. Same Class F
-  // stale-resolution shape as #730's charts/storage inflight-promise
-  // bug. AbortSignal is the upstream solution for fetch() callers, but
-  // we don't own the fetcher — version-tracking is the correct,
-  // generic fix that doesn't require user cooperation.
-  let fetchVersion = 0
+export interface ResourceActions<T, R = unknown> {
+  mutate: SignalSetter<T>
+  /** Resolves with the answer, or with `undefined` when it fails: `error` says why. */
+  refetch: (info?: R) => Promise<T | undefined> | T | undefined
+}
 
-  const doFetch = () => {
-    const src = typeof source === 'function' ? (source as () => S)() : source
-    if (src === false || src === null || src === undefined) return
-    const myVersion = ++fetchVersion
-    setLoading(true)
-    setError(undefined)
-    try {
-      const result = fetcher(src as S, { value: latestValue })
-      if (result instanceof Promise) {
-        fetchPromise = result
-        result.then(
-          (val) => {
-            // Discard stale resolution — a refetch ran while we awaited.
-            if (myVersion !== fetchVersion) {
-              // Leak-class F diagnostic — emit per discarded stale
-              // resolution. Non-zero confirms refetch races are
-              // happening (and being handled correctly). Zero on a
-              // refetch-heavy load means either no races or — bug —
-              // the version check was lost.
-              if (process.env.NODE_ENV !== 'production')
-                _countSink.__pyreon_count__?.('solid-compat.createResource.staleDiscarded')
-              return
-            }
-            latestValue = val
-            fetchPromise = null
-            setData(() => val)
-            setLoading(false)
-          },
-          (err) => {
-            // Discard stale rejection — a refetch ran while we awaited.
-            if (myVersion !== fetchVersion) {
-              if (process.env.NODE_ENV !== 'production')
-                _countSink.__pyreon_count__?.('solid-compat.createResource.staleDiscarded')
-              return
-            }
-            fetchPromise = null
-            setError(() => (err instanceof Error ? err : new Error(String(err))))
-            setLoading(false)
-          },
-        )
-      } else {
-        latestValue = result
-        fetchPromise = null
-        setData(() => result)
-        setLoading(false)
+export interface ResourceOptions<T> {
+  initialValue?: T
+}
+
+export type ResourceReturn<T, R = unknown> = [Resource<T>, ResourceActions<T | undefined, R>]
+export type InitializedResourceReturn<T, R = unknown> = [InitializedResource<T>, ResourceActions<T, R>]
+
+type Falsy = false | null | undefined
+/** Another value asks again. `false`, `null` and `undefined` ask for nothing. */
+export type ResourceSource<S> = S | Falsy | (() => S | Falsy)
+
+export function createResource<T, R = unknown>(
+  fetcher: ResourceFetcher<true, T, R>,
+  options: ResourceOptions<NoInfer<T>> & { initialValue: NoInfer<T> },
+): InitializedResourceReturn<T, R>
+export function createResource<T, R = unknown>(
+  fetcher: ResourceFetcher<true, T, R>,
+  options?: ResourceOptions<NoInfer<T>>,
+): ResourceReturn<T, R>
+export function createResource<T, S, R = unknown>(
+  source: ResourceSource<S>,
+  fetcher: ResourceFetcher<S, T, R>,
+  options: ResourceOptions<NoInfer<T>> & { initialValue: NoInfer<T> },
+): InitializedResourceReturn<T, R>
+export function createResource<T, S, R = unknown>(
+  source: ResourceSource<S>,
+  fetcher: ResourceFetcher<S, T, R>,
+  options?: ResourceOptions<NoInfer<T>>,
+): ResourceReturn<T, R>
+export function createResource<T, S, R>(
+  sourceOrFetcher: ResourceSource<S> | ResourceFetcher<true, T, R>,
+  fetcherOrOptions?: ResourceFetcher<S, T, R> | ResourceOptions<T>,
+  maybeOptions?: ResourceOptions<T>,
+): ResourceReturn<T, R> {
+  const [source, fetcher, options] = (
+    typeof fetcherOrOptions === 'function'
+      ? [sourceOrFetcher, fetcherOrOptions, maybeOptions]
+      : [true, sourceOrFetcher, fetcherOrOptions]
+  ) as [ResourceSource<S>, ResourceFetcher<S, T, R>, ResourceOptions<T> | undefined]
+  const ctx = getCurrentCtx()
+  // Once per component, as in Solid, where the body runs once. The body runs
+  // again on every update here, and each run used to start another request.
+  const { made, start, wait } = ctx
+    ? instanceSlot(ctx, () => {
+        const resource = makeResource(source, fetcher, options)
+        rerenderOn(ctx, resource.follow)
+
+        return resource
+      })
+    : makeResource(source, fetcher, options)
+  // Nothing follows the source on a server, so each run of a body that waited
+  // for another resource asks again.
+  if (_requestOwner()) start()
+  // Whatever is around this must not follow the state of the resource.
+  runUntracked(() => wait(false))
+
+  return made
+}
+
+interface MadeResource<T, R = unknown> {
+  made: ResourceReturn<T, R>
+  /** Send the first request, unless it was sent. */
+  start: () => void
+  /** The component that made the resource, or `read` it, waits for a running request. */
+  wait: (read: boolean) => void
+  /** Reads everything a page can show of it. */
+  follow: () => unknown
+}
+
+/**
+ * A resource is still loading. Where the page is new in a browser, the nearest
+ * `<Suspense>` shows its fallback until the data is there, once the resource is
+ * read. A server sends the content with its data, so the component that made or
+ * read the resource waits. It also waits while that content is hydrated: the
+ * server's nodes stand until then. The boundary is above the component, or the
+ * component makes it itself. Without one nobody waits, as in Solid. And as
+ * there, it waits until the resource is answered or removed, also when who read
+ * it is gone (`register(…, null)`).
+ *
+ * Where a component could wait it is held in any case, with nothing `pending`
+ * too: the browser may have the data already (a warm cache), and it has to find
+ * the same components around the content as the server wrote.
+ */
+function suspend(pending: Promise<unknown> | undefined, read: boolean): void {
+  const ctx = getRenderingCtx()
+  const waits = !!ctx?.hold || _requestOwner() !== null || _suspenseHydrating()
+  if (!pending && !(ctx && waits)) return
+  const above = pyreonUseContext(SuspenseBoundaryContext)
+  if (ctx === null) {
+    // Read by an accessor. Where the page waits, the maker of the resource does.
+    if (pending && read && !waits) above?.register(pending, null)
+  } else if (read || waits) {
+    const before = ctx.boundary
+    ctx.boundary = (own, content) => {
+      const inside = before ? before(own, content) : content
+      if (waits) {
+        if (own || above) holdFor(ctx, pending)
+      } else if (own) return pyreonH(Reading, { pending }, inside)
+      else if (pending) above?.register(pending, null)
+
+      return inside
+    }
+  }
+}
+
+/** Content of a `<Suspense>` that was read before the boundary was made. */
+const Reading = /* @__PURE__ */ nativeCompat(
+  (props: { pending: Promise<unknown>; children?: VNodeChild }): VNodeChild => {
+    pyreonUseContext(SuspenseBoundaryContext)?.register(props.pending, null)
+
+    return props.children
+  },
+)
+
+/** What each waiting component waits for. */
+const _loading = new WeakMap<RenderContext, Set<Promise<unknown>>>()
+
+function holdFor(ctx: RenderContext, pending: Promise<unknown> | undefined): void {
+  const loading = _loading.get(ctx) ?? new Set()
+  _loading.set(ctx, loading)
+  if (pending) loading.add(pending)
+  ctx.hold = (first, start, commit) => {
+    let run = first
+    const owner = getContextOwner()
+    let isShown = false
+    ctx.unmountCallbacks.push(() => {
+      if (!isShown) run.drop()
+    })
+    // An accessor, so the effects of the component find its content mounted.
+    const content = () => {
+      isShown = true
+      if (!run.failed) commit()
+
+      return run.show() as VNodeChildAtom
+    }
+    const waited = async () => {
+      while (loading.size > 0 && !ctx.unmounted) {
+        const settled = Promise.allSettled(loading)
+        loading.clear()
+        await settled
+        if (ctx.unmounted) break
+        run.drop()
+        run = runWithContextOwner(owner, start)
       }
+      ctx.hold = undefined
+
+      return content
+    }
+    if (loading.size > 0) return pyreonH(Held, { content: waited() })
+    ctx.hold = undefined
+
+    return pyreonH(Held, { content })
+  }
+}
+
+/** Async while there is something to wait for: every renderer waits and keeps its place. */
+const Held = /* @__PURE__ */ nativeCompat(
+  (props: { content: VNodeChildAccessor | Promise<VNodeChildAccessor> }) =>
+    props.content as VNodeChild,
+)
+
+/** Render the component again whenever what `read` returns may have changed. */
+function rerenderOn(ctx: RenderContext, read: () => unknown): void {
+  createEffect(on(read, () => ctx.scheduleRerender(), { defer: true }))
+}
+
+const isPromise = <T>(value: Promise<T> | T): value is Promise<T> =>
+  typeof value === 'object' && value !== null && 'then' in value
+
+const toError = (err: unknown): Error => (err instanceof Error ? err : new Error(String(err)))
+
+function waiting() {
+  let end = () => {}
+  const until = new Promise<void>((resolve) => {
+    end = resolve
+  })
+
+  return { until, end, keeps: false }
+}
+
+function makeResource<T, S, R>(
+  source: ResourceSource<S>,
+  fetcher: ResourceFetcher<S, T, R>,
+  options: ResourceOptions<T> | undefined,
+): MadeResource<T, R> {
+  const place = getContextOwner()
+  /** Ends with the value of the source that it asks for, or with the resource. */
+  const { owned, end } = ownRun()
+  /** There was an answer, or an initial value stands for one. */
+  let resolved = options !== undefined && 'initialValue' in options
+  const [data, setData] = createSignal<T | undefined>(options?.initialValue)
+  const [error, setError] = createSignal<Error | undefined>(undefined)
+  const [state, setState] = createSignal<ResourceState>(resolved ? 'ready' : 'unresolved')
+  const loading = () => state() === 'pending' || state() === 'refreshing'
+
+  // Read twice: by the effect that follows it, and for each request.
+  const lookup =
+    typeof source === 'function' && !_requestOwner() ? pyreonComputed(source as () => S | Falsy) : source
+  let asked = false
+  /** A request was sent just now, so `refetch()` sends no second one. */
+  let isNew = false
+  // Only the last request counts. The answer to an earlier one that is slower
+  // would overwrite a newer value.
+  let last = 0
+  /** Until the last request is answered. `keeps`: the page shows the old value meanwhile. */
+  let running: ReturnType<typeof waiting> | undefined
+
+  const finish = (request: number, answer?: { value: T } | { error: unknown }): void => {
+    if (request !== last) {
+      if (process.env.NODE_ENV !== 'production')
+        _countSink.__pyreon_count__?.('solid-compat.createResource.staleDiscarded')
+      return
+    }
+    const ended = running
+    running = undefined
+    if (answer) resolved = true
+    const failure = answer && 'error' in answer ? toError(answer.error) : undefined
+    try {
+      pyreonBatch(() => {
+        if (answer && 'value' in answer) setData(() => answer.value)
+        setError(() => failure)
+        setState(failure ? 'errored' : resolved ? 'ready' : 'unresolved')
+      })
     } catch (err) {
-      // Discard stale sync error too — symmetry with the async path.
-      if (myVersion !== fetchVersion) return
-      setError(() => (err instanceof Error ? err : new Error(String(err))))
-      setLoading(false)
+      // What shows the value throws the error of a failed request. It is
+      // reported or shown there, so it is not one of the request once more.
+      if (err !== failure) throw err
+    } finally {
+      ended?.end()
     }
   }
 
-  // Auto-fetch on source change
-  if (hasSource && typeof source === 'function') {
-    createEffect(() => {
-      ;(source as () => S)() // track source
-      doFetch()
+  const load = (refetching: R | boolean): Promise<T | undefined> | T | undefined => {
+    if (refetching !== false && isNew) return undefined
+    isNew = false
+    const key = typeof lookup === 'function' ? (lookup as () => S | Falsy)() : lookup
+    const request = ++last
+    // Nothing to ask for, and a request that is running is not needed any more.
+    if (key === false || key === null || key === undefined) return void finish(request)
+    asked = true
+    const ask = () => fetcher(key, { value: data(), refetching })
+    let answer: Promise<T> | T
+    try {
+      answer = runWithContextOwner(place, () => runPart(null, () => runOwned(owned, ask)))
+    } catch (err) {
+      return void finish(request, { error: err })
+    }
+    if (!isPromise(answer)) {
+      finish(request, { value: answer })
+
+      return answer
+    }
+    isNew = true
+    queueMicrotask(() => {
+      isNew = false
     })
-  } else {
-    doFetch() // fetch immediately
+    running ??= waiting()
+    running.keeps = resolved && _transition !== null
+    _transition?.push(running.until)
+    setState(resolved ? 'refreshing' : 'pending')
+
+    return answer.then(
+      (value) => {
+        finish(request, { value })
+
+        return value
+      },
+      (err) => void finish(request, { error: err }),
+    )
+  }
+  // What the fetcher reads or writes is its own business.
+  const refetch = (info: R | boolean = true) => runUntracked(() => load(info))
+  const start = () => {
+    if (!asked) refetch(false)
+  }
+  const wait = (read: boolean) => {
+    suspend(loading() && running && !(read && running.keeps) ? running.until : undefined, read)
   }
 
-  // Build the resource accessor — throws for Suspense when loading
-  const resource = (() => {
+  // Whoever waits for a resource that is removed waits no longer.
+  runAtEnd(() => {
+    last++
+    running?.end()
+    running = undefined
+    end()
+  })
+  if (_requestOwner()) {
+    // `createResource` starts it.
+  } else if (typeof lookup === 'function') {
+    // Only another value of the source asks for another request.
+    createRenderEffect(
+      on(lookup as () => S | Falsy, () => {
+        end()
+        load(false)
+      }),
+    )
+  } else start()
+
+  const value = (): T | undefined => {
     const err = error()
-    if (err) throw err // ErrorBoundary catches this
-    const current = data()
-    if (loading() && fetchPromise && current === undefined) throw fetchPromise // Suspense catches this
-    return current
+    // The nearest `<ErrorBoundary>` shows it, until another request is running.
+    if (err && !loading()) throw err
+
+    return data()
+  }
+  const read = (): T | undefined => {
+    // As in Solid, the page waits for what it shows, not for what an effect reads.
+    if (!isEffect()) {
+      _memoReads?.push(wait)
+      wait(true)
+    }
+
+    return value()
+  }
+  const resource = Object.defineProperties(read, {
+    loading: { get: loading, enumerable: true },
+    error: { get: error, enumerable: true },
+    latest: { get: () => (resolved ? value() : read()), enumerable: true },
+    state: { get: state, enumerable: true },
   }) as Resource<T>
 
-  Object.defineProperty(resource, 'loading', {
-    get: () => loading(),
-    enumerable: true,
-  })
-  Object.defineProperty(resource, 'error', {
-    get: () => error(),
-    enumerable: true,
-  })
-  Object.defineProperty(resource, 'latest', {
-    get: () => latestValue,
-    enumerable: true,
-  })
-  // `.state` — derived from the loading/error/value signals (read inside the
-  // getter so it is reactive). Precedence matches real SolidJS:
-  //   errored > (loading ? refreshing-if-prior-value : pending) > ready > unresolved
-  // A previously-resolved value is detected via `data()` (it is only set on
-  // resolution/mutate and is NOT cleared when a refetch starts), so it stays
-  // truthy during a refresh. An `initialValue` seeds `data()`, which correctly
-  // makes the resource start `ready` (and `refreshing` on the next fetch).
-  Object.defineProperty(resource, 'state', {
-    get: (): ResourceState => {
-      if (error() !== undefined) return 'errored'
-      const hasValue = data() !== undefined
-      if (loading()) return hasValue ? 'refreshing' : 'pending'
-      return hasValue ? 'ready' : 'unresolved'
-    },
-    enumerable: true,
-  })
-
-  const mutate = (v: T | ((prev: T | undefined) => T)) => {
-    if (typeof v === 'function') {
-      const next = (v as (prev: T | undefined) => T)(data())
-      latestValue = next
-      setData(() => next)
-    } else {
-      latestValue = v
-      setData(() => v)
-    }
+  return {
+    made: [resource, { mutate: setData, refetch }],
+    start,
+    wait,
+    follow: () => [state(), error(), data()],
   }
-
-  const refetch = () => doFetch()
-
-  return [resource, { mutate, refetch }]
 }
 
 // ─── Deep clone (structuredClone replacement) ──────────────────────────────
@@ -966,15 +1337,15 @@ function isReplacingUpdater(value: unknown): boolean {
   return typeof value === 'function' && (value as unknown as Record<symbol, boolean>)[REPLACING_UPDATER] === true
 }
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
-  const proto = Object.getPrototypeOf(value)
-  return proto === Object.prototype || proto === null
-}
-
 export function createStore<T extends object>(
   initialValue: T,
 ): [T, SetStoreFunction<T>] {
+  const ctx = getCurrentCtx()
+
+  return ctx ? instanceSlot(ctx, () => makeStore(initialValue)) : makeStore(initialValue)
+}
+
+function makeStore<T extends object>(initialValue: T): [T, SetStoreFunction<T>] {
   const signals = new Map<string, ReturnType<typeof pyreonSignal>>()
   let raw: T = deepClone(initialValue)
 
@@ -1160,7 +1531,7 @@ export function createStore<T extends object>(
    * object written over a plain object is SHALLOW-MERGED into it
    * (`setStore('user', { name })` keeps the user's other fields); anything else
    * replaces. `produce` / `reconcile` return the complete next value, so they
-   * always replace. This used to replace unconditionally, silently dropping the
+   * always replace, and so does a write over JSX. This used to replace unconditionally, silently dropping the
    * fields the update did not name.
    */
   function assignAt(target: Record<string | number, unknown>, key: string | number, value: unknown): void {
@@ -1169,8 +1540,8 @@ export function createStore<T extends object>(
     if (
       !isReplacingUpdater(value) &&
       next !== prev &&
-      isPlainRecord(prev) &&
-      isPlainRecord(next)
+      _isPlainRecord(prev) &&
+      _isPlainRecord(next)
     ) {
       safeAssign(prev, next)
       return
@@ -1297,189 +1668,228 @@ export function produce<T extends object>(fn: (state: T) => void): (state: T) =>
 
 // ─── startTransition / useTransition ────────────────────────────────────────
 
-/**
- * Solid-compatible `startTransition` — runs a function as a transition.
- * In Pyreon, this is a no-op wrapper that calls the function synchronously.
- */
-export function startTransition(fn: () => void): void {
-  fn()
-}
+/** The requests of the running transition, from its start until the updates it asked for have run. */
+let _transition: Promise<void>[] | null = null
 
 /**
- * Solid-compatible `useTransition` — returns `[isPending, startTransition]`.
- * In Pyreon, transitions are not deferred — isPending is always false.
+ * Solid-compatible `startTransition`: runs a function as a transition.
+ * Pyreon has no concurrent rendering, so it runs at once. A resource that it
+ * makes ask again keeps its old value on the page: no `<Suspense>` shows its
+ * fallback. The promise is for the end of these requests.
  */
-export function useTransition(): [() => boolean, (fn: () => void) => void] {
-  return [() => false, (fn) => fn()]
+export async function startTransition(fn: () => void): Promise<void> {
+  if (_requestOwner()) return fn()
+  const requests = (_transition ??= [])
+  try {
+    fn()
+  } finally {
+    // Later than `fn`: what an event handler sets takes effect when it ends.
+    await Promise.resolve()
+    if (_transition === requests) _transition = null
+  }
+  await Promise.all(requests)
+}
+
+export type Transition = [Accessor<boolean>, (fn: () => void) => Promise<void>]
+
+/**
+ * Solid-compatible `useTransition`: returns `[isPending, startTransition]`.
+ * In Pyreon, transitions are not deferred: isPending is always false.
+ */
+export function useTransition(): Transition {
+  return [() => false, startTransition]
 }
 
 // ─── observable / from (interop) ────────────────────────────────────────────
 
-interface Observer<T> {
-  next: (v: T) => void
+declare global {
+  interface SymbolConstructor {
+    /** What rxjs and others look for. Its types declare it the same way. */
+    readonly observable: symbol
+  }
 }
 
-interface Subscription {
-  unsubscribe: () => void
-}
+export type ObservableObserver<T> =
+  | ((value: T) => void)
+  | {
+      next?: (value: T) => void
+      error?: (error: unknown) => void
+      complete?: (value: boolean) => void
+    }
 
-interface Observable<T> {
-  subscribe: (observer: Observer<T>) => Subscription
+export interface Observable<T> {
+  subscribe(observer: ObservableObserver<T>): { unsubscribe: () => void }
+  [Symbol.observable](): Observable<T>
 }
 
 /**
- * Solid-compatible `observable` — converts a signal accessor to an observable.
- * Returns an object with a `subscribe` method that tracks signal changes.
+ * Solid-compatible `observable`: gives the values of a signal to code that takes
+ * an observable, such as rxjs. A subscription ends with `unsubscribe()`, and
+ * with the component, effect or root that made it. A server emits nothing.
  */
-export function observable<T>(input: () => T): Observable<T> {
-  return {
-    subscribe(observer: Observer<T>) {
-      const e = pyreonEffect(() => {
-        observer.next(input())
-      })
-      return { unsubscribe: () => e.dispose() }
+export function observable<T>(input: Accessor<T>): Observable<T> {
+  const self = {
+    subscribe(observer: ObservableObserver<T>) {
+      if (!(observer instanceof Object)) {
+        throw new TypeError(
+          '[Pyreon] observable(…).subscribe() takes a function, or an object with a `next` function.',
+        )
+      }
+      const handler = typeof observer === 'function' ? observer : observer.next?.bind(observer)
+      if (!handler) return { unsubscribe() {} }
+
+      const start = () => {
+        const unsubscribe = createRoot((dispose) => {
+          createEffect(() => {
+            const value = input()
+            runUntracked(() => handler(value))
+          })
+
+          return dispose
+        })
+        runAtEnd(unsubscribe)
+
+        return { unsubscribe }
+      }
+      const ctx = getCurrentCtx()
+
+      return ctx ? instanceSlot(ctx, start) : start()
     },
-  }
+    [Symbol.observable ?? '@@observable']: () => self,
+  } as Observable<T>
+
+  return self
 }
 
+type Producer<T> =
+  | ((set: (value: T | ((prev: T) => T)) => NoInfer<T>) => () => void)
+  | { subscribe: (next: (value: T) => void) => (() => void) | { unsubscribe: () => void } }
+
 /**
- * Solid-compatible `from` — converts an observable or producer into a signal accessor.
- * Accepts either a producer function `(setter) => cleanup` or an observable with `.subscribe()`.
+ * Solid-compatible `from`: a signal with the values of an observable, a store
+ * with `subscribe()`, or a function that gets the setter and returns its end.
  */
-export function from<T>(
-  producer:
-    | ((setter: (v: T) => void) => () => void)
-    | Observable<T>,
-): () => T | undefined {
-  const [value, setValue] = createSignal<T | undefined>(undefined)
+export function from<T>(producer: Producer<T>, initialValue: T): Accessor<T>
+export function from<T>(producer: Producer<T | undefined>): Accessor<T | undefined>
+export function from<T>(producer: Producer<T | undefined>, initialValue?: T): Accessor<T | undefined> {
+  const start = () => {
+    const [value, setValue] = makeSignal(initialValue, { equals: false })
+    if ('subscribe' in producer) {
+      const subscription = producer.subscribe((next) => setValue(() => next))
+      runAtEnd('unsubscribe' in subscription ? () => subscription.unsubscribe() : subscription)
+    } else runAtEnd(producer(setValue))
 
-  if (typeof producer === 'function') {
-    const cleanup = producer((v) => setValue(() => v))
-    pyreonOnCleanup(cleanup)
-  } else {
-    const sub = producer.subscribe({ next: (v) => setValue(() => v) })
-    pyreonOnCleanup(() => sub.unsubscribe())
+    return value
   }
+  const ctx = getCurrentCtx()
+  // On a server the body runs once, and a root in it can own the subscription.
+  if (!ctx || _requestOwner()) return start()
 
-  return value
+  // Once per component: every run of the body used to subscribe again, and the
+  // values a producer sends at once asked for the next run.
+  return instanceSlot(ctx, () => {
+    const value = start()
+    rerenderOn(ctx, value)
+
+    return value
+  })
 }
 
 // ─── mapArray / indexArray ───────────────────────────────────────────────────
 
-/**
- * Solid-compatible `mapArray` — maps a reactive list by item identity.
- * Each item is a static value, while the index is a reactive accessor.
- */
-export function mapArray<T, U>(
-  list: () => readonly T[],
-  mapFn: (item: T, index: () => number) => U,
-): () => U[] {
-  // Solid semantics: an item is mapped ONCE, by reference, and its result is
-  // reused for as long as the item stays in the list (only its index signal
-  // moves). Each mapping runs in its own root, disposed when the item leaves —
-  // so effects and cleanups created by `mapFn` live exactly as long as the
-  // item. It used to re-run `mapFn` for every item on every change.
-  let items: T[] = []
-  let mapped: U[] = []
-  let disposers: (() => void)[] = []
-  let indexes: ReturnType<typeof pyreonSignal<number>>[] = []
+interface MappedRow<L, U> extends Row<L> {
+  value: U
+  dispose: () => void
+}
 
-  const disposeAll = () => {
-    for (const d of disposers) d()
-    items = []
-    mapped = []
-    disposers = []
-    indexes = []
+interface MapOptions<U> {
+  /** Makes the one entry of an empty list. */
+  fallback?: Accessor<U> | undefined
+}
+
+/**
+ * The entries of a list. Each is made once, in a root of its own that ends when
+ * its row leaves the list. A row belongs to its item and `live` is its place,
+ * or with `byPlace` the other way round.
+ */
+function mapRows<T, L, U>(
+  list: Accessor<List<T>>,
+  byPlace: boolean,
+  make: (key: unknown, live: Accessor<L>) => U,
+  fallback: Accessor<U> | undefined,
+): Accessor<U[]> {
+  let rows: MappedRow<L, U>[] = []
+  const update = (items: readonly T[]): U[] => {
+    const none = items.length === 0 ? fallback : undefined
+    const places = [...items.keys()]
+    // A new object is a key that no row has.
+    const [keys, lives] = none ? [[{}], []] : byPlace ? [places, items] : [items, places]
+    const matched = matchRows(rows, keys, lives as readonly L[], (row) =>
+      createRoot((dispose): MappedRow<L, U> => ({
+        ...row,
+        dispose,
+        value: none ? none() : make(row.key, () => row.live()),
+      })),
+    )
+    for (const row of matched.gone) row.dispose()
+    rows = matched.rows
+
+    return rows.map(({ value }) => value)
+  }
+  const end = () => {
+    for (const row of rows.splice(0)) row.dispose()
   }
   const ctx = getCurrentCtx()
   if (ctx) {
     const idx = getHookIndex()
     if (idx >= ctx.hooks.length) {
-      ctx.hooks[idx] = true
-      ctx.unmountCallbacks.push(disposeAll)
+      ctx.hooks[idx] = end
+      ctx.unmountCallbacks.push(end)
     }
-  } else if (getCurrentScope()) {
-    onScopeDispose(disposeAll)
-  }
+  } else runAtEnd(end)
 
   return createMemo(() => {
-    const next = list()
-    return runUntracked(() => {
-      // Old positions per item (a queue, so duplicates pair up in order).
-      const pool = new Map<T, number[]>()
-      for (let i = 0; i < items.length; i++) {
-        const q = pool.get(items[i] as T)
-        if (q) q.push(i)
-        else pool.set(items[i] as T, [i])
-      }
-      const used = new Array<boolean>(items.length).fill(false)
-      const nextMapped: U[] = []
-      const nextDisposers: (() => void)[] = []
-      const nextIndexes: ReturnType<typeof pyreonSignal<number>>[] = []
-      for (let j = 0; j < next.length; j++) {
-        const item = next[j] as T
-        const old = pool.get(item)?.shift()
-        if (old !== undefined) {
-          used[old] = true
-          const index = indexes[old] as ReturnType<typeof pyreonSignal<number>>
-          index.set(j)
-          nextMapped[j] = mapped[old] as U
-          nextDisposers[j] = disposers[old] as () => void
-          nextIndexes[j] = index
-        } else {
-          const index = pyreonSignal(j)
-          nextIndexes[j] = index
-          nextMapped[j] = createRoot((dispose) => {
-            nextDisposers[j] = dispose
-            return mapFn(item, () => index())
-          })
-        }
-      }
-      for (let i = 0; i < used.length; i++) if (!used[i]) (disposers[i] as () => void)()
-      items = next.slice()
-      mapped = nextMapped
-      disposers = nextDisposers
-      indexes = nextIndexes
-      return nextMapped
-    })
+    const items = list() || []
+
+    return runUntracked(() => update(items))
   })
 }
 
 /**
- * Solid-compatible `indexArray` — maps a reactive list by index position.
- * Each item is a reactive accessor, while the index is a static number.
+ * Solid-compatible `mapArray`: an item is mapped once and keeps its entry while
+ * it is in the list. The item is a value, its place an accessor. What `mapFn`
+ * makes ends when the item leaves the list.
+ */
+export function mapArray<T, U>(
+  list: Accessor<List<T>>,
+  mapFn: (item: T, index: Accessor<number>) => U,
+  options?: MapOptions<U>,
+): Accessor<U[]> {
+  return mapRows<T, number, U>(list, false, (item, index) => mapFn(item as T, index), options?.fallback)
+}
+
+/**
+ * Solid-compatible `indexArray`: a place in the list keeps its entry while the
+ * list is long enough. The place is a value, the item an accessor.
+ *
+ * In Solid `mapFn` runs once for a place, as its compiler keeps `{item()}` in
+ * JSX live. Here an entry that reads `item()` itself, and not in an effect, a
+ * memo or a callback, is made again when that item changes.
  */
 export function indexArray<T, U>(
-  list: () => readonly T[],
-  mapFn: (item: () => T, index: number) => U,
-): () => U[] {
-  return createMemo(() => {
-    const items = list()
-    return items.map((item, i) => mapFn(() => item, i))
-  })
-}
+  list: Accessor<List<T>>,
+  mapFn: (item: Accessor<T>, index: number) => U,
+  options?: MapOptions<U>,
+): Accessor<U[]> {
+  const fallback = options?.fallback
+  const entries = mapRows<T, T, Accessor<U>>(
+    list,
+    true,
+    (at, item) => createMemo(() => mapFn(item, at as number)),
+    fallback && (() => fallback),
+  )
 
-// ─── Index ──────────────────────────────────────────────────────────────────
-
-/**
- * Solid-compatible `Index` — like `For` but keyed by index.
- * Items are reactive accessors, indices are static numbers.
- *
- * In Solid, `<Index>` keeps DOM nodes stable per index position.
- * Here we use a computed that maps items to `(item: () => T, index: number)`.
- */
-export function Index<T>(props: {
-  each: readonly T[] | (() => readonly T[])
-  children: (item: () => T, index: number) => VNodeChild
-}): VNodeChild {
-  const list = typeof props.each === 'function'
-    ? (props.each as () => readonly T[])
-    : () => props.each as readonly T[]
-  const mapped = createMemo(() => {
-    const items = list()
-    return items.map((item, i) => props.children(() => item, i))
-  })
-  return (() => mapped())
+  return createMemo(() => entries().map((entry) => entry()))
 }
 
 // ─── createUniqueId ─────────────────────────────────────────────────────────
@@ -1525,128 +1935,91 @@ export function catchError<T>(
  * In Pyreon there is no concurrent scheduling, so this behaves the same as `createMemo`.
  */
 export function createDeferred<T>(fn: () => T): () => T {
-  return createMemo(fn)
+  return _requestOwner() ? () => runUntracked(fn) : createMemo(fn)
 }
 
 // ─── createReaction ─────────────────────────────────────────────────────────
 
 /**
- * Solid-compatible `createReaction` — manual tracking primitive.
- * Returns a function that accepts a tracking function. When any tracked
- * dependency changes, `onInvalidate` fires (but only after the first run).
+ * Solid-compatible `createReaction`: `track(fn)` follows what `fn` reads, and
+ * `onInvalidate` is called once when some of it changes. To hear of the next
+ * change, track again.
  */
 export function createReaction(onInvalidate: () => void): (tracking: () => void) => void {
-  return (trackingFn: () => void) => {
-    let first = true
-    pyreonEffect(() => {
-      trackingFn() // track dependencies
-      if (first) {
-        first = false
-        return
-      }
-      onInvalidate()
-    })
+  const make = () => {
+    let stop = () => {}
+    runAtEnd(() => stop())
+
+    return (tracking: () => void): void => {
+      stop()
+      stop = createRoot((dispose) => {
+        let isTracked = false
+        createEffect(() => {
+          if (!isTracked) tracking()
+          else {
+            dispose()
+            runUntracked(onInvalidate)
+          }
+          isTracked = true
+        })
+
+        return dispose
+      })
+    }
+  }
+  // Nothing reacts during a server render; `tracking` still runs, as in Solid.
+  if (_requestOwner()) return (tracking) => runUntracked(tracking)
+  const ctx = getCurrentCtx()
+  if (!ctx) return make()
+  const track = instanceSlot(ctx, make)
+
+  return (tracking) => {
+    // The body runs again at each render, and in Solid once.
+    const body = getCurrentCtx()
+    if (body) instanceSlot(body, () => track(tracking))
+    else track(tracking)
   }
 }
 
-// ─── Dynamic ─────────────────────────────────────────────────────────────────
+// ─── Dynamic, createDynamic, createComponent ─────────────────────────────────
+
+export type DynamicProps<T extends ValidComponent, P = ComponentProps<T>> = { [Name in keyof P]: P[Name] } & {
+  component: T | undefined
+}
+
+const make = (type: ValidComponent | undefined, props: object): VNodeChild =>
+  type ? jsx(type as string | ComponentFn, props as Props) : null
+
+/** Solid's `createComponent`: a component with its props, without JSX. */
+export function createComponent<P extends object>(component: Component<P>, props: P): VNodeChild {
+  return make(component, props)
+}
 
 /**
- * Solid-compatible `<Dynamic>` — renders a component (or HTML tag) chosen at
- * runtime, spreading the remaining props onto it.
- *
- * Solid's `<Dynamic component={X} {...rest} />` maps 1:1 onto Pyreon's
- * `Dynamic({ component, ...rest })`: both take a `component` prop (a component
- * function OR a string tag name) and forward every other prop through. This is
- * a faithful thin re-export of `@pyreon/core`'s `Dynamic` — no shimming.
- *
- * @example
- * import { Dynamic } from "solid-js/web" // aliased to @pyreon/solid-compat
- *
- * function App(props: { as: "h1" | "h2" }) {
- *   // Renders <h1> or <h2> depending on props.as
- *   return <Dynamic component={props.as} class="title">Hello</Dynamic>
- * }
- *
- * @example
- * // Component reference also works:
- * const Red = (p: { children?: unknown }) => <span style="color:red">{p.children}</span>
- * const Blue = (p: { children?: unknown }) => <span style="color:blue">{p.children}</span>
- * <Dynamic component={isError() ? Red : Blue}>status</Dynamic>
+ * Solid's `<Dynamic>`: a component or an element that is chosen while the page
+ * runs, with the other props. Nothing is shown while `component` is nothing.
  */
-export const Dynamic = PyreonDynamic
+export function Dynamic<T extends ValidComponent>(props: DynamicProps<T>): VNodeChild {
+  const { component, ...rest } = props
 
-// ─── Portal ──────────────────────────────────────────────────────────────────
+  return make(component, rest)
+}
 
-/**
- * Solid-compatible `<Portal>` — renders children into a different DOM node than
- * the current parent tree (modals, tooltips, dropdowns, overlays).
- *
- * Solid's API is `<Portal mount={el} useShadow={bool} isSVG={bool}>`. This shim
- * maps Solid's `mount` prop onto Pyreon's `Portal` `target` prop. When `mount`
- * is omitted, it defaults to `document.body` — matching Solid's default.
- *
- * `useShadow` and `isSVG` are fully supported at the wrapper level (no
- * `@pyreon/core` change needed): a dedicated host element is created under
- * `mount` — an SVG-namespaced `<g>` for `isSVG`, or a `<div>` with an open
- * shadow root for `useShadow` — and children portal into that host. The host
- * is removed on unmount (via `onCleanup`), so mount/unmount cycles don't leak
- * detached hosts. With neither flag set the behavior is unchanged (children
- * portal straight into `mount`).
- *
- * @example
- * import { Portal } from "solid-js/web" // aliased to @pyreon/solid-compat
- *
- * function Modal(props: { onClose: () => void }) {
- *   // Renders at document.body level regardless of where <Modal> sits
- *   return (
- *     <Portal>
- *       <div class="backdrop" onClick={props.onClose}>...</div>
- *     </Portal>
- *   )
- * }
- *
- * @example
- * // Explicit mount target:
- * const host = document.getElementById("overlay-root")!
- * <Portal mount={host}><Tooltip /></Portal>
- */
-export function Portal(props: {
-  mount?: Element
-  /** Wrap the portalled content in a shadow root on a dedicated host. */
-  useShadow?: boolean
-  /** Create the portal host in the SVG namespace (for portalling into `<svg>`). */
-  isSVG?: boolean
-  children: VNodeChild
-}): VNode {
-  const mountTarget = props.mount ?? document.body
+/** Follows also what `component` reads outside of the component around it. */
+function Chosen(props: { component: Accessor<ValidComponent | undefined>; props: object }): VNodeChild {
+  const component = createMemo(() => props.component())
+  const ctx = getCurrentCtx()
+  if (ctx) instanceSlot(ctx, () => rerenderOn(ctx, component))
 
-  // Fast path: no host customization → portal straight into the mount target
-  // (identical to the previous behavior; backward compatible).
-  if (!props.useShadow && !props.isSVG) {
-    return PyreonPortal({ target: mountTarget, children: props.children })
-  }
+  return make(component(), props.props)
+}
 
-  // Solid creates a dedicated host element under `mount` for shadow/SVG.
-  const host = props.isSVG
-    ? (document.createElementNS('http://www.w3.org/2000/svg', 'g') as unknown as Element)
-    : document.createElement('div')
-  mountTarget.appendChild(host)
-
-  // `attachShadow` returns a ShadowRoot — a structurally-valid appendChild
-  // container for Pyreon's Portal (the renderer only needs a node it can
-  // append children into). The cast is the documented boundary: ShadowRoot
-  // is not an `Element` but is a valid mount root for the DOM renderer.
-  const target: Element =
-    props.useShadow && !props.isSVG
-      ? (host.attachShadow({ mode: 'open' }) as unknown as Element)
-      : host
-
-  // Remove the host when the surrounding component unmounts so repeated
-  // mount/unmount cycles don't leak detached hosts (Solid manages this too).
-  onCleanup(() => host.remove())
-
-  return PyreonPortal({ target, children: props.children })
+/** Solid's `createDynamic`: `<Dynamic>` for a function that returns the component. */
+export function createDynamic<T extends ValidComponent>(
+  component: Accessor<T | undefined>,
+  props: ComponentProps<T>,
+): VNodeChild {
+  return jsx(Chosen, { component, props })
 }
 
 // ─── render / hydrate (solid-js/web entry points) ────────────────────────────
@@ -1677,8 +2050,8 @@ export type MountableElement = Element
  * const dispose = render(() => <Counter />, document.getElementById("app")!)
  * // later: dispose() — unmounts and cleans up
  */
-export function render(code: VNodeChildAccessor, element: MountableElement): () => void {
-  return pyreonMount(code, element)
+export function render(code: () => VNodeChild, element: MountableElement): () => void {
+  return pyreonMount(code as VNodeChildAccessor, element)
 }
 
 /**
@@ -1696,13 +2069,26 @@ export function render(code: VNodeChildAccessor, element: MountableElement): () 
  * // Server emitted #app's HTML; reuse the DOM instead of re-creating it:
  * const dispose = hydrate(() => <App />, document.getElementById("app")!)
  */
-export function hydrate(code: VNodeChildAccessor, element: MountableElement): () => void {
-  return hydrateRoot(element, code)
+export function hydrate(code: () => VNodeChild, element: MountableElement): () => void {
+  return hydrateRoot(element, code as VNodeChildAccessor)
 }
 
 // ─── Re-exports from @pyreon/core ──────────────────────────────────────────────
 
-export { ErrorBoundary, For, Match, Show, Suspense, Switch }
+export {
+  For,
+  type ForProps,
+  Index,
+  type IndexProps,
+  Match,
+  type MatchProps,
+  Show,
+  type ShowProps,
+  Switch,
+} from './control-flow'
+export type { JSX } from './jsx-types'
+export { Portal, type PortalProps } from './portal'
+export { ErrorBoundary, Suspense }
 
 /**
  * Solid's `<SuspenseList>` (#4366): it was not provided, so code importing it

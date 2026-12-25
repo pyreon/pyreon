@@ -26,7 +26,7 @@ import {
   type ReceiverSite,
   type TypeIR,
 } from '@pyreon/native-compiler/plugin-api'
-import { INFINITE_QUERY_TYPE } from './names'
+import { containerField, INFINITE_QUERY_TYPE } from './names'
 import { arrowReturnedObject, tryQueryFnFetch, tryQueryKeyParts } from './recognize'
 import type { InfiniteQueryPayload } from './types'
 
@@ -38,6 +38,7 @@ const payload = (d: ExtDecl): InfiniteQueryPayload => d.payload as unknown as In
 /** The fields the container exposes as plain reads (the web reads them as signals). */
 export const INFINITE_FIELDS: ReadonlySet<string> = new Set([
   'data',
+  'pending',
   'isPending',
   'isFetching',
   'isFetchingNextPage',
@@ -157,6 +158,9 @@ export function recognizeInfiniteQuery(_call: CallSite, ctx: ParseContext): ExtD
       if (next === undefined) {
         return decline('needs getNextPageParam to read a field of the last page: (last) => last.nextCursor (optionally `?? undefined`).')
       }
+    } else if (key === 'transfer') {
+      // Which data a server-rendered PAGE carries: there is no page here, so nothing is lost.
+      continue
     } else {
       return decline(`has the option \`${key ?? '?'}\`, which the native runtime does not support (supported: queryKey, queryFn, initialPageParam, getNextPageParam).`)
     }
@@ -258,13 +262,14 @@ function fieldType(d: ExtDecl, property: string): TypeIR | undefined {
         kind: 'union',
         branches: [{ kind: 'typeRef', name: 'PyreonInfiniteData', args: [payload(d).pageType] }, { kind: 'undefined' }],
       }
+    case 'pending':
     case 'isPending':
     case 'isFetching':
     case 'isFetchingNextPage':
     case 'hasNextPage':
       return BOOLEAN
     case 'error':
-      return { kind: 'union', branches: [ERROR_OBJECT, { kind: 'undefined' }] }
+      return { kind: 'union', branches: [ERROR_OBJECT, { kind: 'null' }] }
     default:
       return undefined
   }
@@ -300,16 +305,17 @@ export const infiniteReceiver: ReceiverLowering = {
     // `feed.data()` / `feed.hasNextPage()` → a plain @Observable property read. `fetchNextPage` is a real method (the
     // generic call emit keeps its parens), so it is not a field here.
     expr(site, ctx) {
-      if (site.kind !== 'call') return undefined
       const field = fieldOf(site)
-      return field === undefined ? undefined : `${ctx.ident(site.receiver.name)}.${ctx.ident(field)}`
+      // A plain read is a property on both sides already; only `pending` has another name here.
+      if (field === undefined || (site.kind !== 'call' && field !== 'pending')) return undefined
+      return `${ctx.ident(site.receiver.name)}.${ctx.ident(containerField(field))}`
     },
   },
   kotlin: {
     // Compose `MutableState` fields: both the call form and the property form read `.value`.
     expr(site, ctx) {
       const field = fieldOf(site)
-      return field === undefined ? undefined : `${ctx.ident(site.receiver.name)}.${field}.value`
+      return field === undefined ? undefined : `${ctx.ident(site.receiver.name)}.${containerField(field)}.value`
     },
   },
 }

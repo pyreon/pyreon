@@ -303,7 +303,7 @@
   {
    "title": "An API contract check on every pull request",
    "text": "`lathe diff` takes git refs. Breaking changes become `::error` annotations on the PR, and `lathe check` fails if someone edited the spec without regenerating.",
-   "code": "# .github/workflows/api-contract.yml\nname: API contract\non:\n  pull_request:\n    paths: ['openapi.yaml']\njobs:\n  contract:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n        with: { fetch-depth: 0 }\n      - uses: oven-sh/setup-bun@v2\n      - run: bun install\n      - run: bunx lathe diff origin/main:openapi.yaml openapi.yaml --format github --fail-on-breaking\n      - run: bunx lathe check"
+   "code": "# .github/workflows/api-contract.yml\nname: API contract\non:\n  pull_request:\n    paths: ['openapi.yaml']\njobs:\n  contract:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n        with: { fetch-depth: 0 }\n      - uses: oven-sh/setup-bun@v2\n      - run: bun install\n      - run: bunx @pyreon/lathe diff origin/main:openapi.yaml openapi.yaml --format github --fail-on-breaking\n      - run: bunx @pyreon/lathe check"
   },
   {
    "title": "Tests against the spec, no server, no MSW",

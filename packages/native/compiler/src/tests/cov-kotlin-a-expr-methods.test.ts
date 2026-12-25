@@ -89,8 +89,9 @@ describe('Kotlin expr: array/String method lowerings', () => {
     expect(out).toContain('xs.addAll(listOf(4L, 5L))')
   })
 
-  it('includes: 1-arg only → contains', () => {
-    expect(kt(`  const a = computed(() => xs().includes(2))`).code).toContain('xs.contains(2L)')
+  // A Kotlin numeric list may hold `1L` and `2.5` at once, so a search compares by value (`numeric-search.ts`).
+  it('includes on a numeric list → pyreonNumIncludes', () => {
+    expect(kt(`  const a = computed(() => xs().includes(2))`).code).toContain('pyreonNumIncludes(xs, 2L)')
   })
 
   it('at: an ARRAY receiver resolves a negative index; a STRING receiver warns NAMED (Char-vs-String)', () => {

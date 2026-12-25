@@ -34,6 +34,9 @@ export default defineNodeConfig({
   // chains that had evaluated but never RUN.
   coverageThresholds: { statements: 98, branches: 94, functions: 97, lines: 98 },
   overrides: {
+    // The browser tests of this package also run here, under happy-dom. Not one that asks for
+    // a computed style or streams a page: that takes real stylesheets, with layers.
+    test: { exclude: ['src/tests/clear-all.browser.test.tsx', 'src/tests/streamed-page.browser.test.ts'] },
     // oxc transformer JSX config — these UI packages use Pyreon's JSX
     // import source rather than React's default.
     // @ts-expect-error vitest's UserConfig type doesn't know about oxc plugin opts

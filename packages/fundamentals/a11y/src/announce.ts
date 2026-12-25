@@ -1,4 +1,5 @@
 import { isServer } from '@pyreon/reactivity'
+import { _held } from '@pyreon/reactivity/internal'
 
 /**
  * Politeness of a screen-reader announcement.
@@ -17,7 +18,7 @@ export interface AnnounceOptions {
    * text lingering in the DOM would be re-read by a screen reader that
    * navigates back into the region. Omit to leave the message in place.
    */
-  clearAfter?: number
+  clearAfterMs?: number
 }
 
 const SR_ONLY =
@@ -25,7 +26,9 @@ const SR_ONLY =
 
 // One live region per politeness. Module-level so `announce()` works with
 // zero setup — no provider, no <Announcer> to mount (the toast philosophy).
-const regions: Partial<Record<A11yPoliteness, HTMLElement>> = {}
+// A region keeps its last text on the page, and a queued one is about the user
+// who signs out: `resetScope()` removes both.
+const regions: Partial<Record<A11yPoliteness, HTMLElement>> = /* @__PURE__ */ _held({}, () => clearAnnouncements())
 
 /**
  * How long a message waits before it is written into its region. Two reasons,
@@ -45,13 +48,13 @@ const ANNOUNCE_DELAY_MS = 100
 interface Pending {
   messages: string[]
   timer: ReturnType<typeof setTimeout> | undefined
-  clearAfter: number | undefined
+  clearAfterMs: number | undefined
   clearTimer: ReturnType<typeof setTimeout> | undefined
 }
 
 const pending: Record<A11yPoliteness, Pending> = {
-  polite: { messages: [], timer: undefined, clearAfter: undefined, clearTimer: undefined },
-  assertive: { messages: [], timer: undefined, clearAfter: undefined, clearTimer: undefined },
+  polite: { messages: [], timer: undefined, clearAfterMs: undefined, clearTimer: undefined },
+  assertive: { messages: [], timer: undefined, clearAfterMs: undefined, clearTimer: undefined },
 }
 
 function ensureRegion(doc: Document, politeness: A11yPoliteness): HTMLElement {
@@ -88,12 +91,12 @@ function ensureRegion(doc: Document, politeness: A11yPoliteness): HTMLElement {
  *
  * announce('Settings saved')                          // polite
  * announce('Connection lost', { politeness: 'assertive' })
- * announce('Copied to clipboard', { clearAfter: 1000 })
+ * announce('Copied to clipboard', { clearAfterMs: 1000 })
  * ```
  */
 export function announce(message: string, options: AnnounceOptions = {}): void {
   if (isServer) return
-  const { politeness = 'polite', clearAfter } = options
+  const { politeness = 'polite', clearAfterMs } = options
   // Both regions up front — see ANNOUNCE_DELAY_MS for why a region must exist
   // before the first write into it.
   const doc = document
@@ -102,10 +105,10 @@ export function announce(message: string, options: AnnounceOptions = {}): void {
   const region = ensureRegion(doc, politeness)
   const q = pending[politeness]
   q.messages.push(message)
-  q.clearAfter = clearAfter
+  q.clearAfterMs = clearAfterMs
   if (q.timer !== undefined) return
   // Clear first so an identical repeat still registers as a change, and so a
-  // pending clearAfter from an earlier message cannot wipe this one.
+  // pending clearAfterMs from an earlier message cannot wipe this one.
   if (q.clearTimer !== undefined) {
     clearTimeout(q.clearTimer)
     q.clearTimer = undefined
@@ -120,7 +123,7 @@ export function announce(message: string, options: AnnounceOptions = {}): void {
     // node no screen reader can see.
     const target = ensureRegion(doc, politeness)
     target.textContent = text
-    const after = q.clearAfter
+    const after = q.clearAfterMs
     if (after != null && after >= 0) {
       q.clearTimer = setTimeout(() => {
         q.clearTimer = undefined

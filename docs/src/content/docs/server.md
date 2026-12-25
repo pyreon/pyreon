@@ -115,7 +115,7 @@ interface HandlerOptions {
   suspenseTimeoutMs?: number
   /**
    * The app's base path for subpath deploys. Requests under it are routed
-   * with the prefix removed, and RouterLink hrefs render with the prefix.
+   * with the prefix removed, and Link hrefs render with the prefix.
    *   createHandler({ App, routes, base: '/app/' })
    */
   base?: string
@@ -207,23 +207,28 @@ const handler = createHandler({
 
 In streaming mode:
 
-- The first chunk goes out at the render's first flush point: the shell's first real wait (an awaited async component, a `lazy()` whose chunk is still loading, a Promise child or an async template hole, outside Suspense), its first 4 KB, or the end of the shell. It holds the template's head, the page's `useHead()` tags registered by then, and the shell's HTML so far; the rest of the shell streams as it renders.
-- Suspense boundaries resolve out-of-order via inline `<template>` elements and swap scripts.
-- The closing shell (after `<!--pyreon-app-->`) is sent after all content is flushed.
+- **The first part** goes out at the first wait outside `<Suspense>` (an async component, a `lazy()` component whose code is still loading, or a promise as a child), after the first 4 KB, or at the end of the shell, whichever comes first. It holds the head of the template, the `useHead()` tags registered by then, and the HTML so far.
+- **The content of each `<Suspense>`** follows when it is ready, in any order. An inline script puts it in its place.
+- **The end of the template** (everything after `<!--pyreon-app-->`) is sent last.
 
-The first byte waits only for the synchronous render up to the first flush point, never for an await or a Suspense boundary.
+So the first byte never waits for an `await` in a component or for a `<Suspense>`. It does wait for middleware, guards and the loaders of the route, which run before the page renders. Load slow data in a component inside `<Suspense>`.
 
 **A component's `redirect()` in streaming mode.** A loader's or a guard's `redirect()` runs before the response starts, so it is always answered with its 3xx. A component that throws `redirect()` while it renders is answered as follows:
 
-- **Before the first chunk went out** (in the shell before its first flush point, an `<ErrorBoundary>` included, which passes it on): the redirect's 3xx with `Location`, exactly as in string mode. The rest of the page does not render.
+- **Before the first part went out** (also inside an `<ErrorBoundary>`, which passes the redirect on): the redirect's 3xx with `Location`, exactly as in string mode. The rest of the page does not render.
 - **After that** (behind an await of the shell, or in a Suspense boundary that resolves later): the status line has gone out, so the document carries a client-side redirect:
   - a `location.replace(…)` script, with the CSP nonce if one is set, and a `<meta http-equiv="refresh">` for browsers without scripts;
-  - the target is checked as for a 3xx (`safeRedirectLocation`: a refused target goes to `/`);
+  - the target is checked as for a 3xx (`safeRedirectLocation`: a refused target goes to the home page);
   - nothing more of the page is written, and the document closes without the client entry, so nothing hydrates.
 
-  In development a warning names the component's redirect. To answer an HTTP redirect, throw it from the route's loader or a guard.
+  In development a warning names the component's redirect. To answer an HTTP redirect, throw it from the route's loader or a guard. Put a check (a guard, a loader or a component that redirects) in front of the content it protects, not behind it.
 
-**`useHead()` in streaming mode.** Everything registered before the first flush point (title, `description` / `robots` / OpenGraph meta, links, JSON-LD) is written into `<head>`, so a synchronous shell's head is complete there, exactly as in string mode, and crawlers and link previews see it. A `useHead()` registered later (after an await in the shell, or inside a Suspense boundary that resolves later) cannot change the `<head>` bytes already sent: an inline `<script data-pyreon-head-stream>` (carrying the CSP nonce, if any) carries only what changed, after the shell, after each Suspense swap and at the end, keyed so hydration adopts its tags instead of adding a second copy. A tag whose key did not change is never touched, so an inline head script runs once. A key two components share (the title, a `description`) goes to the later one in the tree, as in string mode, however the boundaries resolve. Inline scripts without `src` or `key` are keyed by position (`script-0`, …): a shell script and a late boundary's first script share a key, so in stream mode both run (the later replaces the first); give each inline script its own `key` (`script: [{ key: 'consent', children: '…' }]`) and both are kept, the late one added without touching the shell's. The streamed head is the head of the document after every swap so far: a Suspense fallback's `useHead()` entries are retracted by the update written with its boundary's swap, and when a boundary times out, throws or is aborted (its fallback stays), the entries its discarded content registered are retracted. In the first chunk a fallback never overrides a key set outside it (the shell's title stays); a key only a fallback sets is written, because it is true of the document as sent, and goes away at the swap. Keep SEO head outside Suspense, and do not set the title in a fallback. Crawlers that do not run scripts see only the first chunk's head, so register a page's title and SEO meta before its first await and outside Suspense. `htmlAttrs` / `bodyAttrs` registered by the first flush point are written into the shell's `<html>` / `<body>` tags (the string-mode rule, with the ownership markers); a later change reaches the client through the same script. A template whose `<body>` tag comes after `<!--pyreon-app-->` gets its body attributes by script. A Suspense boundary that times out (or throws) keeps its fallback, and a `useHead()` its children registered is retracted by an update written then: the document shows the fallback, so its head is the fallback's and the shell's. If the head cannot be serialized (a throwing `titleTemplate`), the error is logged and reported to `onError`, and the document goes out with the template head only.
+**`useHead()` in streaming mode.** Register the title and the SEO tags before the first `await` and outside `<Suspense>`: they are then in `<head>`, and crawlers that run no scripts see them. What registers later arrives in a small inline script. Do not set the title in a fallback, and give every inline script a `key`. All rules: [Head → Streaming SSR](/docs/head#streaming-ssr).
+
+Two special cases:
+
+- If the `<body>` tag of your template comes after `<!--pyreon-app-->`, its `bodyAttrs` are set by script.
+- If the head cannot be written, for example because a `titleTemplate` throws, the error goes to the log and to `onError`. The page is sent with the head of the template only.
 
 ### Error handling
 
@@ -260,6 +265,8 @@ createHandler({
 
 The hook runs after the `[Pyreon] …` console line and never changes the response: the client still gets the generic 500. Redirects are not errors and never reach it. A hook that throws or rejects is caught and logged, and a returned promise is not awaited, so a slow reporter does not delay the response.
 
+When several parts of a page fail, the hook can hear more than one error, each of them once. It can also hear an error that a component caught itself, if the promise was passed to that component as a child.
+
 A middleware that catches an error itself (an API route turning a database failure into a 503) can still report it with `ctx.reportError?.(error, 'reported')`.
 
 ---
@@ -281,6 +288,7 @@ interface MiddlewareContext {
    * routes against it directly: an EXACT comparison (`ctx.path === '/admin'`)
    * is bypassed by any query string. Use `ctx.url.pathname` for exact/segment
    * matching; `ctx.path.startsWith(...)` is safe for prefix checks either way.
+   * Already canonical: see "The path middleware sees" below.
    */
   path: string
   /** Response headers — middleware can set custom headers */
@@ -291,6 +299,29 @@ interface MiddlewareContext {
 
 type Middleware = (ctx: MiddlewareContext) => Response | void | Promise<Response | void>
 ```
+
+### The path middleware sees
+
+Middleware and the router read the same path. Before the first middleware runs, `createHandler` makes the path canonical: runs of `/` become one, and encoded letters, digits, `-`, `.`, `_` and `~` are decoded (`//about` and `/%61bout` are `/about`). A `GET` or `HEAD` for another spelling is answered with a `308` to the canonical path on the same origin; for any other method `ctx.url` and `ctx.path` are rewritten and the request goes on. `ctx.req.url` stays what was sent.
+
+Three differences remain, so write a path rule with them in mind:
+
+- a trailing slash is kept (`/about/` is served as `/about`): compare a prefix, or both forms;
+- letter case is kept, and the router is case-sensitive: `/About` is not `/about`;
+- your middleware runs again when the page has a second URL: with `base: '/app'`, a request for `/about` runs it for `/about` and then for `/app/about`; `/users/%40me` under `/users/:id` runs it for that path and then for `/users/@me`, and `/docs/a%2Fb` under a catch-all `/docs/:slug*` for that path and then for `/docs/a/b`: that is how the router reads the param. Write a path rule with the character itself, not its encoded form. Only the first middleware that reads `ctx.url` or `ctx.path`, and those after it, run again, each time with the `ctx.locals` the ones before it left. An object an earlier one put there is the same object in every run, and `ctx.headers.append` adds its value once per URL (`ctx.headers.set` does not). Wrap one that uses something up in `oncePerRequest`:
+
+```ts
+import { oncePerRequest } from '@pyreon/server'
+
+// `/verify/YWJj%3D%3D` runs middleware for that path and for `/verify/YWJj==`.
+const redeemLink = oncePerRequest(async (ctx) => {
+  const token = /^\/verify\/([^/]+)/.exec(ctx.url.pathname)?.[1]
+  if (token === undefined) return
+  if (!(await redeem(decodeURIComponent(token)))) return new Response('This link was already used', { status: 410 })
+})
+```
+
+It runs for the first URL, and what it puts in `ctx.locals` is there for the others. Do not wrap a rule that admits or refuses by path: it has to see every URL. The same goes for middleware that copies such a decision to another key of `ctx.locals`.
 
 ### Short-circuiting
 
@@ -307,6 +338,51 @@ const authMiddleware: Middleware = async (ctx) => {
   if (user) ctx.locals.user = user
 }
 ```
+
+### What a middleware returns
+
+| Returned | What happens |
+| --- | --- |
+| a `Response` | it answers the request |
+| nothing (`undefined` or `null`) | the next middleware runs, then the page |
+| any other value: `false`, a string, an object, a `Response` from a package such as undici | the request is refused with a 500, and a `[Pyreon]` line in the server log names the middleware |
+
+The visitor sees only `Internal Server Error`; in `zero dev` the error page shows the message. The log has one line per middleware and type of value, in production too, and at most 20 per process. [`onError`](#reporting-errors-onerror) hears of every refused request.
+
+`false` and a path are answers in the **router's** middleware and guards, not here. A server middleware always answers with a `Response`:
+
+```ts
+const requireUser: Middleware = (ctx) => {
+  if (!ctx.locals.user) return new Response(null, { status: 302, headers: { Location: '/login' } })
+}
+
+const requireAdmin: Middleware = (ctx) => {
+  if (!isAdmin(ctx.locals.user)) return new Response('Forbidden', { status: 403 })
+}
+```
+
+An arrow function without braces returns its expression, also when it is no answer:
+
+```ts
+// Refused with a 500: `false` for every other path, and the language, a string.
+const gate = (ctx) => isAdminPath(ctx) && new Response('Sign in', { status: 401 })
+const language = (ctx) => (ctx.locals.lang = ctx.req.headers.get('accept-language') ?? 'en')
+```
+
+Return nothing instead:
+
+```ts
+const gate: Middleware = (ctx) => {
+  if (isAdminPath(ctx)) return new Response('Sign in', { status: 401 })
+}
+const language: Middleware = (ctx) => {
+  ctx.locals.lang = ctx.req.headers.get('accept-language') ?? 'en'
+}
+```
+
+With a `base`, a redirect that middleware answers names it: `Location: '/app/login'`. `redirect()` in a loader, a guard or a component does not: `redirect('/login')` leads to `/app/login`.
+
+`prerender()` stops with the message of a refused request when its `handler` gets the `Request` that `prerender()` made. A handler that builds a new `Request` first gets the refusal as one error per path.
 
 ### Setting headers
 
@@ -326,9 +402,10 @@ const cacheMiddleware: Middleware = (ctx) => {
 
 ```ts
 const trailingSlashMiddleware: Middleware = (ctx) => {
-  if (ctx.path !== '/' && ctx.path.endsWith('/')) {
-    const target = ctx.path.slice(0, -1) + ctx.url.search
-    return Response.redirect(new URL(target, ctx.url.origin).href, 301)
+  const { pathname, search } = ctx.url
+  if (pathname !== '/' && pathname.endsWith('/')) {
+    const target = '/' + pathname.replace(/^\/+|\/+$/g, '') + search
+    return new Response(null, { status: 301, headers: { Location: target } })
   }
 }
 ```
@@ -347,7 +424,7 @@ const geoMiddleware: Middleware = (ctx) => {
 On the component (or loader) side, `useRequestLocals()` reads it during SSR. Type your keys by augmenting `RequestLocals`:
 
 ```tsx
-import { useRequestLocals } from '@pyreon/server'
+import { useRequestLocals } from '@pyreon/server/client'
 
 declare module '@pyreon/server' {
   interface RequestLocals { country?: string; user?: { email: string } }
@@ -358,13 +435,15 @@ function Footer() {
 }
 ```
 
+A component's module runs in the browser too, so it imports the hook from `@pyreon/server/client`. `@pyreon/server` exports it as well, for code that only the server loads: that entry holds the request handler and imports `node:` modules, which stop a page in the dev server.
+
 The page receives a **frozen snapshot** of `ctx.locals`, taken when its render starts:
 
 - each own enumerable key is read once, then (a getter runs then; a non-enumerable property is not copied);
 - a key middleware adds later (an un-awaited continuation) never reaches the page;
 - writing to it throws (`[Pyreon] useRequestLocals() is read-only`).
 
-**Locals make the page per-visitor.** When the snapshot has any key whose value is not `undefined` or `null`, the request is per-visitor: every response it sends gets `Cache-Control: private` (added when absent; `public`, `s-maxage` and `proxy-revalidate` removed), loses every shared-cache header (`CDN-Cache-Control`, any `*-Cache-Control` such as `Vercel-CDN-Cache-Control` or `Akamai-Cache-Control`, `Surrogate-Control`, `Edge-Control`, `X-Accel-Expires`) and carries `x-pyreon-per-visitor: locals`; zero's ISR never serves it from the cache, never stores it and never shares its render. Framework keys with no visitor data (`cspNonce`, the island signing helper, zero's routing flags, an empty zero session) do not count.
+**Locals make the page per-visitor.** When the snapshot has any key whose value is not `undefined` or `null`, the request is per-visitor: every response it sends gets `Cache-Control: private` (`private, no-cache` when it had none; `public`, `s-maxage` and `proxy-revalidate` removed), loses every shared-cache header (`CDN-Cache-Control`, any `*-Cache-Control` such as `Vercel-CDN-Cache-Control` or `Akamai-Cache-Control`, `Surrogate-Control`, `Edge-Control`, `X-Accel-Expires`) and carries `x-pyreon-per-visitor: locals`; zero's ISR never serves it from the cache, never stores it and never shares its render. Framework keys with no visitor data (`cspNonce`, the island signing helper, zero's routing flags, an empty zero session) do not count. A page behind a route guard (`beforeEnter` or `middleware` on its route or a parent) is per-visitor in the same way, with the same headers. A page the guard lets through is `private, no-cache`, also when that guard only ever refuses in the browser. A refused page and the not-found page of a guard are `private, no-store`.
 
 So **leave a key unset for anonymous visitors**. `ctx.locals.user = null` would also do (null counts as absent), but an anonymous visitor's page stays shared-cacheable only if every key is absent.
 
@@ -372,9 +451,9 @@ Keep data only middleware needs out of `ctx.locals`: a timing start, a request i
 
 ### Middleware scope vs page scope
 
-Every request has two scopes (#5012):
+Every request has two scopes:
 
-- **The handler scope.** `createHandler` (and zero's `createServer`) opens it before the first middleware. Middleware, API routes, server actions and response hooks run in it. Request-scoped state they use is per request: a `defineStore` store, a module-level `QueryClient`, `useCookie`, a state-tree hook, `provide()`, an `effect()` (disposed when the response is produced). Before 0.56 these ran outside any request scope and wrote to the process-wide instance every other visitor read.
+- **The handler scope.** `createHandler` (and zero's `createServer`) opens it before the first middleware. Middleware, API routes, server actions and response hooks run in it. Request-scoped state they use is per request: a `defineStore` store, a module-level `QueryClient`, `useCookie`, a state-tree hook, `provide()`, an `effect()` (disposed when the response is produced).
 - **The page scope.** The page render (its loaders, components, `Suspense` boundaries) runs in its own, fresh scope: its own stores, query cache, context, ids and styles, exactly as before. **Nothing middleware put in its scope reaches the page.** A store middleware filled is a different store from the one the page reads.
 
 Data goes from middleware to the page only through `ctx.locals` (which makes the response per-visitor, above). A `renderToString` / `renderToStream` / `renderPage` called from middleware or an API route (an email, a preview) also starts from a fresh scope and sees none of the caller's state; pass what it needs as props.
@@ -407,7 +486,7 @@ export const GET = ({ request }: { request: Request }) =>
 
 ### The client's real socket address — `remoteAddress(req)`
 
-A runtime adapter (zero's node and bun adapters, `zero dev`) publishes the client's socket address on the `Request` under `REMOTE_ADDRESS`, a `Symbol.for('pyreon.remoteAddress')` key. Read it with `remoteAddress(req)`. It is not in `ctx.locals` (it was before 0.56): every locals key reaches the page and would make every page per-visitor.
+A runtime adapter (zero's node and bun adapters, `zero dev`) publishes the client's socket address on the `Request` under `REMOTE_ADDRESS`, a `Symbol.for('pyreon.remoteAddress')` key. Read it with `remoteAddress(req)`. It is not in `ctx.locals`: every locals key reaches the page and would make every page per-visitor.
 
 ```ts
 import { REMOTE_ADDRESS, remoteAddress } from '@pyreon/server'
@@ -440,32 +519,26 @@ const handler = createHandler({
 
 ### Static file middleware example
 
-```ts
-import { existsSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
+Serve files from a folder before the page renders. The file handling comes from [Hono](https://hono.dev), so there is no path code to write yourself (`npm install hono @hono/node-server`):
 
-const MIME_TYPES: Record<string, string> = {
-  '.js': 'application/javascript',
-  '.css': 'text/css',
-  '.html': 'text/html',
-  '.json': 'application/json',
-  '.png': 'image/png',
-  '.svg': 'image/svg+xml',
-}
+```ts
+import { serveStatic } from '@hono/node-server/serve-static'
+import { createHandler, type Middleware } from '@pyreon/server'
+import { Hono } from 'hono'
+
+const files = new Hono().get('*', serveStatic({ root: './public' }))
 
 const staticMiddleware: Middleware = async (ctx) => {
-  const filePath = join('public', ctx.path)
-  if (existsSync(filePath)) {
-    const ext = ctx.path.slice(ctx.path.lastIndexOf('.'))
-    const contentType = MIME_TYPES[ext] ?? 'application/octet-stream'
-    const body = await readFile(filePath)
-    return new Response(body, {
-      headers: { 'Content-Type': contentType },
-    })
-  }
+  const response = await files.fetch(ctx.req)
+
+  // Not a file: continue with the next middleware, then the page.
+  return response.status === 404 ? undefined : response
 }
+
+const handler = createHandler({ App, routes, middleware: [staticMiddleware] })
 ```
+
+Point `root` at a folder that holds nothing but public files.
 
 ---
 
@@ -521,45 +594,48 @@ interface PrerenderResult {
 
 ### Basic SSG build script
 
-```ts title="ssg.ts"
-import { createHandler, prerender } from '@pyreon/server'
-import { App } from './src/App'
-import { routes } from './src/routes'
-
-const handler = createHandler({ App, routes })
-
+```js
 const result = await prerender({
   handler,
   paths: ['/', '/about', '/blog', '/contact'],
-  outDir: 'dist',
+  outDir: 'dist/site',
 })
 
-console.log(`Generated ${result.pages} pages in ${result.elapsed}ms`)
-if (result.errors.length > 0) {
-  console.error('Errors:', result.errors)
-  process.exit(1)
-}
+console.log(`Generated ${result.pages} pages in ${result.elapsed} ms`)
 ```
+
+[The full example](#full-example-static-site-generation) has every file, from the build to the folder you upload.
+
+### The client of prerendered pages
+
+A static host sends the same file for every query: `/about` answers `/about?utm_source=mail` too. Pass `storedPages` to the client, and such a page keeps its markup, hydrates as it was rendered and then goes to its address:
+
+```ts title="entry-client.ts"
+import { startClient, storedPages } from '@pyreon/server/client'
+import { App } from './src/App'
+import { routes } from './src/routes'
+
+startClient({ App, routes, storedPages })
+```
+
+A `#fragment` in the address stays. An island that hydrates after that step reads the visitor's address, so where its markup shows a parameter, development reports one text mismatch; the island is right.
+
+Without it, the page is rendered again in the browser for its address, with the data of that address. It is a value and not a setting, so an app that stores no page does not ship the code. `@pyreon/zero` finds out by itself.
 
 ### Dynamic paths from a CMS
 
 The `paths` option accepts an async function for dynamic route discovery:
 
-```ts title="ssg.ts"
-import { createHandler, prerender } from '@pyreon/server'
-import { App } from './src/App'
-import { routes } from './src/routes'
-
-const handler = createHandler({ App, routes })
-
+```js
 const result = await prerender({
   handler,
   paths: async () => {
-    const posts = await fetch('https://cms.example.com/api/posts').then((r) => r.json())
+    const res = await fetch('https://cms.example.com/api/posts')
+    const posts = await res.json()
 
-    return ['/', '/about', ...posts.map((p: { slug: string }) => `/blog/${p.slug}`)]
+    return ['/', '/about', ...posts.map((post) => `/blog/${post.slug}`)]
   },
-  outDir: 'dist',
+  outDir: 'dist/site',
 })
 ```
 
@@ -571,7 +647,7 @@ Use the `onPage` callback for progress logging, HTML post-processing, or conditi
 const result = await prerender({
   handler,
   paths: allPaths,
-  outDir: 'dist',
+  outDir: 'dist/site',
   onPage: (path, html) => {
     console.log(`  ✓ ${path} (${html.length} bytes)`)
     // Return false to skip writing
@@ -601,7 +677,7 @@ The short version: `island(loader, { name, hydrate })` wraps an async component 
 The inverse of a client island: a **cacheable page with per-request server-rendered holes**. `serverIsland(loader, { name, fallback?, cache? })` registers the component and renders a `<pyreon-server-island>` marker with the fallback content inline (what no-JS visitors keep). On the client the marker self-activates and fetches its real content from the fragment endpoint — `GET /_pyreon/fragment/<name>?props=…` — which renders ONLY that component server-side per request. Names are allowlisted: the endpoint serves only registered islands. Under zero, every server-rendered marker is also signed (`data-page` + `data-sig`, minted through `ctx.locals[SERVER_ISLAND_MINT]`), and zero's endpoint renders only what it signed, gated by the page's route middleware; a custom handler without a mint emits unsigned markers, and a custom endpoint calling `renderServerIslandFragment` must authorize on its own. Fragment responses default to `no-store`; the opt-in `cache` option sets a `Cache-Control` value for slow-but-public widgets (never cache a fragment that varies on cookies).
 
 ```tsx
-import { serverIsland } from '@pyreon/server' // or '@pyreon/zero' in zero apps
+import { serverIsland } from '@pyreon/zero' // without zero: '@pyreon/server/client'
 
 const CartBadge = serverIsland(() => import('./CartBadge'), {
   name: 'cart-badge',
@@ -619,13 +695,21 @@ const CartBadge = serverIsland(() => import('./CartBadge'), {
 `renderPage(App, router, path, options?)` is the single string-mode render pipeline shared by `createHandler`, SSG prerendering, and zero's dev SSR — preload (lazy components + loaders), render, head collection, optional `collectStyles`, loader-data serialization, all inside `runWithRequestContext`. It returns composable parts instead of a full document, so each caller injects them into its own template:
 
 ```ts
+import { safeRedirectLocation } from '@pyreon/router'
 import { renderPage } from '@pyreon/server'
 
 const result = await renderPage(App, router, '/dashboard', { request, locals })
-if (result.kind === 'redirect') return Response.redirect(result.to, result.status)
+if (result.kind === 'redirect') {
+  // result.to is a path of the app; '/app' is its base (leave it out for an app at '/')
+  const Location = safeRedirectLocation(result.to, '/app')
+  return new Response(null, { status: result.status, headers: { Location } })
+}
 if (result.kind === 'unmatched') { /* only when bailOnUnmatched: true */ }
 if (result.kind === 'html') {
-  // result.appHtml, result.head, result.loaderScript, result.status (200 | 404), result.routeModules,
+  // result.appHtml, result.head, result.loaderScript, result.routeModules,
+  // result.status (200, 403, 404, or the status of an error page),
+  // result.denied (true: a guard decided the answer, so send `Cache-Control: no-store`),
+  // result.showedFallback (true: an error fallback is on the page, do not cache it),
   // result.htmlAttrs / result.bodyAttrs (useHead's, for the template's <html> / <body>)
 }
 ```
@@ -691,6 +775,25 @@ startClient({
 })
 ```
 
+#### Page titles
+
+If your pages call [`useHead`](/docs/head), put a `HeadProvider` around them. The server fills in the first title either way, but only with the provider does the title follow when a visitor moves to another page:
+
+```tsx title="src/App.tsx"
+import { HeadProvider } from '@pyreon/head'
+import { RouterView } from '@pyreon/router'
+
+export function App() {
+  return (
+    <HeadProvider>
+      <RouterView />
+    </HeadProvider>
+  )
+}
+```
+
+`@pyreon/zero` does this for you.
+
 #### Loader data hydration
 
 When the server renders a page with route loaders, the loader results are serialized into `window.__PYREON_LOADER_DATA__`. The client reads this data and hydrates the router's loader cache, so the initial render uses server data without an extra fetch:
@@ -746,8 +849,9 @@ Only components actually present in the HTML are loaded — if a page doesn't us
 When using `@pyreon/vite-plugin` (`pyreon({ islands: true })` is the default), the plugin auto-scans the source tree for every `island()` declaration and emits a virtual module containing the registry. Use `hydrateIslandsAuto(registry)` to consume it without writing the registry by hand:
 
 ```ts title="src/entry-client.ts"
+/// <reference types="@pyreon/server/islands-registry" />
 import { hydrateIslandsAuto } from '@pyreon/server/client'
-import islandsRegistry from 'virtual:pyreon/islands-registry'
+import * as islandsRegistry from 'virtual:pyreon/islands-registry'
 
 hydrateIslandsAuto(islandsRegistry)
 ```
@@ -895,186 +999,158 @@ Throws if the template does not contain `<!--pyreon-app-->`.
 
 ## Full Example — SSR Application
 
-### Project structure
+The complete app, file by file, is on the Vite plugin page: [Full SSR Example](/docs/vite-plugin#full-ssr-example). It has two pages and a not-found page, a build command, and production servers for Hono, Node and Express.
 
-```
-my-app/
-├── index.html
-├── src/
-│   ├── App.tsx
-│   ├── routes.ts
-│   ├── entry-client.ts
-│   ├── server.ts
-│   └── pages/
-│       ├── Home.tsx
-│       └── About.tsx
-├── package.json
-└── vite.config.ts
-```
+On Bun, use this server with the same app (`bun add hono @hono/bun`):
 
-### Server entry
+```js title="server.js"
+import { Hono } from 'hono'
+import { serveStatic } from '@hono/bun'
 
-```ts title="src/server.ts"
-import { createHandler } from '@pyreon/server'
-import { App } from './App'
-import { routes } from './routes'
+const { handler } = await import('./dist/server/entry-server.js')
 
-const template = await Bun.file('index.html').text()
+const app = new Hono()
 
-const handler = createHandler({
-  App,
-  routes,
-  template,
-  clientEntry: '/src/entry-client.ts',
-  middleware: [
-    // Add custom headers
-    (ctx) => {
-      ctx.headers.set('X-Powered-By', 'Pyreon')
-    },
-  ],
-})
+app.use('/assets/*', serveStatic({ root: './dist/client' }))
+app.all('*', (c) => handler(c.req.raw))
 
-Bun.serve({
-  fetch: handler,
-  port: Number(process.env.PORT ?? 3000),
-})
-
-console.log(`Server running at http://localhost:3000`)
+export default { fetch: app.fetch, port: Number(process.env.PORT ?? 3000) }
 ```
 
-### Client entry
-
-```ts title="src/entry-client.ts"
-import { startClient } from '@pyreon/server/client'
-import { App } from './App'
-import { routes } from './routes'
-
-startClient({ App, routes })
+```bash
+NODE_ENV=production bun server.js
 ```
 
-### Routes
-
-```ts title="src/routes.ts"
-import type { RouteRecord } from '@pyreon/router'
-
-export const routes: RouteRecord[] = [
-  {
-    path: '/',
-    component: () => import('./pages/Home'),
-    loader: async () => {
-      const res = await fetch('https://api.example.com/featured')
-      return { featured: await res.json() }
-    },
-  },
-  {
-    path: '/about',
-    component: () => import('./pages/About'),
-  },
-]
-```
+A file from your `public/` folder needs its own line above `app.all`: `app.get('/favicon.svg', serveStatic({ path: './dist/client/favicon.svg' }))`.
 
 ---
 
 ## Full Example — Islands Mode
 
-### Server
+With islands, the browser runs only the parts of a page that need JavaScript. Take the [same app](/docs/vite-plugin#full-ssr-example) and change one page and the client entry.
 
-```ts title="src/server.ts"
-import { createHandler, island } from "@pyreon/server"
-import { defineComponent, h } from "@pyreon/core"
+The page marks its interactive parts with `island()`. Everything else stays plain HTML:
 
-// Define islands
-const Counter = island(() => import("./components/Counter"), {
-  name: "Counter",
+```tsx title="src/pages/Home.tsx"
+import { useHead } from '@pyreon/head'
+import { island } from '@pyreon/server/client'
+
+const Counter = island(() => import('../components/Counter'), { name: 'Counter' })
+const Newsletter = island(() => import('../components/Newsletter'), {
+  name: 'Newsletter',
+  hydrate: 'visible',
 })
-const Newsletter = island(() => import("./components/Newsletter"), {
-  name: "Newsletter",
-  hydrate: "visible",
-})
 
-// Static page shell — no JavaScript
-const Page = defineComponent(() => {
-  return () => (
+export default function Home() {
+  useHead({ title: 'Welcome' })
+
+  return (
     <main>
       <h1>Welcome</h1>
-      <p>This paragraph is static HTML. No JS.</p>
-
-      <Counter initial={0} />
-
-      <section>
-        <h2>More static content...</h2>
-        <p>Still no JavaScript here.</p>
-      </section>
-
+      <p>This paragraph is plain HTML.</p>
+      <Counter initial={3} />
       <Newsletter />
     </main>
   )
-})
-
-const handler = createHandler({
-  App: Page,
-  routes: [{ path: "/", component: Page }],
-  clientEntry: "/src/entry-client.ts",
-})
-
-Bun.serve({ fetch: handler, port: 3000 })
+}
 ```
 
-### Client (islands mode)
+The components are ordinary Pyreon components:
+
+```tsx title="src/components/Counter.tsx"
+import { signal } from '@pyreon/reactivity'
+
+export default function Counter(props: { initial: number }) {
+  const count = signal(props.initial)
+
+  return <button onClick={() => count.update((n) => n + 1)}>Clicked {count()} times</button>
+}
+```
+
+```tsx title="src/components/Newsletter.tsx"
+import { Show } from '@pyreon/core'
+import { signal } from '@pyreon/reactivity'
+
+export default function Newsletter() {
+  const email = signal('')
+  const sent = signal(false)
+
+  return (
+    <Show when={() => !sent()} fallback={<p>Thank you, {email()}!</p>}>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault()
+          sent.set(true)
+        }}
+      >
+        <input
+          type="email"
+          aria-label="Email"
+          value={email()}
+          onInput={(event) => email.set(event.currentTarget.value)}
+        />
+        <button type="submit">Subscribe</button>
+      </form>
+    </Show>
+  )
+}
+```
+
+The client entry starts the islands instead of the whole app. The Vite plugin finds every `island()` in your source and lists them in the registry:
 
 ```ts title="src/entry-client.ts"
-import { hydrateIslands } from '@pyreon/server/client'
+/// <reference types="@pyreon/server/islands-registry" />
+import { hydrateIslandsAuto } from '@pyreon/server/client'
+import * as registry from 'virtual:pyreon/islands-registry'
 
-hydrateIslands({
-  Counter: () => import('./components/Counter'),
-  Newsletter: () => import('./components/Newsletter'),
-})
+hydrateIslandsAuto(registry)
 ```
+
+The counter works as soon as its script has loaded. The newsletter form loads its script when it scrolls into view. The [islands guide](/docs/island-architecture) has all six strategies.
 
 ---
 
 ## Full Example — Static Site Generation
 
-```ts title="ssg.ts"
-import { createHandler, prerender } from '@pyreon/server'
-import { App } from './src/App'
-import { routes } from './src/routes'
+The [same app](/docs/vite-plugin#full-ssr-example) again, this time as a folder of finished HTML files that any static host can serve.
 
-const handler = createHandler({ App, routes })
+Let the server entry export `prerender` too, so that both come from one build:
 
-console.log('Building static site...')
+```ts title="src/entry-server.ts (add this line)"
+export { prerender } from '@pyreon/server'
+```
+
+This script copies the client build and writes one HTML file per page into it:
+
+```js title="ssg.js"
+import { cp } from 'node:fs/promises'
+
+const { handler, prerender } = await import('./dist/server/entry-server.js')
+
+// Scripts, styles and the files from public/
+await cp('dist/client', 'dist/site', { recursive: true })
 
 const result = await prerender({
   handler,
-  paths: async () => {
-    // Static pages
-    const staticPaths = ['/', '/about', '/contact']
-
-    // Dynamic blog posts from CMS
-    const posts = await fetch('https://cms.example.com/api/posts').then(
-      (r) => r.json() as Promise<Array<{ slug: string }>>,
-    )
-    const blogPaths = posts.map((p) => `/blog/${p.slug}`)
-
-    return [...staticPaths, ...blogPaths]
-  },
-  outDir: 'dist',
-  onPage: (path, html) => {
-    const kb = (html.length / 1024).toFixed(1)
-    console.log(`  ${path} → ${kb} KB`)
-  },
+  paths: ['/', '/about'],
+  outDir: 'dist/site',
+  onPage: (path, html) => console.log(`${path} ${(html.length / 1024).toFixed(1)} KB`),
 })
 
-console.log(`\nDone! ${result.pages} pages in ${result.elapsed}ms`)
+console.log(`${result.pages} pages in ${result.elapsed} ms`)
 
-if (result.errors.length > 0) {
-  console.error('\nFailed pages:')
-  for (const { path, error } of result.errors) {
-    console.error(`  ${path}: ${error}`)
-  }
-  process.exit(1)
-}
+for (const { path, error } of result.errors) console.error(path, error)
+if (result.errors.length > 0) process.exit(1)
 ```
+
+```bash
+npm run build
+NODE_ENV=production node ssg.js
+```
+
+Upload `dist/site`. The script ends with an error when a page fails to render, so a broken page stops your deployment instead of going live.
+
+With `@pyreon/zero` you get all of this from one setting: see [Static sites](/docs/ssg).
 
 ---
 
@@ -1100,46 +1176,41 @@ Deno.serve({ port: 3000 }, handler)
 export default { fetch: handler }
 ```
 
-### Node.js (with adapter)
+### Node.js
+
+`getRequestListener` turns Node's request into the standard `Request`, body included (`npm install @hono/node-server`):
 
 ```ts
 import { createServer } from 'node:http'
+import { getRequestListener } from '@hono/node-server'
 
-createServer(async (req, res) => {
-  const url = new URL(req.url!, `http://${req.headers.host}`)
-  const request = new Request(url.href, {
-    method: req.method,
-    headers: req.headers as HeadersInit,
-  })
-
-  const response = await handler(request)
-  res.writeHead(response.status, Object.fromEntries(response.headers))
-  res.end(await response.text())
-}).listen(3000)
+createServer(getRequestListener(handler)).listen(3000)
 ```
+
+This server renders pages and nothing else. To serve your client build as well, copy [the complete Node server](/docs/vite-plugin#production-with-node).
 
 ### Express
 
+The same function works as Express middleware (`npm install express @hono/node-server`):
+
 ```ts
+import { getRequestListener } from '@hono/node-server'
 import express from 'express'
 
 const app = express()
 
-app.use(async (req, res) => {
-  const url = new URL(req.url, `http://${req.headers.host}`)
-  const request = new Request(url.href, {
-    method: req.method,
-    headers: req.headers as HeadersInit,
-  })
-
-  const response = await handler(request)
-  res.status(response.status)
-  response.headers.forEach((value, key) => res.setHeader(key, value))
-  res.send(await response.text())
-})
+app.use(getRequestListener(handler))
 
 app.listen(3000)
 ```
+
+Your own routes go above that line. Give a body parser such as `express.json()` only to the routes that need it: `app.post('/api/orders', express.json(), …)`. Used for the whole app, it reads the body before your handler can.
+
+The version with your client build is [the complete Express server](/docs/vite-plugin#production-with-express).
+
+### Behind a proxy
+
+Behind a proxy that handles HTTPS, `ctx.url` starts with `http://`. Redirect with a path instead: `new Response(null, { status: 302, headers: { Location: '/login' } })`.
 
 ---
 
@@ -1174,6 +1245,7 @@ app.listen(3000)
 | `hydrateIslandsAuto(registry)`    | Hydrate islands from the vite-plugin's auto-generated registry                  |
 | `island(loader, options)`         | Client-safe re-export — use this import path in code that ships to the client   |
 | `serverIsland(loader, options)`   | Client-safe re-export of the server-island declaration                          |
+| `useRequestLocals()`              | Client-safe re-export for components; returns an empty object in the browser    |
 | `activateServerIslands(base?)`    | Scan the DOM for `<pyreon-server-island>` markers and activate them             |
 | `activateServerIslandElement(el, base?)` | Activate a single server-island marker element                           |
 | `schedulePrefetch(el, loader, strategy)` | Schedule an island chunk prefetch (`'idle'` / `'visible'`); used by `island()`'s self-hydration |

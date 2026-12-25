@@ -1,9 +1,9 @@
 ---
 title: Rocketstyle
-description: Multi-dimensional style composition for Pyreon components — states, sizes, variants, themes, and dark/light mode.
+description: Build components with typed variants such as state and size, and take every colour and spacing from one theme.
 ---
 
-`@pyreon/rocketstyle` is Pyreon's multi-state styling engine. Define orthogonal style **dimensions** (`state`, `size`, `variant`, + custom) on a component, and rocketstyle resolves the active value from each dimension at render time and merges them into one theme — so styles compose **multiplicatively** instead of forcing you to enumerate every combination by hand.
+`@pyreon/rocketstyle` builds components that come in several looks. You describe each choice once, for example `state` and `size`. Rocketstyle merges the chosen values and gives the element one CSS class. Use it when many components share a theme. For a handful of components, plain CSS is shorter.
 
 <PackageBadge name="@pyreon/rocketstyle" href="/docs/rocketstyle" />
 
@@ -12,547 +12,751 @@ description: Multi-dimensional style composition for Pyreon components — state
 :::code-group
 
 ```bash [npm]
-npm install @pyreon/rocketstyle
+npm install @pyreon/ui-core @pyreon/unistyle @pyreon/styler @pyreon/elements @pyreon/rocketstyle
 ```
 
 ```bash [bun]
-bun add @pyreon/rocketstyle
+bun add @pyreon/ui-core @pyreon/unistyle @pyreon/styler @pyreon/elements @pyreon/rocketstyle
 ```
 
 ```bash [pnpm]
-pnpm add @pyreon/rocketstyle
+pnpm add @pyreon/ui-core @pyreon/unistyle @pyreon/styler @pyreon/elements @pyreon/rocketstyle
 ```
 
 ```bash [yarn]
-yarn add @pyreon/rocketstyle
+yarn add @pyreon/ui-core @pyreon/unistyle @pyreon/styler @pyreon/elements @pyreon/rocketstyle
 ```
 
 :::
 
-## Why Rocketstyle?
+Rocketstyle holds the variants. The other packages give it the theme provider ([ui-core](/docs/ui-core)), the CSS values ([unistyle](/docs/unistyle)), the style sheet ([styler](/docs/styler)) and a base element ([elements](/docs/elements)).
 
-A real button has a `state` (primary / danger / ghost), a `size` (sm / md / lg), and a structural `variant` (solid / outline / ghost) — and each may also need to flip between light and dark mode. With flat variant props you end up enumerating the cartesian product:
+## Quick start
 
-```tsx
-// ❌ Flat variants — every combination is a separate, hand-written case
-// 4 states × 3 sizes × 5 variants × 2 modes = 120 combinations to maintain
-const styles = {
-  'primary-sm-solid-light': { /* ... */ },
-  'primary-sm-solid-dark': { /* ... */ },
-  'primary-md-solid-light': { /* ... */ },
-  // ...117 more
+The theme is a plain object. `breakpoints` adds the screen sizes, and you name the rest:
+
+```ts title="src/design/theme.ts"
+import { breakpoints } from '@pyreon/unistyle'
+
+export const theme = {
+  ...breakpoints,
+  color: {
+    accent: '#0c857b',
+    accentHover: '#0f766e',
+    danger: '#dc2626',
+    dangerHover: '#b91c1c',
+    onAccent: '#ffffff',
+    surface: { light: '#f4f4f5', dark: '#141416' },
+    text: { light: '#18181b', dark: '#fafafa' },
+  },
+}
+
+export type Theme = typeof theme
+```
+
+You write the base once, and every component starts from it. `withTheme<Theme>()` gives your callbacks the type of the theme. `.styles()` says how values become CSS, with hover, keyboard focus and disabled:
+
+```ts title="src/design/base.ts"
+import { Element } from '@pyreon/elements'
+import { rocketstyle } from '@pyreon/rocketstyle'
+import { makeItResponsive, styles } from '@pyreon/unistyle'
+import type { Theme } from './theme'
+
+const create = rocketstyle().withTheme<Theme>()
+
+export const base = create({ name: 'Base', component: Element }).styles(
+  (css) => css`
+    ${({ $rocketstyle }) => {
+      const { hover, focus, disabled, ...rest } = $rocketstyle
+      const toCss = (theme: Record<string, unknown> = {}) => makeItResponsive({ theme, styles, css })
+
+      return css`
+        ${toCss(rest)};
+        &:hover { ${toCss(hover)}; }
+        &:focus-visible { ${toCss(focus)}; }
+        &:disabled { ${toCss(disabled)}; }
+      `
+    }}
+  `,
+)
+```
+
+Now a button with two states and two sizes:
+
+```ts title="src/design/button.ts"
+import { base } from './base'
+
+export const Button = base
+  .config({ name: 'Button' })
+  .attrs({ tag: 'button' })
+  .theme((t) => ({
+    fontWeight: 600,
+    borderWidth: 0,
+    borderRadius: 6,
+    cursor: 'pointer',
+    focus: { outline: `2px solid ${t.color.accent}`, outlineOffset: '2px' },
+    disabled: { opacity: 0.5, cursor: 'not-allowed' },
+  }))
+  .states((t) => ({
+    primary: { backgroundColor: t.color.accent, color: t.color.onAccent, hover: { backgroundColor: t.color.accentHover } },
+    danger: { backgroundColor: t.color.danger, color: t.color.onAccent, hover: { backgroundColor: t.color.dangerHover } },
+  }))
+  .sizes({
+    small: { fontSize: 14, paddingX: 12, paddingY: 6 },
+    medium: { fontSize: 16, paddingX: { xs: 16, md: 24 }, paddingY: 10 },
+  })
+```
+
+`PyreonUI` gives the theme to everything inside it:
+
+```tsx title="src/App.tsx"
+import { signal } from '@pyreon/reactivity'
+import { PyreonUI } from '@pyreon/ui-core'
+import { Button } from './design/button'
+import { theme } from './design/theme'
+
+export function App() {
+  const failed = signal(false)
+
+  return (
+    <PyreonUI theme={theme}>
+      <Button state={failed() ? 'danger' : 'primary'} size="medium" onClick={() => failed.set(true)}>
+        {failed() ? 'Try again' : 'Save'}
+      </Button>
+      <Button state="danger" size="small" disabled>
+        Delete
+      </Button>
+    </PyreonUI>
+  )
 }
 ```
 
-Rocketstyle inverts this: you describe each **dimension independently**, and the engine merges the active value from every dimension at render time.
+- The names in `.states()` and `.sizes()` become the values of the `state` and `size` props. `state="primry"` is a type error. A wrong name that arrives in data applies no style, and development warns about it once, with the names that exist.
+- A signal in `state` or `size` changes the class on the same element.
+- `{ xs: 16, md: 24 }` is 16 on small screens and 24 from the `md` size up. A number for a font size, a padding or a radius is in pixels and comes out as `rem`.
 
-```tsx
-// ✅ Dimensions compose — define each axis ONCE
-const Button = rs({ name: 'Button', component: Element })
-  .theme((t) => ({ borderRadius: '4px', cursor: 'pointer' })) // always-applied base
-  .states({ primary: { /* ... */ }, danger: { /* ... */ }, ghost: { /* ... */ } })
-  .sizes({ sm: { /* ... */ }, md: { /* ... */ }, lg: { /* ... */ } })
-  .variants({ solid: {}, outline: { /* ... */ } })
+The guide [Build a design system](/docs/guides/styling-theming) builds the same button step by step, with dark mode.
 
-// Each dimension becomes a prop:
-<Button state="primary" size="lg" variant="solid">Submit</Button>
-```
+## Why Rocketstyle?
 
-Resolution at render time is: **base theme → matched `state` slice → matched `size` slice → matched `variant` slice**, deep-merged in that order, then handed to the styling layer (`@pyreon/styler`) which produces a deduplicated, SSR-safe CSS class.
+Three states, three sizes, two variants and two colour modes make 36 different buttons. In rocketstyle you write three states, three sizes and two variants. The values of the active choices are merged in this order, and a later one wins:
 
-<Example file="./examples/rocketstyle/multi-dimensional-button" title="state + size + variant — live" />
+1. `.theme()`, the values that every button has
+2. the active `state`, then `size`, then `variant`
+3. [`.params()`](#caller-chosen-values-params)
+4. [`.multiple()`](#one-off-looks-add-a-modifier-do-not-pass-styles)
+5. [`.modifiers()`](#custom-dimensions)
+
+<Example file="./examples/rocketstyle/multi-dimensional-button" title="state + size + variant, live" />
+
+## How values become CSS
+
+`.theme()`, `.states()` and the others hold values. They do not write CSS. The merged values arrive in `.styles()` as `$rocketstyle`, and `.styles()` writes the CSS.
+
+- **A component without any `.styles()`** gets an automatic step. It writes the plain values and leaves out the `hover`, `focus`, `active` and `disabled` groups.
+- **A component with a `.styles()`** has no automatic step. Your `.styles()` must write the values itself, with `makeItResponsive({ theme, styles, css })` from `@pyreon/unistyle`. Without that call, everything from `.theme()` and `.states()` is missing on the page.
+- **`.styles()` calls add up.** A component that starts from `base` keeps the CSS of `base`, and you can add more to it.
+
+This is why the [quick start](#quick-start) begins with a base.
+
+The property names come from [unistyle](/docs/unistyle). Most are the CSS names in camel case, and there are short forms such as `paddingX`. The group comes first: `borderWidthTop`, not `borderTopWidth`. A name that unistyle does not know writes no CSS. TypeScript can [find some wrong names](#check-the-property-names).
 
 ## The Factory
 
-Calling `rocketstyle(config?)` returns a **component factory**. You call that factory with `{ name, component }` to wrap a base component into a chainable rocketstyle builder.
+`rocketstyle(config?)` returns a factory. The factory takes a name and a base component, and gives you a component with the methods below:
 
-```tsx
-import rocketstyle from '@pyreon/rocketstyle'
+```ts
 import { Element } from '@pyreon/elements'
+import { rocketstyle } from '@pyreon/rocketstyle'
+import type { Theme } from './design/theme'
 
-// 1. Create the factory once (per app / per design system)
-const rs = rocketstyle({ useBooleans: false }) // useBooleans: false is the default
+const create = rocketstyle().withTheme<Theme>()
 
-// 2. Wrap a base component — `name` is required, `component` is required
-const Button = rs({ name: 'Button', component: Element })
-  .attrs({ tag: 'button' }) // Element defaults to a <div> — pick the real HTML tag
-  .theme((t) => ({ borderRadius: '4px', cursor: 'pointer', fontWeight: 500 }))
-  .states({
-    primary: { background: 'royalblue', color: 'white' },
-    danger: { background: '#dc3545', color: 'white' },
-  })
+const Card = create({ name: 'Card', component: Element })
+  .theme((t) => ({ borderRadius: 8, padding: 16, color: t.color.text.light }))
 ```
 
-:::warning{title="The factory takes `{ name, component }`, not a tag string"}
-`rocketstyle()` returns a function whose argument is the object `{ name, component }` — `rs({ name: 'Button', component: Element })`. Both keys are **required** (in dev mode, a missing `name`, `component`, or `dimensions` throws). There is no `rs('button')` string-tag shorthand, AND `component` is typed as a real Pyreon component (`ComponentFn`) — a bare HTML tag string is not assignable there either. To start from a plain tag, base on `@pyreon/elements`' `Element` and set the tag via `.attrs({ tag: 'button' })`, as above. (`.config({ component: 'hr' })` — LATER in the chain, swapping an already-built component's base — does accept a bare tag string; that's a different, looser entry point covered below.)
-:::
-
-`rocketstyle()` accepts two optional config fields:
+Both `name` and `component` are required. In development, a missing one throws an error. `component` is a Pyreon component and not a tag name. For a plain HTML tag, start from `Element` and set the tag with `.attrs({ tag: 'button' })`.
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
-| `dimensions` | `Record<string, DimensionValue>` | the 5 built-ins | Override or add dimension definitions (see [Custom Dimensions](#custom-dimensions)). |
-| `useBooleans` | `boolean` | `false` | When `true`, dimension values become boolean prop shorthands (`<Button primary />`) instead of string props (`<Button state="primary" />`). See [Booleans vs strings](#booleans-vs-strings). |
+| `dimensions` | `Record<string, DimensionValue>` | the 5 built-ins | Your own set of choices (see [Custom Dimensions](#custom-dimensions)). |
+| `useBooleans` | `boolean` | `false` | Also accept each value as its own prop, `<Button primary />` (see [Booleans vs Strings](#booleans-vs-strings)). |
+
+### Type the theme
+
+`withTheme<Theme>()` tells the callbacks what your theme looks like. Without it, `t` is an empty type and `t.color` is a type error. It changes only the types. The theme itself comes from `PyreonUI`.
+
+An app with several factories can declare the type once for all of them:
+
+```ts title="src/design/types.ts"
+import type { Theme } from './theme'
+
+declare module '@pyreon/rocketstyle' {
+  interface ThemeDefault extends Theme {}
+}
+```
+
+Do this only in an app. In a library, use `withTheme`, because a global declaration also changes the types in the app that installs it.
+
+### Check the property names
+
+By default, `.states()` and the other choices accept any property name and any value. Connect unistyle's list of names, and TypeScript finds some of the mistakes:
+
+```ts title="src/design/types.ts"
+import type { ITheme } from '@pyreon/unistyle'
+
+declare module '@pyreon/rocketstyle' {
+  interface StylesDefault extends ITheme {}
+}
+```
+
+| You write | Result |
+| --- | --- |
+| `{ color: 5 }` | type error, the value has the wrong type |
+| `{ backgroundColour: 'red' }` | type error, no name in the object is known |
+| `{ padding: 16, paddin: 16 }` | **no error**, because `padding` is known |
+
+So a wrong name next to a correct one still passes. When a style is missing on the page, check the spelling first.
+
+This works in `.states()`, `.sizes()`, `.variants()`, `.multiple()`, `.modifiers()` and `.params()`. Names in `.theme()` are not checked.
 
 ## The Chainable Builder
 
-Every chain method returns a **new** rocketstyle component (immutable builder — the original is untouched), so you can fork a base into variants. The canonical order is `.config()` → `.attrs()` → `.theme()` → dimension methods, but methods can be chained in any order and repeated.
+Every method returns a **new** component and leaves the original as it is. So you can keep one button and build others from it. You can call the methods in any order and more than once. The examples below use `base`, `Button` and `theme` from the [quick start](#quick-start).
 
-```tsx
-const Button = rs({ name: 'Button', component: Element })
-  .config({ name: 'Button' })           // metadata + provider/consumer wiring
-  .attrs({ tag: 'button', type: 'button' }) // default props injected into the component
-  .theme((t) => ({ /* base CSS */ }))   // always-applied styles
-  .states({ /* ... */ })                // the `state` dimension
-  .sizes({ /* ... */ })                 // the `size` dimension
-  .variants({ /* ... */ })             // the `variant` dimension
-  .compose({ withTooltip })             // wrap in HOCs
-  .statics({ version: '1.0' })          // attach static metadata
+### `.theme(callback)`: values every instance has
+
+`.theme()` takes an object, or a callback that receives `(theme, mode, css)`:
+
+```ts
+const Card = base.config({ name: 'Card' }).theme((t, mode) => ({
+  padding: 16,
+  borderRadius: 8,
+  backgroundColor: mode(t.color.surface.light, t.color.surface.dark),
+}))
 ```
 
-### `.theme(callback)` — always-applied base styles
+`theme` is the theme from `PyreonUI`, and `mode(light, dark)` picks a value by [colour mode](#darklight-mode). A second `.theme()` is merged over the first.
 
-`.theme()` takes a **callback** that receives `(theme, mode, css)` and returns the base style object that applies to **every** instance regardless of dimension props. `theme` is the app theme from context, `mode` is the `mode(light, dark)` helper (see [Dark/Light Mode](#darklight-mode)), and `css` is the styling-layer's css helper.
+### Dimension methods: `.states()` / `.sizes()` / `.variants()`
 
-```tsx
-const Button = rs({ name: 'Button', component: Element })
-  .theme((t, mode, css) => ({
-    borderRadius: '4px',
-    fontWeight: 500,
-    cursor: 'pointer',
-    border: 'none',
-  }))
-```
+A dimension is one choice that the user of the component makes. The method is plural and the prop is singular:
 
-`.theme()` is **additive** — chaining `.theme()` twice deep-merges both results. You can also pass a plain object (no callback) when you don't need the theme/mode arguments.
-
-:::warning{title="`.theme({})` is a no-op"}
-Chaining an empty `.theme({})` does nothing useful — it merges an empty object into the base. If a component needs no base styles, skip `.theme()` entirely rather than threading a no-op through the chain.
-:::
-
-### Dimension methods — `.states()` / `.sizes()` / `.variants()`
-
-Each dimension method declares **every valid value** for that dimension's prop. The method name is **plural**; the prop the consumer passes is **singular**:
-
-| Method | Consumer prop | Description |
+| Method | Prop | Use it for |
 | --- | --- | --- |
-| `.states(...)` | `state` | Interactive / semantic state (`primary`, `danger`, `ghost`, …). |
-| `.sizes(...)` | `size` | Size scale (`sm`, `md`, `lg`, …). |
-| `.variants(...)` | `variant` | Structural variation (`solid`, `outline`, `ghost`, …). |
+| `.states(...)` | `state` | The meaning: `primary`, `danger`, `quiet` |
+| `.sizes(...)` | `size` | The size: `small`, `medium`, `large` |
+| `.variants(...)` | `variant` | The shape: `solid`, `outline` |
 
-A dimension is defined by mapping each value name to a style object (or a callback, see below). The active value's slice is merged onto the base theme:
+Each name maps to an object of values:
 
 ```tsx
-const Button = rs({ name: 'Button', component: Element })
-  .theme((t) => ({ borderRadius: '4px', cursor: 'pointer' }))
-  .states({
-    primary: { background: 'royalblue', color: 'white' },
-    danger: { background: '#dc3545', color: 'white' },
-    ghost: { background: 'transparent', color: '#333', borderWidth: '1px', borderColor: '#ccc' },
-  })
+const Tag = base
+  .config({ name: 'Tag' })
+  .theme({ borderRadius: 4 })
   .sizes({
-    sm: { padding: '4px 8px', fontSize: '12px' },
-    md: { padding: '8px 16px', fontSize: '14px' },
-    lg: { padding: '12px 24px', fontSize: '16px' },
+    small: { fontSize: 12, padding: '2px 6px' },
+    medium: { fontSize: 14, padding: '4px 10px' },
   })
   .variants({
-    solid: {},
-    outline: { background: 'transparent', borderStyle: 'solid' },
+    solid: { backgroundColor: '#e4e4e7' },
+    outline: { borderWidth: 1, borderStyle: 'solid', borderColor: '#d4d4d8' },
   })
 
-<Button state="primary" size="lg" variant="solid">Save</Button>
-<Button state="danger" size="sm">Delete</Button>
+const example = (
+  <Tag size="small" variant="outline">
+    New
+  </Tag>
+)
 ```
 
-A dimension prop with no matching value contributes nothing — every dimension is optional at the call site.
+All of these props are optional. A prop that you leave out adds nothing.
 
-:::tip{title="Plural method, singular prop"}
-`.states()` / `.sizes()` / `.variants()` are the **definition** methods (declared once when you build the component). `state` / `size` / `variant` are the **prop names** the consumer passes (`<Button state="primary">`). Don't confuse `.theme()` (the always-applied base-CSS callback) with a dimension — it is not a dimension.
+### Dimension callbacks: `(theme, mode, css)`
+
+Use a callback when the values come from the theme:
+
+```ts
+const Alert = base.config({ name: 'Alert' }).states((t, mode) => ({
+  info: { color: mode(t.color.text.light, t.color.text.dark) },
+  error: { backgroundColor: t.color.danger, color: t.color.onAccent },
+}))
+```
+
+The callback receives the theme, not the props of the component. When a value depends on a prop, use [`.params()`](#caller-chosen-values-params).
+
+### `.attrs(...)`: default props
+
+`.attrs()` sets props that every instance has. The user of the component can override each of them.
+
+```ts
+const CloseButton = Button.attrs({ 'aria-label': 'Close', title: 'Close' })
+```
+
+The callback form receives `(props, theme, helpers)`. `helpers` holds `mode`, `isDark` and `isLight`. The callback runs once, when the component is created. For a prop that follows a signal, return a function:
+
+```tsx
+const SaveButton = Button.attrs((props) => ({
+  title: () => (props.disabled ? 'Fill in the name first' : 'Save'),
+}))
+
+const name = signal('')
+const example = (
+  <SaveButton state="primary" disabled={name() === ''}>
+    Save
+  </SaveButton>
+)
+```
+
+**Props of one HTML tag.** `Element` can be any tag, so props such as `type` and `href` are not in its types. Add the ones you need:
+
+```tsx
+const FormButton = Button.attrs<{ type?: 'button' | 'submit' }>({ type: 'button' })
+const LinkButton = Button.attrs<{ href?: string }>({ tag: 'a' })
+
+const submit = <FormButton type="submit">Send</FormButton>
+const link = <LinkButton href="/files">Files</LinkButton>
+```
+
+A `<button>` without a `type` sends the form it is in, as in plain HTML.
+
+The second argument has two options:
+
+```ts
+const Labelled = Button
+  // Applied first. Later .attrs() callbacks see these values and can replace them.
+  .attrs({ lang: 'en' }, { priority: true })
+  // Later .attrs() callbacks see `tone` too, but it does not reach the element.
+  .attrs({ tone: 'soft' }, { priority: true, filter: ['tone'] })
+```
+
+:::note{title="Layout goes into .attrs(), looks go into .theme()"}
+`Element` lays out its content through props: `tag`, `direction`, `gap`, `block`, `alignX` and `alignY`. In an element without `beforeContent` and `afterContent`, use `contentAlignX` and `contentAlignY` for the alignment. Set these in `.attrs()`. Colours, spacing, borders and shadows go into `.theme()`. The [Elements](/docs/elements) page lists all layout props.
 :::
 
-### Dimension callbacks — `(theme, mode, css)`
+### ``.styles(css => css`...`)``: write the CSS yourself
 
-A dimension method can take a **callback** (instead of a plain map) that receives `(theme, mode, css)` and returns the value map. This is how you base dimension styles on theme tokens:
+Use `.styles()` for CSS that a value cannot express, such as a `::before` or an animation. A component that starts from [`base`](#quick-start) keeps the CSS of `base`:
 
-```tsx
-const Button = rs({ name: 'Button', component: Element })
-  .states((t) => ({
-    primary: { backgroundColor: t.color.primary, color: t.color.onPrimary },
-    danger: { backgroundColor: t.color.error, color: t.color.onError },
-  }))
-  .sizes((t) => ({
-    sm: { padding: t.spacing.xs, fontSize: t.fontSize.sm },
-    md: { padding: t.spacing.sm, fontSize: t.fontSize.base },
-  }))
-```
-
-Dimension **values** are plain style objects; they never receive the component's props. A function written as a value (`dark: (props) => ({ … })`) contributes nothing to the resolved theme — only the dimension-level callback form shown above, which receives the app theme, is evaluated. For prop-driven styling, derive a default prop in `.attrs((props) => …)`, or read props in a `.styles()` interpolation (see below).
-
-### `.attrs(...)` — default props
-
-`.attrs()` injects **default props** into the wrapped component. It has two forms — an object form and a callback form.
-
-```tsx
-// Object form — static default props
-const SubmitButton = rs({ name: 'SubmitButton', component: Element })
-  .attrs({ type: 'submit', 'aria-label': 'Submit form' })
-
-// Callback form — (props, theme, helpers) => partial props
-const ThemedButton = rs({ name: 'ThemedButton', component: Element })
-  .attrs((props, theme, helpers) => ({
-    'data-mode': helpers.mode, // 'light' | 'dark'
-    title: props.disabled ? 'Disabled' : 'Click me',
-  }))
-```
-
-The callback's third argument, `helpers`, carries the resolved mode plus a render helper: `{ render, mode, isDark, isLight }`. `helpers.render` is `@pyreon/ui-core`'s polymorphic content renderer (handles strings, VNodes, component functions, and render-prop functions uniformly) — rarely needed unless an attrs value must conditionally produce a VNode. The callback receives the consumer's props as the first argument and the app theme as the second.
-
-Every `.attrs()` value is a **default**, not a required prop — the consumer can always override it. The optional second argument configures the call:
-
-```tsx
-.attrs(callback, {
-  priority: true,                  // lowest-precedence defaults — normal attrs and explicit props both override
-  filter: ['someInternalKey'],     // strip these keys before they reach the DOM
-})
-```
-
-:::note{title="Layout props belong in `.attrs()`, CSS in `.theme()`"}
-When you wrap a layout-aware base component (such as `@pyreon/elements`' `Element`, which the `@pyreon/ui-components` bases use), the convention is: **layout props go in `.attrs()`** (`tag`, `contentDirection`, `contentAlignX`, `contentAlignY`, `gap`, `block` — these drive the Element's inner flex layout; on a compound Element with `beforeContent`/`afterContent`, the slot axis uses `direction`, `alignX`, `alignY`), and **visual CSS goes in `.theme()`** (colors, spacing, borders, shadows — these style the outer wrapper). A bare `rocketstyle('div')` component only forwards whatever props the wrapped component understands; the layout-prop convention applies through Element-based bases.
-:::
-
-### ``.styles(css => css`...`)`` — escape hatch to raw CSS
-
-`.styles()` gives you the styler's tagged-template `css` helper directly, for cases the dimension model can't express (pseudo-selectors keyed on resolved state, complex interpolation, etc.). Interpolation functions receive `$rocketstyle` (the fully resolved theme object) and `$rocketstate` (the active dimension values + pseudo state):
-
-```tsx
-const Button = rs({ name: 'Button', component: Element })
-  .theme((t) => ({ background: '#eee', hover: { background: '#ddd' } }))
+```ts
+const Quote = base
+  .config({ name: 'Quote' })
+  .theme({ paddingX: 24 })
   .styles(
     (css) => css`
-      transition: background 0.15s ease;
-      ${({ $rocketstyle }) => css`
-        background: ${$rocketstyle.background};
-        &:hover { background: ${$rocketstyle.hover.background}; }
-      `}
+      &::before {
+        content: '“';
+      }
     `,
   )
 ```
 
-`$rocketstate.pseudo` exposes the JS-tracked interaction flags (`hover`, `focus`, `pressed`) for components that drive pseudo-state in JavaScript rather than via CSS selectors.
+The functions inside the template receive two values:
 
-### `.compose(hocs)` — wrap in higher-order components
+- `$rocketstyle`: the merged values for this instance. The groups `hover`, `focus`, `active`, `disabled`, `pressed` and `readOnly` are always there, and empty when you did not set them.
+- `$rocketstate`: the active choices, such as `$rocketstate.state`, and `$rocketstate.pseudo` with the flags that came in [as props or from a parent](#react-to-a-parent).
 
-`.compose()` wraps the rocketstyle component in one or more HOCs. The argument is a record of named HOCs (`(Component) => Component`); a falsy value is skipped:
+:::warning{title="A first .styles() must write the theme values too"}
+When you do not start from `base`, call `makeItResponsive({ theme: $rocketstyle, styles, css })` in your `.styles()`. See [How values become CSS](#how-values-become-css).
+:::
 
-```tsx
-const withTooltip = (Component) => (props) => /* ...wrap... */ Component(props)
+### `.compose(hocs)`: wrap in other components
 
-const Button = rs({ name: 'Button', component: Element })
-  .states({ primary: { background: 'royalblue' } })
-  .compose({ withTooltip })
-```
-
-### `.statics(meta)` — attach static metadata
-
-`.statics()` attaches arbitrary static values, readable on the component's `.meta`:
+`.compose()` takes named functions that receive the component and return a new one. The first entry is the innermost:
 
 ```tsx
-const Button = rs({ name: 'Button', component: Element })
-  .statics({ version: '1.0', category: 'form' })
+import type { ElementType } from '@pyreon/rocketstyle'
 
-Button.meta.version  // '1.0'
+const withFieldset = (Component: ElementType): ElementType => (props) => (
+  <fieldset>
+    <Component {...props} />
+  </fieldset>
+)
+
+const GroupedButton = Button.compose({ withFieldset })
+const PlainAgain = GroupedButton.compose({ withFieldset: null })
 ```
 
-### `.config(options)` — metadata, provider, consumer
+An entry with `null` or `false` is skipped, so you can remove one by its name.
 
-`.config()` sets component metadata and opts into the provider/consumer context wiring.
+### `.statics(meta)`: attach your own data
+
+```ts
+const Documented = Button.statics({ category: 'form', since: '1.2' })
+
+Documented.meta.category // 'form'
+```
+
+### `.config(options)`: name, base component, context
 
 ```tsx
-const Button = rs({ name: 'Button', component: Element })
-  .config({
-    name: 'Button',         // displayName
-    component: 'a',          // swap the rendered base component
-    provider: true,          // expose this component's pseudo-state to descendants
-    DEBUG: false,            // dev-only debug logging
-    inversed: false,         // flip dark/light for this subtree
-  })
+import { Link } from '@pyreon/router'
+
+const ButtonLink = Button.config({ name: 'ButtonLink', component: Link })
+
+const example = (
+  <ButtonLink to="/files" state="primary">
+    Files
+  </ButtonLink>
+)
 ```
 
-| `.config()` key | Type | Description |
+| Key | Type | Description |
 | --- | --- | --- |
-| `name` | `string` | The component's `displayName`. |
-| `component` | `ElementType` | Swap the wrapped base component (re-types the builder to the new component's props). |
-| `provider` | `boolean` | Make this component a context provider exposing its pseudo-state to consumer descendants. |
-| `consumer` | `function` | Read a parent provider's pseudo-state into this component's props. |
-| `inversed` | `boolean` | Invert dark/light mode for this subtree. |
-| `DEBUG` | `boolean` | Dev-only debug logging. |
-| `passProps` | `keyof DimensionBooleanAttrs` | (Only with `useBooleans: true`) which boolean dimension shorthands to also forward to the DOM. |
+| `name` | `string` | The `displayName`. In development it is also in the `data-rocketstyle` attribute. |
+| `component` | `ElementType` | Render another component. It must pass `class` to its element. The props are typed from the new component. |
+| `provider` | `boolean` | Share the hover, focus and pressed state with the components inside (see [React to a parent](#react-to-a-parent)). |
+| `consumer` | `function` | Take that state, or the choices of the parent, and set this component's own `state`, `size` or `variant` from them. |
+| `inversed` | `boolean` | Swap light and dark for this component's own values (see [Dark/Light Mode](#darklight-mode)). |
+| `DEBUG` | `boolean` | Log each new instance with `console.debug`, in development only. |
+| `passProps` | array of names | Only with `useBooleans: true`: boolean choices that the base component should also receive as props. |
 
-:::warning{title="`.config({ component })` resets the attrs chain"}
-Setting `.config({ component: NewBase })` to a *different* component resets the accumulated `.attrs()` / compose chains — they were tailored to the previous component's prop shape. `.theme()` / `.styles()` / dimension chains are preserved (they target rendered CSS, not prop forwarding). If you need to keep button-shaped attrs across a component swap, re-chain them after `.config()`.
+:::warning{title="A new component clears .attrs() and .compose()"}
+`.config({ component })` with a different component removes the earlier `.attrs()` and `.compose()` calls, because they were written for the old component. The values and `.styles()` stay. Call `.attrs()` again after `.config()` for the props you still need.
 :::
 
 ## Pseudo-States
 
-Pseudo-state styles (`hover`, `focus`, `active`, `disabled`, plus `pressed` / `readOnly`) are written as **nested objects** inside any theme or dimension slice. The styling layer generates the matching CSS (`:hover`, `:focus-visible`, `:active`, `:disabled`):
+Write the values for hover, focus and disabled as groups inside `.theme()` or inside a choice. The group inside a choice is merged over the one in `.theme()`:
 
-```tsx
-const Button = rs({ name: 'Button', component: Element })
+```ts
+const RowButton = base
+  .config({ name: 'RowButton' })
+  .attrs({ tag: 'button' })
   .theme((t) => ({
-    background: '#3b82f6',
-    color: 'white',
-    cursor: 'pointer',
-    hover: { background: '#2563eb' },
-    focus: { boxShadow: '0 0 0 3px rgba(59,130,246,0.4)', outline: 'none' },
-    active: { transform: 'scale(0.98)' },
-    disabled: { opacity: 0.5, cursor: 'not-allowed', pointerEvents: 'none' },
+    hover: { textDecoration: 'underline' },
+    focus: { outline: `2px solid ${t.color.accent}`, outlineOffset: '2px' },
+    disabled: { opacity: 0.5 },
   }))
-  .states({
-    danger: {
-      background: '#dc3545',
-      hover: { background: '#b91c1c' }, // per-state hover override
-    },
-  })
+  .states((t) => ({
+    danger: { color: t.color.danger, hover: { color: t.color.dangerHover } },
+  }))
 ```
 
-Pseudo-state objects compose like any other style: a `hover` written inside `.theme()` is the base, and a `hover` inside a `.states()` value overrides it for that state.
+The groups are values like the others. **They produce CSS only when a `.styles()` writes them.** The [`base`](#quick-start) of this page writes `hover`, `focus` and `disabled`. For another group, add a line to your base:
 
-:::note{title="`:hover` is unconditional, `cursor: pointer` is not"}
-The Element-based bases apply `:hover` CSS to **every** component that defines a `hover` theme — not just interactive ones. Only `cursor: pointer` is gated on the component actually being interactive (`onClick` / `href`).
-:::
+```ts title="src/design/base-with-active.ts"
+import { Element } from '@pyreon/elements'
+import { rocketstyle } from '@pyreon/rocketstyle'
+import { makeItResponsive, styles } from '@pyreon/unistyle'
+import type { Theme } from './theme'
+
+const create = rocketstyle().withTheme<Theme>()
+
+export const base = create({ name: 'Base', component: Element }).styles(
+  (css) => css`
+    ${({ $rocketstyle }) => {
+      const { hover, focus, active, disabled, ...rest } = $rocketstyle
+      const toCss = (theme: Record<string, unknown> = {}) => makeItResponsive({ theme, styles, css })
+
+      return css`
+        ${toCss(rest)};
+        &:hover { ${toCss(hover)}; }
+        &:focus-visible { ${toCss(focus)}; }
+        &:active { ${toCss(active)}; }
+        &:disabled { ${toCss(disabled)}; }
+      `
+    }}
+  `,
+)
+```
+
+Keep this order. The selectors are equally strong, so the last one that matches wins.
+
+| Group | Usual selector |
+| --- | --- |
+| `hover` | `&:hover` |
+| `focus` | `&:focus-visible` |
+| `active` | `&:active` |
+| `disabled` | `&:disabled` |
+| `readOnly` | `&[readonly]` |
+| `pressed` | none, read `$rocketstate.pseudo.pressed` |
+
+`hover`, `focus`, `active` and `pressed` are also boolean props of every rocketstyle component. They set the flags in `$rocketstate.pseudo` and do not reach the element.
+
+### React to a parent
+
+A component with `provider: true` shares its hover, focus and pressed state with the components inside it. A component with a `consumer` receives that state in `$rocketstate.pseudo`. Here an icon changes its colour when the mouse is over the whole row:
+
+```tsx
+import { makeItResponsive, styles } from '@pyreon/unistyle'
+
+const MenuRow = base.config({ name: 'MenuRow', provider: true })
+
+const MenuIcon = base
+  .config({ name: 'MenuIcon', consumer: (ctx) => ctx(({ pseudo }) => ({ pseudo })) })
+  .theme((t) => ({ color: 'gray', hover: { color: t.color.accent } }))
+  .styles(
+    (css) => css`
+      ${({ $rocketstyle, $rocketstate }) =>
+        $rocketstate.pseudo.hover && makeItResponsive({ theme: $rocketstyle.hover, styles, css })};
+    `,
+  )
+
+const example = (
+  <MenuRow>
+    <MenuIcon>★</MenuIcon> Favourites
+  </MenuRow>
+)
+```
+
+A `consumer` can also choose the `state`, `size` or `variant` of its component, for example `consumer: (ctx) => ctx(({ pseudo }) => ({ state: pseudo.hover ? 'active' : 'idle' }))`. The choice follows the parent, and the component's own prop wins over it.
+
+The provider shares the state with its children. For the look of the row itself, use the `hover` group.
 
 ## Dark/Light Mode
 
-The `mode(light, dark)` helper — the **second argument** to `.theme()` and dimension callbacks — picks a value based on the active mode. It lets a single style definition carry both light and dark values without duplicating the whole object:
+`mode(light, dark)` picks a value by the colour mode. It is the second argument of `.theme()` and of the dimension callbacks, and the third of a `.params()` function:
 
 ```tsx
-const Card = rs({ name: 'Card', component: Element })
+const Panel = base
+  .config({ name: 'Panel' })
   .theme((t, mode) => ({
-    background: mode('#ffffff', '#1a1a1a'),  // light → '#fff', dark → '#1a1a1a'
-    color: mode('#1a1a1a', '#e0e0e0'),
-    borderColor: mode('#e5e7eb', '#374151'),
+    padding: 16,
+    backgroundColor: mode(t.color.surface.light, t.color.surface.dark),
+    color: mode(t.color.text.light, t.color.text.dark),
   }))
-  .states((t, mode) => ({
-    elevated: {
-      boxShadow: mode('0 2px 8px rgba(0,0,0,0.1)', '0 2px 8px rgba(0,0,0,0.6)'),
-    },
-  }))
+
+const example = (
+  <PyreonUI theme={theme} mode="system">
+    <Panel>Follows the device</Panel>
+    <PyreonUI inversed>
+      <Panel>The opposite mode</Panel>
+    </PyreonUI>
+  </PyreonUI>
+)
 ```
 
-The active mode comes from the surrounding theme provider (`PyreonUI` from `@pyreon/ui-core`, or rocketstyle's own `Provider`). `mode()` is available in `.theme()`, every dimension callback, and inside transform-dimension value functions; in `.attrs()` callbacks the resolved mode is on the `helpers` argument (`helpers.mode` / `helpers.isDark` / `helpers.isLight`).
+The mode comes from [`PyreonUI`](/docs/ui-core#mode): `"light"`, `"dark"`, `"system"` or a signal.
 
-:::tip{title="Inverting a subtree"}
-`.config({ inversed: true })` (or `<Provider inversed>`) flips light↔dark for that component's subtree — useful for a dark callout panel inside a light page, where descendants should resolve their `mode()` values as if dark.
-:::
+`mode()` takes the whole value. It works inside the `css` template that the callbacks get as their third argument: ``extendCss: css`color: ${mode('black', 'white')};` ``. It does not work inside a plain template string, because the mode is not known while the string is built. Write `border: mode('1px solid black', '1px solid white')`, not `` `1px solid ${mode('black', 'white')}` ``. Development warns about it.
+
+For a section in the opposite mode, wrap it in `<PyreonUI inversed>`. `.config({ inversed: true })` is for a single component, also with [CSS variables](/docs/ui-core#css-variables-theming-mode), and does not change its children.
 
 ## Booleans vs Strings
 
-The `useBooleans` factory option controls how dimension values are passed at the call site. The **default is `false`** — dimension props take string values:
+By default the props take names: `<Button state="primary" />`. With `useBooleans: true`, each name is also a prop of its own:
 
 ```tsx
-// useBooleans: false (DEFAULT) — string props
-const rs = rocketstyle({ useBooleans: false })
-const Button = rs({ name: 'Button', component: Element }).states({ primary: {}, danger: {} })
+const createWithBooleans = rocketstyle({ useBooleans: true }).withTheme<Theme>()
 
-<Button state="primary" />
-<Button state="danger" size="lg" />
+const Chip = createWithBooleans({ name: 'Chip', component: Element }).states((t) => ({
+  primary: { color: t.color.accent },
+  danger: { color: t.color.danger },
+}))
+
+const short = <Chip primary>New</Chip>
+const long = <Chip state="primary">New</Chip>
 ```
 
-Opt into boolean shorthands with `useBooleans: true` — each dimension *value* becomes its own boolean prop:
-
-```tsx
-// useBooleans: true — boolean shorthand props
-const rs = rocketstyle({ useBooleans: true })
-const Button = rs({ name: 'Button', component: Element }).states({ primary: {}, danger: {} })
-
-<Button primary />
-<Button danger />
-```
-
-:::warning{title="Match `useBooleans` to your prop style"}
-The runtime default for `useBooleans` is `false`. With `false`, a boolean prop like `<Button primary />` is **not** a dimension selector — it's an unknown prop. With `true`, the string form `<Button state="primary" />` is the wrong shape. Pick one per design system (the `@pyreon/ui-components` library uses `false` — string props).
-:::
+Both forms work then. When an instance has both, the string wins. With the default `useBooleans: false`, `<Button primary />` is a type error and does nothing at runtime.
 
 ## Custom Dimensions
 
-The five built-in dimensions are defined at factory-init time, and you can override the whole map to add your own:
+These five choices are built in:
 
-| Definition | Prop name | Multi-value? | Transform? |
+| Method | Prop | Takes a list? | Values can be functions? |
 | --- | --- | --- | --- |
-| `states: 'state'` | `state` | no | no |
-| `sizes: 'size'` | `size` | no | no |
-| `variants: 'variant'` | `variant` | no | no |
-| `multiple: { propName: 'multiple', multi: true }` | `multiple` | **yes** | no |
-| `modifiers: { propName: 'modifier', multi: true, transform: true }` | `modifier` | **yes** | **yes** |
+| `.states()` | `state` | no | no |
+| `.sizes()` | `size` | no | no |
+| `.variants()` | `variant` | no | no |
+| `.multiple()` | `multiple` | **yes** | no |
+| `.modifiers()` | `modifier` | **yes** | **yes** |
 
-- A **multi** dimension (`multi: true`) accepts an array of values that all compose: `<Box multiple={['rounded', 'shadow']} />`. Falsy entries are skipped, so `multiple={['rounded', raised() && 'shadow']}` composes conditionally.
-- A **transform** dimension (`transform: true`) is evaluated **last**, and its values are functions receiving the fully accumulated theme — for derived styles like "inverted" or "outlined" that depend on the resolved base.
+`.modifiers()` runs last. A value can be a function that receives everything merged so far, so it can turn a filled button into an outlined one of the same colour:
 
 ```tsx
-// Override the dimension map at factory init
-const rs = rocketstyle({
+const OutlinedButton = Button.modifiers({
+  outlined: (current: { backgroundColor?: string | null }) => ({
+    color: current.backgroundColor,
+    backgroundColor: 'transparent',
+    borderWidth: 1,
+    borderStyle: 'solid',
+    hover: { backgroundColor: 'transparent' },
+  }),
+})
+
+const example = (
+  <OutlinedButton state="danger" modifier="outlined">
+    Delete
+  </OutlinedButton>
+)
+```
+
+You can also name your own dimensions. The key is the method and the value is the prop. Your map replaces the built-in one, so repeat the choices that you want to keep:
+
+```tsx
+const createBadge = rocketstyle({
   dimensions: {
-    states: 'state',
     sizes: 'size',
-    tones: 'tone',                                  // custom single-value dimension
-    decorations: { propName: 'decoration', multi: true }, // custom multi dimension
+    tones: 'tone',
+    decorations: { propName: 'decoration', multi: true },
   },
 })
 
-const Badge = rs({ name: 'Badge', component: Element }).attrs({ tag: 'span' })
-  .tones({ info: { color: 'blue' }, warn: { color: 'orange' } })       // method = plural key
-  .decorations({ pill: { borderRadius: '999px' }, bordered: { borderWidth: 1 } })
+const Badge = createBadge({ name: 'Badge', component: Element })
+  .attrs({ tag: 'span' })
+  .tones({ info: { color: 'blue' }, warn: { color: 'orange' } })
+  .decorations({ pill: { borderRadius: 999 }, bordered: { borderWidth: 1, borderStyle: 'solid' } })
 
-<Badge tone="warn" decoration={['pill', 'bordered']} />
+const example = (
+  <Badge tone="warn" decoration={['pill', 'bordered']}>
+    Beta
+  </Badge>
+)
 ```
 
-:::danger{title="Reserved dimension names"}
-Dimension names cannot collide with reserved keys (`light`, `dark`, `provider`, `consumer`, `DEBUG`, `name`, `component`, `inversed`, `passProps`, `styled`, `theme`, `styles`, `compose`, `attrs`, `params`). In dev mode, a collision throws at factory init.
+`multi: true` accepts a list. `transform: true` makes it work as `.modifiers()` does.
+
+:::warning{title="Reserved names"}
+A dimension cannot be called `light`, `dark`, `provider`, `consumer`, `DEBUG`, `name`, `component`, `inversed`, `passProps`, `theme`, `styles`, `compose`, `attrs` or `params`. In development, the factory throws an error that names the wrong one.
 :::
 
 ## One-off looks: add a modifier, do not pass styles
 
-There is no per-instance style prop, on purpose. A look that some instances need is a named, typed modifier on the component, using the built-in multi-value `multiple` dimension:
+Sometimes a few instances need to look different. Do not pass styles where the component is used. Give the look a name with `.multiple()`:
 
 ```tsx
-// existing API: .multiple({...}) declares composable modifiers
-const Grid = BaseGrid.multiple({
-  threeUp: { gridTemplateColumns: { md: 'repeat(3, minmax(0, 1fr))' } },
-  dense:   { gap: 8 },
-})
+const Grid = base
+  .config({ name: 'Grid' })
+  .theme({ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)' })
+  .multiple({
+    threeUp: { gridTemplateColumns: { md: 'repeat(3, minmax(0, 1fr))' } },
+    dense: { gap: 8 },
+  })
 
-<Grid multiple="threeUp" />
-<Grid multiple={['threeUp', 'dense']} />
-<Grid multiple={['threeUp', compact() && 'dense']} />  // falsy entries are skipped
+const compact = signal(false)
+
+const one = <Grid multiple="threeUp">…</Grid>
+const some = <Grid multiple={['threeUp', compact() && 'dense']}>…</Grid>
 ```
 
-- **One word per look at the call site**, autocompleted, and a typo (`multiple={['thre']}`) is a type error. With a typed `StylesDefault` (`@pyreon/ui-theme` augments it with unistyle's `ITheme`) a misspelt key in the definition is a type error too.
-- **Every `.theme()` value form**: a single value, a mobile-first array (`null` keeps the smaller breakpoint's value), a breakpoint object, a `mode(light, dark)` pair, and the `hover` / `focus` / `active` / `disabled` / `pressed` / `readOnly` groups.
-- **It wins.** Modifier slices merge after the base theme and the `state` / `size` / `variant` slices, in list order, inside the component's own class, so there is no cascade fight (#4354). A responsive modifier wins from its first breakpoint up and keeps the earlier value below it: over `gridTemplateColumns: 'minmax(0, 1fr)'`, `{ md: 'repeat(3, …)' }` gives one column below `md` and three from `md`.
-- **Reactive**: a signal-driven list swaps the class on the same node; equal lists share one memo entry and one class.
-- **Composes downstream**: `Card.multiple({ compact: { … } })` extends a shipped component without touching it.
+- **The name says why it looks different.** A typo in the name is a type error.
+- **It wins** over `.theme()`, `state`, `size` and `variant`. `{ md: … }` applies from `md` up and keeps the earlier value below it: `threeUp` has one column on a phone and three from `md`.
+- **`false`, `null` and `undefined` in the list are skipped.** A signal in the list changes the class on the same element.
+- **You can extend a component that you did not write:** `Card.multiple({ compact: { padding: 8 } })`.
+- A value takes every form that `.theme()` takes: one value, a list from small to large screens (`[1, null, 3]`, where `null` keeps the value before it), an object with screen sizes, and the `hover`, `focus` and `disabled` groups. For `mode(light, dark)`, use the callback form.
 
-Two neighbours of the same rule: a **caller-chosen value** (a column count, a padding step) is a `.params()` param (next section); a **product-wide look** is a variant. The `css` prop of an `@pyreon/elements` base is only the escape hatch for a selector or an at-rule. `pyreon/prefer-style-modifier` (warn) flags `css` on a component, `pyreon/no-raw-css-string` (error) flags raw CSS text, and the opt-in `pyreon/no-theme-props-in-style` flags a fixed theme-owned value in an inline `style`.
+Two modifiers in one list should not set the same property. When you need both together, give that combination its own name.
 
-Under `rocketstyle({ useBooleans: true })` each modifier is also a boolean prop (`<Grid threeUp dense={compact()} />`); Pyreon's own factories keep the default `useBooleans: false`, so the list form above is the canonical one.
+When the caller picks a value, such as a number of columns, use [`.params()`](#caller-chosen-values-params). When the look belongs to the whole product, make it a variant. The `css` prop of `Element` is for a selector or an at-rule that has no property name.
+
+[`@pyreon/lint`](/docs/lint) can check this. `pyreon/prefer-style-modifier` warns about `css` on a component, `pyreon/no-raw-css-string` rejects CSS as plain text, and `pyreon/no-theme-props-in-style` (off by default) reports fixed theme values in an inline `style`.
 
 ## Caller-chosen values: `.params()`
 
-A value the caller picks per instance (a column count, a minimum width, a spacing step) is not a look you can name in advance. Declare it as a param: a mapper from ONE value to a theme slice.
+A number of columns or a minimum width has too many values to name each one. Declare a param. It is a function from one value to an object of theme values:
 
 ```tsx
-const Grid = el.config({ name: 'Grid' })
-  .theme(() => ({ display: 'grid' }))
+const Tiles = base
+  .config({ name: 'Tiles' })
+  .theme({ display: 'grid' })
   .params({
     columns: (n: number) => ({ gridTemplateColumns: `repeat(${n}, minmax(0, 1fr))` }),
-    min:     (px: number) => ({ gridTemplateColumns: `repeat(auto-fit, minmax(${px}px, 1fr))` }),
-    pad:     (step: 'small' | 'large', t) => ({ padding: t.spacing[step] }),
+    min: (px: number) => ({ gridTemplateColumns: `repeat(auto-fit, minmax(${px}px, 1fr))` }),
+    tone: (name: 'accent' | 'danger', t) => ({ color: t.color[name] }),
   })
 
-<Grid columns={3} />
-<Grid columns={{ xs: 1, md: 3 }} />      // the mapper sees 1, then 3
-<Grid columns={[1, null, 3]} min={280} />
-<Grid columns={cols()} />                 // signal-driven: the class swaps on the same node
+const count = signal(2)
+
+const fixed = <Tiles columns={3}>…</Tiles>
+const perScreen = <Tiles columns={{ xs: 1, md: 3 }}>…</Tiles>
+const list = <Tiles columns={[1, null, 3]}>…</Tiles>
+const live = <Tiles columns={count()} tone="danger">…</Tiles>
 ```
 
-- **Typed from the mapper.** Each key becomes an optional prop of the mapper's first parameter type, widened to the responsive forms (a single value, a mobile-first array where `null` keeps the smaller breakpoint's value, a breakpoint object). A wrong value type or an unknown param is a type error; the returned slice is checked like any theme slice.
-- **The mapper sees one value** plus the app theme and the `mode(light, dark)` helper, and returns what a `.theme()` value takes, pseudo groups included. A responsive prop is split breakpoint by breakpoint; between params, a later-declared param wins within a breakpoint (like later declarations in one media rule).
-- **In the theme pipeline, not in `.styles()`.** Params resolve with the dimension props into `$rocketstyle` and join the memo key by value, so equal values share one class, a signal-driven value re-resolves in place, and SSR and hydration produce the same class. Reading a prop inside `.styles()` instead is not part of that key.
-- **Order**: base `.theme()` → `state` / `size` / `variant` → **params** → `multiple` → transform `modifiers`. A look can still override a parameter.
-- Param props are never forwarded to the wrapped component or the DOM. `.attrs()` can set a param's default. A later `.params()` overrides a param by name; a param named like a dimension or pseudo-state prop throws in development.
+- **The function gives the prop its type.** `columns="3"` is a type error here.
+- **The function always sees one value**, plus the theme and `mode(light, dark)`. Rocketstyle calls it once per screen size. The theme needs `...breakpoints` for this.
+- **Order:** a param wins over `.theme()`, `state`, `size` and `variant`. `.multiple()` and `.modifiers()` win over a param. Between two params, the later one wins.
+- Params do not reach the element as attributes. Equal values share one class.
+- `.attrs({ columns: 2 })` after `.params()` sets a default. A later `.params()` with the same name replaces the earlier one.
+- A param cannot have the name of a dimension prop or of a pseudo-state such as `hover`. In development this throws an error.
 
 ## Provider & Context
 
-`Provider` sets tree-level defaults for theme and mode. Its props are `theme`, `mode`, `inversed`, `provider`, and `children`:
+Use [`PyreonUI`](/docs/ui-core) to set the theme and the mode, at the root and for a section. It sets up everything that rocketstyle, unistyle and styler read.
+
+Rocketstyle also exports the lower-level `Provider`. It changes the theme or the mode for a few components, without the wrapper of a `PyreonUI`. Use it inside a `PyreonUI`. `Panel` is the component from [Dark/Light Mode](#darklight-mode):
 
 ```tsx
 import { Provider } from '@pyreon/rocketstyle'
 
-<Provider theme={myTheme} mode="dark">
-  {/* Every rocketstyle component inside resolves mode() against 'dark' */}
-  <Button state="primary">Dark mode button</Button>
-  <Card>Also dark</Card>
-</Provider>
-
-{/* Invert a subtree */}
-<Provider inversed>
-  <Card>Renders as if the opposite mode</Card>
-</Provider>
+const example = (
+  <PyreonUI theme={theme} mode="light">
+    <Provider mode="dark">
+      <Panel>Dark values</Panel>
+    </Provider>
+  </PyreonUI>
+)
 ```
 
-:::note{title="`Provider` takes `mode` / `theme`, not `value`"}
-The rocketstyle `Provider`'s props are `{ theme, mode, inversed, provider, children }`. In most apps you'll use the higher-level `PyreonUI` provider from `@pyreon/ui-core` (which wraps theme + mode + config in one), and reach for rocketstyle's `Provider` only for fine-grained subtree overrides.
-:::
+| Prop | Type | Description |
+| --- | --- | --- |
+| `theme` | object | The theme for the rocketstyle components inside. Without it, the parent's theme. |
+| `mode` | `'light' \| 'dark'` | The mode for the callbacks. Without it, the parent's mode. |
+| `inversed` | `boolean` | Swap the mode. |
+| `provider` | component | Replace the inner context component. Apps do not need this. |
 
-:::warning{title="Two unrelated meanings of 'provider'"}
-`<Provider provider={CustomProvider}>` (a prop on the tree-level `Provider` component, default `CoreProvider` from `@pyreon/ui-core`) swaps the low-level context-provider implementation underneath it — a rare, advanced knob most apps never touch. This is **completely unrelated** to `.config({ provider: true })` on an individual rocketstyle component, which marks that component as exposing its pseudo-state to consumer descendants (see below). Don't confuse the two just because they share a name.
-:::
+`Provider` has no `value` prop.
 
-For component-to-component context, `.config({ provider: true })` exposes a component's live pseudo-state to descendants, and `.config({ consumer })` reads a parent provider's pseudo-state into a child's props — used for compound components (e.g. a menu item reacting to its parent menu's hover).
+The callbacks of the rocketstyle components inside receive its `theme` alone. For the styles themselves, and for plain `styled()` components, it adds to the theme around it: screen sizes, the root size and other keys that it does not have stay as they are.
+
+With CSS variables, use `<PyreonUI>` instead. `mode(light, dark)` follows the nearest `PyreonUI`, and development warns about a `mode` or `inversed` on this `Provider`. `styled()` keeps the outer variable for a key that both themes have.
+
+The `provider` prop here and `.config({ provider: true })` are two different things. The second one shares hover and focus with children, see [React to a parent](#react-to-a-parent).
 
 ## Integration with Styler
 
-Rocketstyle is built on `@pyreon/styler`. Resolved dimension style objects are handed to the styler's `styled` API, which produces scoped, deduplicated CSS classes with SSR support. You don't call styler directly — rocketstyle drives it — but the resolved theme follows the same value pipeline (`@pyreon/unistyle`'s responsive props, CSS-variable mode, etc.).
+Rocketstyle passes its CSS to `styled` from [`@pyreon/styler`](/docs/styler). Instances with the same values share one class, on the server and in the browser.
 
-Rocketstyle's CSS lives in `@layer rocketstyle`. The framework declares the order once, `@layer elements, rocketstyle, instance;`: the theme beats an `@pyreon/elements` primitive's base layout, and the Element's `css` escape hatch (a selector or an at-rule, as a tagged template) beats the theme. A look is never passed as a prop; it is a modifier (see [One-off looks](#one-off-looks-add-a-modifier-do-not-pass-styles)). Unlayered CSS beats all three.
+The CSS is in the [cascade layer](https://developer.mozilla.org/en-US/docs/Web/CSS/@layer) `rocketstyle`. The order of the layers is `@layer elements, rocketstyle, instance;`:
 
-When `init({ cssVariables: true })` is set on `@pyreon/ui-core`, `mode(light, dark)` pairs are emitted as hashed CSS custom properties so a dark/light flip is one attribute write with zero per-component re-resolution. The `resolveModeVar(value, mode)` export resolves a `var(--px-m-…)` mode-pair reference back to its raw value for non-CSS render targets (PDF / DOCX / email export).
+- Your values win over the base layout of `Element`.
+- The `css` prop of `Element` wins over your values.
+- CSS outside of any layer wins over all three. A reset such as `* { padding: 0 }` in a normal stylesheet removes the padding of your buttons. [Put the reset into a layer](/docs/guides/styling-theming).
+
+With [`init({ cssVariables: true })`](/docs/ui-core#css-variables-theming-mode), `mode(light, dark)` becomes a CSS variable, and a switch between light and dark does not change any class. For output that is not CSS, such as a PDF, `resolveModeVar(value, mode)` gives back the light or dark value behind such a variable.
 
 ## Compile-Time Collapse (opt-in)
 
-Literal-prop call sites — `<Button state="primary" size="medium">Save</Button>` where every dimension prop is a string literal, no spread, static children — can be **collapsed at build time** from the 5-layer mount (rocketstyle → attrs → Element → Wrapper → styled) into a single `cloneNode`, measured ~44× faster for that shape. Enable via `pyreon({ collapse: true })` in `@pyreon/vite-plugin`. It is off by default (zero behavior change) and falls back to the normal mount for any call site it can't statically resolve. See the [vite-plugin docs](/docs/vite-plugin) for details.
+When all props of a component are fixed text, as in `<Button state="primary" size="medium">Save</Button>`, the build can compute the class ahead of time and skip that work in the browser. Other uses keep the normal way.
+
+This is the `collapse` option of `@pyreon/vite-plugin`. It is off by default. `collapse: true` alone does not know your components. Name the import path of your components in `sources` and your theme in `theme`, see the [vite-plugin page](/docs/vite-plugin#compile-time-rocketstyle-collapse).
 
 ## Common Mistakes
 
-```tsx
-// ❌ Calling the factory with a tag string
-const Button = rs('button')                         // wrong — no string-tag form
-// ✅ The factory takes { name, component }
-const Button = rs({ name: 'Button', component: Element })
+**No CSS for `hover`, `focus` or `disabled`.** The component has no `.styles()` that writes them. Start from a [base](#quick-start).
+
+**All values disappeared after adding `.styles()`.** The new `.styles()` replaced the automatic step. Start from a base, or call `makeItResponsive` in it. See [How values become CSS](#how-values-become-css).
+
+**`Property 'color' does not exist on type …` in a theme callback.** The factory does not know your theme. Use [`withTheme<Theme>()`](#type-the-theme).
+
+**`padding: NaNrem` in the CSS.** A value has screen sizes, and the theme has none. Add `...breakpoints` from `@pyreon/unistyle` to the theme, and pass it to `PyreonUI`.
+
+**One property has no effect.** Check its name: `borderWidthTop`, not `borderTopWidth`. See [How values become CSS](#how-values-become-css).
+
+**The factory got a tag name.**
+
+```ts
+create('button') // wrong
+create({ name: 'Button', component: Element }).attrs({ tag: 'button' }) // right
 ```
 
-```tsx
-// ❌ Function accessor for a dimension prop
-<Button state={() => isActive() ? 'primary' : 'ghost'} />   // wrong shape
-// ✅ Pass the value directly — the compiler handles reactivity
-<Button state={isActive() ? 'primary' : 'ghost'} />
+**A method in the singular.** The method is `.states()`, the prop is `state`.
+
+**A number in `mode()` with CSS variables on.** A CSS variable keeps the number without a unit. Write the unit:
+
+```ts
+base.theme((t, mode) => ({ padding: mode(8, 12) })) // wrong with CSS variables
+base.theme((t, mode) => ({ padding: mode('8px', '12px') })) // right in both cases
 ```
 
-```tsx
-// ❌ Empty .theme({}) — a no-op that does nothing
-const Button = rs({ name: 'Button', component: Element }).theme({})
-// ✅ Skip .theme() entirely when there are no base styles
-const Button = rs({ name: 'Button', component: Element }).states({ primary: {} })
-```
+**Screen sizes, a list or a `css` template in `mode()` with CSS variables on.** A variable holds one value. Put `mode()` around each value inside, which works without CSS variables too:
 
-```tsx
-// ❌ Singular dimension method name
-rs({ name: 'B', component: Element }).state({ primary: {} })  // .state is not a method
-// ✅ Dimension methods are plural
-rs({ name: 'B', component: Element }).states({ primary: {} }) // prop stays singular: state="primary"
-```
-
-```tsx
-// ❌ Boolean props with the default useBooleans: false
-const rs = rocketstyle()              // useBooleans defaults to false
-const Button = rs({ name: 'B', component: Element }).states({ primary: {} })
-<Button primary />                    // 'primary' is an unknown prop, not a state selector
-// ✅ Use the string prop form (or opt into useBooleans: true)
-<Button state="primary" />
-```
-
-```tsx
-// ❌ Numeric values to mode() under cssVariables — units can't be applied
-.theme((t, mode) => ({ padding: mode(8, 12) }))       // warns: emitted verbatim, no unit
-// ✅ Pass unit-complete (or unitless-valid) values
-.theme((t, mode) => ({ padding: mode('8px', '12px') }))
-```
-
-```tsx
-// ❌ Provider with a `value` prop (React-context muscle memory)
-<Provider value={{ mode: 'dark' }}>...</Provider>     // wrong — there is no `value` prop
-// ✅ Provider takes mode / theme / inversed directly
-<Provider mode="dark">...</Provider>
+```ts
+base.theme((t, mode) => ({ color: mode({ xs: 'red', md: 'red' }, { xs: 'black', md: 'blue' }) })) // wrong with CSS variables
+base.theme((t, mode) => ({ color: { xs: mode('red', 'black'), md: mode('red', 'blue') } })) // right in both cases
 ```
 
 ## API Reference
@@ -561,71 +765,65 @@ const Button = rs({ name: 'B', component: Element }).states({ primary: {} })
 
 | Export | Type | Description |
 | --- | --- | --- |
-| `rocketstyle` (default + named) | `Function` | Factory — `rocketstyle(config?)` returns a `({ name, component }) => RocketStyleComponent` factory. |
-| `Provider` | `Component` | Tree-level theme/mode provider (`{ theme, mode, inversed, provider, children }`). |
-| `context` | `Context` | The raw Pyreon context object backing `Provider`. |
-| `isRocketComponent` | `Function` | Type guard — `true` if a value is a rocketstyle component. |
-| `resolveTheme` | `Function` | `resolveTheme(value)` — resolves a `$rocketstyle` accessor-or-object inside `.styles()` interpolation. |
-| `resolveModeVar` | `Function` | `resolveModeVar(value, mode?)` — resolve a `var(--px-m-…)` mode-pair reference to its raw light/dark value (for non-CSS export targets). |
+| `rocketstyle` (default + named) | `Function` | `rocketstyle(config?)` returns the factory. |
+| `Provider` | `Component` | Lower-level theme and mode provider, see [Provider & Context](#provider-context). |
+| `context` | `Context` | The context behind `Provider`. It is the same one as in `@pyreon/ui-core`. |
+| `isRocketComponent` | `Function` | `true` when a value is a rocketstyle component. |
+| `resolveTheme` | `Function` | `resolveTheme(value)` calls the value when it is a function, and returns it otherwise. For `$rocketstyle` in your own `styled()` components. |
+| `resolveModeVar` | `Function` | `resolveModeVar(value, mode?)` turns the variable of a `mode(light, dark)` pair back into its light or dark value. |
 
 ### `rocketstyle(config?)`
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
-| `config.dimensions` | `Record<string, DimensionValue>` | 5 built-ins | Dimension definition map. |
-| `config.useBooleans` | `boolean` | `false` | Boolean-shorthand props (`true`) vs string props (`false`). |
+| `config.dimensions` | `Record<string, DimensionValue>` | 5 built-ins | The choices: `{ method: 'prop' }` or `{ method: { propName, multi?, transform? } }`. |
+| `config.useBooleans` | `boolean` | `false` | Also accept each value as a boolean prop. |
 
-Returns `({ name, component }) => RocketStyleComponent`. Both `name` and `component` are required.
+Returns the factory `({ name, component }) => RocketStyleComponent`. `factory.withTheme<Theme>()` returns the same factory with typed callbacks.
 
 ### Builder methods
 
-Every method returns a new `RocketStyleComponent` (immutable builder).
+Every method returns a new `RocketStyleComponent`.
 
 | Method | Signature | Description |
 | --- | --- | --- |
-| `.config(opts)` | `(ConfigAttrs) => RocketStyleComponent` | Metadata + provider/consumer/inversed/component-swap. |
-| `.attrs(objOrCb, cfg?)` | `(props \| (props, theme, helpers) => props, { priority?, filter? }) => …` | Inject default props (object or callback form). |
-| `.theme(cb)` | `((theme, mode, css) => styles) \| object => …` | Always-applied base styles (additive). |
-| `.states(cb)` | `((theme, mode, css) => valueMap) \| valueMap => …` | The `state` dimension. |
-| `.sizes(cb)` | same as `.states` | The `size` dimension. |
-| `.variants(cb)` | same as `.states` | The `variant` dimension. |
-| `.multiple(cb)` | same as `.states` | The multi-value `multiple` dimension. |
-| `.modifiers(cb)` | same as `.states` | The multi-value + transform `modifier` dimension. |
-| `.params(mappers)` | `({ [name]: (value, theme, mode) => slice }) => …` | Caller-chosen values: each key becomes a responsive prop typed from its mapper (see [Caller-chosen values](#caller-chosen-values-params)). |
-| `.styles(cb)` | ``((css) => css`…`) => …`` | Raw styler `css` escape hatch. Interpolation fns get `$rocketstyle` + `$rocketstate`. |
-| `.compose(hocs)` | `(Record<string, Hoc \| false \| null>) => …` | Wrap in named HOCs (falsy values skipped). |
-| `.statics(meta)` | `(object) => …` | Attach static metadata (readable on `.meta`). |
+| `.config(opts)` | `(ConfigAttrs) => …` | Name, base component, context, own mode. |
+| `.attrs(objOrCb, cfg?)` | `(props \| (props, theme, helpers) => props, { priority?, filter? }) => …` | Default props. |
+| `.theme(cb)` | `((theme, mode, css) => values) \| values => …` | Values that every instance has. |
+| `.states(cb)` | `((theme, mode, css) => valueMap) \| valueMap => …` | The `state` choice. |
+| `.sizes(cb)` | same as `.states` | The `size` choice. |
+| `.variants(cb)` | same as `.states` | The `variant` choice. |
+| `.multiple(cb)` | same as `.states` | Named looks, one or a list. |
+| `.modifiers(cb)` | same as `.states`, values can be functions | Looks that derive from the merged values. |
+| `.params(mappers)` | `({ [name]: (value, theme, mode) => values }) => …` | Values that the caller picks. |
+| `.styles(cb)` | ``((css) => css`…`) => …`` | Writes the CSS. |
+| `.compose(hocs)` | `(Record<string, Hoc \| false \| null>) => …` | Wrap in other components. |
+| `.statics(meta)` | `(object) => …` | Attach data, available on `.meta`. |
 
 ### Component instance properties
 
 | Property | Type | Description |
 | --- | --- | --- |
-| `IS_ROCKETSTYLE` | `true` | Marker present on every rocketstyle component. |
-| `displayName` | `string` | The configured `name`. |
-| `meta` | `object` | All values attached via `.statics()`. |
-| `__rs_attrs` | `ReadonlyArray<fn>` | The accumulated `.attrs()` callback chain (stable, read-only — used by document-export inspectors). |
+| `IS_ROCKETSTYLE` | `true` | Marks a rocketstyle component. |
+| `displayName` | `string` | The `name` from the factory or `.config()`. |
+| `meta` | `object` | Everything from `.statics()`. |
+| `__rs_attrs` | `ReadonlyArray<fn>` | The `.attrs()` callbacks, read-only. Document export reads them. |
 
 ### Callback argument reference
 
 | Callback | Arguments |
 | --- | --- |
 | `.theme(cb)` | `(theme, mode, css)` |
-| `.states(cb)` / `.sizes(cb)` / `.variants(cb)` | `(theme, mode, css)` |
-| Transform-dimension value fn (`.modifiers`) | `(theme, appTheme, mode, css)` |
-| `.attrs(cb)` | `(props, theme, helpers)` — `helpers = { render, mode, isDark, isLight }` |
-| `.styles(cb)` | `(css)`; interpolation fns receive `{ $rocketstyle, $rocketstate }` |
+| `.states(cb)` and all other dimensions | `(theme, mode, css)` |
+| Function value in `.modifiers()` | `(current, theme)`, where `current` holds the values merged so far |
+| Function in `.params()` | `(value, theme, mode)` |
+| `.attrs(cb)` | `(props, theme, helpers)`, where `helpers` is `{ mode, isDark, isLight }` |
+| `.styles(cb)` | `(css)`; functions in the template receive `{ $rocketstyle, $rocketstate, ...props }` |
 
-Here `mode` is the `mode(light, dark)` helper that returns the value matching the active theme mode.
+`mode` is the `mode(light, dark)` function. Only in `helpers` it is the text `'light'` or `'dark'`.
 
-## Key Features
+## Next
 
-- Multi-dimensional style composition — `state` × `size` × `variant` (+ multi/transform/custom dimensions) compose multiplicatively instead of by enumeration.
-- Auto-generated props from dimension definitions, with string (`useBooleans: false`, default) or boolean (`useBooleans: true`) prop styles.
-- Always-applied base via `.theme()`; per-value slices via dimension methods; raw escape hatch via `.styles()`.
-- Built-in dark/light support through the `mode(light, dark)` callback helper.
-- Nested pseudo-state objects (`hover` / `focus` / `active` / `disabled` / `pressed` / `readOnly`).
-- Tree-level defaults via `Provider` and component-to-component pseudo-state via `.config({ provider, consumer })`.
-- Built on `@pyreon/styler` — scoped, deduplicated, SSR-safe CSS with CSS-variables mode support.
-- Immutable chainable builder — every method returns a new component, so bases fork cleanly into variants.
-- Full TypeScript inference — dimension props are typed from the definitions, no manual annotations.
-- Opt-in compile-time collapse (`pyreon({ collapse: true })`) flattens literal-prop call sites into a single `cloneNode`.
+- [Build a design system](/docs/guides/styling-theming): the theme, a base and a button in a whole app
+- [UI Core](/docs/ui-core): `PyreonUI`, the colour mode and CSS variables
+- [Unistyle](/docs/unistyle): all property names and how screen sizes work

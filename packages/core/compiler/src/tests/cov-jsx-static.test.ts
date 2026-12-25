@@ -21,6 +21,33 @@ describe('jsx.ts — static JSX expression children hoist to module scope', () =
     expect(out).toContain('const _$h0 = /*@__PURE__*/ <span id="a" />')
   })
 
+  // A component's name is bound where the element is written, not at module
+  // scope. Loaded and mounted: runtime-dom's compiled-hoist-dom-only.test.tsx.
+  it.each([
+    '<Icon />',
+    '<Icon size="s" />',
+    '<Icon>t</Icon>',
+    '<ui.Icon />',
+    '<ui.icon />',
+    '<_icon />',
+    '<$icon />',
+    '<><Icon /></>',
+    '<span><Icon /></span>',
+    '<span hidden><b>t</b><><Icon /></></span>',
+    '<Icon><span>t</span></Icon>',
+  ])('never hoists a component, at any level: %s', (inner) => {
+    for (const use of [HOST(inner), `export const A = () => <Box>{${inner}}</Box>`, `export const A = () => <>{${inner}}</>`]) {
+      const out = bothAgree(use)
+      expect(out).not.toContain('_$h0')
+      // The elements around it can become templates; the component stays in place.
+      expect(out).toContain(/<[\w$.]*icon/i.exec(inner)![0])
+    }
+  })
+
+  it.each(['<svg:a />', '<my-icon />', '<span><my-icon /></span>'])('still hoists a DOM name: %s', (inner) => {
+    expect(bothAgree(HOST(inner))).toContain(`const _$h0 = /*@__PURE__*/ ${inner};`)
+  })
+
   it('hoists a FRAGMENT whose children are all static', () => {
     expect(hoisted(HOST('<><span/>t</>'))).toBe(true)
   })

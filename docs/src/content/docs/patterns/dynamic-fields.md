@@ -51,10 +51,12 @@ Index-based keys defeat the whole design: moving item 0 to index 2 means every i
 ## Anti-pattern
 
 ```tsx
-// BROKEN — index-based key scrambles focus on reorder
+// The position is not an identity: after a reorder, a row belongs to another item.
+const numbered = computed(() => tags.items().map((item, index) => ({ item, index })))
+
 const BadList = () => (
-  <For each={tags.items()} by={(_, i) => i}>
-    {(item) => <input value={item.value()} />}
+  <For each={numbered()} by={(entry) => entry.index}>
+    {(entry) => <input value={entry.item.value()} />}
   </For>
 )
 ```
@@ -63,14 +65,14 @@ const BadList = () => (
 function Bad() {
   // BROKEN — stored items array at setup, loses reactivity
   const items = tags.items()
-  return <For each={items}>{() => null}</For>
+  return <For each={items} by={(tag) => tag.key}>{(tag) => <li>{tag.value()}</li>}</For>
 }
 
 function Good() {
   // Correct — read inside a reactive scope
   return (
-    <For each={tags.items()} by={(i) => i.key}>
-      {() => null}
+    <For each={tags.items()} by={(tag) => tag.key}>
+      {(tag) => <li>{tag.value()}</li>}
     </For>
   )
 }

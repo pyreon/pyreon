@@ -19,6 +19,7 @@ import {
   type CompilerPlugin,
   type DeclEmitter,
   type ExtDecl,
+  type MemberCallLowering,
   type TypeIR,
 } from '@pyreon/native-compiler/plugin-api'
 
@@ -197,6 +198,7 @@ const NATIVE_OPTION: Record<string, { readonly matches?: (v: unknown) => boolean
   replace: { matches: (v) => v === true, why: 'native writes always replace the current entry (no history push)' },
   arrayFormat: { matches: (v) => v === 'comma', why: "native lists use the comma format (`?tags=a,b`)" },
   onChange: { why: 'native bindings have no external-change callback; read the binding in an effect instead' },
+  resets: { why: 'a native write changes its own parameter only; set the others back by hand' },
   clearOnDefault: { matches: () => true, why: '' },
 }
 
@@ -206,7 +208,7 @@ function reportIgnoredOptions(ctx: Parameters<CallRecognizer>[1], name: string, 
   const obj = ctx.resolveStatic(node) as AnyNode | undefined
   if (obj?.type !== 'ObjectExpression') {
     ctx.report(
-      `${where}: the options are not an inline object, so they cannot be checked at build time and are NOT applied natively (serialize / deserialize / debounceMs / replace: false / arrayFormat: 'repeat' / onChange). Write them inline, or keep the call behind a \`<Web>\` escape hatch.`,
+      `${where}: the options are not an inline object, so they cannot be checked at build time and are NOT applied natively (serialize / deserialize / debounceMs / replace: false / arrayFormat: 'repeat' / resets / onChange). Write them inline, or keep the call behind a \`<Web>\` escape hatch.`,
     )
     return
   }
@@ -250,7 +252,7 @@ const recognizeUrlState: CallRecognizer = (_call, ctx) => {
     // Dropping the declaration silently left every later reference pointing at a binding that no longer existed, so
     // both targets failed to compile with nothing naming the cause.
     ctx.report(
-      `const ${name} = useUrlState(…) needs a statically-known key: an inline string, or a module-scope \`const\` holding one. The key is BAKED into the native emit (there is no runtime key lookup in the lowered value), so a computed or imported key cannot be resolved at build time. Move the key into a module-scope const in this file, or keep the call behind a \`<Web>\` escape hatch.`,
+      `const ${name} = useUrlState(…) needs a statically-known key: an inline string, or a module-scope \`const\` holding one. The key is BAKED into the native emit (there is no runtime key lookup in the lowered value), so a computed or imported key cannot be resolved at build time. Move the key into a module-scope const in this file, or keep the call behind a \`<Web>\` escape hatch. The forms that make several cells at once (\`useUrlState(search)\` with a schema, \`useUrlState({ page: 1 })\` with defaults) are not lowered: give each parameter its own call, \`const page = useUrlState('page', 1)\`.`,
     )
     return null
   }
@@ -321,6 +323,23 @@ const urlStateDecl: DeclEmitter = {
   },
 }
 
+/** `page.reset()` / `page.remove()`: both take the parameter out of the query, and the binding reads its default. */
+const clearCall: MemberCallLowering = {
+  swift: (call, ctx) => (call.receiver.type === DECL_TYPE ? `${ctx.ident(call.receiver.name)}.clear()` : undefined),
+  kotlin: (call, ctx) => (call.receiver.type === DECL_TYPE ? `${ctx.ident(call.receiver.name)}.clear()` : undefined),
+}
+
+const reportUpdate: MemberCallLowering['swift'] = (call, ctx) => {
+  if (call.receiver.type === DECL_TYPE) {
+    const { name } = call.receiver
+    ctx.warnOnce(
+      `\`${name}.update(…)\` on a \`useUrlState\` cell has no native lowering, so the native build does not compile. Write the new value: \`${name}.set(${name}() + 1)\`.`,
+    )
+  }
+
+  return undefined
+}
+
 /**
  * The `@pyreon/url-state` native plugin. Shipped by `@pyreon/url-state` itself and discovered from its manifest
  * (`pyreon.native.plugin`) when a source file imports the package.
@@ -330,5 +349,6 @@ export const urlStatePlugin: CompilerPlugin = Object.freeze({
   apiVersion: 2,
   modules: Object.freeze([URL_STATE_PLUGIN_NAME]),
   calls: Object.freeze({ useUrlState: recognizeUrlState }),
+  memberCalls: Object.freeze({ reset: clearCall, remove: clearCall, update: { swift: reportUpdate, kotlin: reportUpdate } }),
   decls: Object.freeze({ [DECL_TYPE]: urlStateDecl }),
 })

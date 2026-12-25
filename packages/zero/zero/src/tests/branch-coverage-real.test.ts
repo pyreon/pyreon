@@ -147,12 +147,12 @@ describe('rateLimitMiddleware — limit + responses', () => {
     expect(ctx.headers.get('X-RateLimit-Limit')).toBeNull()
   })
 
-  it('custom keyFn is used (line 128 fallback also tested via no headers)', () => {
+  it('custom key is used (line 128 fallback also tested via no headers)', () => {
     let keyFnCalls = 0
     const mw = rateLimitMiddleware({
       max: 5,
       windowMs: 60_000,
-      keyFn: (ctx) => {
+      key: (ctx) => {
         keyFnCalls++
         return `custom-${ctx.path}`
       },

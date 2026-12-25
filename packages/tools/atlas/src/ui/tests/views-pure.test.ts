@@ -25,6 +25,7 @@ describe('describeLockedValue', () => {
     expect(describeLockedValue([1, 2, 3, 4])).toBe('[4 items]')
     expect(describeLockedValue(h('div', null))).toBe('<element>')
     expect(describeLockedValue({ a: 1 })).toBe('{"a":1}')
+    expect(describeLockedValue(JSON.parse('{"type":"b","props":{}}'))).toBe('{"type":"b","props":{}}')
     expect(describeLockedValue({ long: 'x'.repeat(80) })).toMatch(/…$/)
     const cyclic: Record<string, unknown> = {}
     cyclic.self = cyclic

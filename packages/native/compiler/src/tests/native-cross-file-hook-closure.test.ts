@@ -222,14 +222,9 @@ export function App() {
     expect(p.out('swift', 'src/App.tsx').code).toContain('PyreonStore_auth.shared.token')
   })
 
-  it('an alias no config resolves is named without claiming the build fails', () => {
-    const w = warningsOf({ 'Shared.tsx': SHARED, 'App.tsx': APP.replace("'./Shared'", "'@/stores/auth'") }, 'App.tsx')
-    for (const target of ['swift', 'kotlin'] as const) {
-      const hits = named(w[target], 'useAuth')
-      expect(hits, target).toHaveLength(1)
-      expect(hits[0]).toContain('could not resolve')
-      expect(hits[0]).not.toContain('so the build fails')
-    }
+  it('an alias no config resolves stops the build, and says where an alias is declared', () => {
+    const files = { 'Shared.tsx': SHARED, 'App.tsx': APP.replace("'./Shared'", "'@/stores/auth'") }
+    expect(() => warningsOf(files, 'App.tsx')).toThrow("`useAuth` cannot be read: '@/stores/auth' was not found (a path alias has to be in the `paths` of tsconfig.json)")
   })
 
   it('a namespace import (`auth.useAuth()`) is named by the namespace', () => {

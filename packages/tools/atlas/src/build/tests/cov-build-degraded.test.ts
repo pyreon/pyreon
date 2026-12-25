@@ -130,7 +130,7 @@ describe('when the tools are not installed', () => {
       throw new Error('Cannot find package')
     })
     await expect(buildStatic({ cwd: root, out: 'dist' })).rejects.toThrow(
-      /atlas build needs Vite[\s\S]*bun add -d vite @pyreon\/vite-plugin @pyreon\/zero/,
+      /atlas build needs Vite[\s\S]*bun add -D vite @pyreon\/vite-plugin @pyreon\/zero/,
     )
   }, 300_000)
 

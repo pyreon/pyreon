@@ -1,6 +1,9 @@
 import { basename, join, relative, resolve, sep } from 'node:path'
 import { EDGE_SERVER_SUBDIR } from './contract'
 
+/** The list of prerendered paths for a server and its adapter, in the output folder. */
+export const PRERENDERED_PATHS = '_pyreon-ssg-paths.json'
+
 /**
  * Stage a built directory tree so its contents end up at `dest`, correctly
  * handling the zero SSR-plugin layout where adapters receive
@@ -118,9 +121,30 @@ export async function stageClientThenServer(
 ): Promise<void> {
   const serverSrc = join(options.serverEntry, '..')
   await materialize(options.clientOutDir, layout.clientDest, {
-    // `.vite/` holds Vite's build manifest (an internal module graph); it is
-    // never part of the deployed client, whoever enabled it.
-    preserve: [basename(serverSrc), EDGE_SERVER_SUBDIR, '.vite', ...(layout.preserve ?? [])],
+    // `.vite/` holds Vite's build manifest (an internal module graph), and the
+    // list of prerendered paths is for the adapter and the server: neither is part
+    // of the deployed client, whose files are all served.
+    preserve: [
+      basename(serverSrc),
+      EDGE_SERVER_SUBDIR,
+      '.vite',
+      PRERENDERED_PATHS,
+      ...(layout.preserve ?? []),
+    ],
   })
   await materialize(serverSrc, layout.serverDest)
+}
+
+/**
+ * Put the list of prerendered paths beside the server that reads it at boot
+ * (Node, Bun).
+ */
+export async function stagePrerenderedPaths(outDir: string, serverDest: string): Promise<void> {
+  const { cp, rm } = await import('node:fs/promises')
+  const target = join(serverDest, PRERENDERED_PATHS)
+  // One from an earlier build must not stay when this build has none.
+  await rm(target, { force: true })
+  await cp(join(outDir, PRERENDERED_PATHS), target).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT') throw error
+  })
 }

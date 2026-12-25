@@ -15,9 +15,25 @@ It deliberately owns **no cache, no dedup-by-key, and no reactive container** �
 
 ## Installation
 
-```bash
-pyreon add @pyreon/http
+:::code-group
+
+```bash [npm]
+npm install @pyreon/http
 ```
+
+```bash [bun]
+bun add @pyreon/http
+```
+
+```bash [pnpm]
+pnpm add @pyreon/http
+```
+
+```bash [yarn]
+yarn add @pyreon/http
+```
+
+:::
 
 ## Quick start
 
@@ -214,7 +230,7 @@ stream.lastEventId()                   // persist it to resume later
   and the attempt number. Merge `ctx.headers` into the request —
   `streamHeaders(callHeaders, ctx.headers)` does that for any header shape.
 - **Reconnection (SSE)**: a dropped connection, a 408 / 429 or a 5xx is retried
-  with exponential backoff (`reconnect: { attempts: 5, delay: 1000, maxDelay: 30000 }`),
+  with exponential backoff (`reconnect: { attempts: 5, delayMs: 1000, maxDelayMs: 30000 }`),
   resuming with `Last-Event-ID`; a server `retry:` sets the delay, any other
   4xx is final, and the attempt budget resets once an event arrives. A clean
   end finishes the stream unless `reconnect: { onEnd: true }` (what
@@ -281,6 +297,8 @@ const api = createHttp({
 })
 ```
 
+Put `bearer()` after every middleware that changes `request.url`, in most clients last: it compares the URL it is given with `baseUrl`, so the token goes along when a later middleware rewrites the URL.
+
 ## Defaults, and why
 
 | Concern | Default | Why |
@@ -298,7 +316,7 @@ RequestError                  base — catch this to cover everything
 ├── HttpError                 non-2xx (carries .status, .response, the decoded .body, .matched)
 │   ├── ClientError           4xx
 │   └── ServerError           5xx
-├── TimeoutError              exceeded `timeout`
+├── TimeoutError              exceeded `timeoutMs`
 ├── AbortError                cancelled — never retry, never report
 ├── NetworkError              failed before a response
 ├── ParseError                body did not decode
@@ -313,12 +331,12 @@ RequestError                  base — catch this to cover everything
 
 The request's signal says which one happened, the way `AbortSignal.timeout()` does.
 
-- **Timeout.** The client's `timeout` aborts `req.signal` with the request's own `TimeoutError`. The default transport rejects with that same object and the caller receives it, so a middleware can map a timeout to the app's own error before the caller sees it. A timeout on the caller's own signal (`AbortSignal.timeout(ms)`, or any abort reason named `TimeoutError`) is a timeout too: the request settles with a `TimeoutError` whose `timeout` is `undefined` and whose `cause` is that reason. A timeout never ends as a silent `AbortError`.
+- **Timeout.** The client's `timeoutMs` aborts `req.signal` with the request's own `TimeoutError`. The default transport rejects with that same object and the caller receives it, so a middleware can map a timeout to the app's own error before the caller sees it. A timeout on the caller's own signal (`AbortSignal.timeout(ms)`, or any abort reason named `TimeoutError`) is a timeout too: the request settles with a `TimeoutError` whose `timeoutMs` is `undefined` and whose `cause` is that reason. A timeout never ends as a silent `AbortError`.
 - **Cancellation.** Any other `controller.abort(reason)` leaves `reason` on `req.signal.reason` unchanged, and the request settles with an `AbortError`.
 - **Which errors are re-labelled.** The default transport (`createFetchTransport`) never reports an abort as a `NetworkError`. The client re-labels only the failure the abort itself produced: the signal's reason, or an abort-shaped rejection. A custom transport that rejects with its own error while the signal is aborted (its own `NetworkError`, say) is passed through unchanged, and so is an error a middleware mapped the abort to.
 - **`retry()`** replays neither, because the timeout covers the whole call, backoff included. A mapper below `retry()` works too: retry rethrows the mapped error without a replay.
 - **`dedupe()`** settles each caller itself, on that caller's own signal, and aborts the shared request with an `AbortError` once every caller has left. A mapper **below** `dedupe()` never sees a caller's timeout or cancellation, so put error mappers first in `use`, above `dedupe()`.
-- **On iOS and Android** the timeout covers the whole call too, as here: one deadline around the whole middleware chain, so every attempt `retry` makes and every backoff wait count against it, and when it passes the attempt in flight is cancelled and the call fails with a `TimeoutError` (the native `PyreonHttpTimeoutError`, with this message and name). The native `retry` never replays it. The default is the web's, 30 seconds, also for an endpoint that never sets `timeout`: on iOS that value used to be Apple's IDLE timeout (a long upload or download that kept transferring went on past it), and is now a hard deadline for the whole call. Give a long transfer a longer `timeout` (`timeout: 300_000`), or `timeout: false` for none. Android already cut each attempt at the deadline (OkHttp's `callTimeout`).
+- **On iOS and Android** the timeout covers the whole call too, as here: one deadline around the whole middleware chain, so every attempt `retry` makes and every backoff wait count against it, and when it passes the attempt in flight is cancelled and the call fails with a `TimeoutError` (the native `PyreonHttpTimeoutError`, with this message and name). The native `retry` never replays it. The default is the web's, 30 seconds, also for an endpoint that never sets `timeoutMs`: on iOS that value used to be Apple's IDLE timeout (a long upload or download that kept transferring went on past it), and is now a hard deadline for the whole call. Give a long transfer a longer `timeoutMs` (`timeoutMs: 300_000`), or `timeoutMs: false` for none. Android already cut each attempt at the deadline (OkHttp's `callTimeout`).
 
 ```ts
 const appErrors: HttpMiddleware = async (req, next) => {
@@ -387,11 +405,24 @@ export const api = createHttp({ baseUrl: '/api', use: [forwardHeaders(['cookie']
 runWithRequest(ctx.req, () => render(ctx))
 ```
 
-Backed by `AsyncLocalStorage`, not a module-level variable — concurrent renders each see only their own request. (A shared slot forwards one user's session cookie into another user's render.)
+Backed by `AsyncLocalStorage`, not a module-level variable — concurrent renders each see only their own request. (A shared slot forwards one user's session cookie into another user's render.) Outside a render of `@pyreon/runtime-server`, a module-level `computed` over the ambient request is evaluated on every read; inside one it has one value per request.
 
-A relative URL resolves against the **inbound request's origin**. On a self-hosted server that origin comes from the client's `Host` header unless you pin it: set `ORIGIN=https://example.com` for zero's node, bun and deno runners (or pass `runWithRequest` a request whose URL you built from your own configured origin). Otherwise a request with `Host: 127.0.0.1:6379` turns `api.get('/users')` into a request to that internal address, rendered back to the caller.
+A relative URL resolves against the **inbound request's origin**. Set `ORIGIN` to your app's own address (`ORIGIN=https://example.com`). Relative URLs on the server go to that host. Zero's node, bun and deno runners read it. With a server of your own, pass `runWithRequest` a request whose URL you built from your configured address.
 
 `forwardHeaders` requires an **explicit allowlist** and **stops at the origin boundary by default**, so pointing `baseUrl` at a third party cannot leak cookies there. Pass `{ crossOrigin: true }` only when the other origin is yours.
+
+On a redirect to another origin `fetch` drops `authorization` and `cookie`, but not a header of your own such as `x-api-key`. Forward one only to an API you trust, or do not follow redirects:
+
+```ts
+import { createFetchTransport, createHttp } from '@pyreon/http'
+
+const api = createHttp({
+  baseUrl: '/api',
+  use: [forwardHeaders(['x-api-key'])],
+  // A redirect is now an `HttpError`: status 302 on the server, 0 in a browser.
+  transport: createFetchTransport((url, init) => fetch(url, { ...init, redirect: 'manual' })),
+})
+```
 
 ## Testing
 
@@ -423,7 +454,7 @@ The client covers the common path; these are the building blocks underneath it.
 | `getAmbientRequest()` / `resolveAgainstAmbientOrigin(url)` | `@pyreon/http` | Read the in-scope SSR request, and resolve a relative URL against its origin. |
 | `bearer` / `refresh` / `dedupe` / `logger` / `retry` / `forwardHeaders` | `@pyreon/http/middleware` | The shipped middleware (see Middleware above). |
 | `toQueryOptions(client, path, options?)` | `@pyreon/http/query` | `{ queryKey, queryFn }` for an ad-hoc GET without declaring an endpoint. |
-| `runWithRequest(request, fn)` / `getRequest()` | `@pyreon/http/server` | Run code with an ambient request, and read it back. |
+| `runWithRequest(request, fn)` | `@pyreon/http/server` | Run code with an ambient request; `getAmbientRequest()` reads it. |
 | `isRetryableStreamError(error)` | `@pyreon/http/stream` | The default `shouldRetry` of a stream's reconnect policy. |
 
 ## Multiplatform
@@ -446,7 +477,7 @@ const api = createHttp({
 })
 ```
 
-`bearer`, `retry` and `logger` lower to the native `PyreonHttpMiddleware` onion that the `useFetch` and `useQuery` harnesses apply around every request, in array order, with the web semantics: the same backoff (exponential, equal jitter — a delay drawn from half to all of the step — capped at 20 s, then `maxDelay`), `Retry-After` in seconds or as an HTTP date, the idempotent-methods default, a nil or empty token sending no header, the `baseUrl` origin boundary, and a `logger` line that is silent outside a debug build unless `production: true`. A differential test runs the web middleware and both native runtimes on the same inputs and requires identical attempts, headers, waits and log lines. `forwardHeaders` lowers to nothing — on a client there is no inbound request to forward from, exactly as in a browser.
+`bearer`, `retry` and `logger` lower to the native `PyreonHttpMiddleware` onion that the `useFetch` and `useQuery` harnesses apply around every request, in array order, with the web semantics: the same backoff (exponential, equal jitter — a delay drawn from half to all of the step — capped at 20 s, then `maxDelayMs`), `Retry-After` in seconds or as an HTTP date, the idempotent-methods default, a nil or empty token sending no header, the `baseUrl` origin boundary, and a `logger` line that is silent outside a debug build unless `production: true`. A differential test runs the web middleware and both native runtimes on the same inputs and requires identical attempts, headers, waits and log lines. `forwardHeaders` lowers to nothing — on a client there is no inbound request to forward from, exactly as in a browser.
 
 What keeps a client's calls on the web, each with a warning naming the entry: `refresh`, `dedupe`, a custom middleware function, a `backoff` or `log` callback, a non-literal option, a `use` that is not an array literal, and a `bearer` token that reads a file-scope `signal()` (which does not exist natively — keep the token in a store). `useStream`, an awaited endpoint call (`PyreonHttp.call`) and `useMutation` refuse a client with middleware by name rather than sending a request without it. Two native differences are disclosed: on Android, `logger()` cannot see the app's `BuildConfig`, so it logs unless you set `PyreonHttpPipelineEnv.debugBuild = BuildConfig.DEBUG` at startup; and a request body is always replayable natively, so the web's one-shot-stream exception to retry does not arise.
 
@@ -461,7 +492,7 @@ const saveProfile = api.endpoint('PUT /profile/:id')
 
 function SignIn() {
   const email = signal('')
-  const save = useMutation<Profile>(saveProfile.mutation())
+  const save = useMutation(saveProfile.mutation())
 
   const submit = async () => {
     // Lowers to PyreonHttp.call: a non-2xx rejects with HttpError and ends the handler here.

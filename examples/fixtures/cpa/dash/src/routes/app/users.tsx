@@ -1,20 +1,17 @@
-import { For, onMount } from '@pyreon/core'
+import { For } from '@pyreon/core'
 import { useHead } from '@pyreon/head'
-import { signal } from '@pyreon/reactivity'
+import { useLoaderData } from '@pyreon/router'
 
-import { listUsers, type User } from '../../lib/db'
 import { formatDate } from '../../lib/format'
+import type { User } from '../../lib/models'
 
 export const meta = { title: 'Users' }
 
 export default function Users() {
   useHead({ title: meta.title })
 
-  const users = signal<User[]>([])
-
-  onMount(() => {
-    void listUsers().then((u) => users.set(u))
-  })
+  // Loaded on the server by `users.server.ts`.
+  const data = useLoaderData<{ users: User[] }>()
 
   return (
     <>
@@ -34,7 +31,7 @@ export default function Users() {
         </thead>
         <tbody>
           <For
-            each={users()}
+            each={() => data().users}
             by={(u) => u.id}
           >
             {(u) => (

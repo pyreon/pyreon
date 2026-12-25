@@ -10,7 +10,7 @@ import { _setStreamFlushBytes } from '../internal'
 
 async function chunks(v: ReturnType<typeof h>): Promise<{ out: string[]; at: number[] }> {
   const t0 = Date.now()
-  const r = renderToStream(v).getReader()
+  const r = renderToStream(v).pipeThrough(new TextDecoderStream()).getReader()
   const out: string[] = []
   const at: number[] = []
   for (;;) {
@@ -56,10 +56,12 @@ describe('renderToStream — output batching', () => {
 
   for (const n of [0, 3, 50, 400]) {
     it(`concatenated output is byte-identical to unbatched (${n} rows)`, async () => {
+      // Far from the 1 ms of the inline part: the order of the parts is the same in both renders, on a busy machine too.
+      const ms = 40
       _setStreamFlushBytes(0)
-      const plain = await chunks(page(n, 5))
+      const plain = await chunks(page(n, ms))
       _setStreamFlushBytes(4096)
-      const batched = await chunks(page(n, 5))
+      const batched = await chunks(page(n, ms))
       expect(batched.out.join('')).toBe(plain.out.join(''))
       expect(batched.out.length).toBeLessThan(plain.out.length)
     })
@@ -82,9 +84,13 @@ describe('renderToStream — output batching', () => {
     expect(b).toBeGreaterThan(a)
   })
 
+  // The one exception is the closing marker of the list, a comment with the key
+  // of every row: it is whole in one chunk, however long it is.
   it('caps a chunk near the threshold on a large synchronous page', async () => {
     const { out } = await chunks(page(2000, 1))
     expect(out.length).toBeGreaterThan(5)
-    for (const c of out.slice(0, -1)) expect(c.length).toBeLessThan(4096 + 512)
+    const marker = `<!--/pyreon-for:${Array.from({ length: 2000 }, (_, i) => i).join(' ')}-->`
+    expect(out.filter((c) => c.includes(marker))).toHaveLength(1)
+    for (const c of out.slice(0, -1)) expect(c.replace(marker, '').length).toBeLessThan(4096 + 512)
   })
 })

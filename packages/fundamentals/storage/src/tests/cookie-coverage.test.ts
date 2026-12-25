@@ -98,10 +98,10 @@ describe('useCookie — full coverage', () => {
     sig.direct(() => {})
   })
 
-  it('handles custom serializer/deserializer', () => {
+  it('handles custom serialize/deserialize', () => {
     const sig = useCookie('custom-ser', new Date('2025-01-01'), {
-      serializer: (d) => d.toISOString(),
-      deserializer: (s) => new Date(s),
+      serialize: (d) => d.toISOString(),
+      deserialize: (s) => new Date(s),
     })
     expect(sig()).toEqual(new Date('2025-01-01'))
   })

@@ -131,8 +131,8 @@ export type { LocalePack } from './engine/locale'
 export type { A11yInput, ChartMessages } from './engine/a11y'
 
 // Theme.
-export { ChartThemeProvider, chartThemes, useChartTheme } from './engine/theme'
-export type { ChartThemeMode, ChartThemeProviderProps } from './engine/theme'
+export { ChartThemeProvider, chartThemes, provideChartTheme, useChartTheme } from './engine/theme'
+export type { ChartThemeOptions, ChartThemeProviderProps } from './engine/theme'
 export { palettes } from './engine/palettes'
 export type { ChartTheme } from './engine/render'
 

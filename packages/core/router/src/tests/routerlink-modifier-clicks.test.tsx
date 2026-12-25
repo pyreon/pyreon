@@ -1,11 +1,11 @@
 /**
- * `RouterLink` — the clicks it must NOT intercept.
+ * `Link` — the clicks it must NOT intercept.
  *
  * `handleClick` bails before `preventDefault` for modifier and non-primary
  * clicks, so the browser's own open-in-new-tab / open-in-new-window behaviour
  * survives. That bail had no test: the existing modifier-click spec in
  * `link-dx.test.ts` exercises the dev-warning document listener, not
- * RouterLink's own handler, and the browser suite's click specs are all plain
+ * Link's own handler, and the browser suite's click specs are all plain
  * primary clicks.
  *
  * The gap matters because the failure is one users hit constantly and report
@@ -19,7 +19,7 @@
  */
 import { h } from '@pyreon/core'
 import { mount } from '@pyreon/runtime-dom'
-import { createRouter, RouterLink, RouterProvider } from '../index'
+import { createRouter, Link, RouterProvider } from '../index'
 import { setActiveRouter } from '../router'
 import type { RouteRecord, RouterInstance } from '../types'
 
@@ -38,7 +38,7 @@ function setup(mode: 'history' | 'hash' = 'history'): {
   const link = (props: Record<string, unknown>): HTMLAnchorElement => {
     const el = document.createElement('div')
     document.body.appendChild(el)
-    mount(h(RouterProvider, { router }, h(RouterLink, props, 'Go')), el)
+    mount(h(RouterProvider, { router }, h(Link, props, 'Go')), el)
     return el.querySelector('a')!
   }
   return { router, link }
@@ -55,7 +55,7 @@ afterEach(() => {
   document.body.innerHTML = ''
 })
 
-describe('RouterLink — modifier and non-primary clicks are left to the browser', () => {
+describe('Link — modifier and non-primary clicks are left to the browser', () => {
   // Each of these is a real gesture with an established meaning. Intercepting
   // any of them replaces the user's intent with an in-place navigation.
   for (const [label, init] of [
@@ -78,7 +78,7 @@ describe('RouterLink — modifier and non-primary clicks are left to the browser
   }
 
   test('a PLAIN primary click IS intercepted — the control case', () => {
-    // Without this the six specs above pass against a RouterLink that never
+    // Without this the six specs above pass against a Link that never
     // intercepts anything, which is not the contract.
     const { link } = setup()
     const a = link({ to: '/about' })
@@ -97,7 +97,7 @@ describe('RouterLink — modifier and non-primary clicks are left to the browser
   })
 })
 
-describe('RouterLink — replace vs push', () => {
+describe('Link — replace vs push', () => {
   // Both arms of the same `if`; only the push side had coverage. Asserting
   // WHICH method is called rather than the resulting path is deliberate:
   // happy-dom does not model the history stack, so a path assertion would
@@ -129,14 +129,14 @@ describe('RouterLink — replace vs push', () => {
   })
 })
 
-describe('RouterLink — prefetch never reaches across origins', () => {
+describe('Link — prefetch never reaches across origins', () => {
   test('hovering an EXTERNAL link does not prefetch', () => {
     // `triggerPrefetch` bails on `!isInternal()`. Without the bail, hovering a
     // link to another site issues a request to that site — the user never
     // asked for it, and it leaks their interest in the destination.
     const { router, link } = setup()
     const before = router._loaderCache.size
-    const a = link({ to: 'https://example.test/page', prefetch: 'hover' })
+    const a = link({ to: 'https://example.test/page', prefetch: 'intent' })
     a.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false }))
     expect(router._loaderCache.size, 'no prefetch may be issued for an external URL').toBe(before)
   })

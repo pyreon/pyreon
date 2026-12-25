@@ -3,7 +3,7 @@ import { useCamera } from '../useCamera'
 
 describe('useCamera', () => {
   it('is available when there is a DOM', () => {
-    expect(useCamera().isAvailable()).toBe(true)
+    expect(useCamera().supported()).toBe(true)
   })
 
   it('asks the browser for the CAMERA, not the gallery', async () => {

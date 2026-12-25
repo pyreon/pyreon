@@ -221,7 +221,8 @@ mount(<App />, document.getElementById("app")!)
 
 ```typescript
 // PyreonUI — unified provider (replaces 3 separate providers)
-import { PyreonUI, useMode } from "@pyreon/ui-core"
+import { useColorMode } from "@pyreon/core"
+import { PyreonUI } from "@pyreon/ui-core"
 import { enrichTheme } from "@pyreon/unistyle"
 
 const theme = enrichTheme({ colors: { primary: "#3b82f6" } })
@@ -233,7 +234,7 @@ const App = () => (
 )
 
 // Read resolved mode anywhere:
-const mode = useMode()  // "light" | "dark" (reactive signal)
+const mode = useColorMode()  // () => "light" | "dark"; call it in setup, mode() anywhere
 ```
 
 ## Zero features
@@ -367,7 +368,7 @@ const auth: RouteMiddleware = async (ctx) => { ctx.data.user = await getUser(ctx
 | @pyreon/state-tree | model, getSnapshot, applySnapshot, onPatch, applyPatch | Structured reactive state tree |
 | @pyreon/form | useForm, useField, useFieldArray, useWatch, FormProvider | Signal-based forms |
 | @pyreon/validation | zodSchema, valibotSchema, arktypeSchema | Schema adapters for forms |
-| @pyreon/query | useQuery, useMutation, useInfiniteQuery, useSuspenseQuery, useSubscription, useSSE | TanStack Query adapter |
+| @pyreon/query | useQuery, useMutation, useInfiniteQuery, useQueries, useSubscription, useSSE | TanStack Query adapter |
 | @pyreon/table | useTable, flexRender | TanStack Table adapter |
 | @pyreon/virtual | useVirtualizer, useWindowVirtualizer | TanStack Virtual adapter |
 | @pyreon/i18n | createI18n, I18nProvider, useI18n, Trans | Reactive i18n |
@@ -383,7 +384,7 @@ const auth: RouteMiddleware = async (ctx) => { ctx.data.user = await getUser(ctx
 | @pyreon/rx | filter, map, sortBy, groupBy, keyBy, uniqBy, take, skip, last, chunk, flatten, find, mapValues, count, sum, min, max, average, distinct, scan, combine, debounce, throttle, search, pipe | Signal-aware reactive transforms |
 | @pyreon/toast | toast, toast.success, toast.error, toast.warning, toast.info, toast.loading, toast.update, toast.dismiss, toast.promise, Toaster | Toast notifications |
 | @pyreon/url-state | useUrlState | URL-synced reactive state |
-| @pyreon/ui-core | config, init, PyreonUI, useMode, Provider, get, set, merge, omit, pick, compose | UI config engine + unified provider |
+| @pyreon/ui-core | config, init, PyreonUI, Provider, get, set, merge, omit, pick, compose | UI config engine + unified provider |
 | @pyreon/styler | styled, css, keyframes, createGlobalStyle, ThemeContext, useTheme | CSS-in-JS |
 | @pyreon/unistyle | responsive breakpoints, CSS property mappings, unit utilities, enrichTheme | CSS utilities |
 | @pyreon/hooks | useHover, useFocus, useBreakpoint, useElementSize, useFocusTrap, useMediaQuery, useScrollLock, useClipboard, useDialog, useTimeAgo, useOnline, useEventListener, useInfiniteScroll, 26+ more | Signal-based hooks |
@@ -489,11 +490,11 @@ const Page = (props: { items: { id: number; name: string }[]; loggedIn: () => bo
 )
 
 // Props utilities — preserve reactivity
-const Button = (props: { class?: string; size?: string; onClick: () => void; children: any }) => {
-  const [local, rest] = splitProps(props, ["class", "size"])
+const Button = (props: { class?: string; size?: string; onClick: () => void; children?: any }) => {
+  const [local, rest] = splitProps(props, ["class", "size", "children"])
   const merged = mergeProps({ size: "md" }, local)
   const id = createUniqueId()
-  return <button id={id} {...rest} class={cx(["btn", `btn-${merged.size}`, local.class])} />
+  return <button id={id} class={cx(["btn", `btn-${merged.size}`, local.class])} {...rest}>{local.children}</button>
 }
 
 // Code splitting
@@ -509,7 +510,7 @@ import type { AsyncLike, Directive } from "@pyreon/core"
 declare const todos: AsyncLike<{ id: number; title: string }[]>
 const TodoList = () => (
   <Async of={todos} empty="No todos yet." error={(e) => <p>{String(e)}</p>}>
-    {(rows) => <ul>{rows.map(r => <li>{r.title}</li>)}</ul>}
+    {(rows) => <ul><For each={rows} by={(r) => r.id}>{(r) => <li>{r.title}</li>}</For></ul>}
   </Async>
 )
 
@@ -526,7 +527,7 @@ const Popover = (props: { close: () => void }) => (
 // elementRef — one value that is both the ref AND the () => T | null accessor
 const Card = () => {
   const cardEl = elementRef<HTMLDivElement>()
-  onMount(() => cardEl()?.focus())
+  onMount(() => queueMicrotask(() => cardEl()?.focus()))  // one microtask later the card is in the page
   return <div ref={cardEl} tabIndex={0} />
 }
 ```
@@ -665,6 +666,8 @@ const { code, changes, manual } = migrateReactCode(reactSource, "C.tsx")
 import { migratePyreonCode } from "@pyreon/compiler/analyze"
 
 const { code, changes, remaining } = migratePyreonCode(source, "C.tsx")
+// code from a chat, without its imports
+migratePyreonCode("<For each={rows} key={(row) => row.id} />", "C.tsx", { isExcerpt: true })
 
 import { hasReactPatterns, detectReactPatterns } from "@pyreon/compiler/analyze"
 
@@ -752,11 +755,11 @@ deriveIslandName("Counter", islandRelPath(root, "/app/src/islands.ts"))
 >
 > **Reactivity-Lens is editor-only**: `analyzeReactivity` / `formatReactivityLens` are authoring-time tools (LSP inlay hints via `@pyreon/lint --lsp`, CLI debug). They are NOT consumed at production bundle time and force the JS backend — they never affect emitted code (`reactivityLens` is an additive, byte-neutral sidecar).
 >
-> **Detectors are not codemods**: `detectPyreonPatterns` reports `fixable: true` ONLY for the 3 codes `migratePyreonCode` auto-fixes mechanically (`signal-write-as-call`, `for-with-key`, `as-unknown-as-vnodechild`); every other code — including judgement-requiring reactivity fixes like `props-destructured` and `static-early-return-conditional` — stays `fixable: false`. Do not wire auto-fix UX off the flag for anything outside `AUTO_FIXABLE_PYREON_CODES`.
+> **Detectors are not codemods**: `detectPyreonPatterns` reports `fixable: true` exactly for what `migratePyreonCode` changes: findings of 3 codes (`signal-write-as-call`, `for-with-key`, `as-unknown-as-vnodechild`), where the name comes from Pyreon by its import; every other code — including judgement-requiring reactivity fixes like `props-destructured` and `static-early-return-conditional` — stays `fixable: false`. Do not wire auto-fix UX off the flag for anything outside `AUTO_FIXABLE_PYREON_CODES`.
 
 ## @pyreon/runtime-server — SSR Renderer
 
-Pyreon's server-side renderer: walks a VNode tree and produces HTML. Signal accessors are called synchronously to SNAPSHOT their current value — no effects, no reactivity on the server (reactivity resumes post-hydration on the client). Async component functions are awaited, and so is a `lazy()` component whose chunk has not loaded yet. `renderToStream` flushes progressively and resolves Suspense boundaries out-of-order (fallback first, then a `<template>` + inline swap script). Concurrency-safe: every `renderToString` / `renderToStream` / `runWithRequestContext` call runs in its own `AsyncLocalStorage` store so concurrent requests never share context frames; the key-addressed registries in `@pyreon/store`, `@pyreon/storage` and `@pyreon/state-tree` are isolated the same way AUTOMATICALLY — this renderer publishes one per-request registry resolver (`__PYREON_REQUEST_REGISTRY__`) on `globalThis`, and each package asks it on every access, so load order does not matter and a consumer cannot forget to wire it; `configureStoreIsolation()` is kept for existing callers and changes nothing. Most apps consume this transitively through `@pyreon/server` (`createHandler` / `prerender`) rather than calling it directly.
+Pyreon's server-side renderer: walks a VNode tree and produces HTML. Signals are read once, while the page renders; the HTML does not follow a later change, and the page becomes live after hydration. Async component functions are awaited, and so is a `lazy()` component whose chunk has not loaded yet. `renderToStream` flushes progressively and resolves Suspense boundaries out-of-order (fallback first, then a `<template>` + inline swap script). Concurrency-safe: every `renderToString` / `renderToStream` / `runWithRequestContext` call runs in its own `AsyncLocalStorage` store so concurrent requests never share context frames; the key-addressed registries in `@pyreon/store`, `@pyreon/storage` and `@pyreon/state-tree` are isolated the same way AUTOMATICALLY — this renderer publishes one per-request registry resolver (`__PYREON_REQUEST_REGISTRY__`) on `globalThis`, and each package asks it on every access, so load order does not matter and a consumer cannot forget to wire it; `configureStoreIsolation()` is kept for existing callers and changes nothing. Most apps consume this transitively through `@pyreon/server` (`createHandler` / `prerender`) rather than calling it directly.
 
 ```typescript
 import { renderToString } from "@pyreon/runtime-server"
@@ -772,11 +775,14 @@ return new Response(renderToStream(<App />, {
   headers: { "content-type": "text/html" },
 })
 
-import { runWithRequestContext } from "@pyreon/runtime-server"
+import { createRouter, preloadRoute } from "@pyreon/router"
+import { renderToString, runWithRequestContext } from "@pyreon/runtime-server"
 
-const data = await runWithRequestContext(async () => {
-  await preloadRoute(router, url.pathname, request)
-  return renderToString(<App />)
+const html = await runWithRequestContext(async () => {
+  const path = url.pathname + url.search
+  const router = createRouter({ routes, url: path })
+  await preloadRoute(router, path, request)
+  return renderToString(<App router={router} />)
 }, { request })
 
 import { configureStoreIsolation } from "@pyreon/runtime-server"
@@ -790,7 +796,7 @@ import { decodeKeyFromMarker } from "@pyreon/runtime-server"
 decodeKeyFromMarker("a%2Db") // "a-b"
 ```
 
-> **No reactivity on the server**: Signal accessors are called synchronously to snapshot their value — no effects are created. A `{count()}` expression renders the value at render time; it only becomes live after client hydration. SSR is one-shot.
+> **One render on the server**: Signals are read once, while the page renders: a `{count()}` expression gives the value of that moment and becomes live after hydration. An `effect()` in a component body runs on the server too, `onMount` does not. Put work for the browser into `onMount`.
 >
 > **Usually consumed via @pyreon/server**: `createHandler` (SSR HTTP) and `prerender` (SSG) in `@pyreon/server` wrap this renderer with template precompilation, middleware, and loader-data injection. Call `renderToString` / `renderToStream` directly only for custom integrations; for request handling prefer `@pyreon/server`.
 >
@@ -801,7 +807,7 @@ decodeKeyFromMarker("a%2Db") // "a-b"
 Type-safe client-side router for Pyreon with nested routes, per-route and global navigation guards, data loaders, middleware chain, View Transitions API integration, and typed search params. Context-based (`RouterContext`) with hash, history and in-memory mode support. Route params are inferred from path strings (`"/user/:id"` yields `{ id: string }`). Named routes enable typed programmatic navigation. SSR-compatible with server-side route resolution. Hash mode uses `history.pushState` (not `window.location.hash`) to avoid double-update. `await router.push()` resolves after the View Transition `updateCallbackDone` (DOM commit), not after animation completion.
 
 ```typescript
-import { createRouter, RouterProvider, RouterView, RouterLink, useRouter, useRoute, useIsActive, useTypedSearchParams, useTransition, useLoaderData, useMiddlewareData } from "@pyreon/router"
+import { createRouter, defineSearch, RouterProvider, RouterView, Link, useRouter, useRoute, useIsActive, useSearch, useTransition, useLoaderData, useMiddlewareData } from "@pyreon/router"
 import { mount } from "@pyreon/runtime-dom"
 
 // Define routes with typed params, guards, loaders, and middleware
@@ -809,6 +815,7 @@ const router = createRouter({
   routes: [
     { path: "/", component: Home, name: "home" },
     { path: "/user/:id", component: User, name: "user",
+      search: defineSearch((raw) => ({ tab: raw.tab === "posts" ? "posts" : "about" })), // or any synchronous Standard Schema
       loader: ({ params }) => fetchUser(params.id),
       meta: { title: "User Profile" } },
     { path: "/admin", component: AdminLayout,
@@ -827,8 +834,8 @@ const router = createRouter({
 mount(
   <RouterProvider router={router}>
     <nav>
-      <RouterLink to="/" activeClass="nav-active">Home</RouterLink>
-      <RouterLink to="/user/42">Profile</RouterLink>
+      <Link to="/" activeClass="nav-active">Home</Link>
+      <Link to="/user/42">Profile</Link>
     </nav>
     <RouterView />
   </RouterProvider>,
@@ -842,11 +849,11 @@ const User = () => {
   const router = useRouter()
   const isAdmin = useIsActive("/admin")
   const isTransitioning = useTransition()
-  const [search, setSearch] = useTypedSearchParams({ tab: "string", page: "number" })
+  const search = useSearch<{ tab: "posts" | "about" }>()
 
   return (
     <div>
-      <h1>{data().name} (ID: {route().params.id})</h1>
+      <h1>{data().name} (ID: {route().params.id}, {search().tab})</h1>
       <Show when={isTransitioning()}>
         <ProgressBar />
       </Show>
@@ -865,6 +872,8 @@ const User = () => {
 > **Hook ordering with View Transitions**: `afterEach` hooks and scroll restoration fire AFTER the View Transition callback completes — not before. This means hooks see the NEW route state, which is the correct per-spec behavior but a subtle change from pre-VT versions.
 >
 > **For uses by, not key**: `<For>` in route lists uses `by` not `key`. `<For each={routes()} key={r => r.path}>` silently passes the key to VNode reconciliation instead of the list reconciler. Use `by={r => r.path}`.
+>
+> **Sign-out**: `resetScope('user')` (from `@pyreon/reactivity`) unmounts what `<RouterView>` shows, cancels a navigation in flight, drops loader data, the loader cache and prefetches of the user, and then loads the page at the current URL as on a first visit (guards with an empty `from`, loaders, the error page when one throws), unless the app navigates first. A guard, middleware or loader that finds the session gone does `await resetScope('user')` and returns (a loader: redirects to) `/login`: that is followed. Without it the same page is loaded again, ten times at most. After a reset that failed every navigation is `'cancelled'`, and its address is loaded as a document. History entries stay: they are URLs, and going back loads the page as whoever is signed in then.
 
 ## @pyreon/head — Head Management
 
@@ -977,7 +986,8 @@ addBusinessTime('2026-11-20T15:00', { hours: 8 }, { hours: { 1: [{ from: '09:00'
 `@pyreon/server` is the production HTTP entry point and SSG generator. `createHandler()` produces a `(req: Request) => Promise<Response>` that handles SSR for every request, with a precompiled template (one parse at handler-creation, not per request) and middleware-chain support that short-circuits on the first `Response`. `prerender()` turns the same handler into a static-site generator. `island()` wraps a lazy-loaded component in a `<pyreon-island>` boundary with a hydration strategy (`load` / `idle` / `visible` / `interaction` / `media` / `never`) — the rest of the page stays HTML-only. `serverIsland()` is the INVERSE: a cacheable page with per-request SERVER-rendered holes — the marker self-activates on the client and fetches its fragment from the auto-mounted name-allowlisted endpoint.
 
 ```typescript
-import { createHandler, prerender, island } from '@pyreon/server'
+import { createHandler, prerender } from '@pyreon/server'
+import { island, useRequestLocals } from '@pyreon/server/client' // for components: the browser loads them too
 import { App } from './App'
 import routes from './routes'
 
@@ -1052,13 +1062,13 @@ const FadeExample = () => (
 // CSS: .fade-enter-active, .fade-leave-active { transition: opacity 0.3s }
 //      .fade-enter-from, .fade-leave-to { opacity: 0 }
 
-// TransitionGroup — drives the list itself via items / keyFn / render (not <For> children)
+// TransitionGroup — drives the list itself via items / by / render (not <For> children)
 const items = signal([1, 2, 3])
 const ListExample = () => (
   <TransitionGroup
     name="list"
     items={() => items()}
-    keyFn={(i) => i}
+    by={(i) => i}
     render={(i) => <div>{i}</div>}
   />
 )
@@ -1075,9 +1085,9 @@ const TabExample = () => (
 
 > **SVG/MathML uses setAttribute only**: SVG and MathML elements ALWAYS use `setAttribute()` for prop forwarding, never property assignment. Many SVG properties (`markerWidth`, `refX`, etc.) are read-only `SVGAnimatedLength` getters — `el[key] = value` crashes. Detected by `el.namespaceURI !== "http://www.w3.org/1999/xhtml"`.
 >
-> **Custom elements: property or attribute**: On a hyphenated tag (a custom element), a prop is a JS property when the value is an object or function, or when the element has a real property of that name (on its prototype, or an own property its class made, such as a class field; Pyreon deletes only an own property it created itself); otherwise it is an attribute (removed for null/undefined/false), so an element that reads `observedAttributes` sees it. Hyphenated names (`data-*`, `aria-*`, `camera-orbit`) are always attributes, and so is `tabindex` (the property is `tabIndex`). Decided at each write, the same on the compiled and h() paths, so an element defined after mount gets its properties from the next update.
+> **Custom elements: property or attribute**: On a hyphenated tag (a custom element), a prop is a JS property when the value is an object or function, or when the element has a real property of that name (on its prototype, or an own property its class made, such as a class field; Pyreon deletes only an own property it created itself); otherwise it is an attribute (removed for null/undefined/false), so an element that reads `observedAttributes` sees it. A text, a boolean or `undefined` for an attribute every element has (`title`, `hidden`, `translate`) is written as on every other element, unless the class defines that property itself. Hyphenated names (`data-*`, `aria-*`, `camera-orbit`) are always attributes, and so is `tabindex` (the property is `tabIndex`). Decided at each write, the same on the compiled and h() paths, so an element defined after mount gets its properties from the next update.
 >
-> **Transition 5s safety timeout**: If `transitionend` or `animationend` never fires (missing CSS, display:none, zero-duration), the transition completes automatically after 5 seconds to prevent stuck UI.
+> **When a transition ends**: `<Transition>` and `<TransitionGroup>` read the running animations from the browser (`getAnimations`), so no duration is passed. All that the phase started, children included, are waited for; endless ones are not. With none, the phase ends in the next frame. Only a browser without `getAnimations` waits for the first end event, 5 seconds at most.
 >
 > **Dev warnings use bare process.env.NODE_ENV**: All dev-mode diagnostics — the `mount()` null-container error, invalid component-output warning, duplicate `<For>` keys, the text-binding coercion warnings (a VNode or raw function String()-coerced by `_bindText` → the "[object Object]" / function-source silent-render shapes), and the setup-throw diagnosis for a compiler-wrapped reactive prop called as a function — are gated on the bundler-agnostic bare `process.env.NODE_ENV !== "production"` (NOT `typeof process`, NOT `import.meta.env.DEV`). Every modern bundler literal-replaces it at consumer build time; production bundles contain zero warning bytes.
 >
@@ -1241,7 +1251,7 @@ const table = useTable(() => ({
 
 ## @pyreon/upload — Upload
 
-A reactive upload queue. `createUploader({ transport })` validates files (size, type, image dimensions, magic-number sniffing, your own rule), uploads them with a concurrency limit, retries only failures a retry can fix (network, 408, 429 with Retry-After honoured, 5xx; never a 4xx), pauses, resumes, cancels and reports progress, speed and time left as signals that never go backwards and are written once per animation frame. `xhrTransport` sends with XMLHttpRequest because fetch has no upload progress; pass an `@pyreon/http` client and its base URL, headers and middleware apply. Headless `<FileDrop>` and `<FilePicker>` (keyboard operable, labelled, with a live region for refusals; SSR-safe), a form adapter and a query mutation adapter are separate entries. `chunkedTransport`, `s3Transport` (presigned single and multipart, no SDK) and `tusTransport` (tus 1.0) resume after a failure, a pause or a page reload (`createResumeStore` persists the state). `useFilePicker` and `useFileDrop` are the state of a picker and a drop zone: enter and leave are counted across children, files are judged while dragging, folders are read, paste is an option, and picking the same file twice works. `@pyreon/upload/core` has the pure parts (validation, `sniffType`, chunk planning, progress math, the error taxonomy) with no dependencies. Dispose aborts in-flight requests and removes timers, listeners and object URLs; creating anything on the server is inert. Client validation is UX: the server must check type, size and content.
+A reactive upload queue. `createUploader({ transport })` validates files (size, type, image dimensions, magic-number sniffing, your own rule), uploads them with a concurrency limit, retries only failures a retry can fix (network, 408, 429 with Retry-After honoured, 5xx; never a 4xx), pauses, resumes, cancels and reports progress, speed and time left as signals that never go backwards and are written once per animation frame. `xhrTransport` sends with XMLHttpRequest because fetch has no upload progress; pass an `@pyreon/http` client and its base URL, headers and middleware apply. Headless `<FileDrop>` and `<FilePicker>` (keyboard operable, labelled, with a live region for refusals; SSR-safe), a form adapter and a query mutation adapter are separate entries. `chunkedTransport`, `s3Transport` (presigned single and multipart, no SDK) and `tusTransport` (tus 1.0) resume after a failure, a pause or a page reload (`createResumeStore` persists the state). `useFilePicker` and `useFileDrop` are the state of a picker and a drop zone: the drag state does not flicker over children, files are judged while dragging, folders are read, paste is an option, and picking the same file twice works. `@pyreon/upload/core` has the pure parts (validation, `sniffType`, chunk planning, progress math, the error taxonomy) with no dependencies. Dispose aborts in-flight requests and removes timers, listeners and object URLs; creating anything on the server is inert. Client validation is UX: the server must check type, size and content.
 
 ```typescript
 import { createUploader } from '@pyreon/upload'
@@ -1268,6 +1278,8 @@ uploader.status()   // => 'idle'
 > **Server and SSR**: Creating an uploader, a picker or a drop zone on the server touches no browser API and starts no timer. Files only exist in the browser; `xhrTransport` fails with a clear error if it is ever called where there is no XMLHttpRequest.
 >
 > **Folders and DataTransfer**: `uploader.add(dataTransfer)` takes the top-level files. To read dropped folders use `collectDropped` (what `useFileDrop` does) from the drop handler: the items are only valid while the event runs.
+>
+> **Sign-out**: `resetScope('user')` (from `@pyreon/reactivity`) cancels the uploads in flight, empties every queue without starting the files that waited, and forgets the resume entries of tus uploads. What the server has received already is the server's to clean up.
 
 ## @pyreon/virtual — TanStack Virtual Adapter
 
@@ -1338,7 +1350,7 @@ const WindowList = () => {
 
 ## @pyreon/validation — Universal Validation Gate
 
-The stack-wide validation gate — the library-agnostic contract every Pyreon data package (`@pyreon/form`, `@pyreon/store`, `@pyreon/state-tree`, `@pyreon/feature`) consumes. Owns the validation contract types (`ValidationError` / `ValidateFn` / `SchemaValidateFn`) and the Standard Schema bridge, with ZERO pyreon dependencies (the consumers depend on it, not the reverse). Accept a RAW Standard Schema (Zod 3.24+, Valibot 1+, ArkType 2+, Effect Schema, `@pyreon/validate` `s`) directly — no wrapper, no cast — via `standardSchemaToValidator`, or use the duck-typed `zodSchema` / `valibotSchema` / `arktypeSchema` adapters (which add the `_infer` brand + a sync `parse` for schema-driven state). Zero dependencies — it owns the Standard Schema v1 interfaces itself (types only, structurally identical to the spec, erased at build); schema libraries are detected by duck-typing the `~standard` contract, with no peer-dependency records declared.
+The stack-wide validation gate — the library-agnostic contract every Pyreon data package (`@pyreon/form`, `@pyreon/store`, `@pyreon/state-tree`, `@pyreon/feature`) consumes. Owns the validation contract types (`FieldError` / `ValidateFn` / `SchemaValidateFn`), THE issue shape of the stack (`FieldIssue` with `toFieldIssues` / `fieldIssuesOf`, shared by `@pyreon/validate`, `@pyreon/form`, zero's server actions and `@pyreon/http`) and the Standard Schema bridge, with ZERO pyreon dependencies (the consumers depend on it, not the reverse). Accept a RAW Standard Schema (Zod 3.24+, Valibot 1+, ArkType 2+, Effect Schema, `@pyreon/validate` `s`) directly — no wrapper, no cast — via `standardSchemaToValidator`, or use the duck-typed `zodSchema` / `valibotSchema` / `arktypeSchema` adapters (which add the `_infer` brand + a sync `parse` for schema-driven state). Zero dependencies — it owns the Standard Schema v1 interfaces itself (types only, structurally identical to the spec, erased at build); schema libraries are detected by duck-typing the `~standard` contract, with no peer-dependency records declared.
 
 ```typescript
 import { useForm } from '@pyreon/form'
@@ -1394,7 +1406,7 @@ const errors = validate({ email: 'x', age: 5 })  // sync schema → plain record
 >
 > **Raw Standard Schema needs no wrapper**: Zod 3.24+, Valibot 1+, ArkType 2+, Effect Schema, and `@pyreon/validate`'s `s` all expose `~standard`, so you can pass the schema DIRECTLY (`useForm({ schema: z.object(...) })`) — the gate bridges it via `standardSchemaToValidator`. Reach for `zodSchema()` / `valibotSchema()` / `arktypeSchema()` when you want the `_infer`-branded typed adapter, the sync `parse` path (schema-driven `@pyreon/store` / `@pyreon/state-tree`), or a library that is not Standard-Schema-compliant.
 >
-> **Contract types live here now**: `ValidationError` / `ValidateFn` / `SchemaValidateFn` are OWNED by `@pyreon/validation` (the gate has ZERO pyreon deps; `@pyreon/form` / `@pyreon/store` / `@pyreon/state-tree` / `@pyreon/feature` depend on it). `@pyreon/form` re-exports them, so `import { ValidationError } from '@pyreon/form'` still works.
+> **Contract types live here**: `FieldError` / `FieldIssue` / `ValidateFn` / `SchemaValidateFn` are OWNED by `@pyreon/validation` (the gate has ZERO pyreon deps; `@pyreon/form` / `@pyreon/store` / `@pyreon/state-tree` / `@pyreon/feature` / `@pyreon/validate` and zero depend on it). `@pyreon/form` re-exports `FieldError`, `@pyreon/store` re-exports `FieldIssue`.
 >
 > **Valibot standalone functions**: Valibot uses standalone functions (not methods), so `valibotSchema` and `valibotField` require passing `v.safeParse` as an explicit argument. This is by design to avoid internal coupling to Valibot's module structure.
 >
@@ -1463,6 +1475,8 @@ const $sameResult = parseReactive(sameSchema, $email)
 
 ```
 
+> **A thrown ValidationError is not a field-issue carrier**: `fieldIssuesOf(err)` (`@pyreon/validation/issues`) answers `undefined` for a `parseOrThrow` failure on purpose: a schema that failed on RESPONSE data must not land on a form's fields. Convert a parse failure you want on fields with `toFieldIssues(err.issues)`. A server action (zero) sends an issue's `params` only when the schema declared them (`min`, `max`, …); `.refine(fn, { params, publicParams: true })` / `.serverCheck(key, { params, publicParams: true })` lets it send a custom check's params — mark only params that hold no submitted data.
+>
 > **Standard Schema is parse-only**: The protocol deliberately omits a metadata channel — that's the gap `withField` fills. The protocol also doesn't carry i18n keys — `formatErrors` adds that layer.
 >
 > **Schemas are immutable (copy-on-write)**: Every chainable method (`.min()`, `.email()`, `.refine()`, `.field()`, …), every `/mini` action, `pipe()`, and `withField()` returns a NEW schema and never mutates its receiver — a shared base schema can be specialised freely without tightening its other users. Always use the RETURNED schema. Under a CSP without 'unsafe-eval', call `configure({ jit: false })` once at startup (the interpreter then runs every schema; results are identical).
@@ -1531,10 +1545,10 @@ const CreateForm = () => {
 const EditForm = (props: { id: string }) => {
   const form = Posts.useForm({ mode: 'edit', id: props.id })
   return (
-    <form onSubmit={form.handleSubmit}>
+    <form method="post" onSubmit={form.handleSubmit}>
       <input {...form.register('title')} />
       <textarea {...form.register('body')} />
-      <button disabled={form.isSubmitting()}>Save</button>
+      <button disabled={form.pending()}>Save</button>
     </form>
   )
 }
@@ -1564,7 +1578,7 @@ const View = () => {
 >
 > **API base path**: The `api` field is a plain string base path (e.g. `/api/posts`). REST endpoints are derived from it — `GET /` (list), `GET /:id` (item), `POST /` (create), `PUT /:id` (update), `DELETE /:id` (delete). There are no per-endpoint override fields; supply a custom `fetcher` for non-conventional transport.
 >
-> **Hook return shapes**: `useList` / `useById` / `useSearch` return @pyreon/query results (`data` is a Signal — `useList`’s is `T[]`). `useCreate` / `useUpdate` / `useDelete` return mutations (`mutate(vars)` + `isPending()`). `useForm(options?)` returns a @pyreon/form `FormState` (`register` / `handleSubmit` / `isSubmitting`). `useTable(data, options?)` returns `{ table, sorting, globalFilter, columns }`.
+> **Hook return shapes**: `useList` / `useById` / `useSearch` return @pyreon/query results (`data` is a Signal — `useList`’s is `T[]`). `useCreate` / `useUpdate` / `useDelete` return mutations (`mutate(vars)` + `isPending()`). `useForm(options?)` returns a @pyreon/form `FormState` (`register` / `handleSubmit` / `pending`). `useTable(data, options?)` returns `{ table, sorting, globalFilter, columns }`.
 
 ## @pyreon/store — State Management
 
@@ -1637,6 +1651,8 @@ setStoreRegistryProvider(() => als.getStore()) // undefined: no scope of yours
 > **Persistence**: No persist middleware — return `useStorage()` (from `@pyreon/storage`) signals from setup. A StorageSignal IS a signal, so classification/patch/reset/subscribe/dehydrate all flow through it, with cross-tab sync free. You persist exactly the fields you wrap.
 >
 > **HMR / same-id redefinition**: Redefining a store id from a DIFFERENT setup function dev-warns once per id: the registered instance keeps the OLD setup (state preserved, edited actions/computeds silently inert) until `resetStore(id)` or a full reload.
+>
+> **Sign-out**: A store belongs to the signed-in user: `resetScope('user')` (from `@pyreon/reactivity`) sets its values back, disposes it and drops it, and the next `useX()` runs `setup()` again. A store kept in a variable stays the old, emptied one, and a write to it is dropped: call `useX()` where you use it. `defineStore(id, setup, { perUser: false })` keeps a store every user of the browser shares. Create the signals of a store inside `setup()`.
 
 ## @pyreon/money — Money
 
@@ -1719,6 +1735,8 @@ shared.add('Persisted item')
 > **Snapshot serialization**: `getSnapshot` reads via `.peek()` so it does not subscribe to signals. The snapshot is a one-time read, not a reactive computed.
 >
 > **Devtools**: Import `@pyreon/state-tree/devtools` for a WeakRef-based registry of live model instances. Tree-shakeable — zero cost unless imported.
+>
+> **Sign-out**: An `asHook` singleton belongs to the signed-in user: `resetScope('user')` (from `@pyreon/reactivity`) sets it back to its initial state and destroys it, and the next use makes a new one. `asHook(id, { perUser: false })` keeps one every user of the browser shares. An instance you made with `.create()` is yours: put it in a component, or clear it with `registerReset()`.
 
 ## @pyreon/form — Form Management
 
@@ -1750,7 +1768,7 @@ const form = useForm({
 
 // 2. register() — bind an input. Returns { value, onInput, onBlur } and,
 //    for type: 'checkbox', also a `checked` accessor.
-<form onSubmit={form.handleSubmit}>
+<form method="post" onSubmit={form.handleSubmit}>
   <input {...form.register('email')} />
   <input type="password" {...form.register('password')} />
   <input type="checkbox" {...form.register('remember', { type: 'checkbox' })} />
@@ -1788,7 +1806,7 @@ const everything = useWatch(form)              // Computed<TValues>
 
 // 6. useFormState — derived form-level summary. Pass a selector to avoid
 //    re-rendering when unrelated fields move.
-const canSubmit = useFormState(form, (s) => s.isValid && !s.isSubmitting && s.isDirty)
+const canSubmit = useFormState(form, (s) => s.isValid && !s.pending && s.isDirty)
 
 // 7. FormProvider / useFormContext — skip prop-drilling across deep trees.
 <FormProvider form={form}>
@@ -1800,6 +1818,13 @@ const canSubmit = useFormState(form, (s) => s.isValid && !s.isSubmitting && s.is
 //    failed submit. Does NOT touch touched state, so the error shows
 //    regardless of blur status.
 form.setErrors({ email: 'Already registered' })
+// Or route FieldIssues (from validation, validate, http, a zero action) by
+// path, with @pyreon/form/issues (outside the main entry — free when unused):
+import { fieldIssues, formMessage, setIssues } from '@pyreon/form/issues'
+setIssues(form, [{ path: 'email', message: 'Already registered', code: 'taken' }])
+// useForm({ issues: fieldIssues() }) routes what onSubmit throws or returns.
+// One line for the whole form: the server's message, or your text when the submit broke.
+<p role="alert">{() => formMessage(form, 'Could not save. Please try again.')}</p>
 
 // 9. Raw Standard Schema — pass zod/valibot/arktype straight to `schema`,
 //    no zodSchema() adapter and no `as never` cast.
@@ -1829,17 +1854,19 @@ if (!(await form.validate())) form.focusFirstError()
 
 > **validateOn default is `blur`, not `change`**: Fields validate on blur by default so users aren't scolded mid-keystroke. Use `validateOn: "change"` for instant feedback (often paired with `debounceMs: 300` to avoid thrashing async validators), or `validateOn: "submit"` for zero-feedback-until-submit forms. `showError` (from `useField`) gates on `touched`, so even with `validateOn: "change"` errors won't appear until the user has blurred at least once — this is intentional.
 >
-> **Field signals are independent**: Every `FieldState<T>` field (`value`, `error`, `touched`, `dirty`) is its own `Signal<T>` — reading `field.value()` does not subscribe to `field.error()`. Pair with `useField` so `hasError` / `showError` are computed once per field instead of recomputed at every call site.
+> **Field signals are independent**: Every `FieldState<T>` field (`value`, `error`, `touched`, `dirty`) is independently reactive (`error` is a read-only accessor) — reading `field.value()` does not subscribe to `field.error()`. Pair with `useField` so `hasError` / `showError` are computed once per field instead of recomputed at every call site.
 >
 > **Stable keys in `useFieldArray`**: `FieldArrayItem<T>.key` is a monotonically increasing number assigned at insert time — NOT the array index. Use `<For each={items()} by={(item) => item.key}>` so move / insert / remove preserve component identity and input focus. Index-based keys defeat the stable-key design and cause children to remount on every reorder.
 >
 > **Async validators + stale results**: Async validators are version-tracked: if the user types faster than the validator resolves, the stale result is discarded when it finally returns. Combine with `debounceMs` to also cut down the number of in-flight requests. The `isValidating` signal is true while any field has a pending async validation — use it to gate the submit button.
 >
-> **Server errors via `setFieldError` / `setErrors`**: After a failed submit, attach server-side errors with `form.setFieldError(name, msg)` or `form.setErrors({ email: "Taken" })`. These do NOT touch `touched` state, so errors display immediately regardless of blur status. `clearErrors()` wipes them on the next keystroke if `validateOn: "change"` is set, or on next submit otherwise.
+> **Server errors via `setFieldError` / `setErrors` / `@pyreon/form/issues`**: `FieldState.error` is read-only (an accessor, no `.set`): the form owns what a field's error is. After a failed submit, attach a message with `form.setFieldError(name, msg)` / `form.setErrors({ email: "Taken" })`, or route `FieldIssue`s with `setIssues(form, issues)` from `@pyreon/form/issues` — or pass `issues: fieldIssues()` to `useForm` and simply return/throw the server's failed answer from `onSubmit` (one without readable issues is an `error`, also when returned). The issue routing lives in that subpath so an app that never uses it pays no bytes for it. These do NOT touch `touched` state, so errors display immediately regardless of blur status. They stay when the visitor leaves the field, and go when its value changes, on the next submit and on a reset; `clearErrors()` removes them at once.
 >
-> **Raw Standard Schema — no adapter, no cast**: `schema` accepts a raw Standard Schema (zod ≥ 3.24 / valibot ≥ 1 / arktype ≥ 2 / `@pyreon/validate`'s `s`) DIRECTLY — pass `z.object({...})` with no `zodSchema()` wrapper and no `as never` cast. It also still accepts a plain `SchemaValidateFn` and a `@pyreon/validation` typed adapter (reach for the adapter when you want the schema's field names checked against `TValues` at compile time). The `~standard` contract + bridge live in `@pyreon/validation`; form re-exports `ValidationError` / `ValidateFn` / `SchemaValidateFn` so the historical `import { ValidationError } from "@pyreon/form"` keeps working.
+> **Raw Standard Schema — no adapter, no cast**: `schema` accepts a raw Standard Schema (zod ≥ 3.24 / valibot ≥ 1 / arktype ≥ 2 / `@pyreon/validate`'s `s`) DIRECTLY — pass `z.object({...})` with no `zodSchema()` wrapper and no `as never` cast. It also still accepts a plain `SchemaValidateFn` and a `@pyreon/validation` typed adapter (reach for the adapter when you want the schema's field names checked against `TValues` at compile time). The `~standard` contract + bridge live in `@pyreon/validation`; form re-exports `FieldError` / `ValidateFn` / `SchemaValidateFn`, so `import { FieldError } from "@pyreon/form"` works without importing `@pyreon/validation`.
 >
-> **Dot-path leaf fields + nested schema-error routing**: A field key containing a dot (`"address.city"`) declares a FIRST-CLASS leaf field, addressable exactly like a top-level one — `register("address.city")`, `useField("address.city")`, `setFieldValue`, `validators: { "address.city": … }`, and a schema/validator error keyed `"address.city"` route to it. The value model is FLAT: `values()` / `getValues()` / `onSubmit` return the flat keys (`{ "address.city": … }`) so field-name types stay honest; convert to a nested API payload with `nestValues(form.values())` and back with `flattenValues(serverData)`. Two error-routing modes: (1) per-field validators or a FLAT-keyed schema (`s.object({ "address.city": … })`) route to the exact LEAF field; (2) a NESTED schema whose value is a single OBJECT field (`{ address: { city } }` → field `address`) routes its dot-path error to that ANCESTOR object field. A schema-error key matching NO field (a shape mismatch, or the path-less `""` whole-form key) marks the form invalid, sets `submitError`, and dev-warns — never silently dropped. Declaring BOTH an object field `address` AND a leaf `address.city` dev-warns (the error would show on both). Field-level errors win over schema errors on the same field.
+> **Dot-path leaf fields + nested schema-error routing**: A field key containing a dot (`"address.city"`) declares a FIRST-CLASS leaf field, addressable exactly like a top-level one — `register("address.city")`, `useField("address.city")`, `setFieldValue`, `validators: { "address.city": … }`, and a schema/validator error keyed `"address.city"` route to it. The value model is FLAT: `values()` / `getValues()` / `onSubmit` return the flat keys (`{ "address.city": … }`) so field-name types stay honest; convert to a nested API payload with `nestValues(form.values())` and back with `flattenValues(serverData)`. Two error-routing modes: (1) per-field validators or a FLAT-keyed schema (`s.object({ "address.city": … })`) route to the exact LEAF field; (2) a NESTED schema whose value is a single OBJECT field (`{ address: { city } }` → field `address`) routes its dot-path error to that ANCESTOR object field. A schema-error key matching NO field (a shape mismatch, or the path-less `""` whole-form key) marks the form invalid, sets `error`, and dev-warns — never silently dropped. Declaring BOTH an object field `address` AND a leaf `address.city` dev-warns (the error would show on both). Field-level errors win over schema errors on the same field.
+>
+> **Echo is per field and never for a password**: `formEcho(form, source)` alone echoes nothing: a field takes its posted value back only when bound through the binder it returns (text, number, textarea, select). Bind every field of the form with it: it also writes the `name`. A checkbox, a file and a secret get their name only. A secret is what the page writes as `<input type="password">`, a field bound with `{ type: "password" }`, a name that reads like one (`password`, `pin`, `token`, `heslo`), and what the action declares (`defineAction(handler, { secrets: ["iban"] })` in `@pyreon/zero/actions`). The form needs `method="post"`. When several rows post one action, pass the submission only to the row it belongs to: `formEcho(form, sub.echo("id") === props.id ? sub : undefined)`.
 >
 > **File inputs are value-less**: `register(field, { type: "file" })` returns a bag WITHOUT `value` or `checked` — a file input can't be value-controlled (`<input type="file" value=…>` is rejected). Its `onInput` writes the input's `FileList` (`target.files`) to the field, so `field.value()` is `FileList | null` — read `files?.[0]` for a single file, or iterate for a `multiple` input. The value flows into `values()` / `onSubmit` like any field.
 >
@@ -1861,9 +1888,8 @@ import {
   useInfiniteQuery,
   useSubscription,
   useSSE,
-  useSuspenseQuery,
-  QuerySuspense,
 } from '@pyreon/query'
+import { Async } from '@pyreon/core'
 
 // 1. Declare the client once. It is request-scoped on a server: during a
 //    server request every call (hooks, loaders, dehydrate) runs on that
@@ -1923,20 +1949,20 @@ const sse = useSSE({
 })
 // sse.data() — last parsed message. sse.lastEventId() honours SSE `id` field.
 
-// 6. Suspense — useSuspenseQuery narrows `data` to Signal<TData> (never
-//    undefined). Pair with QuerySuspense to gate children on success.
-const profile = useSuspenseQuery(() => ({
+// 6. <Async> from @pyreon/core shows the states of a query. The content gets
+//    the data as an accessor and updates in place; an array shows several.
+const profile = useQuery(() => ({
   queryKey: ['profile', userId()],
   queryFn: fetchProfile,
 }))
 
-<QuerySuspense
-  query={profile}
-  fallback={<Spinner />}
-  error={(err) => <ErrorCard message={String(err)} />}
+<Async
+  of={profile}
+  pending={<Spinner />}
+  error={(err) => <ErrorCard message={String(err)} retry={() => profile.refetch()} />}
 >
-  {() => <ProfileCard name={profile.data().name} />}
-</QuerySuspense>
+  {(data) => <ProfileCard name={data().name} />}
+</Async>
 
 // 7. useInfiniteQuery — reactive pages + fetchNextPage / fetchPreviousPage.
 const feed = useInfiniteQuery(() => ({
@@ -1947,13 +1973,15 @@ const feed = useInfiniteQuery(() => ({
 }))
 ```
 
-> **Options as a function**: `useQuery` / `useInfiniteQuery` / `useQueries` / `useSuspenseQuery` take options as a FUNCTION (not an object) so `queryKey` and other fields can read Pyreon signals. TanStack core uses an object; Pyreon wraps so changing a tracked signal re-runs the observer options and refetches automatically.
+> **Options as a function**: `useQuery` / `useInfiniteQuery` / `useQueries` take options as a FUNCTION (not an object) so `queryKey` and other fields can read Pyreon signals. TanStack core uses an object; Pyreon wraps so changing a tracked signal re-runs the observer options and refetches automatically.
 >
 > **Signals all the way down**: `result.data`, `.error`, `.isFetching`, etc. are independent `Signal<T>` values — not plain properties. Call them (`user.data()`) to read, and each field-level read only subscribes to that field so templates re-render with maximum precision.
 >
 > **Real-time + cache**: `useSubscription` (WebSocket) and `useSSE` (Server-Sent Events) both hand their `onMessage` callback the active `QueryClient`. Invalidate or patch queries directly from push updates instead of duplicating server state in a parallel signal store.
 >
-> **Suspense data is non-undefined**: `useSuspenseQuery` narrows `data: Signal<TData>` (never undefined). Read it unconditionally inside `QuerySuspense` children — the boundary guarantees success before rendering. Outside the boundary, use `useQuery` and handle the undefined case.
+> **Data without the undefined**: `query.data()` is undefined until the first load, and its type says so. Inside `<Async of={query}>` the content gets an accessor that always has data: `{(user) => <h1>{user().name}</h1>}`. There is no separate suspense hook.
+>
+> **Sign-out**: Query data belongs to the signed-in user: `resetScope('user')` (from `@pyreon/reactivity`) cancels the fetches, empties the cache of every client and what is persisted of it, and queries still on the page fetch again. Every mutation in flight ends for good: no callback runs, nothing is retried, and `mutateAsync()` rejects with an `AbortError`. That includes the one that signs out: end the session, reset and navigate inside its `mutationFn`, or mark it `perUser: false` when it navigates in `onSuccess`. Pass `perUser: false` to a query (or in `defaultOptions.queries`) for data every user shares, such as a price list. A client that was never given to a `<QueryClientProvider>` is not known here: clear it in a `registerReset()`.
 
 ## @pyreon/permissions — Permissions
 
@@ -2021,6 +2049,8 @@ const AdminPanel = () => {
 > **Predicate reactivity**: If a predicate reads signals (e.g. `userId()`), the permission check re-evaluates when those signals change — but only when checked inside a reactive scope.
 >
 > **set vs patch**: `can.set(map)` replaces ALL permissions. `can.patch(map)` merges — existing keys not in the map are preserved.
+>
+> **Sign-out**: Grants belong to the signed-in user: `resetScope('user')` (from `@pyreon/reactivity`) takes them ALL away, the initial ones too, so nothing is granted until you `set()` the next user's. Pass `createPermissions(flags, { perUser: false })` for a set every user of the browser shares, such as feature flags.
 
 ## @pyreon/machine — State Machines
 
@@ -2256,7 +2286,7 @@ flow.fromJSON({ nodes, edges })    // restore from saved state
 >
 > **Effective dimensions**: Every geometry consumer (edges, layout(), fitView, snap lines, minimap, culling) resolves node size as explicit width/height → MEASURED rendered box → 150×40 default. Nodes need no explicit sizes in the browser; explicit sizes override the measurement, and headless `computeLayout` (no DOM) sees explicit-or-default only.
 >
-> **Theming**: All renderer colors go through `--pyreon-flow-*` CSS custom properties (25 vars) with light-mode fallbacks — set them on the container to re-skin; SVG colors are applied via `style` (never presentation attributes, where `var()` is invalid).
+> **Theming**: All renderer colors go through `--pyreon-flow-*` CSS custom properties (25 vars) with light-mode fallbacks — set them on the container to re-skin; accent, background, text and border follow the shared `--pyreon-accent`, `--pyreon-bg`, `--pyreon-fg` and `--pyreon-border` when the flow variable is not set; SVG colors are applied via `style` (never presentation attributes, where `var()` is invalid).
 
 ## @pyreon/auth — Authentication
 
@@ -2306,7 +2336,9 @@ const limiter = createAttemptLimiter({ max: 5, windowMs: 15 * 60_000 })
 const gate = limiter.attempt(userId)
 if (!gate.allowed) return tooManyRequests(gate.retryAfterMs)
 const r = await verifyTotp(secret, code, { lastUsedStep })
-if (r.ok) limiter.reset(userId)
+// claimTotpStep: one conditional UPDATE, see verifyTotp
+if (!r.ok || !(await claimTotpStep(userId, r.step))) return wrongCode()
+limiter.reset(userId)
 
 const auth = createAuth({ metadata: github, client, flows, redirect })
 
@@ -2318,11 +2350,15 @@ const out = await runStrategy(new LocalStrategy(verify), { method: 'POST', url: 
 if (out.type === 'success') startSession(out.user)
 
 const r = await verifyTotp(user.totpSecret, input, { lastUsedStep: user.lastTotpStep })
-if (r.ok) await save({ lastTotpStep: r.step })
+// claimTotpStep: UPDATE users SET last_totp_step = :step
+//   WHERE id = :id AND (last_totp_step IS NULL OR last_totp_step < :step) — true when it changed a row
+const ok = r.ok && (await claimTotpStep(user.id, r.step))
 
 const challenge = passkeyChallenge() // store server-side, single use
 const r = await verifyAssertion(body, { challenge, origin: 'https://app.example', rpId: 'app.example', publicKey: cred.jwk, signCount: cred.signCount })
-if (r.ok) await save({ signCount: r.signCount })
+// raiseSignCount: UPDATE passkeys SET sign_count = :next WHERE id = :id AND (sign_count IS NULL OR sign_count < :next)
+//   — true when it changed a row. Synced passkeys always send 0.
+const ok = r.ok && (r.signCount === 0 || (await raiseSignCount(cred.id, r.signCount)))
 
 const r = await verifyRegistration(body, { challenge, origin: 'https://app.example', rpId: 'app.example' })
 if (r.ok) await db.credentials.insert({ id: r.credentialId, jwk: r.publicKey, signCount: r.signCount })
@@ -2331,7 +2367,7 @@ const guard = createGuard({ session: () => user(), loginPath: '/login' })
 guard('/account') // true | { redirect: '/login?returnTo=%2Faccount' }
 
 const to = safeReturnTo(new URL(req.url).searchParams.get('returnTo'))
-return Response.redirect(new URL(to, req.url), 303)
+return new Response(null, { status: 303, headers: { Location: to } })
 
 const binding = createFlowBinding(req.headers.get('cookie'))
 const auth = createAuth({ issuer, client, flows, binding: binding.value, redirect: (url) => (location = url) })
@@ -2379,7 +2415,9 @@ const auth = createAuth({ metadata: facebook('v20.0'), client, flows, binding, r
 const meta = oauth2('https://git.example', 'https://git.example/oauth/authorize', 'https://git.example/oauth/token')
 
 const r = await verifyTotpWithMigration(user.totpSecret, input, { lastUsedStep: user.lastTotpStep })
-if (r.ok && r.reEnrol) await offerReEnrolment(r.reEnrol) // swap the secret only after the user proves it
+// claimTotpStep: one conditional UPDATE, see verifyTotp
+const ok = r.ok && (await claimTotpStep(user.id, r.step))
+if (ok && r.reEnrol) await offerReEnrolment(r.reEnrol) // swap the secret only after the user proves it
 
 const code = await totp(secret)
 
@@ -2398,9 +2436,11 @@ const challenge = await codeChallengeS256(verifier)
 const challenge = await codeChallengeS256(generateCodeVerifier())
 ```
 
+> **Sign-out**: In a browser `signOut()` forgets the tokens at once and then runs `resetScope('user')` (from `@pyreon/reactivity`): await it, then navigate. With `endProviderSession: true` the redirect to the provider comes after that. When a session ends by itself (a refresh the provider refuses), call `resetScope('user')` yourself where you send the visitor to sign in.
+
 ## @pyreon/storage — Reactive Storage
 
-Signal-backed persistence for Pyreon. Every stored value is a reactive signal that persists writes automatically to the underlying storage backend. `useStorage` (localStorage, cross-tab synced), `useSessionStorage`, `useCookie` (SSR-readable, configurable expiry), `useIndexedDB` (large data, debounced writes), and `useMemoryStorage` (ephemeral, SSR-safe). All hooks return `StorageSignal<T>` which extends `Signal<T>` with `.remove()`. Calling the same hook with the same key ANYWHERE returns the SAME signal, refcounted across every backend — so one consumer calling `.remove()` clears the stored value without orphaning the siblings still holding it; the entry is destroyed on the last release. `createStorage(backend)` enables custom backends (encrypted, remote, etc.). SSR-safe — browser-API hooks return the default value on the server, and the signal registry is isolated PER REQUEST under `@pyreon/runtime-server`, so a cached `useCookie` / `useMemoryStorage` signal is never handed to the next visitor.
+Signal-backed persistence for Pyreon. Every stored value is a reactive signal that persists writes automatically to the underlying storage backend. `useStorage` (localStorage, cross-tab synced), `useSessionStorage`, `useCookie` (SSR-readable, configurable expiry), `useIndexedDB` (large data, debounced writes), and `useMemoryStorage` (ephemeral, SSR-safe). All hooks return `StorageSignal<T>` which extends `Signal<T>` with `.remove()`. Calling the same hook with the same key ANYWHERE returns the SAME signal, refcounted across every backend — so one consumer calling `.remove()` clears the stored value without orphaning the siblings still holding it; the entry is destroyed on the last release. `createStorage(backend)` enables custom synchronous backends (a key prefix, compression, the storage of a host app). SSR-safe — browser-API hooks return the default value on the server, and the signal registry is isolated PER REQUEST under `@pyreon/runtime-server`, so a cached `useCookie` / `useMemoryStorage` signal is never handed to the next visitor.
 
 ```typescript
 import { useStorage, useSessionStorage, useCookie, useIndexedDB, useMemoryStorage, createStorage } from '@pyreon/storage'
@@ -2432,14 +2472,13 @@ const draft = useIndexedDB('article-draft', {
 // Memory storage — ephemeral, SSR-safe fallback:
 const temp = useMemoryStorage('temp-data', { count: 0 })
 
-// Custom backend — encrypted, remote, etc.:
-const encryptedBackend = {
-  get: (key: string) => decrypt(localStorage.getItem(key)),
-  set: (key: string, value: string) => localStorage.setItem(key, encrypt(value)),
-  remove: (key: string) => localStorage.removeItem(key),
-}
-const useEncrypted = createStorage(encryptedBackend)
-const secret = useEncrypted('api-key', '')
+// Custom backend — here a prefix for every key:
+const useAdminStorage = createStorage({
+  get: (key) => localStorage.getItem(`admin:${key}`),
+  set: (key, value) => localStorage.setItem(`admin:${key}`, value),
+  remove: (key) => localStorage.removeItem(`admin:${key}`),
+}, 'admin')
+const adminTheme = useAdminStorage('theme', 'light')
 ```
 
 > **SSR safety**: Browser-backed hooks (`useStorage`, `useSessionStorage`, `useIndexedDB`) return the default value on the server. `useCookie` reads the Cookie header of the request being rendered (createHandler, zero, or `runWithRequestContext(fn, { request })`; a custom host can pass an accessor to `setCookieSource()`). The signal registry is isolated per request, so concurrent renders never share a cached signal, and a page that read a cookie is per-visitor (never ISR-stored or shared-cached).
@@ -2449,10 +2488,12 @@ const secret = useEncrypted('api-key', '')
 > **IndexedDB async init**: The IndexedDB hook initializes synchronously with the default value, then hydrates asynchronously. Components reading the value in their first render see the default — the value updates reactively once the IDB read completes. Init/read/write failures are routed to `onError`.
 >
 > **Versioned migration**: Set `version` to store values inside a small JSON envelope carrying the schema version; a later load with a HIGHER `version` runs `migrate(oldValue, fromVersion)` to transform the old shape. A legacy value written before versioning (no envelope) is treated as version `0`. Migration is applied on read AND on cross-tab sync (the entry's options travel with it), so a tab holding the old shape upgrades when a newer tab writes.
+>
+> **Sign-out**: A stored value belongs to the signed-in user: `resetScope('user')` (from `@pyreon/reactivity`) deletes it from its backend and sets the signal back to the default, also when no component on the page uses the key. To find such keys the package keeps a note per key (`pyreon:user-data:…`) in web storage. Pass `{ perUser: false }` for what every user of the browser shares: `useStorage('theme', 'light', { perUser: false })`. A signal made in a component or a store ends with its user, and a late write to it is dropped; one kept at module level goes on for the next user, back at its default (give a request whose answer you write to it `resetSignal()`). When web storage has no room for the note, the value is not stored and `onError` gets the error. A cookie the server sets as HttpOnly is the server's to delete.
 
 ## @pyreon/hooks — Signal-Based Hooks
 
-Signal-based hooks for Pyreon — 65 reactive primitives covering state, DOM, responsive, timing, interaction, data, and composition. Every hook is SSR-safe (browser API access guarded), self-cleaning (registers `onUnmount` for listeners/observers/timers), and signal-native: hooks return `Signal<T>` / `Computed<T>` accessors, never plain values, so consumers compose with `effect`/`computed` without re-bridging. `useControllableState` is the canonical controlled/uncontrolled pattern used by every `@pyreon/ui-primitives` component — never reimplement the `isControlled + signal + getter` shape by hand.
+Signal-based hooks for Pyreon — 65 reactive primitives covering state, DOM, responsive, timing, interaction, data, and composition. Every hook is SSR-safe (browser API access guarded), self-cleaning (registers `onUnmount` for listeners/observers/timers), and signal-native: a value that can change is a signal, an accessor or a property that reads one, so consumers compose with `effect`/`computed` without re-bridging. `useControllableState` is the canonical controlled/uncontrolled pattern used by every `@pyreon/ui-primitives` component — never reimplement the `isControlled + signal + getter` shape by hand.
 
 ```typescript
 import {
@@ -2497,7 +2538,7 @@ useInfiniteScroll(() => loadMore(), { threshold: 200, hasMore: () => more() })
 useFocusTrap(() => modalEl)                // traps Tab inside the element while it's present (null = inert)
 const scroll = useScrollLock()             // scroll.lock() / scroll.unlock() — one hold on the page lock shared with @pyreon/core lockScroll
 
-// 5. Responsive — driven by theme breakpoints, NOT raw media queries.
+// 5. Responsive — a breakpoint name, or the answer to one media query.
 const bp = useBreakpoint()                 // () => string — active breakpoint name ('xs'|'sm'|'md'|'lg'|'xl')
 const isMobile = useMediaQuery('(max-width: 640px)')
 const colorScheme = useColorScheme()       // Signal<'light' | 'dark'> from prefers-color-scheme
@@ -2524,24 +2565,26 @@ const notifs = useNotifications()           // local notification: notifs.notify
 // 8. Composition primitives.
 const merged = useMergedRef(localRef, props.ref)   // forward ref + capture local
 useUpdateEffect(() => value(), (v) => save(v))     // watch-style (source, cb); skips first run
-useIsomorphicLayoutEffect(() => measure())          // useLayoutEffect on client, no-op on SSR
+useIsomorphicLayoutEffect(() => queueMicrotask(measure))   // another name for onMount
 
 // 9. More state + lifecycle.
 const { count, inc, dec, reset } = useCounter(0, { min: 0, max: 10 })  // numeric counter, clamped
 const { position } = useWindowScroll()     // Signal<{ x, y }> scroll offset + scrollTo()
 const visibility = useDocumentVisibility()  // Signal<'visible' | 'hidden'> — pause work when hidden
-const idle = useIdle(30_000)               // Signal<boolean> — true after 30s of no activity
+const idle = useIdle({ timeoutMs: 30_000 })               // Signal<boolean> — true after 30s of no activity
 ```
 
 > **Use `useControllableState` for controlled/uncontrolled — never reimplement**: `useControllableState({ value, defaultValue, onChange })` is the canonical controlled/uncontrolled pattern. Every primitive in `@pyreon/ui-primitives` uses it. Reimplementing the `isControlled + signal + getter` shape by hand was the #1 anti-pattern across primitives before the helper landed. Pass `value` as a FUNCTION (`() => props.checked`) so the controlled prop read tracks reactively; `defaultValue` is a PLAIN value captured once as the uncontrolled initial.
 >
-> **Hooks return signals, not plain values**: Every hook returns `Signal<T>` / `Computed<T>` / accessor objects — never plain values. Read by calling: `size().width`, `bp().md`, `online()`. This is the cost of fine-grained reactivity but the reward is composition: hooks chain into `effect` / `computed` directly without re-bridging into Pyreon's reactivity graph.
+> **Read a value**: Hooks give functions that you call: `size().width`, `online()`, `open()`, `geo.latitude()`. Call them in JSX, `effect` or `computed`, and the place follows the value. You can take them out by destructuring: `const { latitude } = useGeolocation()`, then `latitude()`.
 >
 > **SSR-safe by construction**: Every hook that touches a browser API (`window`, `document`, `navigator`, `IntersectionObserver`, `ResizeObserver`, `MediaQueryList`) is guarded so SSR returns a sensible default and the listener is registered inside `onMount`. Do not wrap hook calls in `if (typeof window !== "undefined")` — the hook does it for you, and your wrapper would skip the hook on the SSR-rendered shell where it should still register no-op state.
 >
 > **Auto-cleanup on unmount — never call `addEventListener` directly**: Every observer/listener/timer hook (`useEventListener`, `useClickOutside`, `useElementSize`, `useIntersection`, `useInterval`, `useTimeout`, `useIdle`, etc.) registers an `onUnmount` cleanup. In primitives, never reach for raw `addEventListener` / `removeEventListener` — use `useEventListener`. The framework lint rules `pyreon/no-raw-addeventlistener` and `pyreon/no-raw-setinterval` flag direct DOM listener / timer registration in component code.
 >
-> **`useBreakpoint` reads the theme, `useMediaQuery` is raw**: `useBreakpoint()` reads `theme.breakpoints` so swapping themes (or unit systems) Just Works — use it for layout decisions tied to the design system. `useMediaQuery("(max-width: 640px)")` is a raw media-query escape hatch — use it for one-off queries that don't correspond to a theme breakpoint (`(prefers-contrast: more)`, `(orientation: landscape)`, etc.).
+> **`useBreakpoint` gives a name, `useMediaQuery` answers one query**: `useBreakpoint()` gives the name of the current breakpoint, such as `"md"`. It has its own widths and does not read the theme: pass your map, `useBreakpoint({ phone: 0, tablet: 768 })`, to use yours. `useMediaQuery("(prefers-contrast: more)")` is `true` or `false` for any media query.
+>
+> **Sign-out**: `resetScope('user')` (from `@pyreon/reactivity`) clears what these hooks keep for the user: the collections of `useDatabase()` (also those an earlier page wrote; `useDatabase({ perUser: false })` keeps its own), the secrets of `useSecureStorage()`, picked files, and a crash report that waits to be sent. A `useDatabase()` or `useSecureStorage()` of a component writes nothing any more after its user signed out (`write` returns `false`). Theme and colour-scheme hooks keep their value.
 
 ## @pyreon/http — HTTP Client
 
@@ -2570,6 +2613,8 @@ console.log(user.name)
 
 > **Peer dep**: @pyreon/validation
 >
+> **After `carryFieldIssues()`, a 400 / 422 body `{ issues }` carries field issues**: Opt-in, so an app that never routes server issues onto fields ships none of it in the main entry: call `carryFieldIssues()` from `@pyreon/http/schema` once at startup. From then on a `ClientError` implements `@pyreon/validation`'s field-issue protocol (the global `Symbol.for('pyreon.fieldIssues')` key): for a 400 or 422 whose body is `{ issues: [...] }` (zero's action 422 is), `fieldIssuesOf(err)` from `@pyreon/validation/issues` returns them as checked, bounded `FieldIssue`s (`path` / `message` / `code` / `key` / primitive `params`, nothing else). A 401 / 403 / 404 / 409, any other body and a 5xx `ServerError` carry none.
+>
 > **Retry is OFF by default**: Deliberate. @pyreon/query already retries 3×, so a client-side default of 3 turns one logical query into NINE requests with nothing in devtools to explain it. Opt in with `use: [retry()]` and keep the total visible in one place.
 >
 > **Schema objects need a resolver**: The core never imports a validation library. Pass `schema: standardSchema` from `@pyreon/http/schema` to enable `.json(mySchema)`. Without it, only plain `(raw) => T` parse functions work — which is what keeps the core at zero dependencies.
@@ -2577,6 +2622,8 @@ console.log(user.name)
 > **`validate: "off"` is unsafe for transforming schemas**: A coercing schema (`z.coerce.number()`, a `.transform()`) does real work, so skipping it changes the VALUE and the declared type then lies. Prefer `validate: "warn"`, which logs and passes the raw body through.
 >
 > **baseUrl is a PREFIX, not a WHATWG base**: `'https://api.com/v1' + '/users'` is `…/v1/users`, never `…/users`. The WHATWG rule (a leading slash discards the base path) makes the same path behave differently under a relative vs absolute base — an environment-dependent surprise that only shows up in production.
+>
+> **Sign-out**: `resetScope('user')` (from `@pyreon/reactivity`) aborts every request in flight, on every client: the promise rejects with an `AbortError`, and nothing is retried. That includes writes, whose effect on the server may have happened already. Send the sign-out request first and await it. The body of a `raw` response you read yourself is not covered: pass `resetSignal()`. `refresh({ refresh: async (signal) => … })` hands your token request a signal that ends with the others: pass it to `fetch`, so a token that arrives after the sign-out is not stored.
 
 ## @pyreon/i18n — Internationalization
 
@@ -2612,7 +2659,7 @@ i18n.t('items', { count: 3 })          // "3 items" (pluralized)
 // Intl formatters (reactive to locale, memoized per options):
 i18n.n(1234.5)                                 // "1,234.5"
 i18n.n(9.99, { style: 'currency', currency: 'USD' })  // "$9.99"
-i18n.d(Date.now(), { dateStyle: 'medium' })    // "Jan 15, 2024"
+i18n.d(new Date(2024, 0, 15), { dateStyle: 'medium' }) // "Jan 15, 2024"
 i18n.rt(-3, 'day')                             // "3 days ago"
 i18n.l(['Ann', 'Bob', 'Cy'])                   // "Ann, Bob, and Cy"
 i18n.dir('ar')                                 // "rtl" — for <html dir>
@@ -2697,7 +2744,7 @@ now()                                         // => 1795003200000
 >
 > **Tickers are bounded**: `second` and `minute` tickers are always shared. Up to 16 other tickers (custom intervals and per-zone `hour`/`day` tickers) are shared; a reader beyond that gets a private ticker that is stopped with it.
 >
-> **Testing**: Pin the clock with `setClock` and reset between tests with `resetClockState()` and `resetLocaleState()` from `@pyreon/ambient/testing` (in `afterEach`). They drop every ticker, the pin and the hand-over, and forget the memoized runtime locale and zone, the provide flags and the printed warnings.
+> **Testing**: Pin the clock with `setClock` and reset between tests with `resetClockState()` and `resetLocaleState()` from `@pyreon/ambient/testing` (in `afterEach`); once that module is imported, `resetScope('test')` runs both, and so does the `@pyreon/testing/vitest` setup file. They drop every ticker, the pin and the hand-over, and forget the memoized runtime locale and zone, the app defaults and the printed warnings.
 >
 > **Peer dependencies**: `@pyreon/core` and `@pyreon/reactivity` are both required peers: the entry imports them when it loads, and every Pyreon app has them. The non-reactive story is to pass a locale, zone or instant explicitly to the core entries of `@pyreon/format` and `@pyreon/time`.
 
@@ -2711,7 +2758,7 @@ import { announce, VisuallyHidden, createA11yId } from '@pyreon/a11y'
 // Speak a message to screen-reader users — no provider, no setup:
 announce('Settings saved')
 announce('Connection lost', { politeness: 'assertive' }) // interrupts
-announce('Copied', { clearAfter: 1000 })
+announce('Copied', { clearAfterMs: 1000 })
 
 // Visually-hidden but screen-reader-accessible content:
 function IconButton() {
@@ -2840,7 +2887,7 @@ parseDate('18. 11. 2026', { locale: 'cs' }) // → "2026-11-18"
 >
 > **Options objects are cached by identity**: A hoisted options object is looked up by identity, so do not mutate it after the first call. A fresh inline literal of the same shape is served by a structural key (no JSON.stringify), at a small extra cost per call.
 >
-> **Locale tags from data**: A tag you hand to setLocale / provideLocale (static) / setTimeZone is validated and throws a [Pyreon] error if malformed. A tag that arrives at format time (an accessor value, an options.locale) may be request data, so a malformed one degrades to the runtime default with a dev warning instead of throwing.
+> **Locale tags from data**: `setLocale` and `setTimeZone` throw a [Pyreon] error on a malformed value. `provideLocale` and `provideTimeZone` never throw, because the value may be request data: a malformed tag, given as a string or by an accessor, reads as `en` and an unknown zone as `UTC`, with a dev warning. A malformed `options.locale` falls back to the runtime default, also with a dev warning.
 >
 > **Relative time that updates itself**: `useRelativeTime` and `<RelativeTime>` are built on the shared clock of `@pyreon/ambient`: every label shares one timer for the target-relative minute and hour marks and one for seconds; the timers are created by the first reader, stop with the last, and never run on a server. A formatter call (`formatRelativeTo`, `relativeFormatter`) is ONE reading and does not tick. For a server-rendered page emit `clockScript()` (or spread `clockAttributes()`) from `@pyreon/ambient` so the first client render prints what the server printed; the page then updates once to real time.
 >
@@ -2901,18 +2948,18 @@ const binding = bindEditorToSignal({
 })
 // binding.dispose() on unmount
 
-// Lazy-load a language grammar:
-await loadLanguage('python')
+// Load a grammar ahead of time, so that the first editor has its colours at once:
+await loadLanguage('typescript')
 
 // Tabbed editor — build an instance with createTabbedEditor, then mount it
 // via the component's `instance` prop (each Tab uses `name`, not `label`):
 const tabbed = createTabbedEditor({
   tabs: [
     { id: 'main', name: 'main.ts', language: 'typescript', value: 'export {}' },
-    { id: 'styles', name: 'styles.css', language: 'css', value: 'body {}' },
+    { id: 'config', name: 'config.json', language: 'json', value: '{}' },
   ],
 })
-tabbed.openTab({ id: 'readme', name: 'README.md', language: 'markdown', value: '# Hi' })
+tabbed.openTab({ id: 'notes', name: 'notes.txt', value: 'Hi' })
 <TabbedEditor instance={tabbed} style="height: 500px" />
 ```
 
@@ -2930,7 +2977,7 @@ tabbed.openTab({ id: 'readme', name: 'README.md', language: 'markdown', value: '
 >
 > **Lifecycle is user-owned**: `<CodeEditor>` does NOT auto-dispose the instance on unmount — the instance is user-owned and may be remounted (TabbedEditor, route revisits). Call `editor.dispose()` yourself when the instance is done for good.
 >
-> **ruby / shell grammars**: `ruby` and `shell` highlighting come from `@codemirror/legacy-modes` (an optionalDependency). It installs by default; if your package manager skips optional deps, those two fall back to plain-text (empty extension) rather than throwing.
+> **Grammars**: The grammars of JavaScript, TypeScript, JSX, TSX and JSON install with the package. Every other language needs its own package and `registerLanguage`, or `@pyreon/code/languages-all`. A language without its grammar shows as plain text, with a warning in development.
 
 ## @pyreon/command — Command
 
@@ -2963,6 +3010,8 @@ commands.search('np')[0]!.ranges   // => [[0, 1], [4, 5]]
 > **Long input is cut**: A query is cut at 128 characters and 8 words, a text is matched on its first 512 units. Both are far beyond a command title.
 >
 > **A failed source stays failed until asked again**: Typing the same query does not ask again (the query did not change). Call `palette.retry()`, or render `<CommandError retry />` (the default dialog does), to ask the failed sources again for the current query.
+>
+> **Sign-out**: `resetScope('user')` (from `@pyreon/reactivity`) clears the recents, in the `storage` you passed too. Commands registered in a component go with it; those registered at module level stay. `recents: { perUser: false }` keeps the recents.
 
 ## @pyreon/hotkeys — Keyboard Shortcuts
 
@@ -3038,7 +3087,7 @@ const editor = createRichTextEditor({
 
 // editor.json is a writable Signal<JSONContent>
 editor.json()              // read reactively — tracks in effects/JSX
-editor.json.set(draft)     // replace content (loop-safe)
+editor.json.set({ type: 'doc', content: [] }) // replace content (loop-safe)
 editor.text()              // computed plain text
 editor.characterCount()    // computed number
 editor.canUndo()           // computed boolean
@@ -3130,11 +3179,11 @@ const result = pipe(
 const query = signal('')
 const matches = search(users, query, ['name', 'department'])
 
-// Timing — debounce/throttle a SIGNAL value (returns ReadableSignal + dispose;
+// Timing — debounce/throttle a SIGNAL value (returns ReadonlySignal + dispose;
 // value-level, not collection operators). Auto-torn-down inside a component /
 // effectScope; call dispose() for standalone usage:
-const debounced = debounce(query, 300)     // ReadableSignal<string> & { dispose }
-const throttled = rx.throttle(query, 100)  // ReadableSignal<string> & { dispose }
+const debounced = debounce(query, 300)     // ReadonlySignal<string> & { dispose }
+const throttled = rx.throttle(query, 100)  // ReadonlySignal<string> & { dispose }
 effect(() => {
   matches()
 })
@@ -3231,7 +3280,7 @@ import { createNativeSyncHost } from "@pyreon/sync"
 const host = createNativeSyncHost({ actor: "device-1", url: "wss://sync.example.com/room" })
 const unobserve = host.observe("doc", "title", (value) => { /* set native @State */ })
 host.set("doc", "title", "Hello") // a native UI edit
-host.destroy() // tears down the transport + document
+host.dispose() // tears down the transport + document
 
 import { createYjsDoc, connectViaWebSocket } from "@pyreon/sync/yjs"
 const doc = createYjsDoc()
@@ -3317,6 +3366,8 @@ authorize: ({ room, token, req }) => verify(room, token)
 > **Authorization is table-stakes**: The relay's `authorize` default ALLOWS everything (dev only). Production MUST gate reads + writes per room/doc. Whole-doc CRDTs make partial (per-field) access genuinely hard — use per-doc rooms or permission-scoped sub-docs.
 >
 > **Native / PMTC sync is out of near-term scope**: The `CrdtAdapter` seam keeps a future Loro-via-FFI native engine door open, but compiler WS-emit + a native WS runtime + a CRDT-via-FFI engine are not in scope yet.
+>
+> **Sign-out**: A document belongs to the signed-in user: `resetScope('user')` (from `@pyreon/reactivity`) ends its connections and its awareness, deletes its database, and leaves an EMPTY document, without sending a deletion to any peer. Connect it again for the next user, with a room, a channel and a database name of their own. `createYjsDoc({ perUser: false })` leaves a document alone.
 
 ## @pyreon/time — Dates and Times
 
@@ -3410,80 +3461,77 @@ toast.remove()          // hard-remove all
 >
 > **Peer dep**: `@pyreon/runtime-dom` is required because `<Toaster />` JSX emits `_tpl()` calls — declare it in consumer app dependencies.
 >
+> **Colours**: `--pyreon-toast-bg`, `-fg`, `-muted`, `-border`, `-accent` and `-radius` style a toast; one that is not set follows the variable every package shares (`--pyreon-bg`, `--pyreon-fg`, `--pyreon-muted`, `--pyreon-border`, `--pyreon-accent`, `--pyreon-radius`), then the default.
+>
 > **Content Security Policy**: `<Toaster />` injects its stylesheet once as `<style data-pyreon-toast>`, which a policy without `'unsafe-inline'` in `style-src` refuses (a console error on every page, and no base layout). Pass `nonce` to have the element carry the request's nonce, or set `injectStyles={false}` and `import '@pyreon/toast/styles.css'` — the same rules as a file, which `style-src 'self'` allows. Inline `style` props are applied through CSSOM and are not affected.
 >
 > **When the countdown is suspended**: The auto-dismiss timer suspends while the pointer is over the stack, while keyboard focus is inside it, and while the tab is hidden — a four-second toast is four seconds of ATTENTION, not of wall clock, so one raised just before the user switches tabs is still there when they come back. The three are INDEPENDENT holds: releasing one (a `mouseleave`) does not restart the clock while another (focus still inside) is outstanding. Built into `<Toaster />` with no configuration needed.
+>
+> **Sign-out**: `resetScope('user')` (from `@pyreon/reactivity`) removes every toast with its timer and does not call `onDismiss`. Raise the toast about the sign-out itself after it.
 
 ## @pyreon/url-state — URL State
 
-Reactive URL search-param state for Pyreon. Each search parameter is a signal synced with the browser URL. Supports single-param mode (`useUrlState("page", 1)`) and schema mode (`useUrlState({ page: 1, sort: "name" })`). Auto-coerces types (numbers, booleans, arrays), uses `replaceState` to avoid history spam, supports configurable debounce for high-frequency updates, and is SSR-safe (signals initialize to the default value on the server — it does NOT read the request URL; reads `window.location` on the client).
+URL cells: a parameter of the address as a writable `Signal`. `useUrlState(search)` gives one cell per key of a route's `search` (any synchronous Standard Schema, or a function), so the loader and the form read the address by the same rules; `useUrlState("page", 1)` and `useUrlState({ page: 1, q: "" })` take the type from a default. A cell fits wherever a signal fits: a form control, a query key, `controlled()` of @pyreon/table. All writes of one tick are one navigation and one history entry, `resets: "page"` takes the page number out with every filter change, and back and forward restore every cell. The router of the app is found without setup, also on the server, where a cell shows what the address of the request says. A value from the address that does not fit is the default.
 
 ```typescript
-import { useUrlState, setUrlRouter } from '@pyreon/url-state'
-import { signal } from '@pyreon/reactivity'
+import { defineSearch } from '@pyreon/router'
+import { useUrlState } from '@pyreon/url-state'
+import { s } from '@pyreon/validate'
 
-// Single parameter — type inferred from default value
-const page = useUrlState('page', 1)
-page()        // 1 (number, auto-coerced from ?page=1)
-page.set(2)   // URL → ?page=2 via replaceState
-page.reset()  // removes ?page, signal returns default (1)
-page.remove() // removes ?page entirely
+// The `search` of a route: the loader and the cells read the address by one rule.
+// Without a router pass the schema itself to useUrlState.
+export const search = defineSearch(
+  s.object({
+    q: s.string().default(''),
+    status: s.enum(['open', 'paid']).optional(),
+    page: s.coerce.number().int().min(1).default(1),
+  }),
+)
 
-// Schema mode — multiple params from a single call
-const filters = useUrlState({ q: '', sort: 'name', desc: false })
-filters.q.set('hello')       // ?q=hello  (params at their default are not written: clearOnDefault)
-filters.sort.set('date')     // ?q=hello&sort=date
-filters.desc.set(true)       // ?q=hello&sort=date&desc=true
+const { q, status, page } = useUrlState(search, { resets: 'page' })
+q()                // string, reactive
+q.set('hello')     // ?q=hello, and the page number is gone: a filter starts at page 1
+status.set('open') // same tick: still ONE navigation and one history entry
+page.set(2)        // ?q=hello&status=open&page=2
+page.reset()       // back to the default, out of the address
 
-// Array parameters with repeated keys
+// Without a schema the type comes from the default
+const view = useUrlState('view', 'list')
+const filters = useUrlState({ min: 0, desc: false })
+filters.min.set(10) // ?min=10
+
+// Arrays: comma-separated, or one parameter per element
 const tags = useUrlState('tags', [] as string[], { arrayFormat: 'repeat' })
 tags.set(['typescript', 'pyreon'])  // ?tags=typescript&tags=pyreon
 
-// Debounce for high-frequency updates (e.g. search input)
-const search = useUrlState('q', '', { debounceMs: 300 })
-// typing "hello" fires one URL update after 300ms pause, not 5
+// A change Back undoes, and a text field that does not write on every key
+const sort = useUrlState('sort', 'date', { replace: false })
+const term = useUrlState('term', '', { debounceMs: 300 })
 
-// Batch — collapse a multi-param update into ONE history entry
-import { batchUrlUpdates } from '@pyreon/url-state'
-batchUrlUpdates(() => {
-  filters.q.set('hello')
-  filters.sort.set('date')
-})  // one replaceState, not two
-
-// Cross-hook sync — two signals bound to the same key stay in sync
-const a = useUrlState('page', 1)
-const b = useUrlState('page', 1)
-a.set(5)  // b() is now 5 too, and b's onChange fires
-
-// Router integration — router.replace() by default, router.push() for { replace: false }
-import { useRouter } from '@pyreon/router'
-const router = useRouter()
-setUrlRouter(router)  // replace() by default; push() honours { replace: false }
-// The router also says WHERE params live: in its default hash mode they ride
-// inside the fragment (#/products?page=3), not in location.search.
-
-// SSR-safe — initializes to the default on the server, reads window.location on the client
-// No typeof window checks needed in your components
+// A cell is a Signal: it goes where a signal goes
+const list = useQuery(() => ({ queryKey: ['orders', q(), page()], queryFn: () => load(q(), page()) }))
+<input value={q()} onInput={(e) => q.set(e.currentTarget.value)} />
 ```
 
-> **Note**: Type coercion is based on the default value: `useUrlState("page", 1)` coerces `?page=2` to number `2`. `useUrlState("page", "1")` keeps it as string `"1"`. Always provide the right type as default.
+> **Note**: The default decides the type: `useUrlState("page", 1)` reads `?page=2` as the number 2, `useUrlState("page", "1")` as text.
 >
-> **History**: Uses `replaceState` by default — no history entries per update. This prevents the back button from stepping through every intermediate value during typing.
+> **History**: A write replaces the current history entry, so typing into a filter does not fill the back button. `{ replace: false }` makes an entry. Writes of one tick are one entry, and it is a new one when any of the cells asked for it.
 >
-> **SSR**: SSR-safe out of the box. On the SERVER it does NOT read the request URL — every signal initializes to its default value (no popstate listener, no history calls). On the CLIENT it reads from `window.location.search`. No environment checks needed in component code. If a param must be present in the server-rendered HTML (e.g. SEO of a filtered list), seed the render from your route/loader layer instead.
+> **Server**: A cell reads the address of the request through the router that renders it: `?page=3` is page 3 in the first HTML. Nothing is kept between requests, and `set()` during a server render changes only that render. Without a router a cell shows its default on the server, and so does one made in a module, which belongs to no request: a write to it is ignored there.
 >
-> **Debounce**: For high-frequency updates (search inputs, sliders), pass `{ debounceMs: 300 }` to coalesce URL writes. Without debounce, every keystroke triggers a replaceState call. The signal itself updates synchronously — only the URL write is delayed.
+> **Router**: Nothing to connect. A cell made in a component uses the router above it; one made in a module uses the active router. A write is a navigation of that router: guards and blockers can refuse it, and then the cell shows the address again.
 >
-> **Cross-hook sync**: Two `useUrlState("page", 1)` calls in different components are independent signals bound to the same param — and they stay in sync. When one writes, the other re-reads the URL and updates (firing its `onChange`). No store lifting required.
+> **Several cells of one parameter**: Cells of the same parameter anywhere on the page show the same value in the same tick, before the address has changed. `onChange` runs for a change that came from outside the cell: another cell, a link, back or forward.
 >
-> **Batch**: Wrap several `.set()` calls in `batchUrlUpdates(() => { … })` to collapse a multi-param update into ONE history entry — critical with `replace: false`, where N un-batched writes would push N back-stack entries. Signal values update synchronously inside the batch; debounce is bypassed.
+> **Input of a stranger**: Anyone can write an address. A value over 8192 characters is refused before it is parsed, JSON deeper than 32 levels or with the key `__proto__`, `constructor` or `prototype` is refused, and refused means the default. Text is still text: escape it where you build HTML, a query or a path from it.
 
 ## @pyreon/ui-core — UI Provider + Config
 
-Foundation layer for the Pyreon UI system. `PyreonUI` is the single provider replacing the previous theme / mode / config split — it accepts a theme, a `mode` of `"light" | "dark" | "system"`, and an optional `inversed` flip, then auto-detects OS preference via `prefers-color-scheme` when `mode="system"`. `useMode()` returns the resolved mode as a reactive signal. The package also exposes the `init()` escape hatch (called internally by `PyreonUI` but available for SSR / test setups), the static `HTML_TAGS` / `HTML_TEXT_TAGS` lists used by the bases, and zero-dep utilities (`get`, `set`, `merge`, `pick`, `omit`, `throttle`, `isEmpty`, `isEqual`).
+Foundation layer for the Pyreon UI system. `PyreonUI` is the single provider replacing the previous theme / mode / config split — it accepts a theme, a `mode` of `"light" | "dark" | "system"`, and an optional `inversed` flip, then auto-detects OS preference via `prefers-color-scheme` when `mode="system"`. Components read the resolved mode with `useColorMode()` from `@pyreon/core`. The package also exposes the `init()` escape hatch (called internally by `PyreonUI` but available for SSR / test setups), the static `HTML_TAGS` / `HTML_TEXT_TAGS` lists used by the bases, and zero-dep utilities (`get`, `set`, `merge`, `pick`, `omit`, `throttle`, `isEmpty`).
 
 ```typescript
-import { PyreonUI, useMode } from '@pyreon/ui-core'
+import { useColorMode } from '@pyreon/core'
+import { PyreonUI } from '@pyreon/ui-core'
 import { enrichTheme } from '@pyreon/unistyle'
 
 // Single provider — wraps theme, mode, and config in one tree
@@ -3498,9 +3546,9 @@ const App = () => (
   </PyreonUI>
 )
 
-// useMode() reads the resolved mode reactively
+// useColorMode() gives a function that returns the resolved mode
 function ThemeBadge() {
-  const mode = useMode()
+  const mode = useColorMode()
   return <div class={mode() === 'dark' ? 'badge-dark' : 'badge-light'}>{mode()}</div>
 }
 
@@ -3514,11 +3562,11 @@ const InvertedSection = () => (
 
 > **Provider replacement**: The legacy split (separate theme / mode / config providers) is removed. `PyreonUI` is the only correct mount; calling `init()` directly is the escape hatch for SSR or test environments where the provider tree is unavailable.
 >
-> **System-mode subscription**: `mode="system"` lazily creates a `matchMedia('(prefers-color-scheme: dark)')` subscription on first read; the listener stays alive for the document lifetime, so a single subscription handles every `useMode()` consumer.
+> **System-mode subscription**: `mode="system"` lazily creates a `matchMedia('(prefers-color-scheme: dark)')` subscription on first read; the listener stays alive for the document lifetime, so a single subscription handles every reader of the mode.
 >
 > **Un-enriched theme means unistyle is not loaded**: `@pyreon/unistyle` registers the theme engine (theme enrichment with default breakpoints/spacing, CSS variables, CPSE) into ui-core at module load, so ui-core carries no unistyle dependency. Without it in the module graph — a bare `@pyreon/rocketstyle`-only setup — `<PyreonUI>` falls back to an identity engine and dev-warns once. Missing default breakpoints/spacing or no CSS variables: `import '@pyreon/unistyle'` somewhere reachable from the app (every styled `@pyreon` UI package except bare rocketstyle pulls it in transitively).
 >
-> **Low-level Provider / context**: The package also exports a low-level `Provider` (default export) + `context` from `context.tsx`. It feeds the core theme + mode context and is the path `@pyreon/rocketstyle`'s public `Provider` delegates to, so it is supported and does not warn. App code should still mount `<PyreonUI theme={theme}>`, which sets up every context layer, and read with `useMode()` / `useThemeValue()`.
+> **Low-level Provider / context**: The package also exports a low-level `Provider` (default export) + `context` from `context.tsx`. It feeds the core theme + mode context and is the path `@pyreon/rocketstyle`'s public `Provider` delegates to, so it is supported and does not warn. App code should still mount `<PyreonUI theme={theme}>`, which sets up every context layer, and read with `useColorMode()` (`@pyreon/core`) / `useThemeValue()`.
 
 ## @pyreon/styler — CSS-in-JS
 
@@ -3624,11 +3672,11 @@ afterEach(() => clearNormCache())
 
 import { buildProps } from "@pyreon/styler"
 
-const forwarded = buildProps(rawProps, "sc-abc123", true)
+const forwarded = buildProps(rawProps, "sc-abc123", "button")
 
 import { filterProps } from "@pyreon/styler"
 
-const domSafe = filterProps(props)
+const domSafe = filterProps(props, "input")
 
 import { isDynamic } from "@pyreon/styler"
 
@@ -3642,7 +3690,7 @@ hashFinalize(hashUpdate(hashUpdate(HASH_INIT, "a"), "b")) === hash("ab")
 
 > **css / keyframes return lazy values, not strings**: The `css` tagged template yields a `CSSResult` (resolved on use, never injected by itself); `keyframes` stringifies to an animation NAME and injects its `@keyframes` rule at CALL time; `createGlobalStyle` returns a `ComponentFn` — a fully static template injects at call time, a dynamic one when the component mounts.
 >
-> **Theme context is reactive**: `useTheme()` is a snapshot; `useThemeAccessor()` is the tracking accessor. `styled` / `useCSS` templates already track the theme through their resolver, so whole-theme swaps re-resolve CSS + swap class names WITHOUT remounting the VNode. Destructuring `useTheme()` and reading outside a reactive scope freezes the value.
+> **Theme context is reactive**: `useTheme()` is a snapshot; `useThemeAccessor()` is the tracking accessor. rocketstyle components track the theme, so a whole-theme swap gives them a new class WITHOUT remounting. A plain `styled()` component resolves its CSS once, when it mounts. Destructuring `useTheme()` and reading outside a reactive scope freezes the value.
 >
 > **Prop forwarding copies descriptors**: `buildProps` / `filterProps` copy property DESCRIPTORS (not values) so compiler-emitted `_rp` getter props keep their reactive subscription end-to-end. Any custom prop-forwarding wrapper layered on styler MUST do the same — plain `result[k] = src[k]` silently collapses signal-driven props to a one-time snapshot.
 >
@@ -3742,7 +3790,7 @@ import { Overlay } from "@pyreon/elements"
 
 import { useOverlay } from "@pyreon/elements"
 
-const o = useOverlay({ openOn: "hover", type: "tooltip", hoverDelay: 150 })
+const o = useOverlay({ openOn: "hover", type: "tooltip", hoverDelayMs: 150 })
 // attach o.triggerRef to the anchor and o.contentRef to the floating layer;
 // read o.active() for open state; call o.showContent() / o.hideContent()
 
@@ -3932,7 +3980,7 @@ export const scenarios = {
 
 ## @pyreon/lint — Pyreon-specific Linter
 
-Pyreon-specific lint rules powered by `oxc-parser`. Covers reactivity (18), JSX (12), lifecycle (6), performance (5), SSR (5), architecture (11), store (3), form (5), styling (8), hooks (3), accessibility (3), router (5), SSG (3), security (3), frontend (12), query (2), rx (1), i18n (1), storage (1), http (2), isomorphic (6), backend (7), web-perf (7), portable (6), js (3), style (7) — 145 rules total. Programmatic API (`lint` sync, `lintAsync` parallel across a worker pool for large runs, `lintFile`), CLI (`pyreon-lint`), watch mode (fs.watch + 100ms debounce + AstCache), LSP server, and `.pyreonlintrc.json` config with per-rule options via ESLint-style tuple form. Every rule belongs to one of eleven GROUPS — the axes the categories do not capture (what knowledge a rule requires, WHERE a file runs, and which platforms it must survive): `pyreon` (54, framework semantics), `pkg` (31, per-library and dependency-gated), `a11y` (15, accessibility), `internal` (6, encodes the Pyreon repo and is never on in a shipped preset), `isomorphic` (6, the hydration contract for files that render on both sides), `security` (3, exploitable shapes), `backend` (7, server-role files), `web-perf` (7, client-role files), `portable` (6, must survive iOS + Android), `js` (3, language shapes oxlint cannot express), `style` (7, how code reads — opt-in, turned on by the `readable` preset layers). A rule declares `appliesTo` (a list of file ROLES) and the RUNNER gates it — resolved by `resolveFileRole`, which reads `node:` imports, fs-router api routes, island declarations and entry files, and defaults to `shared` because an isomorphic file must satisfy both sides. Categories live underneath, so a query rule is group `pkg`, category `query`. A rule may also declare `scanTarget` (`'source'` default, `'test'`, `'packageConfig'`, or a LIST of them) — the files it is ABOUT — so a health gate can collect them; without it a rule whose subject is a test file or a package-root config can never fire against a source-only scan. The list form exists because a rule can be about more than one surface: `no-require-in-esm` declares `['source', 'test']`, since a `.test.ts` in a `"type": "module"` package throws `require is not defined` under real Node exactly as `src/` does. Resolve it through `scanTargetsOf` / `targetsScan` rather than comparing with `===`, which silently matches nothing against a list. A whole group can be set in one line via the `groups` config key, applied after the preset and before per-rule entries so an explicit rule always wins. Options shared by more than one rule go in the top-level `settings` key: `portablePaths` names the directories that must lower to SwiftUI and Compose, and five of the six `portable` rules need that same answer, so repeating it per rule makes the config a hand-maintained subset of the registry. A `settings` key is seeded into the options of a rule only when that rule DECLARES it in `meta.schema`, per-rule options win, and a key no rule declares is reported as a config error. Two independent reasons a rule can be off in a shipped preset. **Opt-in best-practice rules** (`meta.optIn` — the `frontend`/`query`/`rx`/`i18n`/`storage` categories plus the `form`/`router` opt-in rules): off in `recommended`/`strict`/`app`/`lib`, enabled wholesale by the `best-practices` preset or per-rule config. **Monorepo-scoped rules** (`meta.scope: 'monorepo'` — `no-circular-import`, `no-cross-layer-import`, `no-error-without-prefix`, `no-query-selector-cast-in-test`, `require-browser-smoke-test`, `vitest-config-uses-shared`): these encode the Pyreon repository itself — its layer order, its private internal packages, its `[Pyreon]` error prefix — so EVERY consumer preset forces them off, `best-practices` included, and the Pyreon repo re-enables them by id in its own `.pyreonlintrc.json`. Library-scoped opt-in rules auto-gate on the project’s `package.json` dependencies (a project that doesn’t use `@pyreon/query` never sees query rules). Notable rules: `pyreon/no-process-dev-gate` (auto-fixable), `pyreon/query-options-as-function` (auto-fixable — wraps the options object literal in `() => (...)`; also a proactive MCP `validate` detector), `pyreon/require-img-alt` / `pyreon/img-requires-dimensions` / `pyreon/no-discarded-optimize-fields` (a11y + CLS — the last flags a raw `<img src={x.src}>` that discards a `?optimize` descriptor), `pyreon/heading-order` (a11y — flags a skipped heading level), `pyreon/color-contrast` (a11y — literal-hex contrast pairs), `pyreon/i18n-prefer-trans-for-rich-jsx`, `pyreon/prefer-typed-search-params`.
+Pyreon-specific lint rules powered by `oxc-parser`. Covers reactivity (18), JSX (12), lifecycle (6), performance (5), SSR (5), architecture (11), store (3), form (5), styling (8), hooks (4), accessibility (3), router (5), SSG (3), security (3), frontend (12), query (2), rx (1), i18n (1), storage (1), http (2), isomorphic (6), backend (7), web-perf (7), portable (6), js (3), style (7) — 146 rules total. Programmatic API (`lint` sync, `lintAsync` parallel across a worker pool for large runs, `lintFile`), CLI (`pyreon-lint`), watch mode (fs.watch + 100ms debounce + AstCache), LSP server, and `.pyreonlintrc.json` config with per-rule options via ESLint-style tuple form. Every rule belongs to one of eleven GROUPS — the axes the categories do not capture (what knowledge a rule requires, WHERE a file runs, and which platforms it must survive): `pyreon` (54, framework semantics), `pkg` (32, per-library and dependency-gated), `a11y` (15, accessibility), `internal` (6, encodes the Pyreon repo and is never on in a shipped preset), `isomorphic` (6, the hydration contract for files that render on both sides), `security` (3, exploitable shapes), `backend` (7, server-role files), `web-perf` (7, client-role files), `portable` (6, must survive iOS + Android), `js` (3, language shapes oxlint cannot express), `style` (7, how code reads — opt-in, turned on by the `readable` preset layers). A rule declares `appliesTo` (a list of file ROLES) and the RUNNER gates it — resolved by `resolveFileRole`, which reads `node:` imports, fs-router api routes, island declarations and entry files, and defaults to `shared` because an isomorphic file must satisfy both sides. Categories live underneath, so a query rule is group `pkg`, category `query`. A rule may also declare `scanTarget` (`'source'` default, `'test'`, `'packageConfig'`, or a LIST of them) — the files it is ABOUT — so a health gate can collect them; without it a rule whose subject is a test file or a package-root config can never fire against a source-only scan. The list form exists because a rule can be about more than one surface: `no-require-in-esm` declares `['source', 'test']`, since a `.test.ts` in a `"type": "module"` package throws `require is not defined` under real Node exactly as `src/` does. Resolve it through `scanTargetsOf` / `targetsScan` rather than comparing with `===`, which silently matches nothing against a list. A whole group can be set in one line via the `groups` config key, applied after the preset and before per-rule entries so an explicit rule always wins. Options shared by more than one rule go in the top-level `settings` key: `portablePaths` names the directories that must lower to SwiftUI and Compose, and five of the six `portable` rules need that same answer, so repeating it per rule makes the config a hand-maintained subset of the registry. A `settings` key is seeded into the options of a rule only when that rule DECLARES it in `meta.schema`, per-rule options win, and a key no rule declares is reported as a config error. Two independent reasons a rule can be off in a shipped preset. **Opt-in best-practice rules** (`meta.optIn` — the `frontend`/`query`/`rx`/`i18n`/`storage` categories plus the `form`/`router` opt-in rules): off in `recommended`/`strict`/`app`/`lib`, enabled wholesale by the `best-practices` preset or per-rule config. **Monorepo-scoped rules** (`meta.scope: 'monorepo'` — `no-circular-import`, `no-cross-layer-import`, `no-error-without-prefix`, `no-query-selector-cast-in-test`, `require-browser-smoke-test`, `vitest-config-uses-shared`): these encode the Pyreon repository itself — its layer order, its private internal packages, its `[Pyreon]` error prefix — so EVERY consumer preset forces them off, `best-practices` included, and the Pyreon repo re-enables them by id in its own `.pyreonlintrc.json`. Library-scoped opt-in rules auto-gate on the project’s `package.json` dependencies (a project that doesn’t use `@pyreon/query` never sees query rules). Notable rules: `pyreon/no-process-dev-gate` (auto-fixable), `pyreon/query-options-as-function` (auto-fixable — wraps the options object literal in `() => (...)`; also a proactive MCP `validate` detector), `pyreon/require-img-alt` / `pyreon/img-requires-dimensions` / `pyreon/no-discarded-optimize-fields` (a11y + CLS — the last flags a raw `<img src={x.src}>` that discards a `?optimize` descriptor), `pyreon/heading-order` (a11y — flags a skipped heading level), `pyreon/color-contrast` (a11y — literal-hex contrast pairs), `pyreon/i18n-prefer-trans-for-rich-jsx`, `pyreon/prefer-typed-search-params`.
 
 ```typescript
 import { lint, lintFile, allRules, getPreset, AstCache } from '@pyreon/lint'
@@ -3961,7 +4009,7 @@ const fileResult = lintFile('app.tsx', source, allRules, config, cache)
 //   pyreon-lint --fix                                      # auto-fix
 //   pyreon-lint --watch src/                               # watch mode
 //   pyreon-lint --preset recommended,readable --fix        # readable spacing, fixed
-//   pyreon-lint --list                                     # list all 145 rules
+//   pyreon-lint --list                                     # list all 146 rules
 //   pyreon-lint --why-off pyreon/rx-prefer-pipe            # explain a silent rule
 //   pyreon-lint --rule-options 'pyreon/no-window-in-ssr={"exemptPaths":["src/foundation/"]}' src/
 ```
@@ -4094,7 +4142,7 @@ Pyreon's dev-only warnings are gated on the bare expression `process.env.NODE_EN
 
 ## @pyreon/zero — Zero — Full-Stack Meta-Framework
 
-Pyreon's full-stack meta-framework. Single `zero({ mode, base, ssg, i18n })` plugin chooses rendering mode (`ssg` / `ssr` / `isr` / `spa`), wires file-system routing under `src/routes/`, and composes with seo / favicon / og-image / ai / i18n-routing / csp plugins. Per-route exports for `meta`, `getStaticPaths`, `revalidate`, `validateSearch` (a lazy page's is emitted as `lazyValidateSearch(() => import(page))`, resolved by the router during the navigation and before SSR/hydration render, so it stays in the page chunk and the entry gains only the resolver), `loader`, `renderMode` (per-route 'ssr' | 'ssg' | 'spa' | 'isr' hybrid rendering), plus `.server.{ts,tsx,js,jsx}` SIBLINGS exporting `serverLoader(ctx)` — server-only data loaders structurally excluded from the client bundle (client navigations fetch the whole chain's data in ONE request from `GET /_pyreon/data`, on which app and route middleware see the PAGE url (`dataRequestOf(ctx)` / `requestUrl(ctx)` from `@pyreon/zero/server` tell it apart), and whose middleware answers become a client redirect or a document load, never raw HTML to the router; layouts cannot carry server loaders). A `zero()` build renders `mode: 'ssr'` buffered by default (`resolveConfig` sets `ssr.mode: 'string'`); `ssr: { mode: 'stream' }` opts into streaming. (A hand-written `createServer({ config: { mode: 'ssr' } })` with no `ssr.mode` streams.) Re-exports `island` + `serverIsland` (per-request server-rendered holes in cacheable pages). SSG delivery polish: `ssg.speculationRules`, `ssg.viewTransitions`, `ssg.cssMode: 'asset'`, `ssg.earlyHints`. ISR: tag-based invalidation (`isr.tagsForRequest` + `revalidateTag(tag)`) and a restart-surviving `createFsStore(dir)`. Deployment via per-platform adapters (Vercel / Cloudflare Pages / Netlify / Node / Bun / static). Built-in image / font / resource-hint primitives: bi-modal `<Image>` (a `?optimize` descriptor OR a runtime URL with required `width`+`height`) plus `<OptimizedImage>`, the `<NoOptimize>` subtree opt-out boundary, and `createImageRegistry()`; font preload via `usePreloadFont()` + the `?font` import (auto `@font-face` + hashed-URL descriptor); and `usePreconnect` / `useDnsPrefetch` / `usePreload` typed resource hints — all auto-wired through `zero({ image, font })`.
+Pyreon's full-stack meta-framework. Single `zero({ mode, base, ssg, i18n })` plugin chooses rendering mode (`ssg` / `ssr` / `isr` / `spa`), wires file-system routing under `src/routes/`, and composes with seo / favicon / og-image / ai / i18n-routing / csp plugins. Per-route exports for `meta`, `getStaticPaths`, `revalidate`, `search` (the schema that validates the page's address for the loader, `useSearch()` and `useUrlState(search)`; a lazy page's is emitted as `lazySearch(() => import(page))`, resolved by the router during the navigation and before SSR/hydration render, so it stays in the page chunk and the entry gains only the resolver), `loader`, `renderMode` (per-route 'ssr' | 'ssg' | 'spa' | 'isr' hybrid rendering), `middleware` (the browser's copy of a route file has no `middleware`, `getStaticPaths` and `og`, nor what only they used), plus `.server.{ts,tsx,js,jsx}` SIBLINGS exporting `serverLoader(ctx)` — server-only data loaders structurally excluded from the client bundle (client navigations fetch the whole chain's data in ONE request from `GET /_pyreon/data`, on which app and route middleware see the PAGE url (`dataRequestOf(ctx)` / `requestUrl(ctx)` from `@pyreon/zero/server` tell it apart), and whose middleware answers become a client redirect or a document load, never raw HTML to the router; layouts cannot carry server loaders). A `zero()` build renders `mode: 'ssr'` buffered by default (`resolveConfig` sets `ssr.mode: 'string'`); `ssr: { mode: 'stream' }` opts into streaming. (A hand-written `createServer({ config: { mode: 'ssr' } })` with no `ssr.mode` streams.) Re-exports `island` + `serverIsland` (per-request server-rendered holes in cacheable pages). SSG delivery polish: `ssg.speculationRules`, `ssg.viewTransitions`, `ssg.cssMode: 'asset'`, `ssg.earlyHints`. ISR: tag-based invalidation (`isr.tagsForRequest` + `revalidateTag(tag)`) and a restart-surviving `createFsStore(dir)`. Deployment via per-platform adapters (Vercel / Cloudflare Pages / Netlify / Node / Bun / static). Built-in image / font / resource-hint primitives: bi-modal `<Image>` (a `?optimize` descriptor OR a runtime URL with required `width`+`height`) plus `<OptimizedImage>`, the `<NoOptimize>` subtree opt-out boundary, and `createImageRegistry()`; font preload via `usePreloadFont()` + the `?font` import (auto `@font-face` + hashed-URL descriptor); and `usePreconnect` / `useDnsPrefetch` / `usePreload` typed resource hints — all auto-wired through `zero({ image, font })`.
 
 ```typescript
 import { defineConfig } from 'vite'
@@ -4117,10 +4165,10 @@ export default defineConfig({
         strategy: 'prefix-except-default',  // default-locale unprefixed for SEO
       },
       ssg: {
-        concurrency: 8,                     // PR D — parallel render workers
+        concurrency: 8,                     // pages rendered at the same time
         onProgress: ({ completed, total }) => console.log(`${completed}/${total}`),
       },
-      adapter: vercelAdapter(),             // PR J — emits .vercel/output/config.json
+      adapter: vercelAdapter(),             // writes .vercel/output/config.json
     }),
     seoPlugin({ sitemap: { origin: 'https://example.com', useSsgPaths: true, hreflang: true } }),
     aiPlugin({ name: 'My App', description: 'My Pyreon app', origin: 'https://example.com' }),
@@ -4134,8 +4182,6 @@ import type { GetStaticPaths } from '@pyreon/zero/server'
 export const getStaticPaths: GetStaticPaths<{ id: string }> = () =>
   POSTS.map((p) => ({ params: { id: String(p.id) } }))
 
-export const revalidate = 60  // PR I — wires platform ISR per-route (Vercel/Cloudflare/Netlify)
-
 export default function PostPage() { /* component body */ }
 ```
 
@@ -4147,7 +4193,9 @@ export default function PostPage() { /* component body */ }
 >
 > **Adapter.build invocation**: Auto-invoked at the end of every mode-specific build companion. SSG mode (`ssgPlugin`) calls `adapter.build({ kind: 'ssg', outDir, config })` after every path renders. SSR/ISR modes (`ssrPlugin`) bundle the SSR handler to `dist/server/entry-server.js` and call `adapter.build({ kind: 'ssr', serverEntry, clientOutDir, outDir, config })`. The SSR plugin prefers a user-authored `src/entry-server.ts` when present; otherwise it synthesizes the canonical `createServer({ routes, routeMiddleware, apiRoutes })` entry. SPA mode ships only a client bundle (no adapter.build call).
 >
-> **Locale-aware RouterLink — not yet shipped**: RouterLinks under i18n duplication emit LITERAL hrefs from their `to` prop. Cross-locale navigation falls through to the default-locale route. A locale-aware-link feature is a future PR; for now, write per-locale hrefs explicitly or use the router's programmatic navigation in handlers.
+> **Locale-aware Link — not yet shipped**: Links under i18n duplication emit LITERAL hrefs from their `to` prop. Cross-locale navigation falls through to the default-locale route. A locale-aware-link feature is a future PR; for now, write per-locale hrefs explicitly or use the router's programmatic navigation in handlers.
+>
+> **Sign-out**: `getSession(ctx).destroy()` ends the session, and the browser then clears everything that belonged to the user (`resetScope('user')` from `@pyreon/reactivity`) before it follows a redirect, shows the action's value or starts the next page. It works from an action, a loader, middleware, an API route the app calls itself, and a form without JavaScript: the answer sets a short-lived readable cookie, `pyreon_signed_out` (`__Host-pyreon_signed_out` where the session cookie is `Secure`), which the page takes off again. A request that leaves another `userId` in the session than it came with does the same; `sessionMiddleware({ userKey })` names another key. A build that finds no use of `@pyreon/zero/session` leaves this code out.
 
 ## @pyreon/zero-content — Zero Content — markdown-driven Pyreon sites
 
@@ -4220,7 +4268,7 @@ const cache = new SizedMap<string, string>(opts)
 
 ## @pyreon/dnd — Drag & Drop
 
-Signal-driven drag and drop for Pyreon. A thin wrapper over Atlassian's `pragmatic-drag-and-drop` (the engine behind Trello / Jira): pdnd owns the native-event lifecycle, hit-testing, and edge detection; `@pyreon/dnd` adapts every state field into a Pyreon signal accessor (`isDragging` / `isOver` / `activeId` / `overId` / `overEdge` / `dragData`) and wires every pdnd teardown into `onCleanup`. Five hooks cover the common surfaces — single draggable, single drop target, sortable list with edge detection + auto-scroll + keyboard reordering + opt-in cross-list boards, native-file drop with MIME / count filtering, and a page-global drag monitor.
+Signal-driven drag and drop for Pyreon. A thin wrapper over Atlassian's `pragmatic-drag-and-drop` (the engine behind Trello / Jira): pdnd owns the native-event lifecycle and hit-testing, and @pyreon/dnd computes the closest edge itself; `@pyreon/dnd` adapts every state field into a Pyreon signal accessor (`isDragging` / `isOver` / `activeId` / `overId` / `overEdge` / `dragData`) and wires every pdnd teardown into `onCleanup`. Five hooks cover the common surfaces — single draggable, single drop target, sortable list with edge detection + auto-scroll + keyboard reordering + opt-in cross-list boards, native-file drop with MIME / count filtering, and a page-global drag monitor.
 
 ```typescript
 import { signal } from '@pyreon/reactivity'
@@ -4280,7 +4328,7 @@ const { containerRef, itemRef, isActive, isOverKey, overEdge } = useSortable({
 >
 > **SSR-safe**: Every hook short-circuits when `document` is undefined and returns inert zero-state accessors (`isDragging: () => false`, no-op refs). Real registration happens client-side only — nothing to guard manually.
 >
-> **pdnd not bundled**: The three `@atlaskit/pragmatic-drag-and-drop*` packages are regular dependencies (installed automatically, never imported directly by consumers) and tree-shake per hook — `useDraggable` pulls only the element adapter (~6KB min), `useFileDrop` only the external/file adapter, `useSortable` adds auto-scroll + hitbox.
+> **pdnd not bundled**: The two `@atlaskit/pragmatic-drag-and-drop*` packages (the engine and `-auto-scroll`) are regular dependencies (installed automatically, never imported directly by consumers) and tree-shake per hook — `useDraggable` pulls only the element adapter (~6KB min), `useFileDrop` only the external/file adapter, `useSortable` adds auto-scroll. Closest-edge detection is @pyreon/dnd's own code.
 >
 > **No dispose()**: Cleanup is wired into Pyreon's `onCleanup` — teardown fires when the owning component unmounts. There is no public teardown method; unmount the component (e.g. behind `<Show>`) to stop a drag interaction.
 
@@ -4475,7 +4523,7 @@ import { signal } from '@pyreon/reactivity'
 // returns a new component), so each definition is reusable.
 const FadeBox = kinetic('div').preset(fade)          // transition mode (default)
 const Accordion = kinetic('div').collapse()          // collapse mode (height 0 <-> auto)
-const StaggerList = kinetic('ul').preset(slideUp).stagger({ interval: 75 })
+const StaggerList = kinetic('ul').preset(slideUp).stagger({ intervalMs: 75 })
 const AnimatedList = kinetic('ul').preset(fade).group() // keyed-list mode — no show prop
 
 // Inline style-based config (zero-CSS path):
@@ -4632,7 +4680,7 @@ const styles = resolveStyles({ fontSize: '1.5rem', color: '#222', padding: '12px
 
 ## @pyreon/testing — Testing
 
-The official test kit for Pyreon — a thin adapter over `@testing-library/dom` (the shared foundation under React/Vue/Solid/Svelte Testing Library), so the whole Testing-Library API you already know works verbatim, PLUS Pyreon-native additions. Pyreon-native: `render` (mounts a Pyreon VNode via `@pyreon/runtime-dom`), `cleanup`, `renderHook`, and REACTIVE-GRAPH matchers (`expectSignal` / `expectEffect` / `expectGarbageCollected` / `expectNoReactiveLeak`) that read Pyreon's fine-grained reactive graph to assert things no DOM-only testing library can express (fire counts, effect re-runs, retained-node leaks). Re-exported verbatim from `@testing-library/dom`: `screen`, `fireEvent`, `waitFor`, `within`, every `getBy*`/`queryBy*`/`findBy*` query, `prettyDOM`, `configure`, etc. — with the ecosystem's battle-tested ARIA + accessible-name edge-case handling. PLUS library-specific helper SUBPATHS (each gated on its optional peer, so the main entry stays dependency-light): `@pyreon/testing/form` (`renderForm`/`fillForm`/`submitForm`/`expectForm`), `/ui` (`renderWithTheme`/`expectComputedStyle`), `/router` (`renderWithRouter`/`expectRouter`), `/store` (`installStoreReset`/`withFreshStore`), `/i18n` (`renderWithI18n`), `/toast` (`expectToast`/`findToast`/`clearToasts`), `/query` (`renderWithQueryClient`/`createTestQueryClient`). Every render harness takes a `wrapper` option — compose providers (theme+router+query) instead of a mega renderApp. Distinct from the PRIVATE framework-internal `@pyreon/test-utils`.
+The official test kit for Pyreon — a thin adapter over `@testing-library/dom` (the shared foundation under React/Vue/Solid/Svelte Testing Library), so the whole Testing-Library API you already know works verbatim, PLUS Pyreon-native additions. Pyreon-native: `render` (mounts a Pyreon VNode via `@pyreon/runtime-dom`), `cleanup`, `renderHook`, and REACTIVE-GRAPH matchers (`expectSignal` / `expectEffect` / `expectGarbageCollected` / `expectNoReactiveLeak`) that read Pyreon's fine-grained reactive graph to assert things no DOM-only testing library can express (fire counts, effect re-runs, retained-node leaks). Re-exported verbatim from `@testing-library/dom`: `screen`, `fireEvent`, `waitFor`, `within`, every `getBy*`/`queryBy*`/`findBy*` query, `prettyDOM`, `configure`, etc. — with the ecosystem's battle-tested ARIA + accessible-name edge-case handling. PLUS library-specific helper SUBPATHS (each gated on its optional peer, so the main entry stays dependency-light): `@pyreon/testing/form` (`renderForm`/`fillForm`/`submitForm`/`expectForm`), `/ui` (`withTheme`/`expectComputedStyle`), `/router` (`withRouter`/`expectRouter`), `/i18n` (`withI18n`), `/toast` (`expectToast`/`findToast`), `/query` (`withQueryClient`/`createTestQueryClient`). The `withX()` helpers go into one list, `render(ui, { wrap: [app, query, theme] })`, first one outermost. The `@pyreon/testing/vitest` setup file unmounts everything and runs `resetScope('test')` after each test, so no test starts with the state another one left. Distinct from the PRIVATE framework-internal `@pyreon/test-utils`.
 
 ```typescript
 import { render, screen, fireEvent, cleanup } from '@pyreon/testing'
@@ -4671,7 +4719,9 @@ test('effect re-runs only when its dep changes', () => {
 
 > **Peer deps**: @pyreon/runtime-dom, @pyreon/reactivity
 >
-> **Auto-cleanup needs the /vitest setup entry**: The main `@pyreon/testing` entry does NOT auto-register `afterEach(cleanup)`. Add `@pyreon/testing/vitest` to your vitest `setupFiles` to wire auto-cleanup AND extend `expect` with jest-dom matchers; otherwise call `cleanup()` manually in `afterEach`.
+> **Auto-cleanup needs the /vitest setup entry**: The main `@pyreon/testing` entry registers nothing. Add `@pyreon/testing/vitest` to your vitest `setupFiles`: after each test it runs `cleanup()` and `resetScope('test')`, which empties the state of every loaded Pyreon package (stores, query clients, toasts, permissions, storage) and of what the app added with `registerReset()`, and it extends `expect` with jest-dom matchers. Otherwise call both yourself in `afterEach`.
+>
+> **An unhandled error of the page fails the run**: With `@pyreon/testing/vitest` in your `setupFiles`, an error in a binding, a listener or an effect that no error handler takes fails the test run, in happy-dom as in a browser. Vitest names the test that was running but does not mark it as failed, and it counts nothing while the test has its own `error` listener on `window`. A test that expects such an error collects it with `setErrorHandler()`.
 >
 > **Queries resolve from baseElement, not container**: `render()` binds the query set to `baseElement` (`document.body`), so Portal/Overlay/Modal content mounted outside the returned `container` is still findable (matches @testing-library/react). For container-scoped assertions, use `within(result.container)`.
 >
@@ -4679,6 +4729,6 @@ test('effect re-runs only when its dep changes', () => {
 >
 > **GC matchers require --expose-gc**: `expectGarbageCollected` / `expectNoReactiveLeak` need `globalThis.gc`. Pass `execArgv: ["--expose-gc"]` to your vitest pool; without it both throw an actionable error (never a false pass). Both are async — always `await` them.
 >
-> **Library helpers live on subpaths, gated on optional peers**: The `/form` `/ui` `/router` `/store` `/i18n` `/toast` `/query` helpers are NOT re-exported from the main entry — each subpath statically imports its library, which is an OPTIONAL peer. Import `@pyreon/testing/form` only when `@pyreon/form` is installed; the main entry stays dependency-light. Compose providers via each harness's `wrapper` option (theme+router+query together) — there is deliberately no mega `renderApp`.
+> **Library helpers live on subpaths, gated on optional peers**: The `/form` `/ui` `/router` `/i18n` `/toast` `/query` helpers are NOT re-exported from the main entry — each subpath statically imports its library, which is an OPTIONAL peer. Import `@pyreon/testing/form` only when `@pyreon/form` is installed; the main entry stays dependency-light. Compose providers in one list: `render(ui, { wrap: [app, query, theme] })`.
 >
 > **Distinct from @pyreon/test-utils**: `@pyreon/testing` is the PUBLIC test kit. `@pyreon/test-utils` is a PRIVATE framework-internal package (initTestConfig, accessInternal, mountReactive, …) — not for app tests.

@@ -1,5 +1,7 @@
+import { ALL_ENCODINGS } from './compression-engine'
 import { validateIsrConfig } from './isr-config'
 import { isRoutePath } from './route-path'
+import { resolveSecurity } from './security-headers'
 import type { ISRConfig, ZeroConfig } from './types'
 
 type UserKeys = keyof Omit<ZeroConfig, '_autoMode'>
@@ -19,7 +21,10 @@ const ZERO_CONFIG_KEYS = {
   perfAdvisor: true,
   env: true,
   routeRules: true,
+  security: true,
+  compression: true,
   serverIslands: true,
+  users: true,
   ssg: true,
   isr: true,
   adapter: true,
@@ -31,7 +36,7 @@ const ZERO_CONFIG_KEYS = {
   font: true,
   seo: true,
   favicon: true,
-  theme: true,
+  colorMode: true,
   og: true,
   ai: true,
   routeOg: true,
@@ -39,7 +44,18 @@ const ZERO_CONFIG_KEYS = {
 } as const satisfies Record<UserKeys, true>
 
 const MODES = ['ssr', 'ssg', 'spa', 'isr', 'auto'] as const
-const ADAPTERS = ['node', 'bun', 'static', 'vercel', 'cloudflare', 'netlify'] as const
+
+// A record, so an adapter name added to the type and not here is a type error.
+const ADAPTERS = Object.keys({
+  node: true,
+  bun: true,
+  static: true,
+  vercel: true,
+  cloudflare: true,
+  netlify: true,
+  deno: true,
+} satisfies Record<Extract<ZeroConfig['adapter'], string>, true>)
+
 const SSR_MODES = ['string', 'stream'] as const
 
 /** Levenshtein distance, bounded to short identifiers (config keys). */
@@ -91,6 +107,29 @@ function checkEnum(
       `\`${field}\` must be one of ${allowed.map((a) => `'${a}'`).join(' | ')} — got ${JSON.stringify(value)}.${
         typeof value === 'string' ? hint(value, allowed) : ''
       }`,
+    )
+  }
+}
+
+function checkCompression(value: unknown, problems: string[]): void {
+  if (value === undefined || value === false) return
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    problems.push(`\`compression\` must be \`false\` or an object — got ${JSON.stringify(value)}.`)
+
+    return
+  }
+  const { threshold, encodings, filter } = value as Record<string, unknown>
+  if (threshold !== undefined && (typeof threshold !== 'number' || !(threshold >= 0))) {
+    problems.push(`\`compression.threshold\` must be a number of bytes — got ${JSON.stringify(threshold)}.`)
+  }
+  if (encodings !== undefined) {
+    if (!Array.isArray(encodings)) problems.push(`\`compression.encodings\` must be a list — got ${JSON.stringify(encodings)}.`)
+    else for (const encoding of encodings) checkEnum('compression.encodings', encoding, ALL_ENCODINGS, problems)
+  }
+  if (filter !== undefined) {
+    problems.push(
+      '`compression.filter` is code, so it cannot reach the server through zero({}). Pass it in src/entry-server.ts: ' +
+        'createServer({ config: { compression: { filter } } }).',
     )
   }
 }
@@ -149,6 +188,12 @@ export function validateZeroConfig(input: unknown): void {
       problems.push((err as Error).message.replace('[Pyreon] Invalid isr config: ', '`isr`: '))
     }
   }
+  try {
+    resolveSecurity(cfg as ZeroConfig)
+  } catch (err) {
+    problems.push((err as Error).message.replace('[Pyreon] ', ''))
+  }
+  checkCompression(cfg.compression, problems)
   if (problems.length > 0) {
     throw new Error(
       `[Pyreon] Invalid zero() config:\n${problems.map((p) => `  - ${p}`).join('\n')}`,

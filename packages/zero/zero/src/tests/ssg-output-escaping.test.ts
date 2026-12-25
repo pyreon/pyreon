@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { generateRssFeed } from '../seo-rss'
 import { generateSitemap } from '../seo'
-import { renderEarlyHintHeaders, renderNetlifyRedirects } from '../ssg-plugin'
+import { renderEarlyHintHeaders, renderNetlifyRedirects, withEarlyHints } from '../ssg-plugin'
 
 const LF = String.fromCharCode(10)
 
@@ -107,5 +107,16 @@ describe('_headers is line-oriented too', () => {
     expect(renderEarlyHintHeaders(new Map([['/blog', ['/assets/a.js', '/assets/b.js']]]))).toBe(
       `# pyreon: early hints (modulepreload)${LF}/blog${LF}  Link: </assets/a.js>; rel=modulepreload${LF}  Link: </assets/b.js>; rel=modulepreload${LF}`,
     )
+  })
+
+  it('a second build into the same directory puts its hints in the place of the first one\'s', () => {
+    const hints = (file: string): string => renderEarlyHintHeaders(new Map([['/a', [`/assets/${file}.js`]], ['/b', ['/assets/b.js', '/assets/c.js']]]))
+    const own = `/*${LF}  X-Own: 1${LF}`
+    const assets = `${LF}/assets/*${LF}  Cache-Control: public${LF}`
+    expect(withEarlyHints('', hints('one'))).toBe(hints('one'))
+    const first = withEarlyHints(own, hints('one')) + assets
+    expect(first).toBe(`${own}${LF}${hints('one')}${assets}`)
+    expect(withEarlyHints(first, hints('one'))).toBe(first)
+    expect(withEarlyHints(first, hints('two'))).toBe(`${own}${LF}${hints('two')}${assets}`)
   })
 })

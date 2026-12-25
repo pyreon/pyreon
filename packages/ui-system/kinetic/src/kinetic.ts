@@ -13,7 +13,7 @@ import type { KineticComponent } from './kinetic/types'
  * const Accordion = kinetic('div').collapse()
  *
  * // Stagger
- * const StaggerList = kinetic('ul').preset(slideUp).stagger({ interval: 50 })
+ * const StaggerList = kinetic('ul').preset(slideUp).stagger({ intervalMs: 50 })
  *
  * // Group (key-based enter/exit)
  * const AnimatedList = kinetic('ul').preset(fade).group()

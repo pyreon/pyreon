@@ -34,12 +34,50 @@ describe('diagnoseError — guards and the data endpoint', () => {
     expect(d?.fix).toContain('isServer ||')
   })
 
+  it('explains the same message for every way a guard cancels', () => {
+    const d = diagnoseError('[Pyreon Router] Navigation guard "requireAdmin" cancelled "/admin" on a data request (/_pyreon/data): the server answered 403.')
+    expect(d?.cause).toContain('/admin')
+    expect(d?.fix).toContain('isServer ||')
+  })
+
+  it('explains a guard answer the router does not know', () => {
+    const d = diagnoseError('[Pyreon Router] requireUser (/admin) returned null, so the navigation was cancelled. Return true (or nothing) to continue.')
+    expect(d?.cause).toContain('`requireUser` on /admin returned null')
+    expect(d?.fixCode).toContain("'/login'")
+    const object = diagnoseError('[Pyreon Router] guard (/admin) returned an object with redirect, so the navigation was cancelled.')
+    expect(object?.cause).toContain('returned an object with redirect')
+    const leave = diagnoseError('[Pyreon Router] beforeLeave (/docs/(.*)) returned a number, which is not an answer, so the navigation continued.')
+    expect(leave?.cause).toContain('`beforeLeave` on /docs/(.*) returned a number')
+    const production = diagnoseError('[Pyreon Router] a guard or middleware returned an unknown value: https://pyreon.dev/docs/router#what-a-guard-returns')
+    expect(production?.cause).toContain('A guard (or route middleware) returned a value')
+  })
+
   it('explains runServerLoaders with a router created elsewhere', () => {
     const d = diagnoseError(
       '[Pyreon Router] runServerLoaders(router, "/admin") was given a router created at a different URL, so that path\'s guards would not run before its server loaders.',
     )
     expect(d?.cause).toContain('/admin')
     expect(d?.fixCode).toContain('createRouter({ routes, url: path })')
+  })
+
+  it('explains preloadRoute with a router created elsewhere', () => {
+    const d = diagnoseError(
+      '[Pyreon Router] preloadRoute(router, "/admin") was given a router created at a different URL, so that path\'s guards would not run before its loaders.',
+    )
+    expect(d?.cause).toContain('preloadRoute was asked for /admin')
+    expect(d?.fix).toContain('router.preloadComponents(path)')
+    expect(d?.fixCode).toContain('await preloadRoute(router, path, request)')
+  })
+})
+
+describe('diagnoseError — a server prefetch that skips a loader', () => {
+  it('names the URL and gives the preloadRoute recipe with the query', () => {
+    const d = diagnoseError(
+      '[Pyreon Router] prefetchLoaderData(router, "/admin") skipped 1 loader(s): the router is at another URL (the query counts), so the guards of "/admin" have not run.',
+    )
+    expect(d?.cause).toContain('prefetchLoaderData was asked for /admin')
+    expect(d?.fixCode).toContain('url.pathname + url.search')
+    expect(d?.fixCode).toContain('await preloadRoute(router, path, request)')
   })
 })
 
@@ -59,6 +97,14 @@ describe('diagnoseError — SSG and a guard notFound()', () => {
       "[Pyreon] /admin was not prerendered: a guard or route middleware threw notFound(). Throw notFound() from the route's loader to prerender a not-found page.",
     )
     expect(d?.cause).toContain('bare 404')
+    expect(d?.fix).toContain("route's loader")
+  })
+})
+
+describe("diagnoseError — a guard's notFound() after another step ran", () => {
+  it.each(['a step of the matched route "doc/:id" (its middleware or a beforeEnter)', 'another global guard'])('explains why the answer is a bare 404: %s', (what) => {
+    const d = diagnoseError(`[Pyreon Router] notFound() refused "/doc/7" after ${what} had run, so the answer is a bare 404`)
+    expect(d?.cause).toContain('/doc/7')
     expect(d?.fix).toContain("route's loader")
   })
 })

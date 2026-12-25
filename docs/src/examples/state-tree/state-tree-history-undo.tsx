@@ -1,53 +1,64 @@
+import { onUnmount } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
-import { h } from '@pyreon/core'
+import { applySnapshot, getSnapshot, model, onAction } from '@pyreon/state-tree'
+
+type BoxState = { size: number; rounded: boolean }
+
+const Box = model({ state: { size: 60, rounded: false } }).actions((self) => ({
+  grow: () => self.size.update((size) => Math.min(120, size + 15)),
+  shrink: () => self.size.update((size) => Math.max(15, size - 15)),
+  toggleCorners: () => self.rounded.update((rounded) => !rounded),
+}))
 
 /**
- * Migrated from `<Playground>` — State tree — history & undo.
- *
- * The original playground ran inline JS inside an iframe via `mount(ui, app)`.
- * This is the same code as a real Pyreon component file: typechecked, lint-
- * covered, refactor-safe. See `<Example>` in docs/zero-content for the
- * inline-mount + signal-share contract.
+ * `onAction` runs before every action, so it can keep a snapshot of the state.
+ * Undo and redo put a snapshot back with `applySnapshot`.
  */
 export default function StateTreeHistoryUndo() {
-  // State Tree gives you snapshots + patches over a structured model.
-  // Distilled here: every write pushes the new state onto history;
-  // undo simply walks back through the stack. The real model() adds
-  // nested models, views, actions, and middleware.
-  const value = signal(0)
-  const history = signal([0])
-  const cursor = signal(0) // index into history
+  const box = Box.create()
+  const past = signal<BoxState[]>([])
+  const future = signal<BoxState[]>([])
 
-  const apply = (next: number) => {
-    // Drop any redo branch when a new write comes in.
-    history.update(hist => [...hist.slice(0, cursor() + 1), next])
-    cursor.update(c => c + 1)
-    value.set(next)
-  }
-  const undo = () => {
-    if (cursor() === 0) return
-    cursor.update(c => c - 1)
-    value.set(history()[cursor()]!) // cursor is always in-bounds: guarded above
-  }
-  const redo = () => {
-    if (cursor() >= history().length - 1) return
-    cursor.update(c => c + 1)
-    value.set(history()[cursor()]!) // cursor is always in-bounds: guarded above
-  }
+  onUnmount(
+    onAction(box, () => {
+      past.update((list) => [...list, getSnapshot<BoxState>(box)])
+      future.set([])
+    }),
+  )
 
-  return h('div', { class: 'col' },
-    h('div', { class: 'card', style: { textAlign: 'center', fontSize: '32px', fontWeight: '700' } },
-      () => value(),
-    ),
-    h('div', { class: 'row' },
-      h('button', { onClick: () => apply(value() + 1) }, '＋1'),
-      h('button', { onClick: () => apply(value() - 1) }, '−1'),
-      h('button', { onClick: () => apply(0) }, 'set 0'),
-      h('button', { onClick: undo, disabled: () => cursor() === 0 }, '↶ undo'),
-      h('button', { onClick: redo, disabled: () => cursor() >= history().length - 1 }, '↷ redo'),
-    ),
-    h('div', { class: 'muted' }, () =>
-      'history: [' + history().map((v, i) => i === cursor() ? '⟨' + v + '⟩' : v).join(' · ') + ']',
-    ),
+  const step = (from: typeof past, to: typeof past) => {
+    const snapshot = from().at(-1)
+    if (!snapshot) return
+    to.update((list) => [...list, getSnapshot<BoxState>(box)])
+    from.update((list) => list.slice(0, -1))
+    applySnapshot<BoxState>(box, snapshot)
+  }
+  const undo = () => step(past, future)
+  const redo = () => step(future, past)
+
+  return (
+    <div class="col">
+      <div class="row">
+        <button onClick={box.grow}>Grow</button>
+        <button onClick={box.shrink}>Shrink</button>
+        <button onClick={box.toggleCorners}>Change corners</button>
+        <button onClick={undo} disabled={past().length === 0}>
+          Undo ({past().length})
+        </button>
+        <button onClick={redo} disabled={future().length === 0}>
+          Redo ({future().length})
+        </button>
+      </div>
+      <div style={{ height: '120px' }}>
+        <div
+          style={{
+            width: `${box.size()}px`,
+            height: `${box.size()}px`,
+            borderRadius: box.rounded() ? '50%' : '4px',
+            background: 'var(--accent)',
+          }}
+        />
+      </div>
+    </div>
   )
 }

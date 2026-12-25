@@ -1,7 +1,7 @@
 {
   "package": "@pyreon/reactivity",
-  "bundle": 9831,
+  "bundle": 20430,
   "imports": {
-    "signals": 4624
+    "signals": 5898
   }
 }

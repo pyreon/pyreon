@@ -2,8 +2,8 @@
 // package), so a test that compiles generated output through the REAL compiler has to load them the way
 // `pyreon-native` does. These are the compiler's own entry points with the first-party plugins and their
 // compile-gate stubs applied; every other export is re-exported untouched.
+import { createCompiler, type EmitOptions } from '@pyreon/native-compiler'
 import {
-  createCompiler,
   isKotlincAvailable,
   isSwiftcAvailable,
   isSwiftUIAvailable,
@@ -11,8 +11,7 @@ import {
   validateKotlinFiles as validateKotlinFilesBase,
   validateSwiftFilesWithStubs as validateSwiftFilesBase,
   validateSwiftWithStubs as validateSwiftBase,
-  type EmitOptions,
-} from '@pyreon/native-compiler'
+} from '@pyreon/native-compiler/validators'
 import httpPlugin from '@pyreon/http/native-plugin'
 import queryPlugin, { queryStubs } from '@pyreon/query/native-plugin'
 import validatePlugin from '@pyreon/validate/native-plugin'

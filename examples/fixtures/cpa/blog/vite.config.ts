@@ -26,8 +26,8 @@ export default {
       typedRoutes: true,
 
       // Pre-paint theme script in every page's <head>: applies the visitor's
-      // saved light/dark choice (the ThemeToggle's) before first paint.
-      theme: true,
+      // saved light/dark choice (the ColorModeToggle's) before first paint.
+      colorMode: true,
 
       // Google Fonts — self-hosted at build time (CDN in dev), preloaded,
       // with auto size-adjusted fallbacks that eliminate font-swap CLS

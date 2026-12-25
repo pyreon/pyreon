@@ -2,23 +2,23 @@
   "id": "vue",
   "route": "/compare/vue",
   "rival": "Vue",
-  "rivalMeasured": "vue 3.5.45 and Vue 3.6 Vapor 3.6.0-rc.11 on the row board and memo wall (2026-11-26) and the bundle (2026-11-24); vue 3.5.44 for SSR, hydration and forms (2026-11-05)",
+  "rivalMeasured": "vue 3.5.45 and Vue 3.6 Vapor 3.6.0-rc.11 on the row board and memo wall (2026-11-26) and the bundle (2026-12-24); vue 3.5.44 for SSR, hydration and forms (2026-11-05)",
   "hook": {
     "eyebrow": "Pyreon vs Vue",
-    "title": "Vue's reactivity without `.value`. In 1.5× less JavaScript.",
-    "lede": "Pyreon signals are refs you call: `count()` reads, `count.set()` writes. Components are plain TSX, the same keyed-table app ships 18.5 KB against Vue's 27.7 KB, and compiled SSR came out ahead of Vue 3 at every size we measured."
+    "title": "Vue's reactivity without `.value`. In 1.3× less JavaScript.",
+    "lede": "Pyreon signals are refs you call: `count()` reads, `count.set()` writes. Components are plain TSX, the same keyed-table app ships 21.7 KB against Vue's 27.7 KB, and compiled SSR came out ahead of Vue 3 at every size we measured."
   },
   "proof": [
     {
-      "stat": "1.5×",
-      "label": "less JavaScript: 18.5 KB against Vue's 27.7 KB for the same keyed-table app (gzip)",
-      "condition": "2026-11-24 refresh, sizes are deterministic",
-      "source": "BENCHMARKS.md 2026-11-24 §7"
+      "stat": "1.3×",
+      "label": "less JavaScript: 21.7 KB against Vue's 27.7 KB for the same keyed-table app (gzip)",
+      "condition": "2026-12-24, Pyreon 0.60.0, sizes are deterministic",
+      "source": "BENCHMARKS.md 2026-12-24 §7"
     },
     {
       "stat": "1.68×",
       "label": "faster compiled SSR at 10 rows (1.80 against 3.03 µs); 1.35× at 100 rows, 1.14× at 1,000",
-      "condition": "one run; Vue's async renderToString awaited",
+      "condition": "one run under Bun, 2026-11-05; Vue's async renderToString awaited",
       "source": "00-brief/BENCHMARKS-2026-11-05.md §5, lines 241–245"
     },
     {
@@ -34,15 +34,15 @@
     "rows": [
       {
         "topic": "Bundle, same keyed-table app (gzip)",
-        "pyreon": "18.5 KB",
+        "pyreon": "21.7 KB",
         "rival": "27.7 KB",
         "verdict": "pyreon",
-        "source": "BENCHMARKS.md 2026-11-24 §7"
+        "source": "BENCHMARKS.md 2026-12-24 §7"
       },
       {
         "topic": "Compiled SSR, 10 / 100 / 1,000 rows",
         "pyreon": "1.80 / 11.64 / 109.9 µs",
-        "rival": "3.03 / 15.66 / 124.9 µs (one run)",
+        "rival": "3.03 / 15.66 / 124.9 µs (one run under Bun, 2026-11-05)",
         "verdict": "pyreon",
         "source": "00-brief/BENCHMARKS-2026-11-05.md §5, lines 241–243 (one run)"
       },
@@ -164,8 +164,8 @@
   },
   "sources": [
     {
-      "claim": "Bundle Vue 27.7 KB vs Pyreon 18.5 KB (1.50× → 1.5×)",
-      "path": "BENCHMARKS.md 2026-11-24 §7"
+      "claim": "Bundle Vue 27.7 KB vs Pyreon 21.7 KB (1.28× → 1.3×)",
+      "path": "BENCHMARKS.md 2026-12-24 §7"
     },
     {
       "claim": "Compiled SSR vs Vue 3: 1.68× / 1.35× / 1.14×, one run, Vue awaited",

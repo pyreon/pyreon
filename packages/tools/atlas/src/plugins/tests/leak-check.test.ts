@@ -7,9 +7,9 @@
  * accumulation rule (growth must CLIMB across repeated mounts), and the
  * straggler tolerance (one-off growth that does not accumulate passes).
  */
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { signal } from '@pyreon/reactivity'
-import { h } from '@pyreon/core'
+import { h, onMount } from '@pyreon/core'
 import { mount } from '@pyreon/runtime-dom'
 import type { Scenario } from '../../core'
 import { mountPlugin } from '../mount'
@@ -143,6 +143,61 @@ describe('leak check — verdict plumbing', () => {
       mount: mount as unknown as MountRuntime['mount'],
     }
     expect((await verify(flat)).leak.status).toBe('pass')
+  })
+})
+
+describe('leak check — a component and its WebSocket', () => {
+  // The runtime holds an open socket, and through its handlers the component,
+  // until it is closed. The stand-in holds it in a list, so what is retained
+  // does not depend on when memory is collected.
+  const open = new Set<object>()
+  class HeldSocket {
+    onmessage: (() => void) | null = null
+
+    constructor() {
+      open.add(this)
+    }
+
+    close(): void {
+      open.delete(this)
+    }
+  }
+
+  beforeEach(() => {
+    open.clear()
+    vi.stubGlobal('WebSocket', HeldSocket)
+  })
+
+  afterEach(() => vi.unstubAllGlobals())
+
+  const verifySocket = async (closes: boolean) => {
+    const Live = () => {
+      const last = signal('')
+      onMount(() => {
+        const socket = new WebSocket('wss://api.example.com/live')
+        socket.onmessage = () => last.set('message')
+
+        return closes ? () => socket.close() : undefined
+      })
+
+      return h('p', {}, () => last())
+    }
+    const ctx = { ...ctxFor(), component: { ...ctxFor().component, component: Live as never } }
+    const plugin = mountPlugin({ runtime: runtimeWith(() => open.size, async () => {}) })
+
+    return (await plugin.verify!(ctx)) as { leak: { status: string; findings?: { code: string; message: string }[] } }
+  }
+
+  it('FAILS the one that never closes it', async () => {
+    const { leak } = await verifySocket(false)
+    expect(leak.status).toBe('fail')
+    expect(leak.findings?.[0]?.code).toBe('reactive-nodes-retained')
+  })
+
+  it('PASSES the one that closes it when it unmounts', async () => {
+    const { leak } = await verifySocket(true)
+    expect(open.size).toBe(0)
+    expect(leak.status).toBe('pass')
   })
 })
 

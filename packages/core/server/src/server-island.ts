@@ -326,18 +326,21 @@ export function activateServerIslandElement(el: HTMLElement, base?: string): voi
   // async: a URL refused by `sameOriginPath` rejects into the `.catch` below.
   const get = async (signed: { page: string; sig: string } | null) =>
     fetch(sameOriginPath(fragmentUrl(fragmentBase, name, props, signed)), { headers: { Accept: 'text/html' } })
+  /** `resetScope` empties the mark: the page is another user's now, so nothing is asked for or written any more. */
+  const isWanted = (): boolean => !!el.getAttribute('data-pyreon-si')
   get(page && sig ? { page, sig } : null)
     .then(async (res) => {
       // 403: the server signs fragments and this marker's signature is
       // missing (rendered on the client) or stale. Take the signed marker
       // from the current page's server render and retry once.
-      if (res.status === 403) {
+      if (res.status === 403 && isWanted()) {
         const signed = await signedMarkerFromPage(name, props)
-        if (signed) res = await get(signed)
+        if (signed && isWanted()) res = await get(signed)
       }
       if (!res.ok) throw new Error(`[Pyreon] fragment ${name}: HTTP ${res.status}`)
+      // Read as a whole and written in one step: a reset never finds half a fragment.
       const html = await res.text()
-      if (!el.isConnected) return // route torn down mid-flight
+      if (!el.isConnected || !isWanted()) return // route torn down, or a reset, mid-flight
       // Same-origin, name-allowlisted, server-rendered markup — the same
       // trust domain as the page itself.
       el.innerHTML = html
@@ -346,6 +349,7 @@ export function activateServerIslandElement(el: HTMLElement, base?: string): voi
       )
     })
     .catch((err: unknown) => {
+      if (!isWanted()) return
       el.setAttribute('data-island-error', 'fragment-failed')
       if (process.env.NODE_ENV !== 'production') {
         // oxlint-disable-next-line no-console

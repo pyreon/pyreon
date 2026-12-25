@@ -30,6 +30,7 @@ describe('gen-docs — head snapshot', () => {
       'head/applyDocumentAttrs',
       'head/createHeadContext',
       'head/prepareDocumentAttrs',
+      'head/provideHead',
       'head/renderWithHead',
       'head/useHead',
     ])

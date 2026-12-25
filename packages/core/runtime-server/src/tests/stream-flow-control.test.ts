@@ -4,11 +4,12 @@
 // redirect). Other errors are not flow control and never reach it.
 import { ErrorBoundary, h, Suspense } from '@pyreon/core'
 import type { ComponentFn, VNodeChild } from '@pyreon/core'
+import { _markFlowControl } from '@pyreon/reactivity/internal'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { renderToStream } from '../index'
 
-async function collect(stream: ReadableStream<string>): Promise<string> {
-  const reader = stream.getReader()
+async function collect(stream: ReadableStream<Uint8Array<ArrayBuffer>>): Promise<string> {
+  const reader = stream.pipeThrough(new TextDecoderStream()).getReader()
   let out = ''
   for (;;) {
     const { value, done } = await reader.read()
@@ -19,11 +20,16 @@ async function collect(stream: ReadableStream<string>): Promise<string> {
   return out
 }
 
-/** A thrown value with the router's realm-shared redirect brand. */
-const redirectThrow = (url: string): Error =>
-  Object.assign(new Error('redirect'), { [Symbol.for('pyreon.redirect')]: { url, status: 307 } })
+/** What the router's `redirect()` and `notFound()` throw, as far as this package sees it (it cannot import the router). */
+const flowControl = (message: string): Error => {
+  const err = new Error(message)
+  _markFlowControl(err)
 
-const notFoundThrow = (): Error => Object.assign(new Error('not found'), { [Symbol.for('pyreon.notFound')]: true })
+  return err
+}
+
+const redirectThrow = (url: string): Error => flowControl(`redirect to ${url}`)
+const notFoundThrow = (): Error => flowControl('not found')
 
 const throwing =
   (err: unknown): ComponentFn =>
@@ -141,7 +147,7 @@ describe('a cancelled render clears a pending Suspense timeout', () => {
     const reader = renderToStream(h('main', null, h(Suspense, { fallback: h('i', null, 'loading') }, h(Never, null))), {
       signal: ac.signal,
       suspenseTimeoutMs: 60_000,
-    }).getReader()
+    }).pipeThrough(new TextDecoderStream()).getReader()
     await reader.read()
     const timer = set.mock.results[set.mock.calls.findIndex((c) => c[1] === 60_000)]?.value
     expect(timer).toBeDefined()

@@ -152,7 +152,6 @@ describe('constants', () => {
     expect(CONFIG_KEYS).toContain('component')
     expect(CONFIG_KEYS).toContain('inversed')
     expect(CONFIG_KEYS).toContain('passProps')
-    expect(CONFIG_KEYS).toContain('styled')
     expect(CONFIG_KEYS).toContain('DEBUG')
   })
 

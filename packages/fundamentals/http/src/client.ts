@@ -122,7 +122,7 @@ function toResolved(config: HttpClientConfig, base?: ResolvedConfig): ResolvedCo
       ? [...(base?.middleware ?? []), ...config.use]
       : (base?.middleware ?? NO_MIDDLEWARE),
     transport: config.transport ?? base?.transport ?? fetchTransport,
-    timeout: config.timeout ?? base?.timeout ?? DEFAULT_TIMEOUT,
+    timeout: config.timeoutMs ?? base?.timeout ?? DEFAULT_TIMEOUT,
     credentials: config.credentials ?? base?.credentials ?? 'same-origin',
     throwHttpErrors: config.throwHttpErrors ?? base?.throwHttpErrors ?? true,
     meta: config.meta ? { ...base?.meta, ...config.meta } : (base?.meta ?? NO_META),
@@ -225,7 +225,7 @@ function buildBody(
  */
 function settledFailure(cause: unknown, link: LinkedSignal, req: HttpRequest): unknown {
   const signal = link.signal
-  if (signal?.aborted && (cause === signal.reason || isAbortError(cause))) {
+  if (signal.aborted && (cause === signal.reason || isAbortError(cause))) {
     // A middleware's own AbortError stands for a cancellation; for a timeout
     // (the client's, or the caller's `AbortSignal.timeout()`) the request
     // settles as the TimeoutError instead.
@@ -294,7 +294,7 @@ function fromResolved(resolved: ResolvedConfig): HttpClient {
     options: RequestOptions = {},
   ): HttpResponsePromise => {
     const folded = foldedState ?? fold()
-    const timeoutMs = options.timeout ?? resolved.timeout
+    const timeoutMs = options.timeoutMs ?? resolved.timeout
     // Built synchronously so a decoder called in the same tick
     // (`api.get(x).json()`) can CLAIM the body before the headers arrive —
     // see `BodyLink`. `link` itself is created inside `exec`.
@@ -391,9 +391,11 @@ function fromResolved(resolved: ResolvedConfig): HttpClient {
         // performs the call would issue real traffic for work the caller
         // has already abandoned — the exact shape a rapidly-retyped
         // autocomplete produces.
-        if (link.signal?.aborted) throw abortErrorFor(link.signal, req)
+        if (link.signal.aborted) throw abortErrorFor(link.signal, req)
 
         const response = await dispatch(req)
+        // A transport that ignores the signal still answers: too late.
+        if (link.signal.aborted) throw abortErrorFor(link.signal, req)
         const shouldThrow = options.throwHttpErrors ?? resolved.throwHttpErrors
         if (shouldThrow && !response.ok) throw await buildHttpError(response, options.errors, parse, link.signal)
         ok = true

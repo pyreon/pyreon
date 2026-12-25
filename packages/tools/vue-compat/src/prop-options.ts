@@ -7,8 +7,8 @@
 /** A prop type: a constructor (`String`, `Number`, `Date`, a class) or a callable one (`Symbol`, `BigInt`). */
 export type PropConstructor = (abstract new (...args: never[]) => unknown) | ((...args: never[]) => unknown)
 
-/** A prop's `type`: one constructor, several, or `null` for any type. */
-export type PropTypeOption = PropConstructor | readonly PropConstructor[] | null
+/** A prop's `type`: one constructor, several (`null` among them allows `null`), or `null` for any type. */
+export type PropTypeOption = PropConstructor | readonly (PropConstructor | null)[] | null
 
 /** One prop's full declaration, as in Vue. */
 export interface PropOptions {
@@ -16,15 +16,91 @@ export interface PropOptions {
   required?: boolean
   /** The value when the prop is absent or `undefined`. A function is a factory, called once per component instance, unless `type` is `Function`. */
   default?: unknown
-  /** Development only: a `false` result warns. */
-  validator?: (value: unknown, props: Record<string, unknown>) => boolean
+  /** Development only: a `false` result warns. A method, so its parameter may name the type of the prop, as in Vue. */
+  validator?(value: unknown, props: Record<string, unknown>): boolean
 }
 
+/** The `props` option as an object: a declaration per name. */
+export type PropDeclarations = Record<string, PropTypeOption | PropOptions>
+
 /** The `props` option: names only, or a declaration per name. */
-export type PropsOption = readonly string[] | Record<string, PropTypeOption | PropOptions>
+export type PropsOption = readonly string[] | PropDeclarations
+
+/** Something that makes a `T`: a class, or a function like `String`. `Function` is both. */
+type Makes<T> =
+  | (new (...args: never[]) => T & {})
+  | (() => T)
+  | { new (): unknown; (): T; readonly prototype: unknown }
+
+/** Vue's `PropType`: `Array as PropType<string[]>`, `[String, Number] as PropType<Id>`. */
+export type PropType<T> = Makes<T> | readonly (Makes<T> | null)[]
+
+/* oxlint-disable typescript/no-explicit-any -- as in Vue: nothing is known of what is in an `Object` or in a prop without a type */
+/** The type of a prop that is declared as `C`: the constructor, or the list of them. */
+type ValueOf<C> = [C] extends [null]
+  ? any
+  : [C] extends [ObjectConstructor]
+    ? Record<string, any>
+    : [C] extends [ArrayConstructor]
+      ? unknown[]
+      : [C] extends [DateConstructor]
+        ? Date
+        : [C] extends [readonly (infer Each)[]]
+          ? OneOf<Each>
+          : [C] extends [(...args: never[]) => infer T]
+            ? T
+            : [C] extends [PropType<infer T>]
+              ? T
+              : unknown
+
+type OneOf<C> = C extends null ? null : ValueOf<C>
+
+/** The type of a prop: from its `type`, or from its `default` when it has only that. */
+type PropValue<D> = [D] extends [{ type: infer C }]
+  ? ValueOf<C>
+  : [D] extends [{ default: (...args: never[]) => infer T }]
+    ? T
+    : [D] extends [{ default: infer T }]
+      ? T
+      : [D] extends [PropTypeOption]
+        ? ValueOf<D>
+        : unknown
+
+type NoDefault = { default: undefined | (() => undefined) }
+
+/** The props that always have a value in `setup`: required, with a default, or Boolean (absent is `false`). */
+type Present<O> = {
+  [K in keyof O]: O[K] extends { required: true } | { default: unknown } | BooleanConstructor | { type: BooleanConstructor }
+    ? O[K] extends NoDefault
+      ? never
+      : K
+    : never
+}[keyof O]
+
+type Needed<O> = { [K in keyof O]: O[K] extends { required: true } ? K : never }[keyof O]
+
+/** Vue's `ExtractPropTypes`: the props as `setup` sees them, from the `props` option. */
+export type ExtractPropTypes<O> = { [K in Present<O> & keyof O]: PropValue<O[K]> } & {
+  [K in Exclude<keyof O, Present<O>>]?: PropValue<O[K]>
+}
+
+/** Vue's `ExtractPublicPropTypes`: the props as a parent passes them, so one with a default may be left out. */
+export type ExtractPublicPropTypes<O> = { [K in Needed<O> & keyof O]: PropValue<O[K]> } & {
+  [K in Exclude<keyof O, Needed<O>>]?: PropValue<O[K]>
+}
+
+/**
+ * The props that `setup` gets for the `props` option `O`. It also gets what is
+ * not declared (`children`), as `unknown`.
+ */
+export type SetupProps<O extends PropsOption> = Readonly<
+  O extends readonly (infer Name extends string)[] ? { [K in Name]?: any } : ExtractPropTypes<O>
+> &
+  Readonly<Record<string, unknown>>
+/* oxlint-enable typescript/no-explicit-any */
 
 interface NormalizedProp {
-  types: readonly PropConstructor[] | undefined
+  types: readonly (PropConstructor | null)[] | undefined
   required: boolean
   hasDefault: boolean
   default: unknown
@@ -46,9 +122,9 @@ export interface NormalizedProps {
 const isDeclaration = (v: unknown): v is PropOptions =>
   v !== null && typeof v === 'object' && !Array.isArray(v)
 
-function toTypes(type: PropTypeOption | undefined): readonly PropConstructor[] | undefined {
+function toTypes(type: PropTypeOption | undefined): NormalizedProp['types'] {
   if (type === undefined || type === null) return undefined
-  return Array.isArray(type) ? (type as readonly PropConstructor[]) : [type as PropConstructor]
+  return Array.isArray(type) ? (type as readonly (PropConstructor | null)[]) : [type as PropConstructor]
 }
 
 export function normalizeProps(option: PropsOption): NormalizedProps {
@@ -151,12 +227,14 @@ export function resolveProps(
   return out
 }
 
-function typeName(t: PropConstructor): string {
-  return (t as { name?: string }).name || 'anonymous'
+function typeName(t: PropConstructor | null): string {
+  return t === null ? 'null' : (t as { name?: string }).name || 'anonymous'
 }
 
-function matchesType(value: unknown, t: PropConstructor): boolean {
+function matchesType(value: unknown, t: PropConstructor | null): boolean {
   switch (t as unknown) {
+    case null:
+      return value === null
     case String:
       return typeof value === 'string'
     case Number:
@@ -199,7 +277,7 @@ export function warnInvalidProps(
   for (const [key, prop] of normalized.props) {
     const value = props[key]
     if (value === undefined || value === null) {
-      if (prop.required) {
+      if (prop.required && !(value === null && prop.types?.includes(null))) {
         // oxlint-disable-next-line no-console
         console.warn(
           `[Pyreon] vue-compat: missing required prop "${key}"${where}. Pass it, or give it a default in the props option.`,

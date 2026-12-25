@@ -1,10 +1,21 @@
 import { HEAD_ATTR as ATTR, type HeadContextValue, type HeadTag } from './context'
-import { isElementEventHandlerAttr } from '@pyreon/core'
-import { isHeadAttrSafe } from './attr-guard'
+import { _holds } from '@pyreon/reactivity/internal'
+import { headAttrs } from './attr-guard'
 import { applyTitleTemplate } from './title'
 
 /** Tracks managed elements by key — avoids querySelectorAll on every sync */
 const managedElements = new Map<string, Element>()
+
+/**
+ * Who wrote the title of the tab. It stays when the component that set it is
+ * gone, until another one sets the next: after a sign-out it goes.
+ */
+const titled = /* @__PURE__ */ (() => {
+  const last: { by?: HeadContextValue } = {}
+  _holds((kit) => kit.title(last.by))
+
+  return last
+})()
 
 /**
  * Sync the resolved head tags to the real DOM <head>.
@@ -23,6 +34,17 @@ function patchExistingTag(found: Element, tag: HeadTag, kept: Set<string>): void
   if (found.textContent !== content) found.textContent = content
 }
 
+/**
+ * What may be written on `el`: the CLIENT half of the guard `serializeHead`
+ * runs, for all three writers below. A hydrated page must not write what the
+ * server refused — and here a handler name is not a byte divergence but a live
+ * listener, while a structurally-invalid name makes `setAttribute` THROW and
+ * takes the whole head sync down.
+ */
+function safeAttrs(el: Element, attrs: Record<string, unknown>): Record<string, string> {
+  return headAttrs(attrs, el.localName)
+}
+
 function createNewTag(tag: HeadTag): void {
   // SSR guard: only ever reached via the (also-guarded) `syncDom`, but
   // keep the guard local so the contract is self-evident and SSR-safe
@@ -34,22 +56,18 @@ function createNewTag(tag: HeadTag): void {
   const el = document.createElement(tag.tag)
   const key = tag.key as string
   el.setAttribute(ATTR, key)
-  for (const [k, v] of Object.entries(tag.props ?? {})) {
-    // The CLIENT half of the same guard `serializeHead` runs. Head has two
-    // renderers and the guard existed in neither; fixing only the string one
-    // would leave a hydrated page writing what the server refused — and here a
-    // handler name is not a byte divergence but a live listener, while a
-    // structurally-invalid name makes `setAttribute` THROW and takes the whole
-    // head sync down.
-    if (!isHeadAttrSafe(k, v, tag.tag, (n) => isElementEventHandlerAttr(el, n))) continue
-    el.setAttribute(k, v)
-  }
+  for (const [k, v] of Object.entries(safeAttrs(el, tag.props ?? {}))) el.setAttribute(k, v)
   if (tag.children) el.textContent = tag.children
   document.head.appendChild(el)
   managedElements.set(key, el)
 }
 
 export function syncDom(ctx: HeadContextValue): void {
+  if (ctx.waits) {
+    // `HeadProvider` calls it. It does not import this file, so an app that never calls `useHead` does not carry it.
+    ctx.waits = () => syncDom(ctx)
+    return
+  }
   if (typeof document === 'undefined') return
 
   const tags = ctx.resolve()
@@ -77,6 +95,7 @@ export function syncDom(ctx: HeadContextValue): void {
   for (const tag of tags) {
     if (tag.tag === 'title') {
       document.title = applyTitleTemplate(String(tag.children), titleTemplate)
+      titled.by = ctx
       continue
     }
 
@@ -107,15 +126,19 @@ export function syncDom(ctx: HeadContextValue): void {
   syncElementAttrs(document.body, ctx.resolveBodyAttrs())
 }
 
-/** Patch an element's attributes to match the desired props. */
-function patchAttrs(el: Element, props: Record<string, string>): void {
+/**
+ * Patch an element's attributes to match the desired props. One that is refused
+ * is removed, like one that is gone: the tag ends up as a fresh render of the
+ * same props writes it.
+ */
+function patchAttrs(el: Element, props: Record<string, unknown>): void {
+  const next = safeAttrs(el, props)
   for (let i = el.attributes.length - 1; i >= 0; i--) {
     const attr = el.attributes[i]
     if (!attr || attr.name === ATTR) continue
-    if (!(attr.name in props)) el.removeAttribute(attr.name)
+    if (!(attr.name in next)) el.removeAttribute(attr.name)
   }
-  for (const [k, v] of Object.entries(props)) {
-    if (!isHeadAttrSafe(k, v, el.tagName.toLowerCase(), (n) => isElementEventHandlerAttr(el, n))) continue
+  for (const [k, v] of Object.entries(next)) {
     if (el.getAttribute(k) !== v) el.setAttribute(k, v)
   }
 }
@@ -147,7 +170,8 @@ function syncClassTokens(el: Element, value: string | undefined): void {
 }
 
 /** Sync pyreon-managed attributes on <html> or <body>. */
-function syncElementAttrs(el: Element, attrs: Record<string, string>): void {
+function syncElementAttrs(el: Element, desired: Record<string, unknown>): void {
+  const attrs = safeAttrs(el, desired)
   // Remove previously managed attrs that are no longer present
   const managed = el.getAttribute(`${ATTR}-attrs`)
   if (managed) {
@@ -159,7 +183,6 @@ function syncElementAttrs(el: Element, attrs: Record<string, string>): void {
   }
   const keys: string[] = []
   for (const [k, v] of Object.entries(attrs)) {
-    if (!isHeadAttrSafe(k, v, el.tagName.toLowerCase(), (n) => isElementEventHandlerAttr(el, n))) continue
     keys.push(k)
     if (k === 'class') syncClassTokens(el, v)
     else if (el.getAttribute(k) !== v) el.setAttribute(k, v)

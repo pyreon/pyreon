@@ -6,7 +6,7 @@ The universal, library-agnostic **validation gate** for the Pyreon stack.
 
 > **Not to be confused with [`@pyreon/validate`](../validate/).** Two published packages, near-identical names, different jobs. **`@pyreon/validation`** (this package) is the *stack-wide contract*: validation types, the Standard Schema bridge, and the typed `zodSchema`/`valibotSchema`/`arktypeSchema` adapters — the layer `@pyreon/form`/`store`/`state-tree`/`feature` depend on. **`@pyreon/validate`** is a *validator you use*: Pyreon's own `s` schema runtime (`import { s } from '@pyreon/validate'`) plus DX helpers (field metadata, reactive parse, i18n error formatting) on top of any Standard Schema library. If you're writing schemas, you want `@pyreon/validate`; if you're wiring adapters or consuming the contract types, you want **this** package.
 
-`@pyreon/validation` owns the validation *contract* — the `ValidationError` / `ValidateFn` / `SchemaValidateFn` types and the [Standard Schema](https://standardschema.dev/) bridge — and it depends on **nothing** in Pyreon. Every data package that needs validation (`@pyreon/form`, `@pyreon/store`, `@pyreon/state-tree`, `@pyreon/feature`) depends on *it*, not the other way around. That inversion is what lets any of them accept a raw Zod / Valibot / ArkType schema with no adapter and no cast.
+`@pyreon/validation` owns the validation *contract* — the `FieldError` / `ValidateFn` / `SchemaValidateFn` types and the [Standard Schema](https://standardschema.dev/) bridge — and it depends on **nothing** in Pyreon. Every data package that needs validation (`@pyreon/form`, `@pyreon/store`, `@pyreon/state-tree`, `@pyreon/feature`) depends on *it*, not the other way around. That inversion is what lets any of them accept a raw Zod / Valibot / ArkType schema with no adapter and no cast.
 
 Two ways to plug a validator in:
 
@@ -189,7 +189,7 @@ type Values = InferSchema<typeof schema> // { id: string; n: number }
 
 ## `issuesToRecord(issues)`
 
-Utility for building custom adapters. Converts an array of `ValidationIssue` (`{ path, message }`) into a flat field-to-error record. First error per field wins.
+Utility for building custom adapters. Converts an array of `FieldIssue` (`{ path, message }`) into a flat field-to-error record. First error per field wins.
 
 ```ts
 import { issuesToRecord } from '@pyreon/validation'
@@ -206,16 +206,16 @@ Nested paths like `address.city` become dot-separated string keys in the output 
 
 ## The validation contract types
 
-These types are **owned by `@pyreon/validation`** (the gate has zero Pyreon deps; the data packages depend on it). `@pyreon/form` re-exports them for back-compat, so `import { ValidationError } from '@pyreon/form'` still works.
+These types are **owned by `@pyreon/validation`** (the gate has zero Pyreon deps; the data packages depend on it). `@pyreon/form` re-exports `FieldError`, so `import { FieldError } from '@pyreon/form'` still works.
 
 | Type                          | Definition / description                                                                 |
 | ----------------------------- | ---------------------------------------------------------------------------------------- |
-| `ValidationError`             | `string \| undefined` — one field's error value                                          |
-| `ValidateFn<T, TValues>`      | `(value, allValues, signal?) => ValidationError \| Promise<…>` — single-field validator  |
-| `SchemaValidateFn<TValues>`   | `(values) => Partial<Record<keyof TValues, ValidationError>> \| Promise<…>` — whole-object validator |
+| `FieldError`             | `string \| undefined` — one field's error value                                          |
+| `ValidateFn<T, TValues>`      | `(value, allValues, signal?) => FieldError \| Promise<…>` — single-field validator  |
+| `SchemaValidateFn<TValues>`   | `(values) => Partial<Record<keyof TValues, FieldError>> \| Promise<…>` — whole-object validator |
 | `TypedSchemaAdapter<TValues>` | `{ _infer, validator, parse? }` — what `zodSchema`/`valibotSchema`/`arktypeSchema` return |
-| `ValidationIssue`             | `{ path: string; message: string }` — normalized issue (aliased `SchemaIssue`)           |
-| `ParseResult<T>`              | `{ ok: true; value: T } \| { ok: false; issues: ValidationIssue[] }` (aliased `SchemaParseResult`) |
+| `FieldIssue`                  | `{ path; message; code?; key?; params? }` — THE issue shape of the stack (read-only, plain JSON) |
+| `ParseResult<T>`              | `{ ok: true; value: T } \| { ok: false; issues: FieldIssue[] }` (aliased `SchemaParseResult`) |
 | `StandardSchemaV1<In, Out>`   | The Standard Schema v1 contract, defined here (types only, structurally identical to the spec; `StandardTypedV1` is exported too); issue/result shapes are `StandardSchemaV1.Issue` / `StandardSchemaV1.Result<Out>` |
 | `InferSchema<S>`              | Infer field types from an adapter (`_infer`) or a raw schema (`~standard.types.output`)   |
 | `SchemaAdapter<TSchema>`      | Generic schema-adapter factory type                                                       |
@@ -238,7 +238,7 @@ Full docs: [pyreon.dev/docs/validation](https://pyreon.dev/docs/validation) (or 
 
 ## Native (iOS / Android)
 
-The schema adapters' compile-time half ships in this package (`src/native-plugin/`, declared in `package.json` as `pyreon.native.plugin` and discovered by `pyreon native`), not in `@pyreon/native-compiler`: a top-level `zodSchema(z.object({…}))`, `valibotSchema(v.object({…}))` or `arktypeSchema(type({…}))` lowers to a native struct / data class with `parse`, `safeParse`, per-field constraint checks and the `validateField` a native form delegates to. The schema model and its emitters are shared with `@pyreon/validate`'s plugin (exported from `@pyreon/validation/native-plugin`). `--no-plugins` builds treat the package like any unclaimed library.
+The schema adapters' compile-time half ships in this package (`src/native-plugin/`, declared in `package.json` as `pyreon.native.plugin` and discovered by `pyreon-native`), not in `@pyreon/native-compiler`: a top-level `zodSchema(z.object({…}))`, `valibotSchema(v.object({…}))` or `arktypeSchema(type({…}))` lowers to a native struct / data class with `parse`, `safeParse`, per-field constraint checks and the `validateField` a native form delegates to. The schema model and its emitters are shared with `@pyreon/validate`'s plugin (exported from `@pyreon/validation/native-plugin`). `--no-plugins` builds treat the package like any unclaimed library.
 
 ## License
 

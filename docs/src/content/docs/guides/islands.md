@@ -60,7 +60,7 @@ A zero page that is nothing but static HTML and islands can declare `export cons
 ## Common pitfalls
 
 - **Importing `island` from `@pyreon/server`.** Use `@pyreon/server/client`; the barrel pulls in `node:fs` etc. and breaks the client build.
-- **Passing children to an island.** Island props are JSON-serialized for the SSR→client transit — children, functions, and symbols are stripped. Have the island render its own content from string props.
+- **Passing children to an island.** The props of an island that hydrates are JSON-serialized for the SSR→client transit — children, functions, and symbols are stripped. Have the island render its own content from string props. (A `hydrate: 'never'` island renders on the server only and keeps them.)
 - **Duplicate `name`.** The registry keys by `name`; only the first loader fires. Use distinct names. (`pyreon doctor --only islands-audit` catches this.)
 - **`'interaction'` for above-the-fold content.** It only hydrates on first interaction — use `'load'` for content the user interacts with immediately.
 

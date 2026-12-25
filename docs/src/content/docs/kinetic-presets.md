@@ -359,8 +359,8 @@ const fancy = compose(fade, scaleIn, blurIn)
 
 | Field                                 | Merge Strategy                                   |
 | ------------------------------------- | ------------------------------------------------ |
-| `enterStyle` / `enterToStyle`         | Shallow object merge: `&#123; ...a, ...b &#125;` |
-| `leaveStyle` / `leaveToStyle`         | Shallow object merge: `&#123; ...a, ...b &#125;` |
+| `enterStyle` / `enterToStyle`         | Shallow object merge: `{ ...a, ...b }` |
+| `leaveStyle` / `leaveToStyle`         | Shallow object merge: `{ ...a, ...b }` |
 | `enterTransition` / `leaveTransition` | Last preset wins                                 |
 | `enter` / `enterFrom` / `enterTo`     | Class names concatenated with space              |
 | `leave` / `leaveFrom` / `leaveTo`     | Class names concatenated with space              |
@@ -505,15 +505,7 @@ const slideRight = reverse(slideLeft)
 All utilities return a new `Preset` object, so they can be chained freely:
 
 ```ts
-import {
-  compose,
-  withDuration,
-  withEasing,
-  withDelay,
-  reverse,
-  fade,
-  scaleIn,
-} from '@pyreon/kinetic-presets'
+import { compose, withDuration, withEasing, withDelay, fade, scaleIn } from '@pyreon/kinetic-presets'
 
 const custom = withDelay(
   withEasing(withDuration(compose(fade, scaleIn), 500, 300), 'cubic-bezier(0.34, 1.56, 0.64, 1)'),
@@ -548,7 +540,7 @@ Simple opacity fades, optionally combined with directional movement.
 | `fadeDownRight` | `translate(-16px, -16px)` to `translate(0, 0)` | 300ms / 200ms |
 
 ```ts
-import { fade, fadeUp, fadeLeftBig } from '@pyreon/kinetic-presets'
+import { fadeUp } from '@pyreon/kinetic-presets'
 
 // fadeUp is the most commonly used -- great for modals, dropdowns, tooltips
 console.log(fadeUp.enterStyle)
@@ -778,7 +770,7 @@ These presets combine multiple transforms for dramatic entrance effects.
 | `tiltInLeft` / `tiltInRight`             | 3D tilt + `translate(24px)`           | 300ms / 200ms |
 
 ```ts
-import { swingInTop, swirlIn, lightSpeedInLeft } from '@pyreon/kinetic-presets'
+import { swingInTop, swirlIn } from '@pyreon/kinetic-presets'
 
 // swingInTop uses transformOrigin: 'top' for a hinge-like effect
 console.log(swingInTop.enterStyle)

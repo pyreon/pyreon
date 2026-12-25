@@ -197,7 +197,7 @@ describe('StyleSheet -- advanced features', () => {
       el.setAttribute('data-pyreon-styler', '')
       document.head.appendChild(el)
 
-      // Insert a rule directly so hydrateFromTag can discover it
+      // Insert a rule directly so the client can take it over
       const sheetRef = el.sheet
       if (sheetRef) sheetRef.insertRule('.pyr-abc { color: red; }', 0)
 
@@ -219,6 +219,49 @@ describe('StyleSheet -- advanced features', () => {
 
       const s = createSheet()
       expect(s.has('pyr-xyz')).toBe(true)
+    })
+
+    it('hydrates every class of a block, and passes over a rule without a selector', () => {
+      const el = document.head.appendChild(document.createElement('style'))
+      el.setAttribute('data-pyreon-styler', '')
+      el.textContent = '@font-face { font-family: Own; src: url(own.woff2); } @media (min-width: 1px) { .pyr-abc { top: 1px; } .pyr-xyz { top: 2px; } }'
+      const s = createSheet()
+
+      expect([s.has('pyr-abc'), s.has('pyr-xyz')]).toEqual([true, true])
+      // The font is written by somebody else, so it stays.
+      expect([...(el.sheet as CSSStyleSheet).cssRules].some((rule) => rule.cssText.includes('own.woff2'))).toBe(true)
+    })
+
+    it('keeps the global styles of the page where they are, and writes only new ones', () => {
+      const el = document.head.appendChild(document.createElement('style'))
+      el.setAttribute('data-pyreon-styler', '')
+      el.textContent =
+        '.card { color: red; } @media (min-width: 1px) { .card { top: 1px; } } .pyr-abc { color: blue; } .pyr-abc:hover { top: 2px; }'
+      const rules = () => [...(el.sheet as CSSStyleSheet).cssRules].map((rule) => rule.cssText)
+      const before = rules()
+      expect(before).toHaveLength(4)
+
+      const s = createSheet()
+      s.insertGlobal('.card{color: red;} @media (min-width: 1px){.card{top: 1px;}}', true)
+      expect(rules()).toEqual(before)
+      s.insertGlobal('.card{color: red;} .card{color: green;}')
+      expect(rules().slice(0, 4)).toEqual(before)
+      expect(rules().slice(4).join()).toMatch(/red.*green/)
+    })
+
+    it('reads the text of a rule that nothing takes over only once', () => {
+      const el = document.head.appendChild(document.createElement('style'))
+      el.setAttribute('data-pyreon-styler', '')
+      el.textContent = '.pyr-abc { top: 0px; } :root { --gap: 4px; }'
+      const [, left] = (el.sheet as CSSStyleSheet).cssRules
+
+      const text = vi.fn(() => ':root { --gap: 4px; }')
+      Object.defineProperty(left, 'cssText', { get: text })
+
+      const s = createSheet()
+      expect(text).not.toHaveBeenCalled()
+      for (let n = 0; n < 5; n++) s.insertGlobal(`.card{top: ${n}px;}`)
+      expect(text).toHaveBeenCalledTimes(1)
     })
   })
 
@@ -250,6 +293,12 @@ describe('StyleSheet -- advanced features', () => {
       expect(result.rules).not.toMatch(new RegExp(`^\\.${result.className}\\{`))
     })
 
+    it('prepare gives a nested @layer a rule of its own, beside the one of the sheet', () => {
+      const { className, rules } = createSheet({ layer: 'app' }).prepare('color: red; @layer reset { color: blue; }')
+
+      expect(rules).toMatch(new RegExp(`^@layer app\\{\\.${className}\\{color: ?red;?\\}\\}@layer reset\\{.*\\.${className}.*blue.*\\}$`))
+    })
+
     it('prepare with only @supports produces no base rule', () => {
       document.querySelectorAll('style[data-pyreon-styler]').forEach((el) => {
         el.remove()
@@ -279,12 +328,13 @@ describe('StyleSheet -- advanced features', () => {
       expect(cls).toMatch(/^pyr-/)
     })
 
-    it('deduplicates layered and non-layered separately via insertCache key', () => {
+    it('gives the same CSS in another layer its own class', () => {
       const s = createSheet()
-      const cls1 = s.insert('color: green;')
-      const cls2 = s.insert('color: green;', 'rocketstyle')
-      // Same className (same hash) but both should work without error
-      expect(cls1).toBe(cls2)
+      const plain = s.insert('color: green;')
+      const layered = s.insert('color: green;', 'rocketstyle')
+      expect(layered).not.toBe(plain)
+      expect(s.insert('color: green;')).toBe(plain)
+      expect(s.insert('color: green;', 'rocketstyle')).toBe(layered)
     })
   })
 
@@ -385,6 +435,7 @@ describe('StyleSheet -- advanced features', () => {
         if (rule.startsWith('.pyr-')) {
           throw new Error('Mock insertRule failure')
         }
+
         return origInsertRule(rule, index)
       }
 

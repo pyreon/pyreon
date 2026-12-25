@@ -1,4 +1,5 @@
 import { h } from '@pyreon/core'
+import { effect, signal } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
 import { kinetic } from '../index'
 import { fade } from '../presets'
@@ -30,31 +31,31 @@ describe('kinetic `show` accepts absent, value, and accessor forms', () => {
       expect(showAccessorFrom({ show: false })()).toBe(false)
     })
 
-    it('calls an accessor form on every read, so tracking lands in the CALLER scope', () => {
-      let reads = 0
-      const acc = () => {
-        reads += 1
-        return true
-      }
-      const out = showAccessorFrom({ show: acc })
-      expect(out()).toBe(true)
-      expect(out()).toBe(true)
-      expect(reads).toBe(2)
+    it('tracks the signals of an accessor form in the CALLER scope', () => {
+      const open = signal(true)
+      const out = showAccessorFrom({ show: () => open() })
+      const seen: boolean[] = []
+      const { dispose } = effect(() => {
+        seen.push(out())
+      })
+      open.set(false)
+      expect(seen).toEqual([true, false])
+      dispose()
     })
 
     it('re-reads the HOLDER, so a getter-backed `show` stays live', () => {
-      let current: unknown = false
+      const current = signal<unknown>(false)
       const holder = {
         get show() {
-          return current
+          return current()
         },
       }
       const out = showAccessorFrom(holder)
       expect(out()).toBe(false)
-      current = true
+      current.set(true)
       expect(out()).toBe(true)
       // ...including a swap between the value and accessor forms.
-      current = () => false
+      current.set(() => false)
       expect(out()).toBe(false)
     })
   })

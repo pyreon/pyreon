@@ -11,18 +11,10 @@ Tightly coupled to `@pyreon/zero` — that integration IS the value:
 - Theme + dark mode flow through zero's theme system
 - Per-route LCP optimization inherits from zero's image/font/script-defer stack
 
-## Status
-
-Published on npm: `bun add @pyreon/zero-content`.
-
 ## Install
 
 ```bash
-# inside the Pyreon monorepo (now)
-"@pyreon/zero-content": "workspace:*"
-
-# once the package is published (later)
-bun add @pyreon/zero-content
+bun add @pyreon/zero-content zod # or another Standard Schema validator
 ```
 
 ## Usage
@@ -188,8 +180,10 @@ Optional default styles: `import '@pyreon/zero-content/blog.css'` before your ow
 To render a page type with your own design system instead, pass `views`. Each view gets the page's computed data as props; the blog still decides what exists (published posts only, not-found pages) and writes the head tags:
 
 ```tsx
-defineBlog({
-  // …
+export const blog = defineBlog({
+  siteUrl: 'https://example.com',
+  title: 'Example blog',
+  description: 'Notes from the team.',
   views: {
     index: (v) => <MyIndex posts={v.posts} page={v.page} pageCount={v.pageCount} href={v.href} tags={v.tags} />,
     tag: (v) => <MyTagPage tag={v.tag} posts={v.posts} />,
@@ -199,6 +193,25 @@ defineBlog({
 ```
 
 Full guide: [pyreon.dev/docs/blog](https://pyreon.dev/docs/blog).
+
+## Search — `<Search>` and `useSearch()`
+
+`<Search />` is a Cmd+K search box over an index that the build writes and the browser loads on the first opening. `useSearch()` is the same search without a UI:
+
+```tsx
+import { useSearch } from '@pyreon/zero-content'
+
+const search = useSearch({ maxResults: 5 })
+```
+
+It returns `open`, `query`, `results`, `status`, `toggle` and `close`. `status()` is:
+
+- `'idle'`: the query is empty or shorter than `minQueryLength` (default 2).
+- `'searching'`: a query runs, or waits for the index.
+- `'ready'`: the search is complete. No `results` now means no matches.
+- `'error'`: the index could not be loaded. The next search, or the next opening, loads it again.
+
+`<Search>` shows `noResultsText(query)` when nothing matches and `errorText(query)` when the index could not be loaded.
 
 ## Conventions
 
@@ -211,7 +224,7 @@ Every path/filename the plugin treats specially, in one place. **`<root>`** is t
 | `<collection>/index.md`                                     | Maps to slug `''` so the route is `/docs/` (bare-prefix) instead of `/docs/index/`.              |
 | `<root>/src/mdx/**/*.{ts,tsx,js,jsx}`                       | Convention scan for MDX components. PascalCase named/default exports are auto-available by name. |
 | `<root>/src/mdx/_*.tsx`                                     | Underscore-prefixed files are **excluded** from the scan — escape-hatch for component bundles.   |
-| `<root>/.pyreon/content-types.d.ts`                         | Auto-emitted per-collection schemas. Add `.pyreon/**` to your tsconfig `include`.                |
+| `<root>/.pyreon/content-types.d.ts`                         | Auto-emitted per-collection schemas. Add `.pyreon/**/*` to your tsconfig `include`.              |
 | `<root>/.pyreon/schemas/<collection>.json`                  | Frontmatter JSON Schema per collection (consumed by the YAML extension via `.vscode-settings`).  |
 | `<root>/dist/search-index.json` + `dist/search-index-<name>.json` | Built-time search index emitted at `closeBundle` (chunked per collection).                  |
 | **Built-in components**: `<Callout>`, `<CodeGroup>`, `<CodeBlock>` | Always available in any `.md`/`.mdx` — no import needed. Source of truth: `src/_shared/built-ins.ts`. |

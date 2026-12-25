@@ -73,7 +73,6 @@ export {
   resolveThemeMode,
   THEME_STORAGE_KEY,
   themeBootScript,
-  type ThemeMode,
   THEMES,
   type ThemeTokens,
   tokens,

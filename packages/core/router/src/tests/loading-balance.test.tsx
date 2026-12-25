@@ -1,14 +1,14 @@
 /**
- * `loading()` / `useTransition()` count navigations in flight, and every
+ * `pending()` / `useTransition()` count navigations in flight, and every
  * increment has exactly one decrement, whatever the outcome (#5104, #5109).
  *
  * - #5104: a throw from a route `redirect` function, a blocker, route
  *   middleware or the commit (a browser that refuses `pushState`)
- *   rejected the navigation without releasing its count: `loading()` stayed
+ *   rejected the navigation without releasing its count: `pending()` stayed
  *   true for the page's life.
  * - #5109: RouterView bumped the loading counter to re-render once a lazy
  *   route component loaded (and when it failed for good) and never took it
- *   back, so `loading()` stayed true after ANY lazy route rendered.
+ *   back, so `pending()` stayed true after ANY lazy route rendered.
  */
 import { h } from '@pyreon/core'
 import { mount } from '@pyreon/runtime-dom'
@@ -89,11 +89,11 @@ describe('#5104: a throwing step releases its loading count', () => {
       } else {
         await expect(router.push('/x')).rejects.toThrow('step threw')
       }
-      expect(router.loading()).toBe(false)
+      expect(router.pending()).toBe(false)
       expect(router.currentRoute().path).toBe('/')
       // The next navigation still works.
       expect(await router.push('/')).toBe('committed')
-      expect(router.loading()).toBe(false)
+      expect(router.pending()).toBe(false)
       router.destroy()
     })
   }
@@ -112,14 +112,14 @@ describe('#5104: a throwing step releases its loading count', () => {
     }
     router._blockers.add(blocker)
     await expect(router.push('/x')).rejects.toThrow('step threw')
-    expect(router.loading()).toBe(false)
+    expect(router.pending()).toBe(false)
     router._blockers.delete(blocker)
     expect(await router.push('/x')).toBe('committed')
-    expect(router.loading()).toBe(false)
+    expect(router.pending()).toBe(false)
     router.destroy()
   })
 
-  test('a throw during the commit (the browser refuses pushState)', async () => {
+  test('a throw during the commit (pushState fails, and not because the browser refuses the write)', async () => {
     const router = createRouter({
       mode: 'history',
       routes: [
@@ -128,12 +128,11 @@ describe('#5104: a throwing step releases its loading count', () => {
       ],
     })
     await router.push('/')
-    // Safari throws a SecurityError past 100 history writes in 10 seconds.
     const push = vi.spyOn(window.history, 'pushState').mockImplementationOnce(() => {
-      throw new DOMException('Attempt to use history.pushState() more than 100 times', 'SecurityError')
+      throw new DOMException('pushState: the state could not be cloned', 'DataCloneError')
     })
     await expect(router.push('/x')).rejects.toThrow(/pushState/)
-    expect(router.loading()).toBe(false)
+    expect(router.pending()).toBe(false)
     push.mockRestore()
     router.destroy()
   })
@@ -155,13 +154,13 @@ describe('#5104: a throwing step releases its loading count', () => {
     })
     await router.push('/')
     expect(await router.push('/no')).toBe('cancelled')
-    expect(router.loading()).toBe(false)
+    expect(router.pending()).toBe(false)
     const pending = router.push('/slow')
-    expect(router.loading()).toBe(true)
+    expect(router.pending()).toBe(true)
     expect(await router.push('/r')).toBe('committed')
     release(true)
     expect(await pending).toBe('superseded')
-    expect(router.loading()).toBe(false)
+    expect(router.pending()).toBe(false)
     router.destroy()
   })
 
@@ -194,7 +193,7 @@ describe('#5109: a lazy route component loading does not touch the loading count
     const el = mountView(router)
     await settle()
     expect(el.textContent).toBe('page')
-    expect(router.loading()).toBe(false)
+    expect(router.pending()).toBe(false)
     router.destroy()
   })
 
@@ -212,7 +211,7 @@ describe('#5109: a lazy route component loading does not touch the loading count
       await settle()
       expect(el.textContent).toBe(p)
     }
-    expect(router.loading()).toBe(false)
+    expect(router.pending()).toBe(false)
     router.destroy()
   })
 
@@ -234,7 +233,7 @@ describe('#5109: a lazy route component loading does not touch the loading count
       // Past the shared retry backoff (500 ms, 1 s, 2 s).
       for (let i = 0; i < 10; i++) await vi.advanceTimersByTimeAsync(1000)
       expect(el.textContent).toBe('failed')
-      expect(router.loading()).toBe(false)
+      expect(router.pending()).toBe(false)
       router.destroy()
     } finally {
       vi.useRealTimers()

@@ -33,8 +33,8 @@ const SHARED = `
     const push = usePush()
     return (
       <Stack>
-        <Text data-testid="push-title">Push: {push.lastNotification?.title ?? 'none'}</Text>
-        <Text data-testid="push-count">Count: {push.notifications.length}</Text>
+        <Text data-testid="push-title">Push: {push.lastNotification()?.title ?? 'none'}</Text>
+        <Text data-testid="push-count">Count: {push.notifications().length}</Text>
       </Stack>
     )
   }

@@ -69,7 +69,7 @@ export const REQUIRED_JOBS: RequiredJob[] = [
 
 /** Jobs (by id) the queue skips that gate a queue-skipped required job. */
 const QUEUE_SKIPPED_HELPERS: Record<string, string[]> = {
-  'native-device.yml': ['changes', 'fingerprint'],
+  'native-device.yml': ['changes', 'ios-shard'],
 }
 
 const LIGHT = /pr-light|PR_CI_MODE/

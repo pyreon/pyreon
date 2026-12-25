@@ -98,6 +98,27 @@ export function isCanonicalPrimitive(tag: string): boolean {
   return CANONICAL_PRIMITIVES.has(tag)
 }
 
+/** The tags each emitter writes itself, also where the app declares a component of that name (`own-component-names.test.ts`). */
+const WRITTEN_ON_BOTH = [
+  'Stack', 'Inline', 'Layer', 'Scroll', 'Heading', 'Press', 'Select', 'Tabs', 'Split', 'CanvasRect',
+  'For', 'Show', 'Suspense', 'ErrorBoundary', 'KeepAlive', 'Transition', 'TransitionGroup',
+  'Web', 'WebView', 'NativeIOS', 'NativeAndroid',
+]
+
+const WRITTEN_BY_EMITTER: Readonly<Record<'swift' | 'kotlin', ReadonlySet<string>>> = {
+  swift: new Set(WRITTEN_ON_BOTH),
+  kotlin: new Set([...WRITTEN_ON_BOTH, 'Text', 'Button', 'Spacer', 'Gesture', 'Canvas', 'RouterView']),
+}
+
+/** Stops the build at `<Text>` where `Text` is a component of the app and the target would show its built-in element instead. */
+export function refuseOwnComponentTag(tag: string, isOwn: (tag: string) => boolean, target: 'swift' | 'kotlin'): void {
+  if (!WRITTEN_BY_EMITTER[target].has(tag) || !isOwn(tag)) return
+  const platform = WRITTEN_BY_EMITTER.swift.has(tag) ? 'a native build for iOS or Android' : 'a native build for Android'
+  throw new Error(
+    `[Pyreon] \`<${tag}>\` is a component of this app with the name of a built-in element, and ${platform} would show the built-in one in its place. Give the component another name, for example \`App${tag}\`.`,
+  )
+}
+
 // ============================================================================
 // Per-target tag name maps
 // ============================================================================

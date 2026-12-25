@@ -47,6 +47,8 @@ export type * from '@tanstack/table-core'
 
 // ─── Pyreon adapter ─────────────────────────────────────────────────────────
 
+export { controlled } from './controlled'
+export type { ControlledCells, ControlledOptions } from './controlled'
 export { flexRender, flexRenderCell, visibleCells } from './flex-render'
 export { pyreonReactivity } from './reactivity'
 export type { UseTableOptions } from './use-table'

@@ -100,21 +100,21 @@ A blank line between two adjacent top-level statements, or two adjacent class me
 ```ts
 // before
 const DEFAULT_GAP = 8
-export function layout(nodes: Node[]) {
+export function layout(nodes: Box[]) {
   return nodes.map((n) => n.size + DEFAULT_GAP)
 }
-export function measure(node: Node) {
+export function measure(node: Box) {
   return node.size
 }
 
 // after
 const DEFAULT_GAP = 8
 
-export function layout(nodes: Node[]) {
+export function layout(nodes: Box[]) {
   return nodes.map((n) => n.size + DEFAULT_GAP)
 }
 
-export function measure(node: Node) {
+export function measure(node: Box) {
   return node.size
 }
 ```

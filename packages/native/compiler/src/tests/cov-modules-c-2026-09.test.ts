@@ -35,6 +35,7 @@ import { resolveFlowPathPaint } from '../../../../fundamentals/flow/src/native-p
 import { planFlowSvg } from '../../../../fundamentals/flow/src/native-plugin/svg'
 import { liftInlineObjectStructs } from '../inline-object-structs'
 import { liftSlotParamStructs, moduleViewHelpers, viewHelperFromDecl } from '../render-slots'
+import { ROUTE_PARAMS } from '../route-ir-helpers'
 import type { ComponentIR, DeclIR, ExprIR, ModuleDeclIR, StructIR, TypeIR } from '../types'
 
 type El = Extract<ExprIR, { kind: 'jsx-element' }>
@@ -473,8 +474,10 @@ describe('expr-utils — substituteMatching is total and propagates a bail from 
     expect(substituteMatching(optMember, subst)).toEqual({ kind: 'member', object: id('xv'), property: 'p', optional: false })
     const stmtArrow = { kind: 'arrow', params: [], body: X, stmts: [{ kind: 'return', expr: X }] } as unknown as ExprIR
     expect(substituteMatching(stmtArrow, subst)).toBeNull()
-    // Without narrowing, the same arrow's expression body is substituted.
-    expect(substituteMatching(stmtArrow, { ...subst, narrowing: false })).not.toBeNull()
+    // Without narrowing it bails too, because its statements read the name; an arrow whose statements do not is kept.
+    expect(substituteMatching(stmtArrow, { ...subst, narrowing: false })).toBeNull()
+    const other = { ...stmtArrow, stmts: [{ kind: 'return', expr: id('y') }] } as unknown as ExprIR
+    expect(substituteMatching(other, { ...subst, narrowing: false })).not.toBeNull()
   })
 })
 
@@ -487,7 +490,7 @@ describe('expr-utils — lowerRouteParams walks every kind', () => {
       const r = lowerRouteParams(wrap(ctxParamsId), 'ctx')
       expect(r.usesParams).toBe(true)
       expect(r.residualCtx).toBe(false)
-      expect(JSON.stringify(r.expr)).toContain('"name":"params"')
+      expect(JSON.stringify(r.expr)).toContain(JSON.stringify(id(ROUTE_PARAMS)))
       expect(lowerRouteParams(wrap(id('ctx')), 'ctx').residualCtx).toBe(true)
     })
   }
@@ -497,7 +500,7 @@ describe('expr-utils — lowerRouteParams walks every kind', () => {
     expect(lowerRouteParams(idx, 'ctx').expr).toEqual({
       kind: 'logical',
       op: '??',
-      left: { kind: 'index', object: id('params'), index: lit('slug') },
+      left: { kind: 'index', object: id(ROUTE_PARAMS), index: lit('slug') },
       right: lit(''),
     })
     const jsx = WRAPS['jsx child']!(id('ctx'))

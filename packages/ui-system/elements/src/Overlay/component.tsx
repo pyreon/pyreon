@@ -20,13 +20,13 @@ import {
   createUniqueId,
   isClient,
   nativeCompat,
-  onMount,
   Portal,
   splitProps,
 } from '@pyreon/core'
 import { render } from '@pyreon/ui-core'
 import { PKG_NAME } from '../constants'
 import type { Content, PyreonComponent } from '../types'
+import { hasGetterProps } from '../utils'
 import useOverlay, { type UseOverlayProps } from './useOverlay'
 
 type Align = 'bottom' | 'top' | 'left' | 'right'
@@ -101,7 +101,8 @@ const Component: PyreonComponent<Props> = (props) => {
     align,
     alignX,
     alignY,
-    setupListeners,
+    // The hook attaches its listeners by itself.
+    setupListeners: _setupListeners,
     Provider,
     ...ctx
   } = useOverlay(overlayProps)
@@ -110,10 +111,10 @@ const Component: PyreonComponent<Props> = (props) => {
   // getter-shaped prop (`type={sig()}` → `_rp()` → getter) survives onto it;
   // a destructure (`const { type } = overlayProps`) would fire the getter
   // once and freeze it. The CONTENT render calls these per open/close cycle
-  // (its accessor re-runs), so they stay live there; the TRIGGER render runs
-  // once at mount — its prop PRESENCE decisions (aria-haspopup /
-  // aria-describedby / showContent-hideContent spread) are mount-time by
-  // design (prop presence cannot be reactive).
+  // (its accessor re-runs), so they stay live there. The TRIGGER render runs
+  // once at mount: it gets live ARIA props, but whether it gets showContent /
+  // hideContent is decided there. They cannot always be passed: a trigger that
+  // spreads its props on an element would have them called as accessors.
   const readType = () => overlayProps.type
   const passHandlers = () =>
     overlayProps.openOn === 'manual' ||
@@ -152,11 +153,10 @@ const Component: PyreonComponent<Props> = (props) => {
   // tip when the trigger is focused. One stable id shared by both (SSR-safe).
   const tooltipId = createUniqueId()
 
-  // Set up event listeners on mount
-  onMount(() => {
-    const cleanup = setupListeners()
-    return cleanup
-  })
+  // A `type` that can change changes what the trigger says about its popup.
+  const byType = hasGetterProps(overlayProps, ['type'])
+    ? <T,>(read: () => T) => _reactiveProp(read) as unknown as T
+    : <T,>(read: () => T) => read()
 
   return (
     <>
@@ -178,8 +178,8 @@ const Component: PyreonComponent<Props> = (props) => {
           [triggerRefName]: triggerRef,
           active: _reactiveProp(() => active()),
           'aria-expanded': _reactiveProp(() => active()),
-          'aria-haspopup': ariaHasPopup(),
-          'aria-describedby': readType() === 'tooltip' ? tooltipId : undefined,
+          'aria-haspopup': byType(ariaHasPopup),
+          'aria-describedby': byType(() => (readType() === 'tooltip' ? tooltipId : undefined)),
           ...(passHandlers() ? { showContent, hideContent } : {}),
         })
       }

@@ -13,7 +13,7 @@ import { effect } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
 import { afterEach, describe, expect, it } from 'vitest'
 import { hydrateLoaderData, prefetchLoaderData, serializeLoaderData } from '../loader'
-import { queryReadKeys, RouterProvider, RouterView, useLoaderData } from '../index'
+import { defineSearch, queryReadKeys, RouterProvider, RouterView, useLoaderData } from '../index'
 import { createRouter, setActiveRouter } from '../router'
 import type { LoaderContext, RouteRecord, Router, RouterInstance } from '../types'
 
@@ -73,6 +73,18 @@ function start(routes: RouteRecord[], url: string, maxCacheSize?: number): HTMLE
 }
 
 const cache = (): RouterInstance['_loaderCache'] => (router as RouterInstance)._loaderCache
+
+/** The cache keys as the app sees them, through `invalidateLoader`. */
+function appKeys(): string[] {
+  const keys: string[] = []
+  router!.invalidateLoader((key) => {
+    keys.push(key)
+
+    return false
+  })
+
+  return keys
+}
 
 describe('the default loader key is the query parameters the loader read', () => {
   it('a query-only navigation that changes a READ parameter runs the loader and shows its data', async () => {
@@ -139,19 +151,22 @@ describe('the default loader key is the query parameters the loader read', () =>
     expect(cache().size).toBe(6)
   })
 
-  it('validated values are never serialised: a Set-valued search cannot collide', async () => {
+  it('a search JSON has no exact text for is keyed on the address: two Sets cannot collide', async () => {
     const seen: string[] = []
+    const search = (raw: Record<string, string>) => ({ tags: new Set((raw.tags ?? '').split(',')) })
     const routes: RouteRecord[] = [
       home,
       {
         path: '/tags',
         component: () => h('p', null, 'tags'),
-        validateSearch: (raw: Record<string, string>) => ({ tags: new Set((raw.tags ?? '').split(',')) }),
-        loader: async ({ query }) => {
-          seen.push(query.tags ?? '')
-          return query.tags
+        search: defineSearch(search),
+        loader: async (ctx: LoaderContext<typeof search>) => {
+          const tags = [...ctx.search.tags].join()
+          seen.push(tags)
+
+          return tags
         },
-      } as RouteRecord,
+      },
     ]
     start(routes, '/')
     await router!.push('/tags?tags=a')
@@ -256,6 +271,7 @@ describe('the default loader key is the query parameters the loader read', () =>
         {
           path: '/g',
           component: () => h('p', null, 'g'),
+          prefetchLoader: true,
           loader: async ({ query }) => {
             runs.push('run')
             return make(query)
@@ -289,6 +305,7 @@ describe('the default loader key is the query parameters the loader read', () =>
         {
           path: '/g',
           component: () => h('p', null, 'g'),
+          prefetchLoader: true,
           loader: async ({ query }) => {
             runs.push('run')
             return make(query)
@@ -411,6 +428,7 @@ describe('the default loader key is the query parameters the loader read', () =>
         {
           path: '/u',
           component: () => h('p', null, 'u'),
+          prefetchLoader: true,
           loader: async (ctx) => {
             runs.push('run')
             return make(ctx)
@@ -523,6 +541,7 @@ describe('the default loader key is the query parameters the loader read', () =>
       {
         path: '/sym',
         component: () => h('p', null, 'sym'),
+        prefetchLoader: true,
         loader: async ({ query }) => {
           runs.push('run')
           return { [tag]: query }
@@ -554,7 +573,7 @@ describe('the default loader key is the query parameters the loader read', () =>
     await router!.push('/s?a=1')
     await router!.push('/r?*a=1')
     await settle()
-    expect([...cache().keys()].sort()).toEqual(['/r:{}?*a=1', '/s:{}?#a=1'])
+    expect(appKeys().sort()).toEqual(['/r:{}?*a=1', '/s:{}?#a=1'])
   })
 
   it('Object.entries / JSON.stringify count as reading the whole query; a spread copy is cloneable', async () => {
@@ -592,7 +611,7 @@ describe('the default loader key is the query parameters the loader read', () =>
     await router!.push('/list')
     await router!.push('/list?page=2&x=1')
     await settle()
-    expect([...cache().keys()]).toEqual(['/list:{}?page', '/list:{}?page=2'])
+    expect(appKeys()).toEqual(['/list:{}?page', '/list:{}?page=2'])
   })
 
   it('the cache stays bounded by maxCacheSize', async () => {
@@ -763,7 +782,9 @@ describe('queryReadKeys(): tracking edges', () => {
       '/',
     )
     await router!.push('/e?page=1')
+    expect(appKeys()).toEqual(['/e:{}?page=1'])
     later!()
+    expect(appKeys()).toEqual([])
     await router!.push('/e?page=1&utm_source=x')
     await settle()
     expect(runs).toEqual(['run', 'run'])

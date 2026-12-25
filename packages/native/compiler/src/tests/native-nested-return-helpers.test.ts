@@ -50,6 +50,8 @@ export function App() { return <Text>x</Text> }`
     const src = `import { Text } from '@pyreon/primitives'
 function maybe(k: number) { if (k === 1) { return null } else { return null } }
 export function App() { return <Text>x</Text> }`
-    expect(transform(src, { target: 'swift' }).code).not.toMatch(/func maybe\(/)
+    const { code, warnings } = transform(src, { target: 'swift' })
+    expect(code).not.toMatch(/func maybe\(/)
+    expect(warnings).toEqual([])
   })
 })

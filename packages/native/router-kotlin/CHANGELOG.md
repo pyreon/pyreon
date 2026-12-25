@@ -1,5 +1,32 @@
 # @pyreon/native-router-kotlin
 
+## 0.60.1
+
+No changes in this release.
+
+## 0.60.0
+
+### Patch Changes
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Links in the native READMEs and in the explanation of `default-value=` open the right section of the docs.
+
+- [#5588](https://github.com/pyreon/pyreon/pull/5588) [`9c75c30`](https://github.com/pyreon/pyreon/commit/9c75c30c488ead979c3dd43b3bea32e2b4d0095f) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The global guards of `createRouter({ beforeEach })` cover the page an app opens on, on iOS and Android: the link that launches it and its start page (`/`, or a tab's first page).
+
+  **What to check in your app:** if a global guard refuses `/`, the app opens on the refused view (your `*` page, or an "access denied" text) until it navigates. Send a signed-out user to the login page when the app mounts: `onMount(() => { if (!signedIn()) router.replace('/login') })`. The guide has the whole pattern: https://pyreon.dev/docs/multiplatform.
+
+  - Guards, `beforeEnter` and `afterEach` receive the path the page is chosen by, without the query, the fragment and empty segments: `/admin` for `/admin?x=1` and `/admin/`.
+  - A guard that throws refuses the navigation.
+  - A page opened over a refused start page has no back button on iOS, and the system Back leaves the app on Android.
+  - `router.replace(…)` and a change of tabs ask about the start page of the stack again.
+  - On iOS, a link to the running app opens in the router that is on screen.
+  - Two files of one app may each have an inline guard.
+
+- [#5579](https://github.com/pyreon/pyreon/pull/5579) [`1aa05f2`](https://github.com/pyreon/pyreon/commit/1aa05f25878d9cf5844348e9968decbce31b3288) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The README example passes its routes to `createRouter`.
+
+## 0.59.1
+
+No changes in this release.
+
 ## 0.59.0
 
 No changes in this release.

@@ -1,4 +1,5 @@
-import { loadTs } from './load-ts'
+import { loadTs } from '../typescript'
+import { appendSpecifiers, codeFollows, endOfLineTrivia } from './partition-list'
 import type { Codemod } from './types'
 
 type TS = typeof import('typescript')
@@ -91,16 +92,50 @@ function addRouterImports(ts: TS, out: string, relPath: string, kind: number, ne
   const missing = [...needed].filter((n) => !imported.has(n)).sort()
   if (missing.length === 0) return out
   if (target !== undefined) {
-    const last = target.elements[target.elements.length - 1]
-    const at = last !== undefined ? last.getEnd() : target.getStart(sf) + 1
-    const insert = last !== undefined ? `, ${missing.join(', ')}` : ` ${missing.join(', ')} `
+    if (target.elements.length > 0) return appendSpecifiers(ts, out, target, missing)
+    const at = target.getStart(sf) + 1
 
-    return out.slice(0, at) + insert + out.slice(at)
+    return `${out.slice(0, at)} ${missing.join(', ')} ${out.slice(at)}`
   }
   const line = `import { ${missing.join(', ')} } from '@pyreon/router'`
-  if (lastImportEnd === 0) return `${line}\n${out}`
+  if (lastImportEnd === 0) {
+    const at = firstImportPosition(ts, out, sf)
 
-  return `${out.slice(0, lastImportEnd)}\n${line}${out.slice(lastImportEnd)}`
+    return `${out.slice(0, at)}${line}\n${out.slice(at)}`
+  }
+  const at = endOfLineTrivia(ts, out, lastImportEnd)
+  // Code can follow the last import on its line; it goes to a line of its own.
+  const rest = codeFollows(ts, out, lastImportEnd) ? `\n${out.slice(at).trimStart()}` : out.slice(at)
+
+  return `${out.slice(0, at)}\n${line}${rest}`
+}
+
+/** Comments that speak for the whole file from where they stand. */
+const FILE_DIRECTIVE = /@(?:ts-(?:no)?check|jsx|flow)|(?:-|tslint:)disable(?![-\w])|\bdeno-lint-ignore-file\b/
+
+/** Where a file without imports gets its first one: below what has to stay at the top. */
+function firstImportPosition(ts: TS, source: string, sf: SourceFile): number {
+  const lineAfter = (pos: number): number => {
+    const end = source.indexOf('\n', pos)
+    return end === -1 ? source.length : end + 1
+  }
+  // A byte order mark stays the first character, and a shebang the first line after it.
+  const start = source.startsWith('\uFEFF') ? 1 : 0
+  let at = source.startsWith('#!', start) ? lineAfter(start) : start
+  // A header (a licence, `@ts-check`, `@jsx`, `eslint-disable`) stays first; a comment right above the first statement is that statement's.
+  // Read from position 0, where TypeScript skips a shebang and still counts a comment right below it.
+  for (const comment of ts.getLeadingCommentRanges(source.slice(start), 0) ?? []) {
+    const end = start + comment.end
+    const text = source.slice(start + comment.pos, end)
+    const next = codeFollows(ts, source, end) ? end : lineAfter(end)
+    if (FILE_DIRECTIVE.test(text) || /^[ \t]*\r?\n/.test(source.slice(next))) at = next
+  }
+  for (const st of sf.statements) {
+    if (!ts.isExpressionStatement(st) || !ts.isStringLiteral(st.expression)) break
+    at = codeFollows(ts, source, st.getEnd()) ? st.getEnd() : lineAfter(st.getEnd())
+  }
+
+  return at
 }
 
 export const routerServerLoaderFunctions: Codemod = {

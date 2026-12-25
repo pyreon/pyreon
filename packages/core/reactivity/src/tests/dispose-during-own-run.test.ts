@@ -115,7 +115,7 @@ describe('effect disposed during its own run', () => {
     let cleanups = 0
     scope.runInScope(() => {
       effect(() => {
-        if (unmount()) scope.stop()
+        if (unmount()) scope.dispose()
         onCleanup(() => cleanups++)
         effect(() => {
           s()
@@ -141,7 +141,7 @@ describe('effect disposed during its own run', () => {
       effect(() => {
         s()
         runs++
-        scope.stop()
+        scope.dispose()
       })
     })
     s.set(1)
@@ -177,7 +177,7 @@ describe('effect disposed during its own run', () => {
 
   test('a registration with an already-stopped scope is disposed, not dropped', () => {
     const scope = effectScope()
-    scope.stop()
+    scope.dispose()
     const log: string[] = []
     scope.runInScope(() => {
       onScopeDispose(() => log.push('disposed'))

@@ -22,13 +22,25 @@ export interface FlowBindingOptions {
   name?: string
 }
 
+/** Without the spaces and tabs around it. Every other character belongs to the name. */
+function strip(s: string): string {
+  const blank = (i: number) => s[i] === ' ' || s[i] === '\t'
+  let from = 0
+  let to = s.length
+  while (from < to && blank(from)) from++
+  while (to > from && blank(to - 1)) to--
+
+  return s.slice(from, to)
+}
+
+/** The cookie named exactly `name`, when its value has the shape of a binding. */
 function readCookie(header: string | null | undefined, name: string): string | null {
   if (!header) return null
   for (const part of header.split(';')) {
     const eq = part.indexOf('=')
     if (eq < 0) continue
-    if (part.slice(0, eq).trim() === name) {
-      const v = part.slice(eq + 1).trim()
+    if (strip(part.slice(0, eq)) === name) {
+      const v = strip(part.slice(eq + 1))
       return SHAPE.test(v) ? v : null
     }
   }
@@ -48,7 +60,7 @@ export function createFlowBinding(
 ): { value: string; setCookie: string } {
   const name = opts.name ?? DEFAULT_NAME
   const value = readCookie(cookieHeader, `__Host-${name}`) ?? randomToken(32)
-  return { value, setCookie: sessionCookie(name, value, FLOW_TTL_MS / 1000) }
+  return { value, setCookie: sessionCookie(name, value, { maxAge: FLOW_TTL_MS / 1000 }) }
 }
 
 /**

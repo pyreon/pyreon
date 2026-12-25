@@ -1,14 +1,8 @@
-// ─── HTML / attribute escape — shared helpers ──────────────────────────────
+// ─── HTML escape — shared helper ───────────────────────────────────────────
 //
-// Multiple consumers historically inlined near-identical 3-5 char
-// entity replacements:
-//
-//   - `pipeline/emit-jsx.ts:escapeHtml` (3-char: & < >)
-//   - `pipeline/remark-plugins/callout.ts:escapeAttr` (4-char: & " < >)
-//
-// Single source-of-truth here. `escapeHtmlText` for text content (no
-// quote handling needed — quotes are safe in CDATA), `escapeHtmlAttr`
-// for HTML-attribute values (quote escape required).
+// `escapeHtmlText` is for text content, where quotes need no escape. An
+// attribute value goes through `emitAttribute` of `pipeline/emit-jsx.ts`,
+// which writes JSX.
 //
 // Performance note: the chained `.replace(/&/g, ...)` shape is
 // idiomatic + fast for short strings (the dominant case in markdown
@@ -18,28 +12,14 @@
 
 /**
  * Escape `&`, `<`, `>` for use as HTML text content. Suitable for
- * markdown body text and code-block content. Does NOT escape quotes
- * — use {@link escapeHtmlAttr} when the output sits inside `attr="..."`.
+ * markdown body text and code-block content. Does NOT escape quotes,
+ * so it is not for a value inside `attr="..."`.
  *
  * @internal exported for testing
  */
 export function escapeHtmlText(s: string): string {
   return s
     .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-}
-
-/**
- * Escape `&`, `"`, `<`, `>` for use inside a double-quoted HTML
- * attribute value. Adds quote escaping over {@link escapeHtmlText}.
- *
- * @internal exported for testing
- */
-export function escapeHtmlAttr(s: string): string {
-  return s
-    .replace(/&/g, '&amp;')
-    .replace(/"/g, '&quot;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
 }

@@ -133,7 +133,7 @@ type Stream<T> = AsyncIterable<T> & { close(): void }
 interface Mod {
   roomEventsStream(
     args: { params: { room: string } },
-    options?: { lastEventId?: string; reconnect?: { delay?: number } },
+    options?: { lastEventId?: string; reconnect?: { delayMs?: number } },
   ): Stream<{ type: string; data: { kind: string; at: number }; id: string }>
   createChatStream(args: { json: { prompt: string } }): Stream<{ data: { delta: string } }>
   createChat(args: { json: { prompt: string } }): Promise<unknown>
@@ -275,7 +275,7 @@ for (const client of CLIENTS) {
       // The module is cached across tests, and so is its call log.
       const before = gen.mockCalls.length
       try {
-        const events = await collect(gen.roomEventsStream({ params: { room: 'lobby' } }, { reconnect: { delay: 1 } }))
+        const events = await collect(gen.roomEventsStream({ params: { room: 'lobby' } }, { reconnect: { delayMs: 1 } }))
         // Every event arrives exactly once, across three connections.
         expect(events.map((e) => e.id)).toEqual(['1', '2', '3'])
         const room = gen.mockCalls.slice(before).filter((c) => c.url.includes('/rooms/lobby/events'))

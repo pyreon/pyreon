@@ -9,6 +9,7 @@ import {
 import { type DocTransportSyncState, registerDocTransport } from './doc-sync'
 import { REMOTE_ORIGIN } from './types'
 import { onDocAwareness } from './yjs-awareness'
+import { linkTo } from './user-doc'
 import type { YjsCrdtDoc } from './yjs-adapter'
 import {
   MSG_AWARENESS,
@@ -33,7 +34,7 @@ export interface WebSocketTransportOptions {
   /** Reconnect with exponential backoff after an unexpected close. Default `true`. */
   reconnect?: boolean
   /** Cap on the reconnect backoff, in ms. Default `10_000`. */
-  maxBackoffMs?: number
+  maxReconnectDelayMs?: number
   /**
    * WebSocket implementation. Defaults to `globalThis.WebSocket` (browsers,
    * Node 22+, Bun, Deno). Pass one explicitly on older Node (e.g. the `ws`
@@ -114,12 +115,14 @@ export function connectViaWebSocket(
   }
   const WS: WebSocketCtor = resolved
   const reconnect = options.reconnect ?? true
-  const maxBackoff = options.maxBackoffMs ?? 10_000
+  const maxBackoff = options.maxReconnectDelayMs ?? 10_000
 
   let ws: WebSocket | null = null
   let closed = false
   let connected = false
   let attempt = 0
+  /** `attempt` when the last connection synced: see 1009 in `onclose`. */
+  let attemptBeforeSync = 0
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null
 
   // Initial-sync state (the y-websocket `synced` convention). `synced` flips true
@@ -134,6 +137,10 @@ export function connectViaWebSocket(
   const markSynced = () => {
     if (!firstSyncPending) return
     firstSyncPending = false
+    // The relay let us in and answered: only now is the next delay short again. A
+    // socket that opens and is closed right after (1013) is one more failure.
+    attemptBeforeSync = attempt
+    attempt = 0
     syncedSig.set(true)
   }
   // The doc-owned sync state the create-if-missing seed consults (issue #2380).
@@ -228,7 +235,6 @@ export function connectViaWebSocket(
     ws = new WS(url)
     ws.binaryType = 'arraybuffer'
     ws.onopen = () => {
-      attempt = 0
       connected = true
       // Arm the first-sync marker: the reply to the SV we send below flips
       // `synced` true once the round-trip completes.
@@ -306,6 +312,9 @@ export function connectViaWebSocket(
           ),
         )
       }
+      // 1009 = our frame was too large. The next connection sends it again, so
+      // syncing was no success: the delay goes on growing.
+      if (event.code === 1009) attempt = Math.max(attempt, attemptBeforeSync)
       if (!closed && reconnect) scheduleReconnect()
     }
     ws.onerror = () => {
@@ -340,7 +349,8 @@ export function connectViaWebSocket(
         else syncWaiters.add(waiter)
       })
     },
-    disconnect() {
+    // It signed in as the user of the document, and ends with them.
+    disconnect: linkTo([doc], () => {
       closed = true
       failSyncWaiters(
         new Error('[Pyreon] connectViaWebSocket: the transport was disconnected before it synced.'),
@@ -366,6 +376,6 @@ export function connectViaWebSocket(
       }
       ws?.close()
       ws = null
-    },
+    }),
   }
 }

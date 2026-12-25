@@ -1,5 +1,5 @@
 import { sanitizeHref, sanitizeImageSrc, sanitizeXmlColor } from '../sanitize'
-import type { DocNode, DocumentRenderer, RenderOptions, TableColumn } from '../types'
+import type { DocNode, DocumentRenderer, RenderOptions, DocTableColumn } from '../types'
 import { getTextContent, imagePlaceholderText, warnUnknownNodeType } from '../nodes'
 
 /** `{ hyperlink }` for an allowed href, nothing for a rejected one (see the link case). */
@@ -27,7 +27,7 @@ function hyperlinkFor(href: unknown): { hyperlink?: { url: string } } {
  * ```
  */
 
-function resolveColumn(col: string | TableColumn): TableColumn {
+function resolveColumn(col: string | DocTableColumn): DocTableColumn {
   return typeof col === 'string' ? { header: col } : col
 }
 
@@ -149,7 +149,7 @@ function processNode(node: DocNode, ctx: SlideContext): void {
     }
 
     case 'table': {
-      const columns = ((p.columns ?? []) as (string | TableColumn)[]).map(resolveColumn)
+      const columns = ((p.columns ?? []) as (string | DocTableColumn)[]).map(resolveColumn)
       const rows = (p.rows ?? []) as (string | number)[][]
       const hs = p.headerStyle as { background?: string; color?: string } | undefined
 
@@ -355,7 +355,7 @@ export const pptxRenderer: DocumentRenderer = {
       PptxGenJS = await import('pptxgenjs')
     } catch {
       throw new Error(
-        '[@pyreon/document] PPTX renderer requires "pptxgenjs" package. Install it: bun add pptxgenjs',
+        '[@pyreon/document] PPTX renderer requires "pptxgenjs" package. Install it: bun add pptxgenjs (or npm/pnpm/yarn)',
       )
     }
     // pptxgenjs always ships a `.default` ESM interop export, so the

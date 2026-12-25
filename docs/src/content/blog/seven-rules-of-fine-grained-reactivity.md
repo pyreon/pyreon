@@ -38,7 +38,7 @@ Pyreon components **run once**. There is no re-render pass to pick up a value yo
 
 Seven rules cover it. Learn them over one coffee, and "why didn't it update?" stops being a question. Each rule below comes with the tool that catches the mistake:
 
-- **`@pyreon/lint`**: 145 rules, run as `pyreon-lint` or through its LSP server (`pyreon-lint --lsp`).
+- **`@pyreon/lint`**: 146 rules, run as `pyreon-lint` or through its LSP server (`pyreon-lint --lsp`).
 - **Compiler detectors**: the checks behind the MCP `validate` tool and the `pyreon check` CLI (`pyreon check --fix` applies the mechanically safe fixes).
 - **Reactivity Lens**: the compiler's own live/static verdict, shown as inlay hints in your editor through the same LSP server.
 
@@ -134,7 +134,7 @@ const merged = Object.assign({}, props, { class: 'field' })
 const copied = { ...props, class: 'field' }
 
 // ✓ copy property descriptors instead
-const merged = mergeProps({ class: 'field' }, props)   // later sources win
+const merged = mergeProps({ class: 'field' }, props)   // later sources win; an undefined one keeps 'field'
 ```
 
 JSX spread is handled by the compiler and the runtime. A hand-written copy is ordinary JavaScript: it reads each getter once and stores the result. `mergeProps` and `splitProps` from `@pyreon/core` copy descriptors instead. Writing your own helper? Use `Object.getOwnPropertyDescriptors` plus `Object.defineProperty` with `configurable: true`.

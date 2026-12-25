@@ -1,9 +1,10 @@
 import type { Ref, VNode } from '@pyreon/core'
 import { normalizeStyleValue, toKebabCase } from '@pyreon/core'
+import { _createVNode, _isNativeItem, _isVNode } from '@pyreon/core/internal'
 import { runUntracked } from '@pyreon/reactivity'
 import { SizedMap } from '@pyreon/sized-map'
 import type { CSSProperties } from './types'
-import { isNativeItem, isVNodeLike, wrapNativeItem } from './child-shape'
+import { wrapNativeItem } from './child-shape'
 
 // FIFO-bounded class-string split cache. Class C leak prevention: the
 // pre-#PR shape was an unbounded Map keyed by className strings — every
@@ -123,15 +124,15 @@ export const nextFrame = (callback: () => void): (() => void) => {
 }
 
 /** Stable custom property carrying a kinetic-controlled transition-delay. */
-export const KINETIC_DELAY_VAR = '--kinetic-delay'
+export const KINETIC_DELAY_VAR = '--pyreon-kinetic-delay'
 /**
  * Reversed LEAVE-phase delay, set by the stagger renderers when
  * `reverseLeave` is on so the leave order can differ from the enter order
  * (last-entered leaves first). `setTransition(el, value, 'leave')` prefers it;
- * non-`reverseLeave` staggers set it equal to `--kinetic-delay`, so the two
+ * non-`reverseLeave` staggers set it equal to `--pyreon-kinetic-delay`, so the two
  * phases stay identical and behaviour is unchanged for them.
  */
-export const KINETIC_LEAVE_DELAY_VAR = '--kinetic-leave-delay'
+export const KINETIC_LEAVE_DELAY_VAR = '--pyreon-kinetic-leave-delay'
 
 /**
  * Assigns the `transition` shorthand WITHOUT clobbering a per-element
@@ -146,7 +147,7 @@ export const KINETIC_LEAVE_DELAY_VAR = '--kinetic-leave-delay'
  * the shorthand→longhand reset, so unit tests never caught it — only a real
  * browser does (see `stagger-delay-preserved.browser.test.tsx`).
  *
- * The delay is sourced from a stable `--kinetic-delay` custom property (set
+ * The delay is sourced from a stable `--pyreon-kinetic-delay` custom property (set
  * by the stagger renderers) because a plain inline `transition-delay` is
  * itself wiped by the `transition = ''` reset kinetic performs at the
  * `entered` stage — the custom property survives both, so multi-cycle
@@ -158,9 +159,9 @@ export const setTransition = (
   value: string,
   phase: 'enter' | 'leave' = 'enter',
 ): void => {
-  // On the LEAVE phase, prefer the reversed `--kinetic-leave-delay` (set by the
+  // On the LEAVE phase, prefer the reversed `--pyreon-kinetic-leave-delay` (set by the
   // stagger renderers under `reverseLeave`) so the last-entered item can leave
-  // first. Non-reverseLeave staggers set it equal to `--kinetic-delay`, so this
+  // first. Non-reverseLeave staggers set it equal to `--pyreon-kinetic-delay`, so this
   // is a no-op for them; a plain (non-stagger) Transition sets neither var and
   // falls through to the user's inline transition-delay — all unchanged.
   const phaseDelay = phase === 'leave' ? el.style.getPropertyValue(KINETIC_LEAVE_DELAY_VAR) : ''
@@ -268,11 +269,11 @@ export const cloneVNode = (vnode: VNode, extraProps: Record<string, unknown>): V
   // HTML (`_ssr`); its root tag takes the extras (`withRootAttrs`, #4382), so an
   // initially-hidden item is prerendered hidden. Anything else that is not a
   // VNode is returned so it still renders.
-  if (isNativeItem(vnode)) return wrapNativeItem(vnode, extraProps)
+  if (_isNativeItem(vnode)) return wrapNativeItem(vnode, extraProps)
   if (isServerElementHtml(vnode)) return vnode.withRootAttrs(extraProps) as unknown as VNode
-  if (!isVNodeLike(vnode)) return vnode
+  if (!_isVNode(vnode)) return vnode
 
-  return { ...vnode, props: { ...vnode.props, ...extraProps } }
+  return _createVNode(vnode.type, { ...vnode.props, ...extraProps }, vnode.children, vnode.key)
 }
 
 /**

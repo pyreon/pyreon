@@ -27,11 +27,15 @@
  * SVG-in-HTML template quirks, and adjacent text children all bail at BUILD
  * time.
  */
+import { contentEnd } from './portal-targets'
 import type { VNode, VNodeChild } from '@pyreon/core'
+import type { HostVNode } from '@pyreon/core/compat'
+import { _isVNode } from '@pyreon/core/internal'
 import { _rdLabelBinding, _renderBind } from '@pyreon/reactivity/internal'
 import { bindPolymorphicText } from './mount'
 import { _markAdoptedHtmlEl, applyClassProp, applyProp, applyProps, applyStyleProp, makeEventBinder } from './props'
-import { _isTplHoleEl, _isTplHtmlEl, _markMidSlotText, _parkSlotRange, _setTplHoleCursors } from './template'
+import { _markMidSlotText, _parkSlotRange, _setTplHoleCursors } from './template'
+import { _isTplHoleEl, _isTplHtmlEl } from './template-cache'
 import { _park } from './parked-text'
 import { releaseRef } from './teardown'
 
@@ -176,12 +180,8 @@ function hasPropsWork(vnode: VNode): boolean {
 }
 
 function isElementVNode(v: VNodeChild): v is VNode {
-  return (
-    typeof v === 'object' &&
-    v !== null &&
-    typeof (v as VNode).type === 'string' &&
-    (v as { __isNative?: boolean }).__isNative !== true
-  )
+  // An element of a compat layer names its props itself.
+  return _isVNode(v) && typeof v.type === 'string' && !(v as HostVNode)._host
 }
 
 /**
@@ -1069,23 +1069,23 @@ function isSoleSpacePlaceholder(el: Element): boolean {
 function isOneMarkedRange(el: Element): boolean {
   const f = el.firstChild
 
-  return f !== null && f.nodeType === 8 && (f as Comment).data === '$' && matchingCloseIsLastChild(f as Comment, el)
+  return f !== null && f.nodeType === 8 && (f as Comment).data === '$' && matchingCloseEnds(f as Comment, contentEnd(el))
 }
 
 /**
  * Depth-aware scan from a `<!--$-->` open marker to its matching `<!--/$-->`,
- * answering only "is that close this element's LAST child?" — the structural
+ * answering only "is that close the last node before `stop`?" (its element's `contentEnd`) — the structural
  * test that identifies a MOUNT-SLOT range. Accessor ranges nest, so the depth
  * counter is required; a nested range's close must not be mistaken for ours.
  */
-function matchingCloseIsLastChild(open: Comment, el: Element): boolean {
+function matchingCloseEnds(open: Comment, stop: ChildNode | null): boolean {
   let depth = 0
   for (let n: ChildNode | null = open.nextSibling; n; n = n.nextSibling) {
     if (n.nodeType !== 8) continue
     const d = (n as Comment).data
     if (d === '$') depth++
     else if (d === '/$') {
-      if (depth === 0) return n === el.lastChild
+      if (depth === 0) return n.nextSibling === stop
       depth--
     }
   }
@@ -1134,6 +1134,8 @@ function matchDomAgainstTemplate(
       if (at === 0 && rootDecorated && (pair[0] === 'class' || pair[0] === 'style')) continue
       if (el.getAttribute(pair[0]) !== pair[1]) return false
     }
+    // The server content ends here (a live Portal's content may follow it).
+    const stop = contentEnd(el)
     // DECLARED innerHTML ELEMENT. The template leaves it empty and the bind's
     // `_setHtml` owns its content wholly, so its server children — the parse
     // of the SSR-rendered `__html` — are accepted AS-IS: nothing to count,
@@ -1227,8 +1229,8 @@ function matchDomAgainstTemplate(
     // below, so a plain `{row.x}` cell is never marked.
     if (expected.empty[at] === true) {
       if (collectEmpties) (empties ??= []).push(el)
-      for (let c = el.firstChild; c !== null; c = c.nextSibling) {
-        if (c.nodeType !== 3) {
+      for (let c = el.firstChild; c !== stop; c = (c as ChildNode).nextSibling) {
+        if ((c as ChildNode).nodeType !== 3) {
           // Parked now: a failed verify releases it (`sweepParkedTexts`).
           _park(el, el.firstChild)
 
@@ -1258,7 +1260,7 @@ function matchDomAgainstTemplate(
     // Single pass over children: count texts, validate + collect `$` triplets
     // inline (adjacency rules from collectDollarTriplets), gather bare texts.
     let n: ChildNode | null = el.firstChild
-    while (n) {
+    while (n && n !== stop) {
       if (n.nodeType === 8) {
         const d = (n as Comment).data
         if (d === '$') {
@@ -1270,7 +1272,7 @@ function matchDomAgainstTemplate(
           // structural equality check rather than a heuristic. The markers stay
           // in the DOM: the open one IS the placeholder the compiled bind
           // resolves to, and `_mountSlot` consumes both.
-          if (wantSlot && slotOpen === null && matchingCloseIsLastChild(n as Comment, el)) {
+          if (wantSlot && slotOpen === null && matchingCloseEnds(n as Comment, stop)) {
             // A trailing range holding one text node is a reactive TEXT slot, and
             // it is claimed here alongside genuine mount slots because the two
             // are indistinguishable from the DOM: the signature records only
@@ -1383,7 +1385,7 @@ function matchDomAgainstTemplate(
         // passed) instead of bailing the row.
         wantTexts === 1 &&
         texts === 0 &&
-        el.firstChild === null &&
+        el.firstChild === stop &&
         (expected.texts[at] as (string | null)[])[0] === null
       ) {
         ;(emptySlots ??= []).push(el)
@@ -1417,9 +1419,9 @@ function matchDomAgainstTemplate(
     // Descend into STATIC element children only. With a slot present, those are
     // exactly the elements before its open marker — anything after is rendered
     // slot content, which this template's signature says nothing about.
-    if (slotOpen !== null || elParks !== null) {
+    if (slotOpen !== null || elParks !== null || stop !== null) {
       let pk = 0
-      for (let c: ChildNode | null = el.firstChild; c && c !== slotOpen; c = c.nextSibling) {
+      for (let c: ChildNode | null = el.firstChild; c && c !== slotOpen && c !== stop; c = c.nextSibling) {
         // Step over a parked range wholesale: verify resumes after its close.
         if (elParks !== null && pk < elParks.length && c === (elParks[pk] as { open: Comment }).open) {
           c = (elParks[pk] as { close: Comment }).close
@@ -1614,7 +1616,8 @@ export function tplAdoptVerify(
   }
   if (match.removals) for (const t of match.removals) t.remove()
   if (match.emptySlots) {
-    for (const el of match.emptySlots) el.appendChild(document.createTextNode(''))
+    // First child: the element is empty, or holds only a Portal's content.
+    for (const el of match.emptySlots) el.insertBefore(document.createTextNode(''), el.firstChild)
   }
   if (match.triplets) normalizeDollarTriplets(match.triplets)
   if (match.midSlots) collapseMidSlots(match.midSlots)

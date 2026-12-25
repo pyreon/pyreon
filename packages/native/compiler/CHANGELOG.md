@@ -1,5 +1,326 @@
 # @pyreon/native-compiler
 
+## 0.60.1
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @pyreon/compiler@0.60.1
+
+## 0.60.0
+
+### Minor Changes
+
+- [#5588](https://github.com/pyreon/pyreon/pull/5588) [`9c75c30`](https://github.com/pyreon/pyreon/commit/9c75c30c488ead979c3dd43b3bea32e2b4d0095f) Thanks [@vitbokisch](https://github.com/vitbokisch)! - An endpoint imported from another file whose `createHttp` client has `use: [bearer(() => store.token())]` lowers on iOS and Android ([#5162](https://github.com/pyreon/pyreon/issues/5162)). The importing file used to decline every request of that client with a warning, yet its view still read the dropped query (swiftc "cannot find 'list' in scope") and the mutation's handler became empty, while `check` exited 0. The bearer token is now rebuilt where the request is sent, reading the same store. These shapes work:
+
+  - `useSession().store.token()` from a `defineStore` in a third file;
+  - the store imported under an alias in the client's file;
+  - a screen that also imports the store itself;
+  - a client re-exported through a barrel;
+  - several `use` entries.
+
+  A `use` entry that still cannot lower in the importing file is named with its reason ([#5283](https://github.com/pyreon/pyreon/issues/5283)): a custom middleware function, a token that reads a binding of the client's file, a store name the importer shadows or imports under an alias.
+
+  **Breaking: `pyreon-native check` now fails (exit non-zero) where it used to warn and exit 0, on emits that could not build.** Each of these is a compile error naming the read, the declaration and every reason, raised only when the native build for that platform reaches it:
+
+  - a declaration that does not lower (any plugin, same file or imported) and that the component still reads;
+  - a `mutate`, `upload` or endpoint call that cannot build its request (it used to become a handler that did nothing natively);
+  - an app import native code cannot reach (an aliased import, a module the build does not compile, one not found) that the file still reads;
+  - a plain (non-`use*`) function that calls a hook such as `useQuery`, or a function a plugin lowers only as a declaration (`rx.filter(…)`), when the emitted code calls it, in its own file or in one that imports it.
+
+  Code the native build does not emit is not refused: a read inside `<Web>`, inside the other platform's escape hatch (`<NativeAndroid>` refuses only the Android compile, `<NativeIOS>` only the iOS one), or in a helper or module closure nothing emitted calls. Such a helper or closure is left out of that platform's build, with a warning. A declined declaration that nothing reads stays a warning. The match is by scope: a closure parameter of the same name is another binding.
+
+  Migration: for each error, either make the construct lower, or stop reading it in the native build. To make it lower, follow the reason listed under the error: use a middleware entry or a URL that lowers, import the declaration under its declared name, or rename a helper that calls a hook to `use*`. To stop reading it, move that read into `<Web>` (or the other platform's escape hatch), or move the component out of the files the native build compiles.
+
+  Plugins can refuse a compile the same way through the new `ParseContext.fail` / `ModuleParseContext.fail`.
+
+  Swift no longer emits a `??` on a non-optional left side after a narrowing. With a required `items`, `data !== undefined && !(data?.items ?? []).some(…)` lowered to `data.map { data in !((data.items ?? []))… }`, which swiftc warns about ("left side of nil coalescing operator '??' has non-optional type"). The dead fallback is now dropped when every link of the chain is declared non-optional, and kept when any link is optional. The same fix removes the warning from the ternary and `guard` forms. Values are unchanged.
+
+- [#5588](https://github.com/pyreon/pyreon/pull/5588) [`9c75c30`](https://github.com/pyreon/pyreon/commit/9c75c30c488ead979c3dd43b3bea32e2b4d0095f) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A native plugin service can declare its methods' parameters (`ServiceDescriptor.methodParams`) and the runtime structs they take (`ServiceDescriptor.structs`). The new types `ServiceParam` and `RuntimeStruct` are exported from `@pyreon/native-compiler/plugin-api`.
+
+  - **Object literals.** An object literal argument is built as the declared struct. This covers the literal on its own, what a closure argument returns, and a `const` passed in its place. Typed bindings work too: an annotated `const x: Struct = { … }`, an un-annotated `const` holding an object literal, and a component function whose result is that literal.
+  - **Evaluation order.** The literal's values run in the order written, as on the web:
+    - Kotlin passes named arguments in that order;
+    - Swift binds effectful values first when the initialiser order would move them.
+  - **Numbers.** A whole number passed for a `Double` parameter is a `Double` on both targets, so Kotlin no longer gets a `Long`. A fractional number for an integer parameter is a compile error.
+  - **Handlers.** A handler may be a module function or a store action (`purchase: cart.store.buy`), and may take fewer parameters than it is given (`() => …`). Each is passed as a closure with every declared parameter.
+  - **Other errors.** An argument shape that cannot be built is a compile error that names the call ([#5306](https://github.com/pyreon/pyreon/issues/5306)): a wrong argument count, a spread, an unknown or missing field, the method read as a value, or a method called on a fresh hook result.
+
+  Method shorthand (`{ purchase(p) { … } }`) and function expressions (`function (p) { … }`) that use neither `this` nor `arguments` now lower to closures everywhere, where they used to be dropped with a warning. A getter or setter in an object literal is named in a warning and left out.
+
+  `@pyreon/hooks` declares `usePayments().connect`. `pay.connect(() => ({ purchase, restore }))` now builds on iOS and Android as `connect(register: { PyreonPaymentActions(…) })`. Before, the literal lowered to a tuple and built on neither target ([#5105](https://github.com/pyreon/pyreon/issues/5105)). A handler that waits on a Promise does not build natively yet ([#5487](https://github.com/pyreon/pyreon/issues/5487)); the `usePayments` example now says so.
+
+  The Swift stubs of a plugin (`StubAugmentation.swift`) may use `@Observable`: their file gets its own `import Observation`, which Linux needs. When the toolchain has no Observation module, such a check is skipped, or fails if validation is required.
+
+- [#5588](https://github.com/pyreon/pyreon/pull/5588) [`9c75c30`](https://github.com/pyreon/pyreon/commit/9c75c30c488ead979c3dd43b3bea32e2b4d0095f) Thanks [@vitbokisch](https://github.com/vitbokisch)! - **Breaking:** the functions that run `swiftc` and `kotlinc` over emitted code moved from `@pyreon/native-compiler` to `@pyreon/native-compiler/validators`: `validateSwiftWithStubs`, `validateSwiftFilesWithStubs`, `validateSwiftTypecheck`, `validateKotlin`, `validateKotlinFiles`, `isSwiftcAvailable`, `isSwiftUIAvailable`, `isKotlincAvailable`, `typecheckSwiftAppModule`, `swiftSourcesIn` and their types. The main entry no longer carries the Swift and Kotlin stubs they compile against, which makes it about a fifth smaller. `pyreon-native` and Lathe import from the new entry.
+
+  `validateSwift`, which only parsed the source, is removed: use `validateSwiftWithStubs`. `AppModuleTypecheckEnv` and `SwiftRunResult` are no longer exported.
+
+  Lathe reports a compile it could not run as not compiled, with the reason, when the installed `@pyreon/native-compiler` has no validators entry.
+
+  Upgrade: codemod `native-compiler-validators` (`pyreon upgrade --write`) moves the static imports. By hand: namespace and dynamic imports, `export * from`, `require()`, and `vi.mock('@pyreon/native-compiler', …)`.
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - One navigation link. `Link` and `useLink` live in `@pyreon/router`, and `@pyreon/zero` re-exports them. The router's `RouterLink` is now `Link`, and zero's own `<Link href>` is gone: the prop is `to` everywhere.
+
+  - `prefetch` is `'intent'` (default: hover, focus, touch start), `'viewport'` or `'none'`. `'hover'` is gone.
+  - A link is active by whole path segments: `/users` is active on `/users/1`, not on `/users-admin`.
+  - `classifyHref` has a new kind, `'unsafe'`, for an address that may not be a link: `<Link>` renders an `<a>` without an `href` for it and never navigates, whatever `external` says. An address on another host is external.
+  - `useLink(props)` returns everything `<Link>` puts on its `<a>`, for your own link component. It replaces zero's `createLink` and `LinkRenderProps`.
+  - Removed from zero: `createLink`, `LinkRenderProps`, `prefetchRoute`. Use `useLink` and `router.preloadComponents(path)`.
+  - The native compiler lowers the router's `<Link>`; the `<RouterLink>` tag is gone there too.
+
+  Upgrade: codemod link-unify
+
+  The by-hand steps (`createLink`, `prefetchRoute`) are in the upgrade guide: https://pyreon.dev/docs/upgrading-to-v1#one-link
+
+### Patch Changes
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Atlas loads a component from a folder with a space or an accented letter in its name, and from a page file like `[id].tsx`. The native compiler keeps its check results in `node_modules/.cache` in such a folder too. A path with `#` or `?` in it does not work, because Vite reads those characters as part of a URL.
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - **Code in `src/lib/` is no longer skipped.** The tools treated every folder named `lib` as build output. Now a `lib` or `dist` folder is build output only beside a `src` folder or the `package.json` of a package. ([#5368](https://github.com/pyreon/pyreon/issues/5368))
+
+  - `pyreon-lint` lints `src/lib/`. Files there are linted for the first time, so expect new findings. It still skips a `lib/` or `dist/` beside your `package.json`. When there is code in it that git does not ignore, the run now names the folder, in `--format json` under `skipped`. To lint it, pass it as well: `pyreon-lint . lib`.
+  - `pyreon-lint` and `pyreon doctor` may now report code in `src/lib/` that runs only on the server, like `pyreon/no-secret-in-shared-module` in a `src/lib/db.ts` that reads `process.env.DATABASE_URL`. Mark such a file: name it `db.server.ts`, or put it into a `server/` folder. The message says so too: it no longer claims that the file runs on the client when the linter does not know that. `no-eager-import` leaves server files alone.
+  - `.gitignore` and `.pyreonlintignore` patterns work as in git, including `!pattern`: `lib` followed by `!src/lib` lints `src/lib/`. The linter reads only the ignore files in the directory you run it from.
+  - `no-process-dev-gate` no longer reports `import.meta.env.DEV` in an application, only in a package that others import.
+  - A `package.json` that only sets `"type"`, like one in `src/`, no longer hides the dependencies of the package around it, and a `lib/` folder beside it is your own code.
+  - `pyreon check` and `pyreon plain` read `src/lib/`, and name the build folders with code that they skip. `pyreon check` without paths checks every changed file that git does not ignore, in any folder. It now finds them in a subfolder of a repository and before the first commit; it reported that there were none.
+  - `pyreon upgrade` migrates the code in `src/lib/`. It leaves build folders and the files git ignores as they are, and names the ones with code, so you can migrate your own code in them by hand. It no longer follows symbolic links. To migrate files an earlier upgrade missed, put the `@pyreon/*` version you upgraded from back in `package.json` and run `pyreon upgrade --write` again. Files that are already migrated stay as they are.
+  - `pyreon doctor`, `pyreon context` and the native audit read `src/lib/`, and the MCP server finds an API client generated there.
+  - Atlas finds a workspace package in a folder named `lib`, like `packages/lib`.
+
+  **`pyreon check` and `pyreon-lint` fail when a path you pass does not exist.** They passed before, so a CI job with a mistyped or removed path turns red: correct the path, or remove it from the command. The other paths are still checked. `pyreon plain` is a report and names the path without failing.
+
+- [#5588](https://github.com/pyreon/pyreon/pull/5588) [`9c75c30`](https://github.com/pyreon/pyreon/commit/9c75c30c488ead979c3dd43b3bea32e2b4d0095f) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Native: names and unions that did not build now lower.
+
+  - `type Locale = (typeof LOCALES)[number]` over an `as const` string list is the same native enum as the written-out union ([#5017](https://github.com/pyreon/pyreon/issues/5017)), also with `as const satisfies …`, `Object.freeze([…] as const)`, in a wider union, and across files. An alias of a plain type (`type Ids = string[]`) is read as its body; Swift was given the bare alias name, which nothing declares.
+  - A value written into a map or array of union values by index (`r['a'] = 'list-view'`), a conditional value included, a key of a record keyed by a union (`{ a: 1, 'b-x': 2 }`, `counts['b-x']`), and `new Map<K, V>(xs.map(…))` with a case literal are written against the enum ([#5022](https://github.com/pyreon/pyreon/issues/5022)). On Kotlin, a text child `{m ?? 'none'}` over an optional enum renders the raw value instead of spelling a case that does not exist.
+  - `{ ...counts, b: 2 }` and `{ ...defaults, ...own }` over records build a new map in source order; a spread that has no such lowering is named. An object literal passed to a record parameter or prop is a map, and `signal<Record<string, number>>({})` starts as an empty one without a warning.
+  - A component imported under another name (`import { Video as Clip } from '@pyreon/primitives'`) lowers as the exported component, from `@pyreon/core` too (`import { Show as When }`) and next to an import under its own name ([#5268](https://github.com/pyreon/pyreon/issues/5268)).
+  - A type name that is not an identifier (`Book$`) is spelled the same at every use as at its declaration, on both targets; two names that spell the same on Swift are named ([#5269](https://github.com/pyreon/pyreon/issues/5269)).
+  - Effect dependencies see reads inside template literals, `await`, `JSON.parse` / `JSON.stringify` and `new Map` / `new Set` arguments, and an expression kind the walker does not know fails loudly ([#5233](https://github.com/pyreon/pyreon/issues/5233)).
+  - `check --typecheck` names a runtime helper it cannot link (the runtime is missing, or older than the compiler) instead of failing with `cannot find 'pyreonAdd' in scope`.
+
+- [#5588](https://github.com/pyreon/pyreon/pull/5588) [`9c75c30`](https://github.com/pyreon/pyreon/commit/9c75c30c488ead979c3dd43b3bea32e2b4d0095f) Thanks [@vitbokisch](https://github.com/vitbokisch)! - An early `return` in a callback ends that callback and nothing else on iOS and Android, as it does on web. A value it returns (`if (!ok) return error.set('…')`) is allowed when nobody reads it, and kept when somebody does: a component gets the result of its own callback prop unless the prop's type says `void`. This holds for press handlers, `onMount`, `effect`, `forEach`, `setTimeout`, `setInterval`, `useInterval`, `useTimeout`, `useDebouncedCallback`, `useThrottledCallback`, `useHotkey`, `useKeyboard`, `onSubmit`, `onReorder`, the callbacks of `useDroppable`, `onEvent` of a stream and the callbacks of a mutation. A `useUpdateEffect` callback may leave with a bare `return`.
+
+  A cleanup that `onMount` or `effect` returns works however it is written: a closure, a function by its name, a prop (`props.stop!`), an element of a list, one of two values, a value behind a condition (`ready() && stop`), the call of a function that gives one (`onMount(() => subscribe(…))`), an action of a store or a model, a computed, a call inside `untrack`, a subscription (`flow.onConnect(…)`). It runs only when the callback returned it. When the compiler cannot see whether a returned call gives a cleanup, it says so.
+
+  A parameter that is changed (`x = x + 1`) is named: a native parameter is a constant, so the build failed without a word from the compiler.
+
+  An interval on iOS goes on with its next tick after an early `return`.
+
+- [#5588](https://github.com/pyreon/pyreon/pull/5588) [`9c75c30`](https://github.com/pyreon/pyreon/commit/9c75c30c488ead979c3dd43b3bea32e2b4d0095f) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Native: `Map` / `Set` locals and annotations build and are judged by the ownership check.
+
+  - A `Map<K, V>` / `Set<T>` (or `ReadonlyMap` / `ReadonlySet`) type annotation lowers to `PyreonMap` / `PyreonSet` on Swift and `MutableMap` / `MutableSet` on Kotlin in every position (a file-scope binding, a parameter, a field, a return type), where it was emitted as written and failed to build ([#5169](https://github.com/pyreon/pyreon/issues/5169)). A file-scope `Map` / `Set` is a Swift `var`, so `set` / `add` on it builds.
+  - The ownership check now knows a local holds a `Map` / `Set` from a helper with no return type, a ternary, a field of a typed parameter and a destructured field ([#5172](https://github.com/pyreon/pyreon/issues/5172)). Only a write the check PROVES reaches the only copy makes the local a Swift `var` ([#5340](https://github.com/pyreon/pyreon/issues/5340)): a collection created in the function, a ternary of such values, or a call of a file function that returns a new `Map` / `Set` on every path. A module `Map` / `Set` written itself is proven while the file never hands it on as a value. Every other `Map` / `Set` write is a compile error that names it, instead of a build that changes a copy on iOS. That covers a parameter, a module binding held by a local, a helper that returns a parameter or a module binding, a field, an element, a ternary that may pick a shared value, and a collection handed on earlier. Reference semantics are [#5305](https://github.com/pyreon/pyreon/issues/5305). A `Map` / `Set` written through a field of a fresh literal local makes that local a Swift `var`. An optional `Map` / `Set` receiver lowers `?.size`, `?.has(k)` and `?.get(k)` to optional reads (they did not build on Swift). A callback that takes the collection itself as an argument is named.
+  - The collection a `forEach` callback is handed (`m.forEach((v, k, all) => all.set(…))`) is the receiver itself, so its write is named; a parameter shadows the file's array or collection of the same name ([#5178](https://github.com/pyreon/pyreon/issues/5178)).
+  - An object literal in an optional position (`f({ items: [1] })` where `f(o: O | undefined)`) is built as that type, not as another interface with the same fields ([#5198](https://github.com/pyreon/pyreon/issues/5198)).
+
+- [#5588](https://github.com/pyreon/pyreon/pull/5588) [`9c75c30`](https://github.com/pyreon/pyreon/commit/9c75c30c488ead979c3dd43b3bea32e2b4d0095f) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Plugin API: `ctx.component().reads(body, params)` gives the component values an expression reads besides its own parameters (props, body-level declarations), by the name the author wrote and each with its owner, by scope. A declaration emitter sets `snapshot: true` when Compose reads its binding as a plain value (`useParams()`, `useColorScheme()`), so that a lowering knows it cannot follow it. A lowering that moves a callback out of the component's body uses it to refuse one that would no longer see the component's current values.
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A loop over a list of functions calls them in an iOS and Android app, as on the web: `const all = [save, close]; for (const run of all) run()`. The same goes for `all.forEach((run) => run())`, `map`, `filter`, `some` and `find`, for a list at the top of the file, and for a list that a `computed` or a function returns. It holds for functions declared with `function`, for arrow functions that the component names, and for arrow functions written in the list.
+
+  Some forms do not work yet, for example a function that a condition chooses inside the list (`[on ? save : close, close]`), and a list in a `signal` without a type (`signal([save, close])`).
+
+- [#5588](https://github.com/pyreon/pyreon/pull/5588) [`9c75c30`](https://github.com/pyreon/pyreon/commit/9c75c30c488ead979c3dd43b3bea32e2b4d0095f) Thanks [@vitbokisch](https://github.com/vitbokisch)! - An event handler runs on iOS and Android whatever expression names it: a method (`onPress={auth.signOut}`), a member of an object (`onPress={actions.save}`), a name bound to one (`const { signOut } = auth`, `const add = cart.store.add`), a prop with a fallback (`onPress={props.onGo ?? close}`) and a choice (`onPress={isNew ? create : update}`). The generated closure held the function without calling it. A handler chosen by an expression that reads a signal has a warning, because the web makes that choice once, when the component is created.
+
+  The parts of a store or a service can be named: `const { store } = useCart()`, `const { items, add } = cart.store`, `const copied = clipboard.copied`, and the same inside a handler. Each name reads the native object where it is used, and a second name for it (`const first = copied`) reads the same. A null check holds: `const user = auth.user` with `if (user !== null) show(user.name)` builds on both, on iOS also when `auth.user` is checked directly. A second check asks again: after `if (auth.user === null) return; await save()` another `if (auth.user === null) return` sees a sign-out, and what follows it reads the user of that moment. After an `await`, ask again before you read: without a second check the read gives the user of the first one. The same holds for a signal. A parameter, a loop variable, a `catch` or a declaration of the same name further in is that one.
+
+  A store or a model can call a function of the file that takes no arguments (`const save = () => { note() }`), and a store can give its own action as a value on Android (`run(clear)`); neither built before. What else the setup of a store declares, such as a constant or `const other = useOther()`, has a warning that names it: the native store leaves it out, so what reads it does not build, or reads what the file has under that name. A signal of a store hides a signal of the file with the same name; an action of the store wrote the one of the file.
+
+  A function written as a value builds on Android: in an object field, a list, a `Record`, a branch of `? :`, a spread override or a returned value (`{ id: 'name', format: label }`). A function with a default parameter, or with fewer parameters than the type it is given to, still needs an arrow function there (`format: (row) => label(row)`). A local with the name of a function is that local.
+
+  A function that returns a function without a stated result type (`function pick() { return add }`) has a warning where it does not build: on iOS always, on Android when it has more than the `return`. State the type: `function pick(): () => void`.
+
+  A type that holds a function further down, through another type or a `Record`, no longer claims `Codable` / `@Serializable`, which stopped the build. Such a type that is stored, fetched or parsed as JSON has a warning that names the field.
+
+- [#5588](https://github.com/pyreon/pyreon/pull/5588) [`9c75c30`](https://github.com/pyreon/pyreon/commit/9c75c30c488ead979c3dd43b3bea32e2b4d0095f) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A strict comparison with `null` or `undefined` means the same in a condition as in a value ([#5310](https://github.com/pyreon/pyreon/issues/5310)). iOS and Android have one nil, so `d === undefined` over a value that may also be `null` cannot give the web's answer. As a value it was already a compile error. As the condition of an `if`, a `while`, a ternary, `&&` or `||` it was emitted as a test for either nil, with no message. It is now the same compile error, which names the value and the comparison. It also covers an optional field or parameter that may be `null` (`a?: string | null` with `p.a === null`), because an absent `a` is `undefined` on the web.
+
+  Asking for both nils of one value is allowed in every position and lowers as the loose test: `d === null || d === undefined` is `d == null`, and `d !== undefined && d !== null` is `d != null`. Android refused most of these. The value can be a signal, a computed, a stored value (`useStorage`) or a field of a hook that is read by a call (`q.error()`), and another test can stand between the two: `s() === null || s() === 'x' || s() === undefined`.
+
+  A ternary that reads the value past `||` builds on iOS, with two tests or more: `d === null || d === 'x' ? '' : d`, `d === null || d === '' || !on ? '-' : d`. Before, Swift rejected it, because the last branch was still optional.
+
+  An early `return` in `onSuccess`, `onError` or `onSettled` of a mutation builds on Android.
+
+  A file with Windows line ends (CRLF) and no semicolons compiles when its last import is a type or a hook of the app.
+
+  An error from the Swift or Kotlin emit now starts with the file, the line and the column: `[Pyreon] src/App.tsx:12:7: …`. In errors and in warnings it is the place in the file as you wrote it, also when the file imports a type or a hook or destructures its props. In Plain Mode the line is the one you wrote, and the column can be off.
+
+  To fix a refused comparison, compare loosely (`== null`), or give the type one kind of nil.
+
+  The `error()` of a query, an infinite query, a mutation and a hook of `defineFeature` is typed `null` while there is none, as on the web, and so is the `error` that `onSettled` receives: `q.error() === null` compiles, and `q.error() === undefined`, which is never true on the web, is a compile error. An app with that line compiled before: write `q.error() === null` or `q.error() == null`.
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A component of your app that has the name of a built-in element stops the native build where a screen uses it, with a message that names it. Before, the build could show the built-in element in place of yours.
+
+  Upgrade: give a component of your own another name when it has the name of a built-in element, such as `Heading`, `Stack`, `Tabs` or `Show` (iOS and Android), or `Text`, `Button`, `Spacer`, `Gesture`, `Canvas` or `RouterView` (Android). For example `AppButton`. The compile error names the element.
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - An element that a file of your app only passes on is the package's element in an iOS and Android app. With `export { Button } from '@pyreon/primitives'` or `export * from '@pyreon/primitives'` in `./ui.ts`, a page can import `Button` from `./ui`. The same goes for every `@pyreon/*` package, for a name that is renamed on the way, and for a file that passes on what another file passes on.
+
+- [#5588](https://github.com/pyreon/pyreon/pull/5588) [`9c75c30`](https://github.com/pyreon/pyreon/commit/9c75c30c488ead979c3dd43b3bea32e2b4d0095f) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A route guard that cannot be lowered to iOS or Android is a compile error, and a parent's guard applies to its children.
+
+  **What to do:** if the build stops at a guard, the message names the route, the reason and the form that works.
+
+  - `beforeEnter` takes an inline function with any body, a function declared in the file by its name, or an array of guards.
+  - A parent's `beforeEnter` runs before its children's, at any depth. The page a stack opens on passes its guards too, and a redirect passes those of the page it leads to.
+  - A guard is an error when it, or something it runs in this file or another, does not lower completely: an async guard, a returned path, `throw redirect(…)`, a read of `to.params`, `to.query` or `from`, a `switch` case that runs on into the next, and `!`, `!!` or `Boolean(…)` on a string union with an empty member (`'' | 'admin'`; compare it instead: `role() !== null && role() !== ''`).
+  - The build stops at a `loader`, `serverLoader` or `search` in which it finds a `redirect(…)`, a `notFound()` or a `throw`, itself or in what it calls or hands a function to: guard the route instead. A `try` or a promise whose `catch` cannot throw is no such end: `api.items().catch(() => [])` compiles. A `catch` that throws the error again is one: return the failure as data.
+  - `redirect(…)`, `notFound()` or a `throw` in a component's body is an error too, also where it checks for a missing provider (`if (!ctx) throw …`). Guard the route, return what the page shows then, or, for a context, which has no native form, pass the value as a prop or keep it in a store. A helper or a `computed` that throws an `Error` lowers, and compiles.
+  - A statement of a component's body that has no native form is an error when it returns or opens another page (`if (!authed()) router.replace('/login')`): return what the page shows from the `if`, guard the route, or navigate in an inline function of `onMount` or `effect`. An early return of nothing, `if (!ready()) return null`, works on both platforms.
+  - A guard added to a router that exists (`router.beforeEach(…)`) is an error: list it in `createRouter({ beforeEach: […] })`.
+  - The build also stops where the compiler cannot read what such code runs: an import that is not found (a missing file, or an alias that is not in the `paths` of `tsconfig.json`), and a function of another package that a loader, a guard or a component's body calls only for what it does, such as `requireUser()` from `@acme/auth`, or that is the loader. A call that only reports belongs in `onMount`. When a loader uses the result, the build warns that the page opens whatever the package answers.
+  - A package that is given a caught error (`captureException(e)`) reports it: the build says that this does not run natively, and goes on. What `onMount`, `effect`, `watch`, a query and the callbacks of a mutation run does not count as the page's body.
+  - A handler that a web entry sets (`onExpired(() => redirect('/login'))` in `entry-web.tsx` or `main.ts`) counts for the code that calls it, although the entry itself has no native file. The CLI reads every script of the app's package for this, except tests, stories, tooling and build output. If no file sets a handler that a route calls, the build warns.
+  - A guard that reads what the code of a module writes when it loads (`locked.set(true)` at the top level of a file, or `const ready = lock()`) is an error: such code does not run natively. An app that restores its session in `onMount` compiles.
+  - A `.ts` file with a generic arrow function (`<T>(x: T) => x`) or a cast (`<T>x`) is read like any other.
+  - `middleware`, a function as `redirect`, and routes, guards or router options that come from a variable, a spread or a computed key are errors, and so is a router created outside a component.
+  - A path is answered by the same route as on the web, whatever the order of the table: `/docs/internal` before `/docs/:slug`, and an index child before its layout. Routes with a parameter, a redirect or a wildcard inside a layout work natively, and a layout receives its `params`.
+  - A page or a layout can be declared in another file than the route table. An optional parameter, `{ id?: string }` for `:id?`, is absent when the path leaves it out.
+  - A redirect to a path no fixed route has, an `alias` and a loader that is not an inline arrow with an expression as its body are left out with a warning; the route's own page stays.
+  - A `beforeLeave` or `afterEach` hook that cannot be lowered is left out with a warning.
+  - A native plugin says what its package's exports do for an app (`exportRoles`): create the router, leave a page, keep what they are given. `createRouter` is an error when no loaded plugin says so: declare `@pyreon/router` in the app's dependencies, at the version of the compiler.
+  - An `afterEach` hook that is a single call, `afterEach: [(to) => track(to.path)]`, builds on both platforms.
+
+  The guide lists every form: https://pyreon.dev/docs/multiplatform#native-routing
+
+- [#5588](https://github.com/pyreon/pyreon/pull/5588) [`9c75c30`](https://github.com/pyreon/pyreon/commit/9c75c30c488ead979c3dd43b3bea32e2b4d0095f) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The global guards of `createRouter({ beforeEach })` cover the page an app opens on, on iOS and Android: the link that launches it and its start page (`/`, or a tab's first page).
+
+  **What to check in your app:** if a global guard refuses `/`, the app opens on the refused view (your `*` page, or an "access denied" text) until it navigates. Send a signed-out user to the login page when the app mounts: `onMount(() => { if (!signedIn()) router.replace('/login') })`. The guide has the whole pattern: https://pyreon.dev/docs/multiplatform.
+
+  - Guards, `beforeEnter` and `afterEach` receive the path the page is chosen by, without the query, the fragment and empty segments: `/admin` for `/admin?x=1` and `/admin/`.
+  - A guard that throws refuses the navigation.
+  - A page opened over a refused start page has no back button on iOS, and the system Back leaves the app on Android.
+  - `router.replace(…)` and a change of tabs ask about the start page of the stack again.
+  - On iOS, a link to the running app opens in the router that is on screen.
+  - Two files of one app may each have an inline guard.
+
+- [#5588](https://github.com/pyreon/pyreon/pull/5588) [`9c75c30`](https://github.com/pyreon/pyreon/commit/9c75c30c488ead979c3dd43b3bea32e2b4d0095f) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `signal.update(fn)` writes what `fn` gives on iOS and Android when `fn` has several statements (a constant, a loop, an early `return`), also for a field of a store.
+
+- [#5588](https://github.com/pyreon/pyreon/pull/5588) [`9c75c30`](https://github.com/pyreon/pyreon/commit/9c75c30c488ead979c3dd43b3bea32e2b4d0095f) Thanks [@vitbokisch](https://github.com/vitbokisch)! - JavaScript truthiness now follows one rule in these positions: `!v`, `!!v`, `Boolean(v)`, and the condition of an `if`, a `while` or a ternary. There, `''`, `0`, `NaN`, `false`, `null` and `undefined` are falsy on both native targets, as on the web. Not covered yet: the value of `a && b` / `a || b` over non-boolean operands, and a `filter` / `some` / `every` predicate that returns a non-boolean ([#5241](https://github.com/pyreon/pyreon/issues/5241)). Before, each covered position had its own table, and some gave wrong values with no warning:
+
+  - `!v` and `!!v` on an optional string or boolean tested presence only, so `!''` and `!false` gave `false` ([#5191](https://github.com/pyreon/pyreon/issues/5191)).
+  - `Boolean(v)` on an optional boolean did the same.
+  - No position treated `NaN` as falsy.
+  - A plain number used as a condition (`if (count)`, `n ? a : b`) did not build.
+
+  A fractional number is tested through the new runtime helper `pyreonTruthy`, which evaluates its argument once. All three type gates know it (`pyreon-native check --typecheck`, the stubs gate and the Kotlin gate), and a test now requires every runtime helper the compiler or a native plugin emits to be in all three. That test also found `pyreonSchemaObjectOf` (Kotlin) and `pyreonSchemaValue` (Swift), both emitted by the validation plugin.
+
+  A literal operand folds to its JS truth value: `!0`, `!''`, `!!'a'`, `if ('')` and `Boolean(0)` build and give the web's result. A sign on a string converts it as `Number(s)` does (`+'0'` is 0, so `!+'0'` is `true`), on its own as well: `+s` / `-s` lowered verbatim and did not build. A present object, array, map or function read by name or property path is truthy, so `!obj` is `false`.
+
+  `Boolean(c ? a : b)` keeps the ternary's grouping. It gave `((c ? a : b ?? 0) != 0)` before, a wrong value on both targets ([#5207](https://github.com/pyreon/pyreon/issues/5207)).
+
+  `join` on a fractional array prints a whole number as JavaScript does: `[0.5, 1.5, 2].join(',')` is `0.5,1.5,2`, not `0.5,1.5,2.0` ([#5199](https://github.com/pyreon/pyreon/issues/5199)). `toString()` on a fractional number follows the same rule. An array literal mixing whole and fractional numbers (`[0.5, 2]`) is now typed as a fractional array; before, it was untyped and Swift `joined` did not build. `indexOf` / `lastIndexOf` / `includes` on an array of numbers compare by value, as on the web, through the new runtime helpers `pyreonNumIndexOf` / `pyreonNumLastIndexOf` / `pyreonNumIncludes`: on Kotlin for every numeric list (a list spelled `listOf(1L, 2.5)` holds both kinds, and `List.indexOf` never matches `1L` with `1.0`), on Swift wherever the element type or the needle is fractional. `[1, 2.5].indexOf(1)` is 0, `[1, 2, 3].indexOf(1.5)` is -1, `includes(NaN)` finds a NaN and `indexOf(NaN)` does not, and a start position (negative counting from the end) works as on the web. A helper parameter typed `number[]` that a caller passes an array of fractions (`h([1, 2.5])`) is now stored as a fractional array, as a `number` parameter passed a fraction already was; before, it was an integer array and the call did not build. (A component prop has the same gap and keeps it for now: [#5289](https://github.com/pyreon/pyreon/issues/5289).)
+
+  A destructured prop default that is a ternary, a logical or an arrow keeps its grouping: `({ size = COMPACT ? 10 : 20 })` read `(size ?? COMPACT) ? 10 : 20` before ([#5208](https://github.com/pyreon/pyreon/issues/5208)).
+
+  A helper that reads or writes a module-scope signal and returns its value (`function tick() { count.set(count() + 1); return count() }`) is typed through the signal and emitted. Before, it was dropped as un-inferable, and every handler naming it failed to build ([#5151](https://github.com/pyreon/pyreon/issues/5151)).
+
+  A camelCase function with no JSX anywhere, whose returns are all `null` / `undefined` and whose body does more than return (or whose return is annotated), is a helper, not a component that renders nothing ([#5152](https://github.com/pyreon/pyreon/issues/5152)). It returns an optional of no value (Swift `Never?`, Kotlin `Nothing?`), typed with the nils its returns can give; a bare `return` and a path that falls off the end return `undefined`. Every read of its result lowers:
+
+  - Reads that do not ask which nil lower for every such helper: `??`, `== null` / `!= null`, a condition, `!`, an optional parameter or prop, a declared optional return, an array element (`[maybe(1), 'x'].join('-')` is `-x`), a container child (renders nothing, also as a ternary or `&&` branch and as a `.map` result), a `<Text>` / `<Heading>` child (adds ""), a ternary arm beside a value (`` `A${on ? u(1) : 'z'}` `` prints `Aundefined`), and a statement. Swift converts the value through the new runtime helper `pyreonAbsent` where a typed optional is expected; Kotlin tests it through the new `pyreonIsAbsent`, so kotlinc does not warn that the condition is always true.
+  - Reads that ask which nil (its text in a template, `String(…)`, `+` or `console.log`; `=== null` / `=== undefined`; `typeof`) take the answer from the helper's returns: an `undefined`-only helper prints `undefined`, is `=== undefined` and not `=== null`, and its `typeof` is `"undefined"`; a `null`-only one prints `null` and its `typeof` is `"object"`.
+  - Where the value can be either nil, such a read is a compile error that names the value and the read: natively there is one nil, so no answer would match the web's ([#5310](https://github.com/pyreon/pyreon/issues/5310)). The nils travel with the type, through a ternary, `??`, a local, a field, a return, a parameter and an array element, so this covers any value typed `T | null | undefined`, not only the helper's own call. It printed `undefined` before, whichever nil the web held.
+  - The same rule covers a strict comparison or search that may compare a `null` with an `undefined` (`maybe(1) === maybe(9)`, `xs.find(…) === null`, `[maybe(1)].includes(undefined)`: true natively, false on the web), and `JSON.stringify` of a value that may be `undefined`.
+  - An always-nil value passed to a parameter or prop typed `unknown`, `Number(maybe(1))`, and a sign on a nil, a boolean or an array (`+maybe(1)`, `-true`, `-[]`) are named compile errors. They failed to build with no message.
+
+  A local annotated optional whose first value is present (`let v: string | null = 'a'`) keeps its optional type when a later write may make it a nil. Swift did not build, and Android printed `null` where the web prints `undefined`.
+
+  An array becomes text as on the web in every position (`` `${xs}` ``, `String(xs)`, `'a' + xs`, `xs.toString()`, and an array inside a joined array): its elements joined by `,`, with a fractional number as JavaScript prints it. It printed `[7.0, 0.5]`. On Swift, a text of several computed parts with a callback or a joined list among them (`'a' + xs + '|' + rows.map(…).join(',')`), or of more than six computed parts, is one call of the runtime's `pyreonText`, so the type checker of Swift 6.1 solves it.
+
+  `typeof x` lowers from the static type (`"string"`, `"number"`, `"boolean"`, `"function"`, `"object"`, and for an optional `"undefined"` or `"object"` when absent). Before, it was not supported and emitted "". A value whose type the compiler cannot tell is named and still emits "". `join` prints an absent element as "" on both targets (Kotlin printed `null`). `console.log` of an optional prints `undefined` / `null` as the web does (Swift printed `nil` or `Optional(…)`).
+
+  On Android, a `<Heading>`'s text goes through the same builder as `<Text>`, so a nil-only helper child adds "" (it printed `null`) and a whole Double prints `2` (it printed `2.0`). A container ternary with a branch that is not a view (`{on() ? maybe(1) : 'x'}`, or a nested ternary) gives each branch its own child on Android, as on iOS. The value branch was a bare string inside a Compose block, which showed nothing. On iOS, a nested ternary branch in parentheses lowers as a conditional view too (it did not build).
+
+  A file-scope helper named like a SwiftUI `View` member (`hidden`, `padding`, `body`, …) builds when a component calls it. Inside the component's `View` struct, the bare name resolved to the member, and swiftc rejected the call. The Swift emit calls the helper through a file-scope forwarding function with the helper's own parameters, so a call that leaves a defaulted parameter out builds too (a `let` alias, which is a closure, had no defaults). The member list is generated from the iOS SDK (`swiftui-view-members.ts`). It now includes the protocol's own `body`, and a test checks that it holds every member of the installed SDK. Kotlin needs no equivalent: a Compose component is a function, so no member can capture the name. A module constant with such a name (`const padding = 8`) is read through an alias in the same way.
+
+  A call that leaves out a defaulted argument through a function value (`const f = hidden; f()`) is a named compile error: a native function value has no defaults.
+
+  A fractional search start (`xs.indexOf(1, xs.length / 2)`) gets the web's ToIntegerOrInfinity on both targets: NaN is 0, a fraction truncates toward zero, and ±Infinity lies past either end. It did not build on Kotlin, and on Swift a positioned search over NaN or Infinity trapped.
+
+  Not lowered yet: an integer-typed array, struct field or prop given a fraction, a helper annotated `number[]` that returns fractions, and concat or spread of an integer list with fractions on Swift ([#5289](https://github.com/pyreon/pyreon/issues/5289)), `&&` / `||` over non-boolean operands ([#5241](https://github.com/pyreon/pyreon/issues/5241)), and the both-nils reads above.
+
+- [#5588](https://github.com/pyreon/pyreon/pull/5588) [`9c75c30`](https://github.com/pyreon/pyreon/commit/9c75c30c488ead979c3dd43b3bea32e2b4d0095f) Thanks [@vitbokisch](https://github.com/vitbokisch)! - An import from a barrel (`index.ts`) with many `export *` lines resolves on iOS and Android, whichever line it comes from. Before, only the first ones were followed, and a hook or a component from a later one was reported as not found.
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - One component for data that loads: `<Async>`
+
+  - **The content of `<Async>` stays while its data changes.** It gets an accessor per source, is built once and updates in place: `{(rows) => <p>{rows().length}</p>}`. New data keeps the elements, the focus and what was typed. The accessor never returns `null` or `undefined`.
+  - **Data stays on screen while a reload runs and when it fails.** `pending` and `error` show only while there is no data; read `error()` of the source to mention a failed reload.
+  - **Several sources:** `<Async of={[user, posts]}>{(me, list) => …}</Async>`.
+  - **`empty`** shows for `null`, `undefined` and an empty array. With several sources, all of them have to be empty arrays.
+  - **A source has three accessors:** `pending()`, `error()` (undefined when nothing failed) and `data()`. Every query result has them; `pending` is the same signal as `isPending`.
+  - **`useQueries` is one source over all its queries**, so `<Async of={useQueries(…)}>` works.
+  - `<QuerySuspense>`, `useSuspenseQuery`, `useSuspenseInfiniteQuery` and `useSuspenseQueries` are gone: use `<Async>`, `useQuery`, `useInfiniteQuery` and `useQueries`.
+
+  A source of your own for `<Async>` needs `pending` instead of `isPending`, and no `isError`.
+
+  Upgrade: codemod async-one-component
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - One name per concept: `pending()` and `error()` on everything that loads or submits
+
+  What is on its way has `pending()`, and what went wrong is in `error()`, which is `undefined` when nothing did:
+
+  - form: `isSubmitting` is `pending`, `submitError` is `error` (`errors` is still the map of the fields).
+  - feature: the record that edit mode loads is `form.record.pending()` and `form.record.error()` (they were `isLoading` and `loadError`). `form.record.data()` is new: the record as the server sent it.
+  - `useFetch`: `isPending` is `pending`. `createResource`: `loading` is `pending`. Both give an `Error` for a rejection without a reason.
+  - router and i18n: `loading` and `isLoading` are `pending`. i18n has a new `error()`: why a namespace that the current locale shows could not be loaded. A loader that throws at once is a failed load like one that rejects: `loadNamespace` rejects and `pending()` ends.
+  - query: `error()` of `useQuery`, `useInfiniteQuery`, `useMutation` and `useSSE` is `undefined`, not `null`, when nothing failed, and so are `data()` of `useSSE` before the first message and `error` of the query states in Atlas. `result()` is still TanStack's own object, with `null`.
+  - upload: `isUploading` is `pending`; the `busy` prop of the drop zone is `pending`; `error()` of a file is `undefined` instead of `null` when there is none.
+  - auth: `Auth` and `useOidc()` have `pending()`, and their `error()` is `undefined` instead of `null`.
+  - `useAuth`, `useGeolocation`, `usePayments`, `usePush`, `useWebSocket`, `useBackgroundTasks`, `useCrashReporter` and `useMap` return accessors like every other hook: `auth.user` is `auth.user()`, so a destructured value stays live. `error()` of the first five is `undefined` instead of `null` when nothing failed.
+  - On iOS and Android an absent `error()` in a template or in `String(...)` reads `undefined`, as on the web.
+
+  `pyreon upgrade` makes these edits with the codemod `one-name-per-concept`. It finds the names by their type, changes only what the types prove, and lists the rest with file and line: a comparison with `null` that such an `error()` can reach through a variable or a function is on that list. `pyreon upgrade` stops without a change when a `@pyreon/*` import cannot be found, so install the project first. It also stops when the codemod fails, and names the `package.json` files of a workspace that it does not raise. If you raised the versions by hand before the codemod ran, it changes nothing for those packages and says how to go back one step: https://pyreon.dev/docs/upgrading-to-v1#the-versions-are-raised-already
+
+  Upgrade guide: https://pyreon.dev/docs/upgrading-to-v1#one-name-per-concept
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `resetScope('user')`: one call clears everything that belongs to the signed-in user
+
+  ```ts
+  await api.logout()
+  await resetScope('user')
+  await router.replace('/login')
+  ```
+
+  - **Every package takes part by being loaded**: stores, state-tree singletons, permissions, query and mutation caches, router loader data and prefetches, `localStorage`, `sessionStorage`, cookies, IndexedDB, synced documents, toasts, command recents, uploads, secrets. There is no list to keep.
+  - **What is in flight ends** with an `AbortError`: requests, token refreshes, mutations with all their callbacks. Everything is cleared one task later, so what they still wrote goes too.
+  - **The page leaves and is built again** around the clearing. `<UserScope>` from `@pyreon/core` does the same for an app shell outside `<RouterView>`. The container of `mount()` and `hydrateRoot()` holds what is mounted in it until that is unmounted, so a reset also reaches what only the page uses, such as permissions made in a component.
+  - **The router loads the page again as on a first visit**, unless the app navigates. A guard or a loader that finds the session gone may call `resetScope('user')` itself and return `/login`.
+  - **A sign-in waits for the sign-out before it**: `auth.signOut(); auth.signIn()` clears the page first and then goes to the provider. So does one after `resetScope('user')`, or after the `signOut()` of another provider. One that was on its way before `resetScope('user')` ends signed out with the error `cancelled`.
+  - **Every other tab of the browser starts over**, once per sign-out. Tabs whose guards call `resetScope('user')` when they load do not load each other again and again, and what stood in the fields of a page does not come back with the new one.
+  - **Every reset runs**, also when one throws; an `AggregateError` reports them together, and the page is loaded again as a document, which leaves behind what could not be cleared. When the visitor chooses to stay on a page that asks before it is left, it stays empty until it is loaded again: the next click or key press does that, in Firefox it can take a manual reload. So does whatever on the page cannot show nobody (`user().name`): a text, a condition, a `computed`, an `effect()` or a listener that threw when it last ran.
+  - **A `computed` made at module level** has no last value after a reset: when it throws because nobody is signed in, the page gets `undefined`. An error of a `computed` that only removed content read is dropped, also when that read it through another one: it runs again when it is next read. One with an `equals` option that nothing reads tells its error then too, not at the write.
+  - **The title of the tab** goes with its page: `resetScope` empties a `useHead` title when the next page sets none.
+  - **Going back asks the server again after the cookies changed**: a zero page without a `Cache-Control` of its own says `Vary: Cookie` when the request had a cookie.
+  - **On a server** it clears the state of its own request only, and a token `refresh()` of `@pyreon/http` belongs to one request.
+  - **`perUser: false`** keeps what every user of the browser shares: `useStorage('theme', 'light', { perUser: false })`, and the same option on a store, an `asHook` singleton, permissions, a query, `useDatabase`, a synced document and command recents.
+  - **`registerReset(fn)`** adds state of your own; **`resetSignal()`** ends a plain `fetch`, and `refresh()` of `@pyreon/http` hands its callback a signal.
+  - **A zero app needs no call**: when a request ends the session, or leaves another `userId` in it (`sessionMiddleware({ userKey })` names another key), the browser clears before it goes on.
+  - **Tests**: `render(ui, { wrap: [await withRouter({ routes }), withQueryClient(), withI18n({ … }), withTheme()] })`, and the `@pyreon/testing/vitest` setup file runs `resetScope('test')` after each test.
+  - **iOS and Android**: `<UserScope>` compiles to its children, and the compiler names a call of `resetScope` as web only.
+
+  An app that signs nobody out carries nothing of it: `@pyreon/vite-plugin` decides from the sources, with or without zero, and stops the build when `resetScope` or `<UserScope>` is in the finished files all the same, or when a file loads a `@pyreon/*` package from outside the build. In an app that does, it is about 8 KB gzipped. A `resetScope('user')` that is called in such a build after all loads the page again, like a reset that failed. `zero({ users: true })`, or `pyreon({ users: true })` without zero, always keeps it.
+
+  What to change:
+
+  - **Apps with a zero session:** a sign-out now deletes stored values too. Add `perUser: false` to a theme, a sidebar or another setting that every user of the browser shares. Zero's own theme and locale stay.
+  - **Tests:** `renderWithRouter`, `renderWithQueryClient`, `renderWithI18n` and `renderWithTheme` are gone: write `render(ui, { wrap: [withRouter(…)] })` and read `router`, `navigate`, `client`, `i18n`, `setLocale` and `setMode` from the wrapper. `@pyreon/testing/store` and `clearToasts` are gone: the setup file, or `afterEach(() => resetScope('test'))`, does it.
+  - **state-tree:** a write to a field of a destroyed model does nothing. `resetHook()` and `resetAllHooks()` destroy the instance, so call the hook again afterwards.
+  - **router:** a router that two `<RouterProvider>`s show is destroyed when the last of them leaves, not the first. `destroy()` keeps the guards and hooks, so a router that is shown again asks them. When the app adds them in the setup of a component and is mounted again, they add up: `beforeEach()` and `afterEach()` return a function that removes the one they added, so call it in `onUnmount()`. A router that is shown again loads its page as on a first visit, guards included. `revalidate()` and the background refresh of a `staleWhileRevalidate` route end when the next navigation loads its data; an answer or an error of theirs that comes later is dropped.
+  - **upload:** `clear()` no longer starts the files that waited. `createResumeStore` and its types come from `@pyreon/upload`, no longer from `@pyreon/upload/core`: what it saves belongs to the signed-in user, and the core entry depends on nothing.
+
+  Upgrade: manual — add perUser: false to stored settings every user of the browser shares; import createResumeStore and its types from @pyreon/upload instead of @pyreon/upload/core; in tests replace renderWithX(ui, options) by render(ui, { wrap: [withX(options)] }). The first and the last need a decision or a second variable, so no codemod does it; TypeScript reports the import.
+
+- Updated dependencies [[`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`9c75c30`](https://github.com/pyreon/pyreon/commit/9c75c30c488ead979c3dd43b3bea32e2b4d0095f), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`1aa05f2`](https://github.com/pyreon/pyreon/commit/1aa05f25878d9cf5844348e9968decbce31b3288), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311)]:
+  - @pyreon/compiler@0.60.0
+  - @pyreon/native-runtime-swift@0.60.0
+
+## 0.59.1
+
+### Patch Changes
+
+- [#5295](https://github.com/pyreon/pyreon/pull/5295) [`85efcf4`](https://github.com/pyreon/pyreon/commit/85efcf4d0f4e310933c55a7b0ecfa2d4c99a00bb) Thanks [@vitbokisch](https://github.com/vitbokisch)! - On iOS and Android, a prefix `++i` / `--i` read as a value now gives the stepped value. It used to be compiled exactly like the postfix `i++`, so `const b = ++i`, `xs[++i]`, `while (++i < n)` and `f(++i)` read the value before the step, with no warning ([#5287](https://github.com/pyreon/pyreon/issues/5287)). On iOS, an increment inside a statement condition (`while (i++ < n)`) also did not build; it does now.
+- Updated dependencies [[`b66aad3`](https://github.com/pyreon/pyreon/commit/b66aad3cadccd89ada4f2bee2fb810742a258f3b), [`8837565`](https://github.com/pyreon/pyreon/commit/8837565f55884c3a3ca7f2f4fbe24d88999a0da9), [`8837565`](https://github.com/pyreon/pyreon/commit/8837565f55884c3a3ca7f2f4fbe24d88999a0da9), [`8837565`](https://github.com/pyreon/pyreon/commit/8837565f55884c3a3ca7f2f4fbe24d88999a0da9), [`016e24d`](https://github.com/pyreon/pyreon/commit/016e24d80abb87d83def92987634477cbe466446), [`8e1d9c9`](https://github.com/pyreon/pyreon/commit/8e1d9c9ce55b4c6ca3ecefbc6364aa71c037b219), [`8e1d9c9`](https://github.com/pyreon/pyreon/commit/8e1d9c9ce55b4c6ca3ecefbc6364aa71c037b219), [`8e1d9c9`](https://github.com/pyreon/pyreon/commit/8e1d9c9ce55b4c6ca3ecefbc6364aa71c037b219), [`1a13d81`](https://github.com/pyreon/pyreon/commit/1a13d81280aee0976850825ba768038e65c0228e)]:
+  - @pyreon/compiler@0.59.1
+
 ## 0.59.0
 
 ### Minor Changes

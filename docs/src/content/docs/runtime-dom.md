@@ -46,21 +46,21 @@ The obvious reading — "import from the subpath to get the small bundle" — is
 
 | What you import | Size |
 | --- | --- |
-| `mount` | 7,710 B gz |
-| `mount` + `Transition` + `TransitionGroup` + `KeepAlive` | 9,421 B gz |
-| `mount` + `hydrateRoot` | 14,200 B gz |
-| The whole namespace (`import * as`) | 17,992 B gz |
+| `mount` | 10,602 B gz |
+| `mount` + `Transition` + `TransitionGroup` + `KeepAlive` | 13,336 B gz |
+| `mount` + `hydrateRoot` | 20,845 B gz |
+| The whole namespace (`import * as`) | 29,205 B gz |
 
-And the two spellings are **byte-identical**:
+And the two spellings are the same, give or take a few bytes:
 
 | | Size |
 | --- | --- |
-| `import { mount, Transition } from '@pyreon/runtime-dom'` | 8,344 B gz |
-| `mount` from the main entry + `Transition` from `/transition` | 8,344 B gz |
+| `import { mount, Transition } from '@pyreon/runtime-dom'` | 12,107 B gz |
+| `mount` from the main entry + `Transition` from `/transition` | 12,106 B gz |
 
 So the subpaths are not a size lever. Import from the main entry and let your bundler do its job; reach for a subpath when you want the boundary stated in the import rather than inferred from a bundler's behaviour.
 
-`/sanitizer` is the one that stands alone — **1,177 B gz** with nothing else pulled in — because sanitizing a string of HTML has no reason to drag in a renderer.
+`/sanitizer` is the one that stands alone — **1,213 B gz** with nothing else pulled in — because sanitizing a string of HTML has no reason to drag in a renderer.
 
 :::note{title="Numbers are measured, not estimated"}
 Reproduce them with `bun run check-import-budgets`, which gates `mount` and `mount + hydrateRoot` against the ceilings in `scripts/size-budgets/packages/runtime-dom.json`. Sizes move as the renderer changes; the shape of the finding — main entry and subpath are equivalent — is what to rely on.
@@ -78,7 +78,7 @@ Pyreon's runtime-dom takes a fundamentally different approach from virtual-DOM f
 
 ### mount
 
-Mount a VNode tree into a container element. Clears the container first, then mounts the given child. Returns an `unmount` function that removes everything and disposes all effects.
+Mount a VNode tree into a container: an element or a shadow root. Clears the container first, then mounts the given child. Returns an `unmount` function that removes everything and disposes all effects.
 
 ```tsx
 import { mount } from '@pyreon/runtime-dom'
@@ -142,7 +142,7 @@ The `mountChild` function is the core dispatcher. It handles all VNode types:
 | VNode with function type     | Component: function called once, output mounted   |
 | VNode with Fragment symbol   | Transparent wrapper: children mounted directly    |
 | VNode with ForSymbol         | Efficient keyed list reconciliation               |
-| VNode with PortalSymbol      | Children mounted into the portal target           |
+| VNode from `<Portal>`        | Children mounted into the portal target           |
 | NativeItem                   | Pre-built template clone inserted directly        |
 
 #### Reactive Text Fast Path
@@ -237,6 +237,10 @@ Both hydration paths for a reactive accessor — the marker-delimited range path
 #### DOM Cursor Helpers
 
 During hydration, the walker skips comment nodes and whitespace-only text nodes to find "real" DOM nodes. This ensures that formatting whitespace in server-rendered HTML does not cause mismatches.
+
+#### Styles
+
+When the browser renders a `style` for an element, it replaces the whole `style` the server sent, also what a script or a library wrote there before hydration. What a `ref`, `onMount` or a library sets afterwards stays as long as your style is an object: an update writes the names the object has and removes the ones it no longer has. A style given as text replaces everything. An element without a `style` in the browser's JSX keeps what it has.
 
 #### Hydration with JSX
 
@@ -406,11 +410,13 @@ The `NativeItem` type is a lightweight container for pre-built DOM elements:
 
 ```ts
 interface NativeItem {
-  __isNative: true
   el: HTMLElement
   cleanup: (() => void) | null
+  // plus the mark that tells the renderer this is a NativeItem
 }
 ```
+
+Only `createTemplate` and compiled JSX create one. A plain object with the same keys is text, like any other object.
 
 When `mountChild` encounters a `NativeItem`, it inserts the element directly without VNode processing -- zero allocation overhead.
 
@@ -418,13 +424,13 @@ When `mountChild` encounters a `NativeItem`, it inserts the element directly wit
 
 ```ts
 import { createTemplate } from '@pyreon/runtime-dom'
-import { signal } from '@pyreon/reactivity'
+import type { Signal } from '@pyreon/reactivity'
 
 interface Product {
   id: number
-  name: signal<string>
-  price: signal<number>
-  inStock: signal<boolean>
+  name: Signal<string>
+  price: Signal<number>
+  inStock: Signal<boolean>
 }
 
 const productRow = createTemplate<Product>(
@@ -473,7 +479,7 @@ const productRow = createTemplate<Product>(
 
 The compiler-emitted template instantiation function. Parses the HTML once (cached globally), clones for each call, and runs the bind function to wire up dynamic parts. You do not call this directly -- the compiler generates `_tpl` calls automatically.
 
-```ts
+```js
 // Compiler output example, for <div class="box"><span>{text()}</span></div>:
 _tpl('<div class="box"><span> </span></div>', (__root) => {
   const __e0 = __root.firstElementChild
@@ -614,7 +620,7 @@ In addition to standard DOM events (`onClick`, `onInput`, `onChange`, `onKeyDown
 Any non-event function prop is treated as reactive. A `renderEffect` re-evaluates it whenever its signal dependencies change:
 
 ```tsx
-<div
+<button
   class={isActive() ? 'active' : 'inactive'}
   style={() => ({ color: theme() === 'dark' ? 'white' : 'black' })}
   aria-label={() => `Item ${index()}`}
@@ -654,7 +660,8 @@ You can also use `cx()` directly for composing class names outside of JSX:
 ```ts
 import { cx } from '@pyreon/core'
 
-const className = cx('btn', props.variant && `btn-${props.variant}`, { disabled: props.disabled })
+// one argument: a string, an array or an object
+const className = cx(['btn', props.variant && `btn-${props.variant}`, { disabled: props.disabled }])
 ```
 
 #### Styles
@@ -678,8 +685,8 @@ The `style` prop accepts a string or an object:
 
 Object styles are applied per-property via `el.style.setProperty(kebabKey, cssValue)` — **not** `Object.assign(el.style, value)`. This matters for two behaviors `Object.assign` can't give you:
 
-- **Stale-key removal.** The runtime tracks which property keys it wrote on the last pass (a `WeakMap<Element, Set<string>>`, so it dies with the element). If a key present in the *previous* style object is absent from the *new* one, it's explicitly `removeProperty`'d — the property doesn't just linger with its old value. `Object.assign` would leave it stale, since assignment only ever adds/overwrites.
-- **`null`/`undefined` per-property unset.** `style={{ background: active() ? 'red' : null }}` removes the `background` declaration entirely when `active()` is false. `String(null)` is the string `"null"`, an invalid CSS value the browser would otherwise silently ignore (leaving the *previous* value in place) — the runtime special-cases a nullish per-property value into `removeProperty` instead.
+- **Stale-key removal.** The runtime remembers the declarations it wrote on the last pass, per element and only as long as the element lives. If a key present in the *previous* style object is absent from the *new* one, it's explicitly `removeProperty`'d — the property doesn't just linger with its old value. `Object.assign` would leave it stale, since assignment only ever adds/overwrites.
+- **A value that is not set.** `null`, `undefined` and a boolean mean that the object does not set the property: `style={{ background: active() ? 'red' : null }}` and `style={{ background: active() && 'red' }}` remove the `background` declaration entirely when `active()` is false, also one that somebody else has set. `String(null)` is the string `"null"`, an invalid CSS value the browser would otherwise silently ignore (leaving the *previous* value in place) — the runtime calls `removeProperty` for such a value instead.
 
 Object keys are converted from camelCase to kebab-case (`fontSize` → `font-size`) before being set, except custom properties (`--my-var`), which pass through unchanged.
 
@@ -705,7 +712,7 @@ Data attributes work like any other attribute:
 
 #### ARIA Attributes
 
-ARIA attributes are set as standard attributes. A boolean value is automatically rendered as the literal string `"true"`/`"false"` (see [Boolean Attributes](#boolean-attributes) above), so you can pass a boolean directly rather than manually `String()`-converting it:
+ARIA attributes are set as standard attributes. A boolean is written as the word `"true"` or `"false"` (see [`true` and `false` as Words](#true-and-false-as-words)), so you can pass one directly:
 
 ```tsx
 <button
@@ -718,19 +725,29 @@ ARIA attributes are set as standard attributes. A boolean value is automatically
 
 #### Boolean Attributes
 
-For ordinary HTML boolean attributes, a boolean value toggles attribute **presence**: `true` adds the attribute (empty string), `false` removes it:
+On an HTML boolean attribute, a boolean toggles its **presence**: `true` adds the attribute (empty string), `false` removes it:
 
 ```tsx
 <input
   disabled={isSubmitting()}
-  readonly={() => !canEdit()}
+  readOnly={() => !canEdit()}
   required
 />
 ```
 
-:::warning{title="ARIA boolean state is the ONE exception — it's a string enum, not presence"}
-`aria-*` attributes are string enums (`"true"` / `"false"` / `"mixed"`), not presence-based like HTML's own boolean attributes — so a boolean value passed to an `aria-*` prop is rendered as its literal string, `aria-checked={true}` → `aria-checked="true"`, **not** the presence-only `aria-checked=""` a plain boolean would otherwise produce. That distinction matters because `aria-checked=""` is an invalid ARIA value — assistive tech reads it as unchecked regardless of intent. This check runs before the generic boolean-presence branch, and the same normalization happens on the compiled-template path and in SSR, so hydration never disagrees on the value. `checked` itself (no `aria-` prefix) is a real HTML boolean/DOM property, not this exception — see [DOM Properties](#dom-properties) below.
-:::
+#### `true` and `false` as Words
+
+Some attributes take the words `true` and `false`, and there a boolean is written as its word. A missing or an empty value means something else on them: `draggable=""` leaves the choice to the browser, `spellcheck=""` turns the check on, and a screen reader takes `aria-checked=""` for "not set".
+
+| Attribute | `true` | `false` |
+| --- | --- | --- |
+| `aria-*` | `aria-expanded="true"` | `aria-expanded="false"` |
+| `draggable`, `spellcheck`, `contenteditable`, `writingsuggestions` | `draggable="true"` | `draggable="false"` |
+| `preserveAlpha` (SVG) | `preserveAlpha="true"` | `preserveAlpha="false"` |
+| `value` | `value="true"` | `value="false"` |
+| every other attribute | present, `hidden=""` | missing |
+
+`null` and `undefined` remove any attribute. A text is written as you give it: `translate="no"`, `<img width="100%">`. The rule is the same for `h()`, in compiled templates and on the server, so hydration finds what it expects.
 
 #### DOM Properties
 
@@ -752,18 +769,23 @@ Some important qualifications to "sets the property directly":
 
 - **`data-*` and `aria-*` are ALWAYS attribute semantics**, even when the tag happens to have a same-named JS property (custom elements in particular). Setting them as attributes keeps `getAttribute`/`dataset`/CSS attribute selectors/SSR-rendered HTML all in agreement.
 - **`value` on `<input>`/`<textarea>` also reflects `defaultValue` on the first write.** A property assignment alone (`el.value = x`) never updates the element's content attribute, but `form.reset()` restores from that attribute — so without this, a client-mounted page's `form.reset()` would clear a field that a *hydrated* page's `form.reset()` correctly restored, purely because SSR could only ever have emitted an attribute. Pyreon establishes `defaultValue` once (not on every keystroke of a controlled input, which would drag the reset target along with typing) so `form.reset()` behaves identically whether the page was hydrated or client-mounted.
-- **`<select value>` is a special case (works correctly, but the mechanics are worth knowing).** `<select>` has no `value` CONTENT attribute at all — the HTML parser ignores one if you write it — and the `.value` PROPERTY setter selects the matching `<option>`, so it can only work correctly once the `<option>` children exist. The compiler defers a select's `value` binding until AFTER its children are mounted (both statically and reactively), and SSR marks the matching `<option selected>` instead of emitting a dead `value=` attribute. The value is applied at mount and, if its option is not there yet (a `<For>` over a list that loads after mount, options swapped in by `<Show>`, inside an `<optgroup>` too), again as soon as a matching option arrives. After it has been applied, the select is uncontrolled: a user's pick, an `onChange` that declines the change, or a removed option is not undone on later option updates, and a value with no matching option leaves the browser's default selection. To select something else from code, set the signal. A nullish `value` leaves the selection to the options' own `selected`, and a `multiple` select is left to the browser. The late-option handling ships only with apps that use it: the compiler emits a `_selectWait()` call (from `@pyreon/runtime-dom`) in each module that renders `<select value>` or a `<select {...spread}>` (a spread may carry `value`); an app that builds selects with `h()` and no compiler calls `_selectWait()` once itself. You don't need to do anything differently — `<select value={choice()}>...</select>` just works — but if you're debugging a select that shows the wrong initial option, this ordering is usually why.
+- **`checked` and `selected` work the same way.** The property is the live state, so a signal moves it also after the user has clicked. Its first value becomes the attribute, which is what `form.reset()` returns to.
+- **The order of `value`, `type`, `min`, `max` and `step` does not matter.** A range ends at 100 until it has another `max`, so the browser cuts `value={150}` when it comes first. Pyreon remembers the value and writes it again after each of these attributes: `<input type="range" value={150} max={200} />` shows 150, also when a `max` that comes from a signal rises later. Once the user changes the field, their choice stays until you write another value. A `defaultValue` comes back in the same way. Like the late options of a `<select>` below, this ships only with apps that need it: the compiler emits a `trackInputLimits()` call in each module with a range whose limits can change or stand after its value, or with a `type` that can change. It cannot look into a spread, so write `type="range"` on the element itself: `<input type="range" {...props} />`. An app that gets the type from a spread, builds the field with `h()`, or uses a compat package calls `trackInputLimits()` once itself. A warning in development says so when a range was cut for that reason.
+- **Name radio groups by id, not by position.** With `` name={`answer-${index()}`} `` a new first row shares its name with an old one until all rows are renamed, and the browser keeps only one checked button for each name, so some rows lose their answer. `` name={`answer-${row.id}`} `` avoids it.
+- **A property that would change a text is not used.** `el.translate = "no"` turns translation on, and `img.width = "100%"` sets 0. Where the property is a boolean or a number, a text is written as the attribute.
+- **`<select value>` is a special case (works correctly, but the mechanics are worth knowing).** `<select>` has no `value` CONTENT attribute at all — the HTML parser ignores one if you write it — and the `.value` PROPERTY setter selects the matching `<option>`, so it can only work correctly once the `<option>` children exist. The compiler defers a select's `value` binding until AFTER its children are mounted (both statically and reactively), and SSR marks the matching `<option selected>` instead of emitting a dead `value=` attribute. The value is applied at mount and, if its option is not there yet (a `<For>` over a list that loads after mount, options swapped in by `<Show>`, inside an `<optgroup>` too), again as soon as a matching option arrives, unless the user has picked an option before that. After it has been applied, the select is uncontrolled: a user's pick, an `onChange` that declines the change, or a removed option is not undone on later option updates, and a value with no matching option leaves the browser's default selection. To select something else from code, set the signal. A nullish `value` leaves the selection to the options' own `selected`, and a `multiple` select is left to the browser. The late-option handling ships only with apps that use it: the compiler emits a `trackSelectOptions()` call (from `@pyreon/runtime-dom`) in each module that renders `<select value>` or a `<select {...spread}>` (a spread may carry `value`); an app that builds selects with `h()` and no compiler, or uses a compat package, calls `trackSelectOptions()` once itself. You don't need to do anything differently — `<select value={choice()}>...</select>` just works — but if you're debugging a select that shows the wrong initial option, this ordering is usually why.
 - **A property that turns out to be read-only never crashes the mount.** A handful of DOM properties that look assignable are actually getter-only IDL accessors (`input.list`, `input.form`, `select.options`, `table.rows`, `video.buffered`, …). Pyreon tries the property assignment and falls back to `setAttribute` if it throws — so `<input list="my-datalist">` (an ordinary, documented prop) works correctly instead of crashing strict-mode code with "Cannot set property list which has only a getter".
+- **The parts of a link's URL are attributes.** `protocol`, `username`, `password`, `host`, `hostname`, `port`, `pathname`, `search` and `hash` are properties of `<a>` and `<area>` that rewrite `href`. As props they are written as plain attributes, as on the server; build the whole URL in `href`.
 - **SVG and MathML elements always use `setAttribute`**, never property assignment — many of their properties (`SVGRectElement.x`, `SVGMarkerElement.refX`, …) are read-only `SVGAnimated*` accessors, so property assignment would throw for those elements categorically. This matches React, Vue, and Solid.
 
 #### URL Attribute Security
 
-Pyreon blocks `javascript:` URIs (and `data:text/html`, script-bearing `data:image/svg+xml`, and similar executable `data:` payloads) in URL-bearing attributes — `href`, `src`, `action`, `formaction`, `poster`, `cite`, `data`, and SVG's `xlink:href` (checked under either the `xlink:href` or plain `href` spelling, and both `formaction`/`formAction` casings). This logic is shared verbatim between the client `h()` path, the compiled-template path, and SSR — one guard, so a URL that's blocked client-side can never sneak through as raw SSR HTML. In development mode, a warning is logged:
+Pyreon blocks `javascript:` and `vbscript:` URIs (and `data:text/html`, script-bearing `data:image/svg+xml`, and similar executable `data:` payloads) in URL-bearing attributes — `href`, `src`, `action`, `formaction`, `poster`, `cite`, `data`, and SVG's `xlink:href` (checked under either the `xlink:href` or plain `href` spelling, and both `formaction`/`formAction` casings). This logic is shared verbatim between the client `h()` path, the compiled-template path, and SSR — one guard, so a URL that's blocked client-side can never sneak through as raw SSR HTML. The value is converted to a string once, the guard decides on that string, and that string is what is written, so an array or an object is judged by the text it becomes. A blocked URL means no attribute, on the first render and on an update alike. In development mode, a warning is logged:
 
 ```tsx
 // This will be blocked:
 <a href="javascript:alert('xss')">Click me</a>
-// [pyreon] Blocked unsafe href value: "javascript:alert('xss')"
+// [Pyreon] Blocked unsafe URL in "href" attribute: javascript:alert('xss')
 
 // These are safe:
 <a href="https://example.com">Safe link</a>
@@ -772,6 +794,11 @@ Pyreon blocks `javascript:` URIs (and `data:text/html`, script-bearing `data:ima
 ```
 
 `data:image/...` is a narrower, deliberate exception: on `src`/`poster` of an image-context tag (`<img>`, `<picture>`'s `<source>`, `<video poster>`, …) a raster `data:` URI, or an `image/svg+xml` one decoded and scanned for embedded `<script>`/event-handler content, is allowed through — this is what lets `@pyreon/zero`'s own `<Image>` blur/color placeholders (`data:image/webp;base64,…`) render at all. `data:text/html` and any other non-image `data:` scheme stay blocked everywhere.
+
+Two more details:
+
+- **`TrustedScriptURL`.** On a page that enforces Trusted Types, pass the trusted object to `<script src>`. Its text is checked like any other, and the object itself is what is written. Mounting parses markup, so such a page also needs a `default` policy with `createHTML`.
+- **SVG animation values are not URL attributes.** The guard does not read `values`, `from`, `to` and `by` of `<animate>` and `<set>`, also when `attributeName` is `href`. Do not build an animation from untrusted text. (The built-in sanitizer removes both elements.)
 
 ### innerHTML and dangerouslySetInnerHTML
 
@@ -783,6 +810,12 @@ The `innerHTML` prop is automatically sanitized **in the browser**:
 // Automatically sanitized -- safe (client-side)
 <div innerHTML={userContent} />
 ```
+
+It uses the first of these that is there:
+
+1. **Your sanitizer**, when one is registered with `setSanitizer`.
+2. **The browser's Sanitizer API** (`el.setHTML()`).
+3. **The built-in allowlist sanitizer** (below).
 
 **Server-side (SSR / SSG / streaming): `innerHTML` FAILS LOUD.** Its sanitizer is
 DOM-based (`DOMParser`) and cannot run in Node, so the server renderers throw a
@@ -798,22 +831,41 @@ stored/reflected XSS). If you need `innerHTML` on a server-rendered page:
 
 #### dangerouslySetInnerHTML (Raw)
 
-For trusted HTML content, use `dangerouslySetInnerHTML` with an `__html` property. In development mode, a warning is logged:
+For trusted HTML content, use `dangerouslySetInnerHTML` with an `__html` property:
 
 ```tsx
 // Raw HTML -- you own sanitization
 <div dangerouslySetInnerHTML={{ __html: trustedHtml }} />
 ```
 
+On a page that the server rendered, the browser keeps the HTML of the server and does not compare it, as in React. HTML that is different in the browser, such as the preview of a stored draft, appears with its next change. To show it at once, set it after the page is hydrated:
+
+```tsx
+const html = signal('')
+onMount(() => {
+  html.set(render(draft()))
+})
+
+return <div dangerouslySetInnerHTML={{ __html: html() }} />
+```
+
+#### outerHTML and outerText are not props
+
+Both replace the element itself, and a prop describes the element it is on. No renderer writes them, whether they come from JSX or from a spread object; in development mode the browser logs a warning. Use one of the content props above.
+
 ### HTML Sanitization
+
+| HTML goes through | Sanitized? |
+| --- | --- |
+| the `innerHTML` prop, in the browser | Yes, by the first sanitizer in the list above |
+| the `innerHTML` prop, on the server | Not rendered: the server renderers throw |
+| `sanitizeHtml(html)` | Yes, by your sanitizer or the built-in one |
+| `dangerouslySetInnerHTML` | **No**, in the browser and on the server. `setSanitizer` does not apply to it |
+| `<iframe srcdoc>`, `createTemplate(html)`, a write through a `ref` | **No** |
 
 #### sanitizeHtml
 
-The `sanitizeHtml` function sanitizes HTML strings using a three-tier strategy:
-
-1. **Custom sanitizer** (if set via `setSanitizer`) -- highest priority.
-2. **Browser Sanitizer API** (Chrome 105+) -- native, fast.
-3. **Built-in fallback** -- DOM-based allowlist sanitizer.
+The `sanitizeHtml` function returns a sanitized HTML string. It uses your sanitizer when one is registered with `setSanitizer`, and the built-in allowlist sanitizer otherwise. `@pyreon/vite-plugin` adds the built-in one to a module that uses the `innerHTML` prop; to call `sanitizeHtml` on its own, add `import '@pyreon/runtime-dom/sanitizer'` once, or it throws.
 
 `sanitizeHtml` is DOM-based, so it runs in the browser only. In a no-DOM
 environment (Node/SSR) with no custom sanitizer registered it **throws** with an
@@ -851,7 +903,7 @@ Safe tags include: `a`, `abbr`, `address`, `article`, `aside`, `b`, `blockquote`
 
 #### setSanitizer
 
-Override the built-in sanitizer with a custom one:
+Register your own sanitizer. The `innerHTML` prop and `sanitizeHtml` then use it in every browser, instead of the browser's Sanitizer API and the built-in one:
 
 ```ts
 import { setSanitizer } from '@pyreon/runtime-dom'
@@ -881,7 +933,7 @@ setSanitizer(null)
 import DOMPurify from "dompurify"
 setSanitizer((html) => DOMPurify.sanitize(html))
 
-// Now all innerHTML props go through DOMPurify
+// Now all innerHTML props go through DOMPurify (dangerouslySetInnerHTML does not)
 <div innerHTML={untrustedHtml} />
 ```
 
@@ -913,15 +965,15 @@ The class lifecycle follows a standard enter/leave pattern:
 
 **Enter:**
 
-1. `&#123;name&#125;-enter-from` and `&#123;name&#125;-enter-active` are added.
-2. Next animation frame: `&#123;name&#125;-enter-from` is removed, `&#123;name&#125;-enter-to` is added.
-3. On `transitionend` or `animationend`: `&#123;name&#125;-enter-active` and `&#123;name&#125;-enter-to` are removed.
+1. `{name}-enter-from` and `{name}-enter-active` are added.
+2. Next animation frame: `{name}-enter-from` is removed, `{name}-enter-to` is added.
+3. When everything the enter started [has finished](#when-a-transition-ends): `{name}-enter-active` and `{name}-enter-to` are removed.
 
 **Leave:**
 
-1. `&#123;name&#125;-leave-from` and `&#123;name&#125;-leave-active` are added.
-2. Next animation frame: `&#123;name&#125;-leave-from` is removed, `&#123;name&#125;-leave-to` is added.
-3. On `transitionend` or `animationend`: element is unmounted.
+1. `{name}-leave-from` and `{name}-leave-active` are added.
+2. Next animation frame: `{name}-leave-from` is removed, `{name}-leave-to` is added.
+3. When everything the leave started [has finished](#when-a-transition-ends): element is unmounted.
 
 ### CSS Transition Example
 
@@ -997,7 +1049,7 @@ The class lifecycle follows a standard enter/leave pattern:
 
 ### Appear on Mount
 
-Set `appear` to animate the element when it first renders:
+Set `appear` to animate the element when it first renders. An element that came from the server is on the page already, so it does not enter:
 
 ```tsx
 <Transition name="fade" show={() => true} appear>
@@ -1065,13 +1117,13 @@ If `show` flips back to `true` during a leave animation, Transition cancels the 
 | --------------- | --------------------------- | ------------------------------- | --------------------------------------- |
 | `name`          | `string`                    | `"pyreon"`                      | CSS class name prefix                   |
 | `show`          | `() => boolean`             | required                        | Reactive boolean controlling visibility |
-| `appear`        | `boolean`                   | `false`                         | Run enter animation on initial mount    |
-| `enterFrom`     | `string`                    | `&#123;name&#125;-enter-from`   | Override enter-from class               |
-| `enterActive`   | `string`                    | `&#123;name&#125;-enter-active` | Override enter-active class             |
-| `enterTo`       | `string`                    | `&#123;name&#125;-enter-to`     | Override enter-to class                 |
-| `leaveFrom`     | `string`                    | `&#123;name&#125;-leave-from`   | Override leave-from class               |
-| `leaveActive`   | `string`                    | `&#123;name&#125;-leave-active` | Override leave-active class             |
-| `leaveTo`       | `string`                    | `&#123;name&#125;-leave-to`     | Override leave-to class                 |
+| `appear`        | `boolean`                   | `false`                         | Run enter animation on initial mount (not for a server-rendered element) |
+| `enterFrom`     | `string`                    | `{name}-enter-from`   | Override enter-from class               |
+| `enterActive`   | `string`                    | `{name}-enter-active` | Override enter-active class             |
+| `enterTo`       | `string`                    | `{name}-enter-to`     | Override enter-to class                 |
+| `leaveFrom`     | `string`                    | `{name}-leave-from`   | Override leave-from class               |
+| `leaveActive`   | `string`                    | `{name}-leave-active` | Override leave-active class             |
+| `leaveTo`       | `string`                    | `{name}-leave-to`     | Override leave-to class                 |
 | `onBeforeEnter` | `(el: HTMLElement) => void` | --                              | Called before enter animation           |
 | `onAfterEnter`  | `(el: HTMLElement) => void` | --                              | Called after enter animation            |
 | `onBeforeLeave` | `(el: HTMLElement) => void` | --                              | Called before leave animation           |
@@ -1080,7 +1132,7 @@ If `show` flips back to `true` during a leave animation, Transition cancels the 
 ### Important Notes
 
 - **Child must be a DOM element**, not a component. If you pass a component as a child, a console warning is emitted. Wrap it in a `<div>` for animations to work.
-- Transition uses a `ref` injection to access the underlying DOM element. This is transparent -- you do not need to forward refs.
+- Transition uses a `ref` injection to access the underlying DOM element. This is transparent -- you do not need to forward refs, and the child's own `ref` still runs.
 - When `show` is `false`, the child is unmounted from the DOM (not just hidden). Use `KeepAlive` if you need to preserve state while hidden.
 
 ## TransitionGroup
@@ -1099,7 +1151,7 @@ function AnimatedList() {
       tag="ul"
       name="list"
       items={() => items()}
-      keyFn={(item) => item.id}
+      by={(item) => item.id}
       render={(item) => <li class="item">{item.id}</li>}
     />
   )
@@ -1125,6 +1177,10 @@ function AnimatedList() {
   transition: transform 300ms ease;
 }
 ```
+
+### When an item comes back while it leaves
+
+An item stays in the DOM until its leave animation ends. If the list gets it back before that, the leave stops and the same element enters again: it keeps its state and focus, and takes its place in the new order. `onBeforeEnter` and `onAfterEnter` run for it, `onAfterLeave` does not. `<Transition>` does the same when `show` flips back.
 
 ### How FLIP Move Animation Works
 
@@ -1178,7 +1234,7 @@ function AnimatedTodoList() {
         tag="ul"
         name="todo"
         items={() => items()}
-        keyFn={(item) => item.id}
+        by={(item) => item.id}
         render={(item) => (
           <li class="todo-item">
             {item.text}
@@ -1218,7 +1274,7 @@ function AnimatedTodoList() {
   tag="div"
   name="card"
   items={() => cards()}
-  keyFn={(card) => card.id}
+  by={(card) => card.id}
   render={(card) => <div class="card">{card.title}</div>}
   onBeforeEnter={(el) => {
     el.style.willChange = 'opacity, transform'
@@ -1247,15 +1303,15 @@ function AnimatedTodoList() {
 | `name`          | `string`                                       | `"pyreon"`                      | CSS class prefix                    |
 | `appear`        | `boolean`                                      | `false`                         | Animate items on initial mount      |
 | `items`         | `() => T[]`                                    | required                        | Reactive list source                |
-| `keyFn`         | `(item: T, index: number) => string \| number` | required                        | Stable key extractor                |
+| `by`         | `(item: T, index: number) => string \| number` | required                        | Stable key extractor                |
 | `render`        | `(item: T, index: number) => VNode`            | required                        | Render function for each item       |
-| `moveClass`     | `string`                                       | `&#123;name&#125;-move`         | Class applied during move animation |
-| `enterFrom`     | `string`                                       | `&#123;name&#125;-enter-from`   | Override enter-from class           |
-| `enterActive`   | `string`                                       | `&#123;name&#125;-enter-active` | Override enter-active class         |
-| `enterTo`       | `string`                                       | `&#123;name&#125;-enter-to`     | Override enter-to class             |
-| `leaveFrom`     | `string`                                       | `&#123;name&#125;-leave-from`   | Override leave-from class           |
-| `leaveActive`   | `string`                                       | `&#123;name&#125;-leave-active` | Override leave-active class         |
-| `leaveTo`       | `string`                                       | `&#123;name&#125;-leave-to`     | Override leave-to class             |
+| `moveClass`     | `string`                                       | `{name}-move`         | Class applied during move animation |
+| `enterFrom`     | `string`                                       | `{name}-enter-from`   | Override enter-from class           |
+| `enterActive`   | `string`                                       | `{name}-enter-active` | Override enter-active class         |
+| `enterTo`       | `string`                                       | `{name}-enter-to`     | Override enter-to class             |
+| `leaveFrom`     | `string`                                       | `{name}-leave-from`   | Override leave-from class           |
+| `leaveActive`   | `string`                                       | `{name}-leave-active` | Override leave-active class         |
+| `leaveTo`       | `string`                                       | `{name}-leave-to`     | Override leave-to class             |
 | `onBeforeEnter` | `(el: HTMLElement) => void`                    | --                              | Called before enter animation       |
 | `onAfterEnter`  | `(el: HTMLElement) => void`                    | --                              | Called after enter animation        |
 | `onBeforeLeave` | `(el: HTMLElement) => void`                    | --                              | Called before leave animation       |
@@ -1338,26 +1394,18 @@ function ExpensiveForm() {
   const name = signal('')
   const email = signal('')
   const bio = signal('')
-  const scrollPos = signal(0)
 
-  onMount(() => {
-    // This scroll position is preserved across tab switches
-    const el = document.querySelector('.form-container')
-    if (el) el.scrollTop = scrollPos.peek()
-    return undefined
-  })
-
-  return () => (
-    <div class="form-container" onScroll={(e) => scrollPos.set(e.currentTarget.scrollTop)}>
-      <input value={name()} onInput={(e) => name.set(e.currentTarget.value)} />
-      <input value={email()} onInput={(e) => email.set(e.currentTarget.value)} />
-      <textarea value={bio()} onInput={(e) => bio.set(e.currentTarget.value)} />
-    </div>
+  return (
+    <form>
+      <input aria-label="Name" value={name()} onInput={(e) => name.set(e.currentTarget.value)} />
+      <input aria-label="Email" value={email()} onInput={(e) => email.set(e.currentTarget.value)} />
+      <textarea aria-label="About you" value={bio()} onInput={(e) => bio.set(e.currentTarget.value)} />
+    </form>
   )
 }
 
-// When wrapped in KeepAlive, all form values, scroll position,
-// and signal state survive when the tab is switched away and back.
+// Inside KeepAlive the text stays in the fields when the user goes to
+// another tab and comes back.
 ```
 
 ### KeepAliveProps
@@ -1478,7 +1526,7 @@ function StaggeredList() {
       tag="ul"
       name="stagger"
       items={() => items()}
-      keyFn={(item, i) => i}
+      by={(item, i) => i}
       render={(item) => <li class="stagger-item">{item}</li>}
     />
   )
@@ -1525,6 +1573,46 @@ No configuration is needed -- the runtime checks the tag name against a built-in
 The description above is for `h()`/component-produced elements. When the compiler compiles a static DOM tree into `_tpl(html, bindFn)` (see [`@pyreon/compiler`'s template emission](/docs/compiler#pass-3-template-emission)), the template's HTML string is parsed via `<template>.innerHTML` — and the HTML parser only enters SVG foreign-content mode when it sees a literal `<svg>` tag. A template rooted at a BARE svg-namespace element with no `<svg>` wrapper (this happens when a `<svg>` parent has reactive `<For>` children, so it's not itself templatized, and each child `<g>`/`<path>` ends up as its OWN `_tpl` call) would otherwise clone inert `HTMLUnknownElement` nodes instead of real SVG. `_tpl()` detects this case and parses the HTML inside a synthetic `<svg>` wrapper before moving the children into the cached template, so this works correctly and needs no special handling on your part — but it's worth knowing that a `<g>`/`<path>`/etc. that never appears as a direct sibling of a literal `<svg>` in your JSX is the shape that exercises this path.
 :::
 
+### Tags that HTML and SVG share
+
+`<a>`, `<title>`, `<style>` and `<script>` exist in both. Pyreon builds each one for the parent it goes into, so the same component works in a `<div>` and in an `<svg>`.
+
+There is one exception: a link or a title that you keep in a variable or a list, or pass as a prop, and that shows more than fixed text and signals made in the same file. That is a prop, a `computed()`, a list item, a field of an object, the result of a function, or anything you import, also a signal. It is built for the place where its JSX stands, so outside an `<svg>` it is an HTML element. An `<svg>` does not show that, and the development build warns about it. Pass a function instead, and use it as it is, without calling it:
+
+```tsx
+import type { VNodeChild } from '@pyreon/core'
+
+function Icon(props: { title?: VNodeChild }) {
+  return (
+    <svg viewBox="0 0 24 24">
+      {props.title}
+      <circle cx="12" cy="12" r="9" />
+    </svg>
+  )
+}
+
+function Status(props: { label: string }) {
+  return <Icon title={() => <title>{props.label}</title>} />
+}
+
+function Nav(props: { home: string; pages: { url: string; name: string }[] }) {
+  const home = () => <a href={props.home}><text y="20">Home</text></a>
+  const pages = () =>
+    props.pages.map((page, i) => (
+      <a key={page.url} href={page.url}><text x={80 * (i + 1)} y="20">{page.name}</text></a>
+    ))
+
+  return (
+    <svg viewBox="0 0 400 30">
+      {home}
+      {pages}
+    </svg>
+  )
+}
+```
+
+The text of an SVG link stands in a `<text>`: `<a href="/">Home</a>` draws nothing in an `<svg>`, with or without Pyreon. HTML such as a `<span>` does not belong in an SVG link.
+
 ## Custom Elements
 
 When a DOM element tag contains a hyphen (e.g., `my-component`, `sl-button`), Pyreon treats it as a custom element. Each prop goes where the element can read it:
@@ -1532,6 +1620,7 @@ When a DOM element tag contains a hyphen (e.g., `my-component`, `sl-button`), Py
 - **A property** when the value is an object or a function, which an attribute would turn into `"[object Object]"`, and for any value when the element has a real property of that name: on its prototype (a declared setter receives numbers, strings and `null` too), or an own property its class made (a class field, an accessor defined in the constructor). A real property is only ever assigned, never deleted.
 - **An attribute** otherwise, so an element that reads `observedAttributes` sees it and its `attributeChangedCallback` fires. `null`, `undefined` and `false` remove it; `true` sets it empty. If an earlier object made Pyreon create an own property of that name, Pyreon deletes that property first, so the attribute keeps updating (`'a'` → `{…}` → `null` → `'b'`). It never deletes a property it did not create.
 - **Always an attribute** for a hyphenated name (`data-*`, `aria-*`, `camera-orbit`). The lowercase globals whose property is spelled differently (`tabindex` / `tabIndex`, `contenteditable` / `contentEditable`) are attributes too, since the element has no property of that exact name.
+- **As on every other element** for the attributes that all elements have (`title`, `id`, `hidden`, `translate`, `draggable`), when the element only inherits them: `translate="no"` is written as given, `title={undefined}` leaves no attribute, and `draggable={false}` writes the word `false`. A class that defines such a property itself (its own `title` or `hidden`) gets every value as it is, also an object or `false`.
 
 ```tsx
 // <my-chart> declares `points` and observes the `theme` attribute:
@@ -1544,9 +1633,26 @@ The rule is decided at every write. An element that is defined (upgraded) after 
 
 The rule is the same whether the compiler turns the element into a template or it goes through `h()`. A literal written in the JSX (`label="Total"`, `min={0}`) is part of a compiled template's HTML and arrives as an attribute, as it does in server-rendered HTML. Pass an expression when the element needs the value as a property.
 
-## Transition Timeout
+## When a Transition Ends
 
-CSS transitions have a 5-second safety timeout. If `transitionend` or `animationend` events never fire (due to missing CSS, display:none, or other edge cases), the transition completes automatically after 5 seconds. This prevents elements from being stuck in a transitioning state indefinitely.
+`<Transition>` and `<TransitionGroup>` ask the browser which CSS transitions and animations the phase started, on the element and inside it, and end the phase when all of them have finished. You do not pass a duration: delays, repeated keyframes and a child that moves longer than its parent are all waited for. An endless animation, such as a spinner, is not. So a long animation inside an entering element, such as a toast with a progress bar of 1.5 seconds, holds back `onAfterEnter` until it is over.
+
+If the phase started nothing, it ends in the next frame. That is the case without any CSS, with `display: none`, and for visitors with reduced motion when your CSS turns the animation off:
+
+```css
+@media (prefers-reduced-motion: reduce) {
+  .fade-enter-active,
+  .fade-leave-active {
+    transition: none;
+  }
+}
+```
+
+An enter or leave can be stopped before it ends, when the element goes or comes back in the meantime. Then its `onAfterEnter` or `onAfterLeave` does not run, and the callbacks of the other direction follow: `onBeforeLeave` and `onAfterLeave` after a stopped enter, `onBeforeEnter` and `onAfterEnter` after a stopped leave. Undo what `onBeforeEnter` set up in both `onAfterEnter` and `onBeforeLeave`. The one exception: when the whole component is unmounted in the middle, neither comes, so clean up in `onUnmount` as well.
+
+A callback that throws is logged and reported to your error handlers, and the element still appears or leaves.
+
+A browser without `getAnimations()` ends the phase at the first `transitionend` or `animationend`, after 5 seconds at most.
 
 ## Duplicate Key Production Guard
 
@@ -1604,7 +1710,10 @@ In production builds, duplicate `key` values in keyed lists emit a one-time cons
 | `_setChild` / `_setChildAt`             | One-time (non-reactive) child content set, used for statically-captured values in a template bind function                                          |
 | `_textSlot`                             | Resolve (or, when hydrating, adopt) a text node over a template's `<!>` placeholder                                                                  |
 | `_mountSlot` / `_mountChild`            | Mount a reactive/absorbed child into a template's placeholder or hole                                                                               |
-| `_applyProps` / `_bindSpread`           | Apply a (static or reactive) prop spread on a template's root element, wiring `ref` in addition to what `applyProps` does                            |
+| `_applyProps`                           | Apply an object spread on a template's root element, wiring `ref` in addition to what `applyProps` does                                              |
+| `_liveSpread`                           | An element with a call in a spread (`{...getInputProps()}`): the call is read again when a signal it read changes, and names come and go with it     |
+| `_lateNode`                             | An element that ends its attributes with a spread and has no template, as a child of a component: made when it is mounted, as `_tpl` with flag `1` does                     |
+| `_bindSpread`                           | The same for a template's root element, in code compiled before 0.60                                                                                 |
 | `_rsCollapse` family                    | The `@pyreon/rocketstyle` build-time collapse variants                                                                                               |
 | `mountChild`                            | The general mount dispatcher these compiled helpers build on                                                                                        |
 

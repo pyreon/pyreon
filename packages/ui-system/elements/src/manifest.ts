@@ -11,7 +11,7 @@ export default defineManifest({
   multiplatform: {
     tier: 'shared',
     rationale:
-      'Element→Stack, Text, and List (a keyed Stack of its rows: data + component + itemKey / valueName) lower via elements-native; the rich web-only surfaces (Overlay/Portal, List itemProps/wrapProps/wrapComponent) warn per-construct',
+      'Element→Stack, Text, and List (a keyed Stack of its rows: data + component + by / valueName) lower via elements-native; the rich web-only surfaces (Overlay/Portal, List itemProps/wrapProps/wrapComponent) warn per-construct',
   },
   features: [
     'Element — responsive flexbox block: direction / alignX / alignY / gap / block, beforeContent / afterContent slots, equalBeforeAfter (ResizeObserver-tracked)',
@@ -79,7 +79,7 @@ export default defineManifest({
       kind: 'component',
       signature: 'List(props: ListProps): VNodeChild',
       summary:
-        'The Iterator data API with an OPTIONAL container. By default it renders only the items, as a fragment — no wrapping element, so `tag` and every other Element prop are ignored. Pass `rootElement` to render the items inside an `Element` that receives the remaining props (`tag="ul"`, layout, `ref`). Render children directly OR drive it with `data` + a `component` renderer; for object data each entry\'s FIELDS are spread as the component\'s props (so `component={(p) => …}` reads `p.name`, not `p.item.name`). Inherits Iterator’s four typed overloads (Simple / Object / Children / Loose) and additionally blocks Element-only `label` / `content` props at the type level.',
+        'The Iterator data API with an OPTIONAL container. By default it renders only the items, as a fragment — no wrapping element, so `tag` and every other Element prop are ignored. Pass `rootElement` to render the items inside an `Element` that receives the remaining props (`tag="ul"`, layout, `ref`); `rootElement` itself is read once, at mount. Render children directly OR drive it with `data` + a `component` renderer; for object data each entry\'s FIELDS are spread as the component\'s props (so `component={(p) => …}` reads `p.name`, not `p.item.name`). Inherits Iterator’s four typed overloads (Simple / Object / Children / Loose) and additionally blocks Element-only `label` / `content` props at the type level.',
       example: `import { List } from "@pyreon/elements"
 
 const items = [{ id: 1, name: "Ada" }, { id: 2, name: "Linus" }]
@@ -129,10 +129,10 @@ const items = [{ id: 1, name: "Ada" }, { id: 2, name: "Linus" }]
       signature:
         'useOverlay(props?: Partial<UseOverlayProps>): { triggerRef, contentRef, active, align, alignX, alignY, showContent, hideContent, blocked, setBlocked, setUnblocked, setContentPosition, setupListeners, Provider }',
       summary:
-        'The positioning + interaction engine `Overlay` is built on, exposed for headless consumers. Returns `triggerRef` / `contentRef` (attach to the anchor + floating node), the `active` open-state signal, the resolved `align` accessor + `alignX` / `alignY` signals, `showContent` / `hideContent` (programmatic control), and `setContentPosition` (reposition when the content SIZE changes while open — async option lists). Options: `isOpen` (INITIAL open state only — seeds `active`, later changes are ignored), `openOn` (`click` | `hover` | `manual`) / `closeOn` (`click` | `clickOnTrigger` | `clickOutsideContent` | `hover` | `manual`), `type` (`dropdown` | `tooltip` | `popover` | `modal` | `custom`), `position` (`fixed` | …), `align` + `alignX` / `alignY` + `offsetX` / `offsetY`, `closeOnEsc`, `hoverDelay`, `throttleDelay`, `parentContainer`, `disabled`, `onOpen` / `onClose`. Focus management is built in: focus returns to the opener on close (all types), and `type: "modal"` additionally moves focus into the content on open and traps Tab / Shift+Tab within it (the WAI-ARIA dialog pattern — no extra wiring). Listeners auto-attach on mount (idempotent) — a hover overlay keeps open while the pointer is over its content (the content listeners re-bind as it mounts). SSR-safe: the internal positioning + focus helpers early-return under no-`window`.',
+        'The positioning + interaction engine `Overlay` is built on, exposed for headless consumers. Returns `triggerRef` / `contentRef` (attach to the anchor + floating node), the `active` open-state signal, the resolved `align` accessor + `alignX` / `alignY` signals, `showContent` / `hideContent` (programmatic control), and `setContentPosition` (reposition when the content SIZE changes while open — async option lists). Options: `isOpen` (INITIAL open state only — seeds `active`, later changes are ignored; `throttleMs` is read once too, every other option follows a changed value), `openOn` (`click` | `hover` | `manual`) / `closeOn` (`click` | `clickOnTrigger` | `clickOutsideContent` | `hover` | `manual`), `type` (`dropdown` | `tooltip` | `popover` | `modal` | `custom`), `position` (`fixed` | …), `align` + `alignX` / `alignY` + `offsetX` / `offsetY`, `closeOnEsc`, `hoverDelayMs`, `throttleMs`, `parentContainer`, `disabled`, `onOpen` / `onClose`. Focus management is built in: focus returns to the opener on close (all types), and `type: "modal"` additionally moves focus into the content on open and traps Tab / Shift+Tab within it (the WAI-ARIA dialog pattern — no extra wiring). Listeners auto-attach on mount (idempotent) — a hover overlay keeps open while the pointer is over its content (the content listeners re-bind as it mounts). SSR-safe: the internal positioning + focus helpers early-return under no-`window`.',
       example: `import { useOverlay } from "@pyreon/elements"
 
-const o = useOverlay({ openOn: "hover", type: "tooltip", hoverDelay: 150 })
+const o = useOverlay({ openOn: "hover", type: "tooltip", hoverDelayMs: 150 })
 // attach o.triggerRef to the anchor and o.contentRef to the floating layer;
 // read o.active() for open state; call o.showContent() / o.hideContent()`,
       mistakes: [
@@ -162,7 +162,7 @@ const o = useOverlay({ openOn: "hover", type: "tooltip", hoverDelay: 150 })
       kind: 'component',
       signature: 'Portal(props: PortalProps): VNodeChild',
       summary:
-        'Renders children OUTSIDE the parent DOM hierarchy — into a PER-INSTANCE wrapper element (default `<div>`, configurable via `tag`) created inside a `DOMLocation` (default `document.body`). Multiple Portals sharing a location each get their OWN wrapper so children never intermingle, which gives cleanup isolation when several modals / tooltips share a portal root.',
+        'Renders children OUTSIDE the parent DOM hierarchy — into a PER-INSTANCE wrapper element (default `<div>`, configurable via `tag`) created inside a `DOMLocation` (default `document.body`). `tag` and `DOMLocation` are read once, at mount. Multiple Portals sharing a location each get their OWN wrapper so children never intermingle, which gives cleanup isolation when several modals / tooltips share a portal root.',
       example: `import { Portal } from "@pyreon/elements"
 
 <Portal>
@@ -201,9 +201,9 @@ const users = [{ id: 1, name: "Ada" }, { id: 2, name: "Linus" }]
     {
       name: 'Util',
       kind: 'component',
-      signature: 'Util(props: { children: VNodeChild; className?: string | string[]; style?: object }): VNodeChild',
+      signature: 'Util(props: { children: VNodeChild; className?: ClassValue | (() => ClassValue); style?: object }): VNodeChild',
       summary:
-        'Injects a `className` and/or inline `style` into its CHILD, adding NO DOM node of its own — it CLONES the child (via core `render`) with the merged props. Use it to stamp a class or inline style onto a child you do not otherwise control (a component that forwards to a single DOM node) without introducing an extra wrapper element. Reactive: a getter-shaped `className={cls()}` re-reads per change. It is NOT an Element-family layout node — it has no `tag` / `direction` / `alignX` / `alignY` / `gap`.',
+        'Injects a `className` and/or inline `style` into its CHILD, adding NO DOM node of its own — it CLONES the child (via core `render`) with the merged props. Use it to stamp a class or inline style onto a child you do not otherwise control (a component that forwards to a single DOM node) without introducing an extra wrapper element. Reactive: `className={cls()}` and `style={css()}` follow; the child itself is read once. It is NOT an Element-family layout node — it has no `tag` / `direction` / `alignX` / `alignY` / `gap`.',
       example: `import { Util } from "@pyreon/elements"
 
 // No wrapper div — the child gets the class/style merged in:

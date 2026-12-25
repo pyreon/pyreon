@@ -73,7 +73,7 @@ export interface CrdtDoc {
    */
   transact(fn: () => void, origin?: CrdtOrigin): void
   /** Tear down the document and detach all observers. Idempotent. */
-  destroy(): void
+  dispose(): void
 }
 
 /**

@@ -1,6 +1,7 @@
 /** @jsxImportSource @pyreon/core */
 import { _rp, h, provide } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
+import { query } from '@pyreon/test-utils'
 import { flush, mountInBrowser } from '@pyreon/test-utils/browser'
 import { afterEach, describe, expect, it } from 'vitest'
 import { css } from '../css'
@@ -37,6 +38,25 @@ describe('@pyreon/styler in real browser', () => {
     // sheet object and breaks subsequent insertRule calls. Cache is
     // independent and safe to clear.
     sheet.clearCache()
+  })
+
+  it('sheet.clearAll() keeps `keyframes`: an animation goes on, and one can start afterwards', () => {
+    const move = keyframes`from { margin-left: 100px; } to { margin-left: 300px; }`
+    const css = `${move} 10s linear -5s paused`
+    const { container, unmount } = mountInBrowser([h('i', { style: { animation: css } }), h('b', {})])
+    const [running, later] = Array.from(container.children) as HTMLElement[]
+    const animation = running!.getAnimations()[0]
+    expect(getComputedStyle(running!).marginLeft).toBe('200px')
+    sheet.clearAll()
+    later!.style.animation = css
+    expect(getComputedStyle(running!).marginLeft).toBe('200px')
+    expect(running!.getAnimations()).toEqual([animation])
+    expect(getComputedStyle(later!).marginLeft).toBe('200px')
+    // The same definition again, as when its module runs a second time: still one rule.
+    const count = sheet.ruleCountForTest()
+    expect(String(keyframes`from { margin-left: 100px; } to { margin-left: 300px; }`)).toBe(move.name)
+    expect(sheet.ruleCountForTest()).toBe(count)
+    unmount()
   })
 
   it('mounts a styled div with the generated class applied to the DOM', () => {
@@ -288,6 +308,25 @@ describe('@pyreon/styler in real browser', () => {
     const el = container.querySelector<HTMLDivElement>('#noattr')!
     expect(el.hasAttribute('innerref')).toBe(false)
     expect(el.hasAttribute('innerRef')).toBe(false)
+    unmount()
+  })
+
+  it('a component keeps its class when the one around it has the same CSS for a while', () => {
+    const styles = { own: { css: 'color: rgb(201, 11, 21);' }, same: { css: 'color: rgb(11, 21, 201);' } }
+    const state = signal<keyof typeof styles>('own')
+    const Inner = styled('i', { layer: 'elements' })`color: rgb(11, 21, 201);`
+    const Outer = styled(Inner, { layer: 'rocketstyle' })`${(p) => (p.$rocketstyle as { css: string }).css}`
+
+    const { container, unmount } = mountInBrowser(h(Outer, { $rocketstyle: () => styles[state()] }))
+    const el = query(container, 'i')
+    const read = () => [[...el.classList].sort(), getComputedStyle(el).color]
+    const before = read()
+    expect(before[1]).toBe('rgb(201, 11, 21)')
+
+    state.set('same')
+    expect(getComputedStyle(el).color).toBe('rgb(11, 21, 201)')
+    state.set('own')
+    expect(read()).toEqual(before)
     unmount()
   })
 })

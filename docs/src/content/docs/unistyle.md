@@ -395,7 +395,7 @@ init({ cssVariables: true })
 // or: init({ cssVariables: { prefix: 'app', attribute: 'data-mode' } })
 ```
 
-With the flag on, `PyreonUI` generates + injects the variables automatically, provides the var-leaf theme tree to every consumer, and renders a layout-neutral `display: contents` wrapper carrying the mode attribute — a dark/light flip becomes a single attribute write (no re-resolution, no className changes), and rocketstyle's component-level `mode(a, b)` pairs become hashed var pairs resolved by the cascade. Set the flag at app boot, before the first render. One caveat: under the flag, `mode(a, b)` values should be unit-complete strings (`mode('8px', '12px')`) — pairs are emitted verbatim into CSS, so numeric values warn in dev.
+With the flag on, `PyreonUI` generates + injects the variables automatically, provides the var-leaf theme tree to every consumer, and writes the mode attribute to `<html>` (a nested provider scopes its theme and mode with a layout-neutral `display: contents` wrapper) — a dark/light flip becomes a single attribute write (no re-resolution, no className changes), and rocketstyle's component-level `mode(a, b)` pairs become hashed var pairs resolved by the cascade. Set the flag at app boot, before the first render. One caveat: under the flag, `mode(a, b)` values should be unit-complete strings (`mode('8px', '12px')`) — pairs are emitted verbatim into CSS, so numeric values warn in dev.
 
 ### Pass-through contract
 

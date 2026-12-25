@@ -139,6 +139,39 @@ describe('required-check-autoheal — decision', () => {
     expect(c.rerun).toBe(0)
   })
 
+  // The required iOS check is a fail-closed aggregator over two macOS shards: a
+  // not-acquired shard fails it by design, so it must not block the heal.
+  const IOS_AGG = 'iOS — xcodebuild (Simulator SDK)'
+  it('heals a not-acquired iOS shard whose aggregator failed because of it', async () => {
+    const c = await run({
+      jobs: [ok(1, 'iOS shard a'), unstarted(2, 'iOS shard b'), failed(3, IOS_AGG)],
+      annotations: { 2: [NOT_ACQUIRED] },
+    })
+    expect(c.rerun).toBe(1)
+    expect(c.comments[0]).toContain('`iOS shard b`')
+  })
+
+  it('does not heal the iOS aggregator when a shard genuinely failed', async () => {
+    const c = await run({
+      jobs: [failed(1, 'iOS shard a'), unstarted(2, 'iOS shard b'), failed(3, IOS_AGG)],
+      annotations: { 2: [NOT_ACQUIRED] },
+    })
+    expect(c.rerun).toBe(0)
+  })
+
+  it('does not heal an iOS aggregator failure with no unstarted job behind it', async () => {
+    const c = await run({ jobs: [ok(1, 'iOS shard a'), failed(3, IOS_AGG)] })
+    expect(c.rerun).toBe(0)
+  })
+
+  it('does not treat any other failed job as an aggregator', async () => {
+    const c = await run({
+      jobs: [unstarted(2, 'iOS shard b'), failed(3, 'Android — gradlew assembleDebug')],
+      annotations: { 2: [NOT_ACQUIRED] },
+    })
+    expect(c.rerun).toBe(0)
+  })
+
   it('does not heal a cancelled job that ran steps', async () => {
     const c = await run({ jobs: [{ id: 2, name: 'macos', conclusion: 'cancelled', steps: [{}] }] })
     expect(c.rerun).toBe(0)

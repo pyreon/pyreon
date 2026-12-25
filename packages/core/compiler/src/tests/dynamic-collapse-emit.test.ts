@@ -3,7 +3,7 @@
  * half: `tryRocketstyleCollapse` falls through to `tryDynamicCollapse`
  * when BOTH the full and the `on*`-handler-partial paths bail. Emits
  * `__rsCollapseDyn(html, [stride-2 classes], () => cond ? 0 : 1, () =>
- * __pyrMode() === "dark")` consumed by PR 1's runtime helper `_rsCollapseDyn`
+ * __pyrCtx(__pyrUi)().mode === "dark")` consumed by PR 1's runtime helper `_rsCollapseDyn`
  * (#765).
  *
  * Mirrors the existing `partial-collapse-emit.test.ts` harness exactly
@@ -49,7 +49,7 @@ function collapseOpt(
     collapseRocketstyle: {
       candidates: new Set(candidates),
       sites: new Map(Object.entries(sites)),
-      mode: { name: 'useMode', source: '@pyreon/ui-core' },
+      modeContext: { name: 'context', source: '@pyreon/ui-core' },
     },
   }
 }
@@ -72,9 +72,21 @@ describe('compiler — dynamic-prop collapse emission (PR 3, ternary-of-two-lite
     expect(code).toContain(
       '__rsCollapseDyn("<button>Save</button>", ' +
         '["pyr-pri-L","pyr-pri-D","pyr-sec-L","pyr-sec-D"], ' +
-        '() => (isPrimary) ? 0 : 1, ' +
-        '() => __pyrMode() === "dark")',
+        // A plain condition is taken where the JSX stands: the button is built at its mount.
+        '((__v0) => () => __v0 ? 0 : 1)(isPrimary), ' +
+        '() => __pyrCtx(__pyrUi)().mode === "dark")',
     )
+  })
+
+  it.each([
+    ['a live condition', 'const x = <Button state={on() ? "primary" : "secondary"}>Go</Button>', '() => (on()) ? 0 : 1'],
+    ['the root of a component', 'const App = (p) => <Button state={mode ? "primary" : "secondary"}>Go</Button>', '() => (mode) ? 0 : 1'],
+    ['a constant', 'const on = 1 > 2; const x = <Button state={on ? "primary" : "secondary"}>Go</Button>', '() => (on) ? 0 : 1'],
+  ])('reads it when it runs: %s', (_, src, index) => {
+    const key = (state: string) => rocketstyleCollapseKey('Button', { state }, 'Go')
+    const { code } = transformJSX(src, 'A.tsx', collapseOpt(['Button'], { [key('primary')]: PRIMARY, [key('secondary')]: SECONDARY }))
+    expect(code).toContain(`${index}, () => __pyrCtx(__pyrUi)().mode === "dark")`)
+    expect(code).not.toContain('__v0')
   })
 
   it('imports the _rsCollapseDyn helper (and NOT the full / H helpers when not used)', () => {
@@ -110,7 +122,7 @@ describe('compiler — dynamic-prop collapse emission (PR 3, ternary-of-two-lite
     expect(code).toContain('__rsSheet.injectRules(')
   })
 
-  it('preserves complex cond source verbatim (paren-wrapped for safe re-emission)', () => {
+  it('preserves complex cond source verbatim', () => {
     const truthyKey = rocketstyleCollapseKey('Btn', { state: 'primary' }, 'Hi')
     const falsyKey = rocketstyleCollapseKey('Btn', { state: 'danger' }, 'Hi')
     const src = 'const x = <Btn state={user.role === "admin" ? "primary" : "danger"}>Hi</Btn>'
@@ -122,9 +134,7 @@ describe('compiler — dynamic-prop collapse emission (PR 3, ternary-of-two-lite
         [falsyKey]: { ...SECONDARY, lightClass: 'pyr-dng-L', darkClass: 'pyr-dng-D' },
       }),
     )
-    // The paren-wrap (`(user.role === "admin")`) keeps the cond a single
-    // expression — same shape as the on*-handler emit re-emits arrow bodies.
-    expect(code).toContain('() => (user.role === "admin") ? 0 : 1')
+    expect(code).toContain('((__v0) => () => __v0 ? 0 : 1)(user.role === "admin")')
   })
 
   // ── Conservative-bail discipline ───────────────────────────────────────

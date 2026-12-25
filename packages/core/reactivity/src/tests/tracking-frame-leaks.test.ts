@@ -8,10 +8,14 @@
  * never made: an unrelated write then re-ran it (a structural boundary would
  * remount). Two cases pin behaviour that was already right (a static `_bind`
  * re-settling itself, an effect's own error handler).
+ *
+ * The flush of a write is such a place too, when the write is made in a FIRST run
+ * (no batch is open there, so the flush comes in the middle of it). What it runs
+ * without a frame of its own: a `_bind`, a listener, a direct updater, an `equals`.
  */
 import { afterEach, describe, expect, it } from 'vitest'
-import { _bind } from '../effect'
-import { computed, effect, effectScope, onCleanup, setErrorHandler, signal } from '../index'
+import { _bind, renderEffect } from '../effect'
+import { batch, computed, effect, effectScope, onCleanup, type Signal, setErrorHandler, signal } from '../index'
 
 afterEach(() => {
   setErrorHandler(() => {})
@@ -99,7 +103,7 @@ describe('no tracking-frame leak into the enclosing run', () => {
     let runs = 0
     effect(() => {
       runs++
-      if (go() === 1) scope.stop()
+      if (go() === 1) scope.dispose()
     })
     go.set(1)
     expect(runs).toBe(2)
@@ -120,4 +124,47 @@ describe('no tracking-frame leak into the enclosing run', () => {
     a.set(2)
     expect(runs).toBe(1)
   })
+})
+
+describe('what a write starts does not link its reads to the run that wrote', () => {
+  type Source = Signal<number>
+  const READERS: [string, (a: Source, b: Source) => unknown][] = [
+    ['a `_bind`', (a, b) => _bind(() => void (a() + b()))],
+    ['a listener', (a, b) => a.subscribe(() => void b())],
+    ['a direct updater', (a, b) => a.direct(() => void b())],
+    [
+      'the `equals` of a computed',
+      (a, b) => {
+        const c = computed(() => a(), { equals: (x, y) => b() < 0 || x === y })
+        effect(() => void c())
+      },
+    ],
+  ]
+  const RUNS: [string, (fn: () => void) => unknown][] = [
+    ['effect()', (fn) => effect(fn)],
+    ['renderEffect()', (fn) => renderEffect(fn)],
+    ['a `_bind`', (fn) => _bind(fn)],
+    ['a computed', (fn) => computed(fn)()],
+  ]
+  const WRITES: [string, (a: Source) => void][] = [
+    ['set()', (a) => a.set(1)],
+    ['batch()', (a) => batch(() => a.set(1))],
+    ['trigger()', (a) => a.trigger()],
+  ]
+
+  for (const [reader, read] of READERS) {
+    for (const [runner, run] of RUNS) {
+      it.each(WRITES)(`${reader}, written in the first run of ${runner} with %s`, (_how, write) => {
+        for (const readers of [1, 2]) {
+          const [a, b] = [signal(0), signal(0)]
+          for (let i = 0; i < readers; i++) read(a, b)
+          const before = b.debug().subscriberCount
+          run(() => write(a))
+          // The readers may follow `b`; the run that wrote does not.
+          const own = reader === 'a `_bind`' ? readers : 0
+          expect([before, b.debug().subscriberCount]).toEqual([own, own])
+        }
+      })
+    }
+  }
 })

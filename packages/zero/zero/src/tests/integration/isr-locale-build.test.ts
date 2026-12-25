@@ -18,6 +18,7 @@ import { cpSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { allowSecondCopyOfRegistered } from '@pyreon/reactivity'
 import pyreon from '@pyreon/vite-plugin'
 import { build } from 'vite'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -54,8 +55,9 @@ beforeAll(async () => {
     build: { outDir: 'dist-isr', emptyOutDir: true },
   })
   // The test process already loaded @pyreon/* from src (for the build); the
-  // built bundle carries its own copy.
+  // built bundle carries its own copy, which is expected, as in a prerender.
   process.env.PYREON_SINGLE_INSTANCE = 'silent'
+  allowSecondCopyOfRegistered({ rebind: true })
   const mod = (await import(pathToFileURL(join(DIST, 'server', 'entry-server.js')).href)) as {
     default: (req: Request) => Promise<Response>
   }
@@ -84,7 +86,7 @@ describe('built ISR app from the create-zero template', () => {
       [200, 'MISS', PAGE_CC],
       [200, 'HIT', PAGE_CC],
     ])
-    // The template's own middleware still runs on the HIT.
+    // The default security headers are on the HIT too: added per answer, outside the cache.
     expect(second.headers.get('x-content-type-options')).toBe('nosniff')
   })
 
@@ -95,10 +97,10 @@ describe('built ISR app from the create-zero template', () => {
         302,
         '/de/',
         'private, no-store',
-        // The template's `varyEncoding()` reaches every answer, this redirect included (#5179).
-        'Accept-Language, Cookie, Accept-Encoding',
+        // No `Accept-Encoding`: a redirect has no body to compress.
+        'Accept-Language, Cookie',
       ])
-      // So do its security headers (#5179).
+      // The security headers reach every answer, this redirect included (#5179).
       expect(res.headers.get('x-content-type-options')).toBe('nosniff')
     }
   })

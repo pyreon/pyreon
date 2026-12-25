@@ -1,7 +1,9 @@
+import { execFileSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync, readFileSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { createIgnoreFilter } from '../config/ignore'
 import { lint, listRules } from '../lint'
 
 function makeTmp(): string {
@@ -23,6 +25,74 @@ describe('lint() — high-level API', () => {
     write(dir, 'node_modules/x.ts', `export const skip = 1\n`) // skipped via isHiddenOrVendor
     const result = lint({ paths: [dir] })
     expect(result.files.length).toBeGreaterThanOrEqual(2)
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('lints src/lib/ and skips the lib/ and dist/ a package builds (#5368)', () => {
+    const dir = makeTmp()
+    write(dir, 'package.json', '{ "name": "app" }')
+    for (const file of ['src/lib/env.ts', 'lib/index.js', 'dist/index.js']) write(dir, file, 'export const x = 1\n')
+    const files = lint({ paths: [dir] }).files.map((f) => f.filePath.slice(dir.length + 1))
+    expect(files).toEqual(['src/lib/env.ts'])
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('lints src/lib/ beside a src/package.json that only sets how Node loads src/', () => {
+    const dir = makeTmp()
+    write(dir, 'package.json', '{ "name": "app" }')
+    write(dir, 'src/package.json', '{ "type": "module" }')
+    for (const file of ['src/lib/env.ts', 'lib/index.js']) write(dir, file, 'export const x = 1\n')
+    const files = lint({ paths: [dir] }).files.map((f) => f.filePath.slice(dir.length + 1))
+    expect(files).toEqual(['src/lib/env.ts'])
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('a `!pattern` in one ignore file does not undo the other', () => {
+    const dir = makeTmp()
+    write(dir, '.gitignore', '!notes.ts\n')
+    write(dir, '.pyreonlintignore', 'notes.ts\n')
+    expect(createIgnoreFilter(dir)(join(dir, 'notes.ts'))).toBe(true)
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  // git itself says which of these files each `.gitignore` excludes.
+  it.each([
+    ['lib', '!src/lib'],
+    ['lib/', '!src/lib/'],
+    ['*.gen.ts', '!src/'],
+    ['*', '!*/', '!*.ts'],
+    ['/out', 'src/out/', '!src/out/keep.ts'],
+    ['src/**', '!src/lib', '!src/lib/a.ts'],
+    ['**/lib/*.ts', '!lib/a.ts'],
+    ['src/lib', 'a.?s'],
+    ['.*', 'out/**/a.ts', '# lib', '', '!a.ts'],
+  ])('ignores the same files as git: %s %s', (...patterns) => {
+    const dir = makeTmp()
+    execFileSync('git', ['init', '-q'], { cwd: dir })
+    write(dir, '.gitignore', `${patterns.join('\n')}\n`)
+    const folders = ['', 'lib/', 'out/', 'src/', 'src/lib/', 'src/out/', 'src/lib/deep/', 'apps/web/src/lib/']
+    const files = folders.flatMap((folder) => ['a.ts', 'a.gen.ts', 'keep.ts', 'b.js'].map((name) => folder + name))
+    for (const file of files) write(dir, file, '')
+    const kept = execFileSync('git', ['ls-files', '-z', '--others', '--exclude-standard'], { cwd: dir, encoding: 'utf8' })
+    const isIgnored = createIgnoreFilter(dir)
+
+    expect(files.filter((file) => !isIgnored(join(dir, file))).sort()).toEqual(
+      kept.split('\0').filter((file) => files.includes(file)).sort(),
+    )
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it.each([
+    [['*', '!*/', '!*.ts'], ['a.ts', 'src/a.ts', 'src/out/a.ts']],
+    [['out/'], ['a.ts', 'src/a.ts', 'src/a.tsx']],
+  ])('the folder walk follows the patterns %j', (patterns, expected) => {
+    const dir = makeTmp()
+    for (const file of ['a.ts', 'src/a.ts', 'src/a.tsx', 'src/out/a.ts']) write(dir, file, 'export const x = 1\n')
+    write(dir, '.gitignore', `${patterns.join('\n')}\n`)
+    const cwd = vi.spyOn(process, 'cwd').mockReturnValue(dir)
+    const files = lint({ paths: [dir] }).files.map((file) => file.filePath.slice(dir.length + 1))
+    cwd.mockRestore()
+    expect(files.sort()).toEqual(expected)
     rmSync(dir, { recursive: true, force: true })
   })
 

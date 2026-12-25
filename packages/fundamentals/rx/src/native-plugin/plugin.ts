@@ -116,7 +116,14 @@ function recognizeCall(
     if ((imported !== 'rx' && imported !== '*') || !state.reference(obj, RX_PLUGIN_NAME, imported))
       return undefined
     const prop = callee.property as AnyNode | undefined
-    if (callee.computed || prop?.type !== 'Identifier') return null
+    if (callee.computed || prop?.type !== 'Identifier') {
+      if (!state.reported.has(callee)) {
+        state.reported.add(callee)
+        ctx.report(`\`${obj.name as string}[…]\` picks the rx method at run time, and native code calls each method by name: write \`${obj.name as string}.<method>(…)\` with the method named instead.`)
+      }
+
+      return null
+    }
     methodName = prop.name as string | undefined
     namespaceForm = true
   } else if (callee?.type === 'Identifier') {

@@ -165,6 +165,12 @@ describe('native-audit — walker + declaration shapes', () => {
     expect(auditNative(t.root).summary.multiplatformFiles).toBe(1)
   })
 
+  it('reads src/lib/: only a lib/ beside the manifest is build output (#5368)', () => {
+    const t = makeTree('native', 'package.json')
+    t.write('src/lib/a.tsx', `import { Stack } from '@pyreon/primitives'\n`)
+    expect(auditNative(t.root).summary.multiplatformFiles).toBe(1)
+  })
+
   it('names an anonymous default-exported class `<anonymous>`', () => {
     const t = makeTree('native', 'package.json')
     t.write(

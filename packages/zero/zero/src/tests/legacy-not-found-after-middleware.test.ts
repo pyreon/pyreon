@@ -5,13 +5,12 @@
  * got the 404 page, and the page itself got no security headers (#5067
  * review, probeNF). The fallback now runs after the whole chain, only for a
  * GET/HEAD that reaches the page render and matches no route, in the bare
- * composition and under an outer `createISRHandler` alike.
+ * composition and behind the page cache alike.
  */
 import { h } from '@pyreon/core'
 import type { Middleware } from '@pyreon/server'
 import { describe, expect, it } from 'vitest'
 import { createServer } from '../entry-server'
-import { createISRHandler } from '../isr'
 
 const routes = [{ path: '/q', component: () => h('p', null, 'q') }]
 const apiRoutes = [{ pattern: '/api/ping', module: { GET: () => new Response('pong') } }]
@@ -21,12 +20,13 @@ const mw: Middleware = (ctx) => {
   if (ctx.url.pathname === '/mw-api') return new Response('mw-pong')
 }
 
-const make = () => createServer({ routes, apiRoutes, middleware: [mw], notFoundComponent: () => h('p', null, 'NF'), config: { mode: 'ssr', ssr: { mode: 'string' } } })
+const make = (mode: 'ssr' | 'isr') =>
+  createServer({ routes, apiRoutes, middleware: [mw], notFoundComponent: () => h('p', null, 'NF'), config: { mode, ssr: { mode: 'string' } } })
 
 describe('the legacy notFoundComponent runs after middleware', () => {
   it.each([
-    ['bare createServer', () => make()],
-    ['createISRHandler(createServer(...))', () => createISRHandler(make(), { revalidate: 60 })],
+    ["mode: 'ssr'", () => make('ssr')],
+    ["mode: 'isr'", () => make('isr')],
   ])('%s: API routes, middleware answers and POSTs are not the 404 page; an unknown page is, with the middleware headers', async (_label, build) => {
     const app = build()
     const seen: string[] = []

@@ -11,6 +11,7 @@
  */
 import { computed } from '@pyreon/reactivity'
 import { createUniqueId } from '@pyreon/core'
+import { _isVNodeLike } from '@pyreon/core/internal'
 import type { WorkbenchControl } from '../../catalog'
 import * as C from '../../components'
 import type { WorkbenchModel } from '../../model'
@@ -37,7 +38,7 @@ export function describeLockedValue(value: unknown): string {
   if (typeof value === 'function') return 'ƒ render function'
   if (Array.isArray(value)) return `[${value.length} item${value.length === 1 ? '' : 's'}]`
   if (value && typeof value === 'object') {
-    if ('type' in value && 'props' in value) return '<element>'
+    if (_isVNodeLike(value)) return '<element>'
     let json = ''
     try {
       json = JSON.stringify(value)

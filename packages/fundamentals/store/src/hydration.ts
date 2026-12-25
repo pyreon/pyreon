@@ -20,7 +20,8 @@
 // exactly once (boot-time one-shot); a later `resetStore` + re-create starts
 // from the store's own `setup()` initial values, not stale boot state.
 
-import { _consumeTransfer } from '@pyreon/reactivity/internal'
+import { _consumeTransfer, _holds, TRANSFER_SSR } from '@pyreon/reactivity/internal'
+import { _notifyChange } from './devtools-bus'
 import { isObjectLiteral } from './plain-object'
 import { getRegistry } from './registry'
 
@@ -39,19 +40,17 @@ interface HydratableStore {
 let _hydrationData: Record<string, Record<string, unknown>> | null = null
 
 /**
- * Every store carries its `ssr` option under this key. It is the store's half
- * of the contract with `@pyreon/server`'s page writer, which walks the
- * request's store registry itself: an entry with `[SSR]: true` sends its
- * `state`, one with `false` is never sent (and never seeded from server
- * state), and an entry without the key comes from an `@pyreon/store` older
- * than that contract, whose state the writer gets through the old
- * `__PYREON_DEHYDRATE_STORES__` bridge instead.
+ * Every store carries its `ssr` option under this key: the store's half of the
+ * contract with `@pyreon/server`'s page writer, which gets the request's
+ * registry from the producer in `./registry`. A store with `[SSR]: true` sends
+ * its `state`; one with `false` is never sent, and never seeded from server
+ * state.
  */
-export const SSR = Symbol.for('pyreon.ssr')
+export const SSR: typeof TRANSFER_SSR = TRANSFER_SSR
 
-/** Whether `api` is a store declared `{ ssr: false }`. */
+/** Whether `api` is a store declared `{ ssr: false }` (or, in untyped code, anything but `true`). */
 function ssrExcluded(api: unknown): boolean {
-  return (api as { [SSR]?: boolean })[SSR] === false
+  return (api as { [SSR]?: boolean })[SSR] !== true
 }
 
 /**
@@ -181,9 +180,9 @@ export function consumeHydration(id: string, api: HydratableStore): void {
 
 // ─── The transfer channel (server → browser) ─────────────────────────────────
 //
-// `@pyreon/server` writes the request's store state into the page itself (it
-// walks the store registry, see `SSR` above): per top-level FIELD, only what
-// changed since its previous write. `hydrateStores` merges and patches per
+// `@pyreon/server` writes the request's store state into the page itself (the
+// producer in `./registry` gives it the registry): per top-level FIELD, only
+// what changed since its previous write. `hydrateStores` merges and patches per
 // field, so a late script never resets a field the visitor changed.
 //
 // Browser: this module applies the page's store state itself — what is
@@ -192,6 +191,15 @@ export function consumeHydration(id: string, api: HydratableStore): void {
 // later. The client entries call nothing, so an app without stores carries
 // none of it.
 _consumeTransfer('store', hydrateStores)
+
+// `resetScope()` ends the user's stores, also the state of those not made yet.
+_holds((kit) => {
+  // Before the page starts, that state is what the server wrote into this document, for whoever is signed in now.
+  if (kit.beforeStart) return
+  _hydrationData = null
+  kit.instances(getRegistry())
+  kit.last.push(_notifyChange)
+})
 
 /** @internal test-only — clear the hydration stash for cross-test isolation. */
 export function __clearStoreHydrationForTesting(): void {

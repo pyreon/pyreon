@@ -16,8 +16,10 @@ import {
   CAMEL_SVG_TAGS,
   camelSvgRows,
   camelSvgTree,
+  SVG_ATTR_SSR,
   SVG_ROWS_DATA,
   SVG_ROWS_SSR,
+  svgAttrTree,
 } from './_svg-camelcase-cases'
 
 const COMPILED_SRC = `export const App = () => (
@@ -82,6 +84,9 @@ describe('camelCase SVG hydration — emitted shapes', () => {
         ),
       ),
     ).toBe(SVG_ROWS_SSR)
+    for (const kind of ['real', 'unknown'] as const) {
+      expect(await renderToString(svgAttrTree(kind, () => '0 0 1 1'))).toBe(SVG_ATTR_SSR[kind])
+    }
   })
 
   it('transformJSX emits the literal template the browser spec adopts', () => {

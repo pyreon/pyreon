@@ -1,5 +1,7 @@
 import { isClient, signal } from '@pyreon/reactivity'
+import { _lasting } from '@pyreon/reactivity/internal'
 
+import { browserOnly } from './browser-only'
 import { warnIfInsecureContext } from './secure-context'
 import { onHookCleanup } from './lifecycle'
 
@@ -51,6 +53,10 @@ export type AudioRecorderControls = {
  * ```
  */
 export function useAudioRecorder(): AudioRecorderControls {
+  return _lasting(useAudioRecorder, null, makeAudioRecorder)
+}
+
+function makeAudioRecorder(): AudioRecorderControls {
   const recording = signal(false)
   const error = signal('')
 
@@ -91,7 +97,7 @@ export function useAudioRecorder(): AudioRecorderControls {
   if (isClient) onHookCleanup(teardown)
 
   return {
-    supported,
+    supported: browserOnly(supported),
     recording,
     error,
 

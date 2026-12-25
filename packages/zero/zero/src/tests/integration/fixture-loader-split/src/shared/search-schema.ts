@@ -1,4 +1,4 @@
-// Referenced by `validateSearch`: belongs with it in the entry graph.
+// Referenced by `search`: belongs with it in the entry graph.
 export function clampPage(raw: string | undefined): number {
   if (raw === 'SEARCH_SCHEMA_MARKER') return 1
   const n = Number(raw ?? '1')

@@ -19,8 +19,8 @@ const subs = (s: unknown): number => (s as Debuggable).debug().subscriberCount
 /** An `async function` component, typed for `h()` (which takes sync components). */
 const asyncComp = (fn: () => Promise<VNodeChild>): ComponentFn => fn as unknown as ComponentFn
 
-async function drain(stream: ReadableStream<string>): Promise<string> {
-  const reader = stream.getReader()
+async function drain(stream: ReadableStream<Uint8Array<ArrayBuffer>>): Promise<string> {
+  const reader = stream.pipeThrough(new TextDecoderStream()).getReader()
   let out = ''
   for (;;) {
     const { done, value } = await reader.read()

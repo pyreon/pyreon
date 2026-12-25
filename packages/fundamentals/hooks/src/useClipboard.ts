@@ -1,4 +1,5 @@
 import { batch, signal } from '@pyreon/reactivity'
+import { _lasting } from '@pyreon/reactivity/internal'
 
 import { warnIfInsecureContext } from './secure-context'
 import { onHookCleanup } from './lifecycle'
@@ -26,8 +27,11 @@ export interface UseClipboardResult {
  * </button>
  * ```
  */
-export function useClipboard(options?: { timeout?: number }): UseClipboardResult {
-  const timeout = options?.timeout ?? 2000
+export function useClipboard(options?: { timeoutMs?: number }): UseClipboardResult {
+  return _lasting(useClipboard, options?.timeoutMs ?? 2000, makeClipboard)
+}
+
+function makeClipboard(timeout: () => number): UseClipboardResult {
   const copied = signal(false)
   const text = signal('')
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -55,7 +59,7 @@ export function useClipboard(options?: { timeout?: number }): UseClipboardResult
         copied.set(true)
       })
       if (timer) clearTimeout(timer)
-      timer = setTimeout(() => copied.set(false), timeout)
+      timer = setTimeout(() => copied.set(false), timeout())
       return true
     } catch {
       copied.set(false)

@@ -203,25 +203,32 @@ describe('Transition maps every Vue class prop to its Pyreon name', () => {
       el,
     )
 
-    show.set(true)
-    await sleep(20)
-    const box = el.querySelector('.box')!
-    expect(box.className, 'the enter classes must be applied').toContain('e-active')
-    expect(box.className).toContain('e-to')
-    expect(fired, 'onBeforeEnter must be forwarded').toContain('beforeEnter')
+    // happy-dom runs no CSS, so a phase ends one frame after it began: what the
+    // element had in between is in the observer's old values.
+    const had: string[] = []
+    const note = (records: MutationRecord[]) => had.push(...records.map((r) => r.oldValue ?? ''))
+    const observer = new MutationObserver(note)
+    observer.observe(el, { subtree: true, attributeFilter: ['class'], attributeOldValue: true })
+    const classesOf = async (isShown: boolean) => {
+      had.length = 0
+      show.set(isShown)
+      await vi.waitFor(() => expect(fired).toContain(isShown ? 'afterEnter' : 'afterLeave'))
+      note(observer.takeRecords())
 
-    // `onAfterEnter` waits for a real transitionend; happy-dom emits none, so
-    // dispatch one rather than sit out the 5s timeout fallback.
-    box.dispatchEvent(new Event('transitionend'))
-    await sleep(20)
-    expect(fired, 'onAfterEnter must be forwarded too').toContain('afterEnter')
+      return had.map((names) => names.split(' '))
+    }
 
-    show.set(false)
-    await sleep(20)
-    const leaving = el.querySelector('.box')!
-    expect(leaving.className, 'the leave classes must be applied').toContain('l-active')
-    expect(leaving.className).toContain('l-to')
-    expect(fired).toContain('beforeLeave')
+    const entering = await classesOf(true)
+    expect(entering, 'enterFrom comes with enterActive').toContainEqual(expect.arrayContaining(['box', 'e-from', 'e-active']))
+    expect(entering, 'enterTo follows, enterActive stays').toContainEqual(expect.arrayContaining(['box', 'e-active', 'e-to']))
+    expect(el.querySelector('.box')?.className, 'nothing is left behind').toBe('box')
+
+    const leaving = await classesOf(false)
+    expect(leaving, 'leaveFrom comes with leaveActive').toContainEqual(expect.arrayContaining(['box', 'l-from', 'l-active']))
+    expect(leaving, 'leaveTo follows, leaveActive stays').toContainEqual(expect.arrayContaining(['box', 'l-active', 'l-to']))
+    expect(el.querySelector('.box'), 'the element is gone after the leave').toBeNull()
+    expect(fired).toEqual(['beforeEnter', 'afterEnter', 'beforeLeave', 'afterLeave'])
+    observer.disconnect()
   })
 
   test('omitting every optional prop is fine — no undefined leaks through', async () => {
@@ -247,14 +254,14 @@ describe('TransitionGroup maps the same surface', () => {
   test('accepts the full Vue prop set over a keyed list', async () => {
     // TransitionGroup repeats the whole mapping block and adds two of its own
     // (`tag`, `moveClass`), so it repeats the risk. Its API is a keyed list —
-    // `items` / `keyFn` / `render` — not children.
+    // `items` / `by` / `render` — not children.
     const el = container()
     mount(
       h(
         TransitionGroup as ComponentFn,
         {
           items: () => [{ id: 'a' }, { id: 'b' }],
-          keyFn: (it: { id: string }) => it.id,
+          by: (it: { id: string }) => it.id,
           render: (it: { id: string }) => h('div', { class: `item-${it.id}` }, it.id),
           tag: 'ul',
           name: 'list',
@@ -289,7 +296,7 @@ describe('TransitionGroup maps the same surface', () => {
         TransitionGroup as ComponentFn,
         {
           items: () => [{ id: 'x' }],
-          keyFn: (it: { id: string }) => it.id,
+          by: (it: { id: string }) => it.id,
           render: (it: { id: string }) => h('div', { class: `bare-${it.id}` }, it.id),
         } as Record<string, unknown>,
       ),

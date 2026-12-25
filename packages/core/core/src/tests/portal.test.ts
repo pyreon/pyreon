@@ -19,30 +19,30 @@ describe('Portal', () => {
     expect(node.children).toEqual([])
   })
 
-  test('props contain target and children', () => {
+  test('props hold the target, and the children inside their id namespace', () => {
     const fakeTarget = {} as Element
     const child = h('span', null, 'content')
     const node = Portal({ target: fakeTarget, children: child })
-    const props = node.props as unknown as { target: Element; children: VNode }
-    expect(props.target).toBe(fakeTarget)
-    expect(props.children).toBe(child)
+    expect(node.props.target).toBe(fakeTarget)
+    expect((node.props.children as VNode).props.children).toBe(child)
+  })
+
+  test('nothing is read before the Portal mounts', () => {
+    const target = vi.fn(() => ({}) as Element)
+    const children = vi.fn(() => 'content')
+    const node = Portal({
+      target,
+      get children() {
+        return children()
+      },
+    })
+    expect(target).not.toHaveBeenCalled()
+    expect(children).not.toHaveBeenCalled()
+    expect(node.props.target).toBe(target.mock.results[0]?.value)
   })
 
   test('PortalSymbol is a unique symbol', () => {
     expect(typeof PortalSymbol).toBe('symbol')
     expect(PortalSymbol.toString()).toContain('pyreon.Portal')
-  })
-
-  test('string children are stored in props', () => {
-    const node = Portal({ target: {} as Element, children: 'text content' })
-    const props = node.props as unknown as { children: string }
-    expect(props.children).toBe('text content')
-  })
-
-  test('multiple VNode children via fragment', () => {
-    const children = h('div', null, h('span', null, 'a'), h('span', null, 'b'))
-    const node = Portal({ target: {} as Element, children })
-    const props = node.props as unknown as { children: VNode }
-    expect((props.children as VNode).type).toBe('div')
   })
 })

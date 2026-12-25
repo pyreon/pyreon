@@ -11,7 +11,6 @@ import { _dispose2, _dispose3, _dispose4, _disposeN } from '../dispose-helpers'
 import { transformJSX } from '@pyreon/compiler'
 import {
   _fuse,
-  _lc,
   _rp,
   _rpd,
   _wrapSpread,
@@ -81,7 +80,6 @@ const RUNTIME_DEPS = {
   h,
   Fragment,
   For,
-  _lc,
   _fuse,
   _rp,
   _rpd,
@@ -110,7 +108,7 @@ function withScope<T>(fn: () => T): { result: T; empty: boolean; stop: () => voi
   const prev = getCurrentScope()
   setCurrentScope(scope)
   try {
-    return { result: fn(), empty: scope._isEmpty(), stop: () => scope.stop() }
+    return { result: fn(), empty: scope._isEmpty(), stop: () => scope.dispose() }
   } finally {
     setCurrentScope(prev)
   }

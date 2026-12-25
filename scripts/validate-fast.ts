@@ -18,6 +18,8 @@
  *   - check-distribution    (sideEffects / source-map invariants)
  *   - check-declarations    (published .d.ts: imports declared + strict compile)
  *   - check-esm-only        (no CJS-enabling export condition)
+ *   - check-one-name        (a public type calls something by another name than the other packages do)
+ *   - check-vnode-shape-tests (a package decides by an object's keys, not by the mark, that it is a VNode)
  *   - check-shipped-src-imports (no shipped file imports a src/ the publish strips)
  *   - check-export-entries  (subpath export has a build entry — release-build guard)
  *   - check-release-readiness (publishConfig.access / fixed-group coverage)
@@ -60,7 +62,7 @@
  *                            manifest edits leave the docs-site reference,
  *                            troubleshooting and examples pages stale)
  *
- * 78 gates, ~4-15s warm on an unloaded machine. The point is: catch ALL the
+ * 79 gates, ~4-15s warm on an unloaded machine. The point is: catch ALL the
  * cheap-to-detect failures locally with ONE command before pushing.
  *
  * That number is worth keeping honest, because it is what decides whether
@@ -209,9 +211,14 @@ const GATES: Gate[] = [
   { name: 'check-distribution', cmd: 'bun scripts/check-distribution.ts' },
   // Every bare import a published entry reaches (through its built lib) must be declared: an optional peer imported by the root
   // entry crashes a clean install on load (the @pyreon/ambient / @pyreon/core failure). Reads lib/, like check-bundle-budgets.
+  { name: 'check-app-components', cmd: 'bun scripts/check-app-components.ts' },
   { name: 'check-declared-imports', cmd: 'bun scripts/check-declared-imports.ts' },
   { name: 'check-declarations', cmd: 'bun scripts/check-declarations.ts' },
   { name: 'check-esm-only', cmd: 'bun scripts/check-esm-only.ts' },
+  // `pending`, `error`, `by`, `dispose`, `…Ms`: what one package calls a thing, all of them do.
+  { name: 'check-one-name', cmd: 'bun scripts/check-one-name.ts' },
+  // A plain object is text whatever its keys are, which holds only while every package asks core's shared VNode tests.
+  { name: 'check-vnode-shape-tests', cmd: 'bun scripts/check-vnode-shape-tests.ts' },
   { name: 'check-shipped-src-imports', cmd: 'bun scripts/check-shipped-src-imports.ts' },
   { name: 'check-export-entries', cmd: 'bun scripts/check-export-entries.ts' },
   { name: 'check-tsconfig-presets', cmd: 'bun scripts/check-tsconfig-presets.ts' },

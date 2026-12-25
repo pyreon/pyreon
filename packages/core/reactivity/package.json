@@ -1,6 +1,6 @@
 {
   "name": "@pyreon/reactivity",
-  "version": "0.59.0",
+  "version": "0.60.1",
   "description": "Signals-based reactivity system for Pyreon",
   "homepage": "https://github.com/pyreon/pyreon/tree/main/packages/core/reactivity#readme",
   "bugs": {
@@ -49,6 +49,22 @@
       "bun": "./src/internal.ts",
       "import": "./lib/internal.js",
       "types": "./lib/types/internal.d.ts"
+    },
+    "./request-scope": {
+      "bun": "./src/request-scope.ts",
+      "pyreon-server": "./lib/request-scope.js",
+      "workerd": "./lib/request-scope.js",
+      "worker": "./lib/request-scope.js",
+      "edge-light": "./lib/request-scope.js",
+      "deno": "./lib/request-scope.js",
+      "browser": "./lib/request-scope-browser.js",
+      "import": "./lib/request-scope.js",
+      "types": "./lib/types/request-scope.d.ts"
+    },
+    "./request-scope-browser": {
+      "bun": "./src/request-scope-browser.ts",
+      "import": "./lib/request-scope-browser.js",
+      "types": "./lib/types/request-scope-browser.d.ts"
     }
   },
   "engines": {

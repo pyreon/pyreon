@@ -17,7 +17,7 @@
    },
    {
     "key": "server rendering",
-    "value": "6.5× faster than React 19<small>Compiled SSR, 1,000 rows. One run, synthetic, author-run.</small>"
+    "value": "6.5× faster than React 19<small>Compiled SSR, 1,000 rows. One run under Bun, 2026-11-05, synthetic, author-run.</small>"
    },
    {
     "key": "deploy",
@@ -82,7 +82,7 @@
    },
    {
     "name": "Typed routes:",
-    "text": "`typedRoutes: true` makes `<Link href=\"/postz/1\">` a compile error"
+    "text": "`typedRoutes: true` makes `<Link to=\"/postz/1\">` a compile error"
    },
    {
     "name": "Server loaders",
@@ -230,7 +230,7 @@
  },
  "benchmarks": {
   "rival": "vs Vue 3, Svelte 5, React 19, Preact, Solid, Unhead",
-  "run": "overnight run, one run (SSR, renderToString, head) · final pass (hydration: table two runs, app page one run)",
+  "run": "one run under Bun, 2026-11-05 (SSR, renderToString, head) · final pass (hydration: table two runs, app page one run)",
   "h": "Compiled server rendering led at every size we measured.",
   "p": "Fastest at 10, 100 and 1,000 rows against Vue 3, Svelte 5 and React 19, and 5.7–6.6× ahead of React. Hydrating a whole app page was the fastest of four. A 1,000-row table hydrates level with Vue, and Vue is marginally ahead on its total in one of two runs.",
   "rows": [
@@ -313,7 +313,7 @@
   {
    "stat": "6.5×",
    "label": "faster compiled server rendering than React 19 at 1,000 rows (109.9 vs 714.4 µs a render)",
-   "source": "BENCHMARKS.md 2026-11-05 §5, overnight run, one run"
+   "source": "BENCHMARKS.md 2026-11-05 §5, one run under Bun"
   },
   {
    "stat": "4.02 ms",
@@ -356,7 +356,7 @@
   {
    "title": "A server action that validates its input",
    "text": "Pass any Standard Schema (Zod, Valibot, ArkType or `@pyreon/validate`) before the handler. Bad input never reaches it: the action answers 422 with messages per field, and the handler receives typed, parsed data.",
-   "code": "// src/routes/posts/new.tsx\nimport { s } from '@pyreon/validate'\nimport { defineAction, Form, useSubmission } from '@pyreon/zero/actions'\nimport { db } from '../../server/db'\n\nexport const action = defineAction(\n  s.object({ title: s.string().min(3), tags: s.array(s.string()) }),\n  async (input) => db.posts.insert(input), // input: { title: string; tags: string[] }\n)\n\nexport default function NewPost() {\n  const sub = useSubmission(action)\n  const titleError = () => {\n    const r = sub.result()\n    return r && 'fields' in r ? (r.fields.title?.join(', ') ?? '') : ''\n  }\n  return (\n    <Form action={action}>\n      <input name=\"title\" />\n      <p>{titleError}</p>\n      <input name=\"tags\" value=\"news\" />\n      <input name=\"tags\" value=\"release\" />\n      <button>Publish</button>\n    </Form>\n  )\n}"
+   "code": "// src/routes/posts/new.tsx\nimport { s } from '@pyreon/validate'\nimport { defineAction, Form, useSubmission } from '@pyreon/zero/actions'\nimport { db } from '../../server/db'\n\nexport const action = defineAction(\n  s.object({ title: s.string().min(3), tags: s.array(s.string()) }),\n  async (input) => db.posts.insert(input), // input: { title: string; tags: string[] }\n)\n\nexport default function NewPost() {\n  const sub = useSubmission(action)\n  const titleError = () => {\n    const r = sub.result()\n    return r && 'issues' in r ? (r.issues.find((i) => i.path === 'title')?.message ?? '') : ''\n  }\n  return (\n    <Form action={action}>\n      <input name=\"title\" />\n      <p>{titleError}</p>\n      <input name=\"tags\" value=\"news\" />\n      <input name=\"tags\" value=\"release\" />\n      <button>Publish</button>\n    </Form>\n  )\n}"
   }
  ],
  "faq": [

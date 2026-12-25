@@ -344,8 +344,8 @@ function PushPage() {
   return (
     <Stack gap={3} padding={4} data-testid="push-page">
       <Text>Push</Text>
-      <Text data-testid="push-title">Push: {push.lastNotification?.title ?? 'none'}</Text>
-      <Text data-testid="push-count">Count: {push.notifications.length}</Text>
+      <Text data-testid="push-title">Push: {push.lastNotification()?.title ?? 'none'}</Text>
+      <Text data-testid="push-count">Count: {push.notifications().length}</Text>
       <Button onPress={() => navigate('/')}>Back to Home</Button>
     </Stack>
   )

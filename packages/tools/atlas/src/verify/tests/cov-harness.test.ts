@@ -22,8 +22,9 @@
  * driving them by assignment is the only way to reach the arms, and each spec
  * restores what it replaced.
  */
-import { afterEach, describe, expect, it } from 'vitest'
-import { h } from '@pyreon/core'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { h, registerErrorHandler } from '@pyreon/core'
+import { signal } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
 import {
   driveInteractions,
@@ -254,6 +255,57 @@ describe('mountScenario — what a thrown value is rendered as', () => {
     fire(null)
     expect(scenario.errors).toEqual(['a bare string', 'null'])
     scenario.dispose()
+  })
+
+  // Where the DOM has `reportError`, such an error reaches the window and the
+  // registered handlers. happy-dom has none, a browser and Bun do.
+  it.each([
+    ['with', true],
+    ['without', false],
+  ])('counts an error of the page once, %s a `reportError`', (_what, has) => {
+    const real = globalThis.reportError
+    const view = env.document.defaultView!
+    globalThis.reportError = (
+      has ? (error: unknown) => view.dispatchEvent(new ErrorEvent('error', { error, message: String(error) })) : undefined
+    ) as typeof reportError
+    const printed = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    const Counter = (() => {
+      const count = signal(0)
+      const text = () => {
+        if (count() > 0) throw new Error('text')
+
+        return 'fine'
+      }
+
+      return h('div', {}, h('button', { onClick: () => count.set(1) }, 'more'), h('p', {}, text))
+    }) as unknown as ComponentRef
+    const Broken = (() =>
+      h(
+        'button',
+        {
+          onClick: () => {
+            throw new Error('listener')
+          },
+        },
+        'x',
+      )) as unknown as ComponentRef
+
+    try {
+      const runtime = { ...realRuntime(), registerErrorHandler: registerErrorHandler as unknown as MountRuntime['registerErrorHandler'] }
+      const page = mountScenario(env, runtime, Counter, {})
+      driveInteractions(page)
+      expect(page.errors).toEqual(['text (Effect effect)'])
+      page.dispose()
+
+      const listener = mountScenario(env, runtime, Broken, {})
+      driveInteractions(listener)
+      expect(listener.errors, 'only the window hears of this one').toEqual(['listener'])
+      listener.dispose()
+    } finally {
+      globalThis.reportError = real
+      printed.mockRestore()
+    }
   })
 
   it('captures a throw from BUILDING the tree, before mount is ever reached', () => {

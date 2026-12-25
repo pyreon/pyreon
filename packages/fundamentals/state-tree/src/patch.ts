@@ -1,3 +1,4 @@
+/* oxlint-disable max-params -- trackedSignal runs once per field of every instance: separate arguments, not an object per field */
 import type { Signal } from '@pyreon/reactivity'
 import { batch, wrapSignal } from '@pyreon/reactivity'
 import { instanceMeta, isModelInstance } from './registry'
@@ -14,6 +15,7 @@ const RESERVED_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
  * Wraps a signal so that every write emits a JSON patch via `emitPatch`.
  * Reads are pass-through — no overhead on hot reactive paths.
  *
+ * @param writable Optional predicate, asked before every write: `false` drops it.
  * @param hasListeners Optional predicate — when provided, patch object allocation
  *   and snapshotting are skipped entirely when no listeners are registered.
  */
@@ -23,6 +25,7 @@ export function trackedSignal<T>(
   emitPatch: (patch: Patch) => void,
   hasListeners?: () => boolean,
   afterSet?: (newValue: T) => void,
+  writable?: () => boolean,
 ): Signal<T> {
   // `wrapSignal` delegates reads (incl. `.direct` + `_v` for the compiler's
   // `_bindText` fast path) to `inner` and routes writes through our patch
@@ -32,6 +35,7 @@ export function trackedSignal<T>(
   // empty and stay empty. The primitive forwards both by construction.
   return wrapSignal(inner, {
     set: (newValue: T): void => {
+      if (writable?.() === false) return
       const prev = inner.peek()
       inner.set(newValue)
       if (!Object.is(prev, newValue)) {
@@ -132,7 +136,9 @@ function step(target: unknown, segment: string, path: string): unknown {
  * ])
  */
 export function applyPatch(instance: object, patch: Patch | Patch[]): void {
-  const patches = Array.isArray(patch) ? patch : [patch]
+  // A copy: a listener may record new patches into the very list it is given
+  // here, and the walk would then never reach its end.
+  const patches = Array.isArray(patch) ? [...patch] : [patch]
 
   batch(() => {
     for (const p of patches) {

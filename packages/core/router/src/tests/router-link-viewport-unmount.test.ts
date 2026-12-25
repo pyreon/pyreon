@@ -1,11 +1,12 @@
 import { h } from '@pyreon/core'
 import { mount } from '@pyreon/runtime-dom'
 import { afterEach, beforeEach, describe, expect, test } from 'vitest'
-import { RouterLink, RouterProvider } from '../components'
+import { RouterProvider } from '../components'
+import { Link } from '../link'
 import { createRouter } from '../router'
 
 /**
- * `<RouterLink prefetch="viewport">` started observing its anchor from a
+ * `<Link prefetch="viewport">` started observing its anchor from a
  * `queueMicrotask` scheduled at setup. A link unmounted before that microtask
  * ran (a list re-render, a route swap in the same tick) had already had its
  * ref cleared, so the microtask called `observer.observe(null)` — an uncaught
@@ -47,12 +48,12 @@ const routes = [
   { path: '/next', component: () => h('main', null, 'next') },
 ]
 
-describe('RouterLink viewport prefetch and unmount', () => {
+describe('Link viewport prefetch and unmount', () => {
   test('a link unmounted in the same tick never observes a null target', async () => {
     const router = createRouter({ routes, url: '/' })
     const container = document.createElement('div')
     const unmount = mount(
-      h(RouterProvider, { router }, h(RouterLink, { to: '/next', prefetch: 'viewport' }, 'next')),
+      h(RouterProvider, { router }, h(Link, { to: '/next', prefetch: 'viewport' }, 'next')),
       container,
     )
     unmount()
@@ -65,7 +66,7 @@ describe('RouterLink viewport prefetch and unmount', () => {
     const router = createRouter({ routes, url: '/' })
     const container = document.createElement('div')
     const unmount = mount(
-      h(RouterProvider, { router }, h(RouterLink, { to: '/next', prefetch: 'viewport' }, 'next')),
+      h(RouterProvider, { router }, h(Link, { to: '/next', prefetch: 'viewport' }, 'next')),
       container,
     )
     await new Promise<void>((r) => setTimeout(r, 0))

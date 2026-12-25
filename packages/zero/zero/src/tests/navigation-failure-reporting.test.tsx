@@ -4,7 +4,7 @@
  * #5143 review: every navigation zero starts and nobody awaits reports a
  * failure through the router's one reporter (`onError`, else the console),
  * once, and never leaves an unhandled rejection: a `<Link>` click, a locale
- * switch (`setLocale`), and `<Form>`'s redirect and revalidate. Each used to
+ * switch (`switchLocale`), and `<Form>`'s redirect and revalidate. Each used to
  * drop the rejected promise (`router.push(...)`, `void router.push(...)`) or
  * let it reject the submit.
  */
@@ -14,8 +14,8 @@ import { createRouter, RouterProvider, serverData, setActiveRouter } from '@pyre
 import { mount } from '@pyreon/runtime-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useSubmission } from '../actions'
-import { setLocale } from '../i18n-routing'
-import { _actionStub, _resetActions } from '../internal'
+import { switchLocale } from '../i18n-routing'
+import { _actionStub, _registerI18nConfig, _resetActions } from '../internal'
 import { Link } from '../link'
 
 const SD = serverData()
@@ -86,7 +86,7 @@ describe('a navigation zero starts and nobody awaits reports its failure once', 
     serve(null)
     const onError = vi.fn()
     const router = start('/', onError)
-    mount(h(RouterProvider, { router }, h(Link, { href: '/dash' }, 'go')), host)
+    mount(h(RouterProvider, { router }, h(Link, { to: '/dash' }, 'go')), host)
     host.querySelector('a')!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }))
     await flush()
     expect(onError).toHaveBeenCalledTimes(1)
@@ -101,7 +101,12 @@ describe('a navigation zero starts and nobody awaits reports its failure once', 
     const router = start('/dash', onError)
     await router.isReady().catch(() => {})
     onError.mockClear()
-    setLocale('de', { locales: ['en', 'de'], defaultLocale: 'en' })
+    _registerI18nConfig({ locales: ['en', 'de'], defaultLocale: 'en' })
+    try {
+      await expect(switchLocale('de')).resolves.toBeUndefined()
+    } finally {
+      _registerI18nConfig(undefined)
+    }
     await flush()
     expect(onError).toHaveBeenCalledTimes(1)
     expect((onError.mock.calls[0]![1] as { path: string }).path).toBe('/de/dash')

@@ -9,7 +9,7 @@
  * the first option while the signal held a valid value.
  *
  * Fix: a select whose value matches no option yet watches its own children
- * (`select-wait.ts`, turned on by the `_selectWait()` call the compiler emits
+ * (`select-wait.ts`, turned on by the `trackSelectOptions()` call the compiler emits
  * for modules with `<select value>`), applies the value once its option exists
  * and stops. After that the selection is the user's: a pick, a declining
  * `onChange`, a removed option and an unmatched value
@@ -166,7 +166,7 @@ return Picker`,
 return Picker`,
         { options, p },
       )
-      expect(out).toContain('_selectWait()')
+      expect(out).toContain('_$trackSelectOptions()')
       const select = mountApp(h(App as core.ComponentFn, null))
       options.set(['a', 'b', 'c'])
       await tick()
@@ -185,7 +185,7 @@ function Picker() {
 return Picker`,
         { options, p },
       )
-      expect(out).toContain('_selectWait()')
+      expect(out).toContain('_$trackSelectOptions()')
       const select = mountApp(h(App as core.ComponentFn, null))
       options.set(['a', 'b', 'c'])
       await tick()
@@ -222,10 +222,14 @@ return Picker`,
 
 for (const [backend, compile] of backends) compiledSuite(backend, compile)
 
+it('modules compiled before 0.60 import the same call as _selectWait', () => {
+  expect(dom._selectWait).toBe(dom.trackSelectOptions)
+})
+
 describe('h() path', () => {
   // Without the compiler, an app turns the handling on itself (the compiler
   // emits this call for every module that renders `<select value>`).
-  beforeAll(() => dom._selectWait())
+  beforeAll(() => dom.trackSelectOptions())
 
   it('<For> options added after mount', async () => {
     const value = signal('b')
@@ -401,7 +405,7 @@ describe('h() path', () => {
 })
 
 describe('hydration', () => {
-  beforeAll(() => dom._selectWait())
+  beforeAll(() => dom.trackSelectOptions())
 
   it('a hydrated select applies its value when its option loads later', async () => {
     const value = signal('b')

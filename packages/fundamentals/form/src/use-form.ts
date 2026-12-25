@@ -1,10 +1,13 @@
-import { createUniqueId, onUnmount } from '@pyreon/core'
-import type { Signal } from '@pyreon/reactivity'
+import { createUniqueId, onUnmount, useContext } from '@pyreon/core'
+import type { ReadonlySignal, Signal } from '@pyreon/reactivity'
 import { batch, computed, effect, isServer, signal, untrack } from '@pyreon/reactivity'
 import type { SchemaValidateFn } from '@pyreon/validation'
 import { isStandardSchema, standardSchemaToValidator } from '@pyreon/validation'
+import { PostedFormContext } from './context'
 import { findPathAncestorConflict, nearestAncestorField, nestValues } from './path'
+import { startsOver } from './start-over'
 import type {
+  RegisterOptions,
   FieldErrorProps,
   FieldLabelProps,
   FieldRegisterCheckboxProps,
@@ -15,7 +18,7 @@ import type {
   SubmitOptions,
   UseFormOptions,
   ValidateFn,
-  ValidationError,
+  FieldError,
 } from './types'
 
 // Dev-time counter sink — see packages/internals/perf-harness/COUNTERS.md.
@@ -41,14 +44,78 @@ const _countSink = globalThis as { __pyreon_count__?: (name: string, n?: number)
  * four lazy signals (prototype getters are not own properties); read them off
  * the field instead.
  */
+/**
+ * The field's WRITABLE error signal — module-private. The public
+ * `FieldState.error` is a read-only accessor over it: every write goes
+ * through the form (`setFieldError`, `setErrors`, validation), so the form is
+ * the one owner of what a field's error is.
+ */
+const ERR: unique symbol = Symbol('error') as never
+
+// Dev: a text-like `register()` writes the input's STRING into the field, so a
+// field that held a boolean, Date or array silently changes type. Types reject
+// that binding when the field's type is known; `useField('remember')` without a
+// type argument is not, so say it. Checked after the event, on what the field
+// then holds: a wrapper that keeps `register()`'s props and converts the value
+// itself (its own `value` / `onInput`) did nothing wrong and stays silent.
+function warnIfRetyped(field: string, value: Signal<unknown>): void {
+  const held = value.peek()
+  let hint: string | undefined
+  if (typeof held === 'boolean') {
+    hint = `a boolean. Use register("${field}", { type: 'checkbox' }) on an <input type="checkbox">.`
+  } else if (held instanceof Date) {
+    hint =
+      `a Date. Convert it in your own \`value\` and \`onInput\` after the spread, or keep the input's string ` +
+      `in the form (e.g. "2026-01-31") and convert it in onSubmit or in the schema.`
+  } else if (Array.isArray(held)) {
+    hint =
+      `an array. Use useFieldArray for a list of inputs, register("${field}", { type: 'file' }) for a file input, ` +
+      `or write the array yourself with form.setFieldValue("${field}", […]).`
+  }
+  if (hint === undefined) return
+  queueMicrotask(() => {
+    if (typeof value.peek() === 'string' && process.env.NODE_ENV !== 'production') {
+      // oxlint-disable-next-line no-console
+      console.warn(`[Pyreon] register("${field}") wrote the text input's string into a field that held ${hint}`)
+    }
+  })
+}
+
+/** Nothing, as the same kind of value: the field's input goes on working with it. */
+function blankLike(value: unknown): unknown {
+  if (typeof value === 'string') return ''
+  if (typeof value === 'boolean') return false
+
+  return Array.isArray(value) ? [] : undefined
+}
+
+/**
+ * A file input shows its own choice, whatever the field holds, and a real post
+ * sends it: when the field is emptied (a reset, a sign-out), so is the input.
+ */
+function emptyWithField(value: Signal<unknown>, input: HTMLInputElement): void {
+  const stop = value.subscribe(() => {
+    stop()
+    emptyLike(value.peek(), input)
+  })
+}
+
+/** A new list, because `input.value = ''` empties the one the app may be uploading. jsdom cannot make one. */
+function emptyLike(value: unknown, input: HTMLInputElement): void {
+  if (value != null && (value as { length?: number }).length !== 0) return
+  if (typeof DataTransfer === 'undefined') input.value = ''
+  else input.files = new DataTransfer().files
+}
+
 class FieldStateImpl<T> implements FieldState<T> {
   value: Signal<T>
   dirty: Signal<boolean>
   setValue: (value: T) => void
   setTouched: () => void
   reset: () => void
-  #newError: () => Signal<ValidationError>
-  #error: Signal<ValidationError> | undefined = undefined
+  #newError: () => Signal<FieldError>
+  #error: Signal<FieldError> | undefined = undefined
+  #errorView: ReadonlySignal<FieldError> | undefined = undefined
   #touched: Signal<boolean> | undefined = undefined
   #disabled: Signal<boolean> | undefined = undefined
   #readOnly: Signal<boolean> | undefined = undefined
@@ -56,7 +123,7 @@ class FieldStateImpl<T> implements FieldState<T> {
   constructor(
     value: Signal<T>,
     dirty: Signal<boolean>,
-    newError: () => Signal<ValidationError>,
+    newError: () => Signal<FieldError>,
     setValue: (value: T) => void,
     setTouched: () => void,
     reset: () => void,
@@ -71,8 +138,19 @@ class FieldStateImpl<T> implements FieldState<T> {
 
   // Lazy: the first read materializes the signal and every later read returns
   // the SAME instance (identity stable — load-bearing for reactive tracking).
-  get error(): Signal<ValidationError> {
+  get [ERR](): Signal<FieldError> {
     return (this.#error ??= this.#newError())
+  }
+
+  // The public, read-only view — created on first read (most fields are read
+  // through `register()` / `errors()`, which use the signal directly). A plain
+  // function, NOT a `computed`: a computed belongs to the component that is
+  // running when it is created, so the first reader's unmount would stop it for
+  // every later reader. Reading through tracks the signal itself.
+  get error(): ReadonlySignal<FieldError> {
+    if (this.#errorView) return this.#errorView
+    const source = this[ERR]
+    return (this.#errorView = () => source())
   }
 
   get touched(): Signal<boolean> {
@@ -108,14 +186,29 @@ class FieldStateImpl<T> implements FieldState<T> {
 }
 
 /**
- * Internal (NOT exported from the package entry): a signal on the form object
- * that bumps whenever the registered field SET changes (`registerField` /
- * `unregisterField`). `useWatch(form)` reads it so a watch-all computed
- * re-derives its key list instead of snapshotting `Object.keys(form.fields)`
- * once at creation (which silently omitted every later-registered field).
- * Symbol-keyed so it adds no surface to the public `FormState` type.
+ * What the form shares with this package's other entries (`useWatch`,
+ * `@pyreon/form/issues`), on the form object under one symbol. Not public API.
  */
-export const FIELDS_VERSION: unique symbol = Symbol.for('pyreon.form.fieldsVersion') as never
+export const FORM_INTERNALS: unique symbol = Symbol.for('pyreon.form') as never
+
+/** @internal See {@link FORM_INTERNALS}. */
+export interface FormInternals {
+  /** Changes when the registered field SET changes (`registerField` / `unregisterField`). */
+  readonly fields: () => number
+  /** The form's `focusOnError`: the default focus rule of `setIssues`. */
+  readonly focus: boolean
+  /**
+   * The form's message, created by the first `setIssues` / `formMessage`. The
+   * core clears it when a submit starts and on `reset()`, so an old one can
+   * never come back.
+   */
+  error?: Signal<FieldError>
+  /** Clears what the user who signs out left in the form. What it returns looks once more, when all is cleared. */
+  startOver?: () => (() => void) | void
+}
+
+/** `resetScope()`: a form that stays on the page (in a shell outside `<UserScope>`) starts over. */
+const startFormOver = (internals: FormInternals): (() => void) | void => internals.startOver?.()
 
 /**
  * Match a schema-error record to a field, routing each key to the MOST-SPECIFIC
@@ -136,10 +229,10 @@ export const FIELDS_VERSION: unique symbol = Symbol.for('pyreon.form.fieldsVersi
  * first-nested-key behavior (the pure unit tests exercise the 2-arg form).
  */
 export function matchSchemaErrorForField(
-  schemaErrors: Record<string, ValidationError | undefined>,
+  schemaErrors: Record<string, FieldError | undefined>,
   name: string,
   fieldNames?: ReadonlySet<string>,
-): ValidationError | undefined {
+): FieldError | undefined {
   if (schemaErrors[name] !== undefined) return schemaErrors[name]
   const prefix = `${name}.`
   for (const key in schemaErrors) {
@@ -152,8 +245,10 @@ export function matchSchemaErrorForField(
       if (fieldNames.has(key)) continue
       if (nearestAncestorField(key, fieldNames) !== name) continue
     }
+
     return schemaErrors[key]
   }
+
   return undefined
 }
 
@@ -169,11 +264,11 @@ export function matchSchemaErrorForField(
  * `address`, or a deeper `a.b.c` under object field `a.b`). The exact-match
  * arm is what makes dot-path leaf fields first-class: without it a leaf error
  * `address.city` was flagged as an orphan (its top segment `address` is not a
- * field), so a leaf field + schema produced a spurious `submitError` even
+ * field), so a leaf field + schema produced a spurious `error` even
  * though the error had already routed to the leaf.
  */
 export function orphanSchemaErrorKeys(
-  schemaErrors: Record<string, ValidationError | undefined>,
+  schemaErrors: Record<string, FieldError | undefined>,
   fieldNames: ReadonlySet<string>,
 ): string[] {
   const orphans: string[] = []
@@ -183,6 +278,7 @@ export function orphanSchemaErrorKeys(
     if (nearestAncestorField(key, fieldNames) !== undefined) continue // nested under object field
     orphans.push(key)
   }
+
   return orphans
 }
 
@@ -246,7 +342,7 @@ export function resolveSchemaValidator<TValues extends Record<string, unknown>>(
  * returns a message (`v.length < 3 ? 'too short' : ''`), and treating it as an
  * error produced a form that could never submit and never said why.
  */
-export function isRealError(err: ValidationError): boolean {
+export function isRealError(err: FieldError): boolean {
   return err !== undefined && err !== ''
 }
 
@@ -274,6 +370,7 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
 ): FormState<TValues> {
   const opts = options as UseFormOptions<Record<string, unknown>>
   const { initialValues: rawInitialValues, onSubmit, validators, schema: schemaInput, validateOn = 'blur', debounceMs, focusOnError = true } = opts
+  const issues = options.issues
 
   // Resolve initialValues — static object or reactive accessor
   const initialValues = typeof rawInitialValues === 'function'
@@ -318,7 +415,11 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
   // field is fully first-class (reaches `values()`/`onSubmit`, participates in
   // validity). Registration stays explicit; only the "no *silent* auto-register"
   // invariant is load-bearing.
-  const fieldEntries = Object.entries(initialValues) as [
+  //
+  // `unregisterField` REPLACES the list. A validator may remove a field while
+  // `validate()` walks it, and a list that gets shorter makes the walk skip the
+  // next field: its validator would not run, and the form would submit.
+  let fieldEntries = Object.entries(initialValues) as [
     keyof TValues & string,
     TValues[keyof TValues],
   ][]
@@ -347,7 +448,20 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
     }
   }
 
-  const fields = {} as { [K in keyof TValues]: FieldState<TValues[K]> }
+  const fields = {} as { [K in keyof TValues]: FieldStateImpl<TValues[K]> }
+
+  // The fields whose error was set from OUTSIDE (`setFieldError`, `setErrors`,
+  // `setIssues`, an upload adapter): a server's answer about the value it got.
+  // The form's own validators know nothing about it, so they must not clear it;
+  // it goes when the value changes, on the next submit (or `validate()` /
+  // `trigger()`) and on a reset.
+  let outsideErrors = new Set<string>()
+
+  /** Every result of the form's own validators is written here. */
+  const setOwnError = (name: keyof TValues & string, error: FieldError): void => {
+    // An input on its way out (a row that fades) still blurs after `unregisterField`.
+    if (!outsideErrors.has(name)) fields[name]?.[ERR].set(error)
+  }
 
   // Abort controller for cancelling in-flight validators on unmount.
   // Recreated per validation cycle so the signal stays usable across
@@ -382,7 +496,7 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
   // Per-field NON-debounced validator (the `runValidation` closure built in
   // the field loop). Stored so `trigger(name)` can validate a field/subset
   // immediately, reusing the exact same validation path as auto-validation.
-  const fieldRunValidation: Partial<Record<keyof TValues, (v: unknown) => Promise<ValidationError>>> = {}
+  const fieldRunValidation: Partial<Record<keyof TValues, (v: unknown) => Promise<FieldError>>> = {}
 
   // Two snapshots of all values, for two kinds of reader:
   //
@@ -418,6 +532,7 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
     }
     _valuesCache = values
     _valuesCacheEpoch = _valuesEpoch
+
     return values
   }
 
@@ -436,6 +551,7 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
     for (const n of fieldNames) {
       if (n.includes('.')) return nestValues(flat)
     }
+
     return flat
   }
 
@@ -455,6 +571,7 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
         ? f.value.peek()
         : (currentInitials as Record<string, unknown>)[name]
     }
+
     return values
   }
 
@@ -486,28 +603,29 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
     // can't be reused across an unregister/re-register of the same name.
     schemaFieldVersions[name] = ++_versionCounter
     const v = schemaFieldVersions[name]
-    let result: Record<string, ValidationError | undefined>
+    let result: Record<string, FieldError | undefined>
     try {
       // Cast: `getSchemaInput` may return the NESTED runtime view (not literally
       // `TValues`, which is the flat model) — the schema validates it
       // structurally. Typed deep-path inference is deferred (#2209).
-      result = (await schema(getSchemaInput() as TValues)) as Record<string, ValidationError | undefined>
+      result = (await schema(getSchemaInput() as TValues)) as Record<string, FieldError | undefined>
     } catch (err) {
       // A THROWING schema used to be swallowed by a `.catch(() => {})` at every
       // blur / change / trigger call site, so the field silently kept whatever
       // error it had and nothing said the schema was broken until submit (and
       // not even then if the user never submitted). Surface it the same way
-      // `validate()` does — as the form's `submitError` — plus a dev warning.
+      // `validate()` does — as the form's `error` — plus a dev warning.
       if (disposed || schemaFieldVersions[name] !== v) return false
       submitError.set(err)
       if (process.env.NODE_ENV !== 'production') {
         console.warn(
           `[Pyreon] useForm: the schema threw while validating field "${name}". ` +
-            `The error is exposed as form.submitError(). A schema should return an error ` +
+            `The error is exposed as form.error(). A schema should return an error ` +
             `record, not throw.`,
           err,
         )
       }
+
       return false
     }
     // Discard stale result if a newer blur on the same field has fired, or the
@@ -522,7 +640,8 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
     // applies the leaf-preference tie-break so an object field never claims a
     // key a registered leaf owns.
     const own = matchSchemaErrorForField(result, name, fieldNames)
-    field.error.set(own)
+    setOwnError(name, own)
+
     return !isRealError(own)
   }
 
@@ -574,8 +693,9 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
   // (selector + getter-backed summary in use-form-state.ts only reads
   // `summary.isValid` → reads `_invalidCount` → no field iteration).
   const _invalidCount = signal(0)
-  // Bumped when the registered field SET changes — see FIELDS_VERSION.
+  // Bumped when the registered field SET changes — see FORM_INTERNALS.
   const _fieldsVersion = signal(0)
+  const internals: FormInternals = { fields: _fieldsVersion, focus: focusOnError }
   const _dirtyCount = signal(0)
 
   // Per-field fine-grained signal allocation at form SETUP (useForm runs
@@ -615,9 +735,9 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
     // The error signal attaches its `_invalidCount` subscriber when it is
     // created — until then the field has no error and contributes 0, so the
     // count stays correct. The class getter calls this on first read.
-    const newError = (): Signal<ValidationError> => {
+    const newError = (): Signal<FieldError> => {
       // pyreon-lint-disable-next-line pyreon/no-signal-in-loop
-      const s = signal<ValidationError>(undefined)
+      const s = signal<FieldError>(undefined)
       if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('form.fieldSignalCreate', 1)
       let prevHasError = false
       s.subscribe(() => {
@@ -633,6 +753,7 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
           prevHasError = hasError
         }
       })
+
       return s
     }
 
@@ -642,7 +763,7 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
     // still-in-flight old async validator's captured version collide.
     validationVersions[name] = ++_versionCounter
 
-    // The 3 `field.error.set(...)` calls below are in MUTUALLY EXCLUSIVE
+    // The 3 `setOwnError(...)` calls below are in MUTUALLY EXCLUSIVE
     // branches (validator success, validator threw, no validator
     // configured) — at most ONE fires per invocation. The lint rule
     // counts function-scope total writes, not per-branch fan-out, so
@@ -661,8 +782,9 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
           const result = await fieldValidator(value, getValues(), abortSignal())
           // Only apply result if this is still the latest validation and not disposed
           if (!disposed && validationVersions[name] === currentVersion) {
-            field.error.set(result)
+            setOwnError(name, result)
           }
+
           return result
         } catch (err) {
           // Abort errors are expected when form unmounts; don't treat as validation error
@@ -672,21 +794,23 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
           // Validator threw — treat as error string if possible
           if (!disposed && validationVersions[name] === currentVersion) {
             const message = err instanceof Error ? err.message : String(err)
-            field.error.set(message)
+            setOwnError(name, message)
           }
+
           return err instanceof Error ? err.message : String(err)
         }
       }
-      field.error.set(undefined)
+      setOwnError(name, undefined)
+
       return undefined
     }
     // Expose the non-debounced validator for `trigger(name)`.
-    fieldRunValidation[name] = runValidation as (v: unknown) => Promise<ValidationError>
+    fieldRunValidation[name] = runValidation as (v: unknown) => Promise<FieldError>
 
     const validateField = debounceMs
       ? (value: TValues[typeof name]) => {
           clearTimeout(debounceTimers[name])
-          return new Promise<ValidationError>((resolve) => {
+          return new Promise<FieldError>((resolve) => {
             const timer = setTimeout(async () => {
               allTimers?.delete(timer)
               try {
@@ -760,6 +884,8 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
     })
 
     const setValue = (value: TValues[typeof name]): void => {
+        // An error from outside is about the value it was given for.
+        if (outsideErrors.has(name) && !structuredEqual(value, valueSig.peek())) setFieldError(name, undefined)
         valueSig.set(value)
         _valuesEpoch++ // invalidate the values() snapshot cache
         // Deep comparison for objects/arrays, reference for primitives —
@@ -774,7 +900,7 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
           // A schema-only field (no per-field validator) must re-run the form
           // SCHEMA here — exactly as the blur path (`setTouched`) does. Calling
           // `validateField` for a validator-less field only CLEARS the error
-          // (runValidation → field.error.set(undefined)), so on a keystroke that
+          // (runValidation → setOwnError(name, undefined)), so on a keystroke that
           // is still invalid it blind-clears and `isValid` flips true while the
           // schema still rejects (submittable invalid data). Fields WITH a
           // per-field validator keep `validateField` (validator precedence).
@@ -803,7 +929,7 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
           // not surprise the user with errors on fields they haven't
           // visited yet.
           if (schema && !fieldValidators[name]) {
-            // A throwing schema is surfaced as `submitError` inside
+            // A throwing schema is surfaced as `error` inside
             // runSchemaForField (it used to be swallowed right here).
             validateSchemaField()
           }
@@ -818,6 +944,7 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
         // this line is discarded by the `=== currentVersion` guards.
         validationVersions[name] = ++_versionCounter
         schemaFieldVersions[name] = ++_versionCounter
+        outsideErrors.delete(name)
         // batch() so consumers reading multiple per-field signals
         // (e.g. a UI binding both error + dirty for "show validation
         // hint") get notified once per field-reset, not four times.
@@ -860,6 +987,7 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
         validateField(valueSig.peek())
       }
     }
+
     return fields[name] as FieldState<unknown>
   }
 
@@ -939,21 +1067,22 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
   ): FieldState<TValues[K]> | undefined => fields[field]
 
   // Internal (untracked) — `reset({ keepErrors })` snapshots through it.
-  const getErrors = (): Partial<Record<keyof TValues, ValidationError>> => {
-    const errors = {} as Partial<Record<keyof TValues, ValidationError>>
+  const getErrors = (): Partial<Record<keyof TValues, FieldError>> => {
+    const errors = {} as Partial<Record<keyof TValues, FieldError>>
     for (const [name] of fieldEntries) {
-      const err = fields[name].error.peek()
+      const err = fields[name][ERR].peek()
       if (isRealError(err)) errors[name] = err
     }
+
     return errors
   }
   // PUBLIC `errors()`: tracked, like `dirtyFields()` / `touchedFields()` — a
   // computed over it re-runs when any field's error (or the field set) changes.
-  const errorsTracked = (): Partial<Record<keyof TValues, ValidationError>> => {
+  const errorsTracked = (): Partial<Record<keyof TValues, FieldError>> => {
     _fieldsVersion()
-    const errors = {} as Partial<Record<keyof TValues, ValidationError>>
+    const errors = {} as Partial<Record<keyof TValues, FieldError>>
     for (const [name] of fieldEntries) {
-      const err = fields[name].error()
+      const err = fields[name][ERR]()
       if (isRealError(err)) errors[name] = err
     }
 
@@ -966,6 +1095,7 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
     abortController?.abort()
     abortController = null
 
+    const startedAt = resets
     isValidating.set(true)
 
     try {
@@ -975,10 +1105,11 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
       // N error-signal writes into a single notify cycle — any
       // form-level computed reading the error map (or a button bound
       // to formState.isValid) re-runs once per validate(), not N times.
+      // What was said about the form as a whole goes with them.
       batch(() => {
-        for (const [name] of fieldEntries) {
-          fields[name].error.set(undefined)
-        }
+        clearErrors()
+        submitError.set(undefined)
+        internals.error?.set(undefined)
       })
 
       if (process.env.NODE_ENV !== 'production')
@@ -1002,7 +1133,7 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
                 abortSignal(),
               )
               if (validationVersions[name] === currentVersion) {
-                fields[name].error.set(error)
+                setOwnError(name, error)
               }
             } catch (err) {
               /* v8 ignore next — false arm needs a concurrent validation to bump the version
@@ -1012,7 +1143,7 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
                 if (err instanceof Error && err.name === 'AbortError') {
                   return
                 }
-                fields[name].error.set(err instanceof Error ? err.message : String(err))
+                setOwnError(name, err instanceof Error ? err.message : String(err))
               }
             }
           }
@@ -1029,12 +1160,14 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
           // deep-path typing (#2209); validated structurally by the schema.
           const schemaErrors = (await schema(getSchemaInput() as TValues)) as Record<
             string,
-            ValidationError | undefined
+            FieldError | undefined
           >
+          // A reset came first: what the schema says is about values that are gone.
+          if (startedAt !== resets) return false
           let hadOrphanSchemaError = false
           batch(() => {
             for (const [name] of fieldEntries) {
-              if (isRealError(fields[name].error.peek())) continue
+              if (isRealError(fields[name][ERR].peek())) continue
               // Route to the most-specific registered field: exact (a leaf
               // `address.city` or top-level), else the nested error whose
               // nearest registered ancestor is `name` (object field `address`
@@ -1042,16 +1175,19 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
               // leaf-preference tie-break so a nested error auto-splits to the
               // leaf field and an ancestor never double-claims it.
               const schemaError = matchSchemaErrorForField(schemaErrors, name, fieldNames)
-              if (schemaError !== undefined) fields[name].error.set(schemaError)
+              if (schemaError !== undefined) setOwnError(name, schemaError)
             }
             // Any schema-error key whose top-level segment is NOT a registered
             // field (a typo, an extra rule, or a path-less `""` whole-form
             // error) must NOT be silently dropped — the schema rejected, so the
-            // form is invalid. Surface it as a form-level submitError + dev-warn.
+            // form is invalid. Surface it as a form-level error + dev-warn.
             const orphans = orphanSchemaErrorKeys(schemaErrors, fieldNames)
             if (orphans.length > 0) {
               hadOrphanSchemaError = true
               const first = schemaErrors[orphans[0]!]
+              // A rule about the whole form ("Passwords must match") is a text
+              // for the visitor, like one from the server: `formMessage` shows it.
+              if (schemaErrors['']) (internals.error ??= signal<FieldError>(undefined)).set(schemaErrors[''])
               submitError.set(
                 new Error(
                   `[Pyreon] Schema validation failed for key(s) matching no field: ${orphans.join(', ')}${
@@ -1073,19 +1209,20 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
           })
           if (hadOrphanSchemaError) return false
         } catch (err) {
-          // Schema validator threw — set as submitError rather than losing it
-          submitError.set(err)
+          // Schema validator threw — set as error rather than losing it
+          if (startedAt === resets) submitError.set(err)
           return false
         }
       }
 
       // Re-check: any field with an error means invalid
       for (const [name] of fieldEntries) {
-        if (isRealError(fields[name].error.peek())) return false
+        if (isRealError(fields[name][ERR].peek())) return false
       }
+
       return true
     } finally {
-      isValidating.set(false)
+      if (startedAt === resets) isValidating.set(false)
     }
   }
 
@@ -1104,6 +1241,7 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
           `treated as INVALID. Available fields: ${fieldEntries.map(([n]) => n).join(', ')}.`,
       )
     }
+    const startedAt = resets
     isValidating.set(true)
     let schemaThrewOrFailed = false
     try {
@@ -1112,46 +1250,57 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
           if (!fields[name]) return
           // Cancel a pending debounce so a stale result can't clobber this.
           clearTimeout(debounceTimers[name])
+          // Asked for by hand, like `validate()`: the answer is the validators'.
+          outsideErrors.delete(name)
           const rv = fieldRunValidation[name]
           // runValidation sets the field error (validator result, or undefined
           // when there's no validator) — the exact auto-validation path.
           if (rv) await rv(fields[name].value.peek())
-          else fields[name].error.set(undefined)
+          else setOwnError(name, undefined)
+          // The validator removed its own field: nothing is left to check.
+          if (!fields[name]) return
           // Schema-only fields (no per-field validator) get their schema error
           // applied here too, mirroring blur-time `runSchemaForField`. A
-          // schema that THREW makes the trigger invalid (and sets submitError).
+          // schema that THREW makes the trigger invalid (and sets error).
           if (schema && !fieldValidators[name] && !(await runSchemaForField(name))) {
             schemaThrewOrFailed = true
           }
         }),
       )
-      if (schemaThrewOrFailed) return false
-      // Unknown names count as INVALID (`fields[name] !== undefined` gate) —
-      // never silently valid. `''` is a VALID result (isRealError), not an error.
-      return names.every(
-        (name) => fields[name] !== undefined && !isRealError(fields[name].error.peek()),
-      )
+      // Unknown names count as INVALID — never silently valid. A field that was
+      // removed meanwhile is no part of the form any more. `''` is a VALID result
+      // (isRealError), not an error.
+      if (schemaThrewOrFailed || unknown.length > 0) return false
+
+      return names.every((name) => !isRealError(fields[name]?.[ERR].peek()))
     } finally {
-      isValidating.set(false)
+      if (startedAt === resets) isValidating.set(false)
     }
   }
 
   // The in-flight submit, shared by every concurrent `handleSubmit` call.
-  // Pre-fix there was no re-entrancy guard and `isSubmitting` only flipped
+  // Pre-fix there was no re-entrancy guard and `pending` only flipped
   // AFTER async validation settled — so a double Enter (or a double click
   // during a slow async validator) ran validation twice and called `onSubmit`
   // TWICE (a duplicate POST). The guard is set synchronously, before
   // `validate()`, so the second call joins the first instead.
   let submitInFlight: Promise<{ threw: boolean; error?: unknown }> | null = null
+  // Counts the resets. A submit that was running when the form was reset is
+  // about values that are gone: what it still finds out is not shown.
+  let resets = 0
+  // Counts the submits: one that a reset overtook can end while a newer one
+  // runs, or after it, and must not speak for it.
+  let submits = 0
 
   const runSubmit = async (): Promise<{ threw: boolean; error?: unknown }> => {
-    // Batch the submit-prep writes: submitError + submitCount + every
+    const startedAt = resets
+    const submit = ++submits
+    // Batch the submit-prep writes: error + submitCount + every
     // field.touched. Without batch(), each field's touched.set(true)
     // notifies every subscriber to that field separately — N field
     // panels re-render N times each. Batching collapses to a single
     // effect flush after every signal has been updated.
     batch(() => {
-      submitError.set(undefined)
       isSubmitSuccessful.set(false)
       submitCount.update((n) => n + 1)
       for (const [name] of fieldEntries) {
@@ -1160,6 +1309,7 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
     })
 
     const valid = await validate()
+    if (startedAt !== resets) return { threw: false }
     if (!valid) {
       // Accessible error recovery — move focus to the first errored field
       // (unless opted out). react-hook-form's `shouldFocusError` default.
@@ -1169,19 +1319,38 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
 
     isSubmitting.set(true)
     try {
-      await onSubmit(getSubmitValues())
-      isSubmitSuccessful.set(true)
+      // `issues` (from `@pyreon/form/issues`) decides whether what `onSubmit`
+      // returned or threw carries field issues; when it does, they are on the
+      // fields and the submit failed. Without it the core knows no carriers.
+      const result = await onSubmit(getSubmitValues())
+      if (issues?.(result, false, startedAt === resets ? form : undefined)) return { threw: false }
+      if (submit === submits) isSubmitSuccessful.set(true)
+
       return { threw: false }
     } catch (err) {
-      submitError.set(err)
+      if (startedAt !== resets) {
+        if (process.env.NODE_ENV !== 'production') {
+          console.warn(
+            '[Pyreon] A submit failed after form.reset() or a sign-out, so its error is not shown on the form. ' +
+              'To clear the form after saving, call form.reset() once the save has succeeded.',
+            err,
+          )
+        }
+
+        return { threw: true, error: err }
+      }
+      if (issues?.(err, true, form)) return { threw: false }
+      // `Promise.reject()` has no reason, but the submit failed all the same.
+      submitError.set(err ?? new Error('[Pyreon] onSubmit failed'))
+
       return { threw: true, error: err }
     } finally {
-      isSubmitting.set(false)
+      if (startedAt === resets) isSubmitting.set(false)
     }
   }
 
   // `handleSubmit(event)` is what `<form onSubmit>` / `<Form>` call. An error
-  // thrown by `onSubmit` is CAPTURED in `submitError` and the returned promise
+  // thrown by `onSubmit` is CAPTURED in `error` and the returned promise
   // RESOLVES — pre-fix it re-threw, and since nothing awaits an event
   // handler's promise, every failed submit through `<Form>` became an
   // unhandled rejection. Programmatic callers that want the rejection opt in
@@ -1194,9 +1363,10 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
       rethrow = (eventOrOptions as SubmitOptions).rethrow === true
     }
     if (!submitInFlight) {
-      submitInFlight = runSubmit().finally(() => {
-        submitInFlight = null
+      const running = runSubmit().finally(() => {
+        if (submitInFlight === running) submitInFlight = null
       })
+      submitInFlight = running
     }
     const outcome = await submitInFlight
     if (rethrow && outcome.threw) throw outcome.error
@@ -1212,6 +1382,12 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
     },
   ) => {
     clearAllTimers()
+    // A submit that is still running belongs to the old values (see `resets`):
+    // the next one starts its own.
+    resets++
+    submitInFlight = null
+    isSubmitting.set(false)
+    isValidating.set(false)
     // Tell every in-flight validator to stop (the per-field version bumps in
     // `field.reset` / `setInitialValues` already DISCARD their results; the
     // abort lets a signal-aware validator stop doing the work). A fresh
@@ -1220,13 +1396,15 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
     abortController = null
     // Snapshot any state the caller asked to preserve, BEFORE the reset wipes it.
     const keepErrors = resetOptions?.keepErrors ? { ...getErrors() } : undefined
+    const keepOutside = new Set(outsideErrors)
     // Untracked: `reset()` called inside a caller's effect must not subscribe it.
     const keepTouched = resetOptions?.keepTouched ? { ...untrack(touchedFields) } : undefined
     const keepDirty = resetOptions?.keepDirty ? { ...untrack(dirtyFields) } : undefined
     // Batch the reset writes: every field's reset() touches multiple
-    // signals (value/error/touched/dirty), then submitCount + submitError.
+    // signals (value/error/touched/dirty), then submitCount + error.
     // Without batch(), N-field form fires 4N+2 separate notify cycles.
     batch(() => {
+      if (!resetOptions?.keepErrors) internals.error?.set(undefined)
       if (values !== undefined) {
         // Reset TO new values (react-hook-form `reset(values)`): the named
         // fields become the new baseline (via setInitialValues); the rest
@@ -1243,8 +1421,9 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
       // Restore any kept state on top of the fresh reset.
       if (keepErrors) {
         for (const [k, e] of Object.entries(keepErrors)) {
-          fields[k as keyof TValues].error.set(e as ValidationError)
+          fields[k as keyof TValues][ERR].set(e as FieldError)
         }
+        outsideErrors = keepOutside
       }
       if (keepTouched) {
         for (const k of Object.keys(keepTouched)) fields[k as keyof TValues].touched.set(true)
@@ -1260,6 +1439,58 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
     })
   }
 
+  // What the form starts with for the next user: the values it was MADE with, for
+  // a baseline that came later (`reset(saved)`, a loaded profile) is the last
+  // user's data. An accessor is asked again. What it names no longer is blank, its
+  // first answer was about the last user.
+  const startValues = (): Partial<TValues> => {
+    if (typeof rawInitialValues !== 'function') return Object.fromEntries(fieldEntries) as Partial<TValues>
+    let now: Record<string, unknown> = {}
+    try {
+      now = untrack(rawInitialValues as () => Record<string, unknown>) ?? now
+    } catch {
+      // It reads a user who is gone. Either its component leaves in this same
+      // update, or the effect that follows the accessor throws this too.
+    }
+    const start = (name: string, made: unknown) => {
+      if (name in now) return now[name]
+
+      return name in initialValues ? blankLike(made) : made
+    }
+
+    return Object.fromEntries(fieldEntries.map(([name, made]) => [name, start(name, made)])) as Partial<TValues>
+  }
+  // The page can show something else than the field holds without the field being
+  // told: text the browser brought back, a `<form>` that was reset. Then the
+  // field's bindings write once more, also those of a radio group or of a wrapper
+  // that shows the value in its own way. A field bound without `register()` has no
+  // element to compare with, so its bindings always do.
+  const showFields = () => {
+    if (isServer) return
+    for (const [name] of fieldEntries) {
+      const id = _fieldIds.get(name)
+      const { value } = fields[name]
+      const input = id === undefined ? null : (document.getElementById(id) as HTMLInputElement | null)
+      if (input?.type === 'file') emptyLike(value.peek(), input)
+      else if (!input || String(input.type === 'checkbox' ? input.checked : input.value) !== String(value.peek() ?? '')) value.trigger()
+    }
+  }
+  internals.startOver = () => {
+    // A submit still running does not report its success either: it was not this user's.
+    submits++
+    const values = startValues()
+    reset(values)
+    showFields()
+    if (typeof rawInitialValues !== 'function') return
+
+    // The app may clear its user in an async reset, which nobody waits for before the forms.
+    return () => {
+      const now = disposed ? values : startValues()
+      if (!structuredEqual(now, values)) reset(now)
+    }
+  }
+  startsOver(internals, startFormOver)
+
   const setFieldValue = <K extends keyof TValues>(field: K, value: TValues[K]) => {
     if (!fields[field]) {
       throw new Error(
@@ -1270,26 +1501,35 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
     fields[field].setValue(value)
   }
 
-  const setFieldError = (field: keyof TValues, error: ValidationError) => {
+  const setFieldError = (field: keyof TValues, error: FieldError) => {
     if (!fields[field]) {
       throw new Error(
         `[Pyreon] Field "${String(field)}" does not exist. Available fields: ${fieldEntries.map(([n]) => n).join(', ')}. ` +
           `Declare it in useForm({ initialValues }) — @pyreon/form does not auto-register fields.`,
       )
     }
-    fields[field].error.set(error)
+    if (isRealError(error)) outsideErrors.add(field as string)
+    else outsideErrors.delete(field as string)
+    fields[field][ERR].set(error)
   }
 
-  const setErrors = (errors: Partial<Record<keyof TValues, ValidationError>>) => {
-    for (const [name, error] of Object.entries(errors)) {
-      setFieldError(name as keyof TValues, error as ValidationError)
-    }
+  const setErrors = (errors: Partial<Record<keyof TValues, FieldError>>) => {
+    batch(() => {
+      for (const [name, error] of Object.entries(errors)) {
+        setFieldError(name as keyof TValues, error as FieldError)
+      }
+    })
   }
 
+  // One batch: an effect on one error may remove a field, so it runs when all
+  // errors are cleared, not in the middle of the walk.
   const clearErrors = () => {
-    for (const [name] of fieldEntries) {
-      fields[name].error.set(undefined)
-    }
+    outsideErrors.clear()
+    batch(() => {
+      for (const [name] of fieldEntries) {
+        fields[name][ERR].set(undefined)
+      }
+    })
   }
 
   const resetField = (
@@ -1298,11 +1538,15 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
   ) => {
     const fieldState = fields[field]
     if (!fieldState) return
-    const keptError = resetOptions?.keepError ? fieldState.error.peek() : undefined
+    const keptError = resetOptions?.keepError ? fieldState[ERR].peek() : undefined
+    const wasOutside = outsideErrors.has(field as string)
     const keptTouched = resetOptions?.keepTouched ? fieldState.touched.peek() : undefined
     batch(() => {
       fieldState.reset()
-      if (resetOptions?.keepError) fieldState.error.set(keptError)
+      if (resetOptions?.keepError) {
+        fieldState[ERR].set(keptError)
+        if (wasOutside) outsideErrors.add(field as string)
+      }
       if (resetOptions?.keepTouched) fieldState.touched.set(keptTouched ?? false)
     })
   }
@@ -1322,6 +1566,7 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
       id = createUniqueId()
       _fieldIds.set(field, id)
     }
+
     return id
   }
   const errorIdOf = (field: string): string => `${baseId(field)}-error`
@@ -1332,7 +1577,7 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
   const focusFirstError = (): void => {
     if (isServer) return
     for (const [name] of fieldEntries) {
-      if (!isRealError(fields[name].error.peek())) continue
+      if (!isRealError(fields[name][ERR].peek())) continue
       const id = _fieldIds.get(name)
       if (id === undefined) continue
       const el = document.getElementById(id)
@@ -1361,11 +1606,11 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
   ): FieldRegisterFileProps
   function register<K extends keyof TValues & string>(
     field: K,
-    options?: { type?: 'number' },
+    options?: RegisterOptions,
   ): FieldRegisterProps<TValues[K]>
   function register<K extends keyof TValues & string>(
     field: K,
-    fieldOpts?: { type?: 'checkbox' | 'number' | 'file' },
+    fieldOpts?: { type?: 'checkbox' | 'number' | 'file' | undefined },
   ): FieldRegisterProps<TValues[K]> | FieldRegisterCheckboxProps | FieldRegisterFileProps {
     // Guard BEFORE the cache: an undeclared field must throw the actionable
     // guidance (same contract as useField/setFieldValue), never the bare
@@ -1380,105 +1625,81 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
           `registerField("${field}", initialValue) — @pyreon/form does not auto-register fields.`,
       )
     }
-    const cacheKey = `${field}:${fieldOpts?.type ?? 'text'}`
-    const cached = registerCache.get(cacheKey)
-    if (cached) {
-      return cached as
-        | FieldRegisterProps<TValues[K]>
-        | FieldRegisterCheckboxProps
-        | FieldRegisterFileProps
-    }
+    const type = fieldOpts?.type
+    const cacheKey = `${field}:${type ?? 'text'}`
+    let bag = registerCache.get(cacheKey)
+    if (!bag) registerCache.set(cacheKey, (bag = bindField(field, type)))
 
+    return bag as FieldRegisterProps<TValues[K]>
+  }
+
+  /**
+   * The bindings of one field, built once and cached for every component that
+   * registers it. So they are plain accessors, never a `computed`: a computed
+   * belongs to the component running now, and its unmount would freeze the
+   * binding for the next one (a checkbox that no longer follows its field).
+   */
+  function bindField<K extends keyof TValues & string>(
+    field: K,
+    type: 'checkbox' | 'number' | 'file' | undefined,
+  ): FieldRegisterProps<unknown> | FieldRegisterCheckboxProps | FieldRegisterFileProps {
     const fieldState = fields[field]
     const onInput = (e: Event) => {
       const target = e.target as HTMLInputElement
-      if (fieldOpts?.type === 'checkbox') {
+      if (type === 'checkbox') {
         fieldState.setValue(target.checked as TValues[K])
-      } else if (fieldOpts?.type === 'file') {
+      } else if (type === 'file') {
         // A file input can't be value-controlled — write its FileList to the
         // field (value() is `FileList | null`; read `files?.[0]` for one file).
         fieldState.setValue(target.files as TValues[K])
-      } else if (fieldOpts?.type === 'number') {
+        emptyWithField(fieldState.value, target)
+      } else if (type === 'number') {
         const num = target.valueAsNumber
         // An empty or unparsable number input stores `undefined`, never the raw
         // string — a `'' `/`'1e'` in a `number` field fails every numeric
         // schema with a type error the user cannot see the cause of.
         fieldState.setValue((Number.isNaN(num) ? undefined : num) as TValues[K])
       } else {
+        if (process.env.NODE_ENV !== 'production') warnIfRetyped(field, fieldState.value)
         fieldState.setValue(target.value as TValues[K])
       }
     }
     const onBlur = () => {
       fieldState.setTouched()
     }
-    // Form-level takes priority, field-level is the fallback
-    const disabled = computed(() => formDisabled() || fieldState.disabled())
-    const readOnly = computed(() => formReadOnly() || fieldState.readOnly())
 
     // Accessibility (auto-wired, reactive). `aria-invalid` reflects the
     // field's error signal; `aria-describedby` points at the error element
     // (see `errorProps`) ONLY while errored, so the attribute is removed when
     // valid (no dangling reference). Both are accessors → `applyProp` wraps
     // them in a renderEffect, so they update in place exactly like the
-    // `disabled`/`readOnly` accessors above. `'true' | undefined` (not a
+    // `disabled`/`readOnly` accessors below. `'true' | undefined` (not a
     // boolean) so a valid field has NO `aria-invalid` attribute rather than
     // the ambiguous `aria-invalid=""`.
-    const id = baseId(field)
-    const errorId = errorIdOf(field)
-    const ariaInvalid = computed<'true' | undefined>(() =>
-      isRealError(fieldState.error()) ? 'true' : undefined,
-    )
-    const ariaDescribedby = computed<string | undefined>(() =>
-      isRealError(fieldState.error()) ? errorId : undefined,
-    )
+    const invalid = () => isRealError(fieldState[ERR]())
 
-    if (fieldOpts?.type === 'checkbox') {
-      // Omit `value` for checkbox — HTML's checkbox `value` attribute is
-      // arbitrary metadata, not the form-level value. The `<input
-      // type="checkbox" {...register(field, { type: 'checkbox' })}>` spread
-      // type-checks cleanly without a cast because `value` is gone.
-      const checkboxProps: FieldRegisterCheckboxProps = {
-        id,
-        checked: computed(() => Boolean(fieldState.value())),
-        onInput,
-        onBlur,
-        disabled,
-        readOnly,
-        'aria-invalid': ariaInvalid,
-        'aria-describedby': ariaDescribedby,
-      }
-      registerCache.set(cacheKey, checkboxProps)
-      return checkboxProps
-    }
-
-    if (fieldOpts?.type === 'file') {
-      // Omit BOTH `value` and `checked` — a file input can't be value-bound.
-      // `onInput` writes `target.files` to the field.
-      const fileProps: FieldRegisterFileProps = {
-        id,
-        onInput,
-        onBlur,
-        disabled,
-        readOnly,
-        'aria-invalid': ariaInvalid,
-        'aria-describedby': ariaDescribedby,
-      }
-      registerCache.set(cacheKey, fileProps)
-      return fileProps
-    }
-
-    const props: FieldRegisterProps<TValues[K]> = {
-      id,
-      value: fieldState.value,
+    return {
+      id: baseId(field),
+      // `name` only where the element is sure to be in a form that POSTs: below
+      // `<Form of={form}>`. In any other `<form>` the app writes the `name`
+      // itself. An accessor, because `register()` often runs in the component
+      // that renders `<Form>`, before `<Form>` does: the element reads it.
+      name: () => (useContext(PostedFormContext) === (form as unknown) ? field : undefined),
+      // A checkbox has no `value` (HTML's is arbitrary metadata, not the form
+      // value); a file input has neither (it cannot be value-bound).
+      ...(type === 'checkbox'
+        ? { checked: () => Boolean(fieldState.value()) }
+        : type === 'file'
+          ? undefined
+          : { value: fieldState.value }),
       onInput,
       onBlur,
-      disabled,
-      readOnly,
-      'aria-invalid': ariaInvalid,
-      'aria-describedby': ariaDescribedby,
-    }
-    registerCache.set(cacheKey, props as FieldRegisterProps<unknown>)
-    return props
+      // Form-level takes priority, field-level is the fallback
+      disabled: () => formDisabled() || fieldState.disabled(),
+      readOnly: () => formReadOnly() || fieldState.readOnly(),
+      'aria-invalid': () => (invalid() ? 'true' : undefined),
+      'aria-describedby': () => (invalid() ? errorIdOf(field) : undefined),
+    } as FieldRegisterProps<unknown> | FieldRegisterCheckboxProps | FieldRegisterFileProps
   }
 
   // Props for a field's ERROR element. Its `id` matches the input's
@@ -1529,10 +1750,11 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
           // must not land on the freshly-loaded value).
           validationVersions[name] = ++_versionCounter
           schemaFieldVersions[name] = ++_versionCounter
+          outsideErrors.delete(name)
           clearTimeout(debounceTimers[name])
           const val = (newValues as Record<string, unknown>)[name] as TValues[typeof name]
           fields[name].value.set(val)
-          fields[name].error.set(undefined)
+          fields[name][ERR].set(undefined)
           fields[name].touched.set(false)
           fields[name].dirty.set(false)
         }
@@ -1599,9 +1821,10 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
     delete (currentInitials as Record<string, unknown>)[name]
     delete (fields as Record<string, unknown>)[name]
     _fieldIds.delete(name)
-    for (const t of ['text', 'number', 'checkbox', 'file']) registerCache.delete(`${name}:${t}`)
-    const idx = fieldEntries.findIndex(([n]) => n === key)
-    if (idx !== -1) fieldEntries.splice(idx, 1)
+    // Every cached binding of this field, so a re-registered field never gets
+    // a bag bound to the removed field's signals.
+    for (const t of ['text', 'number', 'checkbox', 'file']) registerCache.delete(name + ':' + t)
+    fieldEntries = fieldEntries.filter(([n]) => n !== key)
     fieldNames.delete(name)
     _valuesEpoch++ // field removed → invalidate the values() snapshot cache
     _fieldsVersion.update((n) => n + 1)
@@ -1624,16 +1847,16 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
     })
   }
 
-  const form = {
+  const form: FormState<TValues> = {
     fields,
-    isSubmitting,
+    pending: isSubmitting,
     isValidating,
     isValid,
     isDirty,
     submitCount,
     isSubmitted,
     isSubmitSuccessful,
-    submitError,
+    error: submitError,
     // The computed itself (no wrapper call): `values()` is the hottest read.
     values: valuesComputed as () => TValues,
     getValues: getValuesPublic,
@@ -1660,7 +1883,8 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
     disabled: formDisabled,
     readOnly: formReadOnly,
   }
-  Object.defineProperty(form, FIELDS_VERSION, { value: _fieldsVersion })
+  Object.defineProperty(form, FORM_INTERNALS, { value: internals })
+
   return form
 }
 
@@ -1686,12 +1910,14 @@ function structuredEqual(a: unknown, b: unknown, depth = 0): boolean {
     for (const [k, v] of a) {
       if (!bm.has(k) || !structuredEqual(v, bm.get(k), depth + 1)) return false
     }
+
     return true
   }
   if (a instanceof Set) {
     const bs = b as Set<unknown>
     if (a.size !== bs.size) return false
     for (const v of a) if (!bs.has(v)) return false
+
     return true
   }
 
@@ -1700,6 +1926,7 @@ function structuredEqual(a: unknown, b: unknown, depth = 0): boolean {
     for (let i = 0; i < a.length; i++) {
       if (!structuredEqual(a[i], b[i], depth + 1)) return false
     }
+
     return true
   }
 
@@ -1717,6 +1944,7 @@ function structuredEqual(a: unknown, b: unknown, depth = 0): boolean {
     for (const key of aKeys) {
       if (!structuredEqual(aObj[key], bObj[key], depth + 1)) return false
     }
+
     return true
   }
 

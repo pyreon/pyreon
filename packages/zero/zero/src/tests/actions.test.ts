@@ -121,7 +121,7 @@ describe('createActionMiddleware', () => {
     const req = new Request(url.toString(), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: '{not valid json',
+      body: 'hunter2-is-the-password!',
     })
     const ctx = { req, url, path: url.pathname, headers: new Headers(), locals: {} }
 
@@ -131,11 +131,9 @@ describe('createActionMiddleware', () => {
       expect(result?.status).toBe(400)
       const body = await result?.json()
       expect(body.error).toBe('Invalid request body')
-      // Server-side log captures the parse error for ops diagnostics
-      expect(errorSpy).toHaveBeenCalledWith(
-        '[Pyreon Action] failed to parse request body:',
-        expect.anything(),
-      )
+      // The log says that parsing failed, and quotes nothing of the body: the
+      // parser's own message does, and a body can hold a password.
+      expect(errorSpy.mock.calls).toEqual([['[Pyreon Action] failed to parse a request body of 24 bytes (application/json)']])
     } finally {
       errorSpy.mockRestore()
     }
@@ -210,6 +208,7 @@ function mockCtx(path: string, method: string, body?: string, headers?: Record<s
     headers: reqHeaders,
     body: body ?? undefined,
   })
+
   return {
     req,
     url,
@@ -303,11 +302,8 @@ describe('PR-S2: createActionMiddleware CSRF baseline (Origin / Referer same-ori
     expect(res?.status).toBe(403)
   })
 
-  it('ALLOWS POST with no Origin / Referer (server-to-server, integration tests)', async () => {
-    // Same-origin browser fetch() without credentials AND server-to-server
-    // tooling (curl, integration tests) often omit Origin. The CSRF baseline
-    // is "did this come from a browser tab on an attacker's origin?" — not
-    // "is this an authenticated user?" That's the auth layer's job.
+  it('ALLOWS a JSON POST that names no origin (server-to-server, integration tests)', async () => {
+    // A page on another origin cannot send this without a CORS preflight.
     const action = defineAction(async () => ({ ok: true }))
     const mw = createActionMiddleware()
     const ctx = mockCtx(`/_zero/actions/${action.actionId}`, 'POST', 'null')

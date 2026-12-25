@@ -132,7 +132,9 @@ export default function DemoRouter() {
     const leaf = to.matched[to.matched.length - 1]
     if (leaf?.loader) {
       loading.set(true)
-      data = (await leaf.loader({ params: to.params, query: to.query, signal: new AbortController().signal })) as string | undefined
+      // `search` has the type of the route's own schema; these routes declare none.
+      const ctx = { path: to.path, params: to.params, query: to.query, search: to.search as never, signal: new AbortController().signal }
+      data = (await leaf.loader(ctx)) as string | undefined
       loading.set(false)
       log.push(`  loader(${JSON.stringify(to.params)}) → ${JSON.stringify(data)}`, 'dim')
       // A newer navigation started while this loader ran: it wins.

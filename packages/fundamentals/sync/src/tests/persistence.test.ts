@@ -1,7 +1,7 @@
 // @vitest-environment node
 /**
  * `persistViaIndexedDB` against fake-indexeddb: load and store, compaction,
- * two tabs on one database, another tab deleting it, destroy (before, during
+ * two tabs on one database, another tab deleting it, dispose (before, during
  * and after the load), a failed open, and the listeners and connection it
  * releases. Data compatibility with y-indexeddb, both ways, is in
  * `persistence-compat.test.ts`; real IndexedDB is in
@@ -28,8 +28,8 @@ function persisted(name: string): { persist: YjsPersistence; doc: YjsCrdtDoc } {
 
 afterEach(async () => {
   for (const { persist, doc } of open.splice(0)) {
-    await persist.destroy()
-    doc.destroy()
+    await persist.dispose()
+    doc.dispose()
   }
 })
 
@@ -165,7 +165,7 @@ describe('persistViaIndexedDB: compaction', () => {
     }
     await settle()
     // Closed before the delayed merge runs.
-    await a.persist.destroy()
+    await a.persist.dispose()
     expect(await entries(name)).toBe(521)
 
     const b = persisted(name)
@@ -252,7 +252,7 @@ describe('persistViaIndexedDB: two tabs on one database', () => {
   })
 })
 
-describe('persistViaIndexedDB: destroy', () => {
+describe('persistViaIndexedDB: dispose', () => {
   it('stops storing edits and closes the connection', async () => {
     const name = freshName()
     const { persist, doc } = persisted(name)
@@ -260,7 +260,7 @@ describe('persistViaIndexedDB: destroy', () => {
     const off = vi.spyOn(doc.yDoc, 'off')
     const close = vi.spyOn(IDBDatabase.prototype, 'close')
     try {
-      await persist.destroy()
+      await persist.dispose()
       expect(off).toHaveBeenCalledWith('update', expect.any(Function))
       expect(off).toHaveBeenCalledWith('destroy', expect.any(Function))
       expect(close).toHaveBeenCalledTimes(1)
@@ -273,31 +273,31 @@ describe('persistViaIndexedDB: destroy', () => {
     expect(await entries(name)).toBe(before)
   })
 
-  it('reopens after destroy with everything stored before it', async () => {
+  it('reopens after dispose with everything stored before it', async () => {
     const name = freshName()
     const a = persisted(name)
     await a.persist.whenSynced
     map(a.doc).set('kept', 1)
     await settle()
-    // Detached, as `onCleanup(persist.destroy)` calls it; twice is harmless.
-    const { destroy } = a.persist
-    await destroy()
-    await destroy()
+    // Detached, as `onCleanup(persist.dispose)` calls it; twice is harmless.
+    const { dispose } = a.persist
+    await dispose()
+    await dispose()
 
     const b = persisted(name)
     await b.persist.whenSynced
     expect(map(b.doc).get('kept')).toBe(1)
   })
 
-  it('destroy during the initial load rejects whenSynced and stores nothing more', async () => {
+  it('dispose during the initial load rejects whenSynced and stores nothing more', async () => {
     const name = freshName()
     const { persist, doc } = persisted(name)
     const close = vi.spyOn(IDBDatabase.prototype, 'close')
     try {
-      await persist.destroy()
+      await persist.dispose()
       await expect(persist.whenSynced).rejects.toThrow('[Pyreon] persistViaIndexedDB')
-      await expect(persist.whenSynced).rejects.toThrow('destroyed before the stored state was loaded')
-      // The connection that opened after destroy was closed.
+      await expect(persist.whenSynced).rejects.toThrow('disposed before the stored state was loaded')
+      // The connection that opened after dispose was closed.
       expect(close).toHaveBeenCalled()
     } finally {
       close.mockRestore()
@@ -306,7 +306,7 @@ describe('persistViaIndexedDB: destroy', () => {
     await settle()
   })
 
-  it('destroying the Y.Doc destroys the persistence', async () => {
+  it('destroying the Y.Doc ends the persistence', async () => {
     const name = freshName()
     const doc = createYjsDoc()
     const persist = persistViaIndexedDB(doc, name)
@@ -356,12 +356,12 @@ describe('persistViaIndexedDB: connection lost mid-flight', () => {
     return () => spy.mockRestore()
   }
 
-  it('destroy while the stored state is being read rejects whenSynced and closes the connection', async () => {
+  it('dispose while the stored state is being read rejects whenSynced and closes the connection', async () => {
     const { persist } = persisted(freshName())
     const close = vi.spyOn(IDBDatabase.prototype, 'close')
-    const restore = onNextTransaction(() => void persist.destroy())
+    const restore = onNextTransaction(() => void persist.dispose())
     try {
-      await expect(persist.whenSynced).rejects.toThrow('destroyed before the stored state was loaded')
+      await expect(persist.whenSynced).rejects.toThrow('disposed before the stored state was loaded')
       expect(close).toHaveBeenCalled()
     } finally {
       restore()
@@ -499,7 +499,7 @@ describe('persistViaIndexedDB: IndexedDB unavailable', () => {
       expect(openSpy).toHaveBeenCalledTimes(1)
     } finally {
       openSpy.mockRestore()
-      doc.destroy()
+      doc.dispose()
     }
   })
 
@@ -512,7 +512,7 @@ describe('persistViaIndexedDB: IndexedDB unavailable', () => {
       await expect(persist.whenSynced).rejects.toThrow('IndexedDB is not available')
     } finally {
       globalThis.indexedDB = saved
-      doc.destroy()
+      doc.dispose()
     }
   })
 
@@ -529,7 +529,7 @@ describe('persistViaIndexedDB: IndexedDB unavailable', () => {
     } finally {
       globalThis.indexedDB = saved
       process.off('unhandledRejection', unhandled)
-      doc.destroy()
+      doc.dispose()
     }
   })
 })

@@ -5,6 +5,6 @@ import { useInterval, useTimeout, useFetch } from '@pyreon/hooks'
 import { useParams, useLoaderData } from '@pyreon/router'
 export function App(){
   const n = signal(0)
-  const { data, isPending } = useFetch<string>('https://x/y')
+  const { data, pending: isPending } = useFetch<string>('https://x/y')
   return <Text>{String(n())}</Text>
 }

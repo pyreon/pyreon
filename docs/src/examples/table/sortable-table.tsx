@@ -20,10 +20,6 @@ interface Person {
   role: string
 }
 
-// One feature set, module scope — `rowSortingFeature` gives columns
-// `toggleSorting`/`getToggleSortingHandler`; `columnVisibilityFeature`
-// gives rows `getVisibleCells`. See the "Registering features" section
-// on this page for why v9 needs this explicit set.
 const features = tableFeatures({
   rowSortingFeature,
   sortedRowModel: createSortedRowModel(),
@@ -40,11 +36,8 @@ const columns = columnHelper.columns([
 ])
 
 /**
- * The live counterpart to the "Basic Usage" snippet on this page — a REAL
- * `@pyreon/table` instance wired to `useTable`, sorted via the real
- * `rowSortingFeature`, and rendered with a keyed `<For>` (not `.map()`) so
- * sorting reorders/reuses DOM nodes instead of rebuilding the whole
- * `<tbody>` on every click.
+ * Press a column title to sort by it, and press it again to turn the order around.
+ * The rows are kept by key: sorting moves them and builds none of them again.
  */
 export default function SortableTable() {
   const data = signal<Person[]>([
@@ -69,14 +62,19 @@ export default function SortableTable() {
               <For each={() => headerGroup.headers} by={(h) => h.id}>
                 {(header) => (
                   <th
-                    onClick={header.column.getToggleSortingHandler()}
-                    style="cursor: pointer; padding: 6px 12px; text-align: left; border-bottom: 2px solid #ddd;"
-                  >
-                    {flexRender(header.column.columnDef.header, header.getContext())}
-                    {() => {
-                      const dir = header.column.getIsSorted()
-                      return dir === 'asc' ? ' ▲' : dir === 'desc' ? ' ▼' : ''
+                    aria-sort={() => {
+                      const direction = header.column.getIsSorted()
+                      return direction ? `${direction}ending` : 'none'
                     }}
+                    style="padding: 6px 12px; text-align: left; border-bottom: 2px solid var(--border);"
+                  >
+                    <button onClick={header.column.getToggleSortingHandler()}>
+                      {flexRender(header.column.columnDef.header, header.getContext())}
+                      {() => {
+                        const direction = header.column.getIsSorted()
+                        return direction === 'asc' ? ' ▲' : direction === 'desc' ? ' ▼' : ''
+                      }}
+                    </button>
                   </th>
                 )}
               </For>
@@ -89,11 +87,8 @@ export default function SortableTable() {
           {(row) => (
             <tr>
               <For each={() => visibleCells(table, row.id)} by={(c) => c.id}>
-                {/* Fine-grained: flexRenderCell inside an accessor so a
-                    single-cell edit would patch ONLY this cell — no
-                    re-render of the row or table. */}
                 {(cell) => (
-                  <td style="padding: 6px 12px; border-bottom: 1px solid #eee;">
+                  <td style="padding: 6px 12px; border-bottom: 1px solid var(--border);">
                     {() => flexRenderCell(table, row.id, cell.column.id)}
                   </td>
                 )}

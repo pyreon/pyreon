@@ -104,11 +104,11 @@ describe('a plain attribute after a spread wins (JSX object semantics)', () => {
   it('bails the element to h(), where the later attribute overrides the spread key', () => {
     const out = both('const a = <a {...p} rel="noopener" href="/safe">x</a>')
     expect(out).not.toContain('_tpl(')
-    expect(out).toContain('<a {...p} rel="noopener" href="/safe">x</a>')
+    expect(out).toContain('<a {..._wrapSpread(p, 1)} rel="noopener" href="/safe">x</a>')
   })
 
   it('a plain attribute BEFORE the spread keeps the template (the spread legitimately wins)', () => {
-    const out = both('const a = <a rel="noopener" {...p}>x</a>')
+    const out = both('const A = () => <span rel="noopener" {...p}>x</span>')
     expect(out).toContain('_tpl(')
     expect(out).toContain('_applyProps(__root, p, 1)')
   })

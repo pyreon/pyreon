@@ -36,7 +36,7 @@ const FORM_APP = `
         <Show when={() => form.errors.username !== ''}>
           <Text>{form.errors.username}</Text>
         </Show>
-        <Button onPress={() => form.submit()} disabled={form.isSubmitting}>Continue</Button>
+        <Button onPress={() => form.submit()} disabled={form.pending}>Continue</Button>
       </Stack>
     )
   }
@@ -76,7 +76,7 @@ describe('form-binding — Swift', () => {
     expect(out).not.toContain('form.errors.username')
   })
 
-  it('submit + isSubmitting flow through the runtime surface', () => {
+  it('submit + pending flow through the runtime surface', () => {
     const out = transform(FORM_APP, { target: 'swift' }).code
     expect(out).toContain('form.submit()')
     expect(out).toContain('.disabled(form.isSubmitting)')

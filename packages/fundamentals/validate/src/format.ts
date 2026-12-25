@@ -9,6 +9,7 @@
  * fallback → message).
  */
 
+import { joinIssuePath } from './core/issue'
 import type { Schema } from './core/schema'
 import type { PyreonIssue, StandardSchemaV1, TFn } from './types'
 
@@ -86,7 +87,7 @@ export function formatErrorsByPath(
   // `__proto__` as an ordinary own key.
   const out = Object.create(null) as Record<string, string>
   for (const issue of issues) {
-    const path = stringifyPath(issue.path ?? [])
+    const path = joinIssuePath(issue.path)
     const message = formatError(issue, t)
     const existing = out[path]
     if (existing === undefined) out[path] = message
@@ -127,23 +128,4 @@ export function toFormValidator<TValues>(
     const r = schema['~standard'].validate(values)
     return r instanceof Promise ? r.then(toErrors) : toErrors(r)
   }
-}
-
-/**
- * Normalise a StdSchema path segment array to a dot-separated string.
- * Each segment may be either a `PropertyKey` directly OR a `{ key }`
- * wrapper (Standard Schema allows both — different libs emit different
- * shapes).
- */
-function stringifyPath(
-  path: ReadonlyArray<PropertyKey | { readonly key: PropertyKey }>,
-): string {
-  return path
-    .map((seg) => {
-      if (typeof seg === 'object' && seg !== null && 'key' in seg) {
-        return String(seg.key)
-      }
-      return String(seg)
-    })
-    .join('.')
 }

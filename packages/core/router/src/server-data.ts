@@ -13,7 +13,10 @@
  *   { redirect: { to, status } }          → a client navigation
  *   { notFound: true }                    → the not-found state
  *   { document: true }                    → load the page as a document (#5084)
- *   403 / 404 without `document`          → cancelled (the server's guards refused)
+ *   404 { at, data }                      → a guard's not-found page (#5114):
+ *                                           the data, when the browser renders
+ *                                           the page looked up for `at` too
+ *   403 / 404 otherwise                   → cancelled (the server's guards refused)
  *
  * A revalidate of the route on screen reads the answer differently (#5130):
  * an answer without data that REFUSES it (403/404, a guard or middleware
@@ -56,6 +59,8 @@ export interface ServerDataHost {
    * target while the document still shows the previous page.
    */
   shownPath: () => string
+  /** `shownPath` is not on screen any more: its last provider left, or `resetScope()` took it away. */
+  pageGone: () => boolean
   /** Whether navigation generation `gen` is still the current one. */
   isCurrent: (gen: number) => boolean
 }
@@ -68,7 +73,7 @@ export interface ServerData {
 
 /** @internal One navigation's data request. */
 export interface ServerDataRequest {
-  /** The chain's records whose data comes from the endpoint. */
+  /** The chain's records whose data comes from the endpoint; none when only the middleware of the page is asked. */
   records: RouteRecord[]
   to: ResolvedRoute
   /** The navigation generation (a newer navigation cancels this one). */
@@ -98,6 +103,9 @@ interface DataPayload {
   // Which step of the endpoint failed (a 500): `loader` after the guards
   // approved, `guard` or `preparation` before.
   failed?: string
+  // A 404 for a guard's `notFound()` with the data of the not-found page the
+  // server chose (#5114): the path that page is looked up for.
+  at?: string
 }
 
 const isDataAnswer = (res: Response): boolean =>
@@ -244,7 +252,8 @@ function canonicalPath(host: ServerDataHost, raw: string): string {
  *   start replays it, a revalidate re-reads it: loading it again would come
  *   back to the same answer). On Back/Forward the URL has already moved to
  *   the target while the document still shows the previous page, so the
- *   load goes ahead (a reload of the URL on screen);
+ *   load goes ahead (a reload of the URL on screen). Nor does it show it
+ *   once the page is gone (`pageGone`), until one is loaded again;
  * - on the cold-start chain, for a URL this tab just loaded that way
  *   (`claimDocumentLoad`).
  */
@@ -265,7 +274,8 @@ function documentNavigation(host: ServerDataHost, to: ResolvedRoute, rawTarget: 
   const url = new URL(`${loc.origin}${host.base}${rawTarget}`)
   if (url.origin !== loc.origin) refuse('the path does not stay on this origin')
   const canonical = canonicalPath(host, rawTarget)
-  if (canonical === canonicalPath(host, host.shownPath())) {
+  // With nothing on screen any more, the server knows what this visitor may see.
+  if (!host.pageGone() && canonical === canonicalPath(host, host.shownPath())) {
     refuse('it is the page already on screen, and loading it again would loop')
   }
   if (to._coldStart === true && !claimDocumentLoad(beltKey(host), canonical)) {
@@ -282,7 +292,10 @@ async function fetchServerLoaderData(host: ServerDataHost, request: ServerDataRe
   try {
     // `from`: the route the server's guards see as `from` (the router decides it, `dataRequestFrom`).
     const fromParam = from !== null ? `&from=${encodeURIComponent(from)}` : ''
-    const res = await fetch(`${host.endpoint}?path=${encodeURIComponent(href)}${fromParam}`, {
+    // Only the middleware of the page is asked. The router says so: which page
+    // an address shows can depend on its `search`, so the server cannot tell.
+    const gateParam = request.records.length === 0 ? '&gate=1' : ''
+    const res = await fetch(`${host.endpoint}?path=${encodeURIComponent(href)}${fromParam}${gateParam}`, {
       signal: ac.signal,
       headers: { Accept: 'application/json' },
     })
@@ -291,6 +304,13 @@ async function fetchServerLoaderData(host: ServerDataHost, request: ServerDataRe
     if (!isDataAnswer(res)) return pageAnswer(host, request, res)
     const payload = await readDataPayload(res)
     if (!host.isCurrent(gen)) return { action: 'cancel' }
+    // A guard's `notFound()` (#5114): the data of the not-found page the
+    // server chose, used only when this browser renders that same page (its
+    // guards denied too); otherwise a denial as below.
+    if (res.status === 404 && payload.at !== undefined && payload.at === to._guard?.at) {
+      applyData(host, request, payload)
+      return { action: 'continue' }
+    }
     if (request.revalidate && (payload.document === true || !res.ok)) return revalidateWithoutData(host, request, res, payload)
     // Read before the status: a refusing MIDDLEWARE gate's envelope keeps its
     // 401/403 and shows its own page (a document load).

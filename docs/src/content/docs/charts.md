@@ -35,6 +35,28 @@ The package has three entries:
 
 <PackageBadge name="@pyreon/charts" href="/docs/charts" />
 
+## Installation
+
+:::code-group
+
+```bash [npm]
+npm install @pyreon/charts
+```
+
+```bash [bun]
+bun add @pyreon/charts
+```
+
+```bash [pnpm]
+pnpm add @pyreon/charts
+```
+
+```bash [yarn]
+yarn add @pyreon/charts
+```
+
+:::
+
 ## Quick start
 
 ```tsx
@@ -664,7 +686,8 @@ right on both grounds:
   merges token overrides, and `light={{ … }}` / `dark={{ … }}` override only in
   that mode (a brand whose ground or palette differs by mode). The mode is
   applied where each chart sits, so a mode set below a provider still picks its
-  override.
+  override. `provideChartTheme({ theme, light, dark })` does the same from the
+  body of a component.
 - **The `theme` prop** on any host merges over whatever is in scope.
 
 The last four tokens exist because a colour that is not a series colour still

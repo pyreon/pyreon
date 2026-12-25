@@ -17,6 +17,26 @@ A "reactive scope" is:
 - A `() =>` wrapper in JSX (compiler-generated or manual)
 - A `renderEffect()` callback (internal)
 
+## How to read a signal
+
+**To read a signal, call it.** It is the same in JSX, in a `computed`, in an effect and in an event handler:
+
+```tsx
+<p>{count()}</p>
+<Chart value={total()} />
+<Show when={isOpen()}>…</Show>
+<For each={todos()} by={(todo) => todo.id}>…</For>
+```
+
+The compiler keeps each of these up to date.
+
+Two cases need a function, `() => …`:
+
+- **A plain property that changes**, such as a field of a `createStore` object or of the argument of a render function. Reading it is not a call, so write `{() => state.count}` or `trigger={(t) => <button>{() => (t.active ? 'Close' : 'Open')}</button>}`. Props are the exception: `{props.title}` stays up to date.
+- **Code that Pyreon's compiler does not process**, such as a hand-written `h('p', null, () => count())`.
+
+In all other places the function is optional. `{() => count()}` works as well as `{count()}`, and you will see both in examples. A prop of your own component with a type such as `value: number` accepts only the called form.
+
 ## DOM Text Children — Reactive
 
 Signal calls in JSX text positions are automatically wrapped by the compiler:
@@ -83,6 +103,25 @@ function Good(props) {
   return <div>{props.title}</div>  // updates when title changes
 }
 ```
+
+## Spreads — Reactive
+
+A spread behaves like the same props written by name, on an element and on a component. Live values update, and the last write of a name decides:
+
+```tsx
+<input {...props} />                        // ✓ every live prop updates
+<a href="/" {...props} rel="noopener" />    // ✓ props may replace href, never rel
+<input {...getInputProps()} onInput={save} />
+// ✓ the call is read again when a signal it read changes; names may come and go
+```
+
+A handler written by name is evaluated once, when the element is created (`onClick={debounce(save)}` keeps its one debounced function). A handler from a spread follows its source: when the getter or the call returns another function, the next event runs that one.
+
+`children` that a call hands on stay in place when its other values change. JSX or a `ref` function written inside the call is new on every read: the JSX is built again, and the `ref` is called again.
+
+A call spread on a **component** is evaluated once, with the component's props. The values behind its getters stay live; the set of names is fixed.
+
+The rule covers JSX. A spread in plain JavaScript (`const copy = { ...props }`) copies the current values; use `mergeProps` or `splitProps` there.
 
 ## Context — Reactive vs Static
 
@@ -203,55 +242,17 @@ function MyComponent(props) {
 }
 ```
 
-## Conditional Reads Hide Tracking — Read Both Sides
+## Reads Behind a Condition
 
-A subtle property of fine-grained reactivity (shared with Solid, Preact-signals,
-MobX): **a reactive accessor subscribes only to signals it actually reads
-during the run**. Ternaries and `&&` short-circuit, so a signal read inside
-one branch is NOT tracked when the other branch is taken.
+An effect or a JSX expression follows the signals that it read in its last run. A read behind a condition is therefore followed as soon as the condition lets it run:
 
 ```tsx
-// ✗ Subtle bug: when `touched` is false, `error()` is never read → never
-// tracked. Later, when the form validator sets the error, the accessor
-// does NOT re-run because it wasn't subscribed to `error`.
-{() => fields.title.touched() ? fields.title.error() ?? '' : ''}
+<p>{field.touched() ? field.error() : ''}</p>
+// Before the field is touched, only `touched` is followed.
+// Once it is touched, `error` is followed too, and an error that arrives later is shown.
 ```
 
-**The trap fires when the conditional flips alongside the dependent signal**.
-In the form case above, both `touched` and `error` flip together on submit:
-the validator marks every field touched AND sets errors in one batch. The
-accessor re-runs because `touched` changed, but at re-run time `error` is
-*still* `undefined` (the validator hasn't finished). When `error.set('...')`
-fires later, the accessor doesn't re-subscribe — the bug is silent.
-
-```tsx
-// ✓ Read both signals before the conditional, so the effect subscribes
-// to both from the first render.
-{() => {
-  const touched = fields.title.touched()
-  const err = fields.title.error()
-  return touched ? err ?? '' : ''
-}}
-```
-
-The fix is mechanical: extract every signal read to a `const` at the top
-of the accessor, then build the result. The `unused-vars` lint rule does
-NOT flag this — the const is "used" by being read.
-
-**Heuristic for spotting it**: look at every reactive accessor with a
-conditional that involves a signal call. If the call appears in ONLY the
-truthy or falsy branch (not both, and not above the conditional), it's a
-candidate. Both `cond ? sig() : other` and `cond && sig()` have this
-shape.
-
-**When this matters most**: form field errors (touched + error flip
-together), tab content (active + tab.data flip together), accordion
-panels (open + data flip together). Anything where two signals change
-in the same batch AND one gates display of the other.
-
-> 💡 **Discovered by**: HN-clone audit #942 W11. Documented now so other
-> users don't burn the same 15 minutes of "the signal IS set, why isn't
-> the DOM updating".
+You do not have to read every signal first. Two places do not follow anything: code after an `await`, and a callback that runs later, such as an event handler or a `setTimeout`.
 
 ## Where Hooks May Be Called — The Setup-Frame Rule
 
@@ -270,14 +271,16 @@ Conditionals and loops are inside that frame. An event handler, a `setTimeout`,
 or an `await` continuation is not.
 
 ```tsx
+const PanelCtx = createContext('')
+
 function Panel(props: { mode: 'a' | 'b'; count: number }) {
   // ✓ conditional hooks — legal
   if (props.mode === 'a') {
     const draft = signal('')
     onMount(() => console.log('mounted a', draft()))
-    provide(ModeCtx, 'from-a')     // ✓ conditional provide — legal
+    provide(PanelCtx, 'from-a')    // ✓ conditional provide — legal
   } else {
-    provide(ModeCtx, 'from-b')
+    provide(PanelCtx, 'from-b')
   }
 
   // ✓ hooks in a loop — legal
@@ -316,6 +319,9 @@ libraries elsewhere route everything through a config object instead.
 | `<div>{count()}</div>` | ✓ | Compiler wraps text children |
 | `<div class={active() ? 'a' : 'b'} />` | ✓ | Compiler wraps attributes with calls |
 | `<Comp title={name()} />` | ✓ | Compiler wraps with `_rp()` |
+| `<div {...props} />`, `<Comp {...props} />` | ✓ | Compiler hands the getters over as live values |
+| `<div {...getProps()} />` | ✓ | Compiler reads the call again when its signals change |
+| `const copy = { ...props }` | ✗ | A plain JavaScript spread copies values |
 | `props.title` in JSX | ✓ | Getter property (from `_rp`) |
 | `const x = props.title` in JSX | ✓ | Compiler inlines `props.title` at use site |
 | `let x = props.title` | ✗ | `let` not inlined (mutable) |
@@ -323,77 +329,79 @@ libraries elsewhere route everything through a config object instead.
 | `effect(() => count())` | ✓ | Effect tracks signals |
 | `computed(() => a() + b())` | ✓ | Computed tracks signals |
 | `const x = count()` at setup | ✗ | Evaluated once, stored |
-| `<Show when={() => x()}>` | ✓ | Explicit accessor |
-| `<For each={items} by={...}>` | ✓ | Keyed reactive list |
-| `items().map(...)` | ✗ | Use `<For>` instead |
+| `<Show when={x()}>` | ✓ | Compiler keeps the condition live |
+| `<For each={items()} by={...}>` | ✓ | Keyed list, a row is built once per key |
+| `{items().map(...)}` | ✓ | Builds every row again, so use `<For>` |
+| `{state.count}` from `createStore` | ✗ | A plain property: write `{() => state.count}` |
 | `if (x) { const s = signal(0) }` | n/a | Legal — components run once (see Setup-Frame Rule) |
 
 ## Common Mistakes
 
-### Using `.map()` instead of `<For>`
+### Using `.map()` for a list that changes
 
 ```tsx
-// ✗ Re-creates all elements when array changes
-<div>{items().map(item => <li>{item.name()}</li>)}</div>
+// Works, but every change builds all rows again. Focus and typed text are lost.
+<ul>{items().map((item) => <li>{item.name}</li>)}</ul>
 
-// ✓ Only updates changed items
-<For each={items} by={item => item.id}>
-  {item => <li>{item.name()}</li>}
-</For>
+// Keeps the rows that are still in the list.
+<ul>
+  <For each={items()} by={(item) => item.id}>
+    {(item) => <li>{item.name}</li>}
+  </For>
+</ul>
 ```
 
-A bare VNode array **does mount** now — `<div>{items().map(i => <li>{i.name}</li>)}</div>`
-renders the `<li>` elements (it no longer coerces to `[object Object]`, and there's no
-need to wrap it in an accessor). But `.map()` is still evaluated once at setup: the list
-won't react to `items` changing, and there's no keyed reconciliation. Reach for `<For>`
-for reactive, keyed lists; a bare `{arr}` is fine only for a static, one-shot list of
-elements.
+A row is built once for each key. [Keyed list rendering](/docs/patterns/keyed-lists#when-an-item-changes) shows how to update a row whose item changes.
 
-### Prefer `<Show>` over a raw ternary for conditional mounting
+### Reading a signal into a variable first
 
 ```tsx
-// This DOES work — the compiler sees a call expression (`isOpen()`) directly
-// in the condition and wraps the whole expression in an accessor, compiling
-// it to a reactive `_mountSlot(() => isOpen() ? <Modal /> : null, ...)`.
-// The Modal mounts/unmounts (with proper cleanup) as `isOpen` flips.
-<div>{isOpen() ? <Modal /> : null}</div>
+function Progress() {
+  const current = count() // read once, before the JSX
 
-// Still prefer <Show> — it's explicit about intent and gives you `fallback`:
-<Show when={isOpen} fallback={<Placeholder />}>
-  <Modal />
-</Show>
+  return <ProgressBar value={current} max={100} /> // stays at the first value
+}
+
+function LiveProgress() {
+  return <ProgressBar value={count()} max={100} /> // follows count
+}
 ```
 
-The raw-ternary form stays reactive as long as the condition is evaluated
-*directly* in the JSX expression — a signal call, a props read, or (broadly)
-almost any function call all count. It silently goes static the moment the
-value is captured into a variable *before* the JSX — the same "read a signal
-to pass as a static value" trap documented [above](#reading-a-signal-to-pass-as-static-value):
+For a value that you use in several places, write `const current = computed(() => count())` and read it with `current()`. A `const` that comes from props needs no `computed`: `const current = props.value` stays live in JSX.
+
+### Expecting `<Show>` to keep its content
+
+`<Show>` and `<Match>` build their content again when a signal in `when` changes, even if the condition is still true. For most content you do not notice. For a form it matters, because the typed text is lost:
 
 ```tsx
-// ✗ `open` is a plain captured boolean by the time the ternary sees it —
-// no call, no props access — so the compiler can't tell it's derived from a
-// signal, and the ternary never re-runs.
-const open = isOpen()
-return <div>{open ? <Modal /> : null}</div>
+// Each change of `items` builds the form again.
+const Order = () => (
+  <Show when={items().length > 0}>
+    <OrderForm />
+  </Show>
+)
+
+// `hasItems` changes only when the list becomes empty or stops being empty.
+const hasItems = computed(() => items().length > 0)
+
+const LiveOrder = () => (
+  <Show when={hasItems()} fallback={<EmptyCart />}>
+    <OrderForm />
+  </Show>
+)
 ```
 
-`<Show>`'s `when` prop is unconditionally reactive (it accepts a signal or an
-accessor directly), so it has no equivalent failure mode — that's the real
-reason to prefer it, not that a raw ternary can't conditionally mount.
-
-### Reading a signal to pass as static value
+If the content reads a value that can be missing, read it with `?.`, in the JSX and in every `computed`:
 
 ```tsx
-// ✗ Reads count() once, passes static number
-<ProgressBar value={count()} max={100} />
+const user = signal<User | null>(null)
+const name = computed(() => user()?.name)
 
-// The compiler actually fixes this — _rp(() => count()) makes it reactive.
-// But if you store a signal READ (not a props member) in a variable:
-const current = count()  // ✗ static (signal read, not props access)
-<ProgressBar value={current} max={100} />  // never updates
-
-// Note: const from PROPS is now reactive (compiler inlines):
-const current = props.value  // ✓ compiler inlines props.value at JSX use sites
-<ProgressBar value={current} max={100} />  // updates!
+const Greeting = () => (
+  <Show when={user() !== null} fallback={<SignIn />}>
+    <h1>{name()}</h1>
+  </Show>
+)
 ```
+
+When `user` becomes `null`, `name` is worked out before `<Show>` takes the content away. Without the `?.` it fails at that moment.

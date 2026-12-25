@@ -14,9 +14,14 @@ export const meta = { title: 'Post' }
 describe('loader + getStaticPaths routes keep code splitting', () => {
   it('emits no static import of the route module', () => {
     const exp = new Map([['posts/[id].ts', detectRouteExports(SRC, 'posts/[id].ts')]])
-    const code = generateRouteModuleFromRoutes(parseFileRoutes(['posts/[id].ts'], 'ssr', exp), '/app/routes')
-    expect(code).not.toMatch(/import \* as \w+ from "\/app\/routes\/posts\/\[id\]\.ts"/)
-    expect(code).toContain('lazy(() => import("/app/routes/posts/[id].ts")')
-    expect(code).toContain('getStaticPaths: (...args) => import("/app/routes/posts/[id].ts")')
+    const routes = parseFileRoutes(['posts/[id].ts'], 'ssr', exp)
+    const browser = generateRouteModuleFromRoutes(routes, '/app/routes')
+    const server = generateRouteModuleFromRoutes(routes, '/app/routes', { serverLoaders: true })
+    for (const code of [browser, server]) {
+      expect(code).not.toMatch(/import \* as \w+ from "\/app\/routes\/posts\/\[id\]\.ts"/)
+      expect(code).toContain('import("/app/routes/posts/[id].ts")')
+    }
+    expect(browser).toContain('lazy(() => import("/app/routes/posts/[id].ts")')
+    expect(server).toMatch(/getStaticPaths: \(\.\.\.args\) => .*import\("\/app\/routes\/posts\/\[id\]\.ts"\)/)
   })
 })

@@ -12,7 +12,7 @@ const NEW_SECRET = 'docs-demo-secret-2026-current-signing-key'
 // its refusal instead of throwing inside the render.
 function setCookieHeader(value: string): string {
   try {
-    const header = sessionCookie('session', value, 600)
+    const header = sessionCookie('session', value, { maxAge: 600 })
     return value.length > 24 ? header.replace(value, `${value.slice(0, 24)}…`) : header
   } catch (error) {
     return (error as Error).message

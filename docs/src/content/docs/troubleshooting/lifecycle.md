@@ -73,7 +73,7 @@ The callback runs after the surrounding component's setup, when no scope is curr
 
 ### [FIXED, 2026-11] A node disposed while its own run is on the stack kept what the rest of that run registered.
 
-`dispose()` releases what the node holds at that moment, but the run goes on: an effect whose body disposes it (directly, or by synchronously unmounting the component that owns it — a modal calling the `mount()` disposer it was handed, an owning `scope.stop()`) still created inner effects, registered `onCleanup`, returned a cleanup and read signals afterwards. Nothing disposed those again, so inner effects kept running after their owner was gone, cleanups never ran, and later reads re-subscribed the dead node (a read at a confirmed position past the emptied dep list also threw, through `divergeVerify` "repairing" holes). A `computed` disposed during its own evaluation and a `renderEffect` disposed during a re-run had the same subscription leak, and an effect whose FIRST run stopped its scope registered with the stopped scope, which dropped it, live. **Rule: a run that finds its node disposed at its end releases everything it collected (one `disposed` check where the run's registrations are gathered: `effect`'s `finally` — which `_effectOwned` shares —, `renderEffect`'s re-run, `computed`'s evaluation), and a stopped `EffectScope` disposes anything registered with it instead of dropping it.** A signal WRITE inside a run that hides its owner does not reach this shape (writes made in a run flush after it). Reference: `reactivity/src/effect.ts` (`run`), `computed.ts` (the evaluation's `finally`), `scope.ts` (`add`), `tracking.ts` (`divergeVerify` clamp); locked by `reactivity/src/tests/dispose-during-own-run.test.ts` and `runtime-dom/src/tests/effect-disposed-during-own-run.test.ts` (bisect-verified).
+`dispose()` releases what the node holds at that moment, but the run goes on: an effect whose body disposes it (directly, or by synchronously unmounting the component that owns it — a modal calling the `mount()` disposer it was handed, an owning `scope.dispose()`) still created inner effects, registered `onCleanup`, returned a cleanup and read signals afterwards. Nothing disposed those again, so inner effects kept running after their owner was gone, cleanups never ran, and later reads re-subscribed the dead node (a read at a confirmed position past the emptied dep list also threw, through `divergeVerify` "repairing" holes). A `computed` disposed during its own evaluation and a `renderEffect` disposed during a re-run had the same subscription leak, and an effect whose FIRST run stopped its scope registered with the stopped scope, which dropped it, live. **Rule: a run that finds its node disposed at its end releases everything it collected (one `disposed` check where the run's registrations are gathered: `effect`'s `finally` — which `_effectOwned` shares —, `renderEffect`'s re-run, `computed`'s evaluation), and a stopped `EffectScope` disposes anything registered with it instead of dropping it.** A signal WRITE inside a run that hides its owner does not reach this shape (writes made in a run flush after it). Reference: `reactivity/src/effect.ts` (`run`), `computed.ts` (the evaluation's `finally`), `scope.ts` (`add`), `tracking.ts` (`divergeVerify` clamp); locked by `reactivity/src/tests/dispose-during-own-run.test.ts` and `runtime-dom/src/tests/effect-disposed-during-own-run.test.ts` (bisect-verified).
 
 ---
 
@@ -125,9 +125,39 @@ Solid-compat's `onCleanup` always meant "component unmount", so a cleanup regist
 
 ---
 
+### A component instance looked up by the ORDER of `jsx()` calls
+
+A compat wrapper that finds a child's kept instance by "the third call in this render" gives a sibling inserted before it the wrong state, and needs a second owner to decide when a kept instance ends. One owner for one lifetime: the instance belongs to the POSITION in the tree. It is made when that position is mounted, kept while the same component with the same key stands there, and ended when that position is unmounted. React- and preact-compat do this through `packages/core/runtime-dom/src/compat-instance.ts`; do not add a registry, a claim counter or a `WeakMap` of instances to a layer. Tests: `runtime-dom/src/tests/compat-instance.test.ts`, and the cases both layers run, `packages/internals/test-utils/src/compat/`.
+
+---
+
 ### A compat rebuild that runs removal cleanups
 
 Solid- and svelte-compat re-render a parent by tearing down and rebuilding its subtree, while a kept child's instance (hooks, `onMount` that already ran) lives on. Running the child's `onCleanup` / `onDestroy` / `onMount` cleanup / effect disposers / store unsubscribes on that teardown released live resources (an effect or store subscription in a kept child went dead after the first parent re-render), and a cleanup that writes the parent's state re-rendered the parent, which ran it again: the solid-compat example app never finished loading (#5260). A teardown is a removal only if no newer MOUNT claims the instance: each mount of the child's wrapper bumps `ChildInstance.claims`, and the teardown checks the count after the synchronous rebuild. Claim at mount, not when the parent calls `jsx()`: a child created but never mounted (hidden by `<Show>`, an unselected tab, a render that threw) would hold a claim and the mount it replaced would never be cleaned up. A removed instance is never reused. Unit tests whose cleanups only counted calls could not see the loop; test a child whose `onMount` and cleanup write the parent's state, bounded so the broken version fails instead of hanging. Test: `{solid,svelte}-compat/src/tests/child-instance-identity.test.tsx`.
+
+---
+
+### A write from an element ref that asks for a render, in a compat layer that makes its elements again
+
+Solid-, svelte- and vue-compat render a component by running its body and making its elements again, so a ref that writes state (`ref={setNode}`, a Vue template ref) is called in every render, and its write asked for the next one: an endless loop in microtasks, which also starves every timer. Skipping every such write that comes from a render that refs asked for ends the loop but leaves old text: the element that appears in that render is news. Rule: each layer makes its `scheduleRerender` with `createRerender` and wraps the ref of every host element in `elementRef` (`packages/core/core/src/compat-rerender.ts`); a write asks for a render only when an element appeared or went, not when one was replaced. Test with a counter that throws in the body (`@pyreon/test-utils/render-counter`): a test cannot time out of a microtask loop. Tests: `core/src/tests/compat-rerender.test.ts`, `{solid,svelte}-compat/src/tests/render-loops.test.ts`, `vue-compat/src/tests/template-ref.test.ts`.
+
+---
+
+### Letting one more kind of write ask for a render, in a compat layer that makes its elements again
+
+The render takes the field away under the typing hand. After the first letter the focus is gone and the rest of the word goes nowhere, while every test that changes the state once is green. A deep `ref()` in vue-compat did this to each form that writes `form.value.name`, and one shared proxy per object did it to fields of a store that a component also held. Rule: before a write asks for a render that did not ask for one before, type a whole word into a field that makes it, letter by letter into `document.activeElement`. Tests: `vue-compat/src/tests/typing.test.ts`, and with real keys `vue-compat/src/vue-compat.browser.test.ts`.
+
+---
+
+### A hook of ours that holds something between two events, made without `_lasting()`
+
+A timer, a socket, a place in an order, or a signal that something outside writes. In the compat layers a body runs again and calls the hook again, so without it the debounced save is lost, the connection opens anew, and a signal written at mount (`useElementSize`) asks for the next run without end. Write `return _lasting(useThing, args, make)` (`@pyreon/reactivity/internal`): `make(now)` runs once per component, and `now()` is what the last run on the page gave. Read `now()` in an effect or a callback, never in an accessor that the body calls (each run gives new closures, so the body would ask for the next run each time), and compare before you act: a new getter is often the same element or address. `hooks/src/tests/body-runs-again.test.ts` walks every exported hook; one that holds nothing goes on its list.
+
+---
+
+### A compat primitive that starts work in every run of the body
+
+A compat component's body runs again on every update, so a primitive that the original calls once has to keep what its first run made. solid-compat's `createResource` without a source function sent a request per run, and the answer asked for the next run, without end; `from()` subscribed per run. Make such a thing with `instanceSlot(ctx, create)`: one hook slot, its own effect scope, ended with the component. A microtask loop starves timers, so a test cannot time out of it: count with `renderCounter()` from `@pyreon/test-utils/render-counter`, which throws in the body. Tests: `solid-compat/src/tests/component-resource.test.ts`.
 
 ---
 
@@ -137,9 +167,15 @@ Solid- and svelte-compat re-render a parent by tearing down and rebuilding its s
 
 ---
 
+### A compat `ref` whose every write renders the component
+
+Each render stores the new element in the template ref, so vue-compat rendered without end. Skip that one write only: an element (or nothing) replaces an element (or nothing), written by the element itself (`inElementRef()` in vue-compat's `jsx-runtime.ts`), and no render has read the ref (`noteRead()` in its `index.ts`; a watcher's read does not count, a `computed`'s counts once a render reads that `computed`). Do not skip any other write because nobody seems to read the ref, not even a number that an element measures: Pyreon runs some readers from an effect, outside of a render (a `<TransitionGroup>` row function, a `<Suspense>` fallback, a `computed` of `@pyreon/reactivity`), so they leave no trace and keep old text. A microtask loop starves timers, so a test cannot time out of it: count with `renderCounter()` from `@pyreon/test-utils/render-counter`, which throws in the body. Tests: `vue-compat/src/tests/template-ref.test.ts`.
+
+---
+
 ### Side indexes and guards that outlive the entries they describe (Class C)
 
-The ISR memory store capped its cache at `maxEntries` but its tag index only grew (`setTags` added; `delete()` and LRU eviction never pruned), `createFsStore`'s `_tags.json` likewise, and `createISRHandler` kept one invalidation epoch per key EVER passed to `revalidateNow`, though an epoch only guards a render in flight. Rules: every index keyed by a cached entry is pruned on EVERY path that removes the entry (delete, eviction, clear), via a reverse key → index map; a guard for in-flight work lives exactly as long as that work (refcounted ticket, released in `finally`); a read-only lookup must not refresh LRU order. Reference: `packages/zero/zero/src/isr.ts` (`createMemoryStore`, `_beginRender`/`_endRender`); locked by `isr-store-bounds.test.ts`, which also caught `revalidateAll` missing a cold render in flight.
+The ISR memory store capped its cache at `maxEntries` but its tag index only grew (`setTags` added; `delete()` and LRU eviction never pruned), `createFsStore`'s `_tags.json` likewise, and `createISRHandler` kept one invalidation epoch per key EVER passed to `revalidateNow`, though an epoch only guards a render in flight. Rules: every index keyed by a cached entry is pruned on EVERY path that removes the entry (delete, eviction, clear), via a reverse key → index map; a guard for in-flight work lives exactly as long as that work (refcounted ticket, released in `finally`); a read-only lookup must not refresh LRU order. Reference: `packages/zero/zero/src/isr-store.ts` (`createMemoryStore`) and `isr.ts` (`RenderTicket`); locked by `isr-store-bounds.test.ts`, which also caught `revalidateAll` missing a cold render in flight.
 
 ---
 
@@ -151,7 +187,7 @@ The ISR memory store capped its cache at `maxEntries` but its tag index only gre
 
 ### A refcounted module cache whose async load writes back unconditionally (Class F)
 
-`@pyreon/zero-content` search released its MiniSearch when the last `<Search>` unmounted, but a load still in flight then assigned `_instance = ms`, re-pinning the whole index with zero subscribers; a rejected load stayed cached as `_loading`, so every later load of that URL failed until the last subscriber left; and a slow load for an older catalog URL overwrote the current one. Rule: a load writes into a shared cache only if the generation it started under is still current (bump on release-to-zero, reset and every new load), and both settle paths clear the promise cache. Reference: `packages/zero/zero-content/src/search/search-runtime.tsx` (`_generation`); locked by `src/tests/search-load-race.test.ts`.
+`@pyreon/zero-content` search released its MiniSearch when the last `<Search>` unmounted, but a load still in flight then assigned `_instance = ms`, re-pinning the whole index with zero subscribers; a rejected load stayed cached as `_loading`, so every later load of that URL failed until the last subscriber left; and a slow load for an older catalog URL overwrote the current one. Rule: a load settles only the cache entry it belongs to (one entry object per key, dropped from the cache on release), and a failed load leaves the entry empty so the next call loads again. **A caller must not keep its own copy of the cached promise**: `useSearch` did, so the retry the cache allowed was never reached, and one failed load left every later search on `searching`. A promise kept in a variable needs a failure path at the variable, not behind it. Reference: `packages/zero/zero-content/src/search/search-runtime.tsx` (`CachedIndex`), `packages/zero/zero-content/src/pipeline/highlighter.ts` (`getHighlighter`); locked by `src/tests/search-load-race.test.ts`, `src/tests/search-recovery.test.ts` and `src/tests/highlighter-init.test.ts`.
 
 ---
 
@@ -175,7 +211,7 @@ A nested `useOverlay` blocked its parent in `showContent` and unblocked only in 
 
 ### A refcounted shared resource created inside the FIRST consumer's `onMount` is owned by that consumer
 
-Zero's `initTheme()` ran its shared setup (matchMedia listener + the effect that keeps `<html data-theme>` following the theme) when the refcount went 0 -&gt; 1, inside the first `<ThemeToggle>`'s `onMount`. An `effect()` created there registers with that component's scope, so unmounting the first toggle disposed the effect while the others still held the refcount, and `data-theme` stopped following changes. Rule: anything whose lifetime is a refcount must be created in its own `effectScope()` (`scope.runInScope(...)`) and stopped by the refcount's teardown, never left to the ambient owner. Reference: `packages/zero/zero/src/theme.tsx` (`_setupShared`); locked by `src/tests/theme-shared-effect-owner.test.tsx`.
+Zero's `initColorMode()` ran its shared setup (matchMedia listener + the effect that keeps `<html data-theme>` following the colour mode) when the refcount went 0 -&gt; 1, inside the first `<ColorModeToggle>`'s `onMount`. An `effect()` created there registers with that component's scope, so unmounting the first toggle disposed the effect while the others still held the refcount, and `data-theme` stopped following changes. Rule: anything whose lifetime is a refcount must be created in its own `effectScope()` (`scope.runInScope(...)`) and stopped by the refcount's teardown, never left to the ambient owner. Reference: `packages/zero/zero/src/color-mode.tsx` (`_setupShared`); locked by `src/tests/theme-shared-effect-owner.test.tsx`.
 
 ---
 
@@ -205,7 +241,7 @@ When a differential disagrees, check both sides against the specification. `@pyr
 
 ### Content mounted into a live parent with no explicit remover
 
-`mountChild` returns a no-op cleanup for element children when `_elementDepth > 0`, which is valid only when the parent is removed as a unit. A portal target such as `document.body` never is, so portaled modals and toasts stayed in the document after their owner unmounted. `<Portal>` brackets its content with `<!--portal-->…<!--/portal-->`, mounts before the end marker, and removes the whole range on dispose. Any code mounting into a parent it does not own must return a real remover. Reference: `packages/core/runtime-dom/src/mount.ts` (PortalSymbol branch); `tests/portal-dispose.test.tsx`.
+`mountChild` returns a no-op cleanup for element children when `_elementDepth > 0`, which is valid only when the parent is removed as a unit. A portal target such as `document.body` never is, so portaled modals and toasts stayed in the document after their owner unmounted. `<Portal>` brackets its content with `<!--portal-->…<!--/portal-->`, mounts before the end marker, and removes the whole range on dispose. Any code mounting into a parent it does not own must return a real remover. Reference: `packages/core/core/src/portal.ts` (`mountPortal`); `tests/portal-dispose.test.tsx`.
   - The same holds for anything a REACTIVE BOUNDARY mounts from its effect and later removes itself: the range of a `() => …` child or `<Show>` (`mountReactive`), the keyed `.map()` reconciler, the polymorphic text core's subtree, `TransitionGroup` items, `KeepAlive` children. A boundary's effect does not only run at top level: a component that writes a signal during its setup re-runs an earlier sibling boundary right then, inside the parent element's children loop, so the run inherited `_elementDepth > 0` and its content got no-op cleanups; a later run that rendered nothing left the old nodes in the document (fixed 2026-11, pre-existing). **Rule: every boundary mounts through `mountOwned` (`mount.ts`), which forces depth 0 — never pass bare `mountChild` to `mountReactive` / `mountKeyedList` or call it from an effect.** `<For>` removes its rows by range and uses the depth deliberately. Tests: `runtime-dom/src/tests/reactive-range-reentrant-render.test.tsx` (h() and compiled), `reactive-range-reentrant-render.browser.test.tsx` (TransitionGroup).
 
 ---
@@ -260,7 +296,7 @@ Client context is owner-based (`provide()` writes onto the component's `EffectSc
 
 ### A per-view `dispose()` destroying a shared, cached resource
 
-A view over a keyed/shared resource (a `WeakMap<Y.Doc, Awareness>`, a connection pool, a ref-counted singleton) must tear down only what it added. Pyreon calls `dispose` on unmount, so one component unmounting would kill the resource for the whole app. Ownership stays with whatever created or keys the resource: `syncedAwareness().dispose()` only detaches its listener, and the doc tears down awareness (`YjsCrdtDoc.destroy()` → `destroyDocAwareness`). Smell: a `dispose()` calling `.destroy()` or `.delete(key)` on something it looked up rather than allocated. Reference: `packages/fundamentals/sync/src/tests/awareness.test.ts`.
+A view over a keyed/shared resource (a `WeakMap<Y.Doc, Awareness>`, a connection pool, a ref-counted singleton) must tear down only what it added. Pyreon calls `dispose` on unmount, so one component unmounting would kill the resource for the whole app. Ownership stays with whatever created or keys the resource: `syncedAwareness().dispose()` only detaches its listener, and the doc tears down awareness (`YjsCrdtDoc.dispose()` → `destroyDocAwareness`). Smell: a `dispose()` calling `.destroy()` or `.delete(key)` on something it looked up rather than allocated. Reference: `packages/fundamentals/sync/src/tests/awareness.test.ts`.
 
 ---
 
@@ -358,9 +394,15 @@ A primitive whose effect body mounts children (`mountFor`, `mountKeyedList`, `Ke
 
 ---
 
+### [FIXED, 2026-12] The end of a list row kept in a node the row can remove.
+
+A slot without a value is held by a comment that goes when the value is there. `mountFor` kept that comment as the end of a row whose slot was still empty, and the next reorder looked for it forever. **Rule: keep only nodes that nothing inside can replace or remove**: an element, or the boundary `mountReactive` leaves (the comment named `pyreon`, a name for boundaries that stay). Anything else gets a comment of its own behind it (`rowEnd` in `nodes.ts`). A loop that walks to a node it was given first checks that the node is still there (`moveEntryBefore`). Locked by `row-end.test.tsx` and its Chromium run, `for-entry-range-move.test.tsx`.
+
+---
+
 ### Re-entrant signal write inside an effect's own flush
 
-An effect that writes a signal it depends on must re-fire on the next pass. The batch flush in `packages/core/reactivity/src/batch.ts` has two tiers: tier 1 (`recomputeQueue`) settles computeds, marked via `_markRecompute`, before any effect runs; tier 2 runs effects in passes (`curEffects`, then `nextEffects`), so an already-run effect is re-queued for the next pass. `MAX_PASSES` caps effect passes at 32. `ErrorBoundary`'s handler relies on this: it calls `error.set(err)` synchronously and the boundary re-renders with its fallback on the next pass.
+An effect that writes a signal it depends on must re-fire on the next pass. The batch flush in `packages/core/reactivity/src/batch.ts` has two tiers: tier 1 (`recomputeQueue`) settles computeds, marked via `_markRecompute`, before any effect runs; tier 2 runs effects in passes (`curEffects`, then `nextEffects`), so an already-run effect is re-queued for the next pass. `MAX_PASSES` (64) caps the passes that only repeat effects. A pass that gets to an existing `effect()` for the first time does not count, so a long chain of effects runs to its end. `ErrorBoundary`'s handler relies on this: it calls `error.set(err)` synchronously and the boundary re-renders with its fallback on the next pass.
 
 ---
 
@@ -378,7 +420,7 @@ The file pickers (`useCamera`, `useFilePicker`, `useImagePicker`) append a hidde
 
 ### [FIXED, 2026-11] A client convenience fallback written and read on the server.
 
-`<RouterProvider>` also stored its router in a module-level fallback (`setActiveRouter`), and every router hook read `useContext(RouterContext) ?? _activeRouter`. On a server that slot held the LAST page request's router, so a server-island fragment (rendered with no provider) resolved `useRoute()` / `useParams()` / `useSearchParams()` to another user's path and query: a cross-request data exposure. **Rule: a module-level "current X" fallback is client-only; on the server, resolve through request-scoped context or fail.** All router reads go through one resolver (`resolveRouter` in `router/src/router.ts`), which ignores the slot when `isClient` is false, and `setActiveRouter` stores nothing on a server. Locked by `server/src/tests/server-island-router-bleed.test.ts` (node environment; bisect-verified).
+`<RouterProvider>` also stored its router in a module-level fallback (`setActiveRouter`), and every router hook read `useContext(RouterContext) ?? _activeRouter`. On a server that slot held the LAST page request's router, so a server-island fragment (rendered with no provider) resolved `useRoute()` / `useParams()` / `useSearch()` to another user's path and query: a cross-request data exposure. **Rule: a module-level "current X" fallback is client-only; on the server, resolve through request-scoped context or fail.** All router reads go through one resolver (`resolveRouter` in `router/src/router.ts`), which ignores the slot when `isClient` is false, and `setActiveRouter` stores nothing on a server. Locked by `server/src/tests/server-island-router-bleed.test.ts` (node environment; bisect-verified).
 
 ---
 
@@ -396,7 +438,7 @@ The streaming handler copied the app stream into the response body from `start()
 
 ### [FIXED, 2026-11] Ref-dependent DOM work scheduled from setup with `queueMicrotask` / a timer.
 
-`<RouterLink prefetch="viewport">` called `observer.observe(ref.current)` from a microtask queued at setup. A link unmounted in the same tick had its ref cleared first, so `observe(null)` threw an uncaught TypeError. **Rule: work that needs a component's DOM runs in `onMount` (the ref is set there) and is undone in that hook's returned cleanup; never in a microtask or timer queued from the body, which can outlive the component.** Reference: `router/src/components.tsx` (RouterLink); locked by `router-link-viewport-unmount.test.ts` (bisect-verified).
+`<Link prefetch="viewport">` called `observer.observe(ref.current)` from a microtask queued at setup. A link unmounted in the same tick had its ref cleared first, so `observe(null)` threw an uncaught TypeError. **Rule: work that needs a component's DOM runs in `onMount` (the ref is set there) and is undone in that hook's returned cleanup; never in a microtask or timer queued from the body, which can outlive the component.** Reference: `router/src/components.tsx` (Link); locked by `router-link-viewport-unmount.test.ts` (bisect-verified).
 
 ---
 
@@ -493,6 +535,12 @@ A ref callback or a nested boundary that writes a signal the enclosing accessor 
 ### A template binding with two owners, or a statement helper with none
 
 A render binding built inside a compiled template is owned by the cleanup it is returned to. Registering it with the component's `EffectScope` as well (as `_bind` and runtime-dom's render effects once did) kept a `[dispose]` array per component and hid ownership bugs: `_setChild(el, accessor)` is emitted as a STATEMENT, dropped `mountChild`'s cleanup, and was disposed only because its inner effect happened to register with the scope. **Rule: every binding has exactly one owner. A helper that returns a disposer uses a non-registering binding (`_renderBind`); a helper that cannot return one hands its cleanup to the scope explicitly (`ownByScope` in runtime-dom `mount.ts`); a structural boundary whose effect's disposer is returned (`mountReactive`, `mountFor`) builds it with `_effectOwned`, not `effect()`; and any code that builds bindings but may throw before handing their cleanup out opens an owner frame (`_openOwnerFrame`, closed or aborted exactly once).** A list row must be MOUNTED, not only rendered, inside its row collector: a keyed `.map()` row builds lazily at its mount, and mounting it after the window sent its `ownByScope` work to the component's scope (first render) or to no scope (later runs, never disposed). Locks: `template-owned-bindings.test.tsx`, `owner-frame.test.ts`, `effect-owned.test.ts`, `for-clear-bulk-dom-ops.test.tsx`. The `ownByScope` fallback is NOT enough for a compiled template's static setters: a `_cond` arm or a `_mountSlot` re-run builds its template with no component scope, so a static twin (`_setAttrStatic`, `_setClassStatic`, `_setHtmlStatic`, `_setStyleOnce`, `_setPropStatic`) or `_setChild` / `_setChildAt` that started a live binding there leaked one binding per re-run on a detached node. They now RETURN their disposer (`_noopDispose` when nothing bound) and the compiler collects it like a reactive binding's, except where the value can never be a function or mount anything. Lock: the `#5182 review` block in `named-accessor-attr.test.tsx`.
+
+---
+
+### [FIXED, 2026-12] Content that outlives the run that built it, registered with that run
+
+An effect run disposes on its NEXT run every effect and `onCleanup()` registered during it. A boundary that keeps its content when its answer is the same must therefore not build that content in its own window. `_cond` did: `{user() ? <p>{user().admin ? <A/> : <B/>}</p> : null}` built the inner condition during the outer one's run, the next run kept the DOM and disposed the inner effect, and the inner condition never updated again: a wrong page and no error (0.57.0 to 0.59.0). An `effect()` in a ref stopped and an `onCleanup()` ran with its element on the page. **Rule: a boundary that can keep content builds it in a keeping effect (`_effectOwned(run, true)`) and ends it with `dispose(true)` before it builds other content.** The effect stays the owner, so every path that disposes it (a sibling that throws, an owner frame, a row that fails, an unmount in the middle of a run) ends the content too. Two shapes that look right and are not: `runUntracked` around the build closes the effect window only (a cleanup still fires early) and leaves an effect made in a ref to nobody, so it survives every flip; a `_captureRun` that only the boundary's returned cleanup disposes leaks on every path that never calls that cleanup. Test shape: re-run the boundary with the SAME answer first, then change what is inside. Locks: `compiled-cond-nested.test.tsx`, `compiled-cond-nested.browser.test.tsx`.
 
 ---
 

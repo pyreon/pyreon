@@ -160,9 +160,9 @@ describe('useInertOthers', () => {
     expect(wrap.hasAttribute('inert')).toBe(true)
   })
 
-  it('arms/disarms via a reactive `active` getter (options object)', async () => {
+  it('arms/disarms via a reactive `enabled` getter (options object)', async () => {
     const active = signal(false)
-    useInertOthers(() => target, { active: () => active() })
+    useInertOthers(() => target, { enabled: () => active() })
     mountAll()
     expect(sibling.hasAttribute('inert')).toBe(false)
 
@@ -223,7 +223,7 @@ describe('useInertOthers', () => {
     expect(sibling.hasAttribute('inert')).toBe(false)
   })
 
-  it('no-ops while the getter returns null (no `active` needed)', () => {
+  it('no-ops while the getter returns null (no `enabled` needed)', () => {
     useInertOthers(() => null)
     mountAll()
     expect(sibling.hasAttribute('inert')).toBe(false)

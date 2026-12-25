@@ -1,3 +1,4 @@
+import { _appComponent } from './app-component'
 import { h } from './h'
 import { splitProps } from './props'
 import type { ComponentFn, Props, VNode, VNodeChild } from './types'
@@ -27,6 +28,7 @@ export function Dynamic(props: DynamicProps): VNodeChild {
       console.warn('[Pyreon] <Dynamic> received a falsy `component` prop. Nothing will be rendered.')
     }
     if (!component) return null
+    const type = _appComponent(component)
     // Children must NOT remain in props. When `component` is a string tag
     // (e.g. <Dynamic component="h3">x</Dynamic>), runtime-dom's prop applier
     // forwards every prop key to setAttribute, so a leaked `children` prop
@@ -35,12 +37,12 @@ export function Dynamic(props: DynamicProps): VNodeChild {
     // mounts and component-merge expect them.
     const children = own.children
     if (children === undefined) {
-      return h(component as string | ComponentFn, rest as Props)
+      return h(type, rest as Props)
     }
     if (Array.isArray(children)) {
-      return h(component as string | ComponentFn, rest as Props, ...(children as VNodeChild[]))
+      return h(type, rest as Props, ...(children as VNodeChild[]))
     }
-    return h(component as string | ComponentFn, rest as Props, children as VNodeChild)
+    return h(type, rest as Props, children as VNodeChild)
   }
   // Only a getter-backed `component` can change. A static one renders once as a
   // plain VNode — the dominant shape, unchanged; a reactive one is returned as

@@ -6,10 +6,10 @@ import type {
   DocumentRenderer,
   RenderOptions,
   ResolvedStyles,
-  TableColumn,
+  DocTableColumn,
 } from '../types'
 
-function resolveColumn(col: string | TableColumn): TableColumn {
+function resolveColumn(col: string | DocTableColumn): DocTableColumn {
   return typeof col === 'string' ? { header: col } : col
 }
 
@@ -171,7 +171,7 @@ function renderNode(node: DocNode, opts?: RenderOptions): string {
     }
 
     case 'table': {
-      const columns = ((p.columns ?? []) as (string | TableColumn)[]).map(resolveColumn)
+      const columns = ((p.columns ?? []) as (string | DocTableColumn)[]).map(resolveColumn)
       const rows = (p.rows ?? []) as (string | number)[][]
       const hs = p.headerStyle as
         | { background?: string; color?: string; bold?: boolean }

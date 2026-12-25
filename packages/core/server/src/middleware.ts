@@ -58,7 +58,10 @@ export interface IslandLocals {
 export interface MiddlewareContext {
   /** The incoming request */
   req: Request
-  /** Parsed URL */
+  /**
+   * Parsed URL. Its pathname is canonical (`//about` and `/%61bout` read
+   * `/about`): the path the router routes. `req.url` stays what was sent.
+   */
   url: URL
   /**
    * Pathname PLUS search (`/admin?x=1`) — the router's input. Do NOT match
@@ -126,6 +129,10 @@ export type ServerErrorHandler = (error: unknown, info: ServerErrorInfo) => void
 
 /**
  * Middleware function. Return a Response to short-circuit, or void to continue.
+ * Only a Response answers: any other value (`false` and a path are for the
+ * ROUTER's middleware) refuses the request with a 500. To redirect:
+ * `return new Response(null, { status: 302, headers: { Location: '/login' } })`
+ * (with your `base` in front, if you set one).
  */
 export type Middleware = (ctx: MiddlewareContext) => Response | void | Promise<Response | void>
 
@@ -148,11 +155,12 @@ export const RequestLocalsCtx: Context<Readonly<RequestLocals>> = {
 /**
  * Read per-request locals inside a component or loader (SSR only): the frozen
  * snapshot of `ctx.locals` taken when the render started. Read-only: a write
- * throws. On the client, returns an empty object.
+ * throws. On the client, returns an empty object. A component imports it from
+ * `@pyreon/server/client`: that entry runs in the browser too.
  *
  * @example
  * ```tsx
- * import { useRequestLocals } from "@pyreon/server"
+ * import { useRequestLocals } from "@pyreon/server/client"
  *
  * function Nav() {
  *   const user = useRequestLocals().user as { email: string } | undefined

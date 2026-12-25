@@ -42,7 +42,7 @@ import { banner, jsonLiteral, type GeneratedFile } from "../emit/writer";
 import type { ResolvedConfig } from "./config";
 import type { IrDocument, IrNote, IrOperation, IrType, Reach } from "./ir";
 import { collectRefNames, usesBigInt, visitTypes } from "./walk";
-import { reachableModels } from "./graph";
+import { cyclicModels, modelDependencies, reachableModels, smallestValues } from "./graph";
 import { byCodeUnit } from "./order";
 import { isNullableStruct, isStructType, nativeModelType, nativeView } from "../emit/native-types";
 import {
@@ -146,6 +146,7 @@ function* pipeline(
   applyPagination(doc, config);
   applyStreams(doc, config);
   assertInt64Validation(doc);
+  noteNoFiniteValue(doc);
   if (config.target === "multiplatform") {
     noteInt64Native(doc);
     noteNativeFreeForm(doc, reachOf(doc, config));
@@ -408,6 +409,29 @@ function reachesBigInt(type: IrType, models: ReadonlyMap<string, IrType>, seen: 
     }
   });
   return found;
+}
+
+/**
+ * A model that requires itself (`Node { next: Node }`) is satisfied by no JSON,
+ * so no server can answer with one and no fixture can hold one. Reported on the
+ * models of the cycle; a model that only requires one of them is mended with it.
+ */
+function noteNoFiniteValue(doc: IrDocument): void {
+  const { models, oversize } = smallestValues(doc);
+  if (models.size === doc.models.length) return;
+  const cyclic = cyclicModels(modelDependencies(doc));
+  for (const model of doc.models) {
+    if (models.has(model.name)) continue;
+    const large = oversize.has(model.name);
+    if (!large && !cyclic.has(model.name)) continue;
+    (doc.notes as IrNote[]).push({
+      code: "no-finite-value",
+      at: model.source?.at ?? "#/components/schemas",
+      message: large
+        ? `the smallest value of \`${model.name}\` is too large to write as a fixture, because the models it requires multiply. Its sample is \`null\`; make one of the repeated properties optional, or answer the operation with \`mockOperation\`.`
+        : `\`${model.name}\` has no finite value: every value of it requires another one inside. Nothing satisfies its schema, so its sample is \`null\`; make the property that leads back to it optional or nullable, or let its list be empty.`,
+    });
+  }
 }
 
 /**

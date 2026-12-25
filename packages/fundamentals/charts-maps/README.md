@@ -5,6 +5,10 @@
 Boundary data for [`@pyreon/charts`](../charts) maps: the countries of the world and the US states, as TopoJSON, one
 module per map so an app bundles only the map it imports.
 
+```bash
+bun add @pyreon/charts @pyreon/charts-maps
+```
+
 ```tsx
 import { MapChart } from '@pyreon/charts'
 import world from '@pyreon/charts-maps/world-110m'

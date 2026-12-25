@@ -29,10 +29,13 @@
  * ```
  */
 import { existsSync } from 'node:fs'
+import { stripBase } from './base-path'
 import { declareDevParity } from './dev-parity'
 import { join } from 'node:path'
 import type { Plugin } from 'vite'
 import { renderOgImage } from './og-image-render'
+
+export { ogImagePath, type OgImagePathOptions } from './og-image-path'
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -91,29 +94,6 @@ export interface OgImagePluginConfig {
   locales?: string[]
   /** Output directory prefix. Default: "og" */
   outDir?: string
-}
-
-// ─── Path utility ───────────────────────────────────────────────────────────
-
-/**
- * Compute the OG image path for a template and locale.
- *
- * @example
- * ```ts
- * ogImagePath("default", "de")      // → "/og/default-de.png"
- * ogImagePath("default")            // → "/og/default.png"
- * ogImagePath("hero", "en", "images") // → "/images/hero-en.png"
- * ```
- */
-export function ogImagePath(
-  templateName: string,
-  locale?: string,
-  outDir = 'og',
-  format: 'png' | 'jpeg' = 'png',
-): string {
-  const ext = format === 'jpeg' ? 'jpg' : 'png'
-  const suffix = locale ? `-${locale}` : ''
-  return `/${outDir}/${templateName}${suffix}.${ext}`
 }
 
 // ─── Vite plugin ────────────────────────────────────────────────────────────
@@ -175,7 +155,8 @@ export function ogImagePlugin(config: OgImagePluginConfig): Plugin {
       }
 
       server.middlewares.use(async (req, res, next) => {
-        const url = req.url ?? ''
+        // This runs before Vite takes the base off.
+        const url = stripBase(req.url ?? '', server.config)
         if (!url.startsWith(`/${outDir}/`)) return next()
 
         // Parse: /og/default-en.png → template=default, locale=en

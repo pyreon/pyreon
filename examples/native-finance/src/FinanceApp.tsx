@@ -141,7 +141,7 @@ function LoginPage() {
   return (
     <Stack gap={3} padding={4} data-testid="login-page">
       <Text font="Brand" data-testid="brand-title">Finance — Sign In</Text>
-      <Text data-testid="auth-status">{auth.status}</Text>
+      <Text data-testid="auth-status">{auth.status()}</Text>
       <Field
         value={form.values().username}
         onChangeText={(v) => form.setFieldValue('username', v)}

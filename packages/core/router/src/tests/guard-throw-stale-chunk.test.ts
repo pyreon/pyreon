@@ -7,7 +7,7 @@
  * on the old build), no `onError`, nothing in a production console.
  *
  * - A stale chunk leaves the SPA through the router's document-load funnel,
- *   the one a stale lazy `validateSearch` uses (#5092): the server serves the
+ *   the one a stale lazy `search` uses (#5092): the server serves the
  *   new build and gates the URL itself.
  * - Any other throw is reported (`onError`, the dev console) and the
  *   navigation is still cancelled: nothing of the target renders.

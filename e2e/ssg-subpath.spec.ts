@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { portalPageSpecs } from './portal-page.shared'
 
 /**
  * SSG subpath / base-path runtime gate (PR E).
@@ -9,10 +10,10 @@ import { expect, test } from '@playwright/test'
  *
  * Companion to the build-artifact gate `verify-modes ssr-showcase ×
  * ssg-subpath`. The verify-modes cell asserts the EMITTED HTML carries
- * the `/blog/` prefix on asset URLs and RouterLink hrefs. This spec
+ * the `/blog/` prefix on asset URLs and Link hrefs. This spec
  * asserts the RUNTIME contract: real Chromium loads the page, runs
  * hydration, the router's `stripBase` correctly strips `/blog/` from
- * the incoming URL when matching routes, and a RouterLink click triggers
+ * the incoming URL when matching routes, and a Link click triggers
  * client-side navigation that lands at `/blog/about` with the right
  * page rendered.
  *
@@ -23,7 +24,7 @@ import { expect, test } from '@playwright/test'
  *   2. **Asset URLs work** — the prerendered `<script src="/blog/assets/…">`
  *      actually loads (200), proving Vite's base wiring AND the static
  *      host's URL serving cooperate.
- *   3. **In-app navigation** — clicking the About RouterLink does a
+ *   3. **In-app navigation** — clicking the About Link does a
  *      client-side push (no full reload), URL bar updates to
  *      `/blog/about`, the about page renders. Proves
  *      `createRouter({ base })` correctly handles both the rendered
@@ -32,19 +33,19 @@ import { expect, test } from '@playwright/test'
  *      page's signal-driven counter actually patches the DOM under
  *      base (proves hydration wired the click handler correctly).
  *
- * What this DOESN'T cover:
- *   - Direct-link navigation to `/blog/about` (no trailing slash).
- *     Requires the static host to do directory rewriting (Netlify /
- *     Cloudflare Pages / GitHub Pages do this; vite preview doesn't).
- *     That's a host-config concern, not a framework concern.
+ *   5. **Direct visit** — `/blog/about` without a slash at the end is
+ *      the prerendered about page, and an unknown path is the 404 page
+ *      with status 404, as on a static host (`static-preview.ts`).
  *
  * Bisect targets: removing the `base: config.base` line from
  * `vite-plugin.ts:config()` breaks asset URL prefixing → spec #2 fails.
  * Removing the `base: __ssgBase` forward in `ssg-plugin.ts`'s
- * SSR_ENTRY_SOURCE breaks RouterLink href prefixing → spec #3 fails on
+ * SSR_ENTRY_SOURCE breaks Link href prefixing → spec #3 fails on
  * the URL assertion.
  */
 test.describe('SSG subpath / base-path runtime', () => {
+  portalPageSpecs('/blog/portal-probe/')
+
   test('initial load at /blog/ renders home page without console errors', async ({
     page,
   }) => {
@@ -91,7 +92,7 @@ test.describe('SSG subpath / base-path runtime', () => {
     expect(hasBlogPrefixedScript).toBe(true)
   })
 
-  test('RouterLink click navigates to /blog/about via client-side push', async ({
+  test('Link click navigates to /blog/about via client-side push', async ({
     page,
   }) => {
     await page.goto('/blog/')
@@ -129,6 +130,24 @@ test.describe('SSG subpath / base-path runtime', () => {
       () => (window as unknown as Record<string, unknown>).__pyreonNavSentinel,
     )
     expect(sentinel).toBe('preserved')
+  })
+
+  test('a direct visit gets the page of the path, an unknown path the 404 page', async ({ page, request }) => {
+    const errors: string[] = []
+    page.on('pageerror', (err) => errors.push(err.message))
+
+    // The answer itself: in the page, the router would draw /about over a wrong one.
+    const about = await request.get('/blog/about')
+    expect(about.status()).toBe(200)
+    expect(await about.text()).toContain('data-testid="about-page"')
+
+    await page.goto('/blog/about')
+    await expect(page.getByTestId('about-page')).toBeVisible()
+    expect(errors).toEqual([])
+
+    const unknown = await request.get('/blog/no-such-page')
+    expect(unknown.status()).toBe(404)
+    expect(await unknown.text()).toContain('<meta name="pyreon-ssg-fallback" content="404">')
   })
 
   test('post-hydration counter signal works under base', async ({ page }) => {

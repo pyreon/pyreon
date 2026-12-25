@@ -1,7 +1,14 @@
 import type { Fix, Rule, VisitorCallbacks } from '../../types'
 import { getSpan } from '../../utils/ast'
 import { isTestFile } from '../../utils/file-roles'
+import { replaceExpression } from '../../utils/fix'
 import { isProjectDependency } from '../../utils/project-deps'
+import { countBindings } from '../../utils/signal-bindings'
+
+const insertAt = (offset: number, replacement: string): Fix => ({
+  span: { start: offset, end: offset },
+  replacement,
+})
 
 /**
  * `pyreon/prefer-isserver` — prefer the canonical `isServer` / `isClient`
@@ -33,10 +40,10 @@ import { isProjectDependency } from '../../utils/project-deps'
  * `isClient` AND the import is added in the same fix (extending an existing
  * `import { … } from '@pyreon/reactivity'`, or inserting a new one after the
  * last import). `applyFixes` applies a multi-edit fix whole or not at all, so
- * a file is never left with the rewritten check but no import. When the
- * import cannot be edited unambiguously — a namespace/default import, a
- * type-only import, or a bare side-effect import — the diagnostic is reported
- * WITHOUT a fix rather than emitting code that does not compile.
+ * a file is never left with the rewritten check but no import. When the import
+ * cannot be added without changing something else — a namespace, default,
+ * type-only or side-effect import, a file that binds `isServer` itself, a first
+ * line that has to stay first — the diagnostic is reported WITHOUT a fix.
  *
  * The reactivity module that DEFINES the primitives is exempt (it can't
  * import them from itself).
@@ -106,52 +113,57 @@ export const preferIsServer: Rule = {
       return isDefinedCheck ? 'isClient' : 'isServer'
     }
 
-    // Import bookkeeping for the autofix. Imports precede expressions in
-    // source order, so by the time a BinaryExpression is visited these are
-    // populated.
-    let reactivityImport: any = null
-    let reactivityIsTypeOnly = false
-    let reactivityHasNamespace = false
-    const importedNames = new Set<string>()
-    let lastImportEnd: number | null = null
+    let program: any
 
     /**
-     * Build the edits that make `kind` resolvable, or `null` when the import
-     * cannot be edited unambiguously (a namespace import, or a type-only
-     * import we must not turn into a value import). Returning `null` reports
-     * the diagnostic WITHOUT a fix rather than emitting code that does not
-     * compile.
+     * What the check becomes: the local name of `kind`, and the edits that
+     * import it. `null` when the import cannot be added safely; the finding
+     * is then reported without a fix.
      */
-    function importEdits(kind: 'isServer' | 'isClient'): Fix[] | null {
-      if (importedNames.has(kind)) return []
-      if (reactivityHasNamespace || reactivityIsTypeOnly) return null
+    function resolvePrimitive(kind: 'isServer' | 'isClient'): { name: string; edits: Fix[] } | null {
+      const imports = program.body.filter((node: any) => node.type === 'ImportDeclaration')
+      const existing = imports.find((node: any) => node.source.value === '@pyreon/reactivity')
+      const specifiers: any[] = existing?.specifiers ?? []
+      const imported = specifiers.find((spec) => spec.imported?.name === kind)
+      const isUsable = imported && existing.importKind !== 'type' && imported.importKind !== 'type'
+      const name = isUsable ? imported.local.name : kind
+      // The file binds the name itself, e.g. `const isServer = typeof document === 'undefined'`
+      // or a parameter `isServer`: the check may be where the name means that.
+      if (countBindings(program, name) > (isUsable ? 1 : 0)) return null
+      if (isUsable) return { name, edits: [] }
+      if (existing) {
+        const last = specifiers.at(-1)
+        const isNamed = specifiers.every((spec) => spec.type === 'ImportSpecifier')
+        if (!last || !isNamed || existing.importKind === 'type') return null
 
-      if (reactivityImport) {
-        const specs = reactivityImport.specifiers ?? []
-        const last = specs[specs.length - 1]
-        if (!last) return null // `import '@pyreon/reactivity'` — no brace to extend
-        return [{ span: { start: last.end, end: last.end }, replacement: `, ${kind}` }]
+        return { name: kind, edits: [insertAt(last.end, `, ${kind}`)] }
       }
+      const edit = newImport(imports.at(-1), `import { ${kind} } from '@pyreon/reactivity'`)
 
-      const stmt = `import { ${kind} } from '@pyreon/reactivity'\n`
-      return lastImportEnd === null
-        ? [{ span: { start: 0, end: 0 }, replacement: stmt }]
-        : [{ span: { start: lastImportEnd, end: lastImportEnd }, replacement: `\n${stmt.trimEnd()}` }]
+      return edit && { name: kind, edits: [edit] }
+    }
+
+    /** Add `statement` on its own line after the last import, or at the top of the file. */
+    function newImport(lastImport: any, statement: string): Fix | null {
+      const source = context.getSourceText()
+      if (/\.c[jt]s$/.test(filePath)) return null
+      if (lastImport) {
+        // The rest of the line can only be a comment, which stays with its import.
+        const rest = /^[ \t]*(?:\/\/[^\r\n]*)?(?=\r?\n|$)/.exec(source.slice(lastImport.end))
+        const newline = source.startsWith('\r\n', lastImport.end + (rest?.[0].length ?? 0)) ? '\r\n' : '\n'
+
+        return rest && insertAt(lastImport.end + rest[0].length, `${newline}${statement}`)
+      }
+      // A `#!` line, a directive or a comment like `// @ts-nocheck` has to stay first.
+      const first = program.body[0]
+      if (first.directive !== undefined || source.slice(0, first.start).trim() !== '') return null
+
+      return insertAt(0, `${statement}\n`)
     }
 
     const callbacks: VisitorCallbacks = {
-      ImportDeclaration(node: any) {
-        lastImportEnd = Math.max(lastImportEnd ?? 0, node.end)
-        if (node.source?.value !== '@pyreon/reactivity') return
-        reactivityImport = node
-        if (node.importKind === 'type') reactivityIsTypeOnly = true
-        for (const spec of node.specifiers ?? []) {
-          if (spec.type === 'ImportNamespaceSpecifier' || spec.type === 'ImportDefaultSpecifier') {
-            reactivityHasNamespace = true
-          } else if (spec.imported?.name) {
-            importedNames.add(spec.imported.name)
-          }
-        }
+      Program(node: any) {
+        program = node
       },
       BinaryExpression(node: any) {
         const kind = envCheckKind(node)
@@ -162,14 +174,14 @@ export const preferIsServer: Rule = {
         // first. `applyFixes` defers overlapping fixes, so exactly one lands
         // per pass and the file is never left with a rewritten check and no
         // import — converging over passes is the safe trade.
-        const imports = importEdits(kind)
+        const primitive = resolvePrimitive(kind)
+        const replaced =
+          primitive && replaceExpression(context.getSourceText(), program, node, primitive.name)
 
         context.report({
           message: `Prefer \`${kind}\` from \`@pyreon/reactivity\` over a hand-rolled \`typeof window/document\` check. The canonical env primitives (\`isServer = typeof document === 'undefined'\`, \`isClient\` its inverse) single-source SSR detection and use the reliable \`typeof document\` discriminator (\`typeof window\` misreports DOM-less environments where \`window\` is polyfilled). Import \`{ ${kind} }\` from \`@pyreon/reactivity\` and use it directly.`,
           span,
-          ...(imports === null
-            ? {}
-            : { fix: [{ span, replacement: kind }, ...imports] }),
+          ...(primitive && replaced && { fix: [replaced, ...primitive.edits] }),
         })
       },
     }

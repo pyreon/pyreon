@@ -20,17 +20,17 @@ async function writeOurs(name: string, edit: (doc: Y.Doc) => void): Promise<void
   const persist = persistViaIndexedDB(doc, name)
   await persist.whenSynced
   edit(doc.yDoc)
-  await persist.destroy()
+  await persist.dispose()
   // Let the appended writes commit before the next reader opens.
   await new Promise((r) => setTimeout(r, 30))
-  doc.destroy()
+  doc.dispose()
 }
 
 async function readOurs(name: string): Promise<Y.Doc> {
   const doc = createYjsDoc()
   const persist = persistViaIndexedDB(doc, name)
   await persist.whenSynced
-  await persist.destroy()
+  await persist.dispose()
 
   return doc.yDoc
 }

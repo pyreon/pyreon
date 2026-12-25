@@ -1,4 +1,4 @@
-import { bindEditorToSignal, CodeEditor, createEditor, type SignalLike } from '@pyreon/code'
+import { bindEditorToSignal, CodeEditor, createEditor } from '@pyreon/code'
 import { state as plainState } from '@pyreon/core/plain'
 import { onMount } from '@pyreon/core'
 import type { FlowEdge, FlowNode } from '@pyreon/flow'
@@ -33,7 +33,7 @@ interface FlowState {
  * explanation). Now both directions are managed by the helper, and
  * this component only has to provide:
  *
- *   • A `SignalLike<FlowState>` that reads from `flow.instance.nodes`
+ *   • A source with `()` and `set` that reads from `flow.instance.nodes`
  *     and `.edges` and writes via `flow.instance.fromJSON()`
  *   • A deterministic `serialize` function that rounds node positions
  *     to 1 decimal (so sub-pixel drag jitter doesn't churn the editor
@@ -48,13 +48,12 @@ export function JsonSidebar() {
   const flow = useFlowEditor().store
   let parseError = plainState<string | null>(null)
 
-  // SignalLike adapter — reads the live flow state when the binding
+  // The source — reads the live flow state when the binding
   // calls it (which subscribes the binding's effect to nodes() and
   // edges()), and writes back via fromJSON when the binding sets a
-  // new value. The helper sees a normal Signal-shaped object; the
-  // underlying state lives in the flow instance.
-  const flowState: SignalLike<FlowState> = Object.assign(
-    () => ({
+  // new value. The underlying state lives in the flow instance.
+  const flowState = Object.assign(
+    (): FlowState => ({
       nodes: flow.instance.nodes(),
       edges: flow.instance.edges(),
     }),

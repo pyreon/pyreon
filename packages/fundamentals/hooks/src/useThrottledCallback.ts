@@ -1,4 +1,6 @@
 import { onUnmount } from '@pyreon/core'
+import { runUntracked } from '@pyreon/reactivity'
+import { _lasting } from '@pyreon/reactivity/internal'
 
 type ThrottledFn<T extends (...args: any[]) => any> = {
   (...args: Parameters<T>): void
@@ -17,7 +19,7 @@ export type UseThrottledCallback = <T extends (...args: any[]) => any>(
 // hook always used.
 const throttle = <T extends (...args: any[]) => any>(
   fn: T,
-  wait: number,
+  delay: () => number,
 ): T & { cancel: () => void } => {
   let lastCallTime: number | undefined
   let timeoutId: ReturnType<typeof setTimeout> | undefined
@@ -28,7 +30,7 @@ const throttle = <T extends (...args: any[]) => any>(
     fn(...args)
   }
 
-  const startTrailingTimer = (args: any[], delay: number) => {
+  const startTrailingTimer = (args: any[], left: number) => {
     lastArgs = args
     if (timeoutId !== undefined) return
     timeoutId = setTimeout(() => {
@@ -38,10 +40,11 @@ const throttle = <T extends (...args: any[]) => any>(
         invoke(lastArgs)
         lastArgs = undefined
       }
-    }, delay)
+    }, left)
   }
 
   const throttled = (...args: any[]) => {
+    const wait = delay()
     const now = Date.now()
     const elapsed = lastCallTime === undefined ? wait : now - lastCallTime
     if (elapsed >= wait) {
@@ -68,14 +71,16 @@ const throttle = <T extends (...args: any[]) => any>(
  * Always calls the latest callback (no stale closures).
  * Cleans up on unmount.
  */
-export const useThrottledCallback: UseThrottledCallback = (callback, delay) => {
-  const currentCallback = callback
+export const useThrottledCallback: UseThrottledCallback = (callback, delay) =>
+  _lasting(useThrottledCallback, { callback, delay }, (now) => {
+    const throttled = throttle(
+      (...args: any[]) => runUntracked(now).callback(...args),
+      () => runUntracked(now).delay,
+    )
 
-  const throttled = throttle((...args: any[]) => currentCallback(...args), delay)
+    onUnmount(() => throttled.cancel())
 
-  onUnmount(() => throttled.cancel())
-
-  return throttled as ThrottledFn<typeof callback>
-}
+    return throttled as ThrottledFn<typeof callback>
+  })
 
 export default useThrottledCallback

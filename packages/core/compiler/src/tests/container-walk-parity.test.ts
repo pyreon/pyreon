@@ -55,6 +55,19 @@ try {
 console.info(`[container-walk-parity] backends: JS${nativeTransform ? ' + Rust (native binary loaded)' : ' only (native binary NOT loaded)'}`)
 
 
+/**
+ * A name in the target of an assignment counts as changed, one in a default too. So `count` is not
+ * known there, and its element is built where it stands (`built-here.ts`): the same without the flag.
+ */
+const ASSIGNS = new Set([
+  'for-of left assignment target default',
+  'assignment pattern default',
+  'assignment array pattern default',
+  'assignment rest target member',
+])
+
+const builtHere = (lowering: string): string => lowering.replaceAll('}, 1)', '})')
+
 const SHAPES: Record<string, { jsx: string; plain: string }> = {
   'static element': { jsx: '<p class="s">x</p>', plain: '<p class="s">x</p>' },
   'signal-reading child': { jsx: '<p>{count()}</p>', plain: '<p>{count}</p>' },
@@ -86,6 +99,8 @@ function place(container: string, position: Position): string {
 
 /** The baseline: the same shape as a plain call argument, its lowering bracketed. */
 const BASELINE = 'g(/*<R*/@J@/*R>*/)'
+/** And as what a component returns, for a container marked `root`. */
+const ROOT_BASELINE = 'const R = () => (/*<R*/@J@/*R>*/)'
 
 function source(mode: Mode, shape: string, container: string, position: Position): string {
   const jsx = mode === 'plain' ? SHAPES[shape]!.plain : SHAPES[shape]!.jsx
@@ -148,15 +163,15 @@ function lowerBaseline(src: string, mode: Mode): { lowering: string; jsxCount: n
 }
 
 /**
- * The lowering a shape gets as a plain call argument, and that output's JSX
+ * The lowering a shape gets in the baseline `form`, and that output's JSX
  * node count. (The Plain Mode pre-pass rewrites a read in every container —
  * `plain-container-walk.test.ts` — so Plain Mode lowers like the baseline too.)
  */
-function baseline(mode: Mode, shape: string, position: Position): Baseline {
-  const key = `${mode}|${shape}|${position}`
+function baseline(mode: Mode, shape: string, position: Position, form: string): Baseline {
+  const key = `${mode}|${shape}|${position}|${form}`
   const hit = baselineCache.get(key)
   if (hit) return hit
-  const main = lowerBaseline(source(mode, shape, BASELINE, position), mode)
+  const main = lowerBaseline(source(mode, shape, form, position), mode)
   const entry = { lowerings: [main.lowering], jsxCount: main.jsxCount }
   baselineCache.set(key, entry)
 
@@ -164,14 +179,15 @@ function baseline(mode: Mode, shape: string, position: Position): Baseline {
 }
 
 /** A Plain Mode shape's lowering when the pre-pass left its read bare. */
-function bareLowering(shape: string, position: Position): string {
-  return lowerBaseline(PRELUDE.client + place(BASELINE, position).replace('@J@', SHAPES[shape]!.plain), 'client').lowering
+function bareLowering(shape: string, position: Position, form: string): string {
+  return lowerBaseline(PRELUDE.client + place(form, position).replace('@J@', SHAPES[shape]!.plain), 'client').lowering
 }
 
 /** Every failure of one container, across shapes × modes. */
 function check(container: Container, position: Position): string[] {
   const failures: string[] = []
   for (const mode of MODES) {
+    const form = container.root === true || container.root === mode ? ROOT_BASELINE : BASELINE
     for (const shape of Object.keys(SHAPES)) {
       const src = source(mode, shape, container.src, position)
       const tag = `${mode} · ${shape}`
@@ -187,16 +203,16 @@ function check(container: Container, position: Position): string[] {
         failures.push(`${tag}: JS and Rust differ\n--- JS\n${js}\n--- Rust\n${rs}`)
         continue
       }
-      const base = baseline(mode, shape, position)
+      const base = baseline(mode, shape, position, form)
       // The pre-pass leaves a read in a not-walked container bare; the JSX
       // pass auto-calls it, so that container lowers like a bare read.
       const lowerings =
         mode === 'plain' && container.name in PLAIN_NOT_WALKED
-          ? [...base.lowerings, bareLowering(shape, position)]
+          ? [...base.lowerings, bareLowering(shape, position, form)]
           : base.lowerings
       for (const [backend, out] of [['JS', js], ['Rust', rs]] as const) {
         if (out === null) continue
-        if (!lowerings.some((l) => out.includes(l))) {
+        if (!lowerings.some((l) => out.includes(l) || (ASSIGNS.has(container.name) && out.includes(builtHere(l))))) {
           failures.push(`${tag}: ${backend} output lacks the lowering ${base.lowerings.join(' | ')}\n${out}`)
           break
         }

@@ -6,6 +6,7 @@
  * `@pyreon/state-tree/internal`.
  */
 
+import { callListeners } from './listeners'
 import { getSnapshot } from './snapshot'
 
 // Track active model instances (devtools-only, opt-in)
@@ -13,7 +14,7 @@ const _activeModels = new Map<string, WeakRef<object>>()
 const _listeners = new Set<() => void>()
 
 function _notify(): void {
-  for (const listener of _listeners) listener()
+  callListeners(_listeners)
 }
 
 /**

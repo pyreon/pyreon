@@ -63,6 +63,7 @@ import { noStorageWriteAsCall } from './storage/no-storage-write-as-call'
 import { noRawAddEventListener } from './hooks/no-raw-addeventlistener'
 import { noRawLocalStorage } from './hooks/no-raw-localstorage'
 import { noRawSetInterval } from './hooks/no-raw-setinterval'
+import { noUncalledHookAccessor } from './hooks/no-uncalled-hook-accessor'
 import { noAndConditional } from './jsx/no-and-conditional'
 import { noLineCommentInJsx } from './jsx/no-line-comment-in-jsx'
 import { noChildrenAccess } from './jsx/no-children-access'
@@ -276,10 +277,11 @@ export const allRules: Rule[] = [
   preferStyleModifier,
   noRawCssString,
   noThemePropsInStyle,
-  // Hooks (3)
+  // Hooks (4)
   noRawAddEventListener,
   noRawSetInterval,
   noRawLocalStorage,
+  noUncalledHookAccessor,
   // Accessibility (3)
   toastA11y,
   dialogA11y,
@@ -404,6 +406,7 @@ export {
   noRawAddEventListener,
   noRawLocalStorage,
   noRawSetInterval,
+  noUncalledHookAccessor,
   noSignalInLoop,
   noSignalInProps,
   noSignalLeak,

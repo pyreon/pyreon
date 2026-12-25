@@ -296,7 +296,7 @@ describe('@pyreon/kinetic browser smoke', () => {
     // each item via the enterFrom fallback.
     const Staggered = kinetic('ul')
       .enterClass({ active: 'enter-active', from: 'item-hidden', to: 'item-shown' })
-      .stagger({ interval: 50 })
+      .stagger({ intervalMs: 50 })
     const show = signal(false)
     const { container, unmount } = mountInBrowser(
       h(Staggered, { show, 'data-id': 'stagger-list' }, [

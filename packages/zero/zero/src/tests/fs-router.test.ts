@@ -8,6 +8,7 @@ import { matchPattern } from '../entry-server'
 import {
   applyModeInference, inferRouteMode, resolveAutoAppMode, resolveAutoModeSync,
   collectFileRouteModes,
+  detectGuardedIsr,
   detectIsrAuthRisk,
   detectRouteExports,
   filePathToUrlPath,
@@ -15,6 +16,7 @@ import {
   generateRouteModule,
   generateRouteModuleFromRoutes,
   parseFileRoutes,
+  warnGuardedIsr,
   warnIsrAuthRisk,
 } from '../fs-router'
 import { ROUTE_GATE_TAG, routeGateId } from '../route-gate'
@@ -282,6 +284,13 @@ describe('generateRouteModule', () => {
       '/src/routes',
     )
     expect(code).toContain('children:')
+  })
+
+  it('gives a layout its children also in a folder without a page', () => {
+    // Without them the record would look like a page.
+    const code = generateRouteModule(['index.tsx', 'empty/_layout.tsx', 'empty/_404.tsx'], '/src/routes')
+    expect(code).toMatch(/path: "\/empty",[^{}]*children: \[\]/)
+    expect(generateRouteModule(['index.tsx'], '/src/routes')).not.toContain('children: [')
   })
 
   it('returns empty routes for empty file list', () => {
@@ -754,7 +763,7 @@ describe('generateRouteModuleFromRoutes — with detected exports', () => {
     const routes = [
       makeRoute('posts/[id].tsx', { hasGetStaticPaths: true } as Partial<RouteFileExports>),
     ]
-    const result = generateRouteModuleFromRoutes(routes, './routes', { staticImports: true })
+    const result = generateRouteModuleFromRoutes(routes, './routes', { staticImports: true, serverLoaders: true })
     // Namespace import → `mod.getStaticPaths` lands as a route field.
     expect(result).toMatch(/import \* as _m\d+ from "\.\/routes\/posts\/\[id\]\.tsx"/)
     expect(result).toMatch(/getStaticPaths: _m\d+\.getStaticPaths/)
@@ -769,10 +778,20 @@ describe('generateRouteModuleFromRoutes — with detected exports', () => {
     const routes = [
       makeRoute('posts/[id].tsx', { hasGetStaticPaths: true } as Partial<RouteFileExports>),
     ]
-    const result = generateRouteModuleFromRoutes(routes, './routes')
-    expect(result).toContain('lazy(() => import("./routes/posts/[id].tsx")')
-    expect(result).toContain('getStaticPaths: (...args) => import("./routes/posts/[id].tsx")')
+    const result = generateRouteModuleFromRoutes(routes, './routes', { serverLoaders: true })
+    expect(result).toMatch(/lazy\(\(\) => .*import\("\.\/routes\/posts\/\[id\]\.tsx"\)/)
+    expect(result).toMatch(/getStaticPaths: \(\.\.\.args\) => .*import\("\.\/routes\/posts\/\[id\]\.tsx"\)/)
     expect(result).not.toMatch(/import \* as _m\d+ from "\.\/routes\/posts\/\[id\]\.tsx"/)
+  })
+
+  it.each([
+    ['lazy', undefined],
+    ['static', { staticImports: true }],
+    ['computed meta', undefined, { hasMeta: true }],
+  ])("the browser's records name no getStaticPaths (%s)", (_name, options, more: Partial<RouteFileExports> = {}) => {
+    const routes = [makeRoute('posts/[id].tsx', { hasGetStaticPaths: true, ...more } as Partial<RouteFileExports>)]
+    expect(generateRouteModuleFromRoutes(routes, './routes', options)).not.toContain('getStaticPaths')
+    expect(generateRouteModuleFromRoutes(routes, './routes', { ...options, serverLoaders: true })).toContain('getStaticPaths')
   })
 
   it('layout with no metadata only emits component import', () => {
@@ -1047,52 +1066,47 @@ export default function PostsPage() {
     expect(result.hasGuard).toBe(false)
   })
 
-  // PR I — build-time ISR. `revalidate` literal capture for the
-  // `dist/_pyreon-revalidate.json` manifest. The literal flows through
-  // `RouteFileExports.revalidateLiteral` and the SSG plugin reads it
-  // WITHOUT loading the route module — so the scanner-side detection
-  // tested here is the load-bearing contract for the entire feature.
-  describe('revalidate (PR I)', () => {
+  // The value is read at scan time, without loading the route module.
+  describe('revalidate', () => {
     it('detects export const revalidate = 60 (number)', () => {
       const result = detectRouteExports('export const revalidate = 60')
       expect(result.hasRevalidate).toBe(true)
-      expect(result.revalidateLiteral).toBe('60')
+      expect(result.revalidate).toEqual({ status: 'value', value: 60 })
     })
 
     it('detects export const revalidate = false (never revalidate)', () => {
       const result = detectRouteExports('export const revalidate = false')
       expect(result.hasRevalidate).toBe(true)
-      expect(result.revalidateLiteral).toBe('false')
+      expect(result.revalidate).toEqual({ status: 'value', value: false })
     })
 
     it('detects export const revalidate = 0 (always revalidate)', () => {
       const result = detectRouteExports('export const revalidate = 0')
       expect(result.hasRevalidate).toBe(true)
-      expect(result.revalidateLiteral).toBe('0')
+      expect(result.revalidate).toEqual({ status: 'value', value: 0 })
     })
 
     it('strips `as const` type assertions from the literal', () => {
       const result = detectRouteExports('export const revalidate = 3600 as const')
       expect(result.hasRevalidate).toBe(true)
-      expect(result.revalidateLiteral).toBe('3600')
+      expect(result.revalidate).toEqual({ status: 'value', value: 3600 })
     })
 
     it('returns hasRevalidate:false for default-only file', () => {
       const result = detectRouteExports('export default function Home() { return null }')
       expect(result.hasRevalidate).toBe(false)
-      expect(result.revalidateLiteral).toBeUndefined()
+      expect(result.revalidate).toBeUndefined()
     })
 
     it('reads the export-list form `const revalidate = 60; export { revalidate }` (statically resolvable)', () => {
       // The value is read from the AST by `readRevalidateExport`, which
-      // follows an export list to the top-level const that declares it, so
-      // the manifest and the runtime window both get it.
+      // follows an export list to the top-level const that declares it.
       const result = detectRouteExports(`
         const revalidate = 60
         export { revalidate }
       `)
       expect(result.hasRevalidate).toBe(true)
-      expect(result.revalidateLiteral).toBe('60')
+      expect(result.revalidate).toEqual({ status: 'value', value: 60 })
     })
 
     it('does not capture non-literal expressions (function calls, references)', () => {
@@ -1100,13 +1114,10 @@ export default function PostsPage() {
         const TTL = 60
         export const revalidate = TTL
       `)
-      // hasRevalidate is true — the export exists. But the literal is
-      // not pure (references `TTL`), so revalidateLiteral is dropped
-      // and the manifest skips this route. Same defensive shape as
-      // metaLiteral / renderModeLiteral — the SSG plugin never
-      // evaluates user code, only literals.
+      // The export exists, but its value is a reference. The route generator
+      // turns that into a build error.
       expect(result.hasRevalidate).toBe(true)
-      expect(result.revalidateLiteral).toBeUndefined()
+      expect(result.revalidate).toEqual({ status: 'not-literal' })
     })
   })
 })
@@ -1349,9 +1360,61 @@ describe('ISR auth-read build warning (Tier-2 G3)', () => {
       expect(hits).toHaveLength(1)
       expect(hits[0]).toContain('cacheKey')
       expect(hits[0]).toContain("renderMode = 'ssr'")
+      expect(hits[0]).toContain('A page behind a guard is never cached, under any cacheKey.')
     } finally {
       warn.mockRestore()
     }
+  })
+
+  describe('detectGuardedIsr', () => {
+    const every = (value: number | false) => ({ revalidate: { status: 'value' as const, value } })
+    const guard = { hasGuard: true }
+    const layout = (filePath: string, urlPath: string, dirPath: string, exports: object) => mkRoute(filePath, urlPath, dirPath, exports, { isLayout: true })
+
+    it('lists every isr page with a guard, its own or from a layout above', () => {
+      const routes = [
+        layout('admin/_layout.tsx', '/admin', 'admin', guard),
+        mkRoute('team.tsx', '/team', '', { ...guard, ...every(30) }),
+        mkRoute('forever.tsx', '/forever', '', { ...guard, ...every(false) }),
+        mkRoute('plain.tsx', '/plain', '', guard),
+        mkRoute('admin/users/[id].tsx', '/admin/users/:id', 'admin/users', {}),
+        mkRoute('blog.tsx', '/blog', '', every(60)),
+      ]
+      expect(detectGuardedIsr(routes, 'isr')).toEqual(['/team', '/forever', '/plain', '/admin/users/:id'])
+      expect(detectGuardedIsr(routes, 'ssr')).toEqual([])
+      expect(detectGuardedIsr(routes, 'ssr', { '/team': { renderMode: 'isr' } })).toEqual(['/team'])
+    })
+
+    it('does not list a page whose revalidate is 0, its own or inherited', () => {
+      const routes = [
+        layout('_layout.tsx', '/', '', every(0)),
+        mkRoute('zero.tsx', '/zero', '', { ...guard, ...every(0) }),
+        mkRoute('inherits.tsx', '/inherits', '', guard),
+        mkRoute('own.tsx', '/own', '', { ...guard, ...every(60) }),
+      ]
+      expect(detectGuardedIsr(routes, 'isr')).toEqual(['/own'])
+    })
+
+    it("takes the app's revalidate for a page that declares none", () => {
+      const routes = [mkRoute('plain.tsx', '/plain', '', guard), mkRoute('own.tsx', '/own', '', { ...guard, ...every(60) })]
+      expect(detectGuardedIsr(routes, 'isr', undefined, 0)).toEqual(['/own'])
+      for (const app of [60, false, undefined] as const) expect(detectGuardedIsr(routes, 'isr', undefined, app)).toEqual(['/plain', '/own'])
+    })
+
+    it('warnGuardedIsr names them in one line, each once', () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      try {
+        warnGuardedIsr([])
+        warnGuardedIsr(['/guarded-probe', '/guarded-probe/:id'])
+        warnGuardedIsr(['/guarded-probe'])
+        warnGuardedIsr(['/guarded-probe', '/guarded-later'])
+        const line = (names: string) =>
+          `[Pyreon] These "isr" routes have a guard and are rendered for every request: ${names}. To keep one cached, check access in its page or layout middleware, which runs in front of the cache.`
+        expect(warn.mock.calls.flat()).toEqual([line('/guarded-probe, /guarded-probe/:id'), line('/guarded-later')])
+      } finally {
+        warn.mockRestore()
+      }
+    })
   })
 })
 
@@ -1427,7 +1490,7 @@ describe("mode: 'auto' inference (EXPERIMENTAL)", () => {
       },
     ]
     const out = applyModeInference(routes)
-    expect(out[0]!.exports?.renderModeLiteral).toBe('"ssg"') // inferred
+    expect(out[0]!.exports?.renderModeLiteral).toBe('"ssr"') // inferred, the layout above it has a loader
     expect(out[1]!.exports?.renderModeLiteral).toBe("'spa'") // declared untouched
     expect(out[2]!.exports?.renderModeLiteral).toBeUndefined() // layout untouched
   })

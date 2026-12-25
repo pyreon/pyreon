@@ -13,10 +13,13 @@ import type { ComponentFn } from '@pyreon/core'
 import type { RouteRecord } from '@pyreon/router'
 import type { StartClientOptions } from './client'
 import { type IslandsOnlyOptions, isIslandsOnlyPage, startIslandsOnlyPage } from './client-marker'
+import { leaveOnSignOut } from './leave-on-sign-out'
 
 export type { IslandRootLoader, IslandsOnlyOptions, IslandsRegistry } from './client-marker'
 
 declare const __ZERO_APP_PAGES__: boolean | undefined
+/** `false` in an app that signs nobody out (client-flags-plugin.ts). */
+declare const __ZERO_USERS__: boolean | undefined
 
 export interface StartClientLazyOptions extends IslandsOnlyOptions {
   /**
@@ -66,7 +69,8 @@ export function startClientLazy(options: StartClientLazyOptions): () => void {
 
   let disposed = false
   let stop: (() => void) | null = null
-  Promise.all([import('./client'), options.routes()]).then(
+  const loaded = Promise.all([import('./client'), options.routes()])
+  loaded.then(
     ([client, mod]) => {
       if (disposed) return
       stop = client.startClient({
@@ -83,6 +87,11 @@ export function startClientLazy(options: StartClientLazyOptions): () => void {
       console.error('[Pyreon] Could not load the app for this page:', err)
     },
   )
+  // The app follows a sign-out in another tab, and the server's HTML shows the user also without it. Both names are
+  // read, because an app can prevent the error (`vite:preloadError`), and then a module that did not load is `undefined`.
+  if (typeof __ZERO_USERS__ === 'undefined' || __ZERO_USERS__) {
+    loaded.then(([client, mod]) => [client.startClient, mod.routes]).catch(leaveOnSignOut)
+  }
 
   return () => {
     disposed = true

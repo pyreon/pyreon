@@ -166,7 +166,7 @@ export default function TodosPage() {
         <button
           type="submit"
           class="btn-primary"
-          disabled={() => form.isSubmitting()}
+          disabled={() => form.pending()}
           data-testid="todo-create"
         >
           Add

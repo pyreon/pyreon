@@ -208,7 +208,7 @@ describe('generate', () => {
 
   it('gives a parameterless hook the same args accessor, optional (#4841)', () => {
     const src = file(generate(SPEC, web), 'queries/books.ts')
-    // The request options (`meta`, `headers`, `timeout`) reach the endpoint
+    // The request options (`meta`, `headers`, `timeoutMs`) reach the endpoint
     // through it; before, the hook took only query options, so `meta` landed
     // in TanStack's query meta and `headers` were dropped.
     expect(src).toContain('export function useListBooks<TData = Awaited<ReturnType<typeof listBooks>>>(\n  args?: () => Parameters<typeof listBooks>[0] | undefined,')

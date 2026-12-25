@@ -144,7 +144,7 @@ describe('endpoint — query adapter', () => {
   })
 
   it('actually cancels through the forwarded signal', async () => {
-    const handle = createMock([{ path: '/slow', delay: 200, json: {} }])
+    const handle = createMock([{ path: '/slow', delayMs: 200, json: {} }])
     const api = createHttp({ use: [handle.middleware] })
     const slow = api.endpoint('GET /slow')
 
@@ -235,10 +235,10 @@ describe('endpoint — runtime guards', () => {
   })
 
   it('lets per-call options override the endpoint declaration', async () => {
-    const handle = createMock([{ path: '/slow', delay: 100, json: {} }])
+    const handle = createMock([{ path: '/slow', delayMs: 100, json: {} }])
     const api = createHttp({ use: [handle.middleware] })
-    const slow = api.endpoint('GET /slow', { timeout: 5000 })
-    await expect(slow({ timeout: 5 })).rejects.toThrow(/timed out/)
+    const slow = api.endpoint('GET /slow', { timeoutMs: 5000 })
+    await expect(slow({ timeoutMs: 5 })).rejects.toThrow(/timed out/)
   })
 
   it('applies endpoint-level headers', async () => {
