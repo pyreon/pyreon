@@ -61,7 +61,8 @@ export const noStorageWriteAsCall: Rule = {
       return {}
     }
 
-    const bindings = new Set<string>()
+    /** `pref` in `const pref = useStorage(…)` → `useStorage`. */
+    const bindings = new Map<string, string>()
 
     let program: any
 
@@ -79,7 +80,7 @@ export const noStorageWriteAsCall: Rule = {
           const factory = init.callee
           if (!factory || factory.type !== 'Identifier') continue
           if (!STORAGE_FACTORIES.has(factory.name) || !isPyreonFunction(program, factory.name)) continue
-          bindings.add(decl.id.name)
+          bindings.set(decl.id.name, factory.name)
         }
       },
       CallExpression(node: any) {
@@ -87,7 +88,8 @@ export const noStorageWriteAsCall: Rule = {
         // Member calls (`pref.set(...)`, `pref.update(...)`,
         // `pref.remove()`) are the correct write/clear surface — skip.
         if (!callee || callee.type !== 'Identifier') return
-        if (!bindings.has(callee.name)) return
+        const factory = bindings.get(callee.name)
+        if (!factory) return
         // Zero-arg call is a READ — the documented signal API.
         if (!node.arguments || node.arguments.length === 0) return
 
@@ -96,7 +98,7 @@ export const noStorageWriteAsCall: Rule = {
           message:
             `Calling a storage signal ("${name}(...)") reads and discards the argument — use ${name}.set(...) (or .update(...)) to write.`,
           span: getSpan(node),
-          ...signalWriteFix(program, node),
+          ...signalWriteFix(program, node, factory),
         })
       },
     }

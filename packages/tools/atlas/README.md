@@ -95,14 +95,14 @@ run a component need a DOM, a compiler for `.tsx` files and a server renderer, a
 the report names each check that did not run:
 
 ```bash
-bun add -d happy-dom vite @pyreon/vite-plugin @pyreon/runtime-server
+bun add -D happy-dom vite @pyreon/vite-plugin @pyreon/runtime-server
 ```
 
 `atlas dev` and `atlas build` run the workbench, which is a `@pyreon/zero` app
 shipped inside this package, so they need zero as well:
 
 ```bash
-bun add -d @pyreon/zero
+bun add -D @pyreon/zero
 ```
 
 ### How the workbench runs

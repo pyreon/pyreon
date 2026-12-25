@@ -88,6 +88,8 @@ export function isStore(value: unknown): boolean {
 /**
  * Create a deep reactive store from a plain object or array.
  * Returns a proxy — mutations to the proxy trigger fine-grained reactive updates.
+ * What is a store already, also a shallow one, comes back as it is, here and inside
+ * another store: `createStore({ ...store, n })` shares the nested stores of `store`.
  */
 export function createStore<T extends object>(initial: T): T {
   return wrap(initial, false) as T
@@ -129,6 +131,11 @@ function wrap(raw: object, shallow: boolean): object {
   const cache = shallow ? shallowProxyCache : proxyCache
   const cached = cache.get(raw)
   if (cached) return cached
+
+  // It is a store already, of either kind: `{ ...store }` and `[...store.items]` hold
+  // the stores of what is in them. One around another would add a layer with every
+  // `state = { ...state, n }`, and its readers would not hear of a write to the inner one.
+  if ((raw as Record<symbol, unknown>)[IS_STORE] === true) return raw
 
   // Built-ins with internal slots (Map, Set, Date, …) can't be proxied: their
   // methods fail the receiver check when called on the proxy. Return raw.

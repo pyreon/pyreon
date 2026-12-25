@@ -21,7 +21,7 @@ on:
         required: false
         default: main
       publish:
-        description: 'Publish per-platform packages to npm (use with caution — usually triggered by tag push instead)'
+        description: 'Publish per-platform packages to npm (only with a version tag as ref, e.g. v1.2.3; usually the tag push does it)'
         required: false
         default: 'false'
         type: choice
@@ -38,7 +38,7 @@ on:
       - 'v[0-9]+.[0-9]+.[0-9]+-*'
 
 # Read-only by default. `id-token: write` (the npm OIDC trusted-publishing
-# credential) is granted to the `publish` job ONLY — the seven build jobs run
+# credential) is granted to the two publish jobs ONLY — the build jobs run
 # third-party toolchain actions (rust-toolchain, zigbuild, cross) that have no
 # business minting a token that can publish `@pyreon/compiler-*`.
 permissions:
@@ -61,33 +61,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # macOS Apple Silicon — native arm64 runner.
           # `npm` field maps Rust target triple → per-platform npm package
           # short name (matches the `npm/<short>/` directory layout AND
-          # the loader's `getPlatformPackageName()` output).
-          - target: aarch64-apple-darwin
-            os: macos-latest
-            host: native
-            ext: dylib
-            prefix: lib
-            npm: darwin-arm64
-          # macOS Intel — cross-compile from a macos-latest (arm64) runner.
-          # macos-13 is the only Intel-native GitHub runner since macos-latest
-          # moved to Apple Silicon, but its pool is heavily constrained — we
-          # saw 2+ hour queue waits during validation. Apple's clang on arm64
-          # hosts ships cross-compile support for x86_64-apple-darwin out of
-          # the box (`rustup target add x86_64-apple-darwin` + `cargo build
-          # --target x86_64-apple-darwin` Just Works), so we sidestep the
-          # macos-13 pool entirely by running on macos-latest. `host: native`
-          # because the cross-compile is invisible to cargo — no zigbuild or
-          # docker needed; the rust toolchain action's `targets:` parameter
-          # installs the right target via rustup.
-          - target: x86_64-apple-darwin
-            os: macos-latest
-            host: native
-            ext: dylib
-            prefix: lib
-            npm: darwin-x64
+          # the loader's `getPlatformPackageName()` output). The two macOS
+          # targets are in `build-macos`.
           # Linux x64 — direct native build.
           - target: x86_64-unknown-linux-gnu
             os: ubuntu-latest
@@ -210,15 +187,123 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
+  # Both macOS targets on ONE runner. macOS runners are the scarce ones: a job
+  # that gets none is dropped after about 15 minutes, and two jobs have to be
+  # lucky twice. The Intel binary is cross-compiled on Apple Silicon: Apple's
+  # clang targets both, so `cargo build --target x86_64-apple-darwin` needs no
+  # zigbuild, no docker and no Intel runner.
+  #
+  # Each target has its own build step and its own artifact, and a failed one
+  # does not stop the other: the job is red, the good binary is uploaded. That
+  # is also why a build has its own time limit: a job that reaches the job's
+  # limit is cancelled and uploads nothing. A re-run builds both again, so an
+  # upload may replace the one from before.
+  build-macos:
+    name: Build (macOS, both targets)
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+
+      - name: Install Rust toolchain
+        id: toolchain
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master — pinned (OpenSSF Pinned-Dependencies)
+        with:
+          toolchain: stable
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Cache cargo
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-registry-${{ runner.os }}-apple-darwin-${{ hashFiles('packages/core/compiler/native/Cargo.lock') }}
+          restore-keys: cargo-registry-${{ runner.os }}-apple-darwin-
+
+      - name: Build (aarch64-apple-darwin)
+        timeout-minutes: 10
+        working-directory: packages/core/compiler/native
+        run: cargo build --release --target aarch64-apple-darwin
+
+      - name: Build (x86_64-apple-darwin)
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        timeout-minutes: 10
+        working-directory: packages/core/compiler/native
+        run: cargo build --release --target x86_64-apple-darwin
+
+      - name: Stage artifacts
+        # Same names and the same size check as in `build`. A target that did
+        # not build is an error here too, after the other one is staged.
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        working-directory: packages/core/compiler/native
+        run: |
+          FAILED=0
+          for TARGET in aarch64-apple-darwin x86_64-apple-darwin; do
+            SRC="target/$TARGET/release/libpyreon_compiler_native.dylib"
+            ARTIFACT="pyreon-compiler-$TARGET.node"
+            if [ ! -f "$SRC" ]; then
+              echo "::error::Expected built binary at $SRC, not found"
+              FAILED=1
+              continue
+            fi
+            SIZE=$(wc -c < "$SRC" | tr -d ' ')
+            if [ "$SIZE" -lt 100000 ]; then
+              echo "::error::Binary for $TARGET too small ($SIZE bytes) — likely corrupted"
+              FAILED=1
+              continue
+            fi
+            cp "$SRC" "$ARTIFACT"
+            echo "Built $TARGET: $SIZE bytes"
+          done
+          exit "$FAILED"
+
+      - name: Upload artifact (aarch64-apple-darwin)
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pyreon-compiler-aarch64-apple-darwin
+          path: packages/core/compiler/native/pyreon-compiler-aarch64-apple-darwin.node
+          retention-days: 14
+          overwrite: true
+          if-no-files-found: error
+
+      - name: Upload artifact (x86_64-apple-darwin)
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pyreon-compiler-x86_64-apple-darwin
+          path: packages/core/compiler/native/pyreon-compiler-x86_64-apple-darwin.node
+          retention-days: 14
+          overwrite: true
+          if-no-files-found: error
+
   # ── Publish: per-platform npm packages on tag push ────────────────
   # Runs only when the workflow is triggered by a v*.*.* tag push OR
   # an explicit workflow_dispatch with publish=true. workflow_dispatch
   # without the input stays at "build artifacts only" — same behavior
   # as Phase 4.
+  #
+  # Two publish jobs, each behind its own build job, so that the Linux and
+  # Windows packages do not wait for a macOS runner. Consumers without the
+  # binary of their platform run the slower JS compiler.
+  #
+  # Both also run after a FAILED build job: a target that built is published,
+  # and the one that did not is red here too (no artifact to download). They
+  # do not run after any other result: `abandoned` is a job that never got a
+  # runner (the API calls it cancelled), `cancelled` one that ran into its
+  # time limit or that a person stopped. The run is not green in any of these
+  # cases, and "Re-run failed jobs" goes on from there: a version already on
+  # npm is skipped, not an error.
   publish:
     name: Publish (${{ matrix.npm }})
     needs: build
-    if: github.event_name == 'push' || github.event.inputs.publish == 'true'
+    if: >-
+      !cancelled() &&
+      (needs.build.result == 'success' || needs.build.result == 'failure') &&
+      (github.event_name == 'push' || github.event.inputs.publish == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -228,10 +313,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - target: aarch64-apple-darwin
-            npm: darwin-arm64
-          - target: x86_64-apple-darwin
-            npm: darwin-x64
           - target: x86_64-unknown-linux-gnu
             npm: linux-x64-gnu
           - target: aarch64-unknown-linux-gnu
@@ -251,6 +332,24 @@ jobs:
           # published the stub package.json VERSION of main around a binary
           # built at the tag.
           ref: ${{ inputs.ref || github.ref }}
+      # A published version cannot be taken back, and nothing compares its binary
+      # with the source later. From a version PR or from main the source may
+      # still change under the same number, so the tag has to be there first.
+      - name: Refuse anything but the tag of the version
+        env:
+          REF: ${{ inputs.ref || github.ref }}
+        run: |
+          VERSION=$(jq -er .version packages/core/compiler/npm/${{ matrix.npm }}/package.json)
+          if ! TAGS=$(git ls-remote origin "refs/tags/v$VERSION" "refs/tags/v$VERSION^{}"); then
+            echo "::error title=GitHub gave no answer::It is unknown whether this commit has the tag v$VERSION, so nothing is published. Re-run this job."
+            exit 1
+          fi
+          # An annotated tag has a second line with its commit.
+          TAGGED=$(printf '%s\n' "$TAGS" | tail -n 1 | cut -f 1)
+          if [ "${REF#refs/tags/}" != "v$VERSION" ] || [ "$TAGGED" != "$(git rev-parse HEAD)" ]; then
+            echo "::error title=Nothing is published::$REF is not the tag v$VERSION. Platform packages are published from the tag of their version only. By hand: gh workflow run release-native.yml --ref v$VERSION -f ref=v$VERSION -f publish=true"
+            exit 1
+          fi
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
@@ -359,3 +458,135 @@ jobs:
             exit 0
           fi
           exit "$CODE"
+
+  # The macOS packages. The steps are those of `publish`, word for word: the
+  # reasons stand there, and release-native-workflow.test.ts holds them equal.
+  # (No shared action file: the steps run at `inputs.ref`, and an older tag
+  # would not have it.)
+  publish-macos:
+    name: Publish (${{ matrix.npm }})
+    needs: build-macos
+    if: >-
+      !cancelled() &&
+      (needs.build-macos.result == 'success' || needs.build-macos.result == 'failure') &&
+      (github.event_name == 'push' || github.event.inputs.publish == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            npm: darwin-arm64
+          - target: x86_64-apple-darwin
+            npm: darwin-x64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      - name: Refuse anything but the tag of the version
+        env:
+          REF: ${{ inputs.ref || github.ref }}
+        run: |
+          VERSION=$(jq -er .version packages/core/compiler/npm/${{ matrix.npm }}/package.json)
+          if ! TAGS=$(git ls-remote origin "refs/tags/v$VERSION" "refs/tags/v$VERSION^{}"); then
+            echo "::error title=GitHub gave no answer::It is unknown whether this commit has the tag v$VERSION, so nothing is published. Re-run this job."
+            exit 1
+          fi
+          # An annotated tag has a second line with its commit.
+          TAGGED=$(printf '%s\n' "$TAGS" | tail -n 1 | cut -f 1)
+          if [ "${REF#refs/tags/}" != "v$VERSION" ] || [ "$TAGGED" != "$(git rev-parse HEAD)" ]; then
+            echo "::error title=Nothing is published::$REF is not the tag v$VERSION. Platform packages are published from the tag of their version only. By hand: gh workflow run release-native.yml --ref v$VERSION -f ref=v$VERSION -f publish=true"
+            exit 1
+          fi
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - name: Download platform artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pyreon-compiler-${{ matrix.target }}
+          path: packages/core/compiler/npm/${{ matrix.npm }}
+      - name: Stage binary in stub package
+        working-directory: packages/core/compiler/npm/${{ matrix.npm }}
+        run: |
+          mv pyreon-compiler-${{ matrix.target }}.node pyreon-compiler.node
+          ls -la
+          SIZE=$(wc -c < pyreon-compiler.node)
+          if [ "$SIZE" -lt 100000 ]; then
+            echo "::error::Binary too small ($SIZE bytes) — corrupted artifact"
+            exit 1
+          fi
+      - name: Publish to npm (OIDC trusted publishing)
+        working-directory: packages/core/compiler/npm/${{ matrix.npm }}
+        run: |
+          rm -f "$HOME/.npmrc" .npmrc ../../../../.npmrc 2>/dev/null || true
+          NAME=$(node -p "require('./package.json').name")
+          VERSION=$(node -p "require('./package.json').version")
+          DIST_TAG=$(bun "$GITHUB_WORKSPACE/scripts/release-channel.ts" dist-tag "$VERSION")
+          echo "Publishing $NAME@$VERSION with dist-tag $DIST_TAG"
+          if [ "$(bunx npm@11.16.0 view "$NAME@$VERSION" version 2>/dev/null)" = "$VERSION" ]; then
+            echo "::notice::$NAME@$VERSION is already on npm — skipping publish"
+            exit 0
+          fi
+          set +e
+          OUT=$(bunx npm@11.16.0 publish --provenance --access public --tag "$DIST_TAG" 2>&1)
+          CODE=$?
+          set -e
+          echo "$OUT"
+          if [ "$CODE" -ne 0 ] && echo "$OUT" | grep -qE "previously (staged|published) version[s]?:? \"?$VERSION"; then
+            echo "::notice::$NAME@$VERSION was published concurrently by another run — treating as success"
+            exit 0
+          fi
+          exit "$CODE"
+
+  # Every platform package is out, so the JavaScript packages may follow
+  # (`scripts/release.ts` publishes nothing before that). Usually the Release
+  # run is still waiting for them and goes on by itself. If it gave up, this
+  # starts it again: a run whose macOS job had to be repeated an hour later must
+  # not leave the version unpublished.
+  continue-release:
+    name: Continue the release
+    needs: [publish, publish-macos]
+    # The publish jobs also run after a failed build job. Without a status
+    # function GitHub would skip this one then, although all packages are out.
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.publish-macos.result == 'success' }}
+    runs-on: ubuntu-latest
+    # Longer than `release.ts` waits for these packages, and the build before.
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+      - name: Start the Release workflow when no run publishes the version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # npm accepts a package minutes before it can be installed, and a
+        # Release run that starts in between ends without publishing. The five
+        # minutes after that: `CACHE_MS` in `scripts/release.ts`.
+        # A Release run under way publishes the version, or it stopped waiting a
+        # moment ago. So look until the version is on npm or no run is left.
+        run: |
+          VERSION=$(jq -er .version packages/core/compiler/package.json)
+          until bun scripts/platform-packages.ts "$VERSION"; do sleep 30; done
+          sleep 300
+          until curl -sf -o /dev/null --max-time 20 "https://registry.npmjs.org/@pyreon%2Fcompiler/$VERSION"; do
+            RUNNING=$(gh run list --workflow release.yml --branch main --limit 20 --json status --jq '[.[] | select(.status != "completed")] | length') || RUNNING='no answer'
+            if [ "$RUNNING" = 0 ]; then
+              gh workflow run release.yml --ref main
+              echo "::notice title=Release started again::All platform packages of $VERSION are on npm."
+              exit 0
+            fi
+            sleep 30
+          done
+          echo "@pyreon/compiler@$VERSION is on npm"

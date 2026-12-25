@@ -49,6 +49,13 @@ describe('excerptOf', () => {
     expect(excerptOf({ type: 'root', children: [] })).toBe('')
   })
 
+  it('a callout is an aside: its text counts only on a page with no other paragraph', async () => {
+    const excerpt = async (md: string) => (await compileMarkdown(md, '/p/x.md', { highlight: false })).excerpt
+    expect(await excerpt(':::note\naside\n:::\n\nThe text.\n')).toBe('The text.')
+    expect(await excerpt('# T\n\n:::note\naside\n:::\n')).toBe('aside')
+    expect(await excerpt('# T\n\n:::details[More]\nhidden\n:::\n')).toBe('')
+  })
+
   it('drops trailing punctuation and whitespace before the ellipsis', () => {
     const para = (value: string) =>
       ({ type: 'root', children: [{ type: 'paragraph', children: [{ type: 'text', value }] }] }) as Parameters<

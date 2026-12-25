@@ -193,3 +193,33 @@ describe('prepareSnippet', () => {
     expect(prepareSnippet(code, 'a.ts')).toEqual({ kind: 'ok', code, fence: null })
   })
 })
+
+describe('a snippet without its imports', () => {
+  const USE = `const count = signal(0)
+export const Counter = () => <button onClick={() => count(1)}>{count()}</button>`
+  const FOREIGN = `import { signal } from 'alien-signals'\n${USE}`
+
+  it('validate: a name that it does not declare is Pyreon’s, and the finding can be fixed', async () => {
+    expect(await validate(USE)).toContain('Auto-fixable: yes')
+    expect(await validate(FOREIGN)).toContain('Auto-fixable: no')
+  })
+
+  it('diagnose: the same for the component source', async () => {
+    const diagnose = (componentSource: string) => call('diagnose', { error: 'count does not change', componentSource })
+    expect(await diagnose(USE)).toContain('Auto-fixable: yes')
+    expect(await diagnose(FOREIGN)).toContain('Auto-fixable: no')
+  })
+
+  it('explain_reactivity: the same for its count', async () => {
+    expect(await call('explain_reactivity', { code: USE })).toContain('(1 auto-fixable)')
+    expect(await call('explain_reactivity', { code: FOREIGN })).not.toContain('auto-fixable')
+  })
+
+  it('migrate_pyreon: changes it, but not a name from another package', async () => {
+    expect(await call('migrate_pyreon', { code: USE })).toContain('onClick={() => count.set(1)}')
+    const foreign = await call('migrate_pyreon', { code: FOREIGN })
+    expect(foreign).toContain('onClick={() => count(1)}')
+    expect(foreign).toContain('**Auto-fixes applied (0):**')
+    expect(foreign).toContain('signal-write-as-call')
+  })
+})

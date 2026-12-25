@@ -8,7 +8,7 @@ import { detectSkew, scanInstalledPyreon } from './info'
 import { isLocked } from './package-manager'
 import { followsInstall, rangeStart, satisfies } from './range-start'
 import { upwards } from './upwards'
-import { compareVersions, isVersion } from './version-order'
+import { compareVersions, isVersion } from '@pyreon/version-order'
 
 export interface ProjectVersion {
   /** What goes behind the `@`: `0.59.1`, or a declared range (`^0.59.0`) when nothing is installed yet. */
