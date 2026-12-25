@@ -20,8 +20,8 @@ export interface LastingRows {
  * is -1 for it, and its `index` is the old one. So all cells had to be rendered again whenever a row came or went, and
  * with them went the focus and the text of every input in the table.
  *
- * Here a `Row` stays while its data (`original`) and the rows below it do. The one thing in it that can change then is its place, so `index`
- * is a tracked read: a cell that shows it follows it, and no other cell has to.
+ * Here a `Row` stays while its data (`original`) and the rows below it do. The one thing in it that can change then is its
+ * place, so `index` is a tracked read: a cell that shows it follows it, and no other cell has to.
  */
 export function lastingRows(): LastingRows {
   // One signal for the places of all rows: when a row comes or goes, most of them change at once.
@@ -72,14 +72,7 @@ export function lastingRows(): LastingRows {
         return index === -1 ? placeOfItsId(this) : index
       }
     },
-    assignHeaderPrototype(prototype) {
-      // The context of a header is the header, its column and the table: always the same three. Table-core makes it anew
-      // for new `columns`, and reading them here rendered the header again, with the renderer it had before.
-      const getContext = prototype['getContext'] as () => unknown
-      prototype['getContext'] = function (this: unknown) {
-        return untrack(() => getContext.call(this))
-      }
-    },
+    assignHeaderPrototype: readContextOnce,
   }
 
   const coreRowModel = <F extends TableFeatures, D extends RowData>(factory: CoreRowModel<F, D>): CoreRowModel<F, D> => {
@@ -138,6 +131,17 @@ export function lastingRows(): LastingRows {
       moved = false
       places.update((n) => n + 1)
     },
+  }
+}
+
+/**
+ * The context of a header is the header, its column and the table: always the same three. Table-core makes it anew for new
+ * `columns`, and following them rendered the header again, with the renderer it had before.
+ */
+function readContextOnce(prototype: Record<string, unknown>): void {
+  const getContext = prototype['getContext'] as () => unknown
+  prototype['getContext'] = function (this: unknown) {
+    return untrack(() => getContext.call(this))
   }
 }
 

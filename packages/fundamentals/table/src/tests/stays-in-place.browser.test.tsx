@@ -35,10 +35,12 @@ interface Person {
   name: string
   age: number
 }
+
 const person = (id: string, age = 30): Person => ({ id, name: `name ${id}`, age })
 const start = () => ['a', 'b', 'c'].map((id, i) => person(id, 30 + i))
 
 let unmount: (() => void) | undefined
+
 afterEach(() => {
   unmount?.()
   unmount = undefined
