@@ -11,6 +11,7 @@ import { aiPlugin } from '../ai'
 import { viteRouteBase } from '../config'
 import { setPrerenderedList } from '../prerendered-list'
 import { generateSitemap, seoPlugin, type SeoPluginConfig } from '../seo'
+import { callCloseBundle } from './end-build'
 
 const root = mkdtempSync(join(tmpdir(), 'pyreon-origin-base-'))
 
@@ -24,7 +25,6 @@ interface Hooks {
   buildStart?: () => Promise<void>
   writeBundle?: () => void
   generateBundle: (this: { emitFile: (file: { fileName: string; source: string }) => void }) => Promise<void>
-  closeBundle?: () => Promise<void>
 }
 
 /**
@@ -43,7 +43,7 @@ async function filesOf(plugin: Plugin, base: string): Promise<Record<string, str
   await hooks.buildStart?.()
   await hooks.generateBundle.call({ emitFile: (file) => (files[file.fileName] = file.source) })
   hooks.writeBundle?.()
-  await hooks.closeBundle?.()
+  await callCloseBundle(plugin as Parameters<typeof callCloseBundle>[0])
 
   return files
 }

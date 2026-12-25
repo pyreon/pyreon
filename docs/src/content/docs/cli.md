@@ -159,7 +159,8 @@ A file that does not parse is a `syntax-error` finding (the parser's first error
 
 Each finding follows the shared terminal theme: symbol and code, the message, `↳ file:line:col` (a clickable link in terminals that support OSC 8), then `fix:`. An empty run prints `ℹ No changed .ts/.tsx files to check · …` rather than a success mark, and Ctrl-C ends the run with `! interrupted` and exit code 130.
 
-**How it differs from the neighbours:** `pyreon doctor` is the whole-project health audit (all gates + a 0-100 score, slower); `pyreon lint` runs the `@pyreon/lint` **rule set** (a different engine). `pyreon check` is the fast, file-scoped **compiler-detector** pass — the quickest way to answer "did I introduce a Pyreon anti-pattern in this file / my diff?" `--fix` applies `migratePyreonCode` + `migrateReactCode` (only the mechanically-safe fixes; anything else stays reported so it still gates).
+**How it differs from the neighbours:** `pyreon doctor` is the whole-project health audit (all gates + a 0-100 score, slower); `pyreon lint` runs the `@pyreon/lint` **rule set** (a different engine). `pyreon check` is the fast, file-scoped **compiler-detector** pass — the quickest way to answer "did I introduce a Pyreon anti-pattern in this file / my diff?" `--fix` applies `migratePyreonCode` + `migrateReactCode` (only the mechanically-safe fixes; anything else stays reported so it still gates). It changes a `signal`, a `<For>` or a `VNodeChild` only when the file imports it from a `@pyreon/*` package. Where the file does not say that, for example for a `<For>` out of `./ui`, the finding stays and the code too.
+
 ## `pyreon add`
 
 Install one or more `@pyreon/*` packages **and print exactly how to wire each one in** — the root provider to add plus a usage snippet, tailored per package.
@@ -167,16 +168,16 @@ Install one or more `@pyreon/*` packages **and print exactly how to wire each on
 ```bash
 pyreon add query              # installs @pyreon/query (bare name → @pyreon/query)
 pyreon add query toast i18n   # several at once
-pyreon add query@0.60.1       # a version of your choice
+pyreon add query@0.60.0       # a version of your choice
 pyreon add @pyreon/form --dry-run   # show the plan + recipe without installing
 pyreon add query --json       # machine-readable plan
 ```
 
-It installs **the version your other `@pyreon/*` packages are on**, not the newest one. They are released together and need each other in exactly one version: with a newer package beside them npm stops with `ERESOLVE`, and Bun installs the two versions side by side. The version comes from the installed `@pyreon/core` (or, with pnpm, from another installed `@pyreon/*` package), before the first install, while there is no lockfile, from the range in `package.json`, and the output says which one it took. A project without a `@pyreon/*` package gets the newest.
+It installs **the version your other `@pyreon/*` packages are on**, not the newest one. They are released together and need each other in exactly one version: with a newer package beside them npm stops with `ERESOLVE`, and Bun installs the two versions side by side. The version comes from the installed `@pyreon/*` packages that the `package.json` of your app names, `@pyreon/core` first, or else from another installed one. Before the first install, while there is no lockfile, it comes from the range in `package.json`. The output says which one it took. A project without a `@pyreon/*` package gets the newest.
 
 Bun writes that exact version into `package.json`, and `bun update` then leaves this package behind the others: raise them with `pyreon upgrade --write` ([below](#pyreon-upgrade)).
 
-When a `@pyreon/*` range in `package.json` does not include the installed version, or a package is not installed although there is a lockfile, `pyreon add` stops and names the step to run first. A version you write yourself (`query@0.60.1`) is not stopped.
+When a `@pyreon/*` range in `package.json` does not include the installed version, a package is not installed although there is a lockfile, or the lockfile has another version than `node_modules` (after a `git pull`), `pyreon add` stops and names the step to run first. A version you write yourself (`query@0.60.0`) is not stopped.
 
 It takes **the package manager** from the nearest folder that names one: `packageManager` in `package.json`, or else the lockfile beside it (`bun.lock` → bun, `pnpm-lock.yaml` → pnpm, `yarn.lock` → yarn, else npm). So you don't have to remember which `add` command this project uses. Then it prints the setup:
 
@@ -621,8 +622,8 @@ The `upgrade` command is the **fix** for the skew `pyreon info` detects — it r
 ```bash
 pyreon upgrade              # dry-run: print the alignment plan
 pyreon upgrade --write      # apply (rewrite package.json), then install
-pyreon upgrade --to 0.60.0  # target a specific version
-pyreon upgrade --exact      # pin without the caret (0.60.0, not ^0.60.0)
+pyreon upgrade --to {{@version}}  # target a specific version
+pyreon upgrade --exact      # pin without the caret ({{@version}}, not ^{{@version}})
 ```
 
 By default the target is the **highest** `@pyreon/*` version already present (aligning laggards up); pass `--to <version>` to choose. It is **dry-run by default** — it prints what would change and applies nothing until you pass `--write`:

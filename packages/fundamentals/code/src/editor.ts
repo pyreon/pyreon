@@ -898,7 +898,7 @@ export function createEditor(config: EditorConfig = {}): EditorInstance {
       if (process.env.NODE_ENV !== 'production') {
         console.warn(
           '[Pyreon] @pyreon/code: `vim: true` has no effect, because "@replit/codemirror-vim" could not be loaded. ' +
-            'Install it: bun add @replit/codemirror-vim. The editor uses the default keymap.',
+            'Install it: bun add @replit/codemirror-vim (or npm/pnpm/yarn). The editor uses the default keymap.',
           err,
         )
       }

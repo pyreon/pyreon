@@ -32,6 +32,32 @@ const focus = `outline:2px solid ${v('focus')};outline-offset:2px;`
 const reset = 'margin:0;padding:0;border:0;background:none;font:inherit;color:inherit;'
 
 /**
+ * Whatever scrolls sideways shows that it does: a slim bar under it, and its content fades out at an edge with more
+ * behind it. The fade follows the scroll position without JavaScript and is absent when everything fits. A browser
+ * without scroll timelines shades that edge from behind instead (`--edge-bg` is the scroller's own background).
+ * Both animations end behind the last scroll position on purpose: a browser holds the value of an animation that has
+ * finished, so a box that was scrolled and then got room for everything (a phone turned around) would stay faded.
+ * Kit components join with `data-scroll-x`, drawings with `data-art`; the class names are those of zero-content and
+ * of the docs.
+ */
+const scroller = ':is([data-scroll-x],[data-art],.code-block__pre,.dx-code__body,.table-scroll,.prop-table,.compat-matrix,.api-signature)'
+const SCROLLER_CSS = `@property --edge-start{syntax:'<length>';inherits:false;initial-value:0px}
+@property --edge-end{syntax:'<length>';inherits:false;initial-value:0px}
+@keyframes s-edge-start{from{--edge-start:0px}5%,to{--edge-start:var(--s-space-400)}}
+@keyframes s-edge-end{from{--edge-end:var(--s-space-400)}50%,to{--edge-end:0px}}
+${scroller}{overflow-x:auto;overscroll-behavior-x:contain}
+${scroller}::-webkit-scrollbar{height:10px}
+${scroller}::-webkit-scrollbar-thumb{border:3px solid transparent;border-radius:${radius.pill}px;background:${v('lineHover')} padding-box}
+@supports not selector(::-webkit-scrollbar){${scroller}{scrollbar-width:thin;scrollbar-color:${v('lineHover')} transparent}}
+@supports (animation-timeline:scroll()){${scroller}{mask-image:linear-gradient(to right,transparent,#000 var(--edge-start),#000 calc(100% - var(--edge-end)),transparent);animation:s-edge-start linear both,s-edge-end linear both;animation-timeline:scroll(self inline),scroll(self inline);animation-range:0 calc(100% + var(--s-space-400)),calc(100% - var(--s-space-400)) calc(100% + var(--s-space-400))}}
+/* A mask also cuts the focus ring, which stands outside the box. */
+${scroller}:is(:focus-visible,:has(:focus-visible)){mask-image:none}
+@supports not (animation-timeline:scroll()){${scroller}{background:linear-gradient(to right,var(--edge-bg,${v('bg')}) 40%,transparent) 0 0/48px 100% no-repeat local,linear-gradient(to left,var(--edge-bg,${v('bg')}) 40%,transparent) 100% 0/48px 100% no-repeat local,linear-gradient(to right,${v('line2')},transparent) 0 0/18px 100% no-repeat scroll,linear-gradient(to left,${v('line2')},transparent) 100% 0/18px 100% no-repeat scroll}}
+/* On a phone a table scrolls anyway, so it takes the room its columns need instead of one word per line. */
+.table-scroll>table{min-width:100%}
+@media (max-width:${breakpoints.sm - 0.02}px){.table-scroll>table{width:max-content;max-width:${layout.tableMax}px}}`
+
+/**
  * A checklist (`- [x]`) in Markdown, on the blog and in the docs: the box hangs where the bullet would be, level
  * with the first line of its text. The class names are zero-content's. High contrast mode keeps the system's box.
  */
@@ -54,6 +80,7 @@ body{margin:0}
 :where(h1,h2,h3,h4,summary,figcaption){text-wrap-style:balance}
 :where(p,li,dd,blockquote){text-wrap-style:pretty}
 :where([data-caveat]){text-wrap-style:balance}
+${SCROLLER_CSS}
 ${CHECKLIST_CSS}
 :where(#site-main [id]):not(:where(.dx *)){scroll-margin-top:${layout.anchorOffset}px}
 .${C.srOnly}{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;border:0}
@@ -147,17 +174,9 @@ ${navMedia.expanded}{.${C.sheet}{display:none}}
 :root[data-theme=light] .${C.onlyDark},:root:not([data-theme=light]) .${C.onlyLight}{display:none}
 .${C.svgArt}{display:block;width:100%}
 .${C.svgArt} svg{display:block;width:100%;height:auto}
-[data-art]{overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain}
+[data-art]{overflow-y:hidden}
 @media (max-width:${breakpoints.md - 0.02}px){[data-art] svg{min-width:var(--art-min,0)}}
 [data-art]:focus-visible{${focus}}
-/* A hero drawing wider than a phone's column scrolls in its box; the edge fade (the side with more to scroll) says so.
-   Scroll-driven where supported, a static right-edge fade where not. Only below the width where the art overflows. */
-@property --art-fade-l{syntax:'<length>';inherits:false;initial-value:0px}
-@property --art-fade-r{syntax:'<length>';inherits:false;initial-value:0px}
-@keyframes art-fade-l{from{--art-fade-l:0px}to{--art-fade-l:var(--s-space-400)}}
-@keyframes art-fade-r{from{--art-fade-r:var(--s-space-400)}to{--art-fade-r:0px}}
-@media (max-width:${breakpoints.sm - 0.02}px){[data-art-fade]{--art-fade-r:var(--s-space-400);-webkit-mask-image:linear-gradient(90deg,transparent 0,currentColor var(--art-fade-l),currentColor calc(100% - var(--art-fade-r)),transparent 100%);mask-image:linear-gradient(90deg,transparent 0,currentColor var(--art-fade-l),currentColor calc(100% - var(--art-fade-r)),transparent 100%)}}
-@media (max-width:${breakpoints.sm - 0.02}px){@supports (animation-timeline:scroll()){[data-art-fade]{animation:art-fade-l linear both,art-fade-r linear both;animation-timeline:scroll(self inline),scroll(self inline);animation-range:0 var(--s-space-400),calc(100% - var(--s-space-400)) 100%}}}
 .${C.loop}{position:relative;margin:0}
 .${C.loopVideo}{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity ${motion.hover}}
 .${C.loopPlaying} .${C.loopVideo}{opacity:1}

@@ -28,7 +28,7 @@ import { detectPackageManager } from './package-manager'
 import { installedVersion } from './project-version'
 import { followsInstall, rangeStart } from './range-start'
 import { RAISED_ALREADY, upgradeCommand } from './upgrade-command'
-import { compareReleases, compareVersions } from './version-order'
+import { compareReleases, compareVersions } from '@pyreon/version-order'
 
 const { bold, gray, info: cyan, ok: green } = term
 const colorEnabled = term.color

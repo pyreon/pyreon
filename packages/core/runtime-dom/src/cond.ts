@@ -2,7 +2,7 @@
 import type { VNodeChild } from '@pyreon/core'
 import { batch, runUntracked } from '@pyreon/reactivity'
 import type { KeepingEffect } from '@pyreon/reactivity/internal'
-import { _effectOwned, _frameReads, _of, _ownEnd, _rdDropBinding, _rdLabelBinding, _rdLabelDirect } from '@pyreon/reactivity/internal'
+import { _b, _effectOwned, _frameReads, _of, _ownEnd, _rdDropBinding, _rdLabelBinding, _rdLabelDirect } from '@pyreon/reactivity/internal'
 import { _at, _call, _inParent } from './child-ns'
 import { mountOwned } from './mount'
 import { _detachAsUnit } from './nodes'
@@ -168,6 +168,7 @@ export function _cond(
   // per-instance closures are what a `_cond` retains for the row's lifetime.
   // oxlint-disable-next-line complexity -- one state machine for mount and hydration; a split would add a closure to each condition
   const update = (): void => {
+    const reads = _b.u
     const v = direct ? test._v : test.call(receiver)
     // Dev: a test that tracked nothing on its first run can never re-run, so
     // its graph node is dropped instead of labelled (the dead-binding rule).
@@ -211,7 +212,12 @@ export function _cond(
     if (adopt) {
       adopt = false
       // (The slot hydrator mounts untracked itself: no wrapper here.)
-      cl = (_slotHydrator as SlotHydrator)((() => value) as unknown as VNodeChild, parent, open as Comment | null)
+      cl = (_slotHydrator as SlotHydrator)((() => {
+        // What the test read counts as read here (see `primeAccessor`).
+        _b.u += _b.u - reads
+
+        return value
+      }) as unknown as VNodeChild, parent, open as Comment | null)
       if (!open) parent.insertBefore(placeholder, contentEnd(parent))
     } else cl = _inParent(into, runUntracked, () => mountOwned(value, placeholder.parentNode as Node, placeholder))
     key = k

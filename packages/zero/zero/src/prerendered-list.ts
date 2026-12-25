@@ -1,5 +1,4 @@
 import type { ResolvedConfig } from 'vite'
-import type { I18nRoutingConfig } from './i18n-routing'
 
 /**
  * What the prerender pass tells the sitemap plugin. In memory and not in a
@@ -10,7 +9,6 @@ export interface PrerenderedList {
   paths: string[]
   /** Paths the app answered with `notFound()`, that a guard did not let through, or that have no route. */
   unlisted: string[]
-  i18n?: I18nRoutingConfig | undefined
 }
 
 // By Vite's resolved config: the plugins of one build get the same object, two

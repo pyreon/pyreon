@@ -226,13 +226,15 @@ Inverse of `isServer` — `true` on a browser main thread where a DOM is availab
 
 ```tsx
 import { isClient } from '@pyreon/reactivity'
-const initial = isClient ? navigator.onLine : true
+// A module that a server loads too.
+const tabId = isClient ? crypto.randomUUID() : undefined
 ```
 
 **Common mistakes**
 
 - Rolling your own `const isBrowser = typeof window !== 'undefined'` instead — import `isClient`
 - Using `isClient` to defer DOM work that belongs in `onMount`
+- Choosing what a component shows with it (`signal(isClient ? navigator.onLine : true)`) — the browser then starts with another value than the server rendered, a hydration mismatch. Start with the value of the server and set the real one in `onMount`, or use the hook for it (`useOnline`).
 
 **See also:** `isServer`
 
@@ -636,7 +638,7 @@ label.listen(() => console.log('changed'))
 <T extends object>(initial: T) => T
 ```
 
-Create a deeply reactive proxy-based object. Mutations at any depth trigger fine-grained updates — `store.todos[0].done = true` only re-runs effects that read `store.todos[0].done`, not effects that read `store.todos.length` or other items. No immer, no spread-copy, no `produce()` — just mutate. Works with nested plain objects and arrays. Built-in types with internal slots (`Map`, `Set`, `WeakMap`, `WeakSet`, `Date`, `RegExp`, `Promise`, `Error`) are returned raw and are NOT deeply reactive — they fail the Proxy internal-slot check on every method call. Replace the whole field (`store.users = new Map(store.users)`) to trigger reactivity for these.
+Create a deeply reactive proxy-based object. Mutations at any depth trigger fine-grained updates — `store.todos[0].done = true` only re-runs effects that read `store.todos[0].done`, not effects that read `store.todos.length` or other items. No immer, no spread-copy, no `produce()` — just mutate. Works with nested plain objects and arrays. A value that is a store already comes back as it is, so `createStore({ ...store, n: 1 })` shares the nested objects of `store`, as a spread of a plain object does. Built-in types with internal slots (`Map`, `Set`, `WeakMap`, `WeakSet`, `Date`, `RegExp`, `Promise`, `Error`) are returned raw and are NOT deeply reactive — they fail the Proxy internal-slot check on every method call. Replace the whole field (`store.users = new Map(store.users)`) to trigger reactivity for these.
 
 **Example**
 
