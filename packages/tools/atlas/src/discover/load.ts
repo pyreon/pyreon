@@ -150,7 +150,7 @@ export async function createModuleLoader(
           enforce: 'pre' as const,
           resolveId(id: string, importer?: string): string | undefined {
             // Tier 1 — a workspace package, by name. Exact for everyone.
-            const own = resolveWorkspaceSpecifier(id, packages)
+            const own = resolveWorkspaceSpecifier(id, packages, 'source')
             if (own) return own
             // Tier 2 — the CONFIG only: anything else it imports
             // (`@pyreon/core`, for a `wrapper`), resolved from a package that
