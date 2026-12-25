@@ -1,6 +1,6 @@
 {
   "name": "@pyreon/cli",
-  "version": "0.59.1",
+  "version": "0.60.1",
   "description": "CLI tools for Pyreon — doctor, generate, context",
   "license": "MIT",
   "homepage": "https://github.com/pyreon/pyreon/tree/main/packages/tools/cli#readme",
@@ -60,6 +60,7 @@
     "@pyreon/native-compiler": "workspace:*",
     "@pyreon/test-utils": "workspace:*",
     "@pyreon/tsconfig": "workspace:*",
+    "@pyreon/version-order": "workspace:*",
     "@pyreon/vitest-config": "workspace:*",
     "typescript": "^6.0.3"
   },

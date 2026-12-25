@@ -138,10 +138,12 @@ window.addEventListener('resize', onResize)`,
       summary:
         "Inverse of `isServer` — `true` on a browser main thread where a DOM is available (`typeof document !== 'undefined'`). A plain constant evaluated once at module load. Use it for small environment guards; for DOM access inside a component prefer `onMount` (which never runs during SSR).",
       example: `import { isClient } from '@pyreon/reactivity'
-const initial = isClient ? navigator.onLine : true`,
+// A module that a server loads too.
+const tabId = isClient ? crypto.randomUUID() : undefined`,
       mistakes: [
         "Rolling your own `const isBrowser = typeof window !== 'undefined'` instead — import `isClient`",
         'Using `isClient` to defer DOM work that belongs in `onMount`',
+        'Choosing what a component shows with it (`signal(isClient ? navigator.onLine : true)`) — the browser then starts with another value than the server rendered, a hydration mismatch. Start with the value of the server and set the real one in `onMount`, or use the hook for it (`useOnline`).',
       ],
       seeAlso: ['isServer'],
     },
@@ -486,7 +488,7 @@ label.listen(() => console.log('changed'))`,
       kind: 'function',
       signature: '<T extends object>(initial: T) => T',
       summary:
-        'Create a deeply reactive proxy-based object. Mutations at any depth trigger fine-grained updates — `store.todos[0].done = true` only re-runs effects that read `store.todos[0].done`, not effects that read `store.todos.length` or other items. No immer, no spread-copy, no `produce()` — just mutate. Works with nested plain objects and arrays. Built-in types with internal slots (`Map`, `Set`, `WeakMap`, `WeakSet`, `Date`, `RegExp`, `Promise`, `Error`) are returned raw and are NOT deeply reactive — they fail the Proxy internal-slot check on every method call. Replace the whole field (`store.users = new Map(store.users)`) to trigger reactivity for these.',
+        'Create a deeply reactive proxy-based object. Mutations at any depth trigger fine-grained updates — `store.todos[0].done = true` only re-runs effects that read `store.todos[0].done`, not effects that read `store.todos.length` or other items. No immer, no spread-copy, no `produce()` — just mutate. Works with nested plain objects and arrays. A value that is a store already comes back as it is, so `createStore({ ...store, n: 1 })` shares the nested objects of `store`, as a spread of a plain object does. Built-in types with internal slots (`Map`, `Set`, `WeakMap`, `WeakSet`, `Date`, `RegExp`, `Promise`, `Error`) are returned raw and are NOT deeply reactive — they fail the Proxy internal-slot check on every method call. Replace the whole field (`store.users = new Map(store.users)`) to trigger reactivity for these.',
       example: `const store = createStore({
   todos: [{ text: 'Learn Pyreon', done: false }],
   filter: 'all',
@@ -1234,7 +1236,7 @@ async function signOut() {
         "Calling it on a server outside a request — it throws: no state there belongs to one user. Inside a request it clears that request's state only.",
       ],
       seeAlso: ['registerReset', 'resetSignal', 'UserScope (in @pyreon/core)'],
-      since: 'next',
+      since: '0.60.0',
     },
     {
       name: 'registerReset',
@@ -1259,7 +1261,7 @@ onMount(() => registerReset(() => map.clear()))`,
         'Registering at module level on a server and expecting it to run for a request — it never does: that state is shared by all of them. Register inside the request.',
       ],
       seeAlso: ['resetScope'],
-      since: 'next',
+      since: '0.60.0',
     },
     {
       name: 'resetSignal',
@@ -1272,7 +1274,7 @@ profile.set(await res.json())`,
       returns: { type: 'AbortSignal', description: 'The same one until the next reset. Aborts with an `AbortError`.' },
       mistakes: ['Keeping the signal in a variable at module level — after a reset it stays aborted. Call `resetSignal()` for every request.'],
       seeAlso: ['resetScope'],
-      since: 'next',
+      since: '0.60.0',
     },
   ],
   gotchas: [

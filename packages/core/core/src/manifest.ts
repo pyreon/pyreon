@@ -960,7 +960,7 @@ export function EmailInput() {
         'Expecting it to clear state — it takes the page off and builds it again; `resetScope()` clears.',
       ],
       seeAlso: ['Show', 'resetScope (in @pyreon/reactivity)'],
-      since: 'next',
+      since: '0.60.0',
     },
   ],
   gotchas: [

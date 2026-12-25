@@ -1,5 +1,19 @@
 # @pyreon/tsconfig
 
+## 0.50.12
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @pyreon/typescript@0.60.1
+
+## 0.50.11
+
+### Patch Changes
+
+- Updated dependencies [[`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311)]:
+  - @pyreon/typescript@0.60.0
+
 ## 0.50.10
 
 ### Patch Changes

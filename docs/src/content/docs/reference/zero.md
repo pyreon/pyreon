@@ -21,7 +21,7 @@ See [Multiplatform](/docs/multiplatform) for the capability matrix and [Multipla
 - Dev error overlay — SSR, loader and middleware errors (server 500 page) and hydration mismatches (over the page): route + phase, source-mapped file link + Open in editor, code frame, diagnose-catalog fix when one matches, dimmed library frames, plain-text copy for an AI assistant; dev server only
 - i18n route duplication (prefix / prefix-except-default strategies)
 - getStaticPaths per route — dynamic-route × locale compounds at SSG
-- Per-route revalidate — wires platform ISR via Adapter.revalidate
+- `export const revalidate` per route: for how long the ISR cache keeps the page fresh. It wins over `isr.revalidate`
 - Security headers on every answer and static file by default — zero(&#123; security &#125;), framing per path through routeRules[glob].frame, false opts out
 - br / zstd / gzip compression by default, streamed pages flushed chunk by chunk — zero(&#123; compression &#125;), false opts out
 - Concurrent SSG render loop with onProgress callback
@@ -64,10 +64,10 @@ export default defineConfig({
         strategy: 'prefix-except-default',  // default-locale unprefixed for SEO
       },
       ssg: {
-        concurrency: 8,                     // PR D — parallel render workers
+        concurrency: 8,                     // pages rendered at the same time
         onProgress: ({ completed, total }) => console.log(`${completed}/${total}`),
       },
-      adapter: vercelAdapter(),             // PR J — emits .vercel/output/config.json
+      adapter: vercelAdapter(),             // writes .vercel/output/config.json
     }),
     seoPlugin({ sitemap: { origin: 'https://example.com', useSsgPaths: true, hreflang: true } }),
     aiPlugin({ name: 'My App', description: 'My Pyreon app', origin: 'https://example.com' }),
@@ -80,8 +80,6 @@ import type { GetStaticPaths } from '@pyreon/zero/server'
 
 export const getStaticPaths: GetStaticPaths<{ id: string }> = () =>
   POSTS.map((p) => ({ params: { id: String(p.id) } }))
-
-export const revalidate = 60  // PR I — wires platform ISR per-route (Vercel/Cloudflare/Netlify)
 
 export default function PostPage() { /* component body */ }
 ```
@@ -96,7 +94,7 @@ export default function PostPage() { /* component body */ }
 | [`hydrate`](#hydrate-constant) | constant | Per-route (cascading from `_layout`, leaf wins, like `renderMode`) choice of how the browser takes over the page. |
 | [`startClientLazy`](#startclientlazy-function) | function | The client entry for an app with islands-only routes (`export const hydrate = 'islands'`). |
 | [`startClient`](#startclient-function) | function | The client entry of a zero app: builds the router and app (`createApp`), hydrates the server's loader data and markup… |
-| [`GetStaticPaths`](#getstaticpaths-type) | type | Per-route export type for dynamic-route enumeration at SSG build time (PR A of the SSG roadmap). |
+| [`GetStaticPaths`](#getstaticpaths-type) | type | Per-route export type for dynamic-route enumeration at SSG build time. |
 | [`Adapter`](#adapter-type) | type | Deployment adapter contract. |
 | [`createServer`](#createserver-function) | function | The app's request handler, `(req: Request) => Promise<Response>`, for `src/entry-server.ts`. |
 | [`createISRHandler`](#createisrhandler-function) | function | The page cache of `createServer` for a handler that is NOT `createServer`'s: a `createHandler` of `@pyreon/server`, or a… |
@@ -391,7 +389,7 @@ startClient({
 type GetStaticPaths<TParams> = () => Array<{ params: TParams }> | Promise<Array<{ params: TParams }>>
 ```
 
-Per-route export type for dynamic-route enumeration at SSG build time (PR A of the SSG roadmap). Route files at `src/routes/posts/[id].tsx` export `getStaticPaths` returning the concrete param values; the SSG plugin expands the URL pattern (`/posts/:id` × `[1, 2, 3]` → `/posts/1`, `/posts/2`, `/posts/3`). Sync or async return; errors during enumeration land in `PrerenderResult.errors` without aborting other routes. Catch-all routes (`[...slug].tsx`) work via `{ params: { slug: "a/b" } }` → `/blog/a/b`.
+Per-route export type for dynamic-route enumeration at SSG build time. Route files at `src/routes/posts/[id].tsx` export `getStaticPaths` returning the concrete param values; the SSG plugin expands the URL pattern (`/posts/:id` × `[1, 2, 3]` → `/posts/1`, `/posts/2`, `/posts/3`). Sync or async return; errors during enumeration land in `PrerenderResult.errors` without aborting other routes. Catch-all routes (`[...slug].tsx`) work via `{ params: { slug: "a/b" } }` → `/blog/a/b`.
 
 **Example**
 
@@ -427,7 +425,7 @@ export const getStaticPaths: GetStaticPaths<{ slug: string }> = async () => {
 interface Adapter { name: string; build(options: AdapterBuildOptions): Promise<void>; capabilities?: AdapterCapabilities; filesOnly?: boolean; revalidate?(path: string): Promise<AdapterRevalidateResult> }
 ```
 
-Deployment adapter contract. `build()` is auto-invoked by SSG's `closeBundle` AFTER the path render loop (PR J) and writes platform-specific routing config: Vercel emits `.vercel/output/config.json`; Cloudflare emits `_routes.json` with zero-function `exclude: ['/*']`; Netlify emits `netlify.toml` with `publish = '.'` + asset cache headers. `revalidate(path)` asks the host to serve a page fresh and answers `{ accepted }`: Vercel POSTs to the app's own `revalidateHandler`, Cloudflare purges the edge cache, Netlify triggers a Build Hook. Every adapter writes the security headers of static files for its host (`_headers`, or the Vercel output). Static / node / bun / deno have nothing to ask (`accepted: false`). `capabilities` declares what the target can deploy beyond one Node function: per-route `export const runtime = 'edge'` (vercel `ssr-edge.func`, netlify edge function, cloudflare natively), whole-app edge (`vercelAdapter({ runtime: 'edge' })`, `netlifyAdapter({ edge: true })`, `denoAdapter()`), and API-route `export const schedule` crons (vercel `crons`, netlify scheduled functions, `Deno.cron`, node/bun `{ scheduler: true }`). `selfContained: true` bundles the server's npm packages, for a host that gets only the build output (vercel). A declaration the adapter cannot honour FAILS the build naming the file; the edge bundle is asserted free of `node:*` imports.
+Deployment adapter contract. `build()` is auto-invoked by SSG's `closeBundle` AFTER the path render loop and writes platform-specific routing config: Vercel emits `.vercel/output/config.json`; Cloudflare emits `_routes.json` with zero-function `exclude: ['/*']`; Netlify emits `netlify.toml` with `publish = '.'` + asset cache headers. `revalidate(path)` asks the host to serve a page fresh and answers `{ accepted }`: Vercel POSTs to the app's own `revalidateHandler`, Cloudflare purges the edge cache, Netlify triggers a Build Hook. Every adapter writes the security headers of static files for its host (`_headers`, or the Vercel output). Static / node / bun / deno have nothing to ask (`accepted: false`). `capabilities` declares what the target can deploy beyond one Node function: per-route `export const runtime = 'edge'` (vercel `ssr-edge.func`, netlify edge function, cloudflare natively), whole-app edge (`vercelAdapter({ runtime: 'edge' })`, `netlifyAdapter({ edge: true })`, `denoAdapter()`), and API-route `export const schedule` crons (vercel `crons`, netlify scheduled functions, `Deno.cron`, node/bun `{ scheduler: true }`). `selfContained: true` bundles the server's npm packages, for a host that gets only the build output (vercel). A declaration the adapter cannot honour FAILS the build naming the file; the edge bundle is asserted free of `node:*` imports.
 
 **Example**
 
@@ -807,7 +805,7 @@ plugins: [pyreon(), zero({ mode: 'ssg', adapter: cloudflareAdapter() })]
 function netlifyAdapter(): Adapter
 ```
 
-Netlify adapter. SSG branch emits `netlify.toml` with `publish = "."` + `Cache-Control` headers for `/assets/*`. PR B's `dist/_redirects` covers loader-thrown redirects (Netlify reads the file natively). ISR `revalidate(path)` POSTs to a Build Hook URL with `trigger_title=revalidate:<path>` for audit-log traceability (Netlify queues a full-site partial rebuild — no per-page ISR API).
+Netlify adapter. SSG branch emits `netlify.toml` with `publish = "."` + `Cache-Control` headers for `/assets/*`. `dist/_redirects` covers loader-thrown redirects (Netlify reads the file natively). ISR `revalidate(path)` POSTs to a Build Hook URL with `trigger_title=revalidate:<path>` for audit-log traceability (Netlify queues a full-site partial rebuild — no per-page ISR API).
 
 **Example**
 
@@ -825,7 +823,7 @@ plugins: [pyreon(), zero({ mode: 'ssg', adapter: netlifyAdapter() })]
 function seoPlugin(config: SeoPluginConfig): Plugin // server-only
 ```
 
-SEO plugin — emits `sitemap.xml`, `robots.txt`, JSON-LD, and hreflang cross-references. `sitemap.useSsgPaths: true` auto-detects from SSG output manifest (paths from `getStaticPaths` × locale variants flow in automatically). `sitemap.hreflang: true` auto-detects i18n config from the SSG manifest → clusters per-locale URLs into ONE `<url>` with `<xhtml:link rel='alternate' hreflang>` siblings + `x-default` entry. `sitemap.trailingSlash: 'always' | 'never' | 'preserve'` (default `'preserve'`) controls non-root `<loc>` slashes — set `'always'` for hosts that 301 `/path` → `/path/` (GitHub Pages, directory-style Netlify/Cloudflare Pages) so the sitemap doesn't emit redirect-triggering URLs. The app's `base` is added to `origin`, unless `origin` ends with it already. Falls back to fs-router walk when SSG manifest is absent.
+SEO plugin — emits `sitemap.xml`, `robots.txt`, JSON-LD, and hreflang cross-references. `sitemap.useSsgPaths: true` auto-detects from SSG output manifest (paths from `getStaticPaths` × locale variants flow in automatically). `sitemap.hreflang: true` takes the languages from `zero({ i18n })` → clusters per-locale URLs into ONE `<url>` with `<xhtml:link rel='alternate' hreflang>` siblings + `x-default` entry. `sitemap.trailingSlash: 'always' | 'never' | 'preserve'` (default `'preserve'`) controls non-root `<loc>` slashes — set `'always'` for hosts that 301 `/path` → `/path/` (GitHub Pages, directory-style Netlify/Cloudflare Pages) so the sitemap doesn't emit redirect-triggering URLs. The app's `base` is added to `origin`, unless `origin` ends with it already. Falls back to fs-router walk, in every language of `zero({ i18n })`, when SSG manifest is absent. `sitemap.exclude: ['/admin']` leaves the page out in every language.
 
 **Example**
 
@@ -833,8 +831,8 @@ SEO plugin — emits `sitemap.xml`, `robots.txt`, JSON-LD, and hreflang cross-re
 seoPlugin({
   sitemap: {
     origin: 'https://example.com',
-    useSsgPaths: true,      // PR F — auto-detect SSG paths
-    hreflang: true,         // PR K — auto-detect i18n + emit cross-refs
+    useSsgPaths: true,      // the pages that the build wrote
+    hreflang: true,         // each page names its other languages
   },
   robots: { sitemap: 'https://example.com/sitemap.xml' },
 })
@@ -844,7 +842,7 @@ seoPlugin({
 
 - Setting `useSsgPaths: true` in non-SSG mode — silently falls back to fs-router walk (no SSG manifest to read). Same effect as omitting the flag
 - Setting `hreflang: true` without `zero({ i18n })` — emits a plain single-URL sitemap (no clustering). Configure i18n on zero() to activate hreflang
-- Expecting `hreflang: I18nRoutingConfig` (explicit form) to override the SSG manifest's i18n config — explicit wins, but typically the auto-detect is the right shape. Use explicit only if you want a different locale set in the sitemap than in routing
+- Passing `hreflang: I18nRoutingConfig` (explicit form) for the languages that `zero({ i18n })` has already — explicit wins, but typically `true` is the right shape. Use explicit only if you want a different locale set in the sitemap than in routing
 
 **See also:** `aiPlugin` · `zero`
 
@@ -895,7 +893,7 @@ export const og: OgImage<{ title: string }> = ({ data }) => (
 - Omitting `routeOg.siteUrl` for SSG — most crawlers (Facebook, LinkedIn, Slack) need an ABSOLUTE og&#58;image URL; without it the build-time tag is root-relative
 - Expecting `vite dev` to serve `/_zero/og/…` — the image is produced by the build / production server; preview with a build
 - Setting og&#58;image via `useHead` AND exporting `og` — the explicit tag wins and nothing is injected
-- Installing `sharp` as a dev dependency for an SSR or ISR route: the running server draws its image, and an install for production leaves dev dependencies out. Use `bun add sharp`
+- Installing `sharp` as a dev dependency for an SSR or ISR route: the running server draws its image, and an install for production leaves dev dependencies out. Install it as a normal dependency
 
 **See also:** `zero` · `seoPlugin`
 
@@ -1889,7 +1887,7 @@ import hero from './images/hero.jpg?optimize'
 
 - Forgetting `{ eager: true }` on glob-based image registries — async imports return Promises, not descriptors
 - Misconfiguring widths (e.g., widths larger than the source) — plugin still generates them, wasting build time and space
-- Not installing sharp (bun add -D sharp) — the plugin warns and falls back to copying unoptimized images, silently losing srcset/formats
+- Not installing sharp (a dev dependency is enough) — the plugin warns and falls back to copying unoptimized images, silently losing srcset/formats
 - Tuning per-format quality without understanding codec tolerances — AVIF tolerates 55 where WebP needs 75 for the same perceived quality
 - Mixing CDN mode (`cdn` provider set) with local processing expectations — CDN mode ships the original image and rewrites the URLs; sizes and formats come from the CDN, which has to fetch the original from your deployed app
 

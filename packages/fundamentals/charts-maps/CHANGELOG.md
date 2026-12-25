@@ -1,5 +1,15 @@
 # @pyreon/charts-maps
 
+## 0.60.1
+
+No changes in this release.
+
+## 0.60.0
+
+### Patch Changes
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The install command in the README brings everything that its first example imports. The description of `@pyreon/connector-document` names the packages it connects.
+
 ## 0.59.1
 
 No changes in this release.

@@ -1,6 +1,6 @@
 {
   "name": "@pyreon/native-runtime-swift",
-  "version": "0.59.1",
+  "version": "0.60.1",
   "description": "Swift Package Manager runtime that compiler-emitted SwiftUI code links against on iOS.",
   "license": "MIT",
   "repository": {

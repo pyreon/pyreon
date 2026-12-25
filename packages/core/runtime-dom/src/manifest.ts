@@ -271,14 +271,14 @@ mount(h("input", { value: 150, type: "range", max: 200 }), document.body) // sho
         'Expecting it to bring back a value that the limits forbid: a range shows the nearest allowed value, and the app\'s value returns when the limits allow it',
       ],
       seeAlso: ['trackSelectOptions', 'mount'],
-      since: 'next',
+      since: '0.60.0',
     },
     {
       name: 'trackSelectOptions',
       kind: 'function',
       signature: 'trackSelectOptions(): void',
       summary:
-        'Let a `<select value>` wait for its option. Setting the value selects an option only if it exists at that moment, so a list that loads after the mount would leave the first option selected. With this on, the select takes the value once the option arrives, unless the user has picked one before. The compiler emits the call for a module with a `<select value>` or a `<select {...spread}>`; call it yourself, once when the app starts, only when you build selects with `h()` or a compat package.',
+        'Let a `<select value>` wait for its option. Setting the value selects an option only if it exists at that moment, so a list that loads after the mount would leave the first option selected. With this on, the select takes the value once the option arrives, unless the user has picked one before. It also gives the option of the first value the `selected` attribute, as the server does, so `form.reset()` goes back to it. The compiler emits the call for a module with a `<select value>` or a `<select {...spread}>`; call it yourself, once when the app starts, only when you build selects with `h()` or a compat package.',
       example: `import { h, For } from "@pyreon/core"
 import { signal } from "@pyreon/reactivity"
 import { mount, trackSelectOptions } from "@pyreon/runtime-dom"
@@ -296,7 +296,7 @@ names.set(["a", "b"]) // selects "b"`,
         'Expecting it to undo a choice: once the value was applied or the user picked an option, the selection is the user\'s; set the signal to select something else',
       ],
       seeAlso: ['trackInputLimits', 'mount'],
-      since: 'next',
+      since: '0.60.0',
     },
     {
       name: '__PYREON_DEVTOOLS__',

@@ -666,6 +666,8 @@ const { code, changes, manual } = migrateReactCode(reactSource, "C.tsx")
 import { migratePyreonCode } from "@pyreon/compiler/analyze"
 
 const { code, changes, remaining } = migratePyreonCode(source, "C.tsx")
+// code from a chat, without its imports
+migratePyreonCode("<For each={rows} key={(row) => row.id} />", "C.tsx", { isExcerpt: true })
 
 import { hasReactPatterns, detectReactPatterns } from "@pyreon/compiler/analyze"
 
@@ -753,7 +755,7 @@ deriveIslandName("Counter", islandRelPath(root, "/app/src/islands.ts"))
 >
 > **Reactivity-Lens is editor-only**: `analyzeReactivity` / `formatReactivityLens` are authoring-time tools (LSP inlay hints via `@pyreon/lint --lsp`, CLI debug). They are NOT consumed at production bundle time and force the JS backend — they never affect emitted code (`reactivityLens` is an additive, byte-neutral sidecar).
 >
-> **Detectors are not codemods**: `detectPyreonPatterns` reports `fixable: true` ONLY for the 3 codes `migratePyreonCode` auto-fixes mechanically (`signal-write-as-call`, `for-with-key`, `as-unknown-as-vnodechild`); every other code — including judgement-requiring reactivity fixes like `props-destructured` and `static-early-return-conditional` — stays `fixable: false`. Do not wire auto-fix UX off the flag for anything outside `AUTO_FIXABLE_PYREON_CODES`.
+> **Detectors are not codemods**: `detectPyreonPatterns` reports `fixable: true` exactly for what `migratePyreonCode` changes: findings of 3 codes (`signal-write-as-call`, `for-with-key`, `as-unknown-as-vnodechild`), where the name comes from Pyreon by its import; every other code — including judgement-requiring reactivity fixes like `props-destructured` and `static-early-return-conditional` — stays `fixable: false`. Do not wire auto-fix UX off the flag for anything outside `AUTO_FIXABLE_PYREON_CODES`.
 
 ## @pyreon/runtime-server — SSR Renderer
 
@@ -4163,10 +4165,10 @@ export default defineConfig({
         strategy: 'prefix-except-default',  // default-locale unprefixed for SEO
       },
       ssg: {
-        concurrency: 8,                     // PR D — parallel render workers
+        concurrency: 8,                     // pages rendered at the same time
         onProgress: ({ completed, total }) => console.log(`${completed}/${total}`),
       },
-      adapter: vercelAdapter(),             // PR J — emits .vercel/output/config.json
+      adapter: vercelAdapter(),             // writes .vercel/output/config.json
     }),
     seoPlugin({ sitemap: { origin: 'https://example.com', useSsgPaths: true, hreflang: true } }),
     aiPlugin({ name: 'My App', description: 'My Pyreon app', origin: 'https://example.com' }),
@@ -4179,8 +4181,6 @@ import type { GetStaticPaths } from '@pyreon/zero/server'
 
 export const getStaticPaths: GetStaticPaths<{ id: string }> = () =>
   POSTS.map((p) => ({ params: { id: String(p.id) } }))
-
-export const revalidate = 60  // PR I — wires platform ISR per-route (Vercel/Cloudflare/Netlify)
 
 export default function PostPage() { /* component body */ }
 ```

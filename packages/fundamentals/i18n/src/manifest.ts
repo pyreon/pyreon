@@ -211,7 +211,7 @@ const direction = i18n.dir() // current locale; reactive inside JSX / effects
       name: 'localeDirection',
       kind: 'function',
       signature: "(locale: string) => 'ltr' | 'rtl'",
-      since: 'next',
+      since: '0.60.0',
       summary:
         'The writing direction of a locale tag, without an instance: the function behind `i18n.dir(tag)`. `"rtl"` for Arabic, Hebrew, Persian, Urdu and the other right-to-left scripts, otherwise `"ltr"`; an explicit script subtag wins (`az-Arab` → rtl, `ku-Latn` → ltr), and a malformed tag is judged by its first subtag. Pure, never throws, no reactivity. Available from both `@pyreon/i18n` and `@pyreon/i18n/core`. `@pyreon/zero` uses it for `<html dir>`.',
       example: `localeDirection('ar-EG') // "rtl"

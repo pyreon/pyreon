@@ -1,5 +1,13 @@
 # @pyreon/compiler-linux-x64-musl
 
+## 0.60.1
+
+No changes in this release.
+
+## 0.60.0
+
+No changes in this release.
+
 ## 0.59.1
 
 No changes in this release.

@@ -1,5 +1,377 @@
 # @pyreon/cli
 
+## 0.60.1
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @pyreon/compiler@0.60.1
+  - @pyreon/native-compiler@0.60.1
+  - @pyreon/lint@0.60.1
+
+## 0.60.0
+
+### Minor Changes
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `pyreon doctor diagnose "<message>"` explains a Pyreon error: the cause, the fix and an example, the same text as the MCP `diagnose` tool. Without a message it reads standard input, so a log can be piped in. `--json` prints the answer as JSON. The exit code is 0 when the cause is known and 1 when it is not. Earlier release notes and docs already named this command, but the CLI did not have it.
+
+  `@pyreon/compiler/diagnose` exports `formatDiagnosis`, which prints a diagnosis as Markdown.
+
+  A log with a very long line, such as the crash of a minified bundle, is answered at once: `diagnoseError`, the command and the MCP tool read the first 1000 characters of each line.
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - **Code in `src/lib/` is no longer skipped.** The tools treated every folder named `lib` as build output. Now a `lib` or `dist` folder is build output only beside a `src` folder or the `package.json` of a package. ([#5368](https://github.com/pyreon/pyreon/issues/5368))
+
+  - `pyreon-lint` lints `src/lib/`. Files there are linted for the first time, so expect new findings. It still skips a `lib/` or `dist/` beside your `package.json`. When there is code in it that git does not ignore, the run now names the folder, in `--format json` under `skipped`. To lint it, pass it as well: `pyreon-lint . lib`.
+  - `pyreon-lint` and `pyreon doctor` may now report code in `src/lib/` that runs only on the server, like `pyreon/no-secret-in-shared-module` in a `src/lib/db.ts` that reads `process.env.DATABASE_URL`. Mark such a file: name it `db.server.ts`, or put it into a `server/` folder. The message says so too: it no longer claims that the file runs on the client when the linter does not know that. `no-eager-import` leaves server files alone.
+  - `.gitignore` and `.pyreonlintignore` patterns work as in git, including `!pattern`: `lib` followed by `!src/lib` lints `src/lib/`. The linter reads only the ignore files in the directory you run it from.
+  - `no-process-dev-gate` no longer reports `import.meta.env.DEV` in an application, only in a package that others import.
+  - A `package.json` that only sets `"type"`, like one in `src/`, no longer hides the dependencies of the package around it, and a `lib/` folder beside it is your own code.
+  - `pyreon check` and `pyreon plain` read `src/lib/`, and name the build folders with code that they skip. `pyreon check` without paths checks every changed file that git does not ignore, in any folder. It now finds them in a subfolder of a repository and before the first commit; it reported that there were none.
+  - `pyreon upgrade` migrates the code in `src/lib/`. It leaves build folders and the files git ignores as they are, and names the ones with code, so you can migrate your own code in them by hand. It no longer follows symbolic links. To migrate files an earlier upgrade missed, put the `@pyreon/*` version you upgraded from back in `package.json` and run `pyreon upgrade --write` again. Files that are already migrated stay as they are.
+  - `pyreon doctor`, `pyreon context` and the native audit read `src/lib/`, and the MCP server finds an API client generated there.
+  - Atlas finds a workspace package in a folder named `lib`, like `packages/lib`.
+
+  **`pyreon check` and `pyreon-lint` fail when a path you pass does not exist.** They passed before, so a CI job with a mistyped or removed path turns red: correct the path, or remove it from the command. The other paths are still checked. `pyreon plain` is a report and names the path without failing.
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - One component for data that loads: `<Async>`
+
+  - **The content of `<Async>` stays while its data changes.** It gets an accessor per source, is built once and updates in place: `{(rows) => <p>{rows().length}</p>}`. New data keeps the elements, the focus and what was typed. The accessor never returns `null` or `undefined`.
+  - **Data stays on screen while a reload runs and when it fails.** `pending` and `error` show only while there is no data; read `error()` of the source to mention a failed reload.
+  - **Several sources:** `<Async of={[user, posts]}>{(me, list) => …}</Async>`.
+  - **`empty`** shows for `null`, `undefined` and an empty array. With several sources, all of them have to be empty arrays.
+  - **A source has three accessors:** `pending()`, `error()` (undefined when nothing failed) and `data()`. Every query result has them; `pending` is the same signal as `isPending`.
+  - **`useQueries` is one source over all its queries**, so `<Async of={useQueries(…)}>` works.
+  - `<QuerySuspense>`, `useSuspenseQuery`, `useSuspenseInfiniteQuery` and `useSuspenseQueries` are gone: use `<Async>`, `useQuery`, `useInfiniteQuery` and `useQueries`.
+
+  A source of your own for `<Async>` needs `pending` instead of `isPending`, and no `isError`.
+
+  Upgrade: codemod async-one-component
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - - **Breaking:** `useMode()` is removed from `@pyreon/ui-core` and `@pyreon/meta`: use `useColorMode()` from `@pyreon/core`, which returns an accessor, so get it in setup and call it where you need the mode; `pyreon upgrade` rewrites the calls directly in a component's body, its JSX or its `effect` and `onMount`, and lists every other use of it, and each `export *` of the two packages, for you to change by hand (codemod `ui-core-use-color-mode`). Without a provider the mode now follows the page and the system, where `useMode()` always said `'light'`, so on a dark system the first render in the browser can differ from the server's HTML ([#5425](https://github.com/pyreon/pyreon/issues/5425), [#5474](https://github.com/pyreon/pyreon/issues/5474)).
+  - `PyreonUI` without a `mode` takes the mode of a `ColorModeProvider` above it, not only of another `PyreonUI`.
+  - `useColorMode()` warns once in development when it is called while no component is active.
+  - **Breaking:** the vite plugin's `collapse.mode` is gone, and the plugin warns when a config still has it; the compiler's `collapseRocketstyle.mode` is replaced by `modeContext`, the context to read the mode from. A collapsed component reads the same mode as the component itself, now also below rocketstyle's own `Provider`.
+  - `pyreon upgrade` lists code that a codemod found and did not change, with file, line and what to write, and prints a note when a result changes.
+  - `pyreon upgrade` does not write a file whose result would not parse, and lists it. The codemod `zero-remove-vite-option` no longer comments out what stands behind the `vite` option on the same line, which broke a config on one line.
+  - `pyreon upgrade` runs its codemods on `src/lib/` too. It skipped every folder with the name `lib` or `dist`; now it skips `lib`, `dist` and `build` only beside a `package.json` or a `src` folder, where they are build output.
+  - The compiler refuses a `collapseRocketstyle` without a complete `modeContext`, with a message that says what is missing.
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - One issue shape for the whole stack: `FieldIssue` (`path`, `message`, and optional `code`, i18n `key` and primitive `params`), owned by `@pyreon/validation`. Its fields are read-only: code that wrote to an issue gets a type error (build a new one).
+
+  From the new `@pyreon/validation/issues` subpath (outside the main entry, so an app that only uses an adapter pays nothing for it):
+
+  - `toFieldIssues(issues)` maps Standard Schema issues your own process produced, keeping `code` / `key` / primitive `params`.
+  - `fieldIssuesOf(value)` reads the issues of a CARRIER: a value implementing the global `Symbol.for('pyreon.fieldIssues')` protocol (`FIELD_ISSUES`). Nothing else counts; a plain `{ issues }` object is data. The list is checked as a whole and bounded (`MAX_FIELD_ISSUES` 1000, `MAX_ISSUE_PATH_DEPTH` 32, `MAX_ISSUE_PATH_SEGMENT` 256, `MAX_ISSUE_MESSAGE` 2000); one entry out of shape or over a bound rejects the whole list.
+
+  - **Breaking (renames, codemod `validation-field-issue-names`):** the per-field error type `ValidationError` (from `@pyreon/validation` and `@pyreon/form`) is now `FieldError`, so `ValidationError` names only `@pyreon/validate`'s thrown class. `ValidationIssue` and its alias `SchemaIssue` (from `@pyreon/validation`, `@pyreon/store`, `@pyreon/meta`) are now `FieldIssue`. The codemod keeps a library's public API: `export type { ValidationError }` becomes `export type { FieldError as ValidationError }` (and is listed by hand, to be renamed on purpose).
+  - `@pyreon/http`: new `carryFieldIssues()` (`@pyreon/http/schema`), opt-in and called once: from then on a `ClientError` for a 400 or 422 whose body is `{ issues: [...] }` is a field-issue carrier; 401 / 403 / 404 / 409, any other body and a 5xx are not. A response validated through a `@pyreon/validation` adapter (`.json(zodSchema(…))`) now names the failing field in its error; it used to fail inside the formatter with `issue.path.map is not a function`.
+  - `@pyreon/validate`: a thrown `ValidationError` is not a carrier (a `parseOrThrow` that failed on response data must not land on a form's fields; convert with `toFieldIssues(err.issues)`). `.refine()` / `.serverCheck()` take `publicParams: true`, which lets a server action send that issue's `params` to the client.
+
+  Upgrade: codemod validation-field-issue-names
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The form consumes the shared `FieldIssue` shape and owns its field errors.
+
+  - `@pyreon/form/issues` (new subpath, outside the main entry so a form that does not use it pays nothing): `setIssues(form, issues)` routes `FieldIssue`s by path (leaf, then ancestor field; the first issue per path wins), shows an issue matching no field through `formMessage(form, failed)`, and focuses the first errored field; `formatIssue` maps an issue to its displayed text (for example through i18n by `key`). `useForm({ issues: fieldIssues() })` routes what `onSubmit` throws or returns when it is a field-issue carrier (an `@pyreon/http` `ClientError` for a 400 / 422 `{ issues }` body once the app called `carryFieldIssues()` from `@pyreon/http/schema`, a zero `fail(422, { issues })`); the submit then fails without an `error()`. `formMessage(form, 'Could not save. Please try again.')` is the one call for the whole form: the message about the input as a whole, from the server or from a rule of your own schema without a path ("Passwords must match"), else your text when the submit itself broke; `failed` may be a function of the error, and the raw error is never shown on its own. A returned failure whose issues cannot be read (`fail(409, { error })`) fails the submit like a thrown one. A plain `{ issues }` object and a thrown `@pyreon/validate` `ValidationError` do not count.
+  - Fixed: an error set with `setFieldError`, `setErrors`, `setIssues` or by `bindFileField` disappeared when the user left the field, because blur validation cleared it. It stays now until the field's value changes, the next submit (or `validate()` / `trigger()`), or a reset.
+  - Fixed: a submit that was still running when the form was reset wrote its error onto the new form, and the next submit was joined to it instead of being sent. `reset()` now ends it for the form, also while a schema is still checking; a late failure is logged in development, and a late success does not mark a newer submit as successful.
+  - **Breaking (codemod `form-field-error-writes`):** `FieldState.error` and `useField(...).error` are read-only accessors (`ReadonlySignal<FieldError>`): call them to read. `.set` is gone; write errors through `form.setFieldError` / `form.setErrors` / `setIssues(form, …)`. `.peek()` and `.subscribe()` are gone too (by hand: `untrack(() => field.error())`, and an `effect`).
+  - Fixed: a field's error, and the `checked`, `disabled`, `readOnly` and `aria-*` bindings of `register()`, stopped updating after the first component that read them unmounted (a dialog closed and opened again). They belong to no component now, and are plain accessors: call them to read.
+  - `resetScope('user')` also clears a form that stays on the page (in a shell outside `<UserScope>`): what was typed, its errors, what `reset(values)` loaded and the rows of a `useFieldArray` go, a submit still running shows nothing in it, and the form is back at its `initialValues` (an accessor is asked again; a field it names no longer is blank). zero's `<Form>` loses what was typed too, and calls no `onSuccess` for a submission the sign-out overtook. An edit form of `@pyreon/feature` refuses to submit until it is built again: it does not hold the record any more.
+  - Fixed: a file input bound with `register(name, { type: 'file' })` went on showing and posting the chosen file after `reset()` or `setFieldValue(name, null)`. It is emptied with its field; a list the app still holds stays whole.
+  - Fixed: leaving an input whose field was removed with `unregisterField` was an unhandled rejection.
+  - Fixed: zero's `<Form>` threw after a successful submit when a control in it was called `reset`.
+  - Fixed: after a failed post without JavaScript and a corrected one, zero's `<Form>` showed the first, rejected values again.
+  - Fixed: `reset()` during a validation left `isValidating` on, and `<Submit>` disabled, until the old validator answered.
+  - `<Form of={form}>` renders `method="post"`, and every input below it that spreads `register()` gets its `name`, so a submit before hydration posts the fields under their form keys. In any other form `register()` sets no `name`: write it yourself, in a form with `method="post"`. **Breaking (codemod `form-register-name-last`):** the bag now has a `name`, so write your own AFTER the spread (`<input {...form.register('email')} name="email" />`); one before it is overwritten, and TypeScript reports it (TS2783). The codemod moves it, and lists for you what it cannot follow (a form that comes from a prop or an import, another spread between the two, `register()` spread into an object). A wrapper component that types `name` as a string gets a type error for the bag: accept an accessor, or write `name` after the spread.
+  - `@pyreon/lint` (`pyreon/no-id-with-register-spread`) and the MCP `validate` detector (`register-spread-with-id`) also report a `name` before a `register()` spread.
+  - `@pyreon/core`: `name` on `<input>`, `<textarea>` and `<select>` accepts an accessor, like `id`, `value` and `disabled`.
+  - **Breaking (codemod `form-field-error-writes`):** `@pyreon/upload`'s `bindFileField(uploader, form, name, options?)` takes the form and the field name and writes the error through `form.setFieldError`.
+  - **Breaking (by hand):** `@pyreon/zero`'s `ActionInputError` drops `fields`; read the issues from `issues`. An `ActionFailure` (from `fail()` or a failed client call) carries its `data.issues` through the field-issue protocol, so a form routes a returned or thrown failure directly.
+  - Fixed: an `onSubmit` that rejects without a reason (`Promise.reject()`) left the error of the form empty (`submitError()`, now `error()`); it holds an `Error` now.
+  - `useField('email')` (from context, without a type argument) type-checks when its `register()` props are spread onto an input, textarea or select; `value()` stays `unknown`. The same holds for `useFormContext().register('email')`. In development, typing into a text-like `register()` binding whose field held a boolean, a `Date` or an array warns and names the right binding, unless a wrapper converts the value itself; where the field's type is known it stays a type error.
+
+  Upgrade: manual — `error.peek()` becomes `untrack(() => field.error())`; zero action failures: read `result.data.issues` instead of `result.data.fields`; form and upload writes migrate with codemod form-field-error-writes, and a `name` before a `register()` spread with codemod form-register-name-last
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - One navigation link. `Link` and `useLink` live in `@pyreon/router`, and `@pyreon/zero` re-exports them. The router's `RouterLink` is now `Link`, and zero's own `<Link href>` is gone: the prop is `to` everywhere.
+
+  - `prefetch` is `'intent'` (default: hover, focus, touch start), `'viewport'` or `'none'`. `'hover'` is gone.
+  - A link is active by whole path segments: `/users` is active on `/users/1`, not on `/users-admin`.
+  - `classifyHref` has a new kind, `'unsafe'`, for an address that may not be a link: `<Link>` renders an `<a>` without an `href` for it and never navigates, whatever `external` says. An address on another host is external.
+  - `useLink(props)` returns everything `<Link>` puts on its `<a>`, for your own link component. It replaces zero's `createLink` and `LinkRenderProps`.
+  - Removed from zero: `createLink`, `LinkRenderProps`, `prefetchRoute`. Use `useLink` and `router.preloadComponents(path)`.
+  - The native compiler lowers the router's `<Link>`; the `<RouterLink>` tag is gone there too.
+
+  Upgrade: codemod link-unify
+
+  The by-hand steps (`createLink`, `prefetchRoute`) are in the upgrade guide: https://pyreon.dev/docs/upgrading-to-v1#one-link
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - One name per concept: `pending()` and `error()` on everything that loads or submits
+
+  What is on its way has `pending()`, and what went wrong is in `error()`, which is `undefined` when nothing did:
+
+  - form: `isSubmitting` is `pending`, `submitError` is `error` (`errors` is still the map of the fields).
+  - feature: the record that edit mode loads is `form.record.pending()` and `form.record.error()` (they were `isLoading` and `loadError`). `form.record.data()` is new: the record as the server sent it.
+  - `useFetch`: `isPending` is `pending`. `createResource`: `loading` is `pending`. Both give an `Error` for a rejection without a reason.
+  - router and i18n: `loading` and `isLoading` are `pending`. i18n has a new `error()`: why a namespace that the current locale shows could not be loaded. A loader that throws at once is a failed load like one that rejects: `loadNamespace` rejects and `pending()` ends.
+  - query: `error()` of `useQuery`, `useInfiniteQuery`, `useMutation` and `useSSE` is `undefined`, not `null`, when nothing failed, and so are `data()` of `useSSE` before the first message and `error` of the query states in Atlas. `result()` is still TanStack's own object, with `null`.
+  - upload: `isUploading` is `pending`; the `busy` prop of the drop zone is `pending`; `error()` of a file is `undefined` instead of `null` when there is none.
+  - auth: `Auth` and `useOidc()` have `pending()`, and their `error()` is `undefined` instead of `null`.
+  - `useAuth`, `useGeolocation`, `usePayments`, `usePush`, `useWebSocket`, `useBackgroundTasks`, `useCrashReporter` and `useMap` return accessors like every other hook: `auth.user` is `auth.user()`, so a destructured value stays live. `error()` of the first five is `undefined` instead of `null` when nothing failed.
+  - On iOS and Android an absent `error()` in a template or in `String(...)` reads `undefined`, as on the web.
+
+  `pyreon upgrade` makes these edits with the codemod `one-name-per-concept`. It finds the names by their type, changes only what the types prove, and lists the rest with file and line: a comparison with `null` that such an `error()` can reach through a variable or a function is on that list. `pyreon upgrade` stops without a change when a `@pyreon/*` import cannot be found, so install the project first. It also stops when the codemod fails, and names the `package.json` files of a workspace that it does not raise. If you raised the versions by hand before the codemod ran, it changes nothing for those packages and says how to go back one step: https://pyreon.dev/docs/upgrading-to-v1#the-versions-are-raised-already
+
+  Upgrade guide: https://pyreon.dev/docs/upgrading-to-v1#one-name-per-concept
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - One `search` per route. A route says once which parameters its address has, and the loader, the page and its URL cells read the same checked, typed result.
+
+  ```tsx
+  // src/routes/orders.tsx
+  export const search = defineSearch(
+    s.object({
+      q: s.string().default(''),
+      page: s.coerce.number().int().min(1).default(1),
+    }),
+  )
+  export const loader = (ctx: LoaderContext<typeof search>) => listOrders(ctx.search)
+  const current = useSearch<typeof search>() // current().page is a number
+  ```
+
+  - `defineSearch` of `@pyreon/router` takes any synchronous Standard Schema, or a function. `search` replaces `validateSearch`; `useSearch` replaces `useValidatedSearch`, `lazySearch` replaces `lazyValidateSearch`, and the type `SearchReader` replaces `SearchValidator`.
+  - A refused value counts as absent: `?page=abc&q=tea` is page 1 of `tea`. An address that the schema refuses even without the refused keys is answered like a path without a route (a catch-all page, else the 404 page), and no loader or component of the route runs. In development the console and the 404 page name the route, the key and the fix.
+  - The name `search` is special in a route file now, and only what `defineSearch` made counts. A plain function there fails the build and a plain schema makes the page not found; the text says what to write. Any other export of that name is ignored, with a warning in development: give it another name.
+  - The data of a loader is cached under the checked search, so a parameter the route does not know never runs it again. Such a loader gets `search` and no `query`.
+  - A change of the search keeps the page mounted, as before.
+  - `resolveRoute(path, routes)` answers which records serve a path, whatever its query says.
+  - A route table written by hand takes the same value: `search: defineSearch(schema)`. It brings the code that reads an address, so an app without a `search` does not bundle it.
+  - A broken escape in an address (`?a=%E0%A4`) reads as the replacement character.
+  - `useSearchParams` and `useTypedSearchParams` are gone. Read with `useSearch()`, write with a URL cell of `@pyreon/url-state`.
+
+  Upgrade: codemod router-search
+
+  The steps by hand are in the upgrade guide: https://pyreon.dev/docs/upgrading-to-v1#one-search-for-a-route
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - URL cells: `useUrlState` gives writable signals that read and write the address of the router above the component, on the server too.
+
+  - A cell is a `Signal<T>`, so it fits wherever a signal fits: a form field, a query key, a table.
+  - `useUrlState(search, options)` gives one cell per key of a route's `search`. The other two forms, a key with a default and an object of defaults, stay.
+  - The cell finds `@pyreon/router` by itself. On the server it shows what the address of the request says: `?page=3` renders page 3. Make it in the component that needs it, or in a store: a cell made in a module belongs to no request, so on the server it shows its default and a write to it is ignored.
+  - All writes of one tick are one navigation and one history entry, and Back and Forward bring all of them back. `resets: 'page'` takes the page number out in the same entry.
+  - A value longer than 8192 characters, or JSON deeper than 32 levels, gives the default.
+  - `setUrlRouter`, `batchUrlUpdates`, `UrlRouter` and `UrlNavigateOptions` are gone. New types: `UrlCells`, `UrlWriteOptions`.
+
+  Upgrade: codemod url-state-own-router
+
+  What changes for a router object of your own is in the upgrade guide: https://pyreon.dev/docs/upgrading-to-v1#url-cells-find-the-router
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - **BREAKING (`@pyreon/zero`): security headers and compression are on by default.** Every answer of a Zero app (pages, streamed pages, API routes, redirects, errors, the data endpoint) and every static file the deploy serves carries `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy: camera=(self), microphone=(self), geolocation=(self)`, `X-Frame-Options: DENY` and a baseline CSP (`object-src 'none'; form-action 'self'; base-uri 'self'; frame-ancestors 'none'`), which restricts no script and no style. Production answers to https requests add `Strict-Transport-Security`. The server compresses its answers with br, zstd or gzip, and the node and bun builds write `.br` / `.gz` siblings of static files.
+
+  - New config: `zero({ security: { frame, csp, hsts, headers }, compression: { threshold, encodings } })`; `false` turns one off. `routeRules[glob].frame` changes who may frame some paths, and always writes `X-Frame-Options` and `frame-ancestors` together.
+  - Static hosts get the headers through their own file: `_headers` (Cloudflare Pages, Netlify and others), the Vercel output, or the nginx and Caddy lines the `static` build prints. Where your own host file sets a header, that value is sent. A `frame` with a list of origins needs `frame-ancestors`, so if that file has its own `Content-Security-Policy` without it, the build stops and prints the lines to add.
+  - `securityHeaders()` and `compressionMiddleware()` in the `middleware` list of `createServer` throw in development, naming the config key. An app whose own middleware calls one of them gets the same error, and `pyreon upgrade` lists such a call with file and line: remove it and put its options in the zero config, or set `compression: false` (`security: false`) to keep it. They stay for a plain `createHandler`; `securityHeaders(config?)` takes the same options as `zero({ security })`.
+  - `Cross-Origin-Opener-Policy` is a setting, `security.headers`, and not sent by default: it cuts a sign-in popup that returns to a page of the app from the page that opened it.
+  - `cspMiddleware` and `buildCspHeader` throw for a directive name they do not know (`'script-src'` instead of `scriptSrc`), and the message names the right one.
+  - A form post to a server action that has no `Sec-Fetch-Site`, `Origin` and `Referer` header is answered with `403`. Current browsers always send one of them, and JSON calls are accepted without. For a client that posts forms and cannot send `Origin`: `createServer({ actions: { allowMissingOrigin: true } })`. `Sec-Fetch-Site` is read before `Origin`, so an app behind a proxy that ends TLS accepts its own pages' posts.
+  - A page that carries a CSP nonce is always `private`, also when a `cacheMiddleware` rule asks for shared caching.
+
+  An app needs a setting if it
+
+  - is shown in a frame on another page, or shows its own pages or files in a frame;
+  - posts a form to another origin, or answers a form post with a redirect to another origin (a payment page, a sign-in without JavaScript);
+  - shows a PDF with `<object>` or `<embed>`, or has a `<base href>` with another origin;
+  - embeds a page of another origin that uses the camera, the microphone or the location;
+  - cannot promise https for a year, or sits behind a proxy that compresses or sends these headers itself;
+  - has answers that must not be compressed (`compression.filter`);
+  - receives form posts from something that is not a browser;
+  - passes header names (`'script-src'`) as keys to `cspMiddleware` or `buildCspHeader`.
+
+  The setting for each is in the upgrade guide, "Upgrading from 0.59.1 to 0.60".
+
+  `@pyreon/create-zero`: new apps no longer list `securityHeaders()` and `varyEncoding()` in their server entry. `@pyreon/cli`: `pyreon upgrade` gets the codemod `zero-security-defaults`. `@pyreon/atlas`: the workbench stays embeddable in a frame on another site (`?embed`).
+
+  Upgrade: codemod zero-security-defaults
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `@pyreon/zero`: the routed locale is the app's one locale source, and `setLocale(locale, config)` is `switchLocale(locale)`.
+
+  - `switchLocale(tag)` replaces `setLocale(tag, config)`: it reads the config `zero({ i18n })` registered, so the second argument is gone, and it returns a `Promise` that settles with the navigation. The old name collided with `@pyreon/ambient`'s `setLocale(tag)`.
+  - Only a configured locale is written. The promise of `switchLocale` rejects with a `[Pyreon]` error for any other tag, and when no `zero({ i18n })` is configured. It never throws from the call. A navigation that is refused or fails resolves, and stores nothing: the choice is stored once the page in the new locale is there, also when a click on a link in that locale replaced the navigation. If the tag comes from a form or a URL, check it first or handle the rejection.
+  - On the server `switchLocale` does nothing (with a development warning): the request URL decides the locale. `setLocale` used to write the fallback `localeSignal`; write that with `localeSignal.set(tag)` if you relied on it.
+  - With `zero({ i18n })`, every page is wrapped in a provider of the routed locale: `routeLocale`, a new export, is that locale as a `Signal<string>` (read: `useLocale()`; `set`/`update`: `switchLocale`). `@pyreon/format`, `@pyreon/time` and `@pyreon/calendar` follow the URL, and `createI18n({ locale: routeLocale, messages })` binds an i18n instance to it (also at module level on a server: every read while a page renders is that request's URL). Reading it runs an effect again only when the locale changes, not on every navigation. This replaces the `effect(() => i18n.locale.set(useLocale()))` recipe.
+  - With `zero({ i18n })`, zero writes `<html lang dir>` from the routed locale (only ever a configured locale, as a canonical tag: `pt_BR` is `pt-BR`; an unknown URL prefix is the default locale). A `useHead({ htmlAttrs: { lang } })` of your own still wins. Both come from zero's `createApp`; a server entry of your own that renders without it must provide them (recipe in the zero docs, 'The routed locale is the app's locale').
+  - In a route loader, take the locale from `ctx.path`: `extractLocaleFromPath(path)` now works with only a path and uses the `zero({ i18n })` config. `useLocale()`, `routeLocale` and a bound `t()` do not answer for the page a loader runs for; reading them there warns in development, as do `formatNumber()` and `locale()` (in a browser up to the loader's first `await`).
+  - `switchLocale` and `extractLocaleFromPath` keep a trailing slash (`/de/about/` → `/cs/about/`).
+  - `switchLocale` on a page with no router (an islands-only page) loads the localized page; `setLocale` changed only the address bar.
+  - `<Meta origin>` generates the hreflang alternates from the registered `zero({ i18n })` config when no `i18n` prop is passed. It writes none when `alternateLocales` is passed, when the canonical is on another site, or when `autoCanonical` is off. Without an `origin` nothing changes (search engines ignore relative hreflang). A trailing slash on `origin` no longer gives a double slash.
+
+  `@pyreon/i18n` exports `localeDirection(tag)` from its main and `/core` entries: the writing direction of a locale tag (`'rtl'` for Arabic, Hebrew, Persian, Urdu and the other right-to-left scripts).
+
+  `@pyreon/cli`: `pyreon upgrade` gains the `zero-switch-locale` and `zero-remove-i18n-routing` codemods.
+
+  Upgrade: codemod zero-switch-locale
+
+### Patch Changes
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `pyreon add` and `pyreon upgrade` compare versions by the rules of semver, and `pyreon add` checks the whole project before it picks a version.
+
+  - `1.0.0-rc.10` comes after `1.0.0-rc.9`, so `pyreon upgrade` takes the last candidate as its target. A prerelease such as `0.61.0-next-20261124` is read whole.
+  - `pyreon add` stops when any `@pyreon/*` range in `package.json` does not take the installed version, whichever of the two is newer, and names the step to run first. For a project whose `overrides` or `resolutions` hold another version, it also prints the command with that version. When two ranges exclude each other, it names `pyreon upgrade --write`. `workspace:`, `catalog:` and tags such as `latest` do not stop it.
+  - When there is a lockfile and a package is not installed, it asks for the install first, with the command of your package manager.
+  - A name that no npm package can have, or a version with characters that no version has, is refused. The printed command, also in `--json`, has quotes around everything a shell would read in another way.
+  - `packageManager` in `package.json` decides on the package manager, before the lockfile beside it. The nearest folder that has one of the two counts.
+  - When the install fails, the message says that a package newer than your version comes with `pyreon upgrade`.
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `pyreon add query` installs the version your other `@pyreon/*` packages are on. It used to install the newest one: in a project that is one release behind, npm stopped with `ERESOLVE`, and Bun put the new version beside the old ones, for some packages with a second copy of what they need.
+
+  - The version comes from the installed `@pyreon/core`, or from another installed `@pyreon/*` package when the core is not linked (pnpm). Before the first install the range in `package.json` counts. The output says which one it took, and `--json` has it as `version`.
+  - The dev dependencies a recipe lists, and the package `pyreon doctor` asks for in a multiplatform project, are named in the same version.
+  - `pyreon add query@0.60.1` installs the version you wrote, and now finds the setup recipe too.
+  - A project without a `@pyreon/*` package gets the newest, as before.
+  - Right after `pyreon upgrade --write`, when `package.json` is ahead of what is installed, `pyreon add` stops and names the step to run first.
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `@pyreon/cli` installs and runs in a project on TypeScript 7. It no longer has a `typescript` peer dependency, which made npm refuse the install, and the `pyreon upgrade` codemods and `pyreon doctor` parse with the copy `@pyreon/compiler` already installs.
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - New `pyreon upgrade` codemod `form-register-name-last`: it moves a `name` written before a `register()` spread behind it, because `register()` returns a `name` of its own from 0.60. A form it cannot follow in the file is listed under "by hand".
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `pyreon upgrade` codemods are safer on real code:
+
+  - They no longer delete comments. `internal-exports-subpath` dropped every comment inside an import list it split; each comment now moves with the name it is written next to.
+  - `zero-remove-vite-option` no longer comments out the options that follow `vite` on the same line.
+  - `router-server-loader-functions` no longer adds its import above a shebang, a `@ts-check` header or a directive, or in the middle of a line.
+  - A file with CRLF line endings keeps them on the lines a codemod adds.
+  - What a codemod leaves to you is listed under "by hand", with file, line and what to do (`byHand` in `--json`). A file is left as it is and listed there when the rewrite would delete a comment, would not parse, or would split an import below a line directive such as `@ts-expect-error`, or when the codemod fails on it. When the reason is one import, the others of that file that have to move are listed too. The other files are still migrated, and `pyreon upgrade` then exits with code 2.
+  - Code that no codemod read is named: build folders such as `lib/`, and files that git tracks but ignores (`skipped` in `--json`). Your own `src/lib/` is read now.
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Elements and events of a React or Preact app are React's, so component libraries that merge props work.
+
+  - An element keeps its props as written. `child.props.className` and `cloneElement` find `className`, `htmlFor`, `onChange` and `children`. Before, they were renamed when the element was made, and a parent that merged its class or handler with its child's lost one of them.
+  - `@pyreon/react-compat`: a handler gets React's event, with `nativeEvent`, `persist()`, `isDefaultPrevented()`, `isPropagationStopped()` and React's `type`. The types `SyntheticEvent`, `ChangeEvent`, `MouseEvent`, `KeyboardEvent` and the others are exported, and JSX handlers are typed with them.
+  - `onClickCapture` and the other capture handlers run on the way down. `onFocus` and `onBlur` bubble. `onDoubleClick` works.
+  - SVG attributes have their names in React (`strokeWidth`, `xlinkHref`). `data-x={true}` writes `"true"`. `autoFocus` works in something that opens later. `<select defaultValue>` chooses its option, and `<select multiple>` takes a list.
+  - `@pyreon/react-compat`: a text field or a `<select>` with a `value` goes back to it when `onChange` does not take the change.
+  - A number field with the value 1 keeps the text `1.0` while it is typed. A form that is reset shows the last value of its fields. An error in a handler no longer stops the handlers further up.
+  - `useState<T>()` needs no start value in the types either.
+
+  What to check when you update:
+
+  - React: the event is no longer the browser's own object. Use `e.nativeEvent` for `instanceof` checks and for fields you added yourself.
+  - Code that read `element.props.class`, `.for` or `.onInput` because the layer had renamed them reads `className`, `htmlFor` and `onChange`.
+  - `mapCompatDomProps` of `@pyreon/core/compat` is gone. Nothing replaces it.
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `pyreon doctor` finds duplicate `@pyreon/*` versions in a project installed with Bun. The `check-dedup` gate could not read a real `bun.lock` and reported no duplicates.
+
+- [#5579](https://github.com/pyreon/pyreon/pull/5579) [`1aa05f2`](https://github.com/pyreon/pyreon/commit/1aa05f25878d9cf5844348e9968decbce31b3288) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `pyreon doctor`: the `doc-claims` check also reports `npm create` / `init` commands, `bun x`, `npm exec` and versioned names (`npx name@latest`) that leave out the `@pyreon` scope, and it reads the example docs and the site's JSON.
+
+- [#5588](https://github.com/pyreon/pyreon/pull/5588) [`9c75c30`](https://github.com/pyreon/pyreon/commit/9c75c30c488ead979c3dd43b3bea32e2b4d0095f) Thanks [@vitbokisch](https://github.com/vitbokisch)! - **Breaking:** the functions that run `swiftc` and `kotlinc` over emitted code moved from `@pyreon/native-compiler` to `@pyreon/native-compiler/validators`: `validateSwiftWithStubs`, `validateSwiftFilesWithStubs`, `validateSwiftTypecheck`, `validateKotlin`, `validateKotlinFiles`, `isSwiftcAvailable`, `isSwiftUIAvailable`, `isKotlincAvailable`, `typecheckSwiftAppModule`, `swiftSourcesIn` and their types. The main entry no longer carries the Swift and Kotlin stubs they compile against, which makes it about a fifth smaller. `pyreon-native` and Lathe import from the new entry.
+
+  `validateSwift`, which only parsed the source, is removed: use `validateSwiftWithStubs`. `AppModuleTypecheckEnv` and `SwiftRunResult` are no longer exported.
+
+  Lathe reports a compile it could not run as not compiled, with the reason, when the installed `@pyreon/native-compiler` has no validators entry.
+
+  Upgrade: codemod `native-compiler-validators` (`pyreon upgrade --write`) moves the static imports. By hand: namespace and dynamic imports, `export * from`, `require()`, and `vi.mock('@pyreon/native-compiler', …)`.
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - **A server has one page cache, and its purges are on the server.** `createServer` returns a server with `revalidateNow(key)`, `revalidateTag(tag)` and `revalidateAll()`, for `mode: 'isr'` and for single pages with `export const renderMode = 'isr'` alike. ([#5386](https://github.com/pyreon/pyreon/issues/5386))
+
+  ```ts
+  // src/entry-server.ts
+  export const server = createServer({
+    routes,
+    routeMiddleware,
+    apiRoutes,
+    config: {
+      isr: {
+        tagsForRequest: (req) => (new URL(req.url).pathname.startsWith('/blog') ? ['posts'] : []),
+      },
+    },
+  })
+  export default server
+
+  // src/routes/api/posts-changed.ts
+  import { server } from '../../entry-server'
+  export const POST = async () => Response.json(await server.revalidateTag('posts'))
+  ```
+
+  **`createISRHandler` around `createServer` is an error**, at build when the entry spells it out, else when the server starts. The two kept pages apart from each other, so a purge of the outer one could leave the old page in the inner one. The message shows the lines to write. The same goes for a `createISRHandler` around another one. `createISRHandler` stays for a `createHandler` of `@pyreon/server` and for a function of your own. When such a function calls a server with a page cache, the handler logs an error once, and its purges reject with what to write.
+
+  **`wrapServer(server, fn)` in `@pyreon/server`** puts a function of your own around the whole server, for example an error tracker. The result has everything the server has: its middleware, which `zero dev` runs, and its purges. It replaces `keepCacheFront(fn, server)`. `zero dev` now says when the default export of the server entry hides its middleware, and loads the entry before the API routes, so an API route can import the server from it. ([#5389](https://github.com/pyreon/pyreon/issues/5389))
+
+  **One answer to "how long is a page fresh"**: a page behind a route guard is never kept; else the `revalidate` of the page or of the nearest layout decides, then `isr.revalidate`, then 60 seconds. `isr.revalidate` is optional now, so `isr: { cacheKey }` needs nothing else.
+
+  Containers that share the folder of `createFsStore(dir)` can write the same page at the same time.
+
+  **How to upgrade:** run `pyreon upgrade`. It moves the options into `createServer({ config: { mode: 'isr', isr } })` where the entry spells them out, and renames `keepCacheFront`. Elsewhere the build stops and prints the lines. A page with `export const renderMode = 'ssr'` of its own is then rendered for every request; the outer handler kept it too.
+
+  Upgrade: codemod zero-one-page-cache
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Dev server: `const x = signal()` without a value works inside a component; it was a syntax error in dev.
+
+  The debug name and source location of a `signal()`, `computed()` or `effect()` call always go to that call. The plugin now reads the end of the arguments from the syntax tree, so an apostrophe, bracket or comma in a comment, a string, a template literal, a regex literal or JSX text cannot move them into another call, where they arrived as an extra argument or, after a trailing comma, were a syntax error.
+
+  Module-scope signals keep their value across a hot reload whatever comes before them in the file, and example code inside a template literal stays as written. Calls with a trailing comma, or with a comma inside their argument, now show their name in devtools. A module that does not parse is left untouched. Production builds never had these edits.
+
+  `@pyreon/vite-plugin/internal` no longer exports `_extractBalancedArgs`, `_reactiveCalleeStarts` and `_skipStringLiteral`, and the `internal-exports-subpath` codemod does not list them any more.
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A primitive used without an import (`<Text>`, `<Stack>`, `<For>`, …) gets its import whatever the text around it looks like. A URL or an apostrophe in JSX text, as in `<div>See https://pyreon.dev <Text>docs</Text></div>`, hid the tags behind it, and the built page ended in "Text is not defined". `<For<Row> …>` with a type argument is found as well.
+
+  A parameter, a loop variable, an enum or a second name in one `const` that is called like a primitive keeps its meaning; the import used to be added next to it. A name declared inside one function no longer hides the primitive from the rest of the file.
+
+  A commented-out `export const count = signal(0)`, or one in a template literal, no longer counts as an exported signal. Modules that import a plain function `count` pass it on instead of calling it.
+
+  Dev server: a signal with a type argument, `signal<User | null>(null)`, shows its name in devtools.
+
+  A module that does not parse is left as it is, and the build reports its syntax error. `@pyreon/vite-plugin/internal` no longer exports `_collectImportedNames`, `_maskComments`, `_maskCommentsAndStrings`, `_maskStringsAndComments` and `plainMarkerLocalNames`; the `internal-exports-subpath` codemod does not list the first four any more.
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `pyreon upgrade` to 0.60 lists more of what it cannot change, with file and line: `createLink`, `prefetchRoute`, `LinkRenderProps` and `<zero.Link href>`; a `createISRHandler` it cannot take apart; `i18nRouting` outside the plugins array; and `setLocale` taken out of `@pyreon/zero` by destructuring. Notes say what changed in the options of `revalidateHandler`, and which links are not followed.
+
+  `url-state-own-router` keeps the statement after a removed `setUrlRouter(router)` where it was: `if (dev) log(); else setUrlRouter(router)` keeps an empty `else {}`.
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `pyreon upgrade` prints the step that installs the new versions for the package manager of your project. With npm that is `npm update`: the `npm install` it named before stops with `ERESOLVE`, because the `@pyreon/*` packages in the lockfile ask for each other in the old version. `npm update` also raises your other packages within their ranges, and the output says so.
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `pyreon upgrade` works on one package at a time, and says what it left out:
+
+  - In the root of a workspace it no longer changes the code of the packages below without raising their versions. It names those packages, prints the command to run in each (`notRaised` and `noVersion` in `--json`), and exits with code 1 until they are raised.
+  - A range is read as npm reads it: `^0.59` and `0.59.x` start at 0.59.0, and for `latest` and `*` the installed version counts.
+  - "already on" is printed only when a version was compared. With only `catalog:` or `workspace:` ranges, or without a `@pyreon/*` dependency, it says what it found and exits with code 1.
+  - The sources are written before the versions, also with `--json`. When a file cannot be written, the places left to you are still listed, and the next run does the rest.
+  - The printed command keeps `--to` and `--exact`.
+  - A file that does not parse, for example with a merge conflict in it, stays as it is and is listed under "by hand". One side of the conflict used to be migrated.
+  - The report ends with what it covers: the type checker and the upgrade guide show the rest.
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - **`revalidateHandler`: a call says what happened.** The API route for "this page has changed" webhooks is now called `revalidateHandler` (it was `vercelRevalidateHandler`, and works on every host with a server). It answers `{ accepted: true }` only when the next visitor gets a fresh page, or when your host took the request.
+
+  ```ts
+  // src/routes/api/_pyreon-revalidate.ts
+  import { revalidateHandler } from '@pyreon/zero/server'
+  import { server } from '../../entry-server'
+
+  export const POST = revalidateHandler({
+    onRevalidate: (path) => server.revalidateNow(path),
+  })
+  ```
+
+  - `onRevalidate` is required, and it returns what happened: the result of `revalidateNow` or `revalidateTag`, a `Response`, or `true` / `false`.
+  - The handler takes the context of the API route, so `export const POST = revalidateHandler(…)` works as written.
+  - A path passes when its page exports `revalidate`, and not `0`. The handler asks the same function as the page cache of the server. Pages that are rendered on request are included now.
+  - The build no longer writes `_pyreon-revalidate.json`.
+  - An error in `onRevalidate` answers 500 without its text. The text is in the server log.
+
+  **`Adapter.revalidate(path)` answers `{ accepted }`** instead of `{ regenerated }`. It says that the host took the request, which is all that a host reports.
+
+  **The build names prerendered pages that export a `revalidate` time.** Such a page is a file, so the time has no effect. Use `renderMode = 'isr'`, or `revalidate = false` and a new deployment when the content changes.
+
+  Upgrade: codemod zero-revalidate-handler
+
+  The codemod renames the import. The type checker names what is left to do by hand:
+
+  - Export the server from `src/entry-server.ts` (`export const server = createServer({ … })`), pass `onRevalidate`, and return the result of `server.revalidateNow(path)`.
+  - Pass the context instead of the request: `handler(ctx)`, not `handler(ctx.request)`. Or export the handler directly.
+  - Remove `manifestPath`.
+  - Read `accepted` instead of `regenerated` or `revalidated`.
+
+- Updated dependencies [[`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`9c75c30`](https://github.com/pyreon/pyreon/commit/9c75c30c488ead979c3dd43b3bea32e2b4d0095f), [`9c75c30`](https://github.com/pyreon/pyreon/commit/9c75c30c488ead979c3dd43b3bea32e2b4d0095f), [`9c75c30`](https://github.com/pyreon/pyreon/commit/9c75c30c488ead979c3dd43b3bea32e2b4d0095f), [`9c75c30`](https://github.com/pyreon/pyreon/commit/9c75c30c488ead979c3dd43b3bea32e2b4d0095f), [`9c75c30`](https://github.com/pyreon/pyreon/commit/9c75c30c488ead979c3dd43b3bea32e2b4d0095f), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`9c75c30`](https://github.com/pyreon/pyreon/commit/9c75c30c488ead979c3dd43b3bea32e2b4d0095f), [`9c75c30`](https://github.com/pyreon/pyreon/commit/9c75c30c488ead979c3dd43b3bea32e2b4d0095f), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`9c75c30`](https://github.com/pyreon/pyreon/commit/9c75c30c488ead979c3dd43b3bea32e2b4d0095f), [`9c75c30`](https://github.com/pyreon/pyreon/commit/9c75c30c488ead979c3dd43b3bea32e2b4d0095f), [`9c75c30`](https://github.com/pyreon/pyreon/commit/9c75c30c488ead979c3dd43b3bea32e2b4d0095f), [`9c75c30`](https://github.com/pyreon/pyreon/commit/9c75c30c488ead979c3dd43b3bea32e2b4d0095f), [`9c75c30`](https://github.com/pyreon/pyreon/commit/9c75c30c488ead979c3dd43b3bea32e2b4d0095f), [`9c75c30`](https://github.com/pyreon/pyreon/commit/9c75c30c488ead979c3dd43b3bea32e2b4d0095f), [`9c75c30`](https://github.com/pyreon/pyreon/commit/9c75c30c488ead979c3dd43b3bea32e2b4d0095f), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`1aa05f2`](https://github.com/pyreon/pyreon/commit/1aa05f25878d9cf5844348e9968decbce31b3288), [`1aa05f2`](https://github.com/pyreon/pyreon/commit/1aa05f25878d9cf5844348e9968decbce31b3288), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311), [`cdbbdf9`](https://github.com/pyreon/pyreon/commit/cdbbdf9bb91b96213dffcd32a441c435e7af3308), [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311)]:
+  - @pyreon/native-compiler@0.60.0
+  - @pyreon/compiler@0.60.0
+  - @pyreon/lint@0.60.0
+
 ## 0.59.1
 
 ### Patch Changes

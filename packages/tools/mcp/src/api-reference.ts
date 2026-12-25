@@ -57,10 +57,12 @@ window.addEventListener('resize', onResize)`,
   'reactivity/isClient': {
     signature: 'const isClient: boolean',
     example: `import { isClient } from '@pyreon/reactivity'
-const initial = isClient ? navigator.onLine : true`,
+// A module that a server loads too.
+const tabId = isClient ? crypto.randomUUID() : undefined`,
     notes: `Inverse of \`isServer\` — \`true\` on a browser main thread where a DOM is available (\`typeof document !== 'undefined'\`). A plain constant evaluated once at module load. Use it for small environment guards; for DOM access inside a component prefer \`onMount\` (which never runs during SSR). See also: isServer.`,
     mistakes: `- Rolling your own \`const isBrowser = typeof window !== 'undefined'\` instead — import \`isClient\`
-- Using \`isClient\` to defer DOM work that belongs in \`onMount\``,
+- Using \`isClient\` to defer DOM work that belongs in \`onMount\`
+- Choosing what a component shows with it (\`signal(isClient ? navigator.onLine : true)\`) — the browser then starts with another value than the server rendered, a hydration mismatch. Start with the value of the server and set the real one in \`onMount\`, or use the hook for it (\`useOnline\`).`,
   },
 
   'reactivity/computed': {
@@ -251,7 +253,7 @@ label.listen(() => console.log('changed'))`,
 })
 store.todos[0].done = true   // fine-grained — only 'done' subscribers fire
 store.todos.push({ text: 'Build app', done: false })  // array methods work`,
-    notes: 'Create a deeply reactive proxy-based object. Mutations at any depth trigger fine-grained updates — `store.todos[0].done = true` only re-runs effects that read `store.todos[0].done`, not effects that read `store.todos.length` or other items. No immer, no spread-copy, no `produce()` — just mutate. Works with nested plain objects and arrays. Built-in types with internal slots (`Map`, `Set`, `WeakMap`, `WeakSet`, `Date`, `RegExp`, `Promise`, `Error`) are returned raw and are NOT deeply reactive — they fail the Proxy internal-slot check on every method call. Replace the whole field (`store.users = new Map(store.users)`) to trigger reactivity for these. See also: signal.',
+    notes: 'Create a deeply reactive proxy-based object. Mutations at any depth trigger fine-grained updates — `store.todos[0].done = true` only re-runs effects that read `store.todos[0].done`, not effects that read `store.todos.length` or other items. No immer, no spread-copy, no `produce()` — just mutate. Works with nested plain objects and arrays. A value that is a store already comes back as it is, so `createStore({ ...store, n: 1 })` shares the nested objects of `store`, as a spread of a plain object does. Built-in types with internal slots (`Map`, `Set`, `WeakMap`, `WeakSet`, `Date`, `RegExp`, `Promise`, `Error`) are returned raw and are NOT deeply reactive — they fail the Proxy internal-slot check on every method call. Replace the whole field (`store.users = new Map(store.users)`) to trigger reactivity for these. See also: signal.',
     mistakes: `- Replacing the entire store object — \`store = { ... }\` replaces the variable, not the proxy. Mutate properties instead: \`store.filter = "active"\`
 - Destructuring store properties at setup — \`const { filter } = store\` captures the value once, losing reactivity. Read \`store.filter\` inside reactive scopes
 - Using \`createStore\` for simple scalar state — use \`signal()\` for primitives; \`createStore\` adds proxy overhead that only pays off for nested objects
@@ -784,7 +786,7 @@ async function signOut() {
   await resetScope('user')    // 2. clear
   await router.replace('/login') // 3. navigate
 }`,
-    notes: `Clear everything that belongs to the signed-in user, in every loaded Pyreon package and in every function added with \`registerReset()\`: stores, query cache, loader data, permissions, storage (also keys an earlier page wrote), forms, toasts, requests and mutations in flight. The page inside \`<RouterView>\` and \`<UserScope>\` leaves first and is built again at the end. Work in flight ends at the call; everything is cleared ONE TASK LATER, so what an aborted request still writes in a \`catch\` or a rollback goes too. Call it after the session ended on the server, await it, then navigate. Every reset runs even when one fails. What the failed one holds may still be there, so the page is then loaded again as a document and the promise rejects with an \`AggregateError\`; no \`catch\` is needed for that, and one that navigates elsewhere still does. What runs when a signal changes (a text, a condition, a \`computed\`, an \`effect()\`, a listener) and threw the last time (\`user().name\` when nobody is signed in) is such a failure too, also when it broke long before the call and has nothing to do with the user: it may still show them. In the document loaded after a failure, nothing fails until somebody uses the page: what throws is reported and the page is shown. The other tabs of the browser start over. \`'test'\` also clears what is marked \`perUser: false\`, between tests. See also: registerReset, resetSignal, UserScope (in @pyreon/core). Added in the next release (not published yet).`,
+    notes: `Clear everything that belongs to the signed-in user, in every loaded Pyreon package and in every function added with \`registerReset()\`: stores, query cache, loader data, permissions, storage (also keys an earlier page wrote), forms, toasts, requests and mutations in flight. The page inside \`<RouterView>\` and \`<UserScope>\` leaves first and is built again at the end. Work in flight ends at the call; everything is cleared ONE TASK LATER, so what an aborted request still writes in a \`catch\` or a rollback goes too. Call it after the session ended on the server, await it, then navigate. Every reset runs even when one fails. What the failed one holds may still be there, so the page is then loaded again as a document and the promise rejects with an \`AggregateError\`; no \`catch\` is needed for that, and one that navigates elsewhere still does. What runs when a signal changes (a text, a condition, a \`computed\`, an \`effect()\`, a listener) and threw the last time (\`user().name\` when nobody is signed in) is such a failure too, also when it broke long before the call and has nothing to do with the user: it may still show them. In the document loaded after a failure, nothing fails until somebody uses the page: what throws is reported and the page is shown. The other tabs of the browser start over. \`'test'\` also clears what is marked \`perUser: false\`, between tests. See also: registerReset, resetSignal, UserScope (in @pyreon/core). Added in v0.60.0.`,
     mistakes: `- Navigating first — the login page then loads while the old state is still there. End the session, reset, navigate.
 - Resetting before the session has ended, or without checking that it did (\`fetch\` does not throw on a \`500\`) — the page loads again at the end of the reset, with the old session, and the old user's data is back in the cache.
 - Setting the user to \`null\` after the \`await\` — the reset is over, and a header that throws then keeps the old name unnoticed. Let the reset do it: \`registerReset(() => user.set(null))\`.
@@ -807,7 +809,7 @@ registerReset(() => recentDocs.set([]))
 
 // In a component: for as long as it is mounted.
 onMount(() => registerReset(() => map.clear()))`,
-    notes: `Say how to clear state of your own that belongs to the signed-in user: \`resetScope('user')\` runs it at sign-out, \`resetScope('test')\` between tests. Needed for module-level state only: every Pyreon package does this itself, and what a component holds goes with the page. Returns the function that unregisters it. A promise is waited for, at most 5 s. \`{ scope: 'test' }\` runs it between tests only. See also: resetScope. Added in the next release (not published yet).`,
+    notes: `Say how to clear state of your own that belongs to the signed-in user: \`resetScope('user')\` runs it at sign-out, \`resetScope('test')\` between tests. Needed for module-level state only: every Pyreon package does this itself, and what a component holds goes with the page. Returns the function that unregisters it. A promise is waited for, at most 5 s. \`{ scope: 'test' }\` runs it between tests only. See also: resetScope. Added in v0.60.0.`,
     mistakes: `- Registering in a component body without unregistering — every mount adds one. Return it from \`onMount\`.
 - Registering at module level on a server and expecting it to run for a request — it never does: that state is shared by all of them. Register inside the request.`,
   },
@@ -816,7 +818,7 @@ onMount(() => registerReset(() => map.clear()))`,
     signature: '() => AbortSignal',
     example: `const res = await fetch('/api/profile', { signal: resetSignal() })
 profile.set(await res.json())`,
-    notes: 'An `AbortSignal` that the next `resetScope()` aborts. Pass it to a request you make yourself, so its answer cannot arrive after the user signed out. `@pyreon/http` and `@pyreon/query` do this for theirs. See also: resetScope. Added in the next release (not published yet).',
+    notes: 'An `AbortSignal` that the next `resetScope()` aborts. Pass it to a request you make yourself, so its answer cannot arrive after the user signed out. `@pyreon/http` and `@pyreon/query` do this for theirs. See also: resetScope. Added in v0.60.0.',
     mistakes: '- Keeping the signal in a variable at module level — after a reset it stays aborted. Call `resetSignal()` for every request.',
   },
   // <gen-docs:api-reference:end @pyreon/reactivity>
@@ -1460,7 +1462,7 @@ export function EmailInput() {
     <RouterView />
   </UserScope>
 </RouterProvider>`,
-    notes: `The part of the page that belongs to the signed-in user. When \`resetScope('user')\` (from \`@pyreon/reactivity\`) runs, everything inside is unmounted first and built again once the state is cleared, so no component keeps a value it read at setup. Its page also follows a sign-out in another tab and starts over. \`<RouterView>\` takes the pages off by itself: wrap what lives outside it, the app shell with its header, menu and dialogs. \`@pyreon/zero\` wraps the \`layout\` it is given, and a \`_layout.tsx\` is inside \`<RouterView>\`. See also: Show, resetScope (in @pyreon/reactivity). Added in the next release (not published yet).`,
+    notes: `The part of the page that belongs to the signed-in user. When \`resetScope('user')\` (from \`@pyreon/reactivity\`) runs, everything inside is unmounted first and built again once the state is cleared, so no component keeps a value it read at setup. Its page also follows a sign-out in another tab and starts over. \`<RouterView>\` takes the pages off by itself: wrap what lives outside it, the app shell with its header, menu and dialogs. \`@pyreon/zero\` wraps the \`layout\` it is given, and a \`_layout.tsx\` is inside \`<RouterView>\`. See also: Show, resetScope (in @pyreon/reactivity). Added in v0.60.0.`,
     mistakes: `- Putting it outside \`<RouterProvider>\` — the provider ends its router when it unmounts, and the next build would start with a router that is gone.
 - Expecting it to clear state — it takes the page off and builds it again; \`resetScope()\` clears.`,
   },
@@ -1856,7 +1858,7 @@ const { code } = transformJSX_JS("<div>{name()}</div>", "x.tsx")`,
   },
 
   'compiler/analyzeReactivity': {
-    signature: 'analyzeReactivity(code: string, filename?: string, options?: { knownSignals?: string[] }): AnalyzeReactivityResult',
+    signature: 'analyzeReactivity(code: string, filename?: string, options?: { knownSignals?: string[]; isExcerpt?: boolean }): AnalyzeReactivityResult',
     example: `import { analyzeReactivity, formatReactivityLens } from "@pyreon/compiler/analyze"
 
 const result = analyzeReactivity(
@@ -1928,11 +1930,13 @@ const { code, changes, manual } = migrateReactCode(reactSource, "C.tsx")
   },
 
   'compiler/migratePyreonCode': {
-    signature: 'migratePyreonCode(source: string, filename?: string): PyreonMigrationResult',
+    signature: 'migratePyreonCode(source: string, filename?: string, options?: { isExcerpt?: boolean }): PyreonMigrationResult',
     example: `import { migratePyreonCode } from "@pyreon/compiler/analyze"
 
-const { code, changes, remaining } = migratePyreonCode(source, "C.tsx")`,
-    notes: 'Pyreon→correct-Pyreon codemod (the parallel to `migrateReactCode`). Auto-fixes ONLY the mechanically-safe `detectPyreonPatterns` footguns — `sig(v)`→`sig.set(v)` (signal-write-as-call), `<For key>`→`<For by>` (for-with-key), and dropping `x as unknown as VNodeChild` (as-unknown-as-vnodechild), tracked by `AUTO_FIXABLE_PYREON_CODES`. Span-based, applied back-to-front, non-overlapping, idempotent — so the output is safe to apply verbatim. Returns `{ code, changes, remaining }` where `remaining` is every OTHER detected footgun (props-destructured, on-click-undefined, …) that needs a human. This is why those three codes report `fixable: true`. See also: detectPyreonPatterns, migrateReactCode.',
+const { code, changes, remaining } = migratePyreonCode(source, "C.tsx")
+// code from a chat, without its imports
+migratePyreonCode("<For each={rows} key={(row) => row.id} />", "C.tsx", { isExcerpt: true })`,
+    notes: 'Pyreon→correct-Pyreon codemod (the parallel to `migrateReactCode`). Auto-fixes ONLY the mechanically-safe `detectPyreonPatterns` footguns — `sig(v)`→`sig.set(v)` (signal-write-as-call), `<For key>`→`<For by>` (for-with-key), and dropping `x as unknown as VNodeChild` (as-unknown-as-vnodechild), tracked by `AUTO_FIXABLE_PYREON_CODES`. A change goes by the import, never by the name alone: `signal`, `For` and `VNodeChild` have to come from a `@pyreon/*` package (another package or the file itself can have a `<For>` of its own). It also has to keep what the rest does, so a call whose result is used, a computed, `sig((n) => n + 1)` and the key of the `<For>` itself in a list stay. The edits do not overlap and a second run changes nothing, so the output is safe to apply verbatim. Returns `{ code, changes, remaining }` where `remaining` is every other finding (props-destructured, on-click-undefined, …) that needs a human. For a part of a file, whose imports can be missing, pass `{ isExcerpt: true }`: a name that the source neither imports nor declares is then taken for Pyreon’s. See also: detectPyreonPatterns, migrateReactCode.',
   },
 
   'compiler/hasReactPatterns': {
@@ -1956,7 +1960,7 @@ if (d) console.log(d.cause, d.fix)`,
   },
 
   'compiler/detectPyreonPatterns': {
-    signature: 'detectPyreonPatterns(code: string, filename?: string): PyreonDiagnostic[]',
+    signature: 'detectPyreonPatterns(code: string, filename?: string, options?: { isExcerpt?: boolean }): PyreonDiagnostic[]',
     example: `import { detectPyreonPatterns } from "@pyreon/compiler/analyze"
 
 const diags = detectPyreonPatterns(
@@ -1964,7 +1968,7 @@ const diags = detectPyreonPatterns(
   "A.tsx",
 )
 console.log(diags[0]?.code) // "props-destructured-body"`,
-    notes: 'AST-based (TypeScript compiler API) detector for "using Pyreon wrong" mistakes — 25 codes today (`for-missing-by`, `for-with-key`, `props-destructured`, `props-destructured-body`, `process-dev-gate`, `empty-theme`, `raw-add-event-listener`, `raw-remove-event-listener`, `date-math-random-id`, `on-click-undefined`, `signal-write-as-call`, `static-return-null-conditional`, `static-early-return-conditional`, `props-early-return-conditional`, `props-object-copy`, `as-unknown-as-vnodechild`, `island-never-with-registry-entry`, `query-options-as-function`, `accessor-uncalled-in-template`, `accessor-uncalled-in-condition`, `charts-legacy-import`, `plain-mode`, `for-stale-item-field`, `css-prop-on-component`, `register-spread-with-id`). The detector arm behind the MCP `validate` tool and `pyreon doctor` `pyreon-patterns` gate. Diagnostics report `fixable: true` ONLY for the 3 codes `migratePyreonCode` can auto-fix mechanically (`signal-write-as-call`, `for-with-key`, `as-unknown-as-vnodechild` — kept in sync via `AUTO_FIXABLE_PYREON_CODES`); every other code is `fixable: false`. See also: hasPyreonPatterns, detectReactPatterns, analyzeReactivity.',
+    notes: 'AST-based (TypeScript compiler API) detector for "using Pyreon wrong" mistakes — 25 codes today (`for-missing-by`, `for-with-key`, `props-destructured`, `props-destructured-body`, `process-dev-gate`, `empty-theme`, `raw-add-event-listener`, `raw-remove-event-listener`, `date-math-random-id`, `on-click-undefined`, `signal-write-as-call`, `static-return-null-conditional`, `static-early-return-conditional`, `props-early-return-conditional`, `props-object-copy`, `as-unknown-as-vnodechild`, `island-never-with-registry-entry`, `query-options-as-function`, `accessor-uncalled-in-template`, `accessor-uncalled-in-condition`, `charts-legacy-import`, `plain-mode`, `for-stale-item-field`, `css-prop-on-component`, `register-spread-with-id`). The detector arm behind the MCP `validate` tool and `pyreon doctor` `pyreon-patterns` gate. A diagnostic is `fixable: true` exactly when `migratePyreonCode` changes it, which only findings of 3 codes can be (`signal-write-as-call`, `for-with-key`, `as-unknown-as-vnodechild`, listed in `AUTO_FIXABLE_PYREON_CODES`). See also: hasPyreonPatterns, detectReactPatterns, analyzeReactivity.',
     mistakes: `- Reading \`fixable\` as sometimes-true — it is an enforced \`false\` invariant for every Pyreon code; wiring auto-fix UX off it applies nothing
 - Expecting it to flag \`const { x } = props.nested\` or an \`onMount\`-scoped destructure — \`props-destructured-body\` is deliberately scoped to the canonical \`= props\` body-scope shape for zero false positives`,
   },
@@ -3978,7 +3982,7 @@ import { mount, trackInputLimits } from "@pyreon/runtime-dom"
 
 trackInputLimits()
 mount(h("input", { value: 150, type: "range", max: 200 }), document.body) // shows 150, not 100`,
-    notes: `Keep the value of an \`<input>\` right when its \`type\`, \`min\`, \`max\` or \`step\` is written after it or changes later. A range ends at 100 until it has another \`max\`, so the browser cuts a value of 150 that comes first; with this on, the app's value is written again after each of these attributes, until the user changes the field. The compiler emits the call for a module with such an \`<input>\`, so call it yourself only for a field that the compiler cannot see: \`type: 'range'\` in a spread, in \`h()\`, or with a compat package. Once when the app starts; calling it again does nothing. In development a warning says when a range was cut for that reason. See also: trackSelectOptions, mount. Added in the next release (not published yet).`,
+    notes: `Keep the value of an \`<input>\` right when its \`type\`, \`min\`, \`max\` or \`step\` is written after it or changes later. A range ends at 100 until it has another \`max\`, so the browser cuts a value of 150 that comes first; with this on, the app's value is written again after each of these attributes, until the user changes the field. The compiler emits the call for a module with such an \`<input>\`, so call it yourself only for a field that the compiler cannot see: \`type: 'range'\` in a spread, in \`h()\`, or with a compat package. Once when the app starts; calling it again does nothing. In development a warning says when a range was cut for that reason. See also: trackSelectOptions, mount. Added in v0.60.0.`,
     mistakes: `- Calling it in an app that writes \`<input type="range">\` in JSX: the compiler does that already, also with a spread beside the literal \`type\`
 - Expecting it to bring back a value that the limits forbid: a range shows the nearest allowed value, and the app's value returns when the limits allow it`,
   },
@@ -3997,7 +4001,7 @@ mount(
   document.body,
 )
 names.set(["a", "b"]) // selects "b"`,
-    notes: 'Let a `<select value>` wait for its option. Setting the value selects an option only if it exists at that moment, so a list that loads after the mount would leave the first option selected. With this on, the select takes the value once the option arrives, unless the user has picked one before. The compiler emits the call for a module with a `<select value>` or a `<select {...spread}>`; call it yourself, once when the app starts, only when you build selects with `h()` or a compat package. See also: trackInputLimits, mount. Added in the next release (not published yet).',
+    notes: 'Let a `<select value>` wait for its option. Setting the value selects an option only if it exists at that moment, so a list that loads after the mount would leave the first option selected. With this on, the select takes the value once the option arrives, unless the user has picked one before. It also gives the option of the first value the `selected` attribute, as the server does, so `form.reset()` goes back to it. The compiler emits the call for a module with a `<select value>` or a `<select {...spread}>`; call it yourself, once when the app starts, only when you build selects with `h()` or a compat package. See also: trackInputLimits, mount. Added in v0.60.0.',
     mistakes: `- Calling it in an app that writes \`<select value={…}>\` in JSX: the compiler does that already
 - Expecting it to undo a choice: once the value was applied or the user picked an option, the selection is the user's; set the signal to select something else`,
   },
@@ -7050,7 +7054,7 @@ effect(() => { if (idle()) showAwayBanner() })`,
     signature: 'useOnline() => () => boolean',
     example: `const online = useOnline()
 <Show when={() => !online()}><OfflineBanner /></Show>`,
-    notes: 'Reactive network status accessor — seeded from `navigator.onLine` (or `true` on the server), updated by `online`/`offline` window events. SSR-safe (guards on `isClient`); listeners auto-removed via `onCleanup`. See also: useDocumentVisibility, useIdle.',
+    notes: 'Reactive network status accessor — seeded from `navigator.onLine` (`true` on the server), updated by `online`/`offline` window events. SSR-safe (guards on `isClient`); listeners auto-removed via `onCleanup`. See also: useDocumentVisibility, useIdle.',
     mistakes: `- Treating it as reliable connectivity — \`navigator.onLine\` only reflects the OS network interface, not real reachability; a captive portal or dead server still reads \`true\`.
 - Returns an accessor — call \`online()\`.`,
   },
@@ -7185,8 +7189,8 @@ const prev = usePrevious(() => count())
     signature: 'useWindowResize(options?: { debounceMs?: number }) => () => { width: number; height: number }',
     example: `const size = useWindowResize()
 <div>{() => size().width + '×' + size().height}</div>`,
-    notes: 'Reactive window size accessor (default debounce 200ms). Seeded from `window.innerWidth/Height` (or `{0,0}` on the server); a debounced `resize` listener updates it (listener + pending timer cleaned up on unmount). See also: useElementSize, useWindowScroll, useBreakpoint.',
-    mistakes: `- Expecting real dimensions on the first render / SSR — it seeds \`{ width: 0, height: 0 }\` on the server and until mount.
+    notes: 'Reactive window size accessor (default debounce 200ms). Seeded from `window.innerWidth/Height` (`{ width: 0, height: 0 }` on the server); a debounced `resize` listener updates it (listener + pending timer cleaned up on unmount). See also: useElementSize, useWindowScroll, useBreakpoint.',
+    mistakes: `- Showing a value that was read once at setup (\`const wide = size().width > 800\`) — it does not follow a resize, and on a page the server rendered it is a hydration mismatch. Read it in the JSX, or through a function (\`const wide = () => size().width > 800\`).
 - Returns an accessor — call \`size()\`.`,
   },
 
@@ -8116,6 +8120,7 @@ theme.set('dark') // persists again`,
     mistakes: `- Expecting cross-tab sync with \`useSessionStorage\` — only \`useStorage\` (localStorage) fires storage events across tabs
 - Storing non-serializable values (functions, class instances) without custom \`serialize\`/\`deserialize\` — JSON.stringify drops them silently
 - Reading \`.remove()\` return value — it returns void, not the removed value
+- Showing a value that was read once at setup (\`const label = theme().toUpperCase()\`) on a page the server rendered — the server sent the default, so it is a hydration mismatch. Read the signal in the JSX, or through a function (\`const label = () => theme().toUpperCase()\`): then the stored value is shown and nothing is reported.
 - Treating \`.remove()\` as a teardown — it deletes the STORED VALUE and resets the shared signal, and the binding stays alive: a later \`.set()\` persists again and cross-tab updates keep arriving. There is no need to call \`useStorage\` again after \`.remove()\`. The binding is released by its lifecycle: each call holds a refcount that the calling component's (owner scope's) disposal releases, and the entry plus the cross-tab listener go away with the last holder. A call made outside any component holds the key for the page.
 - Evolving the stored shape without \`version\` + \`migrate\` — a user with the OLD shape on disk loads it as-is (or \`onError\`/default if it no longer parses). Bump \`version\` and provide \`migrate\` to transform the old shape; a pre-versioning value is migrated as version \`0\`.
 - Assuming a \`.set()\` that exceeds quota throws — the in-memory signal always updates; the \`setItem\` failure is routed to \`onError\` (a notification) instead of throwing. Provide \`onError\` to surface quota problems to the user. A FULL storage stays readable: the value stored before the quota ran out is what \`useStorage\` returns on the next load, and \`.remove()\` still deletes (#4812). \`onError\` fires on EVERY failed write, so a permanently unwritable storage (legacy Safari private mode, quota 0) reports each \`.set()\` — throttle user-facing notifications.`,
@@ -8308,7 +8313,7 @@ const direction = i18n.dir() // current locale; reactive inside JSX / effects
     example: `localeDirection('ar-EG') // "rtl"
 localeDirection('en')    // "ltr"
 useHead(() => ({ htmlAttrs: { dir: localeDirection(locale()) } }))`,
-    notes: 'The writing direction of a locale tag, without an instance: the function behind `i18n.dir(tag)`. `"rtl"` for Arabic, Hebrew, Persian, Urdu and the other right-to-left scripts, otherwise `"ltr"`; an explicit script subtag wins (`az-Arab` → rtl, `ku-Latn` → ltr), and a malformed tag is judged by its first subtag. Pure, never throws, no reactivity. Available from both `@pyreon/i18n` and `@pyreon/i18n/core`. `@pyreon/zero` uses it for `<html dir>`. See also: dir. Added in the next release (not published yet).',
+    notes: 'The writing direction of a locale tag, without an instance: the function behind `i18n.dir(tag)`. `"rtl"` for Arabic, Hebrew, Persian, Urdu and the other right-to-left scripts, otherwise `"ltr"`; an explicit script subtag wins (`az-Arab` → rtl, `ku-Latn` → ltr), and a malformed tag is judged by its first subtag. Pure, never throws, no reactivity. Available from both `@pyreon/i18n` and `@pyreon/i18n/core`. `@pyreon/zero` uses it for `<html dir>`. See also: dir. Added in v0.60.0.',
     mistakes: '- Building your own list of RTL languages — it misses scripts (`az-Arab`, `pa-Arab`) and languages whose script decides (`ku` is ltr in Latin, rtl in Arabic); this reads the CLDR likely script',
   },
 
@@ -11117,10 +11122,10 @@ function Counter() {
     example: `migrate_pyreon({ code: \`
 const count = signal(0)
 count(1)                                       // → count.set(1)
-const list = <For each={a} key={k}>{…}</For>   // → <For each={a} by={k}>
+const list = <For each={a} key={(i) => i.id}>{…}</For>   // → <For each={a} by={(i) => i.id}>
 const node = (x as unknown as VNodeChild)      // → x
 \` })`,
-    notes: 'The Pyreon → correct-Pyreon codemod (parallel to `migrate_react`). Auto-fixes ONLY the mechanically-safe footguns `validate` / `explain_reactivity` flag — `sig(v)` → `sig.set(v)`, `<For key={k}>` → `<For by={k}>`, and dropping `x as unknown as VNodeChild` — and returns every OTHER detected footgun (props-destructured, on-click-undefined, raw-add-event-listener, …) as a manual-fix list. This is what makes those three `detectPyreonPatterns` codes report `fixable: true`; a conservative codemod (span-based, idempotent, non-overlapping) that never mangles code, so an agent can apply the result verbatim. See also: validate, explain_reactivity, migrate_react.',
+    notes: 'The Pyreon → correct-Pyreon codemod (parallel to `migrate_react`). Auto-fixes ONLY the mechanically-safe footguns `validate` / `explain_reactivity` flag — `sig(v)` → `sig.set(v)`, `<For key={k}>` → `<For by={k}>`, and dropping `x as unknown as VNodeChild` — and returns every OTHER detected footgun (props-destructured, on-click-undefined, raw-add-event-listener, …) as a manual-fix list. It changes a `signal`, `<For>` or `VNodeChild` that the code imports from Pyreon, or that it neither imports nor declares, since a snippet often comes without its imports; one from another package or of the code itself stays. The change keeps what the rest does and a second run changes nothing, so an agent can apply the result verbatim. See also: validate, explain_reactivity, migrate_react.',
     mistakes: `- Expecting it to fix everything \`validate\` flags — only the three mechanically-safe codes are auto-fixed; the rest (props-destructured, on-click-undefined, raw-add-event-listener, date-math-random-id) need human judgement and come back in \`remaining\`.
 - Running it as a formatter — it only rewrites the flagged footgun spans; whitespace / style elsewhere is untouched (pair with your formatter).
 - Skipping \`validate\` afterwards — \`migrate_pyreon\` clears the mechanical footguns, but re-run \`validate\` to confirm the \`remaining\` (human) issues are addressed.`,
@@ -11326,7 +11331,7 @@ get_changelog({ package: '@pyreon/router', since: '0.12.0' })`,
 
 audit_islands({ json: true })
 // → machine-readable { root, findings: [...], summary: {...} }`,
-    notes: `Project-wide cross-file islands audit (PR C of the islands DX roadmap). Walks \`packages/\` + \`examples/\` and runs five detectors that auto-registry can\\'t reach (manual \`hydrateIslands({...})\` for non-Vite consumers / library authors) AND PR G\\'s per-file \`island-never-with-registry-entry\` detector misses (it only catches the same-file shape): \`duplicate-name\`, \`never-with-registry-entry\`, \`registry-mismatch\`, \`nested-island\`, \`dead-island\`. Each finding ships with file path + line/column + actionable fix suggestion. Companion to the \`pyreon doctor --only islands-audit\` CLI flag (same scanner, same five detectors). Run before merging an island PR; CI gate by piping \`--json\` and grepping \`findings.length > 0\`. See also: audit_test_environment, get_anti_patterns.`,
+    notes: `Project-wide cross-file islands audit. Walks \`packages/\` + \`examples/\` and runs five detectors that auto-registry can\\'t reach (manual \`hydrateIslands({...})\` for non-Vite consumers / library authors) AND PR G\\'s per-file \`island-never-with-registry-entry\` detector misses (it only catches the same-file shape): \`duplicate-name\`, \`never-with-registry-entry\`, \`registry-mismatch\`, \`nested-island\`, \`dead-island\`. Each finding ships with file path + line/column + actionable fix suggestion. Companion to the \`pyreon doctor --only islands-audit\` CLI flag (same scanner, same five detectors). Run before merging an island PR; CI gate by piping \`--json\` and grepping \`findings.length > 0\`. See also: audit_test_environment, get_anti_patterns.`,
     mistakes: `- Running outside a project that uses islands — the audit walks \`packages/\` + \`examples/\` from \`process.cwd()\`. A project with zero \`island()\` declarations returns an empty findings array (not an error).
 - Treating \`registry-mismatch\` as a hard error in auto-registry apps — it only fires for MANUAL \`hydrateIslands({ ... })\` calls. Apps using \`hydrateIslandsAuto()\` (Vite plugin default) won't see this finding even if they'd be vulnerable to the same drift in a manual setup.
 - Expecting \`dead-island\` to catch every never-used island — the detector tracks static imports of the loader path. Dynamic-import chains routed through a registry indirection may not be statically traceable; verify by source-grepping the loader path before deleting.
@@ -13779,7 +13784,7 @@ export const getStaticPaths: GetStaticPaths<{ slug: string }> = async () => {
   const posts = await db.query('SELECT slug FROM posts WHERE published = true')
   return posts.map((p) => ({ params: { slug: p.slug } }))
 }`,
-    notes: 'Per-route export type for dynamic-route enumeration at SSG build time (PR A of the SSG roadmap). Route files at `src/routes/posts/[id].tsx` export `getStaticPaths` returning the concrete param values; the SSG plugin expands the URL pattern (`/posts/:id` × `[1, 2, 3]` → `/posts/1`, `/posts/2`, `/posts/3`). Sync or async return; errors during enumeration land in `PrerenderResult.errors` without aborting other routes. Catch-all routes (`[...slug].tsx`) work via `{ params: { slug: "a/b" } }` → `/blog/a/b`. See also: zero, I18nRoutingConfig.',
+    notes: 'Per-route export type for dynamic-route enumeration at SSG build time. Route files at `src/routes/posts/[id].tsx` export `getStaticPaths` returning the concrete param values; the SSG plugin expands the URL pattern (`/posts/:id` × `[1, 2, 3]` → `/posts/1`, `/posts/2`, `/posts/3`). Sync or async return; errors during enumeration land in `PrerenderResult.errors` without aborting other routes. Catch-all routes (`[...slug].tsx`) work via `{ params: { slug: "a/b" } }` → `/blog/a/b`. See also: zero, I18nRoutingConfig.',
     mistakes: `- Returning param values as numbers instead of strings (\`{ id: 1 }\` instead of \`{ id: '1' }\`) — URL segments are always strings; the type enforces this but a runtime cast (\`as any\`) silently produces wrong paths
 - Forgetting to handle the no-i18n vs i18n cardinality — with \`zero({ i18n })\` the cross-product is \`paths × locales\`; a 100-path enumerator with 3 locales produces 300 dist files. Pair with \`ssg.concurrency\` to avoid serial-render blowup
 - Throwing in \`getStaticPaths\` and expecting the build to stop there — the other routes are still rendered, every error is printed, and a build without a server then ends with a non-zero exit code. \`ssg.onPathError\` is not called for it: catch the error inside \`getStaticPaths\` to build the pages you can list
@@ -13809,7 +13814,7 @@ await vercelAdapter().revalidate?.('/posts/123')
 // src/routes/api/cleanup.ts → export const schedule = '0 3 * * *'
 plugins: [pyreon(), zero({ mode: 'ssr', adapter: vercelAdapter() })] // ssr-edge.func + config.json crons
 plugins: [pyreon(), zero({ mode: 'ssr', adapter: denoAdapter() })]   // Deno.serve runner, Deno.cron`,
-    notes: `Deployment adapter contract. \`build()\` is auto-invoked by SSG's \`closeBundle\` AFTER the path render loop (PR J) and writes platform-specific routing config: Vercel emits \`.vercel/output/config.json\`; Cloudflare emits \`_routes.json\` with zero-function \`exclude: ['/*']\`; Netlify emits \`netlify.toml\` with \`publish = '.'\` + asset cache headers. \`revalidate(path)\` asks the host to serve a page fresh and answers \`{ accepted }\`: Vercel POSTs to the app's own \`revalidateHandler\`, Cloudflare purges the edge cache, Netlify triggers a Build Hook. Every adapter writes the security headers of static files for its host (\`_headers\`, or the Vercel output). Static / node / bun / deno have nothing to ask (\`accepted: false\`). \`capabilities\` declares what the target can deploy beyond one Node function: per-route \`export const runtime = 'edge'\` (vercel \`ssr-edge.func\`, netlify edge function, cloudflare natively), whole-app edge (\`vercelAdapter({ runtime: 'edge' })\`, \`netlifyAdapter({ edge: true })\`, \`denoAdapter()\`), and API-route \`export const schedule\` crons (vercel \`crons\`, netlify scheduled functions, \`Deno.cron\`, node/bun \`{ scheduler: true }\`). \`selfContained: true\` bundles the server's npm packages, for a host that gets only the build output (vercel). A declaration the adapter cannot honour FAILS the build naming the file; the edge bundle is asserted free of \`node:*\` imports. See also: zero, createServer, vercelAdapter.`,
+    notes: `Deployment adapter contract. \`build()\` is auto-invoked by SSG's \`closeBundle\` AFTER the path render loop and writes platform-specific routing config: Vercel emits \`.vercel/output/config.json\`; Cloudflare emits \`_routes.json\` with zero-function \`exclude: ['/*']\`; Netlify emits \`netlify.toml\` with \`publish = '.'\` + asset cache headers. \`revalidate(path)\` asks the host to serve a page fresh and answers \`{ accepted }\`: Vercel POSTs to the app's own \`revalidateHandler\`, Cloudflare purges the edge cache, Netlify triggers a Build Hook. Every adapter writes the security headers of static files for its host (\`_headers\`, or the Vercel output). Static / node / bun / deno have nothing to ask (\`accepted: false\`). \`capabilities\` declares what the target can deploy beyond one Node function: per-route \`export const runtime = 'edge'\` (vercel \`ssr-edge.func\`, netlify edge function, cloudflare natively), whole-app edge (\`vercelAdapter({ runtime: 'edge' })\`, \`netlifyAdapter({ edge: true })\`, \`denoAdapter()\`), and API-route \`export const schedule\` crons (vercel \`crons\`, netlify scheduled functions, \`Deno.cron\`, node/bun \`{ scheduler: true }\`). \`selfContained: true\` bundles the server's npm packages, for a host that gets only the build output (vercel). A declaration the adapter cannot honour FAILS the build naming the file; the edge bundle is asserted free of \`node:*\` imports. See also: zero, createServer, vercelAdapter.`,
     mistakes: `- Calling \`adapter.revalidate(path)\` without the platform's env vars set (e.g. \`VERCEL_DEPLOYMENT_URL\` + \`PYREON_REVALIDATE_SECRET\`) — returns \`{ accepted: false }\` and warns once, in production too. The webhook is a no-op without credentials
 - Expecting \`nodeAdapter\` / \`bunAdapter\` to emit platform routing config under SSG — they write only \`_headers\` (no platform routing to configure). Use vercel/cloudflare/netlify if you need a routing config emitted
 - Setting \`mode: 'ssg'\` + \`adapter: vercelAdapter()\` and ALSO writing \`.vercel/output/config.json\` manually — the adapter overwrites it. Pick one source of truth
@@ -14002,7 +14007,7 @@ createServer({
   'zero/netlifyAdapter': {
     signature: 'function netlifyAdapter(): Adapter',
     example: `plugins: [pyreon(), zero({ mode: 'ssg', adapter: netlifyAdapter() })]`,
-    notes: `Netlify adapter. SSG branch emits \`netlify.toml\` with \`publish = "."\` + \`Cache-Control\` headers for \`/assets/*\`. PR B's \`dist/_redirects\` covers loader-thrown redirects (Netlify reads the file natively). ISR \`revalidate(path)\` POSTs to a Build Hook URL with \`trigger_title=revalidate:<path>\` for audit-log traceability (Netlify queues a full-site partial rebuild — no per-page ISR API). See also: Adapter, zero.`,
+    notes: 'Netlify adapter. SSG branch emits `netlify.toml` with `publish = "."` + `Cache-Control` headers for `/assets/*`. `dist/_redirects` covers loader-thrown redirects (Netlify reads the file natively). ISR `revalidate(path)` POSTs to a Build Hook URL with `trigger_title=revalidate:<path>` for audit-log traceability (Netlify queues a full-site partial rebuild — no per-page ISR API). See also: Adapter, zero.',
   },
 
   'zero/seoPlugin': {
@@ -14010,15 +14015,15 @@ createServer({
     example: `seoPlugin({
   sitemap: {
     origin: 'https://example.com',
-    useSsgPaths: true,      // PR F — auto-detect SSG paths
-    hreflang: true,         // PR K — auto-detect i18n + emit cross-refs
+    useSsgPaths: true,      // the pages that the build wrote
+    hreflang: true,         // each page names its other languages
   },
   robots: { sitemap: 'https://example.com/sitemap.xml' },
 })`,
-    notes: `SEO plugin — emits \`sitemap.xml\`, \`robots.txt\`, JSON-LD, and hreflang cross-references. \`sitemap.useSsgPaths: true\` auto-detects from SSG output manifest (paths from \`getStaticPaths\` × locale variants flow in automatically). \`sitemap.hreflang: true\` auto-detects i18n config from the SSG manifest → clusters per-locale URLs into ONE \`<url>\` with \`<xhtml:link rel='alternate' hreflang>\` siblings + \`x-default\` entry. \`sitemap.trailingSlash: 'always' | 'never' | 'preserve'\` (default \`'preserve'\`) controls non-root \`<loc>\` slashes — set \`'always'\` for hosts that 301 \`/path\` → \`/path/\` (GitHub Pages, directory-style Netlify/Cloudflare Pages) so the sitemap doesn't emit redirect-triggering URLs. The app's \`base\` is added to \`origin\`, unless \`origin\` ends with it already. Falls back to fs-router walk when SSG manifest is absent. See also: aiPlugin, zero.`,
+    notes: `SEO plugin — emits \`sitemap.xml\`, \`robots.txt\`, JSON-LD, and hreflang cross-references. \`sitemap.useSsgPaths: true\` auto-detects from SSG output manifest (paths from \`getStaticPaths\` × locale variants flow in automatically). \`sitemap.hreflang: true\` takes the languages from \`zero({ i18n })\` → clusters per-locale URLs into ONE \`<url>\` with \`<xhtml:link rel='alternate' hreflang>\` siblings + \`x-default\` entry. \`sitemap.trailingSlash: 'always' | 'never' | 'preserve'\` (default \`'preserve'\`) controls non-root \`<loc>\` slashes — set \`'always'\` for hosts that 301 \`/path\` → \`/path/\` (GitHub Pages, directory-style Netlify/Cloudflare Pages) so the sitemap doesn't emit redirect-triggering URLs. The app's \`base\` is added to \`origin\`, unless \`origin\` ends with it already. Falls back to fs-router walk, in every language of \`zero({ i18n })\`, when SSG manifest is absent. \`sitemap.exclude: ['/admin']\` leaves the page out in every language. See also: aiPlugin, zero.`,
     mistakes: `- Setting \`useSsgPaths: true\` in non-SSG mode — silently falls back to fs-router walk (no SSG manifest to read). Same effect as omitting the flag
 - Setting \`hreflang: true\` without \`zero({ i18n })\` — emits a plain single-URL sitemap (no clustering). Configure i18n on zero() to activate hreflang
-- Expecting \`hreflang: I18nRoutingConfig\` (explicit form) to override the SSG manifest's i18n config — explicit wins, but typically the auto-detect is the right shape. Use explicit only if you want a different locale set in the sitemap than in routing`,
+- Passing \`hreflang: I18nRoutingConfig\` (explicit form) for the languages that \`zero({ i18n })\` has already — explicit wins, but typically \`true\` is the right shape. Use explicit only if you want a different locale set in the sitemap than in routing`,
   },
 
   'zero/aiPlugin': {
@@ -14042,7 +14047,7 @@ export const og: OgImage<{ title: string }> = ({ data }) => (
 - Omitting \`routeOg.siteUrl\` for SSG — most crawlers (Facebook, LinkedIn, Slack) need an ABSOLUTE og:image URL; without it the build-time tag is root-relative
 - Expecting \`vite dev\` to serve \`/_zero/og/…\` — the image is produced by the build / production server; preview with a build
 - Setting og:image via \`useHead\` AND exporting \`og\` — the explicit tag wins and nothing is injected
-- Installing \`sharp\` as a dev dependency for an SSR or ISR route: the running server draws its image, and an install for production leaves dev dependencies out. Use \`bun add sharp\``,
+- Installing \`sharp\` as a dev dependency for an SSR or ISR route: the running server draws its image, and an install for production leaves dev dependencies out. Install it as a normal dependency`,
   },
 
   'zero/registerServiceWorker': {
@@ -14604,7 +14609,7 @@ import hero from './images/hero.jpg?optimize'
     notes: `Vite plugin that transforms image imports with \`?optimize\` / \`?component\` / \`?raw\` query params into optimized responsive images at build time. Generates multiple widths, modern formats (WebP by default; AVIF too when \`formats\` lists it), tiny blur placeholders (base64 inline), and outputs optimized images to the build directory. Automatically wired by \`zero({ image: {} })\` — you typically don't need to add it manually to vite.config. In dev, uses \`/@fs/\` URLs; in build, emits assets and bakes the descriptor (src, srcset, width, height, placeholder, formats) into the JS module. See also: Image, ProcessedImage, ImagePluginConfig.`,
     mistakes: `- Forgetting \`{ eager: true }\` on glob-based image registries — async imports return Promises, not descriptors
 - Misconfiguring widths (e.g., widths larger than the source) — plugin still generates them, wasting build time and space
-- Not installing sharp (bun add -D sharp) — the plugin warns and falls back to copying unoptimized images, silently losing srcset/formats
+- Not installing sharp (a dev dependency is enough) — the plugin warns and falls back to copying unoptimized images, silently losing srcset/formats
 - Tuning per-format quality without understanding codec tolerances — AVIF tolerates 55 where WebP needs 75 for the same perceived quality
 - Mixing CDN mode (\`cdn\` provider set) with local processing expectations — CDN mode ships the original image and rewrites the URLs; sizes and formats come from the CDN, which has to fetch the original from your deployed app`,
   },
@@ -14900,7 +14905,7 @@ const xml = generateRssFeed({
   // <gen-docs:api-reference:start @pyreon/zero-content>
 
   'zero-content/defineConfig': {
-    signature: `defineConfig(config: Omit<ContentConfig, 'collections'> & { collections?: ContentConfig['collections'] }): ContentConfig`,
+    signature: `defineConfig<TSchemas>(config: Omit<ContentConfig, 'collections'> & { collections?: { [K in keyof TSchemas]: CollectionDefinition<TSchemas[K]> } }): ContentConfig & { collections: { [K in keyof TSchemas]: CollectionDefinition<TSchemas[K]> } }`,
     example: `// content.config.ts — BYO validator (zod / valibot / arktype / typia)
 import { defineConfig, defineCollection } from '@pyreon/zero-content'
 import { z } from 'zod'
@@ -16837,7 +16842,7 @@ expectForm(form).toHaveValues({ email: 'ada@lovelace.dev' })`,
     example: `const ui = withTheme({ theme })
 const { getByRole } = render(<Button state="primary">Go</Button>, { wrap: [ui] })
 ui.setMode('dark') // same element, new classes`,
-    notes: `\`<PyreonUI theme mode>\` around the tree under test, for the \`wrap\` list of \`render()\`, so rocketstyle / styler / ui-components resolve a real theme. \`setMode('dark')\` flips the mode reactively: components re-style in place, no remount. Import from \`@pyreon/testing/ui\` (optional peer \`@pyreon/ui-core\`). See also: expectComputedStyle, render. Added in the next release (not published yet).`,
+    notes: `\`<PyreonUI theme mode>\` around the tree under test, for the \`wrap\` list of \`render()\`, so rocketstyle / styler / ui-components resolve a real theme. \`setMode('dark')\` flips the mode reactively: components re-style in place, no remount. Import from \`@pyreon/testing/ui\` (optional peer \`@pyreon/ui-core\`). See also: expectComputedStyle, render. Added in v0.60.0.`,
     mistakes: `- Omitting \`theme\` at the root — PyreonUI falls back to \`{}\`, so styled components see theme fields as \`undefined\` (no crash, wrong styles). Pass a real theme for style assertions.
 - Expecting \`setMode\` to remount — it flips a signal; element identity is preserved (assert on the SAME node).
 - Nesting a second PyreonUI in \`ui\` with its own mode — the inner provider wins for its subtree; \`setMode\` only drives the one from \`withTheme\`.`,
@@ -16861,7 +16866,7 @@ ui.setMode('dark') // same element, new classes`,
 render(null, { wrap: [app] })
 expectRouter(app.router).toBeAt('/posts/:id')
 await app.navigate('/posts/2')`,
-    notes: `\`<RouterProvider>\` around the tree under test, with a router that has SETTLED at \`route\` (default \`'/'\`): lazy route components are loaded and the matched chain's loaders have run, so the first render shows final content (\`useLoaderData()\` populated, no loading fallbacks). That is why it is async. The router is in \`'memory'\` mode by default: it keeps its own entry stack and never reads or writes the page URL, so no navigation leaks between tests through \`location\`; pass \`mode: 'hash' | 'history'\` to test code that reads the URL. With your own \`router\`, \`route\` defaults to the URL that router is at, and another one throws. \`render(null, …)\` mounts the routes alone (a bare \`<RouterView/>\`); the router is destroyed with the tree. \`navigate(path)\` = \`router.push\`: resolves with a \`NavigationResult\` AFTER guards + loaders + DOM commit. See also: expectRouter, render. Added in the next release (not published yet).`,
+    notes: `\`<RouterProvider>\` around the tree under test, with a router that has SETTLED at \`route\` (default \`'/'\`): lazy route components are loaded and the matched chain's loaders have run, so the first render shows final content (\`useLoaderData()\` populated, no loading fallbacks). That is why it is async. The router is in \`'memory'\` mode by default: it keeps its own entry stack and never reads or writes the page URL, so no navigation leaks between tests through \`location\`; pass \`mode: 'hash' | 'history'\` to test code that reads the URL. With your own \`router\`, \`route\` defaults to the URL that router is at, and another one throws. \`render(null, …)\` mounts the routes alone (a bare \`<RouterView/>\`); the router is destroyed with the tree. \`navigate(path)\` = \`router.push\`: resolves with a \`NavigationResult\` AFTER guards + loaders + DOM commit. See also: expectRouter, render. Added in v0.60.0.`,
     mistakes: `- Not awaiting \`withRouter\` — it is ASYNC (the lazy components and loaders of the first route run before the mount); without \`await\` the \`wrap\` list holds a Promise.
 - Not awaiting \`navigate()\` — assertions race the guards/loaders pipeline; the promise resolves only after the DOM committed.
 - Ignoring the \`NavigationResult\` — \`'cancelled'\` (guard/blocker refused) and \`'superseded'\` (a newer navigation won) resolve WITHOUT an error; assert the result when the test depends on the navigation landing.
@@ -16888,7 +16893,7 @@ expectRouter(router).notToBeAt('/login')`,
 const { getByText } = render(<Nav />, { wrap: [i18n] })
 i18n.setLocale('cs')
 getByText(i18n.t('home')) // 'Domů'`,
-    notes: '`<I18nProvider>` around the tree under test, for the `wrap` list of `render()`: pass what `createI18n` takes (`locale` + `messages`), or your own instance as `{ i18n }`. It carries the instance, a bound `t()` for assertions, and `setLocale()`: a locale change is reactive (translated text patches in place, no remount). Import from `@pyreon/testing/i18n` (optional peer `@pyreon/i18n`). See also: render. Added in the next release (not published yet).',
+    notes: '`<I18nProvider>` around the tree under test, for the `wrap` list of `render()`: pass what `createI18n` takes (`locale` + `messages`), or your own instance as `{ i18n }`. It carries the instance, a bound `t()` for assertions, and `setLocale()`: a locale change is reactive (translated text patches in place, no remount). Import from `@pyreon/testing/i18n` (optional peer `@pyreon/i18n`). See also: render. Added in v0.60.0.',
     mistakes: `- Passing neither \`locale\` nor \`i18n\` — throws; the provider needs an instance.
 - Async \`loader\`-based namespaces — \`withI18n\` does not await \`loadNamespace\`; \`await i18n.i18n.loadNamespace(...)\` yourself (or use static \`messages\`, the test-friendly path).
 - Asserting via a stale string after \`setLocale\` — assert through the bound \`t()\` (it reads the CURRENT locale) or re-query the DOM.`,
@@ -16912,7 +16917,7 @@ await findToast(/synced/)   // async producer`,
 query.client.setQueryData(['todos'], [{ id: 1, title: 'write tests' }])
 const { findByText } = render(<Todos />, { wrap: [query] })
 await findByText('write tests')`,
-    notes: '`<QueryClientProvider>` around the tree under test, for the `wrap` list of `render()`, with a FRESH ISOLATED client per call (the TanStack testing convention): `retry: false` for queries AND mutations (failures fail NOW instead of retry-looping past the test timeout) + `gcTime: Infinity` (no GC timers keeping the process alive). Seed and read through its `client`. `createTestQueryClient(config)` builds the same client with your `defaultOptions` merged OVER the test defaults. Import from `@pyreon/testing/query` (optional peer `@pyreon/query`). See also: render. Added in the next release (not published yet).',
+    notes: '`<QueryClientProvider>` around the tree under test, for the `wrap` list of `render()`, with a FRESH ISOLATED client per call (the TanStack testing convention): `retry: false` for queries AND mutations (failures fail NOW instead of retry-looping past the test timeout) + `gcTime: Infinity` (no GC timers keeping the process alive). Seed and read through its `client`. `createTestQueryClient(config)` builds the same client with your `defaultOptions` merged OVER the test defaults. Import from `@pyreon/testing/query` (optional peer `@pyreon/query`). See also: render. Added in v0.60.0.',
     mistakes: `- Sharing one client across tests — cache state (and error state) bleeds; call \`withQueryClient()\` per test.
 - Expecting retries — the test client sets \`retry: false\`; a test that EXERCISES retry behavior passes \`createTestQueryClient({ defaultOptions: { queries: { retry: 2 } } })\`.
 - Seeding AFTER \`render()\` with \`staleTime: 0\` and asserting no refetch — an already-mounted observer may have a fetch in flight; seed \`client\` before the render.`,

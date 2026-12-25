@@ -1,6 +1,6 @@
 {
   "name": "@pyreon/router",
-  "version": "0.59.1",
+  "version": "0.60.1",
   "description": "Official router for Pyreon",
   "homepage": "https://github.com/pyreon/pyreon/tree/main/packages/core/router#readme",
   "bugs": {

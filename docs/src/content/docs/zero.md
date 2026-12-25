@@ -145,7 +145,7 @@ export default {
 | `security`   | `false \| { frame?, csp?, hsts?, headers? }`                                  | on      | Security headers of every answer and static file — see **[Security Headers](#security-headers)** |
 | `compression`| `false \| { threshold?, encodings? }`                                         | on      | Compression of the server's answers and, on node and bun, of static files — see **[Compression](#compression)** |
 | `serverIslands` | `boolean` | auto | Whether the [islands-only](#islands-only-pages-export-const-hydrate-islands) client ships server-island support. Unset, zero keeps it when the app's source or a dependency that depends on `@pyreon/server`/`@pyreon/zero` imports `serverIsland`, and compiles it out otherwise; a server island the scan cannot see (reached through a dynamic import) fails its page's render with a `[Pyreon]` error naming this option. `true` always keeps it |
-| `users` | `true` | auto | Whether the build carries what [signing a user out](/docs/guides/signing-out) needs. Unset, the build keeps it when the app's source or a package it depends on uses `resetScope`, `<UserScope>` or `perUser`, zero's sessions or `@pyreon/auth`, when a module federation shares a `@pyreon/*` package, and whenever it cannot tell; otherwise it compiles it out. If `resetScope` or `<UserScope>` ends up in the finished files all the same (from generated code, a file outside the project, or a dependency that does not list the `@pyreon/*` package it uses), or a file loads a `@pyreon/*` package from outside the build, the build fails with a `[Pyreon]` error naming this option. `true` always keeps it |
+| `users` | `true` | auto | Whether the build carries what [signing a user out](/docs/guides/signing-out) needs. Unset, the build keeps it when the app's source or a package it depends on uses `resetScope`, `<UserScope>` or `perUser`, zero's sessions or a sign-in of `@pyreon/auth` (`createAuth`, `useOidc`), when a module federation shares a `@pyreon/*` package, and whenever it cannot tell; otherwise it compiles it out. If `resetScope` or `<UserScope>` ends up in the finished files all the same (from generated code, a file outside the project, or a dependency that does not list the `@pyreon/*` package it uses), or a file loads a `@pyreon/*` package from outside the build, the build fails with a `[Pyreon]` error naming this option. `true` always keeps it |
 | `adapter`    | `"node" \| "bun" \| "deno" \| "static" \| "vercel" \| "cloudflare" \| "netlify" \| Adapter` | auto     | Deployment adapter (name or constructed instance, e.g. `adapter: vercelAdapter()`). When unset, the build platform is auto-detected from its env (`VERCEL` / `NETLIFY` / `CF_PAGES`) and that adapter is used — local/self-hosted builds default to `"node"` |
 | `base`       | `string`                                                                      | `"/"`   | Base URL path — single source of truth (see [Base Path](#base-path)) |
 | `i18n`       | `I18nRoutingConfig`                                                           | —       | Locale-prefixed route duplication at build (see **[SSG → i18n](/docs/ssg#i18n-localized-routes)**) AND request-time locale negotiation at the site root, in dev and production alike (`detectLocale`, `cookieName`) — see **[i18n](#i18n)** |
@@ -446,7 +446,7 @@ export const hydrate = 'islands' // "islands" | "app"
 // SSG-only: enumerate concrete params for a dynamic route
 export const getStaticPaths = () => [{ params: { id: 'a' } }, { params: { id: 'b' } }]
 
-// SSG/ISR: build-time revalidate interval (seconds, or `false` for never)
+// ISR: for how many seconds the cached page is fresh (0: never cached, false: until you revalidate it)
 export const revalidate = 60
 
 // Loader cache controls
@@ -1650,11 +1650,25 @@ The standalone form (`import { seoPlugin } from '@pyreon/zero/seo'` + a separate
 
 **`lastmod`.** Set `sitemap: { lastmod: 'build-time' }` to stamp every entry with the build date (`YYYY-MM-DD`), or pass an explicit ISO date. Per-entry `additionalPaths[].lastmod` always wins. `'build-time'` is the honest automated choice — file mtimes are unreliable in CI (a git checkout stamps checkout time on every file), so "when did this deploy happen" is the strongest truthful freshness signal.
 
-**`exclude`.** A string entry drops that path and everything under it on a segment boundary (`'/blog'` drops `/blog` and `/blog/post`, not `/blogroll`). To drop one page but keep its children, pass a RegExp: `exclude: [/^\/why$/]` drops `/why` and keeps `/why/<id>`. Both forms apply to file-scanned routes and to `additionalPaths`. When the app has a base, name a page without it: `'/drafts'`, not `'/app/drafts'`. An `additionalPaths` entry that you write with the base is also found the way you wrote it.
+**`exclude`.** A string entry drops that path and everything under it on a segment boundary (`'/blog'` drops `/blog` and `/blog/post`, not `/blogroll`). To drop one page but keep its children, pass a RegExp: `exclude: [/^\/why$/]` drops `/why` and keeps `/why/<id>`. Both forms apply to file-scanned routes and to `additionalPaths`. When the app has a base, name a page without it: `'/drafts'`, not `'/app/drafts'`. An `additionalPaths` entry that you write with the base is also found the way you wrote it. With `zero({ i18n })` a page has one name in all languages: `'/admin'` drops `/de/admin` too, and `'/de/admin'` drops the German page only. A page whose address has no language prefix (the default language, unless the strategy is `'prefix'`) can only be dropped in all languages.
 
 **`origin` and a base.** Keep `origin: 'https://example.com'` when the app has a [`base`](#base-path): `zero({ seo, ai })` adds it to the addresses in the sitemap, the feed and `llms.txt`, so they are the same as the canonical URLs of `<Meta>`. An `origin` that ends with the base already gives the same files. A full URL in `additionalPaths` or the feed stays exactly as you write it, also when it is on another site. When you call `generateSitemap` or `generateRssFeed` yourself, include the base in `origin`.
 
-`generateSitemap(paths, config)`, `generateRobots(config)`, and `jsonLd(data)` are also exported for manual use. `seoMiddleware(config)` serves sitemap/robots in development. In SSG mode, the sitemap can be driven by the actual prerendered path set including dynamic and per-locale variants — see [SSG → Sitemap](/docs/ssg#sitemap-from-resolved-paths).
+`generateSitemap(paths, config)`, `generateRobots(config)`, and `jsonLd(data)` are also exported for manual use. In SSG mode, the sitemap can be driven by the actual prerendered path set including dynamic and per-locale variants — see [SSG → Sitemap](/docs/ssg#sitemap-from-resolved-paths).
+
+**Per request.** `seoMiddleware(config)` takes the same config and answers `/sitemap.xml`, `/robots.txt` and `/rss.xml` when they are asked for, in development and on the built server. The sitemap lists the app's routes without a param, in every language of `zero({ i18n })`; `additionalPaths` adds the others. It lists the pages behind a sign-in too, unless `exclude` names them. (The `sitemap.xml` of an SSG build with `useSsgPaths` leaves those out by itself.) When the build has a `robots.txt` or `sitemap.xml` of its own, from `public/` or `seoPlugin`, a host serves that file and does not ask the server. `hreflang: true` links the languages of a page:
+
+```ts title="src/entry-server.ts"
+import { routes } from 'virtual:zero/routes'
+import { createServer, seoMiddleware } from '@pyreon/zero/server'
+
+export default createServer({
+  routes,
+  middleware: [seoMiddleware({ sitemap: { origin: 'https://example.com' } })],
+})
+```
+
+When the app has a [`base`](#base-path), the sitemap and the feed are below it (`/app/sitemap.xml`), and so are the addresses in them. `/robots.txt` stays at the root of the site, the only place where crawlers ask for it.
 
 ## Font Optimization
 
@@ -1866,13 +1880,13 @@ export const og: OgImage<{ title: string }, { slug: string }> = ({ data, params 
 ```
 
 - **SSG paths** — rendered at **build** time to a content-hashed PNG (`dist/assets/og/<path>.<hash>.png`), and that page's `<head>` gets `og:image` + `og:image:width/height` + `twitter:card`. The loader data is the value the page itself rendered with (loaders run once per path).
-- **SSR / ISR routes** — served at request time from `/_zero/og/<path>.png` (auto-mounted by `createServer`), and the rendered page carries the matching **absolute** `og:image` (from `routeOg.siteUrl` when set, otherwise the request origin — injected per response, outside the ISR cache, so one request's `Host` never reaches another visitor). The endpoint answers `Cache-Control: public, max-age=0, s-maxage=3600, stale-while-revalidate=3600`, so a CDN caches and revalidates it (ISR at the edge; the in-process ISR cache deliberately never stores `/_zero/*` endpoints). The page's route middleware gates the image, and when the page has route middleware or the request carried a `Cookie`/`Authorization` header the image is `private, no-store` instead: a CDN would otherwise replay what one admitted request saw to everyone.
+- **SSR / ISR routes** — served at request time from `/_zero/og/<path>.png` (auto-mounted by `createServer`), and the rendered page carries the matching **absolute** `og:image` (from `routeOg.siteUrl` when set, otherwise the request origin — injected per response, outside the ISR cache, so one request's `Host` never reaches another visitor). The endpoint answers `Cache-Control: public, max-age=0, s-maxage=3600, stale-while-revalidate=3600`, so a CDN caches and revalidates it (ISR at the edge; the in-process ISR cache deliberately never stores `/_zero/*` endpoints). The page's route middleware gates the image, and when the page has route middleware or the request carried a `Cookie`/`Authorization` header the image is `private, no-store` instead: a CDN would otherwise replay what one admitted request saw to everyone. When 100 requests wait for their card already, or one has waited for ten seconds, the answer is 503 with `Retry-After`.
 - An explicit `og:image` (from `useHead`/`<Meta>`) always wins — nothing is injected over it.
 - The `og` export is referenced **only** from the server graph (the SSG sub-build and the SSR bundle), via a lazy import — it never reaches the client bundle.
 
 Tune with `zero({ routeOg: { width, height, siteUrl } })` (defaults 1200×630). Set `siteUrl` (for SSG builds it is required for an absolute URL, and for SSR/ISR it pins the origin instead of trusting the request's `Host`): most crawlers (Facebook, LinkedIn, Slack) require an **absolute** `og:image` URL, and without it the build-time tag is root-relative.
 
-Constraints, stated plainly: the rasterizer is **sharp** (optional peer — a route with `og` fails the build with a `[Pyreon]` install hint when it is missing). Install it with `bun add sharp`, not as a dev dependency: the image of an SSR or ISR route is drawn on the running server, and an install for production leaves dev dependencies out. sharp renders SVG through librsvg, so the card must have an `<svg>` root; HTML elements and `<foreignObject>` are not laid out, and text wrapping is manual (`<tspan>`). Fonts resolve on the build/server machine, as above. Not served by `vite dev` — preview it with a build.
+Constraints, stated plainly: the rasterizer is **sharp** (optional peer — a route with `og` fails the build with a `[Pyreon]` install hint when it is missing). Install it with `bun add sharp`, not as a dev dependency: the image of an SSR or ISR route is drawn on the running server, and an install for production leaves dev dependencies out. sharp renders SVG through librsvg, so the card must have an `<svg>` root; HTML elements and `<foreignObject>` are not laid out, and text wrapping is manual (`<tspan>`). A text may hold any character; one text is cut at 500 characters, all texts of a card together at 2,000, and a card has at most 30 emoji. Fonts resolve on the build/server machine, as above. Not served by `vite dev` — preview it with a build.
 
 ## Progressive Web App
 

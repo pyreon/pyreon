@@ -66,11 +66,13 @@ const pageHost: AddressHost = {
     },
     subscribe: _onPopstate,
   },
+  /* v8 ignore next — only `whenOver` subscribes, and `flush` calls it only while `_busy()` is not 0: here it is always 0. */
   _loadingSignal: { subscribe: () => () => {} },
   _busy: () => 0,
   push: (path) => write('pushState', null, path),
   // The entry stays, and so does its state: it belongs to whoever made it (#4388).
   replace: (path) => write('replaceState', history.state, path),
+  /* v8 ignore next — `flush` calls it for a navigation that rejects, and returns before that: `push` and `replace` here give none. */
   _reportFailure: () => {},
 }
 
