@@ -1,5 +1,13 @@
 # @pyreon/flow
 
+## 0.60.1
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @pyreon/core@0.60.1
+  - @pyreon/primitives@0.60.1
+
 ## 0.60.0
 
 ### Minor Changes

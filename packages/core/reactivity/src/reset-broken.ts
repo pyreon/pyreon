@@ -145,7 +145,7 @@ function forget(...parts: (PagePart | null | undefined)[]): void {
   if (broken.size === 0) _b.w = null
 }
 
-/** Call it once: from now on every error of an update is heard here first. */
+/** From now on every error of an update is heard here first. Calling it again changes nothing. */
 export function hearErrors(): void {
   // Not on a server: nothing is shown there, and nobody ends what a request made.
   if (isClient) _b.t = computedThrew

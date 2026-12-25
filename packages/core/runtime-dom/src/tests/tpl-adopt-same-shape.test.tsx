@@ -128,11 +128,12 @@ describe('what the short compare takes, the full verify takes, with the same res
   const PARTS = ['', 'a', 'x', ' ', '<b>x</b>', '<b></b>', '<b> </b>', '<i>y</i>', '<!--$-->v<!--/$-->', '<!--$--><!--/$-->', '<!--$--><i>y</i><!--/$-->', '<!--k:1-->', 'b']
 
   it('over every combination of three parts', () => {
+    const threes = PARTS.flatMap((a) => PARTS.flatMap((b) => PARTS.map((c) => a + b + c)))
     let short = 0
     for (const html of TEMPLATES.filter((t) => t.startsWith('<p'))) {
       const t = tplOf(html)
-      for (const a of PARTS) for (const b of PARTS) for (const c of PARTS) {
-        const server = `<p>${a}${b}${c}</p>`
+      for (const inside of threes) {
+        const server = `<p>${inside}</p>`
         const one = targetOf(server)
         if (verdict(t, html, one) !== 'short') continue
         short++

@@ -46,7 +46,7 @@ bun add exceljs   # for render(node, 'xlsx')
 bun add pptxgenjs # for render(node, 'pptx')
 ```
 
-Each renderer imports its library lazily and throws a named, actionable error if it is missing (`[@pyreon/document] PDF renderer requires "pdfmake" package. Install it: bun add pdfmake`), so an app that never emits PDF never pays for pdfmake — in install weight or in that library's CVE surface.
+Each renderer imports its library lazily and throws a named, actionable error if it is missing (`[@pyreon/document] PDF renderer requires "pdfmake" package. Install it: bun add pdfmake (or npm/pnpm/yarn)`), so an app that never emits PDF never pays for pdfmake — in install weight or in that library's CVE surface.
 
 ## Why One Template, Many Formats?
 

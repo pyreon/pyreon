@@ -1,3 +1,4 @@
+import { detectPlain } from '@pyreon/compiler/plain'
 import type { Rule, VisitorCallbacks } from '../../types'
 import { getSpan, isDestructuring } from '../../utils/ast'
 
@@ -39,7 +40,7 @@ function getDestructuredNames(pattern: any): string[] {
   if (pattern.type !== 'ObjectPattern') return []
   const names: string[] = []
   for (const prop of pattern.properties ?? []) {
-    if (prop.type === 'ObjectProperty' && prop.key?.type === 'Identifier') {
+    if (prop.type === 'Property' && prop.key?.type === 'Identifier') {
       names.push(prop.key.name)
     }
   }
@@ -91,6 +92,9 @@ export const noPropsDestructure: Rule = {
     schema: { exemptPaths: 'string[]' },
   },
   create(context) {
+    // Plain Mode compiles a destructured prop to a live read of `props.x`;
+    // `pyreon/plain-mode-footgun` reports the patterns it has to keep.
+    if (detectPlain(context.getSourceText())) return {}
 
     let functionDepth = 0
     // oxc visitor doesn't pass `parent` to callbacks — previous

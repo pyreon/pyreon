@@ -111,7 +111,7 @@ describe('a fixed expression has the same value in every position', () => {
     for (const position of POSITIONS) {
       // `count.toString` is a member of the signal itself, `typeof count` its type.
       if (/^typeof|^count[.[]/.test(position('count'))) continue
-      const source = `const count = signal(1)\nconst a = <p title={${position('count')}}>{${position('count')}}</p>\n`
+      const source = `import { signal } from '@pyreon/reactivity'\nconst count = signal(1)\nconst a = <p title={${position('count')}}>{${position('count')}}</p>\n`
       const fixed = fix('consistent-signal-read', source)
       expect(fixed).not.toBe(source)
       expect(transformJSX(fixed, 'a.tsx').code).toBe(transformJSX(source, 'a.tsx').code)
@@ -180,15 +180,15 @@ describe('no-process-dev-gate', () => {
 
 describe('a call that should write', () => {
   const RULES = [
-    ['no-signal-call-write', 'signal(0)'],
-    ['no-storage-write-as-call', "useStorage('count', 0)"],
+    ['no-signal-call-write', 'signal(0)', "import { signal } from '@pyreon/reactivity'\n"],
+    ['no-storage-write-as-call', "useStorage('count', 0)", "import { useStorage } from '@pyreon/storage'\n"],
   ] as const
   const createSignal = () => {
     let value = 0
     return Object.assign(() => value, { set: (next: number) => void (value = next) })
   }
 
-  it.each(RULES)('%s: writes where nobody reads the result', async (rule, init) => {
+  it.each(RULES)('%s: writes where nobody reads the result', async (rule, init, head) => {
     for (const statement of [
       'count(5)',
       'if (yes) count(5)',
@@ -196,19 +196,19 @@ describe('a call that should write', () => {
       'yes ? count(5) : count(6)',
       '(count(5))',
     ]) {
-      const source = `const count = ${init}\nasync function run() { ${statement}; return count() }\n`
+      const source = `${head}const count = ${init}\nasync function run() { ${statement}; return count() }\n`
       const scope = { signal: createSignal, useStorage: createSignal, yes: true }
       expect(await run(source, scope), source).toBe(0)
       expect(await run(fix(rule, source), scope), source).toBe(5)
     }
   })
 
-  it.each(RULES)('%s: writes in an event handler', (rule, init) => {
-    const source = `const count = ${init}\nconst a = <button onClick={() => count(5)} />\n`
+  it.each(RULES)('%s: writes in an event handler', (rule, init, head) => {
+    const source = `${head}const count = ${init}\nconst a = <button onClick={() => count(5)} />\n`
     expect(fix(rule, source)).toBe(source.replace('count(5)', 'count.set(5)'))
   })
 
-  it.each(RULES)('%s: leaves the call alone where the edit does something else', (rule, init) => {
+  it.each(RULES)('%s: leaves the call alone where the edit does something else', (rule, init, head) => {
     for (const use of [
       ...POSITIONS.map((position) => `const next = async () => (${position('count(5)')})`),
       'const next = count(5)',
@@ -224,10 +224,103 @@ describe('a call that should write', () => {
       'count(((n) => n + 1) as any)',
       'count(up ? (n) => n + 1 : 5)',
       'count(next ?? ((n) => n + 1))',
+      'const inc = (n) => n + 1\ncount(inc)',
+      'const inc = (n) => n + 1\nconst alias = inc\ncount(alias as any)',
+      'count(dec)\nfunction dec(n) { return n - 1 }',
+      'class Step {}\ncount(Step)',
+      "import { inc } from './inc'\ncount(inc)",
+      "import inc from './inc'\ncount(up ? inc : 5)",
+      'count(global)',
+      'const set = (next: number | ((n: number) => number)) => { count(next) }',
+      'const set = (next: Update) => { count(next) }',
+      'const set = (next: typeof global) => { count(next) }',
+      'const set = () => { const next: Update<number> = given; count(next) }',
+      'const set = (next = (n) => n) => { count(next) }',
+      'const set = ({ next = (n) => n }) => { count(next) }',
+      'const set = () => { const [next = (n) => n] = given; count(next) }',
+      'const set: Dispatch<SetStateAction<number>> = (next) => { count(next) }',
+      'const set: (next: number) => void = (next) => { count(next) }',
+      'const set = ((next) => { count(next) }) as Update',
+      'const set = ((next) => { count(next) }) satisfies Update',
+      'const api: Api = { set(next) { count(next) } }',
+      'const api: Api = { on: [(next) => { count(next) }] }',
+      'const set: Update = useCallback((next) => { count(next) }, [])',
+      'const make = (): Update => (next) => { count(next) }',
+      'function make(): Update { if (up) return function (next) { count(next) } }',
+      'const run = (set: Update = (next) => { count(next) }) => set',
+      'class Store { set: Update = (next) => { count(next) } }',
+      'const set: Update = ({ next }) => { count(next) }',
+      'const set = ({ next }: Props) => { count(next) }',
+      'const set = ({ next = 5 }: Props) => { count(next) }',
+      'const set = ({ next }: Props = {}) => { count(next) }',
+      'const set = ({ next }: { next: () => void }) => { count(next) }',
+      'const set = ({ next }: { next(): void }) => { count(next) }',
+      'const set = useCallback<Setter>((next) => { count(next) }, [])',
+      'const set = useCallback<(next: number) => void>((next) => { count(next) }, [])',
+      'const Api = createContext<Api>({ set(next) { count(next) } })',
+      'const store = new Store<number, Setter>((next) => { count(next) })',
+      'const set = (next: { (): void }) => { count(next) }',
+      'const set = (next: { new (): object }) => { count(next) }',
+      'const set = (next: new () => object) => { count(next) }',
+      'const set = (next: { [name: string]: number }) => { count(next) }',
+      'const set = ({ next = (n) => n }: { next: number }) => { count(next) }',
+      "const set = ({ next }: import('./props').Props) => { count(next) }",
+      'const set = () => { const { next }: Props = given; count(next) }',
+      'const set = () => { let next = 5; next = given; count(next) }',
+      'const set = () => { var next; count(next) }',
+      'const set = () => { let { next } = given; count(next) }',
     ]) {
-      const source = `const count = ${init}\n${use}\n`
-      expect(fix(rule, source)).toBe(source)
+      const source = `${head}const count = ${init}\n${use}\n`
+      expect(fix(rule, source), use).toBe(source)
     }
+  })
+
+  it.each(RULES)('%s: writes a value that nothing in the file calls a function', (rule, init, head) => {
+    for (const use of [
+      'void count(5)',
+      'const set = (next) => { count(next) }',
+      'const set = (next: number) => { count(next) }',
+      'const set = (next = 5) => { count(next) }',
+      'const set = ({ next }) => { count(next) }',
+      'const set = ({ next }: { next: number }) => { count(next) }',
+      'const all = list.map<number>((next) => { count(next); return next })',
+      'const set: Update = ({ next }: { next: number }) => { count(next) }',
+      'const set = ({ next = 5 }: { next?: number | undefined }) => { count(next) }',
+      'const all: number[] = list.map((next) => { count(next); return next })',
+      'const Page: Page = () => { const set = (next) => { count(next) }; return set }',
+      'const Page: Page = () => { function set(next) { count(next) } return set }',
+      'const Page: Page = () => { list.forEach((next) => { count(next) }) }',
+      'const Page: Page = () => <Field onPick={(next) => { count(next) }} />',
+      'const Page: Page = () => class { set(next) { count(next) } }',
+      'const run: Run = () => { try { given() } catch (error) { count(error) } }',
+      'const set = ({ next, by = (n) => n }) => { count(next) }',
+      'const set = () => { const next = 5; count(next) }',
+      "const set = () => { let next: number | string = 5; next = '6'; count(next) }",
+      'const set = () => { const { next } = given; count(next) }',
+      'const set = () => { for (const next of given) count(next) }',
+      'const set = () => { try { given() } catch (error) { count(error) } }',
+      'const a = b, b = a\nconst set = () => { count(a) }',
+      'count(undefined)',
+      'const set = (e) => { count(e.target.value) }',
+    ]) {
+      const source = `${head}const count = ${init}\n${use}\n`
+      expect(fix(rule, source), use).toBe(`${head}const count = ${init}\n${use.replace('count(', 'count.set(')}\n`)
+    }
+  })
+
+  it.each(RULES)('%s: looks at each value once, also in a chain', (rule, init, head) => {
+    for (const length of [14, 16, 18, 200]) {
+      const chain = Array.from({ length }, (_, i) => `const a${i + 1} = a${i} ?? a${i}`).join('\n')
+      const start = performance.now()
+      const fixed = fix(rule, `${head}const count = ${init}\nconst a0 = 1\n${chain}\ncount(a${length})\n`)
+      expect(fixed).toContain(`count.set(a${length})`)
+      expect(performance.now() - start, `${length} constants`).toBeLessThan(1500)
+    }
+  })
+
+  it.each(RULES)('%s: is no fix where only the name says that it is Pyreon’s', (rule, init) => {
+    const source = `const count = ${init}\nconst a = <button onClick={() => count(5)} />\n`
+    expect(fix(rule, source)).toBe(source)
   })
 })
 
@@ -236,11 +329,13 @@ describe('a function with the same name as Pyreon’s', () => {
     lintFile(join(dir, 'src/a.tsx'), source, allRules, { rules: { [`pyreon/${rule}`]: 'error' } }).diagnostics
 
   it.each([
-    ['no-signal-call-write', 'signal', 'signal(0)'],
-    ['no-signal-call-write', 'computed', 'computed(() => 0)'],
-    ['no-storage-write-as-call', 'useStorage', "useStorage('count', 0)"],
-  ])('%s: %s', (rule, name, init) => {
-    const use = `const count = ${init}\ncount(5)\n`
+    ['no-signal-call-write', 'signal', 'signal(0)', 'count(5)'],
+    ['no-signal-call-write', 'computed', 'computed(() => 0)', 'count(5)'],
+    ['no-storage-write-as-call', 'useStorage', "useStorage('count', 0)", 'count(5)'],
+    ['consistent-signal-read', 'signal', 'signal(0)', 'export const a = <p>{count}</p>'],
+    ['consistent-signal-read', 'computed', 'computed(() => 0)', 'export const a = <p>{count}</p>'],
+  ])('%s: %s', (rule, name, init, then) => {
+    const use = `const count = ${init}\n${then}\n`
     // In alien-signals, `count(5)` writes.
     for (const own of [
       `import { ${name} } from 'alien-signals'\n`,
@@ -254,6 +349,35 @@ describe('a function with the same name as Pyreon’s', () => {
     for (const pyreon of ['', `import { ${name} } from '@pyreon/reactivity'\n`, `import { ${name} } from '@pyreon/store'\n`]) {
       expect(findings(rule, pyreon + use), pyreon).toHaveLength(1)
     }
+  })
+
+  it.each([
+    ['use-by-not-key', 'For', 'export const a = <For each={a} key={(b) => b.id}>{c}</For>\n'],
+    ['query-options-as-function', 'useQuery', "export const useTodos = () => useQuery({ queryKey: ['a'] })\n"],
+    ['no-signal-call-write', 'signal', 'const count = signal(0)\ncount(5)\n'],
+    ['no-storage-write-as-call', 'useStorage', "const count = useStorage('count', 0)\ncount(5)\n"],
+    ['no-storage-write-as-call', 'useCookie', "const count = useCookie('count', 0)\ncount(5)\n"],
+    ['consistent-signal-read', 'signal', 'const count = signal(0)\nexport const a = <p>{count}</p>\n'],
+    ['consistent-signal-read', 'computed', 'const count = computed(() => 0)\nexport const a = <p>{count}</p>\n'],
+  ])('%s: changes the code only for the %s that the file imports from Pyreon', (rule, name, use) => {
+    for (const other of [
+      '',
+      `import { ${name} } from './own'\n`,
+      `import { ${name} } from './vendor/@pyreon/core'\n`,
+      `import { ${name} } from '@chakra-ui/react'\n`,
+      `import { ${name} } from '@pyreon/solid-compat'\n`,
+      `import { other as ${name} } from '@pyreon/core'\n`,
+      `import ${name} from '@pyreon/core'\n`,
+      `import * as ${name} from '@pyreon/core'\n`,
+      `import * as own from '@pyreon/core'\nconst { ${name} } = own\n`,
+      `function ${name}() {}\n`,
+      `import { ${name} } from '@pyreon/core'\nexport const own = (${name}) => ${name}()\n`,
+    ]) {
+      const source = other + use
+      expect(applyFixes(source, findings(rule, source)), other).toBe(source)
+    }
+    const source = `import { ${name} } from '@pyreon/core'\n${use}`
+    expect(applyFixes(source, findings(rule, source))).not.toBe(source)
   })
 })
 
@@ -320,6 +444,8 @@ describe('all rules together', () => {
 })
 
 describe('the other fixes', () => {
+  const QUERY = "import { useQuery } from '@pyreon/query'\n"
+  const FOR = "import { For } from '@pyreon/core'\n"
   // [rule, before, after]. Without `after` the rule reports and changes nothing.
   const CASES: [rule: string, before: string, after?: string][] = [
     ['no-signal-call-write', 'const double = computed(() => 2)\ndouble(5)'],
@@ -359,27 +485,28 @@ describe('the other fixes', () => {
     ['prefer-isserver', "// @ts-nocheck\nconst a = typeof document === 'undefined'"],
     ['prefer-isserver', "import a from 'a'; const b = typeof document === 'undefined'"],
     ['prefer-isserver', "import * as r from '@pyreon/reactivity'\nconst b = typeof document === 'undefined'"],
-    ['query-options-as-function', "useQuery({ queryKey: ['a'] })", "useQuery(() => ({ queryKey: ['a'] }))"],
+    ['query-options-as-function', "useQuery({ queryKey: ['a'] })"],
+    ['query-options-as-function', `${QUERY}useQuery({ queryKey: ['a'] })`, `${QUERY}useQuery(() => ({ queryKey: ['a'] }))`],
     [
       'query-options-as-function',
-      'useQuery({ queryFn: async () => await load() })',
-      'useQuery(() => ({ queryFn: async () => await load() }))',
+      `${QUERY}useQuery({ queryFn: async () => await load() })`,
+      `${QUERY}useQuery(() => ({ queryFn: async () => await load() }))`,
     ],
-    ['query-options-as-function', 'async function a() { useQuery({ queryKey: [await key()] }) }'],
+    ['query-options-as-function', `${QUERY}async function a() { useQuery({ queryKey: [await key()] }) }`],
     [
       'query-options-as-function',
-      'useQuery({ queryKey: [id(), props.id()] })',
-      'useQuery(() => ({ queryKey: [id(), props.id()] }))',
+      `${QUERY}useQuery({ queryKey: [id(), props.id()] })`,
+      `${QUERY}useQuery(() => ({ queryKey: [id(), props.id()] }))`,
     ],
-    ['query-options-as-function', "useQuery({ queryKey: ['a', useParams().id] })"],
-    ['query-options-as-function', "useQuery({ queryKey: ['a', router.useParams().id] })"],
-    ['query-options-as-function', "useQuery({ queryKey: ['a', crypto.randomUUID()] })"],
-    ['query-options-as-function', "useQuery({ queryKey: ['a', new Date()] })"],
-    ['query-options-as-function', "useQuery({ queryKey: ['a', next++] })"],
+    ['query-options-as-function', `${QUERY}useQuery({ queryKey: ['a', useParams().id] })`],
+    ['query-options-as-function', `${QUERY}useQuery({ queryKey: ['a', router.useParams().id] })`],
+    ['query-options-as-function', `${QUERY}useQuery({ queryKey: ['a', crypto.randomUUID()] })`],
+    ['query-options-as-function', `${QUERY}useQuery({ queryKey: ['a', new Date()] })`],
+    ['query-options-as-function', `${QUERY}useQuery({ queryKey: ['a', next++] })`],
     [
       'query-options-as-function',
-      'useQuery({ queryFn: () => load(crypto.randomUUID()) })',
-      'useQuery(() => ({ queryFn: () => load(crypto.randomUUID()) }))',
+      `${QUERY}useQuery({ queryFn: () => load(crypto.randomUUID()) })`,
+      `${QUERY}useQuery(() => ({ queryFn: () => load(crypto.randomUUID()) }))`,
     ],
     ['no-classname', '<p className="a" />', '<p class="a" />'],
     ['no-classname', '<p class="a" className="b" />'],
@@ -388,8 +515,13 @@ describe('the other fixes', () => {
     ['no-htmlfor', '<label for="a" htmlFor="b" />'],
     ['no-onchange', '<input onChange={a} />', '<input onInput={a} />'],
     ['no-onchange', '<input onInput={a} onChange={b} />'],
-    ['use-by-not-key', '<For each={a} key={(b) => b.id}>{c}</For>', '<For each={a} by={(b) => b.id}>{c}</For>'],
-    ['use-by-not-key', '<For each={a} key={group.id}>{c}</For>'],
+    ['use-by-not-key', '<For each={a} key={(b) => b.id}>{c}</For>'],
+    [
+      'use-by-not-key',
+      `${FOR}export const a = <For each={a} key={(b) => b.id}>{c}</For>`,
+      `${FOR}export const a = <For each={a} by={(b) => b.id}>{c}</For>`,
+    ],
+    ['use-by-not-key', `${FOR}export const a = <For each={a} key={group.id}>{c}</For>`],
     ['no-redundant-role', '<nav role="navigation" {...a} />', '<nav {...a} />'],
     ['no-redundant-role', '<nav {...a} role="navigation" />'],
     ['no-target-blank-without-rel', '<a target="_blank" />', '<a target="_blank" rel="noopener noreferrer" />'],

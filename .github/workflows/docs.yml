@@ -169,10 +169,24 @@ jobs:
         timeout-minutes: 3
         run: cd docs && bun run test
 
+      - name: Ask npm which versions it has
+        id: npm
+        # /releases lists the versions of the changelogs, which `main` has before
+        # npm does. create-zero is published near the end of a release, and is
+        # what `npm create @pyreon/zero` installs. Without an answer the page
+        # shows every version; a deploy never fails for npm.
+        run: |
+          versions=$(bash scripts/gnu-timeout.sh 60 npm view @pyreon/create-zero versions --json | jq -er 'arrays | join(" ")') || versions=''
+          if [ -z "$versions" ]; then
+            echo "::warning title=npm did not answer::/releases shows every version in the changelogs, also one that npm does not have."
+          fi
+          echo "versions=$versions" >> "$GITHUB_OUTPUT"
+
       - name: Build docs
         shell: bash
         timeout-minutes: 10
         env:
+          PYREON_NPM_VERSIONS: ${{ steps.npm.outputs.versions }}
           # /open fetches GitHub numbers at build time. The workflow token
           # (read-only `contents: read` is enough for public reads) lifts the
           # unauthenticated rate limit that a shared runner IP hits often; a

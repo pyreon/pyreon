@@ -169,6 +169,18 @@ A template's skeleton is adoptable only while it fully describes the DOM it clai
 
 ---
 
+### [FIXED, 2026-12] A setter that removes only what it wrote itself, run first over markup of the server.
+
+`writeStyle` keeps a record of its own keys so that it never wipes a style set by someone else. On an element of the server that record is empty, so `display: none` from the server stayed under a browser that gives no style. Before the app writes anything, `hydrateRoot` gives every element with a style of the server the record of a string that was written (`_noteServerStyles`), so the first write replaces it. Do not ask "is this the first write while hydrating" in the setter instead: `onMount` runs while hydrating as well, so a width it sets was lost with the element's second write, and an app that only mounts pays for the question. Not covered: a key the browser does not render at all (`{...props}` without `style`). Lock: `runtime-dom/src/tests/hydrate-style-of-the-server.test.tsx`.
+
+---
+
+### [FIXED, 2026-12] Setting the new names of a style object first and removing the old ones afterwards.
+
+Removing `margin` takes the new `margin-top` along. Remove first, then set, and test the update against a FRESH mount of the new value: two updated pages are wrong in the same way. Lock: `runtime-dom/src/tests/style-shorthand.browser.test.ts`.
+
+---
+
 ### [FIXED, 2026-11] Hydration that removes or positions server content it did not record (#4599).
 
 An element the template leaves empty and `_setChild` fills holds the server's marker-less rendering of a structural value; the verifier used to refuse it, so the whole template was re-created. Adopting it has one rule: **hydration removes only what it recorded as server content, and claims by element identity, never by position.** A spread runs in the same bind BEFORE `_setChild` and can write content (a `ref` did too, until #4764 moved every ref to the template's ref tail, after the claims): earlier designs that claimed by position deleted the ref's node or crashed, and a sweep of nodes nobody recorded (plan-replayed `<For>` rows, sole `_mountSlot`) deleted client nodes. The fix records the ELEMENT (the #4385 park mark, never on a plain text cell), hides its server nodes in a fragment before user code runs (`_userCodeHook`), puts them back only into an element user code left empty, and otherwise mounts fresh after that code's nodes; a bind that throws gets every fragment back and loses nothing. Two corollaries a review found: (1) a fast path that skips the verify (`<For>` plan replay) must test the SAME predicate the verify marks by, or it lets an unmarked region through (an element-count check missed text plus range markers); (2) adopted content in an element that leaves with its template must not be REMOVED by its cleanup, because `hydrateComponent` stops the scope when a later bind line throws and a hydration cleanup removes what it adopted; suppress the removal (`_detachAsUnit` + `detachNode`), never undo it (removing then re-inserting disconnects and reconnects custom elements and reloads iframes on every unmount); (3) dev and production must make the same DOM decisions: a dev-only branch must not consume state the production path leaves. Reference: `runtime-dom/src/regions.ts`, `parked-text.ts`, `hydrate.ts:claimRegion`, `hydration-plan.ts:matchDomAgainstTemplate` (region branch), `sameShape` (an element the template leaves empty). Locked by `runtime-dom/src/tests/setchild-empty-element-adoption.test.tsx` (every shape × ref × full verify, plan replay and `h()`) and its `.browser` twin.
@@ -233,7 +245,7 @@ In `ssrSerializeAttr` (both backends):
 
 ### Plain Mode total tracking hoisting reads it does not own
 
-The prologue (`void (a());`) may hoist a read only at the effect's own function depth and only for a name not declared inside the effect (`hoistable(frame, name)`). Reads inside nested callbacks (`setTimeout`, cleanups) are never hoisted, matching classic code. A hoisted member path is optionally chained (`s()?.items?.[0]?.id`) because it runs before the author's guards. Change the JS oracle (`compiler/src/plain.ts:recordRead`/`recordPath`) and the Rust mirror (`native/src/plain.rs`) together; `plain-native-equivalence.test.ts` locks byte equality.
+The prologue (`try { a() } catch {}`) may hoist a read only at the effect's own function depth, outside JSX, and only for a name not declared inside the effect (`hoistable(frame, name)`). Reads inside nested callbacks (`setTimeout`, cleanups) are never hoisted, matching classic code; what JSX reads is followed by the element. It runs before the author's guards, so every read is guarded on its own (a prop is a getter that runs the parent's expression, `uname={user.name}`), and nothing in it is a call the author wrote. Only deep state of the file is followed by its path, anything else as a whole: `if (open) cart.items = []; else show(cart.items)` with `props.cart.items` in the prologue starts itself again. Change the JS oracle (`compiler/src/plain.ts:recordRead`/`recordPath`) and the Rust mirror (`native/src/plain.rs`) together; `plain-native-equivalence.test.ts` locks byte equality.
 
 ---
 

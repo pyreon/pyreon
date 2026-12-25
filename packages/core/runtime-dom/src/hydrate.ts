@@ -30,6 +30,7 @@ import {
   propagateError,
   _hostVNode,
   _isNativeItem,
+  _isVNode,
   _isVNodeLike,
   _setSuspenseHydrating,
   _runHooked,
@@ -64,7 +65,7 @@ import {
 import { setupDelegation } from './delegate'
 import { heldBy } from './held'
 import { suspenseAttachOf } from './suspense-boundary'
-import { clearContent, contentEnd, isPortalStart } from './portal-targets'
+import { contentEnd, isPortalStart } from './portal-targets'
 import { installDevTools } from './devtools'
 import { _at, _call, _enter, _inParent, _rootAt, warnPlaced } from './child-ns'
 import {
@@ -112,7 +113,7 @@ import {
 } from './template'
 import type { DeferredNativeItem } from './template'
 import { _take } from './late'
-import { _markAdoptedHtmlEl, applyProps, applySelectValueProp } from './props'
+import { _markAdoptedHtmlEl, _noteServerStyles, applyProps, applySelectValueProp } from './props'
 
 type Cleanup = () => void
 
@@ -477,7 +478,7 @@ function rivals(node: ChildNode, name: string): number {
         if (opens(node, '$')) return Infinity
       } else if (typeof child !== 'object') {
         if (node.nodeType === 3) return Infinity
-      } else if ((child as VNode).type === ForSymbol) {
+      } else if (_isVNode(child) && child.type === ForSymbol) {
         if (opens(node, 'pyreon-for')) return Infinity
       } else {
         const other = nameOf(child as object)
@@ -511,15 +512,11 @@ function discard(node: ChildNode | null, end: Node | null, path: string): void {
     if (!told && (node.nodeType === 1 || (node.nodeType === 3 && !isWhitespaceOnly((node as Text).data)))) {
       told = true
       const parent = node.parentNode as Node
-      warnHydrationMismatch(
-        'tag',
-        '',
-        node.nodeType === 1 ? (node as Element).localName : 3,
-        path,
+      const hint =
         process.env.NODE_ENV !== 'production' && end === contentEnd(parent) && firstReal(parent.firstChild) === node
           ? emptiedHint(parent)
-          : undefined,
-      )
+          : undefined
+      warnHydrationMismatch('tag', '', node.nodeType === 1 ? (node as Element).localName : 3, path, hint)
     }
     node.remove()
     node = next
@@ -1353,8 +1350,9 @@ function hydrateVNode(
           tailMarker: end as Comment,
           adoptRows: (ops) => expecting(before, () => {
             // Other rows than the server's: the block is swapped for them.
+            const listPath = `${path} > For`
             const others = (expected: unknown, actual: unknown): null => {
-              warnHydrationMismatch('tag', expected, actual, `${path} > For`)
+              warnHydrationMismatch('tag', expected, actual, listPath)
 
               return null
             }
@@ -1424,12 +1422,12 @@ function hydrateVNode(
                 }
                 const replayed = rowPlan && isOneNode ? replayRowPlan(rowPlan, rowVNode as VNodeChild, rowFirst) : null
                 if (replayed !== null) return replayed
-                const before = i < leadCount ? (rowFirst.previousSibling as ChildNode) : null
+                const ahead = i < leadCount ? (rowFirst.previousSibling as ChildNode) : null
                 const endRow = hydrateRegion(rowVNode as VNodeChild, rowFirst, parent, rowAfter, `${path}.for`)
                 // A bare row IS its own anchor: asked again, as the walk may have replaced it or put more beside it.
-                if (before !== null) {
-                  if (before.nextSibling === rowAfter) before.after(document.createComment(''))
-                  rowAnchor = before.nextSibling as ChildNode
+                if (ahead !== null) {
+                  if (ahead.nextSibling === rowAfter) ahead.after(document.createComment(''))
+                  rowAnchor = ahead.nextSibling as ChildNode
                   const last = (rowAfter as ChildNode).previousSibling as ChildNode
                   endNode = last === rowAnchor && (last.nodeType === 1 || last.nodeType === 8) ? null : rowEnd(last)
                 }
@@ -1459,7 +1457,8 @@ function hydrateVNode(
     if (inRange !== null) return inRange
     // No block of a <For> here: the server rendered something else, or its markers are lost. Mounted new in front of what stands
     // there, as an element of another name is; what no sibling takes of it leaves with the region.
-    warnHydrationMismatch('tag', 'For', domNode?.nodeType === 1 ? (domNode as Element).localName : (domNode?.nodeType ?? 'null'), path)
+    const expected = 'For'
+    warnHydrationMismatch('tag', expected, domNode?.nodeType === 1 ? (domNode as Element).localName : (domNode?.nodeType ?? 'null'), path)
     const cleanup = mountChild(vnode, parent, domNode ?? anchor)
     refuse(domNode)
 
@@ -2717,6 +2716,7 @@ export function hydrateRoot(container: Element | ShadowRoot, vnode: VNodeChild):
   // + dev-gated (tree-shaken in production), mirroring `mount()`.
   if (process.env.NODE_ENV !== 'production') installDevTools()
   setupDelegation(container)
+  _noteServerStyles(container)
   const firstChild = firstReal(container.firstChild as ChildNode | null)
   // Hydration-active window: `_tpl` defers its build inside it so compiled
   // regions adopt at their real cursor (see template.ts). Save/RESTORE — never

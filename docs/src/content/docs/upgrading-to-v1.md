@@ -34,8 +34,8 @@ From 1.0 on, a breaking change to a Stable package ships only in a major release
 2. **Run `pyreon upgrade` from the new CLI.** The codemods ship inside `@pyreon/cli`, so run the newest CLI, not the one your project has installed:
 
    ```bash
-   npx @pyreon/cli@latest upgrade --to 0.60.0 --exact          # dry run: the version plan and every file each codemod would change
-   npx @pyreon/cli@latest upgrade --to 0.60.0 --exact --write  # apply
+   npx @pyreon/cli@latest upgrade --to {{@version}} --exact          # dry run: the version plan and every file each codemod would change
+   npx @pyreon/cli@latest upgrade --to {{@version}} --exact --write  # apply
    npm update                                                   # or bun install / pnpm install / yarn install
    ```
 
@@ -55,11 +55,17 @@ The codemods run when `pyreon upgrade` raises the versions, and `one-name-per-co
 3. Run the upgrade from the new CLI, and name the version:
 
    ```bash
-   npx @pyreon/cli@latest upgrade --to 0.60.0 --exact --write
+   npx @pyreon/cli@latest upgrade --to {{@version}} --exact --write
    ```
 
    Without `--to` the command goes to the highest version it finds in the project, which can be the old one again. The `pyreon` in `node_modules` can be the old one too, and does not have the new codemods.
 4. Install again, with npm by `npm update`.
+
+### npm stops with "Invalid Version"
+
+`npm ci` and `npm install` can end with `npm error Invalid Version:` when the lockfile is from 24 December 2026, the day 0.60.0 came out. The packages with the native compiler, one for each platform, stand in that lockfile without a version. Raise the versions as in [How to upgrade](#how-to-upgrade), with `npm update` at the end: the new lockfile has them.
+
+The same steps help with Bun and pnpm. Nothing stops there, but the project builds with the slower JavaScript compiler until the lockfile has the native one.
 
 ## Summary
 
@@ -113,8 +119,8 @@ Raise all `@pyreon/*` packages to the same version together. They share internal
 "@pyreon/core": "^0.54.0",
 "@pyreon/router": "^0.53.0"
 // after
-"@pyreon/core": "0.60.0",
-"@pyreon/router": "0.60.0"
+"@pyreon/core": "{{@version}}",
+"@pyreon/router": "{{@version}}"
 ```
 
 ## Core and runtime
@@ -2338,8 +2344,8 @@ Most of these need no step. They are listed because the result differs from 0.59
 Raise all `@pyreon/*` packages to the same version together, and let the command do it before you install the new versions: its codemods read the types of the version you come from. From 0.60 on, every package asks for the others in the exact version of the same release, so raising only one can stop the install or bring a second copy (see [one version for every package](#one-version-for-every-package)).
 
 ```bash
-npx @pyreon/cli@latest upgrade --to 0.60.0 --exact          # dry run: the version plan and every file the codemods would change
-npx @pyreon/cli@latest upgrade --to 0.60.0 --exact --write  # apply
+npx @pyreon/cli@latest upgrade --to {{@version:0.60}} --exact          # dry run: the version plan and every file the codemods would change
+npx @pyreon/cli@latest upgrade --to {{@version:0.60}} --exact --write  # apply
 npm update                                                   # or bun install / pnpm install / yarn install
 ```
 

@@ -6,6 +6,7 @@
  * Each page is hydrated twice, compiled and with `h()`.
  */
 import { For, Fragment, h } from '@pyreon/core'
+import { query } from '@pyreon/test-utils'
 import { afterEach, describe, expect, it } from 'vitest'
 import { userEvent } from 'vitest/browser'
 import { hydrateRoot, onHydrationMismatch } from '../index'
@@ -21,6 +22,7 @@ const Later = async (props: compiled.Side) => {
 
   return h(Fragment, null, h('button', null, 'new'), field('same'))
 }
+
 const written: Record<keyof typeof html, Page> = {
   Between: (props) =>
     h(
@@ -50,7 +52,7 @@ afterEach(() => {
   for (const close of open.splice(0).toReversed()) close()
 })
 
-const at = (id: string): HTMLInputElement => document.querySelector(`#${id}`) as HTMLInputElement
+const at = (id: string): HTMLInputElement => query<HTMLInputElement>(document, `#${id}`)
 
 /** Type into each control, leave the focus in `focused` with a part of its text selected, hydrate. */
 async function visit(name: keyof typeof html, App: Page, focused: string, ready?: Promise<void> | undefined) {

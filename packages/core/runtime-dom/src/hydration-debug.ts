@@ -251,7 +251,8 @@ export function reportFirstContent(text: Text, show: () => void): void {
   const [sent, server, elements, reads] = [text.data, parent.textContent, parent.childElementCount, readsBefore]
   show()
   if (_b.u !== reads || (parent.textContent === server && parent.childElementCount === elements)) return
-  warnHydrationMismatch('text', 'content', sent, compiledMismatchPath(parent, 'reactive'))
+  const expected = 'content'
+  warnHydrationMismatch('text', expected, sent, compiledMismatchPath(parent, 'reactive'))
 }
 
 /** `_b.u` before a text binder reads its value. */

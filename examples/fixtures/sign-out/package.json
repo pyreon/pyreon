@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@pyreon/a11y": "workspace:*",
+    "@pyreon/auth": "workspace:*",
     "@pyreon/command": "workspace:*",
     "@pyreon/core": "workspace:*",
     "@pyreon/head": "workspace:*",
