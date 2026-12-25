@@ -90,6 +90,8 @@ jobs:
     # `scripts/release.ts` waits up to 25 minutes for the platform packages; the
     # build, the publish and npm's visibility take about 22 more.
     timeout-minutes: 75
+    outputs:
+      released: ${{ steps.released.outputs.released }}
     steps:
       # Supply-chain hardening — audit network egress to catch exfil
       # attempts during npm publish (which uses long-lived OIDC tokens).
@@ -305,6 +307,7 @@ jobs:
       # scheduled companion (`published-state.yml`) catches the class where
       # this whole workflow crashed before reaching this step.
       - name: Verify npm received the release
+        id: verify
         timeout-minutes: 20
         # PUBLISH path only. On the Version-PR path nothing publishes, so
         # repo-version > npm-latest is the EXPECTED state whenever a prior
@@ -321,6 +324,12 @@ jobs:
         # step's phase 1.
         if: always() && hashFiles('publish-result.json') != ''
         run: bun scripts/check-published-state.ts --wait-for-publish
+
+      - name: Note a complete release
+        id: released
+        if: ${{ !cancelled() && steps.verify.outcome == 'success' }}
+        # A run that found every package on npm already published nothing.
+        run: echo "released=$(jq '.published | length > 0' publish-result.json)" >> "$GITHUB_OUTPUT"
 
   # ── Prerelease snapshot (release/** branches) ────────────────────
   # Pushes to `release/**` branches publish a `next` npm tag — useful for
@@ -470,6 +479,8 @@ jobs:
     runs-on: ubuntu-latest
     # As for `stable`: `release.ts` waits when npm lists a platform package late.
     timeout-minutes: 75
+    outputs:
+      released: ${{ steps.released.outputs.released }}
     permissions:
       contents: read
       id-token: write
@@ -543,6 +554,25 @@ jobs:
       - name: Verify npm now matches the released version
         timeout-minutes: 20
         run: bun scripts/check-published-state.ts --wait-for-publish
+      - name: Note a complete release
+        id: released
+        # A run that found every package on npm already published nothing.
+        run: echo "released=$(jq '.published | length > 0' publish-result.json)" >> "$GITHUB_OUTPUT"
+
+  # pyreon.dev/releases shows a version once npm has it (docs.yml asks npm), and
+  # the deploy that the version commit started ran before that.
+  site:
+    needs: [stable, resume-publish]
+    if: ${{ !cancelled() && (needs.stable.outputs.released == 'true' || needs.resume-publish.outputs.released == 'true') }}
+    name: Show the release on pyreon.dev
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write # starts docs.yml
+    steps:
+      - run: gh workflow run docs.yml --ref main --repo "$GITHUB_REPOSITORY"
+        env:
+          GH_TOKEN: ${{ github.token }}
 
   # The GitHub Release of a version that `resume-publish` completed. `stable`
   # ran before it, when that version was not on npm yet. Apart from the job
