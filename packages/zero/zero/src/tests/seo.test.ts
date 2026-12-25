@@ -671,7 +671,7 @@ describe('seoPlugin — useSsgPaths (PR F)', () => {
       expect(found).toEqual([true])
       expect(readFileSync(sitemap, 'utf-8')).toContain('<loc>https://example.com/about</loc>')
       writeFileSync(sitemap, 'as the adapter took it')
-      await plugin.closeBundle()
+      await plugin.closeBundle.handler()
       expect(readFileSync(sitemap, 'utf-8')).toBe('as the adapter took it')
     } finally {
       f.cleanup()

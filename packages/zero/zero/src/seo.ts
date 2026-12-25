@@ -565,8 +565,8 @@ export function seoPlugin(userConfig: SeoPluginConfig = {}): Plugin {
   return {
     name: 'pyreon-zero-seo',
     apply: 'build',
-    // Zero writes the sitemap before its adapter runs. A build without that
-    // step (a SPA) gets to `closeBundle` first, which has to be the last one.
+    // Zero writes the sitemap before its adapter runs, wherever this plugin stands.
+    // A build without that step (a SPA) writes it in the last `closeBundle`.
     ...(useSsgPaths ? ({ enforce: 'post' } as const) : {}),
 
     configResolved(resolved) {
@@ -625,7 +625,7 @@ export function seoPlugin(userConfig: SeoPluginConfig = {}): Plugin {
 
     writeBundle: output.written,
 
-    closeBundle: writeSitemap,
+    closeBundle: { order: 'post', sequential: true, handler: writeSitemap },
   }
 }
 

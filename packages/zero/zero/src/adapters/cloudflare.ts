@@ -258,7 +258,7 @@ export default {
       if (rest > 0) {
         // oxlint-disable-next-line no-console
         console.warn(
-          `[Pyreon] Cloudflare accepts ${CLOUDFLARE_ROUTES_RULE_LIMIT} rules in _routes.json. ${rest} of the ${wanted.length - 1} prerendered pages and static files have no rule: the worker answers them, a page by rendering it. They work, and each request for one is a call of the worker.`,
+          `[Pyreon] Cloudflare accepts ${CLOUDFLARE_ROUTES_RULE_LIMIT} rules in _routes.json. ${rest} of the ${wanted.length - 1} prerendered pages and static files have no rule, so each request for one is a call of the worker: a file comes from the assets, a page is rendered again. A page whose loader reads files of the project can't be rendered there. When every page is prerendered, mode: 'ssg' needs no rules.`,
         )
       }
       const routesConfig = { version: 1, include: ['/*'], exclude }
