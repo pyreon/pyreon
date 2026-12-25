@@ -1082,7 +1082,7 @@ function Ranking(props: { items: Item[] }) {
 
 The compiler writes `const __const0 = _propConst(() => (rank(props.items))), ranked = __const0()` and puts `__const0()` in where JSX reads `ranked`. A member, a condition, a template string, `props.accessor()` or a signal costs nothing to read again and stays inlined, and so does a `const` that only plain places or handlers read.
 
-It needs a component that the compiler knows by its capitalized name, `defineComponent`, or a call around it. In an `async` component, write such a `const` before the first `await`: behind it, it is evaluated at each read.
+It needs a component that the compiler knows: by its capitalized name, as the default export, by `defineComponent`, or by a call around it. In an `async` component, write such a `const` before the first `await`: behind it, it is evaluated at each read.
 
 ### Non-JSX Usage
 

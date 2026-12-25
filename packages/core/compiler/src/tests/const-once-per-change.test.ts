@@ -103,10 +103,20 @@ describe('a const that is evaluated once per change', () => {
   it.each([
     ['an arrow', 'const A = (props) => { MADE; return ROWS }'],
     ['a function expression', 'const A = function (props) { MADE; return ROWS }'],
+    ['a function with a type', 'const A = ((props) => { MADE; return ROWS }) as ComponentFn'],
+    ['a function expression with a type', 'const A = (function (props) { MADE; return ROWS }) satisfies ComponentFn'],
     ['an exported function', 'export default function A(props) { MADE; return ROWS }'],
+    ['a default export: an arrow', 'export default (props) => { MADE; return ROWS }'],
+    ['a default export: a function', 'export default function (props) { MADE; return ROWS }'],
+    ['a default export: an async function', 'export default async function (props) { MADE; await go(); return ROWS }'],
+    ['a default export: a lowercase name', 'export default function table(props) { MADE; return ROWS }'],
+    ['a default export in brackets', 'export default ((props) => { MADE; return ROWS })'],
+    ['a default export with `as`', 'export default ((props) => { MADE; return ROWS }) as ComponentFn'],
+    ['a default export with `satisfies`', 'export default (function (props) { MADE; return ROWS }) satisfies ComponentFn'],
     ['a component in a call', 'const A = memo((props) => { MADE; return ROWS })'],
     ['a component in a component', 'function B() { const A = (props) => { MADE; return ROWS }; return <A /> }'],
     ['a component in a test', "it('a', () => { function A(props) { MADE; return ROWS } })"],
+    ['a component with a type in a test', "it('a', () => { const A = ((props) => { MADE; return ROWS }) as ComponentFn })"],
     ['an async component, before its await', 'async function A(props) { MADE; await go(); return ROWS }'],
     ['an async component whose helper awaits', 'async function A(props) { const go = async () => { await x() }; MADE; return ROWS }'],
   ])('in %s', (_what, source) => {
@@ -154,6 +164,11 @@ describe('a const that is put in where it is read', () => {
     ['a block of an async component', 'async function A(props) { if (props.a) { MADE; return ROWS } return null }'],
     ['a generator', 'function* A(props) { MADE; yield ROWS }'],
     ['a function that is no component', 'const cell = (props) => { MADE; return ROWS }'],
+    ['a function with a type that is no component', 'const cell = ((props) => { MADE; return ROWS }) as Cell'],
+    ['a function in a default export', 'export default () => { const cell = (props) => { MADE; return ROWS }; return cell }'],
+    ['a method of a default export', 'export default { cell: (props) => { MADE; return ROWS } }'],
+    ['a default export, behind its await', 'export default async (props) => { await go(); MADE; return ROWS }'],
+    ['a default export that is a generator', 'export default function* (props) { MADE; yield ROWS }'],
   ])('in %s', (_what, source) => {
     expect(once(source.replace('MADE', MADE).replace('ROWS', `<ul>${ROWS}</ul>`))).toEqual([])
   })

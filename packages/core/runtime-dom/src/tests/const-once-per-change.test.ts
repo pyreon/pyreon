@@ -104,6 +104,28 @@ describe.each(backends)('a const that rows read, %s', (_name, compile: Compile) 
     stop()
   })
 
+  it.each([
+    ['an arrow', 'export default (props) => {BODY}'],
+    ['a function', 'export default function (props) {BODY}'],
+    ['a lowercase name', 'export default function rows(props) {BODY}'],
+    ['an arrow with a type', 'export default ((props) => {BODY}) as ComponentFn'],
+    ['a function with a type', 'export default (function (props) {BODY}) satisfies ComponentFn'],
+    ['a name, and a type around the function', 'const Rows = ((props) => {BODY}) as ComponentFn'],
+  ])('is evaluated once per change in a component that is %s', (_what, form) => {
+    const { items, rank, scope } = setup(20)
+    const source = `${form.replace('BODY', ' const best = rank(props.items)[0]; return <p>{props.items.map((n) => <i>{best}</i>)}</p> ')}
+      function App() { return <Rows items={items()} /> }`
+    const App = evalApp(compile(source, 'client').replace('export default ', 'const Rows = '), scope) as ComponentFn
+    const root = document.createElement('div')
+    const stop = mount(h(App, null), root)
+    expect(root.querySelectorAll('i')).toHaveLength(20)
+    expect(rank).toHaveBeenCalledTimes(1)
+    items.set(numbers(3))
+    expect([...root.querySelectorAll('i')].map((el) => el.textContent)).toEqual(['3', '3', '3'])
+    expect(rank).toHaveBeenCalledTimes(2)
+    stop()
+  })
+
   it('follows a function that gives the same object every time', () => {
     const top = signal(10)
     const scale = { max: 1, to: (max: number) => Object.assign(scale, { max }), at: (n: number) => n / scale.max }

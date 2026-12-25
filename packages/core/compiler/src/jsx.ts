@@ -5563,14 +5563,15 @@ export function transformJSX_JS(
   }
 
   /**
-   * A component that is written inside a call: `defineComponent((props) => …)`,
-   * `const Row = memo((props) => …)`, `export default wrap(function (props) {…})`.
-   * It is the first argument, and what the calls around it give is a component: the
+   * A component by what stands around it: `export default (props) => …`,
+   * `const Card = ((props) => …) as ComponentFn`, and inside a call `defineComponent((props) => …)`,
+   * `const Row = memo((props) => …)`, `export default wrap(function (props) {…})`. In a call
+   * it is the first argument, and what the calls around it give is a component: the
    * call is `defineComponent`, or the result gets a capitalized name or is the
    * default export. A function that `map()` and the like call with an item is none.
-   * Mirrored by `ComponentsInCalls` in Rust.
+   * Mirrored by `ComponentsByPlace` in Rust.
    */
-  function isComponentInCall(fn: N): boolean {
+  function isComponentByPlace(fn: N): boolean {
     let node = fn
     let parent = findParent(node)
     while (parent) {
@@ -5584,9 +5585,8 @@ export function transformJSX_JS(
       node = parent
       parent = findParent(node)
     }
-    if (node === fn || !parent) return false
 
-    return parent.type === 'ExportDefaultDeclaration' || isNamedComponent(node, parent)
+    return !!parent && (parent.type === 'ExportDefaultDeclaration' || isNamedComponent(node, parent))
   }
 
   /** `const Card = <node>`. */
@@ -5668,7 +5668,7 @@ export function transformJSX_JS(
 
   /** A function given to a call, `items.map((item) => …)`, that is not a component written there. */
   function isCallbackArg(node: N, parent: N | undefined): boolean {
-    return parent?.type === 'CallExpression' && (parent.arguments ?? []).includes(node) && !isComponentInCall(node)
+    return parent?.type === 'CallExpression' && (parent.arguments ?? []).includes(node) && !isComponentByPlace(node)
   }
 
   /** Detect component functions and register their first param as a props name.
@@ -5740,7 +5740,7 @@ export function transformJSX_JS(
         forEachChildFast(node, checkJSX)
         if (hasJSX) {
           registerPropsName(firstParam.name)
-          if (isCapitalizedComponent(node, parent) || isComponentInCall(node)) componentFns.add(node)
+          if (isCapitalizedComponent(node, parent) || isComponentByPlace(node)) componentFns.add(node)
           if (isCapitalizedComponent(node, parent) && countBindingsAndWrites(node, firstParam.name, forEachChildFast) === 1)
             registerFoldPropsName(firstParam.name)
         }
@@ -6404,7 +6404,7 @@ export function transformJSX_JS(
       const parent = findParent(node)
       isCallback = isCallbackArg(node, parent)
       if (isCallback) _callbackDepth++
-      else if (_callbackDepth > 0 && (isCapitalizedComponent(node, parent) || isComponentInCall(node))) {
+      else if (_callbackDepth > 0 && (isCapitalizedComponent(node, parent) || isComponentByPlace(node))) {
         // A component declared inside a callback (`test('…', () => { function
         // Page() {…} })`, a factory passed to a call) is a component body like
         // any other: its `const s = signal()` / prop-derived consts are tracked

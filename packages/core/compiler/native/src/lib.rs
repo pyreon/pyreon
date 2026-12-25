@@ -967,8 +967,8 @@ struct Ctx<'a> {
     /// share its parent's start).
     suspension_cache: FxHashMap<(u32, u32), bool>,
     callback_depth: u32,
-    /// The functions that `ComponentsInCalls` finds in the file, by span.
-    components_in_calls: FxHashSet<(u32, u32)>,
+    /// The functions that `ComponentsByPlace` finds in the file, by span.
+    components_by_place: FxHashSet<(u32, u32)>,
     /// The component whose own code is walked (jsx.ts `componentFns`): not inside a function of it.
     component: Option<Span>,
     /// `componentRows` in jsx.ts, by the start of the component.
@@ -1230,7 +1230,7 @@ impl<'a> Ctx<'a> {
             is_dynamic_cache: FxHashMap::default(),
             suspension_cache: FxHashMap::default(),
             callback_depth: 0,
-            components_in_calls: FxHashSet::default(),
+            components_by_place: FxHashSet::default(),
             component: None,
             component_rows: FxHashMap::default(),
             once_reads: FxHashMap::default(),
@@ -5258,9 +5258,9 @@ pub fn transform_jsx(
 // ─── Walk functions ──────────────────────────────────────────────────────────
 
 fn walk_program(program: &Program, ctx: &mut Ctx) {
-    let mut components = ComponentsInCalls { found: FxHashSet::default() };
+    let mut components = ComponentsByPlace { found: FxHashSet::default() };
     components.visit_program(program);
-    ctx.components_in_calls = components.found;
+    ctx.components_by_place = components.found;
     for stmt in &program.body {
         walk_statement(stmt, ctx);
     }
@@ -5692,10 +5692,10 @@ fn walk_arrow(arrow: &ArrowFunctionExpression, ctx: &mut Ctx) {
     ctx.in_jsx_child_callback = false;
     ctx.in_callback_argument = false;
     // A capitalized `const X = () => …` (read before the props arm takes it).
-    let is_component = !is_callback_arg && ctx.fold_decl_name.is_some();
+    let is_component = !is_callback_arg && (ctx.fold_decl_name.is_some() || is_component_by_place(arrow.span, ctx));
     let outer_component = ctx.component.take();
     if !is_jsx_child_cb && !is_callback_arg && maybe_register_component_props_arrow(arrow, ctx) {
-        ctx.component = component_at(arrow.span, is_component, ctx);
+        ctx.component = is_component.then_some(arrow.span);
     }
     let old = ctx.parent_is_jsx;
     ctx.parent_is_jsx = false;
@@ -5740,15 +5740,16 @@ fn walk_function(func: &Function, ctx: &mut Ctx) {
     pop_prop_derived_scope(ctx, mark);
 }
 
-/// The function at `span` as the component whose own code is walked, if it is one.
-fn component_at(span: Span, is_component: bool, ctx: &Ctx) -> Option<Span> {
-    (is_component || ctx.components_in_calls.contains(&(span.start, span.end))).then_some(span)
+/// Mirrors jsx.ts `isComponentByPlace`.
+fn is_component_by_place(function: Span, ctx: &Ctx) -> bool {
+    ctx.components_by_place.contains(&(function.start, function.end))
 }
 
 fn walk_function_decl(func: &Function, ctx: &mut Ctx) {
+    let is_component = is_capitalized_fn_decl(func) || is_component_by_place(func.span, ctx);
     let outer_component = ctx.component.take();
     if maybe_register_component_props_fn(func, ctx) {
-        ctx.component = component_at(func.span, is_capitalized_fn_decl(func), ctx);
+        ctx.component = is_component.then_some(func.span);
     }
     maybe_register_jsx_fn_decl(func, ctx);
     let shadows = if !ctx.signal_vars.is_empty() {
@@ -5761,7 +5762,7 @@ fn walk_function_decl(func: &Function, ctx: &mut Ctx) {
         for name in &s { ctx.shadowed_jsx_fns.insert(name.clone()); }
         s
     } else { vec![] };
-    let outer_depth = enter_component_body(is_capitalized_fn_decl(func), ctx);
+    let outer_depth = enter_component_body(is_component, ctx);
     walk_fn_body(func.id.as_ref(), &func.params, func.body.as_ref().map_or(&[][..], |b| &b.statements), ctx);
     ctx.callback_depth = outer_depth;
     ctx.component = outer_component;
@@ -5782,10 +5783,10 @@ fn walk_function_expr(func: &Function, ctx: &mut Ctx) {
     ctx.in_jsx_child_callback = false;
     ctx.in_callback_argument = false;
     // A capitalized `const X = function (…) {…}` (read before the props arm takes it).
-    let is_component = !is_callback_arg && ctx.fold_decl_name.is_some();
+    let is_component = !is_callback_arg && (ctx.fold_decl_name.is_some() || is_component_by_place(func.span, ctx));
     let outer_component = ctx.component.take();
     if !is_jsx_child_cb && !is_callback_arg && maybe_register_component_props_fn(func, ctx) {
-        ctx.component = component_at(func.span, is_component, ctx);
+        ctx.component = is_component.then_some(func.span);
     }
     let old = ctx.parent_is_jsx;
     ctx.parent_is_jsx = false;
@@ -5808,20 +5809,25 @@ fn walk_function_expr(func: &Function, ctx: &mut Ctx) {
     ctx.parent_is_jsx = old;
 }
 
-/// A component that is written inside a call: `defineComponent((props) => …)`,
-/// `const Row = memo((props) => …)`, `export default wrap(function (props) {…})`.
-/// It is the first argument, and what the calls around it give is a component. A
+/// A component by what stands around it: `export default (props) => …`,
+/// `const Card = ((props) => …) as ComponentFn`, and inside a call `defineComponent((props) => …)`,
+/// `const Row = memo((props) => …)`, `export default wrap(function (props) {…})`. In a call
+/// it is the first argument, and what the calls around it give is a component. A
 /// function that `map()` and the like call with an item is none. Mirrors jsx.ts
-/// `isComponentInCall`, which looks from the function outwards.
-struct ComponentsInCalls {
+/// `isComponentByPlace`, which looks from the function outwards.
+struct ComponentsByPlace {
     found: FxHashSet<(u32, u32)>,
 }
 
-impl ComponentsInCalls {
-    /// `expr` gives a component: if it is a call, which function does the innermost one get?
+impl ComponentsByPlace {
+    /// `expr` gives a component: it is the function, or a call that gets the function.
     fn look(&mut self, expr: &Expression) {
-        if let Expression::CallExpression(call) = unwrap_type_layers(expr) {
-            self.look_into(call);
+        match unwrap_type_layers(expr) {
+            Expression::CallExpression(call) => self.look_into(call),
+            function @ (Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_)) => {
+                self.add(function.span());
+            }
+            _ => {}
         }
     }
 
@@ -5831,17 +5837,17 @@ impl ComponentsInCalls {
                 return;
             }
         }
-        let Some(first) = call.arguments.first().and_then(|a| a.as_expression()) else { return };
-        let first = unwrap_type_layers(first);
-        if matches!(first, Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_)) {
-            let span = first.span();
-            self.found.insert((span.start, span.end));
+        if let Some(first) = call.arguments.first().and_then(|a| a.as_expression()) {
+            self.look(first);
         }
-        self.look(first);
+    }
+
+    fn add(&mut self, function: Span) {
+        self.found.insert((function.start, function.end));
     }
 }
 
-impl<'a> Visit<'a> for ComponentsInCalls {
+impl<'a> Visit<'a> for ComponentsByPlace {
     fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
         if let (BindingPattern::BindingIdentifier(id), Some(init)) = (&it.id, &it.init) {
             if is_capitalized(id.name.as_str()) {
@@ -5851,7 +5857,9 @@ impl<'a> Visit<'a> for ComponentsInCalls {
         oxc_ast_visit::walk::walk_variable_declarator(self, it);
     }
     fn visit_export_default_declaration(&mut self, it: &ExportDefaultDeclaration<'a>) {
-        if let Some(e) = it.declaration.as_expression() {
+        if let ExportDefaultDeclarationKind::FunctionDeclaration(function) = &it.declaration {
+            self.add(function.span);
+        } else if let Some(e) = it.declaration.as_expression() {
             self.look(e);
         }
         oxc_ast_visit::walk::walk_export_default_declaration(self, it);
@@ -5891,9 +5899,7 @@ fn walk_call_arguments(arguments: &[Argument], ctx: &mut Ctx) {
                         Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_)
                     );
                     let old_cb_arg = ctx.in_callback_argument;
-                    let span = e.span();
-                    let is_component =
-                        is_fn && ctx.components_in_calls.contains(&(span.start, span.end));
+                    let is_component = is_fn && is_component_by_place(e.span(), ctx);
                     let outer_depth = enter_component_body(is_component, ctx);
                     if is_fn {
                         ctx.in_callback_argument = !is_component;
