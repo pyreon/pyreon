@@ -1,6 +1,7 @@
 import { batch, computed, signal, untrack } from '@pyreon/reactivity'
 import type { Atom, ReadonlyAtom, Subscription } from '@tanstack/store'
 import type { TableAtomOptions, TableReactivityBindings } from '@tanstack/table-core/reactivity'
+import { optionsAtom } from './options-atom'
 
 /**
  * TanStack Table v9 reactivity bindings backed by Pyreon signals.
@@ -119,7 +120,12 @@ export function pyreonReactivity(): TableReactivityBindings {
     // derived atoms subscribe reactively and no out-of-band invalidation
     // channel exists to signal. Implementing it would be dead code.
     addSubscription: (subscription) => subscriptions.push(subscription),
-    createWritableAtom: (initialValue, options) => writableAtom(initialValue, options),
+    // Table-core asks for the atom of `table.options` by this name. Under another one the options would still be right,
+    // with a reader of one option following all of them (`stays-in-place.test.tsx` would say so).
+    createWritableAtom: (initialValue, options) =>
+      options?.debugName === 'table/optionsStore' && typeof initialValue === 'object' && initialValue !== null
+        ? optionsAtom(initialValue)
+        : writableAtom(initialValue, options),
     createReadonlyAtom: (fn, options) => readonlyAtom(fn, options),
     untrack: (fn) => untrack(fn),
     batch: (fn) => batch(fn),
