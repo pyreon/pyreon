@@ -584,7 +584,7 @@ Opt-in (`ᵒ`) rules below are off in `recommended`/`strict`/`app`/`lib` — ena
 | `pyreon/no-classname`           | error    | yes     | Use `class` not `className`                   |
 | `pyreon/no-htmlfor`             | error    | yes     | Use `for` not `htmlFor`                       |
 | `pyreon/use-by-not-key`         | error    | yes     | Use `by` not `key` on `<For>`                 |
-| `pyreon/no-props-destructure`   | error    |         | Destructuring props breaks reactivity         |
+| `pyreon/no-props-destructure`   | error    |         | Destructuring props breaks reactivity. [Plain Mode](/docs/plain-mode) files are left alone: there it is live |
 | `pyreon/no-map-in-jsx`          | warn     |         | Use `<For>` instead of `.map()`               |
 | `pyreon/no-onchange`            | warn     | yes     | Use `onInput` not `onChange` on inputs        |
 | `pyreon/no-ternary-conditional` ᵒ | warn   |         | Use `<Show>` instead of ternary               |
