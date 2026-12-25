@@ -63,6 +63,7 @@
     "@pyreon/manifest": "workspace:*",
     "@pyreon/native-compiler": "workspace:*",
     "@pyreon/tsconfig": "workspace:*",
+    "@pyreon/version-order": "workspace:*",
     "@pyreon/vitest-config": "workspace:*"
   },
   "engines": {

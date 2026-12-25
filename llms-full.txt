@@ -666,6 +666,8 @@ const { code, changes, manual } = migrateReactCode(reactSource, "C.tsx")
 import { migratePyreonCode } from "@pyreon/compiler/analyze"
 
 const { code, changes, remaining } = migratePyreonCode(source, "C.tsx")
+// code from a chat, without its imports
+migratePyreonCode("<For each={rows} key={(row) => row.id} />", "C.tsx", { isExcerpt: true })
 
 import { hasReactPatterns, detectReactPatterns } from "@pyreon/compiler/analyze"
 
@@ -753,7 +755,7 @@ deriveIslandName("Counter", islandRelPath(root, "/app/src/islands.ts"))
 >
 > **Reactivity-Lens is editor-only**: `analyzeReactivity` / `formatReactivityLens` are authoring-time tools (LSP inlay hints via `@pyreon/lint --lsp`, CLI debug). They are NOT consumed at production bundle time and force the JS backend — they never affect emitted code (`reactivityLens` is an additive, byte-neutral sidecar).
 >
-> **Detectors are not codemods**: `detectPyreonPatterns` reports `fixable: true` ONLY for the 3 codes `migratePyreonCode` auto-fixes mechanically (`signal-write-as-call`, `for-with-key`, `as-unknown-as-vnodechild`); every other code — including judgement-requiring reactivity fixes like `props-destructured` and `static-early-return-conditional` — stays `fixable: false`. Do not wire auto-fix UX off the flag for anything outside `AUTO_FIXABLE_PYREON_CODES`.
+> **Detectors are not codemods**: `detectPyreonPatterns` reports `fixable: true` exactly for what `migratePyreonCode` changes: findings of 3 codes (`signal-write-as-call`, `for-with-key`, `as-unknown-as-vnodechild`), where the name comes from Pyreon by its import; every other code — including judgement-requiring reactivity fixes like `props-destructured` and `static-early-return-conditional` — stays `fixable: false`. Do not wire auto-fix UX off the flag for anything outside `AUTO_FIXABLE_PYREON_CODES`.
 
 ## @pyreon/runtime-server — SSR Renderer
 
@@ -1243,9 +1245,7 @@ const table = useTable(() => ({
 >
 > **Computed return**: useTable returns the Table INSTANCE (v9), not a Computed — there is no `table()` call. Its state lives in Pyreon signals, so reading it inside a reactive scope subscribes: `<For each={() => table.getRowModel().rows}>` makes the list reactive. The v8 accessor form was only ever a workaround for v8 having no reactivity seam.
 >
-> **Fine-grained cells**: For live/editable tables, render cells with `flexRenderCell(table, row.id, cell.column.id)` inside an accessor, and drive the inner cells loop with `visibleCells(table, row.id)` — NOT the captured `row.getVisibleCells()`, whose tracked memo-dep reads subscribe every row to the options atom (a data edit then re-runs ALL N cells-list accessors; measured ~3× a memoized react-table update at N=1000). With both, an in-place data edit re-runs ONLY the changed rows' bindings and patches ONE cell — no memo boilerplate, matching (and on wall-clock beating) a hand-optimized react-table. A SORT re-runs no cells: the same rows move, and only rows whose data or row object changed are refreshed. Other table-STATE changes (filter/selection/column visibility) re-run all cells (coarse, correct-by-default for state-reading cells).
->
-> **reorder-on-data-edit limitation**: A DATA edit that changes the SORT ORDER (editing the column you are sorted BY) updates every cell to the correct value but does NOT re-position the keyed rows until the next structure/state change — a pre-existing base-adapter limitation of the sorted-row-model + <For> interaction (it affects plain `flexRender` cells too, not just `flexRenderCell`). Re-ordering via the sort controls (`toggleSorting`/`setSorting`) works normally. Workaround: re-apply sorting after such an edit, or sort by a column you do not edit in place.
+> **Fine-grained cells**: For live/editable tables, render cells with `flexRenderCell(table, row.id, cell.column.id)` inside an accessor, and drive the inner cells loop with `visibleCells(table, row.id)` — NOT the captured `row.getVisibleCells()`, whose tracked memo-dep reads subscribe every row to the options atom (a data edit then re-runs ALL N cells-list accessors; measured ~3× a memoized react-table update at N=1000). With both, an in-place data edit re-runs ONLY the changed rows' bindings and patches ONE cell — no memo boilerplate, matching (and on wall-clock beating) a hand-optimized react-table. Rows that come, go or move (new data, a sort, a filter, another page) re-run no cell of the other rows, so an input in a cell keeps its focus. A header stays, too, while its column is the same. This needs `getRowId`: the default id is the position in `data`, so a row that comes in front gives every other row a new object. A cell that reads table state itself (`row.getIsSelected()`, `row.index`) follows exactly what it reads.
 
 ## @pyreon/upload — Upload
 
@@ -3562,7 +3562,7 @@ const InvertedSection = () => (
 >
 > **System-mode subscription**: `mode="system"` lazily creates a `matchMedia('(prefers-color-scheme: dark)')` subscription on first read; the listener stays alive for the document lifetime, so a single subscription handles every reader of the mode.
 >
-> **Un-enriched theme means unistyle is not loaded**: `@pyreon/unistyle` registers the theme engine (theme enrichment with default breakpoints/spacing, CSS variables, CPSE) into ui-core at module load, so ui-core carries no unistyle dependency. Without it in the module graph — a bare `@pyreon/rocketstyle`-only setup — `<PyreonUI>` falls back to an identity engine and dev-warns once. Missing default breakpoints/spacing or no CSS variables: `import '@pyreon/unistyle'` somewhere reachable from the app (every styled `@pyreon` UI package except bare rocketstyle pulls it in transitively).
+> **Un-enriched theme means unistyle is not loaded**: `@pyreon/unistyle` registers the theme engine (theme enrichment, default breakpoints, CSS variables, CPSE) into ui-core at module load, so ui-core carries no unistyle dependency. Without it in the module graph — a bare `@pyreon/rocketstyle`-only setup — `<PyreonUI>` falls back to an identity engine and dev-warns once. No media queries or no CSS variables: `import '@pyreon/unistyle'` somewhere reachable from the app (every styled `@pyreon` UI package except bare rocketstyle pulls it in transitively).
 >
 > **Low-level Provider / context**: The package also exports a low-level `Provider` (default export) + `context` from `context.tsx`. It feeds the core theme + mode context and is the path `@pyreon/rocketstyle`'s public `Provider` delegates to, so it is supported and does not warn. App code should still mount `<PyreonUI theme={theme}>`, which sets up every context layer, and read with `useColorMode()` (`@pyreon/core`) / `useThemeValue()`.
 
@@ -3698,19 +3698,20 @@ hashFinalize(hashUpdate(hashUpdate(HASH_INIT, "a"), "b")) === hash("ab")
 
 ## @pyreon/unistyle — Responsive CSS Utilities
 
-Foundational responsive-style layer that powers every visual package above it (`elements`, `rocketstyle`, `coolgrid`, `kinetic`). `enrichTheme()` merges a partial user theme with the default breakpoints / spacing / unit utilities so the rest of the system has a complete theme to read. `makeItResponsive()` turns a value or per-breakpoint map into the right CSS for the current screen. `createMediaQueries()` builds breakpoint-keyed media queries; `styles()` generates CSS from a theme; `alignContent()` resolves alignment shorthand to flex / grid CSS. The package is the single source of truth for responsive prop semantics across the UI system.
+Foundational responsive-style layer that powers every visual package above it (`elements`, `rocketstyle`, `coolgrid`, `kinetic`). `enrichTheme()` adds the sorted breakpoint names and the media-query helpers of a theme to it; `<PyreonUI>` calls it for you. A theme without `breakpoints` is read with the default set. `makeItResponsive()` turns a value or per-breakpoint map into the right CSS for the current screen. `createMediaQueries()` builds breakpoint-keyed media queries; `styles()` generates CSS from a theme; `alignContent()` resolves alignment shorthand to flex / grid CSS. The package is the single source of truth for responsive prop semantics across the UI system.
 
 ```typescript
-import { enrichTheme, makeItResponsive, alignContent } from '@pyreon/unistyle'
+import { alignContent, breakpoints, enrichTheme, makeItResponsive } from '@pyreon/unistyle'
 import type { MakeItResponsiveStyles } from '@pyreon/unistyle'
 import { config } from '@pyreon/ui-core'
 
 const { css } = config
 
-// 1. Enrich a partial user theme with defaults — required before passing to
-//    PyreonUI. enrichTheme also precomputes the breakpoint media-query helpers
-//    into theme.__PYREON__ for makeItResponsive to consume.
+// 1. enrichTheme computes the media-query helpers of the breakpoints and keeps
+//    them in theme.__PYREON__, where makeItResponsive reads them. PyreonUI does
+//    it for its `theme`; call it yourself when you pass a theme by hand.
 const theme = enrichTheme({
+  ...breakpoints,
   colors: { primary: '#3b82f6', secondary: '#6366f1' },
   fonts: { body: 'Inter, sans-serif' },
 })

@@ -533,31 +533,33 @@ describe('migrateReactCode — import block placement', () => {
 // ═══════════════════════════════════════════════════════════════════════════
 
 describe('migratePyreonCode — parse mode + fix shapes', () => {
+  const migrate = (source: string, filename: string) => migratePyreonCode(source, filename, { isExcerpt: true })
+
   it('parses JSX for .tsx and .jsx, and plain TS for .ts', () => {
     const jsx = `const L = <For each={xs} key={k}>{r}</For>`
-    expect(migratePyreonCode(jsx, 'a.tsx').code).toContain('by={k}')
-    expect(migratePyreonCode(jsx, 'a.jsx').code).toContain('by={k}')
+    expect(migrate(jsx, 'a.tsx').code).toContain('by={k}')
+    expect(migrate(jsx, 'a.jsx').code).toContain('by={k}')
     // A `.ts` file is parsed as TS, so the same text is not JSX and no
     // `<For>` attribute rewrite happens.
-    const ts = migratePyreonCode(`const s = signal(0)\ns(1)\n`, 'a.ts')
+    const ts = migrate(`const s = signal(0)\ns(1)\n`, 'a.ts')
     expect(ts.code).toContain('s.set(1)')
   })
 
   it('renames `key` to `by` only when no `by` attribute already exists', () => {
-    expect(migratePyreonCode(`const L = <For each={xs} key={k} />`, 'a.tsx').code).toContain(
+    expect(migrate(`const L = <For each={xs} key={k} />`, 'a.tsx').code).toContain(
       'by={k}',
     )
-    const both = migratePyreonCode(`const L = <For each={xs} key={k} by={b} />`, 'a.tsx')
+    const both = migrate(`const L = <For each={xs} key={k} by={b} />`, 'a.tsx')
     expect(both.code).toContain('key={k}')
-    const neither = migratePyreonCode(`const L = <For each={xs} />`, 'a.tsx')
+    const neither = migrate(`const L = <For each={xs} />`, 'a.tsx')
     expect(neither.code).toBe(`const L = <For each={xs} />`)
   })
 
   it('removes `as unknown as VNodeChild` but keeps `as any as VNodeChild`', () => {
-    expect(migratePyreonCode(`const c = x as unknown as VNodeChild`, 'a.ts').code).toBe(
+    expect(migrate(`const c = x as unknown as VNodeChild`, 'a.ts').code).toBe(
       'const c = x',
     )
     const anyCast = `const c = x as any as VNodeChild`
-    expect(migratePyreonCode(anyCast, 'a.ts').code).toBe(anyCast)
+    expect(migrate(anyCast, 'a.ts').code).toBe(anyCast)
   })
 })

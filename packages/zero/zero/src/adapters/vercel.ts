@@ -8,7 +8,7 @@ import { EDGE_HANDLER_BODY, EDGE_INIT_FILE, platformCompressionLine, renderEdgeI
 import { vercelSecurityRoutes } from './host-headers'
 import { materialize, stageClientThenServer } from './stage'
 import { securityRuntime } from './security-runtime'
-import { listStaticFiles } from './static-files'
+import { listStaticFiles, pathForms } from './static-files'
 import { validateBuildInputs } from './validate'
 import { warnMissingEnv } from './warn-missing-env'
 
@@ -217,7 +217,7 @@ export default { fetch: vercelHandler }
       // The function's answers carry their own security headers; the files need routes.
       const securityRoutes = await vercelSecurityRoutes(options.config, options.projectRoot, [
         { url: `/${options.assetsDir ?? 'assets'}/`, src: `${escapeRegExp(assetPrefix)}/.*` },
-        ...staticFiles.map((url) => ({ url, src: escapeRegExp(url) })),
+        ...staticFiles.flatMap((url) => pathForms(url).map((form) => ({ url, src: escapeRegExp(form) }))),
       ])
 
       // Vercel Build Output config
@@ -234,13 +234,11 @@ export default { fetch: vercelHandler }
             src: `${assetPrefix}/(.*)`,
             headers: { 'Cache-Control': 'public, max-age=31536000, immutable' },
           },
-          // Favicon and manifest
-          { src: '/(favicon\\..*|site\\.webmanifest|robots\\.txt|sitemap\\.xml)', dest: '/$1' },
-          // Every other file in `static/` (the user's `public/`): without a
-          // route it falls to the catch-all below and the SSR function answers
-          // it with an HTML page.
+          // Every other file in `static/`: without a route it falls to the
+          // catch-all below and the SSR function answers it with an HTML page.
+          // Only files that are there: the app may answer `/robots.txt` itself.
           ...(staticFiles.length > 0
-            ? [{ src: `/(${staticFiles.map((p) => escapeRegExp(p.slice(1))).join('|')})`, dest: '/$1' }]
+            ? [{ src: `/(${staticFiles.flatMap(pathForms).map((p) => escapeRegExp(p.slice(1))).join('|')})`, dest: '/$1' }]
             : []),
           // Routes declaring the non-default runtime → their own function.
           ...splitRoutes.map((r) => ({ src: patternToRegex(r.pattern), dest: `/${splitName}` })),

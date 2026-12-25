@@ -18,6 +18,7 @@ import {
   _nextRun,
   _takeRunHooks,
 } from '../compat-run'
+import { _lendParts, _nextParts, _showParts, type Part, type PartsHolder } from '../compat-parts'
 import { popErrorBoundary, pushErrorBoundary, runWithHooks } from '../component'
 import { createContext, provide, useContext } from '../context'
 import { onMount, onUnmount, onUpdate } from '../lifecycle'
@@ -104,6 +105,101 @@ describe('the part of a hook that lasts over the runs', () => {
     page.end()
     for (const end of instance.unmountCallbacks) end()
     expect(steps()).toEqual(['a starts', 'a ends', 'a stops'])
+  })
+
+  it('is made once when it has no hooks of its own, and one whose onMount returns nothing starts once', () => {
+    const instance = newInstance()
+    const make = vi.fn(() => ({}))
+    const started = vi.fn(() => undefined)
+    const seen: unknown[] = []
+    const run = _compatRuns(instance, function Page() {}, () => {
+      seen.push(_lasting('plain', null, make))
+      _lasting('starts', null, () => onMount(started))
+
+      return null
+    })
+    mount(run().show()).end()
+    mount(run().show()).end()
+
+    expect(make).toHaveBeenCalledTimes(1)
+    expect(seen[1]).toBe(seen[0])
+    expect(started).toHaveBeenCalledTimes(1)
+    expect(() => instance.unmountCallbacks.forEach((end) => end())).not.toThrow()
+  })
+
+  it('leaves nothing when it cannot be made, and the run has failed', () => {
+    const error = new Error('no socket')
+    const source = signal(0)
+    const inside = vi.fn()
+    const ended = vi.fn()
+    const run = _compatRuns(newInstance(), function Page() {}, () => {
+      _lasting('socket', null, () => {
+        effect(() => inside(source()))
+        onUnmount(ended)
+        throw error
+      })
+
+      return null
+    })()
+    source.set(1)
+
+    expect(run.failed).toEqual({ error })
+    expect(inside).toHaveBeenCalledTimes(1)
+    expect(ended).toHaveBeenCalledTimes(1)
+  })
+
+  it('ends when the content of its run is replaced before it was on the page', () => {
+    const ended: string[] = []
+    const instance = newInstance()
+    let asked = ['a']
+    const usePart = (name: string): string =>
+      _lasting(name, null, () => {
+        onUnmount(() => ended.push(name))
+
+        return name
+      })
+    const run = _compatRuns(instance, function Page() {}, () => asked.map(usePart).join(' '))
+    mount(run().show())
+    asked = ['a', 'b']
+    // Its body has run, and its mount hooks never do.
+    const { type, props } = run().show() as VNode
+    runWithHooks(type as ComponentFn, props)
+    expect(ended).toEqual([])
+    asked = ['a', 'c']
+    expect(mount(run().show()).content).toBe('a c')
+
+    expect(ended).toEqual(['b'])
+  })
+})
+
+describe('the parts of a layer that keeps them itself', () => {
+  const lend = (holder: PartsHolder, names: string[], ended: string[]): Part[] => {
+    const scope = effectScope()
+    const parts = _lendParts(holder, scope, (make) => {
+      const own = effectScope()
+
+      return { value: own.runInScope(make), scope: own }
+    })
+    for (const name of names) scope._last!(name, `${name} next`, () => getCurrentScope()!.add(() => void ended.push(name)))
+
+    return parts
+  }
+
+  it('the last ones that come next are the ones on the page', () => {
+    const ended: string[] = []
+    const holder: PartsHolder = {}
+    _showParts(holder)
+    expect(holder.parts).toBeUndefined()
+
+    _nextParts(holder, lend(holder, ['a'], ended))
+    _nextParts(holder, lend(holder, ['b'], ended))
+    expect(ended).toEqual(['a'])
+    _showParts(holder)
+    expect(holder.parts?.map((part) => part.now())).toEqual(['b next'])
+
+    _nextParts(holder, lend(holder, [], ended))
+    _showParts(holder)
+    expect(ended).toEqual(['a', 'b'])
   })
 })
 
@@ -444,6 +540,24 @@ describe('_nextRun', () => {
     expect(reported).not.toHaveBeenCalled()
   })
 
+  it('stops in production too, and says only that it did', () => {
+    vi.stubEnv('NODE_ENV', 'production')
+    let runs = 0
+    const instance = {}
+    const again = () => {
+      if (++runs < 1000) _nextRun(instance, Loop)(again)
+    }
+    function Loop() {}
+    try {
+      _nextRun(instance, Loop)(again)
+    } finally {
+      vi.unstubAllEnvs()
+    }
+
+    expect(runs).toBe(50)
+    expect(String(reported.mock.calls[0]?.[0])).toBe('Error: [Pyreon] Stopped <Loop> after 50 renders in a row.')
+  })
+
   it('forgets the chain when a run throws', () => {
     const instance = {}
     const error = new Error('the run failed')
@@ -503,6 +617,31 @@ describe('the warning about onMount in every run', () => {
     start(60, 0, (() => () => {})())
 
     expect(warn.mock.calls[0]?.[0]).toMatch(/^\[Pyreon\] <Anonymous>: .* use the hook of your framework\.$/)
+  })
+
+  it('does not come in production, where a run starts and ends its hooks all the same', () => {
+    vi.stubEnv('NODE_ENV', 'production')
+    const log: string[] = []
+    const run = _compatRuns(newInstance(), function Poll() {}, () => {
+      onMount(() => {
+        log.push('starts')
+
+        return () => log.push('stops')
+      })
+
+      return 'content'
+    })
+    try {
+      start(60)
+      const page = mount(run().show())
+      expect(page).toMatchObject({ name: 'Poll', content: 'content' })
+      page.end()
+    } finally {
+      vi.unstubAllEnvs()
+    }
+
+    expect(log).toEqual(['starts', 'stops'])
+    expect(warn).not.toHaveBeenCalled()
   })
 
   it('does not come for a clock, which pauses between two starts', () => {

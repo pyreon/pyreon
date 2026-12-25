@@ -253,11 +253,17 @@ type PrefixedStyle =
 /** A style is written with a dash for each capital, so the browser's `webkitLineClamp` has to start with one. */
 type StyleName<K> = K extends `webkit${infer Name}` ? `Webkit${Name}` : K
 
-export type CSSProperties = {
-  [K in keyof CSSStyleDeclaration as StyleName<K>]?: string | number
-} & { [K in PrefixedStyle]?: string | number }
+/** What a condition gives when a style is not set: `on() && 'red'`, `on() ? 'red' : null`. `true` is a mistake. */
+type Unset = false | null | undefined
 
-export type StyleValue = string | CSSProperties
+export type CSSProperties = {
+  [K in keyof CSSStyleDeclaration as StyleName<K>]?: string | number | Unset
+} & { [K in PrefixedStyle]?: string | number | Unset } & {
+  /** A custom property, read with `var(--name)`. */
+  [name: `--${string}`]: string | number | Unset
+}
+
+export type StyleValue = string | CSSProperties | Unset
 
 /** Event with typed currentTarget — used in element-specific event handlers. */
 export type TargetedEvent<T extends Element, E extends Event = Event> = E & {

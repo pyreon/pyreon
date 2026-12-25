@@ -40,7 +40,7 @@ describe('detectPyreonPatterns', () => {
       const code = `
         const UI = () => <For each={items()} key={(i) => i.id}>{(i) => <li>{i.name}</li>}</For>
       `
-      const diags = detectPyreonPatterns(code)
+      const diags = detectPyreonPatterns(code, 'input.tsx', { isExcerpt: true })
       const withKey = diags.find((d) => d.code === 'for-with-key')
       expect(withKey).toBeDefined()
       expect(withKey!.suggested).toContain('by={')
@@ -511,7 +511,7 @@ describe('detectPyreonPatterns', () => {
 
   describe('fixable contract — only the auto-fixable codes are fixable:true', () => {
     // A diagnostic reports `fixable: true` ONLY when `migratePyreonCode`
-    // handles it (kept in sync via `AUTO_FIXABLE_PYREON_CODES`). Every other
+    // repairs it, which only the codes in `AUTO_FIXABLE_PYREON_CODES` can be. Every other
     // code stays `fixable: false` — the fix needs human judgement, and
     // claiming otherwise would mislead a consumer wiring UX off the flag.
     it('sets fixable:true exactly for the auto-fixable codes', () => {
@@ -529,7 +529,7 @@ describe('detectPyreonPatterns', () => {
         `<button onClick={undefined}>x</button>`, // on-click-undefined
       ]
       for (const code of snippets) {
-        for (const d of detectPyreonPatterns(code)) {
+        for (const d of detectPyreonPatterns(code, 'input.tsx', { isExcerpt: true })) {
           expect(d.fixable, `${d.code} fixable flag`).toBe(AUTO_FIXABLE_PYREON_CODES.has(d.code))
         }
       }

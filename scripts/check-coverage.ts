@@ -110,8 +110,10 @@ const CONCURRENCY = 4
  * Serial, not excluded: the point of this gate is that a package IS measured.
  * Dropping them would recreate the hole the timeout comment describes, where a
  * threshold silently stops being enforced.
+ *
+ * In CI they have a job of their own, `Coverage (Nested builds)` in ci-main.yml.
  */
-const SERIAL_PACKAGES = new Set(['@pyreon/zero', '@pyreon/mcp', '@pyreon/vite-plugin'])
+export const SERIAL_PACKAGES: ReadonlySet<string> = new Set(['@pyreon/zero', '@pyreon/mcp', '@pyreon/vite-plugin'])
 /**
  * Per-package wall-clock ceiling.
  *
@@ -127,8 +129,12 @@ const SERIAL_PACKAGES = new Set(['@pyreon/zero', '@pyreon/mcp', '@pyreon/vite-pl
  * a package must be measured, and a run that blows even this budget is now
  * REPORTED with its cause instead of vanishing. Whichever mechanism it was, the
  * next CI run says so in the table rather than leaving it to be guessed at.
+ *
+ * GitHub's machines differ: `@pyreon/runtime-dom` took 383s in run 51758039244,
+ * and 598s and more than 600s in the two attempts of run 51782759397, where every
+ * package was about 1.6 times as slow. Hence 1.5 times the slow one.
  */
-const PACKAGE_TIMEOUT_MS = 600_000
+const PACKAGE_TIMEOUT_MS = 900_000
 /**
  * `@pyreon/native-compiler` spawns real `swiftc`/`kotlinc` — hundreds of them —
  * so its wall time is a function of the VERDICT CACHE, not of the suite. Warm
@@ -1452,7 +1458,8 @@ async function runWithConcurrency(
   // Nested-build packages run AFTER the pool drains, one at a time — see
   // SERIAL_PACKAGES. Partitioning the queue rather than lowering CONCURRENCY
   // globally keeps the other packages parallel while bounding the memory
-  // peak to one nested-build suite. The job must budget for BOTH phases.
+  // peak to one nested-build suite. A run of both must budget for BOTH phases;
+  // ci-main.yml measures them in two jobs.
   const serial = queue.filter((p) => SERIAL_PACKAGES.has(p.name))
   const parallel = queue.filter((p) => !SERIAL_PACKAGES.has(p.name))
   queue.length = 0

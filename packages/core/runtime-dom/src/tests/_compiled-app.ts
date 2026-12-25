@@ -38,7 +38,7 @@ try {
 }
 
 const IDENT = /^[A-Za-z_$][\w$]*$/
-const RUNTIME: Scope = { bindPolymorphicText }
+const RUNTIME: Scope = { bindPolymorphicText, _$trackSelectOptions: dom.trackSelectOptions }
 
 for (const ns of [reactivity, core, server, dom] as Scope[]) {
   for (const [k, v] of Object.entries(ns)) if (IDENT.test(k) && !(k in RUNTIME)) RUNTIME[k] = v
