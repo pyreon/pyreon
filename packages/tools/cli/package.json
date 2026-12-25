@@ -60,6 +60,7 @@
     "@pyreon/native-compiler": "workspace:*",
     "@pyreon/test-utils": "workspace:*",
     "@pyreon/tsconfig": "workspace:*",
+    "@pyreon/version-order": "workspace:*",
     "@pyreon/vitest-config": "workspace:*",
     "typescript": "^6.0.3"
   },

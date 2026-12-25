@@ -141,7 +141,10 @@ export function createRequestPipeline(options: RequestPipelineOptions): RequestP
   const locale = createLocaleMiddleware(config.i18n, base)
   if (locale) pageGates.push(locale)
   const routeMiddleware = options.routeMiddleware ?? []
-  if (routeMiddleware.length > 0) pageGates.push(createRouteMiddlewareDispatcher(routeMiddleware, config, options.routes))
+  // An entry of a page's `action` export guards nothing (`routeAction` below).
+  if (routeMiddleware.some((entry) => entry.action !== true)) {
+    pageGates.push(createRouteMiddlewareDispatcher(routeMiddleware, config, options.routes))
+  }
   const apiPatterns = (options.apiRoutes ?? []).map((r) => r.pattern)
   const isEndpoint = (rawPathname: string): boolean => {
     const pathname = stripBase(_canonicalPathname(rawPathname), config)
@@ -753,7 +756,8 @@ function routeEntries(entries: readonly RouteMiddlewareEntry[], config: ZeroConf
  * 3. for a server action, the entries of the page that DECLARES it, by that
  *    page's own pattern, whatever URL it was posted to. A known action no page
  *    declares has no determinable gate: 403, never run ungated. An unknown id
- *    falls through to the endpoint's own not-found answer.
+ *    falls through to the endpoint's own not-found answer. An app without route
+ *    middleware has no gate to miss and does not install this one.
  *
  * Each entry runs at most once for a URL the gate phase shows. The first
  * Response wins.

@@ -834,6 +834,17 @@ For trusted HTML content, use `dangerouslySetInnerHTML` with an `__html` propert
 <div dangerouslySetInnerHTML={{ __html: trustedHtml }} />
 ```
 
+On a page that the server rendered, the browser keeps the HTML of the server and does not compare it, as in React. HTML that is different in the browser, such as the preview of a stored draft, appears with its next change. To show it at once, set it after the page is hydrated:
+
+```tsx
+const html = signal('')
+onMount(() => {
+  html.set(render(draft()))
+})
+
+return <div dangerouslySetInnerHTML={{ __html: html() }} />
+```
+
 #### outerHTML and outerText are not props
 
 Both replace the element itself, and a prop describes the element it is on. No renderer writes them, whether they come from JSX or from a spread object; in development mode the browser logs a warning. Use one of the content props above.
