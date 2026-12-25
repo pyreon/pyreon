@@ -1856,7 +1856,7 @@ const { code } = transformJSX_JS("<div>{name()}</div>", "x.tsx")`,
   },
 
   'compiler/analyzeReactivity': {
-    signature: 'analyzeReactivity(code: string, filename?: string, options?: { knownSignals?: string[] }): AnalyzeReactivityResult',
+    signature: 'analyzeReactivity(code: string, filename?: string, options?: { knownSignals?: string[]; isExcerpt?: boolean }): AnalyzeReactivityResult',
     example: `import { analyzeReactivity, formatReactivityLens } from "@pyreon/compiler/analyze"
 
 const result = analyzeReactivity(
@@ -1928,11 +1928,13 @@ const { code, changes, manual } = migrateReactCode(reactSource, "C.tsx")
   },
 
   'compiler/migratePyreonCode': {
-    signature: 'migratePyreonCode(source: string, filename?: string): PyreonMigrationResult',
+    signature: 'migratePyreonCode(source: string, filename?: string, options?: { isExcerpt?: boolean }): PyreonMigrationResult',
     example: `import { migratePyreonCode } from "@pyreon/compiler/analyze"
 
-const { code, changes, remaining } = migratePyreonCode(source, "C.tsx")`,
-    notes: 'Pyreon→correct-Pyreon codemod (the parallel to `migrateReactCode`). Auto-fixes ONLY the mechanically-safe `detectPyreonPatterns` footguns — `sig(v)`→`sig.set(v)` (signal-write-as-call), `<For key>`→`<For by>` (for-with-key), and dropping `x as unknown as VNodeChild` (as-unknown-as-vnodechild), tracked by `AUTO_FIXABLE_PYREON_CODES`. Span-based, applied back-to-front, non-overlapping, idempotent — so the output is safe to apply verbatim. Returns `{ code, changes, remaining }` where `remaining` is every OTHER detected footgun (props-destructured, on-click-undefined, …) that needs a human. This is why those three codes report `fixable: true`. See also: detectPyreonPatterns, migrateReactCode.',
+const { code, changes, remaining } = migratePyreonCode(source, "C.tsx")
+// code from a chat, without its imports
+migratePyreonCode("<For each={rows} key={(row) => row.id} />", "C.tsx", { isExcerpt: true })`,
+    notes: 'Pyreon→correct-Pyreon codemod (the parallel to `migrateReactCode`). Auto-fixes ONLY the mechanically-safe `detectPyreonPatterns` footguns — `sig(v)`→`sig.set(v)` (signal-write-as-call), `<For key>`→`<For by>` (for-with-key), and dropping `x as unknown as VNodeChild` (as-unknown-as-vnodechild), tracked by `AUTO_FIXABLE_PYREON_CODES`. A change goes by the import, never by the name alone: `signal`, `For` and `VNodeChild` have to come from a `@pyreon/*` package (another package or the file itself can have a `<For>` of its own). It also has to keep what the rest does, so a call whose result is used, a computed, `sig((n) => n + 1)` and the key of the `<For>` itself in a list stay. The edits do not overlap and a second run changes nothing, so the output is safe to apply verbatim. Returns `{ code, changes, remaining }` where `remaining` is every other finding (props-destructured, on-click-undefined, …) that needs a human. For a part of a file, whose imports can be missing, pass `{ isExcerpt: true }`: a name that the source neither imports nor declares is then taken for Pyreon’s. See also: detectPyreonPatterns, migrateReactCode.',
   },
 
   'compiler/hasReactPatterns': {
@@ -1956,7 +1958,7 @@ if (d) console.log(d.cause, d.fix)`,
   },
 
   'compiler/detectPyreonPatterns': {
-    signature: 'detectPyreonPatterns(code: string, filename?: string): PyreonDiagnostic[]',
+    signature: 'detectPyreonPatterns(code: string, filename?: string, options?: { isExcerpt?: boolean }): PyreonDiagnostic[]',
     example: `import { detectPyreonPatterns } from "@pyreon/compiler/analyze"
 
 const diags = detectPyreonPatterns(
@@ -1964,7 +1966,7 @@ const diags = detectPyreonPatterns(
   "A.tsx",
 )
 console.log(diags[0]?.code) // "props-destructured-body"`,
-    notes: 'AST-based (TypeScript compiler API) detector for "using Pyreon wrong" mistakes — 25 codes today (`for-missing-by`, `for-with-key`, `props-destructured`, `props-destructured-body`, `process-dev-gate`, `empty-theme`, `raw-add-event-listener`, `raw-remove-event-listener`, `date-math-random-id`, `on-click-undefined`, `signal-write-as-call`, `static-return-null-conditional`, `static-early-return-conditional`, `props-early-return-conditional`, `props-object-copy`, `as-unknown-as-vnodechild`, `island-never-with-registry-entry`, `query-options-as-function`, `accessor-uncalled-in-template`, `accessor-uncalled-in-condition`, `charts-legacy-import`, `plain-mode`, `for-stale-item-field`, `css-prop-on-component`, `register-spread-with-id`). The detector arm behind the MCP `validate` tool and `pyreon doctor` `pyreon-patterns` gate. Diagnostics report `fixable: true` ONLY for the 3 codes `migratePyreonCode` can auto-fix mechanically (`signal-write-as-call`, `for-with-key`, `as-unknown-as-vnodechild` — kept in sync via `AUTO_FIXABLE_PYREON_CODES`); every other code is `fixable: false`. See also: hasPyreonPatterns, detectReactPatterns, analyzeReactivity.',
+    notes: 'AST-based (TypeScript compiler API) detector for "using Pyreon wrong" mistakes — 25 codes today (`for-missing-by`, `for-with-key`, `props-destructured`, `props-destructured-body`, `process-dev-gate`, `empty-theme`, `raw-add-event-listener`, `raw-remove-event-listener`, `date-math-random-id`, `on-click-undefined`, `signal-write-as-call`, `static-return-null-conditional`, `static-early-return-conditional`, `props-early-return-conditional`, `props-object-copy`, `as-unknown-as-vnodechild`, `island-never-with-registry-entry`, `query-options-as-function`, `accessor-uncalled-in-template`, `accessor-uncalled-in-condition`, `charts-legacy-import`, `plain-mode`, `for-stale-item-field`, `css-prop-on-component`, `register-spread-with-id`). The detector arm behind the MCP `validate` tool and `pyreon doctor` `pyreon-patterns` gate. A diagnostic is `fixable: true` exactly when `migratePyreonCode` changes it, which only findings of 3 codes can be (`signal-write-as-call`, `for-with-key`, `as-unknown-as-vnodechild`, listed in `AUTO_FIXABLE_PYREON_CODES`). See also: hasPyreonPatterns, detectReactPatterns, analyzeReactivity.',
     mistakes: `- Reading \`fixable\` as sometimes-true — it is an enforced \`false\` invariant for every Pyreon code; wiring auto-fix UX off it applies nothing
 - Expecting it to flag \`const { x } = props.nested\` or an \`onMount\`-scoped destructure — \`props-destructured-body\` is deliberately scoped to the canonical \`= props\` body-scope shape for zero false positives`,
   },
@@ -11117,10 +11119,10 @@ function Counter() {
     example: `migrate_pyreon({ code: \`
 const count = signal(0)
 count(1)                                       // → count.set(1)
-const list = <For each={a} key={k}>{…}</For>   // → <For each={a} by={k}>
+const list = <For each={a} key={(i) => i.id}>{…}</For>   // → <For each={a} by={(i) => i.id}>
 const node = (x as unknown as VNodeChild)      // → x
 \` })`,
-    notes: 'The Pyreon → correct-Pyreon codemod (parallel to `migrate_react`). Auto-fixes ONLY the mechanically-safe footguns `validate` / `explain_reactivity` flag — `sig(v)` → `sig.set(v)`, `<For key={k}>` → `<For by={k}>`, and dropping `x as unknown as VNodeChild` — and returns every OTHER detected footgun (props-destructured, on-click-undefined, raw-add-event-listener, …) as a manual-fix list. This is what makes those three `detectPyreonPatterns` codes report `fixable: true`; a conservative codemod (span-based, idempotent, non-overlapping) that never mangles code, so an agent can apply the result verbatim. See also: validate, explain_reactivity, migrate_react.',
+    notes: 'The Pyreon → correct-Pyreon codemod (parallel to `migrate_react`). Auto-fixes ONLY the mechanically-safe footguns `validate` / `explain_reactivity` flag — `sig(v)` → `sig.set(v)`, `<For key={k}>` → `<For by={k}>`, and dropping `x as unknown as VNodeChild` — and returns every OTHER detected footgun (props-destructured, on-click-undefined, raw-add-event-listener, …) as a manual-fix list. It changes a `signal`, `<For>` or `VNodeChild` that the code imports from Pyreon, or that it neither imports nor declares, since a snippet often comes without its imports; one from another package or of the code itself stays. The change keeps what the rest does and a second run changes nothing, so an agent can apply the result verbatim. See also: validate, explain_reactivity, migrate_react.',
     mistakes: `- Expecting it to fix everything \`validate\` flags — only the three mechanically-safe codes are auto-fixed; the rest (props-destructured, on-click-undefined, raw-add-event-listener, date-math-random-id) need human judgement and come back in \`remaining\`.
 - Running it as a formatter — it only rewrites the flagged footgun spans; whitespace / style elsewhere is untouched (pair with your formatter).
 - Skipping \`validate\` afterwards — \`migrate_pyreon\` clears the mechanical footguns, but re-run \`validate\` to confirm the \`remaining\` (human) issues are addressed.`,
