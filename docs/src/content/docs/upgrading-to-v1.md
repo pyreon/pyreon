@@ -4322,3 +4322,21 @@ import { validateSwiftWithStubs } from '@pyreon/native-compiler/validators'
 - **Tabs** of `@pyreon/primitives`: two `<Tab>` with the same `value` count as one on the web, as on iOS and Android. Give each tab its own `value`.
 - **`pyreon-lint` and `pyreon doctor`** read `src/lib/`, which they skipped before, so they may report code there that runs only on the server, for example `pyreon/no-secret-in-shared-module` in a `src/lib/db.ts` that reads `process.env.DATABASE_URL`. Mark such a file: name it `db.server.ts`, or put it into a `server/` folder. `pyreon check` and `pyreon upgrade` read `src/lib/` too.
 - **A click on a page with `middleware`**, its own or that of a layout, makes one request to the server. Middleware that counts or logs page views counts it. An app with route middleware and no loader loads about 3.6 KB more JavaScript (gzip); with a loader in the browser it is about 1.5 KB. Other apps do not change.
+
+## Upgrading from 0.60 to 0.61
+
+### 0.61 summary
+
+| Change | Packages | Handled by |
+| --- | --- | --- |
+| [A theme without `breakpoints` uses the default ones](#a-theme-without-breakpoints-uses-the-default-ones) | unistyle, rocketstyle | by hand |
+
+### `@pyreon/unistyle` in 0.61
+
+#### A theme without `breakpoints` uses the default ones
+
+Only an app whose theme has no `breakpoints` changes.
+
+- **A value per breakpoint works there**: `contentDirection={{ xs: 'rows', md: 'inline' }}`, or `columns={[1, 2]}` of a rocketstyle component. The sizes are those of the `breakpoints` export. If you left such values out, or wrote media queries by hand because of it, you can use them now.
+- **A list is a value per breakpoint there too**, in `.theme()` and as the value of a param, as it always was in a theme with `breakpoints`. The same holds for an object with `xs`, `sm`, `md`, `lg`, `xl` or `xxl` in it. If a component of yours keeps other data in one and reads it in `.styles()`, for example the two colors of a gradient, put the parts under names of their own: `gradientFrom` and `gradientTo`.
+- In development a warning says once that `breakpoints` is missing. Spread them into the theme and it is gone: `<PyreonUI theme={{ ...breakpoints, … }}>`, with `breakpoints` from `@pyreon/unistyle`.
