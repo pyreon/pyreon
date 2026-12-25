@@ -1,5 +1,6 @@
 import { isClient } from '@pyreon/reactivity'
 
+import { browserOnly } from './browser-only'
 import { createFilePicker } from './file-picker'
 
 export interface UseCameraResult {
@@ -55,6 +56,6 @@ export function useCamera(): UseCameraResult {
   })
   return {
     capture: pick,
-    supported: () => isClient,
+    supported: browserOnly(() => isClient),
   }
 }

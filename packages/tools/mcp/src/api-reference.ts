@@ -57,10 +57,12 @@ window.addEventListener('resize', onResize)`,
   'reactivity/isClient': {
     signature: 'const isClient: boolean',
     example: `import { isClient } from '@pyreon/reactivity'
-const initial = isClient ? navigator.onLine : true`,
+// A module that a server loads too.
+const tabId = isClient ? crypto.randomUUID() : undefined`,
     notes: `Inverse of \`isServer\` — \`true\` on a browser main thread where a DOM is available (\`typeof document !== 'undefined'\`). A plain constant evaluated once at module load. Use it for small environment guards; for DOM access inside a component prefer \`onMount\` (which never runs during SSR). See also: isServer.`,
     mistakes: `- Rolling your own \`const isBrowser = typeof window !== 'undefined'\` instead — import \`isClient\`
-- Using \`isClient\` to defer DOM work that belongs in \`onMount\``,
+- Using \`isClient\` to defer DOM work that belongs in \`onMount\`
+- Choosing what a component shows with it (\`signal(isClient ? navigator.onLine : true)\`) — the browser then starts with another value than the server rendered, a hydration mismatch. Start with the value of the server and set the real one in \`onMount\`, or use the hook for it (\`useOnline\`).`,
   },
 
   'reactivity/computed': {
@@ -7052,7 +7054,7 @@ effect(() => { if (idle()) showAwayBanner() })`,
     signature: 'useOnline() => () => boolean',
     example: `const online = useOnline()
 <Show when={() => !online()}><OfflineBanner /></Show>`,
-    notes: 'Reactive network status accessor — seeded from `navigator.onLine` (or `true` on the server), updated by `online`/`offline` window events. SSR-safe (guards on `isClient`); listeners auto-removed via `onCleanup`. See also: useDocumentVisibility, useIdle.',
+    notes: 'Reactive network status accessor — seeded from `navigator.onLine` (`true` on the server), updated by `online`/`offline` window events. SSR-safe (guards on `isClient`); listeners auto-removed via `onCleanup`. See also: useDocumentVisibility, useIdle.',
     mistakes: `- Treating it as reliable connectivity — \`navigator.onLine\` only reflects the OS network interface, not real reachability; a captive portal or dead server still reads \`true\`.
 - Returns an accessor — call \`online()\`.`,
   },
@@ -7187,8 +7189,8 @@ const prev = usePrevious(() => count())
     signature: 'useWindowResize(options?: { debounceMs?: number }) => () => { width: number; height: number }',
     example: `const size = useWindowResize()
 <div>{() => size().width + '×' + size().height}</div>`,
-    notes: 'Reactive window size accessor (default debounce 200ms). Seeded from `window.innerWidth/Height` (or `{0,0}` on the server); a debounced `resize` listener updates it (listener + pending timer cleaned up on unmount). See also: useElementSize, useWindowScroll, useBreakpoint.',
-    mistakes: `- Expecting real dimensions on the first render / SSR — it seeds \`{ width: 0, height: 0 }\` on the server and until mount.
+    notes: 'Reactive window size accessor (default debounce 200ms). Seeded from `window.innerWidth/Height` (`{ width: 0, height: 0 }` on the server); a debounced `resize` listener updates it (listener + pending timer cleaned up on unmount). See also: useElementSize, useWindowScroll, useBreakpoint.',
+    mistakes: `- Showing a value that was read once at setup (\`const wide = size().width > 800\`) — it does not follow a resize, and on a page the server rendered it is a hydration mismatch. Read it in the JSX, or through a function (\`const wide = () => size().width > 800\`).
 - Returns an accessor — call \`size()\`.`,
   },
 
@@ -8118,6 +8120,7 @@ theme.set('dark') // persists again`,
     mistakes: `- Expecting cross-tab sync with \`useSessionStorage\` — only \`useStorage\` (localStorage) fires storage events across tabs
 - Storing non-serializable values (functions, class instances) without custom \`serialize\`/\`deserialize\` — JSON.stringify drops them silently
 - Reading \`.remove()\` return value — it returns void, not the removed value
+- Showing a value that was read once at setup (\`const label = theme().toUpperCase()\`) on a page the server rendered — the server sent the default, so it is a hydration mismatch. Read the signal in the JSX, or through a function (\`const label = () => theme().toUpperCase()\`): then the stored value is shown and nothing is reported.
 - Treating \`.remove()\` as a teardown — it deletes the STORED VALUE and resets the shared signal, and the binding stays alive: a later \`.set()\` persists again and cross-tab updates keep arriving. There is no need to call \`useStorage\` again after \`.remove()\`. The binding is released by its lifecycle: each call holds a refcount that the calling component's (owner scope's) disposal releases, and the entry plus the cross-tab listener go away with the last holder. A call made outside any component holds the key for the page.
 - Evolving the stored shape without \`version\` + \`migrate\` — a user with the OLD shape on disk loads it as-is (or \`onError\`/default if it no longer parses). Bump \`version\` and provide \`migrate\` to transform the old shape; a pre-versioning value is migrated as version \`0\`.
 - Assuming a \`.set()\` that exceeds quota throws — the in-memory signal always updates; the \`setItem\` failure is routed to \`onError\` (a notification) instead of throwing. Provide \`onError\` to surface quota problems to the user. A FULL storage stays readable: the value stored before the quota ran out is what \`useStorage\` returns on the next load, and \`.remove()\` still deletes (#4812). \`onError\` fires on EVERY failed write, so a permanently unwritable storage (legacy Safari private mode, quota 0) reports each \`.set()\` — throttle user-facing notifications.`,

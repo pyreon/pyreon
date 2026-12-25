@@ -226,13 +226,15 @@ Inverse of `isServer` — `true` on a browser main thread where a DOM is availab
 
 ```tsx
 import { isClient } from '@pyreon/reactivity'
-const initial = isClient ? navigator.onLine : true
+// A module that a server loads too.
+const tabId = isClient ? crypto.randomUUID() : undefined
 ```
 
 **Common mistakes**
 
 - Rolling your own `const isBrowser = typeof window !== 'undefined'` instead — import `isClient`
 - Using `isClient` to defer DOM work that belongs in `onMount`
+- Choosing what a component shows with it (`signal(isClient ? navigator.onLine : true)`) — the browser then starts with another value than the server rendered, a hydration mismatch. Start with the value of the server and set the real one in `onMount`, or use the hook for it (`useOnline`).
 
 **See also:** `isServer`
 

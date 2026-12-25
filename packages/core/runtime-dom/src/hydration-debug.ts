@@ -1,3 +1,4 @@
+import { _b } from '@pyreon/reactivity/internal'
 import { PARKED, type Parked } from './parked-text'
 import { domText, type TextValue } from './text-value'
 
@@ -88,6 +89,12 @@ export function onHydrationMismatch(handler: HydrationMismatchHandler): () => vo
 }
 
 /**
+ * While `on`, what differs is not reported: the content that is taken over read something only the browser knows (a
+ * stored value, the window size), so it differs from the server's without a mistake.
+ */
+export const _expected = { on: false }
+
+/**
  * Emit a hydration mismatch warning.
  * @param type  - Kind of mismatch
  * @param expected - What the VNode expected
@@ -100,6 +107,7 @@ export function warnHydrationMismatch(
   actual: unknown,
   path: string,
 ): void {
+  if (_expected.on) return
   // Dev-mode console.warn — gated on _enabled (default __DEV__).
   if (_enabled) {
     // oxlint-disable-next-line no-console
@@ -227,13 +235,21 @@ export function rangeText(open: Comment): string {
  * business); `next` is the string the binder writes.
  */
 export function reportFirstText(node: Text, value: unknown, next: TextValue, leaf: 'text' | 'reactive'): void {
-  if (value !== null && (typeof value === 'object' || typeof value === 'function')) return
+  if (_b.u !== readsBefore || (value !== null && (typeof value === 'object' || typeof value === 'function'))) return
   const branded = (node as BrandedText)[SERVER_TEXT]
   const server = branded !== undefined ? branded : node.data
   const text = domText(next)
   if (server !== text) {
     warnHydrationMismatch('text', text, server, compiledMismatchPath(node.parentNode, leaf))
   }
+}
+
+/** `_b.u` before a text binder reads its value. */
+let readsBefore = 0
+
+/** Dev: called right before a text binder reads its value, so that `reportFirstText` knows what kind of value it is. */
+export function _noteReads(): void {
+  readsBefore = _b.u
 }
 
 /** A static write already made: report it if it changed the server's text
