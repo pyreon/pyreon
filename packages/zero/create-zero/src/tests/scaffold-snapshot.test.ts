@@ -210,6 +210,8 @@ describe('scaffold — output file-set snapshots', () => {
         dependencies: Record<string, string>
       }
       expect(pkg.dependencies['@pyreon/zero-content']).toBeDefined()
+      // The types of the posts: `dev` and `build` write them into `.pyreon/`.
+      expect(await readFile(join(dir, 'tsconfig.json'), 'utf8')).toContain('".pyreon/**/*"')
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
