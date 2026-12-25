@@ -17,6 +17,7 @@ type Page = (props: compiled.Side) => unknown
 
 const field = (id: string) => h('input', { id })
 const Notice = (props: compiled.Side) => (props.client ? null : h('p', null, 'of the server'))
+
 const Later = async (props: compiled.Side) => {
   await props.ready
 
