@@ -9,6 +9,4 @@ An element that the browser renders without children is empty after hydration, a
 
 A component that failed without an `<ErrorBoundary>` around it, or that is still loading, keeps what the server sent for it, inside a `{() => …}` as in an element. It goes when the component is there, or when the part of the page around it renders again.
 
-Not corrected by this change: an `async` component in a place where the server rendered something else. The server's content stays there.
-
 Upgrade: manual — an element that a script fills before the page is hydrated is emptied now, if the browser renders it without children. Fill it in a `ref`, or in the `onMount` of the component that renders it, or give it `dangerouslySetInnerHTML={{ __html: '' }}`, and hydration keeps what it holds.
