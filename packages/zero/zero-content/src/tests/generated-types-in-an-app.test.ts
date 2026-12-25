@@ -15,6 +15,9 @@ import { CONTENT_MODULES, writeContentTypes } from '../type-emit/content-types'
 const PACKAGE = join(dirname(fileURLToPath(import.meta.url)), '../..')
 const TSC = join(PACKAGE, '../../../node_modules/typescript/lib/tsc.js')
 
+/** One run of `tsc`, so one per test. In the coverage run, beside three other packages, a slow machine of CI needs 20 to 35 s for it. */
+const ONE_CHECK_MS = process.env.PYREON_COVERAGE_RUN === '1' ? 180_000 : 60_000
+
 let app: string
 
 beforeEach(() => {
@@ -54,10 +57,12 @@ function errorsWith(include: string, options: Record<string, unknown> = {}): str
       include: ['src', include],
     }),
   )
-  const { stdout } = spawnSync(process.execPath, [TSC, '--pretty', 'false', '-p', app], {
+  const { status, stderr, stdout } = spawnSync(process.execPath, [TSC, '--pretty', 'false', '-p', app], {
     cwd: app,
     encoding: 'utf8',
   })
+  // No errors is an answer only from a check that came to its end.
+  expect(status, stderr).not.toBeNull()
 
   return stdout.split('\n').filter((line) => /^(?:src\/|\.pyreon\/|content\.config|tsconfig)/.test(line))
 }
@@ -69,7 +74,11 @@ describe('the generated types in an app that is not the blog starter', () => {
     }
   })
 
-  it('types the collections and the import that registers them', async () => {
+  it.each([
+    ['types the collections and the import that registers them', '.pyreon/**/*', /^$/],
+    ['one file is enough, it refers to the other', '.pyreon/content-types.d.ts', /^$/],
+    ['without the files the title has no type', 'nothing-there.d.ts', /TS2882[\s\S]*TS\d+/],
+  ])('%s', async (_name, include, errors) => {
     expect(existsSync(TSC)).toBe(true)
     put(
       'content.config.ts',
@@ -102,12 +111,8 @@ export async function titles(): Promise<string[]> {
       collectionNames: ['guides'],
     })
 
-    expect(errorsWith('.pyreon/**/*')).toEqual([])
-    // The one file is enough too: it refers to the other.
-    expect(errorsWith('.pyreon/content-types.d.ts')).toEqual([])
-    // And they are read: without them the title has no type.
-    expect(errorsWith('nothing-there.d.ts').join('\n')).toMatch(/TS2882[\s\S]*TS\d+/)
-  }, 60_000)
+    expect(errorsWith(include).join('\n')).toMatch(errors)
+  }, ONE_CHECK_MS)
 
   it('types a collection that a config has only under a condition', async () => {
     put(
@@ -140,7 +145,7 @@ export const titles = async (): Promise<string[]> => (await getCollection('draft
     })
 
     expect(errorsWith('.pyreon/**/*', { skipLibCheck: false })).toEqual([])
-  }, 60_000)
+  }, ONE_CHECK_MS)
 
   it('keeps a config open for more collections, and closed for a mistyped option', () => {
     put(
@@ -166,5 +171,5 @@ export const typo = defineConfig({ collections: { guides: { type: 'pages', schem
     )
 
     expect(errorsWith('src')).toEqual([])
-  }, 60_000)
+  }, ONE_CHECK_MS)
 })

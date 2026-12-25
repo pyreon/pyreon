@@ -129,8 +129,12 @@ export const SERIAL_PACKAGES: ReadonlySet<string> = new Set(['@pyreon/zero', '@p
  * a package must be measured, and a run that blows even this budget is now
  * REPORTED with its cause instead of vanishing. Whichever mechanism it was, the
  * next CI run says so in the table rather than leaving it to be guessed at.
+ *
+ * GitHub's machines differ: `@pyreon/runtime-dom` took 383s in run 51758039244,
+ * and 598s and more than 600s in the two attempts of run 51782759397, where every
+ * package was about 1.6 times as slow. Hence 1.5 times the slow one.
  */
-const PACKAGE_TIMEOUT_MS = 600_000
+const PACKAGE_TIMEOUT_MS = 900_000
 /**
  * `@pyreon/native-compiler` spawns real `swiftc`/`kotlinc` — hundreds of them —
  * so its wall time is a function of the VERDICT CACHE, not of the suite. Warm
