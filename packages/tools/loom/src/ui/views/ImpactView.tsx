@@ -3,6 +3,7 @@
  * package that rebuilds, retests or republishes if it changes), then every
  * internal package ranked by that reach in a dense table.
  */
+import { computed } from '@pyreon/reactivity'
 import * as C from '../chrome'
 import { impactRows, type ObservatoryModel } from '../model'
 
@@ -10,8 +11,9 @@ const MAX_CHIPS = 120
 
 export function ImpactView(props: { model: ObservatoryModel }) {
   const m = props.model
-  const ranked = impactRows(m)
-  const maxReach = Math.max(1, ...ranked.map((r) => r.reach))
+  // Every row reads both: a `computed` ranks the packages once for the table.
+  const ranked = computed(() => impactRows(m))
+  const maxReach = computed(() => Math.max(1, ...ranked().map((r) => r.reach)))
 
   return (
     <C.ArticleWide data-testid="impact-view">
@@ -70,7 +72,7 @@ export function ImpactView(props: { model: ObservatoryModel }) {
           </tr>
         </thead>
         <tbody>
-          {ranked.map((r, i) => (
+          {ranked().map((r, i) => (
             <tr
               data-testid={`impact-${r.node.id}`}
               class={() => (m.selId() === r.node.id ? 'lm-tr is-sel' : 'lm-tr')}
@@ -95,7 +97,7 @@ export function ImpactView(props: { model: ObservatoryModel }) {
                 <span class="lm-bar" aria-hidden="true">
                   <i
                     class={m.cycleNodes.has(r.node.id) ? 'is-cyc' : undefined}
-                    style={`width:${Math.round((r.reach / maxReach) * 100)}%`}
+                    style={`width:${Math.round((r.reach / maxReach()) * 100)}%`}
                   />
                 </span>
               </td>

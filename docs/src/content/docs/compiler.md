@@ -1067,6 +1067,17 @@ An inlinable `const` is inlined wherever JSX uses it: text, attributes, componen
 
 A use where inlining would change what a name means keeps the `const`: if the initializer mentions a name that a binding between the declaration and the use re-binds (`const lbl = props.label + tag` used inside `items.map((tag) => …)`), the inlined text would read that binding, so the `const`'s captured value is used there instead.
 
+An inlined `const` is evaluated at every place that reads it, and in a `.map()` callback that is once per row. Put costly work, such as sorting a list, into a `computed`. It follows the prop too and is evaluated once for all places:
+
+```tsx
+function Ranking(props: { items: Item[] }) {
+  const ranked = computed(() => rank(props.items))
+  const best = computed(() => ranked()[0]?.score ?? 1)
+
+  return <ol>{ranked().map((item) => <li>{item.score / best()}</li>)}</ol>
+}
+```
+
 ### Non-JSX Usage
 
 The inlining only applies to JSX. Using a prop-derived variable in regular JavaScript code (e.g., `console.log(x)`, passing to a function) still uses the captured value. This is correct — those contexts are not reactive scopes:

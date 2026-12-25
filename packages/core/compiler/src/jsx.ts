@@ -443,9 +443,13 @@ const TYPE_ONLY_CHILD_KEYS = new Set([
   'predicate',
 ])
 
+/** Functions without a body: an overload, `abstract` or `declare`. Nothing in one runs. */
+const SIGNATURES = new Set(['TSDeclareFunction', 'TSEmptyBodyFunctionExpression'])
+
 /** Nodes that open a scope of names (`scopeBindingNames`). */
 const SCOPES = new Set([
   ...FUNCTION_NODE_TYPES,
+  ...SIGNATURES,
   'ClassDeclaration',
   'ClassExpression',
   'CatchClause',
@@ -459,13 +463,8 @@ const SCOPES = new Set([
   'ForOfStatement',
 ])
 
-/** Nodes that hold types only. A function without a body (an overload, `abstract`, `declare`) has no parameters to read. */
-const TYPE_ONLY_NODES = new Set([
-  'TSInterfaceDeclaration',
-  'TSTypeAliasDeclaration',
-  'TSDeclareFunction',
-  'TSEmptyBodyFunctionExpression',
-])
+/** Declarations that hold types only. */
+const TYPE_ONLY_STATEMENTS = new Set(['TSInterfaceDeclaration', 'TSTypeAliasDeclaration'])
 
 /**
  * The block-comment closes and line terminators of a source, found once (each
@@ -1734,9 +1733,9 @@ export function transformJSX_JS(
       if (Array.isArray(val)) {
         for (let j = 0; j < val.length; j++) {
           const item = val[j]
-          if (item && typeof item === 'object' && item.type && !TYPE_ONLY_NODES.has(item.type)) kids.push(item)
+          if (item && typeof item === 'object' && item.type && !TYPE_ONLY_STATEMENTS.has(item.type)) kids.push(item)
         }
-      } else if (val && typeof val === 'object' && val.type && !TYPE_ONLY_NODES.has(val.type)) {
+      } else if (val && typeof val === 'object' && val.type) {
         kids.push(val)
       }
     }
@@ -6118,6 +6117,8 @@ export function transformJSX_JS(
       case 'FunctionDeclaration':
       case 'FunctionExpression':
       case 'ArrowFunctionExpression':
+      case 'TSDeclareFunction':
+      case 'TSEmptyBodyFunctionExpression':
         collectPatternNames(node.id, names)
         for (const p of node.params ?? []) collectPatternNames(p, names)
         break
@@ -6182,6 +6183,7 @@ export function transformJSX_JS(
       if ((node.start as number) >= end || (node.end as number) <= start) return
       // A scope around the code is the registry's matter (`enterPropDerivedScope`).
       const inside = (node.start as number) >= start && (node.end as number) <= end
+      if (inside && SIGNATURES.has(node.type)) return
       if (inside && node.type === 'Identifier' && !shadowed.has(node.name) && !isNamePosition(node, findParent(node)))
         free.push({ node, written: targets.has(node) })
       eachWriteTarget(node, addTarget)
@@ -9140,6 +9142,7 @@ export function transformJSX_JS(
       if (parent && parent.type === 'CallExpression' && parent.callee === node) return false // already called
       // `sig.set` by reference — the signal's method, not a read of its value.
       if (isSignalMethodRef(node)) return false
+
       return true
     }
     const kids = childrenMap.get(node)

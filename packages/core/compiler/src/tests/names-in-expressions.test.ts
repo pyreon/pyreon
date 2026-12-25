@@ -257,6 +257,15 @@ describe('the names a const made from the props mentions', () => {
     for (const [backend, code] of emits(source)) expect(code, backend).toContain('.go((props.tag))')
   })
 
+  it('an element in the default of a signature follows like one beside it', () => {
+    const source =
+      'export function App(props) { const tag = props.tag; return <p>{new (class { go(a = <b title={tag} />): void; go(a: any) { return a } })().go(tag)}</p> }'
+    for (const [backend, code] of emits(source)) {
+      expect(code, backend).toContain('title={() => (props.tag)}')
+      expect(code, backend).toContain('.go((props.tag))')
+    }
+  })
+
   it('a variable that the place of use binds anew does', () => {
     const source =
       "const tag = 'x'\nexport function App(props) { const label = props.label + tag; return <ul>{props.tags.map((tag) => <li title={label}>{tag}</li>)}</ul> }"

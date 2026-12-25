@@ -3457,7 +3457,7 @@ fn free_names(expr: &Expression) -> FreeNames {
             }
         }
         fn visit_function(&mut self, it: &Function<'a>, flags: oxc_syntax::scope::ScopeFlags) {
-            // An overload, `abstract` or `declare`: types only (`TYPE_ONLY_NODES` in jsx.ts).
+            // An overload, `abstract` or `declare`: nothing in it runs (`SIGNATURES` in jsx.ts).
             if it.body.is_none() {
                 return;
             }

@@ -1,3 +1,4 @@
+import { computed } from '@pyreon/reactivity'
 import { useVirtualizer } from '@pyreon/virtual'
 import { state } from '@pyreon/core/plain'
 import { Link } from '@pyreon/zero/link'
@@ -52,11 +53,12 @@ export interface VirtualizedCommentsProps {
  * scroll-jumping between deep replies is no longer possible.
  */
 export default function VirtualizedComments(props: VirtualizedCommentsProps) {
-  const flat = flatten(props.comments)
+  // Every visible row reads it: a `computed` flattens the tree once for all.
+  const flat = computed(() => flatten(props.comments))
   let parentRef = state<HTMLElement | null>(null)
 
   const virt = useVirtualizer(() => ({
-    count: flat.length,
+    count: flat().length,
     getScrollElement: () => parentRef,
     estimateSize: () => 120,
     overscan: 6,
@@ -65,7 +67,7 @@ export default function VirtualizedComments(props: VirtualizedCommentsProps) {
   return (
     <div class="virtualized-comments">
       <div class="virtualized-comments-header">
-        <strong>{flat.length} comments</strong>
+        <strong>{flat().length} comments</strong>
         <span class="virt-hint"> (virtualized — only visible rows in DOM)</span>
       </div>
       <div
@@ -78,7 +80,7 @@ export default function VirtualizedComments(props: VirtualizedCommentsProps) {
         >
           {() =>
             virt.virtualItems().map((row) => {
-              const c = flat[row.index]
+              const c = flat()[row.index]
               if (!c) return null
               return (
                 <article
