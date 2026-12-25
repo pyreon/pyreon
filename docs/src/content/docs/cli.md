@@ -622,8 +622,8 @@ The `upgrade` command is the **fix** for the skew `pyreon info` detects — it r
 ```bash
 pyreon upgrade              # dry-run: print the alignment plan
 pyreon upgrade --write      # apply (rewrite package.json), then install
-pyreon upgrade --to 0.60.0  # target a specific version
-pyreon upgrade --exact      # pin without the caret (0.60.0, not ^0.60.0)
+pyreon upgrade --to {{@version}}  # target a specific version
+pyreon upgrade --exact      # pin without the caret ({{@version}}, not ^{{@version}})
 ```
 
 By default the target is the **highest** `@pyreon/*` version already present (aligning laggards up); pass `--to <version>` to choose. It is **dry-run by default** — it prints what would change and applies nothing until you pass `--write`:
