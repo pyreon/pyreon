@@ -761,6 +761,14 @@ function detach(s: Slot): void {
 /** A VNode by its class, as a signal of the Preact layer is: a value that can also be shown. */
 const isValue = (v: object): boolean => _isVNode(v) && !Object.hasOwn(v, 'type') && !keepsItself(v)
 
+/** Whether `<Switch>` finds a `<Match>` in it, also in a list or a fragment. Each of them has its own live position. */
+function holdsMatch(v: unknown): boolean {
+  if (Array.isArray(v)) return v.some(holdsMatch)
+  if (!_isVNode(v) || keepsItself(v)) return false
+
+  return v.type === Match || (v.type === Fragment && (holdsMatch(v.children) || holdsMatch(v.props.children)))
+}
+
 /** Children (and elements in props) of a Pyreon component stay live positions. */
 function convert(s: Slot, path: string, v: unknown): unknown {
   const holes = s.h!
@@ -772,11 +780,18 @@ function convert(s: Slot, path: string, v: unknown): unknown {
   const shown = path.startsWith('children')
   if (Array.isArray(v)) {
     if (!shown) return v
-    if (v.some((c) => _isVNode(c) && c.type === Match)) return v.map((c, i) => convert(s, `${path}.${i}`, c))
+    if (holdsMatch(v)) return v.map((c, i) => convert(s, `${path}.${i}`, c))
   } else if (!_isVNodeLike(v) || (!shown && isValue(v))) return v
   else if (_isVNode(v) && v.type === Match) {
     const { props } = v
     return { ...v, props: { ...props, children: convert(s, `children.${path}`, props.children) } }
+  } else if (_isVNode(v) && shown && holdsMatch(v)) {
+    const { children, props } = v
+    return {
+      ...v,
+      children: children.map((c, i) => convert(s, `${path}.${i}`, c) as VNodeChild),
+      props: { ...props, children: convert(s, `${path}.children`, props.children) },
+    }
   }
   const hole = holes.at[path]
   // A live position of a component above, passed on: the one that made it keeps it up to date.
