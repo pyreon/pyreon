@@ -280,15 +280,21 @@ export const getParamsTheme = (
   const keys = Object.keys(values)
   const map = (key: string, v: unknown) => mappers[key]!(v, appTheme, factory)
   const out: Record<string, any> = {}
+  // The default breakpoints are not of the app's making: an object without one of
+  // their names is one value, as `makeItResponsive` reads it.
+  const isDefault = isEmpty(appTheme.breakpoints)
+  const isSingle = (v: unknown): boolean =>
+    isObj(v) ? isDefault && !order.some((bp) => bp in v) : !Array.isArray(v)
 
-  if (order.length === 0 || keys.every((k) => !Array.isArray(values[k]) && !isObj(values[k]))) {
+  if (order.length === 0 || keys.every((k) => isSingle(values[k]))) {
     for (const k of keys) mergeTheme(out, map(k, values[k]), appTheme)
   } else {
     // Breakpoint by breakpoint, params in declaration order: within one
     // breakpoint a later param wins, as later declarations in one media rule.
     order.forEach((bp, i) => {
       for (const k of keys) {
-        const v = valueAt(values[k], order, i)
+        const value = values[k]
+        const v = isSingle(value) ? (i === 0 ? value : undefined) : valueAt(value, order, i)
         if (v != null) mergeTheme(out, atBreakpoint(map(k, v), bp), appTheme)
       }
     })

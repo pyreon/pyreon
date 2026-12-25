@@ -4338,5 +4338,5 @@ import { validateSwiftWithStubs } from '@pyreon/native-compiler/validators'
 Only an app whose theme has no `breakpoints` changes.
 
 - **A value per breakpoint works there**: `contentDirection={{ xs: 'rows', md: 'inline' }}`, or `columns={[1, 2]}` of a rocketstyle component. The sizes are those of the `breakpoints` export. If you left such values out, or wrote media queries by hand because of it, you can use them now.
-- **A list in `.theme()` is a value per breakpoint there too**, as it always was in a theme with `breakpoints`. If a component of yours keeps other data in a list and reads it in `.styles()`, for example the two colors of a gradient, put the items under names of their own: `gradientFrom` and `gradientTo`.
+- **A list is a value per breakpoint there too**, in `.theme()` and as the value of a param, as it always was in a theme with `breakpoints`. The same holds for an object with `xs`, `sm`, `md`, `lg`, `xl` or `xxl` in it. If a component of yours keeps other data in one and reads it in `.styles()`, for example the two colors of a gradient, put the parts under names of their own: `gradientFrom` and `gradientTo`.
 - In development a warning says once that `breakpoints` is missing. Spread them into the theme and it is gone: `<PyreonUI theme={{ ...breakpoints, … }}>`, with `breakpoints` from `@pyreon/unistyle`.

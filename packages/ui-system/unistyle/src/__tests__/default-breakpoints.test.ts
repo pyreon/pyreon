@@ -159,7 +159,7 @@ describe('the development warning', () => {
 
 describe('cpseStyled', () => {
   it('has the same default breakpoints, `xxl` included', () => {
-    const Box = cpseStyled('div') as (props: Record<string, unknown>) => { props: { style: object } }
+    const Box = cpseStyled('div') as unknown as (props: Record<string, unknown>) => { props: { style: object } }
 
     for (const own of [undefined, {}]) {
       const vnode = Box({ styles: { padding: { xs: 8, xxl: 32 } }, breakpoints: own })

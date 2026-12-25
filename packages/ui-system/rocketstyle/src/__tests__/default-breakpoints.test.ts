@@ -17,7 +17,10 @@ afterAll(() => cleanup())
 const makeGrid = (): any =>
   rocketstyle()({ name: 'DefaultsGrid', component: ThemeCapture })
     .theme({ gap: 4, padding: { xs: 2, lg: 8 } })
-    .params({ columns: (n: number) => ({ gridTemplateColumns: `repeat(${n}, 1fr)` }) })
+    .params({
+      columns: (n: number) => ({ gridTemplateColumns: `repeat(${n}, 1fr)` }),
+      offset: ({ x, y }: { x: number; y: number }) => ({ translate: `${x}px ${y}px` }),
+    })
     .multiple({ roomy: { gap: { md: 20 }, padding: { md: 16 } }, wide: { gap: { xxl: 40 } } })
 
 for (const [name, theme] of [
@@ -45,6 +48,14 @@ for (const [name, theme] of [
         xs: 'repeat(1, 1fr)',
         sm: 'repeat(2, 1fr)',
       })
+    })
+
+    it('a param that takes an object gets it whole, alone and next to one per breakpoint', () => {
+      const offset = { x: 4, y: 8 }
+      expect(resolve({ offset }).translate).toBe('4px 8px')
+      const both = resolve({ offset, columns: { xs: 1, md: 3 } })
+      expect(both.translate).toEqual({ xs: '4px 8px' })
+      expect(both.gridTemplateColumns).toEqual({ xs: 'repeat(1, 1fr)', md: 'repeat(3, 1fr)' })
     })
   })
 }

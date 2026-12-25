@@ -732,7 +732,7 @@ This is the `collapse` option of `@pyreon/vite-plugin`. It is off by default. `c
 
 **`Property 'color' does not exist on type …` in a theme callback.** The factory does not know your theme. Use [`withTheme<Theme>()`](#type-the-theme).
 
-**A value for `tablet` has no effect.** The theme has no screen size with that name. A theme without `breakpoints` has the default ones: `xs`, `sm`, `md`, `lg`, `xl` and `xxl`. Add your own to the theme that you pass to `PyreonUI`: `breakpoints: { phone: 0, tablet: 700 }`.
+**A value for `tablet` has no effect, or the CSS contains `NaNrem`.** The theme has no screen size with that name. A theme without `breakpoints` has the default ones: `xs`, `sm`, `md`, `lg`, `xl` and `xxl`. Add your own to the theme that you pass to `PyreonUI`: `breakpoints: { phone: 0, tablet: 700 }`.
 
 **One property has no effect.** Check its name: `borderWidthTop`, not `borderTopWidth`. See [How values become CSS](#how-values-become-css).
 
