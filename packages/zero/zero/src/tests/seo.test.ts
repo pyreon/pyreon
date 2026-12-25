@@ -23,7 +23,7 @@ import {
 import { toRfc822 } from '../internal'
 import { setPrerenderedList } from '../prerendered-list'
 import { beforeAdapter, runBeforeAdapter } from '../before-adapter'
-import { endBuild } from './end-build'
+import { callCloseBundle, endBuild } from './end-build'
 
 describe('formatLoc (trailingSlash policy)', () => {
   const origin = 'https://example.com'
@@ -671,7 +671,7 @@ describe('seoPlugin — useSsgPaths (PR F)', () => {
       expect(found).toEqual([true])
       expect(readFileSync(sitemap, 'utf-8')).toContain('<loc>https://example.com/about</loc>')
       writeFileSync(sitemap, 'as the adapter took it')
-      await plugin.closeBundle.handler()
+      await callCloseBundle(plugin)
       expect(readFileSync(sitemap, 'utf-8')).toBe('as the adapter took it')
     } finally {
       f.cleanup()

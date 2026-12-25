@@ -369,7 +369,8 @@ describe('a page that answers "not found"', () => {
   it('gives the sitemap its pages when `seoPlugin()` stands before `zero()`', async () => {
     const out = join(scratch, `dist-${count++}`)
     const config = viteConfig({ mode: 'ssg' }, NOT_FOUND_FIXTURE, out)
-    await build({ ...config, plugins: [seoPlugin({ sitemap: { origin: 'https://example.com', useSsgPaths: true } }), config.plugins] })
+    config.plugins?.unshift(seoPlugin({ sitemap: { origin: 'https://example.com', useSsgPaths: true } }))
+    await build(config)
     expect(sitemapUrls(readFileSync(join(out, 'sitemap.xml'), 'utf8'))).toContain('https://example.com/items/one')
   }, 180_000)
 
