@@ -26,6 +26,18 @@ export function optionsAtom<T>(initial: T & object): Atom<T> {
 
       return Reflect.get(current, key)
     },
+    // `table.options.meta = …` writes to the options in use, and wakes who reads that one.
+    set(_, key, value) {
+      const [isNew, before] = [!Object.hasOwn(current, key), Reflect.get(current, key)]
+      if (!Reflect.set(current, key, value)) return false
+      const reader = readers.get(key)
+      batch(() => {
+        if (reader !== undefined && !Object.is(before, value)) wake(reader)
+        if (isNew) wake(names)
+      })
+
+      return true
+    },
     has(_, key) {
       names()
 

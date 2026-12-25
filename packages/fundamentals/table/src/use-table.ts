@@ -37,6 +37,7 @@ interface RowSignalBridge {
   /** Get-or-create this row's version signal. Call it to subscribe. */
   rowSignal(rowId: string): Signal<number>
 }
+
 const rowSignalRegistry = new WeakMap<object, RowSignalBridge>()
 
 /** @internal — used by `flexRenderCell`. */
@@ -82,6 +83,7 @@ export function columnSignature(columns: readonly unknown[] | undefined): string
     out += `${c.id ?? ''}\u0000${String(c.accessorKey ?? '')}\u0000${renderKey(c.header)}\u0000${renderKey(c.cell)}\u0000${renderKey(c.footer)}\u0000`
     if (Array.isArray(c.columns)) out += `\u0002${columnSignature(c.columns)}\u0003`
   }
+
   return out
 }
 
@@ -95,6 +97,7 @@ function renderKey(template: unknown): string {
 /** The parts of a row that a renderer reads without following anything. */
 interface HeldRow {
   readonly id: string
+  readonly index: number
   readonly original: unknown
   readonly depth: number
   readonly parentId?: string | undefined
@@ -106,20 +109,49 @@ interface HeldRow {
 }
 
 /** A row as it was at one moment: table-core writes to its rows when it groups and filters. */
-interface ShownRow extends Omit<HeldRow, 'id'> {
+interface ShownRow extends Omit<HeldRow, 'index'> {
   row: HeldRow
-  place: number
 }
 
-function holdsTheSame(was: ShownRow, now: ShownRow): boolean {
+function shownRow(row: HeldRow): ShownRow {
+  const { id, original, depth, parentId, subRows, leafRows, columnFiltersMeta } = row
+
+  return { row, id, original, depth, parentId, subRows, leafRows, columnFiltersMeta }
+}
+
+function holdsTheSame(was: ShownRow, now: HeldRow): boolean {
   return (
     was.original === now.original &&
+    samePlace(was.row, now) &&
     was.depth === now.depth &&
     was.parentId === now.parentId &&
     sameRows(was.subRows, now.subRows) &&
     sameRows(was.leafRows, now.leafRows) &&
     sameNotes(was.columnFiltersMeta, now.columnFiltersMeta)
   )
+}
+
+const wake = (version: Signal<number> | undefined): void => version?.update((n) => n + 1)
+
+/** Rows came, went or changed places: whose cells have to follow? */
+function followPlaces(versions: Map<string, Signal<number>>, before: readonly ShownRow[], next: readonly ShownRow[], columnsChanged: boolean): void {
+  const was = new Map(before.map((row) => [row.id, row]))
+  const now = new Map(next.map((row) => [row.id, row]))
+  for (const [id, version] of versions) {
+    const [old, row] = [was.get(id), now.get(id)]
+    // No longer rendered: its signal goes (Class-C leak safety).
+    if (row === undefined) versions.delete(id)
+    // A row that comes is rendered with what it holds now.
+    else if (old === undefined) continue
+    // A group, and a parent whose rows were sorted, is a new object each time table-core builds the model. Its cells get
+    // the new one when rows moved, because the old one no longer knows its place.
+    else if (columnsChanged || old.row !== row.row || !holdsTheSame(old, row.row)) wake(version)
+  }
+}
+
+/** The cells of a row that stays the same object follow its `index` themselves. One that is no longer in the table keeps its last one. */
+function samePlace(was: HeldRow, now: HeldRow): boolean {
+  return was === now || was.index === now.index
 }
 
 function sameRows(was: readonly HeldRow[] = [], now: readonly HeldRow[] = []): boolean {
@@ -130,16 +162,26 @@ function sameRows(was: readonly HeldRow[] = [], now: readonly HeldRow[] = []): b
 function sameRow(was: HeldRow, now: HeldRow): boolean {
   return (
     was === now ||
-    (was.id === now.id && was.original === now.original && sameRows(was.subRows, now.subRows) && sameRows(was.leafRows, now.leafRows))
+    (was.id === now.id && was.index === now.index && was.original === now.original && sameRows(was.subRows, now.subRows) && sameRows(was.leafRows, now.leafRows))
   )
 }
 
-function sameNotes(was: Readonly<Record<string, unknown>> = {}, now: Readonly<Record<string, unknown>> = {}): boolean {
-  for (const id in now) if (!Object.is(was[id], now[id])) return false
+type Notes = Readonly<Record<string, unknown>>
+
+/** A filter function that ranks notes a new object for each row whenever it runs, so a note is compared by what is in it. */
+function sameNotes(was: Notes = {}, now: Notes = {}): boolean {
+  return sameEntries(was, now, (a, b) => Object.is(a, b) || (isPlain(a) && isPlain(b) && sameEntries(a, b, Object.is)))
+}
+
+function sameEntries(was: Notes, now: Notes, isSame: (a: unknown, b: unknown) => boolean): boolean {
+  for (const id in now) if (!(id in was && isSame(was[id], now[id]))) return false
   for (const id in was) if (!(id in now)) return false
 
   return true
 }
+
+const isPlain = (note: unknown): note is Notes =>
+  typeof note === 'object' && note !== null && (Array.isArray(note) || Object.getPrototypeOf(note) === Object.prototype)
 
 /**
  * Create a reactive TanStack Table v9 instance.
@@ -189,7 +231,7 @@ export function useTable<TFeatures extends TableFeatures, TData extends RowData>
   // ── Fine-grained per-row invalidation ──────────────────────────────────────
   const rowVersions = new Map<string, Signal<number>>()
   // What each row in the model held when its cells were last asked to follow it.
-  let shown: Map<string, ShownRow> | undefined
+  let shown: readonly ShownRow[] | undefined
 
   const getRowSignal = (rowId: string): Signal<number> => {
     let s = rowVersions.get(rowId)
@@ -197,6 +239,7 @@ export function useTable<TFeatures extends TableFeatures, TData extends RowData>
       s = signal(0)
       rowVersions.set(rowId, s)
     }
+
     return s
   }
   rowSignalRegistry.set(table, { rowSignal: getRowSignal })
@@ -246,49 +289,25 @@ export function useTable<TFeatures extends TableFeatures, TData extends RowData>
       `\u0001${String((table.options as { groupedColumnMode?: unknown }).groupedColumnMode ?? '')}`
 
     const before = shown
-    const next = new Map<string, ShownRow>()
-    let placesChanged = before?.size !== rows.length
-    let place = 0
-    for (const row of rows) {
-      placesChanged ||= before?.get(row.id)?.place !== place
-      next.set(row.id, {
-        row,
-        place: place++,
-        original: row.original,
-        depth: row.depth,
-        parentId: row.parentId,
-        subRows: row.subRows,
-        leafRows: row.leafRows,
-        columnFiltersMeta: row.columnFiltersMeta,
-      })
-    }
+    let placesChanged = before?.length !== rows.length
+    const next = rows.map((row, i) => {
+      const was = before?.[i]
+      if (was?.id !== row.id) placesChanged = true
+
+      return was !== undefined && was.row === row && holdsTheSame(was, row) ? was : shownRow(row)
+    })
     const columnsChanged = columns !== prevColumns
     shown = next
     prevColumns = columns
     if (before === undefined) return
 
     untrack(() => {
-      for (const [id, version] of rowVersions) {
-        const now = next.get(id)
-        if (now === undefined) {
-          // No longer rendered: its signal goes (Class-C leak safety).
-          if (placesChanged) rowVersions.delete(id)
-          // Never was: somebody shows the row of a closed group or of another page.
-          else if (columnsChanged) version.update((n) => n + 1)
-          continue
-        }
-        // A row that comes is rendered with what it holds now.
-        const was = before.get(id)
-        if (was === undefined) continue
-        if (
-          columnsChanged ||
-          !holdsTheSame(was, now) ||
-          // A group, and a parent whose rows were sorted, is a new object each
-          // time table-core builds the model. Its cells get the new one when rows
-          // moved, because the old one no longer knows its place.
-          (placesChanged && was.row !== now.row)
-        ) {
-          version.update((n) => n + 1)
+      if (placesChanged) followPlaces(rowVersions, before, next, columnsChanged)
+      else if (columnsChanged) for (const version of rowVersions.values()) wake(version)
+      else {
+        for (let i = 0; i < next.length; i++) {
+          const [was, now] = [before[i]!, next[i]!]
+          if (was !== now && !holdsTheSame(was, now.row)) wake(rowVersions.get(now.id))
         }
       }
       lasting.settle()

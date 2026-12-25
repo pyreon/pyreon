@@ -31,11 +31,13 @@ interface Person {
   age: number
   children?: Person[]
 }
+
 type Column = ColumnDef<AllFeatures, Person>
 
 const person = (id: string, age = 30): Person => ({ id, name: `name ${id}`, age })
 const getRowId = (p: Person): string => p.id
 const cleanups: (() => void)[] = []
+
 afterEach(() => {
   for (const c of cleanups.splice(0)) c()
 })
@@ -123,6 +125,7 @@ describe('a header', () => {
         const columns: Column[] = [
           { accessorKey: 'name', header: ({ column }) => (column.getCanFilter() && column.getCanSort() ? <input /> : null) },
         ]
+
         return () => columns
       },
     ],
@@ -199,6 +202,21 @@ describe('an option of the table', () => {
     expect(Object.keys(t.table.options)).toEqual(expect.arrayContaining(['data', 'columns', 'meta', 'renderFallbackValue', 'getRowId']))
     expect('meta' in t.table.options).toBe(true)
     expect({ ...t.table.options }.meta).toBe('two')
+  })
+
+  it('can be written to, and whoever reads it follows', () => {
+    const t = show(() => ({ data: [person('a')], columns: [{ accessorKey: 'name' }] }))
+    const options = t.table.options as { meta?: unknown; renderFallbackValue?: unknown }
+    const seen: unknown[] = []
+    const watch = effect(() => {
+      seen.push(options.meta)
+    })
+    cleanups.push(() => watch.dispose())
+    options.meta = 'one'
+    options.renderFallbackValue = '-'
+    options.meta = 'one'
+    expect(seen).toEqual([undefined, 'one'])
+    expect({ ...t.table.options }).toMatchObject({ meta: 'one', renderFallbackValue: '-' })
   })
 })
 
@@ -310,6 +328,70 @@ describe('a cell that shows where its row is', () => {
   })
 })
 
+describe('rows that move while the table shows the same order', () => {
+  const places: Column[] = [
+    { accessorKey: 'age', cell: (info) => String(info.getValue()) },
+    { id: 'numbered', accessorFn: (p, i) => `${i}. ${p.name}`, cell: (info) => String(info.getValue()) },
+    { id: 'index', cell: (info) => String(info.row.index) },
+    { id: 'shown', cell: (info) => String(info.row.getDisplayIndex()) },
+  ]
+
+  it('their cells have the new place, also for a value that is made of it', () => {
+    const data = signal([person('a', 1), person('b', 2), person('c', 3)])
+    const t = show(() => ({ data: data(), columns: places, state: { sorting: [{ id: 'age', desc: false }] } }))
+    const row = (id: string) => ['numbered', 'index', 'shown'].map((column) => t.text(id, column)).join(' | ')
+    expect(row('c')).toBe('2. name c | 2 | 2')
+    data.set([data()[2]!, data()[0]!, data()[1]!])
+    expect(t.rows()).toEqual(['a', 'b', 'c'])
+    expect(['a', 'b', 'c'].map(row)).toEqual(['1. name a | 1 | 0', '2. name b | 2 | 1', '0. name c | 0 | 2'])
+  })
+
+  it('a value that is a new object each time keeps the elements', () => {
+    const date = counted((info) => (info.getValue() as Date).getFullYear())
+    const data = signal([person('a', 1), person('b', 2)])
+    const columns: Column[] = [{ id: 'born', accessorFn: (p) => new Date(1970 + p.age, 0), cell: date.cell }, nameInput]
+    const t = show(() => ({ data: data(), columns }))
+    const b = t.input('b')
+    date.runs.length = 0
+    data.set([person('x', 3), ...data()])
+    expect(date.runs).toEqual(['x'])
+    expect(t.input('b')).toBe(b)
+    expect(t.text('x', 'born')).toBe('1973')
+  })
+
+  it('an object that is made of the place is another value', () => {
+    const data = signal([person('a'), person('b')])
+    const columns: Column[] = [
+      { id: 'at', accessorFn: (p, i) => ({ label: `${i}. ${p.name}` }), cell: (info) => info.getValue<{ label: string }>().label },
+    ]
+    const t = show(() => ({ data: data(), columns }))
+    data.set([person('x'), ...data()])
+    expect(['x', 'a', 'b'].map((id) => t.text(id, 'at'))).toEqual(['0. name x', '1. name a', '2. name b'])
+  })
+
+  it('a column that is gone does not count', () => {
+    const data = signal([person('a', 1), person('b', 2)])
+    const all: Column[] = [nameInput, { id: 'numbered', accessorFn: (p, i) => `${i}. ${p.name}` }]
+    const columns = signal(all)
+    const t = show(() => ({ data: data(), columns: columns() }))
+    columns.set([nameInput])
+    const b = t.input('b')
+    data.set([person('x'), ...data()])
+    expect(t.rows()).toEqual(['x', 'a', 'b'])
+    expect(t.input('b')).toBe(b)
+  })
+
+  it('the same object twice in the data stays two rows', () => {
+    const twin = person('a', 1)
+    const data = signal([twin, twin])
+    const t = show(() => ({ data: data(), columns: [{ accessorKey: 'age' }] }))
+    data.set([person('x', 0), twin, twin])
+    const { rows } = t.table.getRowModel()
+    expect(rows.map((row) => `${row.original.age} ${row.index} ${row.getDisplayIndex()}`)).toEqual(['0 0 0', '1 1 1', '1 2 2'])
+    expect(new Set(rows).size).toBe(3)
+  })
+})
+
 describe('a row with rows below it', () => {
   const tree: Column[] = [
     { id: 'sum', cell: (info) => info.row.subRows.map((r) => `${r.id}:${r.original.age}`).join(' ') },
@@ -337,6 +419,31 @@ describe('a row with rows below it', () => {
     expect(t.rows()).toEqual(['a', 'a1', 'a2', 'a3', 'b'])
     expect(t.text('a2', 'depth')).toBe('1')
     expect(t.input('b')).toBe(b)
+  })
+
+  it('follows rows at any depth', () => {
+    const below = signal<Record<string, Person[]>>({ a: [person('a1', 1)], a1: [person('a11', 2)], b: [person('b1')] })
+    const data = [person('a'), person('b')]
+    const columns: Column[] = [{ id: 'all', cell: (info) => info.row.getLeafRows().map((r) => r.id).join(' ') }, nameInput]
+    const t = show(() => {
+      const rows = below()
+
+      return { data: [...data], columns, getSubRows: (p) => rows[p.id] }
+    })
+    const b = t.input('b')
+    expect(t.text('a', 'all')).toBe('a1 a11')
+    below.set({ ...below(), a1: [...below()['a1']!, person('a12')] })
+    expect(t.text('a', 'all')).toBe('a1 a11 a12')
+    expect(t.input('b')).toBe(b)
+  })
+
+  it('a parent whose rows are sorted knows its place after new data', () => {
+    const child = [person('a2', 2), person('a1', 1)]
+    const data = signal<Person[]>([{ ...person('a', 1), children: child }, person('b', 2)])
+    const columns: Column[] = [{ accessorKey: 'age' }, { id: 'shown', cell: (info) => String(info.row.getDisplayIndex()) }]
+    const t = show(() => ({ data: data(), columns, getSubRows: (p) => p.children, state: { sorting: [{ id: 'age', desc: false }] } }))
+    data.set([...data()])
+    expect([t.text('a', 'shown'), t.text('b', 'shown')]).toEqual(['0', '1'])
   })
 })
 
@@ -374,6 +481,7 @@ describe('grouping', () => {
       },
       { accessorKey: 'paid', aggregationFn: 'sum' },
       { id: 'depth', cell: (info) => `depth ${info.row.depth}` },
+      { id: 'shown', cell: (info) => String(info.row.getDisplayIndex()) },
     ]
     const host = document.createElement('div')
     const App = () => {
@@ -404,6 +512,7 @@ describe('grouping', () => {
     return {
       data,
       grouping,
+      shown: () => [...host.querySelectorAll('p')].map((p) => `${p.id} ${p.querySelector('.shown')?.textContent}`),
       row: (id: string) => ['dept', 'age', 'paid', 'depth'].map((c) => host.querySelector(`[id="${id}"] .${c}`)?.textContent).join(' | '),
     }
   }
@@ -415,6 +524,23 @@ describe('grouping', () => {
     expect(t.row('1')).toBe(' | cell 1 | 10 | depth 1')
   })
 
+  it('a total without aggregatedCell renders cell', () => {
+    const row = { id: '1', dept: 'x', age: 1, paid: 10 }
+    const columns: SaleColumn[] = [
+      { accessorKey: 'dept' },
+      { accessorKey: 'paid', aggregationFn: 'sum', cell: (info) => `cell ${String(info.getValue())}`, aggregatedCell: undefined as never },
+    ]
+    let text: unknown
+    const App = () => {
+      const table = useTable<typeof features, Sale>(() => ({ features, data: [row, { ...row, id: '2' }], columns, getRowId: (r) => r.id, state: { grouping: ['dept'] } }))
+      text = flexRenderCell(table, 'dept:x', 'paid')
+
+      return null
+    }
+    cleanups.push(mount(<App />, document.createElement('div')))
+    expect(text).toBe('cell 20')
+  })
+
   it('the value in a group row follows an edit of any of its rows', () => {
     const t = grouped(['dept'])
     t.data.set(t.data().map((r) => (r.id === '2' ? { ...r, age: 5, paid: 50 } : r)))
@@ -422,6 +548,14 @@ describe('grouping', () => {
     expect(t.row('dept:y')).toBe('cell y | sum 4 | 40 | depth 0')
     t.data.set([...t.data(), { id: '4', dept: 'y', age: 1, paid: 1 }])
     expect(t.row('dept:y')).toBe('cell y | sum 5 | 41 | depth 0')
+  })
+
+  it('each row knows its place after new data', () => {
+    const t = grouped(['dept'])
+    const places = ['dept:x 0', '1 1', '2 2', 'dept:y 3', '3 4']
+    expect(t.shown()).toEqual(places)
+    t.data.set([...t.data()])
+    expect(t.shown()).toEqual(places)
   })
 
   it('the rows follow another grouping', () => {
@@ -457,6 +591,34 @@ describe('what a filter found in a row', () => {
     expect(t.text('a', 'name')).toBe('name a name')
     t.table.getColumn('name')!.setFilterValue('na')
     expect(t.text('a', 'name')).toBe('name a na')
+    t.table.getColumn('name')!.setFilterValue(undefined)
+    expect(t.text('a', 'name')).toBe('name a -')
+  })
+
+  it('a filter that ranks its rows keeps the elements when data arrives', () => {
+    const rank = counted((info) => `${String(info.getValue())} ${(info.row.columnFiltersMeta['name'] as { rank: number }).rank}`)
+    const columns: Column[] = [
+      {
+        accessorKey: 'name',
+        filterFn: (row, id, value: { best: string }, addMeta) => {
+          addMeta?.({ rank: row.getValue(id) === value.best ? 1 : 2 })
+          return true
+        },
+        cell: rank.cell,
+      },
+      { id: 'field', cell: () => <input /> },
+    ]
+    const data = signal([person('a'), person('b')])
+    const best = signal('name a')
+    const t = show(() => ({ data: data(), columns, state: { columnFilters: [{ id: 'name', value: { best: best() } }] } }))
+    const b = t.input('b', 'field')
+    expect(t.text('a', 'name')).toBe('name a 1')
+    rank.runs.length = 0
+    data.set([person('x'), ...data()])
+    expect(rank.runs).toEqual(['x'])
+    expect(t.input('b', 'field')).toBe(b)
+    best.set('name b')
+    expect(['a', 'b'].map((id) => t.text(id, 'name'))).toEqual(['name a 2', 'name b 1'])
   })
 })
 
