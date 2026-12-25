@@ -9,6 +9,7 @@ import { join, resolve } from 'node:path'
 import { build, type InlineConfig, type Plugin } from 'vite'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ZeroConfig } from '../../types'
+import { seoPlugin } from '../../seo'
 import { zeroPlugin } from '../../vite-plugin'
 import { testCacheDir } from '../vite-test-cache'
 
@@ -365,6 +366,14 @@ describe('a page that answers "not found"', () => {
     ])
   }, 180_000)
 
+  it('gives the sitemap its pages when `seoPlugin()` stands before `zero()`', async () => {
+    const out = join(scratch, `dist-${count++}`)
+    const config = viteConfig({ mode: 'ssg' }, NOT_FOUND_FIXTURE, out)
+    config.plugins?.unshift(seoPlugin({ sitemap: { origin: 'https://example.com', useSsgPaths: true } }))
+    await build(config)
+    expect(sitemapUrls(readFileSync(join(out, 'sitemap.xml'), 'utf8'))).toContain('https://example.com/items/one')
+  }, 180_000)
+
   it('gives the sitemap the pages of each build in watch mode', async () => {
     const out = join(scratch, `dist-${count++}`)
     const trigger = join(scratch, 'trigger.txt')
@@ -463,10 +472,11 @@ describe('a page that answers "not found"', () => {
     writeFileSync(join(out, '_pyreon-ssg-paths.json'), '{"paths":["/items/no-page"]}')
     const vercelOutput = join(NOT_FOUND_FIXTURE, '.vercel')
     try {
+      const seo = { sitemap: { origin: 'https://example.com', useSsgPaths: true } }
       const built = await buildFixture(
         withServer
-          ? { mode: 'ssr', adapter, routeRules: { '/**': { renderMode: 'ssg' } } }
-          : { mode: 'ssg', adapter },
+          ? { mode: 'ssr', adapter, seo, routeRules: { '/**': { renderMode: 'ssg' } } }
+          : { mode: 'ssg', adapter, seo },
         NOT_FOUND_FIXTURE,
         undefined,
         out,
@@ -485,6 +495,12 @@ describe('a page that answers "not found"', () => {
         return statSync(path).isFile() && readFileSync(path, 'utf8').includes('no-page')
       })
       expect(naming).toEqual([])
+      // `/items/one` is known once the pages are written, and the adapter takes the files after that.
+      expect(sitemapUrls(readFileSync(join(deployed, 'sitemap.xml'), 'utf8'))).toContain('https://example.com/items/one')
+      if (withServer) {
+        const routes = readFileSync(join(deployed, adapter === 'vercel' ? '../config.json' : '_routes.json'), 'utf8')
+        expect(routes).toMatch(/sitemap\W+xml/)
+      }
       // Without a server nothing reads the list.
       if (!withServer || adapter === 'vercel') expect(files).not.toContain('_pyreon-ssg-paths.json')
     } finally {

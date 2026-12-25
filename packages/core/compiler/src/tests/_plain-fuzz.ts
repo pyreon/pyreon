@@ -28,6 +28,8 @@ const int = (r: () => number, lo: number, hi: number): number => lo + Math.floor
 const CONTAINER_SITES = [
   'export const Card = ({ icon = @R@ }) => <i>{icon}</i>',
   'export function Pick(a = @R@, { b = @R@ } = {}) { return [a, b] }',
+  'export const Track = ({ on, z = @R@, u: { v } }) => { effect(() => { if (on) log(z, v) }); return <i>{z}</i> }',
+  'export const Path = ({ on, u, z = take(@R@, () => @R@) }) => { effect(async () => { if (on) log(u.a!.b, (u as any)[0]?.c, u[@R@].d, z); await 0; u.n++; u["k"].l = @R@; log(u.a.f(), (u?.e).g) }); return <i>{u.a}</i> }',
   'namespace NS { export const V = () => @R@ }',
   '@dec(@R@) class DK { @dec(@R@) m() {} accessor el = @R@; static { log(@R@) } }',
   'class EK extends mk(@R@) { constructor(public a = @R@) { super() } }',

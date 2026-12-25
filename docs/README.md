@@ -98,6 +98,9 @@ bun run preview
   using both light + dark themes inlined as a single `<span>` tree —
   the page's `data-theme` swap flips the visible variant via CSS, zero
   JS cost.
+- **The released version**: write `{{@version}}` in a code block, and the
+  build fills in the newest release; `{{@version:0.60}}` is the newest
+  release of that line (`vite-plugins/released-version.ts`).
 - **Callouts**: `:::tip` / `:::warning` / `:::note` / `:::danger` /
   `:::info` container directives → `<Callout type="…">`.
 - **Code groups**: `:::code-group` with each child fence carrying

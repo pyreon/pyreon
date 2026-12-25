@@ -2,6 +2,7 @@ import type { NativeItem, VNode, VNodeChild } from '@pyreon/core'
 import { Fragment, h, nativeCompat, onMount, onUnmount } from '@pyreon/core'
 import { _createVNode, _isVNode } from '@pyreon/core/internal'
 import { effect, runUntracked, signal } from '@pyreon/reactivity'
+import { _b } from '@pyreon/reactivity/internal'
 import { runCssPhase, tell } from './css-phase'
 import { keepsItself } from './live-fragment'
 import { joinRefs } from './teardown'
@@ -86,7 +87,9 @@ function Transition(props: TransitionProps): VNodeChild {
     const show = props.show
     return typeof show === 'function' ? show() : show
   }
+  const before = _b.u
   const isMounted = signal(runUntracked<boolean>(readShow))
+  const reads = _b.u - before
 
   // Stops the running enter or leave, from its first class on, WITHOUT firing
   // onAfterEnter / onAfterLeave: when the direction changes and on unmount.
@@ -170,6 +173,8 @@ function Transition(props: TransitionProps): VNodeChild {
   const emptyFragment = h(Fragment, null)
 
   return (() => {
+    // What `show` read at setup counts as read by this content (see `primeAccessor`).
+    _b.u += reads
     if (!isMounted()) return emptyFragment
     // A COMPILED element child (`<Transition><div>…</div></Transition>` lowers
     // the div to a `_tpl` item): it has an element, not props, so the ref is

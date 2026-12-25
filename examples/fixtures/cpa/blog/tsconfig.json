@@ -10,6 +10,7 @@
     "src",
     "env.d.ts",
     "vite.config.ts",
-    "content.config.ts"
+    "content.config.ts",
+    ".pyreon/**/*"
   ]
 }

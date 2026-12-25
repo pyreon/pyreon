@@ -2,7 +2,7 @@
  * useOidc — the shared (web + native) sign-in hook, exercised as a browser runs it: a full
  * page load to the provider and back, with only sessionStorage surviving in between.
  */
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { sessionStorageFlowStore, useOidc } from '../index'
 import { base64url } from '../pkce'
 import { isRedirectFor } from '../use-oidc'
@@ -10,7 +10,10 @@ import type { FetchLike, Jwk, PendingFlow } from '../index'
 import { _resetRedirectClaims } from '../redirects'
 
 // Redirect-URI claims are process-wide (see redirects.ts); each test starts with none.
-afterEach(() => _resetRedirectClaims())
+afterEach(() => {
+  vi.restoreAllMocks()
+  _resetRedirectClaims()
+})
 
 const issuer = 'https://idp.example'
 const enc = new TextEncoder()
@@ -168,7 +171,9 @@ describe('sessionStorageFlowStore', () => {
     const storage = new MemStorage()
     storage.setItem('app.other', 'x')
     const s = sessionStorageFlowStore(storage)
+    const now = vi.spyOn(Date, 'now').mockReturnValue(0)
     for (let i = 0; i < 5; i++) s.save(`old${i}`, flow(`old${i}`, 0))
+    now.mockReturnValue(11 * 60_000)
     s.save('fresh', flow('fresh', 11 * 60_000))
     expect(storage.length).toBe(2) // the fresh flow + the app's own key
     for (let i = 0; i < 30; i++) s.save(`f${i}`, flow(`f${i}`, 11 * 60_000 + i))
