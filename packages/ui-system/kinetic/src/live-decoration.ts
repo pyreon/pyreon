@@ -1,5 +1,5 @@
 import type { ClassValue } from '@pyreon/core'
-import { cx } from '@pyreon/core'
+import { cx, toKebabCase } from '@pyreon/core'
 import { _isHydrationActive } from '@pyreon/runtime-dom/internal'
 import { isDynamicProp, readLiveValue } from './live-prop'
 import { attach, parsed } from './live-track'
@@ -99,6 +99,12 @@ export const giveBack = (el: HTMLElement, holder: object, written: CSSProperties
     const name = theirs[i] as string
     if (el.style.getPropertyValue(name) !== theirs.getPropertyValue(name)) continue
     el.style.setProperty(name, own.getPropertyValue(name), own.getPropertyPriority(name))
+  }
+  // A shorthand with a `var()` has no value for each of its names: it comes back as a whole.
+  for (const key of Object.keys(written ?? {})) {
+    const name = toKebabCase(key)
+    const value = own.getPropertyValue(name)
+    if (value && !el.style.getPropertyValue(name)) el.style.setProperty(name, value, own.getPropertyPriority(name))
   }
 }
 

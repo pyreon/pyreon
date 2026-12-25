@@ -20,6 +20,8 @@ const OWN: Record<string, { style: unknown; css: string; seen: string }> = {
   'hidden of its own': { style: { overflow: 'hidden' }, css: 'overflow: hidden', seen: 'hidden hidden' },
   'a text': { style: 'overflow: auto', css: 'overflow: auto', seen: 'auto auto' },
   'a text with !important': { style: 'overflow: hidden !important', css: 'overflow: hidden !important', seen: 'hidden hidden' },
+  'a variable': { style: { '--own': 'auto', overflow: 'var(--own)' }, css: '--own: auto; overflow: var(--own)', seen: 'auto auto' },
+  'a variable in a function': { style: () => ({ '--own': 'auto', overflow: 'var(--own)' }), css: '--own: auto; overflow: var(--own)', seen: 'auto auto' },
   'a function': { style: () => ({ overflow: 'auto' }), css: 'overflow: auto', seen: 'auto auto' },
   nothing: { style: undefined, css: '', seen: 'visible visible' },
 }
@@ -93,9 +95,12 @@ describe.each(Object.keys(OWN))('an open .collapse() whose own overflow is %s', 
 })
 
 describe('.collapse() that was closed and opened', () => {
-  it('has its own transition again', async () => {
+  it.each([
+    ['', { transition: 'color 1s ease 0s' }],
+    [' from a variable', { '--move': 'color 1s', transition: 'var(--move)' }],
+  ])('has its own transition%s again', async (_from, style) => {
     const show = signal(true)
-    stop = mount(page({ transition: 'color 1s ease 0s' }, show), host)
+    stop = mount(page(style, show), host)
     show.set(false)
     await wait(100)
     show.set(true)
