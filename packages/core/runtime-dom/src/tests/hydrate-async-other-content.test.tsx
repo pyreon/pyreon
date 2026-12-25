@@ -24,6 +24,7 @@ afterEach(() => {
 })
 
 const clean = (el: Element): string => el.innerHTML.replace(/<!--.*?-->/g, '')
+
 const settle = async () => {
   for (let i = 0; i < 12; i++) await Promise.resolve()
 }
@@ -256,6 +257,35 @@ describe.each(writings)('%s', (writing, compile) => {
     expect(r.page()).toBe('<main><em>failed</em><s>s</s></main>')
     expect(r.page()).toBe(await r.fresh())
     expect(r.end()).toBe('')
+  })
+
+  it('one that is the whole page and shows nothing leaves what the container holds, as any component does', async () => {
+    for (const shown of ['null', '<None />', '<Around />', '<><None /></>']) {
+      const r = await hydrate(compile, `const Around = async () => <None />; const App = () => (C ? ${shown} : <nav>of the site</nav>)`)
+      await r.arrive('None')
+      expect(r.page(), shown).toBe('<nav>of the site</nav>')
+      expect(r.kept()).toEqual(['nav'])
+      expect(r.reports).toEqual([])
+    }
+    // It shows something, or something else on the page does.
+    for (const [shown, page] of [['<A />', '<b>a</b>'], ['<><None /><s>s</s></>', '<s>s</s>']]) {
+      const r = await hydrate(compile, `const App = () => (C ? ${shown} : <nav>of the site</nav>)`)
+      await r.arrive('A', 'None')
+      expect(r.page()).toBe(page)
+      expect(r.end()).toBe('')
+    }
+  })
+
+  it('what a component that failed left stays, also when the one behind it arrives', async () => {
+    const parts = "const Broken = () => { if (C) throw new Error('broken'); return <i>x</i> }"
+    for (const shown of ['<Sync />', '<A />']) {
+      const r = await hydrate(compile, `${parts}; const App = () => <main><Broken />{C ? ${shown} : <u>u</u>}</main>`)
+      await r.arrive('A')
+      expect(r.page()).toBe(`<main><b>${shown === '<A />' ? 'a' : 'sync'}</b><i>x</i><u>u</u></main>`)
+      expect(r.kept()).toEqual(['main', 'i', 'u'])
+      expect(r.errors.join()).toContain('broken')
+      expect(r.end()).toBe('')
+    }
   })
 
   // Written by hand, by another server, or the comments were taken out on the way.

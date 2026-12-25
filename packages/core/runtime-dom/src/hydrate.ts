@@ -382,11 +382,14 @@ const UNKNOWN: Later = { list: [[]], at: 0, outer: null }
 /** The node at the cursor that a mismatch was reported for. */
 let refused: ChildNode | null = null
 
-/** Where a component that failed or is still loading left the server's content, which stays (`kept`). */
+/** Where a component that failed left the server's content, which stays (`kept`). */
 let standing: ChildNode | null = null
 
 /** The nodes of this region that stay for such components, until the region ends. */
 let kept: ChildNode[] | null = null
+
+/** Is it the root's region? Content that nothing was rendered over stays there: the container can hold more than this page. */
+let atRoot = false
 
 /** The mount hole whose last child was hydrated: the next one there stands behind a component. */
 let holeAt: Node | null = null
@@ -1878,6 +1881,7 @@ function hydrateNative(
  * have one. The walk corrects node by node and never leaves the region (`hydrateChildren`); only this removes what is left over.
  *
  * `boundary`: the marker of an accessor (`mountReactive`), which ends the region from now on and stands in front of `end`.
+ * `isRoot`: an async component that is the whole page, in a range of its own (`newAsyncRange`), has the root's region (`atRoot`).
  */
 function hydrateRegion(
   value: VNodeChild | VNodeChild[],
@@ -1886,13 +1890,16 @@ function hydrateRegion(
   end: Node | null,
   path: string,
   boundary?: ChildNode,
+  isRoot = false,
 ): Cleanup {
   const outer = kept
+  const wasRoot = atRoot
   const wasLoose = loose
   const wasMissing = missing
   loose = false
   missing = ''
   kept = later = null
+  atRoot = isRoot
   try {
     const start = firstReal(first)
     const [cleanup, rest] = hydrateChild(value, start === end ? null : start, parent, end, path)
@@ -1902,12 +1909,15 @@ function hydrateRegion(
       if (boundary.nextSibling !== stop) parent.insertBefore(boundary, stop)
     }
 
-    return closeRegion(cleanup, rest === end ? null : rest, parent, boundary ?? end, path)
+    const isUntouched = isRoot && rest === start && rest !== refused
+
+    return closeRegion(cleanup, rest === end || isUntouched ? null : rest, parent, boundary ?? end, path)
   } finally {
     // The component around it catches what throws in it, and the walk goes on behind that one.
     loose = wasLoose
     missing = wasMissing
     kept = outer
+    atRoot = wasRoot
   }
 }
 
@@ -2109,7 +2119,7 @@ function hydrateChildren(
  */
 function setHydrating(v: boolean, expected = _expected.on): boolean {
   refused = standing = kept = holeAt = later = null
-  loose = false
+  loose = atRoot = false
   missing = ''
   _expected.on = expected
   _setSuspenseHydrating(v)
@@ -2452,6 +2462,9 @@ function hydrateComponent(
       // The walk needs the range: unmounted by what it builds, the end waits for it.
       let walking = false
       const expected = _expected.on
+      // Asked now, before the walk goes on. With nothing beside it, this component is the whole page.
+      const isRoot = start === null && atRoot && later === null
+      const failed = standing
 
       const [startMarker, endMarker] =
         start === null ? newAsyncRange(domNode, parent, anchor) : [start, findMatchingAsyncEnd(start) as Comment]
@@ -2492,9 +2505,12 @@ function hydrateComponent(
             const outside = _expected.on
             const prev = setHydrating(true, expected)
             walking = true
+            standing = failed
             try {
               resolvedCleanup = owners(() =>
-                _call(_rootAt(live), () => hydrateRegion(resolved as VNodeChild, startMarker.nextSibling, live, endMarker, `${path}:async`)),
+                _call(_rootAt(live), () =>
+                  hydrateRegion(resolved as VNodeChild, startMarker.nextSibling, live, endMarker, `${path}:async`, undefined, isRoot),
+                ),
               )
             } finally {
               setHydrating(prev, outside)
@@ -2726,7 +2742,9 @@ export function hydrateRoot(container: Element | ShadowRoot, vnode: VNodeChild):
   // the eager (armed-or-clone) behavior.
   const outside = _expected.on
   const outerKept = kept
+  const wasRoot = atRoot
   const prevHydrationActive = setHydrating(true, false)
+  atRoot = true
   // The context owner is ambient walk state too: restored with the flags, so
   // a throw that escapes the walk never leaves it pointing into the tree.
   const prevOwner = getContextOwner()
@@ -2759,6 +2777,7 @@ export function hydrateRoot(container: Element | ShadowRoot, vnode: VNodeChild):
     setHydrating(prevHydrationActive, outside)
     // A page that opens in one that is being hydrated (from a ref or `onMount`).
     kept = outerKept
+    atRoot = wasRoot
     setContextOwner(prevOwner)
     if (process.env.NODE_ENV !== 'production') _popPathRoot(container)
   }
