@@ -7548,9 +7548,10 @@ fn ssr_serialize_attr(
     if is_handler_name(name) {
         return true;
     }
-    // innerHTML / dangerouslySetInnerHTML / textContent / innerText are INNER
-    // CONTENT, not attrs → bail (the h() path renders the content).
-    if name == "innerHTML"
+    // children / innerHTML / dangerouslySetInnerHTML / textContent / innerText are
+    // INNER CONTENT, not attrs → bail (the h() path renders the content).
+    if name == "children"
+        || name == "innerHTML"
         || name == "dangerouslySetInnerHTML"
         || name == "textContent"
         || name == "innerText"
@@ -9868,7 +9869,9 @@ impl<'a> Visit<'a> for ChangesVariable {
 fn is_tpl_property_only_attr(name: &str) -> bool {
     matches!(
         name,
-        "innerHTML"
+        // Content written as a prop: the JSX runtime puts it into the element.
+        "children"
+            | "innerHTML"
             | "textContent"
             | "innerText"
             | "outerHTML"

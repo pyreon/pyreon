@@ -24,7 +24,7 @@ import {
   resolveTarget,
   rewriteDeps,
 } from '../upgrade'
-import { compareVersions } from '../version-order'
+import { compareVersions } from '@pyreon/version-order'
 import { detectSkew } from '../info'
 
 const sign = (n: number): number => (n > 0 ? 1 : n < 0 ? -1 : 0)

@@ -20,8 +20,9 @@ import { dirname, isAbsolute, join, relative } from 'node:path'
 import { _NO_USERS } from '@pyreon/reactivity/internal'
 import type { Plugin, ResolvedConfig } from 'vite'
 import { configuredOutputDirs, recordedOutputDirs } from './build-output-dirs'
+import { isInstalled } from './installed-packages'
 import { parseOxc } from './oxc-parse'
-import { dependencyNames, packageDir, readPackageJson, treeMatches } from './project-files'
+import { dependencyNames, findInDependencies, treeMatches } from './project-files'
 
 export const USERS_FLAG = 'globalThis.__PYREON_USERS__'
 
@@ -111,7 +112,7 @@ export function checkWritten(context: HookContext, bundle: Bundle): void {
 }
 
 const MISSED =
-  'resetScope() or <UserScope>, but they were not found in the app: they come from generated code, from a file outside the project, or from a ' +
+  'resetScope() or <UserScope>, itself or through a sign-in of `@pyreon/auth`, but they were not found in the app: they come from generated code, from a file outside the project, or from a ' +
   'dependency that does not list the `@pyreon/*` package it uses in its package.json.'
 
 const isWithoutUsers = ({ environment }: HookContext): boolean => String(environment.config.define?.[USERS_FLAG]) === 'false'
@@ -145,24 +146,31 @@ function outputDirs(config: ResolvedConfig): string[] {
 const RESET_NAME = /^(?:resetScope|UserScope)$/
 /** The packages that export the two: all of another one (`import('@pyreon/styler')`) holds neither. */
 const HAS_RESET = /^@pyreon\/(?:reactivity|core)$/
+/** What signs a user in and out in `@pyreon/auth`. The rest of it (sessions, codes, tokens, guards) clears nothing. */
+const SIGN_IN_NAME = /^(?:createAuth|useOidc)$/
+
+/** Whether an import may bring such a sign-in: by its name, with all of the package, or from an entry that is not known here. */
+const bringsSignIn = ({ from, name }: Import): boolean =>
+  from === '@pyreon/auth' ? name === null || SIGN_IN_NAME.test(name) : from !== null && from.startsWith('@pyreon/auth/')
 
 /**
  * Whether a finished chunk of a build without users has `resetScope` or
  * `<UserScope>` in it. Built in, both carry `_NO_USERS`.
  * In a server build the packages may stay outside: then the import says so,
- * or an import of `@pyreon/auth`. It is read from the module record, because
- * a page of documentation has such a line in a string.
+ * or an import of a sign-in of `@pyreon/auth`. It is read from the module record,
+ * because a page of documentation has such a line in a string.
  */
 export function usesReset(code: string): boolean {
   if (hasReset(code)) return true
   if (!/['"`]@pyreon\//.test(code)) return false
   const named = /\b(?:resetScope|UserScope)\b/.test(code)
 
-  return importsOf(code, 'chunk.js').some(
-    ({ from, name }) =>
-      from !== null &&
-      (/^@pyreon\/auth(?:\/|$)/.test(from) || (name === null ? named && HAS_RESET.test(from) : from.startsWith('@pyreon/') && RESET_NAME.test(name))),
-  )
+  return importsOf(code, 'chunk.js').some((one) => {
+    const { from, name } = one
+    if (from === null || !isPyreon(from)) return false
+
+    return bringsSignIn(one) || (name === null ? named && HAS_RESET.test(from) : RESET_NAME.test(name))
+  })
 }
 
 const hasReset = (text: string): boolean => text.includes(_NO_USERS)
@@ -184,13 +192,23 @@ function langOf(file: string): 'dts' | 'ts' | 'tsx' | 'jsx' {
   return file.endsWith('.tsx') ? 'tsx' : 'jsx'
 }
 
-/** Every import of a module that loads something (an `import type` does not). Throws when the file has a syntax error. */
-function importsOf(source: string, file: string, comments: { start: number; end: number }[] = []): Import[] {
-  const { errors, module, comments: found } = parseOxc(file, source, { sourceType: 'module', lang: langOf(file) })
+interface Range {
+  start: number
+  end: number
+}
+
+/**
+ * Every import of a module that loads something (an `import type` does not).
+ * Throws when the file has a syntax error. `told`: gets what is not code that
+ * could say more, the comments and the module names of these imports.
+ */
+function importsOf(source: string, file: string, told: Range[] = []): Import[] {
+  const { errors, module, comments } = parseOxc(file, source, { sourceType: 'module', lang: langOf(file) })
   if (errors.length > 0) throw new Error(errors[0]!.message)
-  comments.push(...found)
+  told.push(...comments)
   const imports: Import[] = []
   for (const { moduleRequest, entries } of module.staticImports) {
+    told.push(moduleRequest)
     if (entries.length === 0) imports.push({ from: moduleRequest.value, name: '' })
     for (const { importName, isType } of entries) {
       if (!isType) imports.push({ from: moduleRequest.value, name: importName.kind === 'NamespaceObject' ? null : (importName.name ?? 'default') })
@@ -198,6 +216,7 @@ function importsOf(source: string, file: string, comments: { start: number; end:
   }
   for (const { entries } of module.staticExports) {
     for (const { moduleRequest, importName, isType } of entries) {
+      if (moduleRequest) told.push(moduleRequest)
       if (moduleRequest && !isType) imports.push({ from: moduleRequest.value, name: importName.name })
     }
   }
@@ -211,28 +230,29 @@ function importsOf(source: string, file: string, comments: { start: number; end:
   return imports
 }
 
-/** The names of the reset, `@pyreon/auth`, and the switch that lets a page carry Pyreon twice: the other copy may sign the user out. */
+/** The names of the reset, `@pyreon/auth` in a text, and the switch that lets a page carry Pyreon twice: the other copy may sign the user out. */
 const USERS_NAME = /\b(?:resetScope|registerReset|resetSignal|UserScope|perUser|PYREON_SINGLE_INSTANCE)\b|['"`]@pyreon\/auth\b/
 /** What is worth a look into the imports of a file. */
 const LOADS = /['"`]@pyreon\/|\bimport\s*\(|\bimport\s*\/\*/
 
 /**
  * Whether a source file says that the app has users, or leaves it open: it has
- * a name of the reset outside its comments, takes everything of the package
- * that has `resetScope` or `<UserScope>`, or loads a module whose name is only
- * known when it runs. A file that cannot be parsed leaves it open too.
+ * a name of the reset outside its comments, a sign-in of `@pyreon/auth`, takes
+ * everything of the package that has `resetScope` or `<UserScope>`, or loads a
+ * module whose name is only known when it runs. So does one that has
+ * `'@pyreon/auth'` anywhere else, or that cannot be parsed.
  */
 function saysUsers(source: string, file: string): boolean {
   if (!USERS_NAME.test(source) && !LOADS.test(source)) return false
   try {
-    const comments: { start: number; end: number }[] = []
-    const open = importsOf(source, file, comments).some(
-      ({ from, name }) => from === null || (name === null && HAS_RESET.test(from)),
+    const told: Range[] = []
+    const open = importsOf(source, file, told).some(
+      (one) => one.from === null || bringsSignIn(one) || (one.name === null && HAS_RESET.test(one.from)),
     )
     if (open) return true
     let code = ''
     let at = 0
-    for (const { start, end } of comments) {
+    for (const { start, end } of told.toSorted((a, b) => a.start - b.start)) {
       code += source.slice(at, start)
       at = end
     }
@@ -249,30 +269,23 @@ const isPyreon = (name: string): boolean => name.startsWith('@pyreon/')
  * Whether the app has users, or may have: a source of the project says so
  * (`saysUsers`), or one of any package it uses, at any depth, that itself uses
  * Pyreon. A package that is not installed where it should be, and one that
- * cannot be read, count as a yes. Pyreon's own packages are not looked at
- * (`@pyreon/auth` and `@pyreon/zero/session` are the ones that sign out, and
- * zero says it itself when an app has the second one), nor are `outputs`, the
- * folders that builds write to.
+ * cannot be read, count as a yes. So does `@pyreon/auth` in a package.json
+ * when no source of that package names it. Pyreon's own packages are not looked at
+ * (`createAuth` and `useOidc` of `@pyreon/auth` and `@pyreon/zero/session` are
+ * what signs out, and zero says it itself when an app has the last one), nor
+ * are `outputs`, the folders that builds write to.
  */
 export function mayHaveUsers(root: string, outputs: readonly string[] = [join(root, 'dist')]): boolean {
   if (treeMatches(root, saysUsers, outputs)) return true
-  const seen = new Set<string>()
-  const queue = [root]
-  while (queue.length > 0) {
-    const from = queue.pop()!
-    const pkg = readPackageJson(from)
-    if (pkg === null) return true
-    const names = dependencyNames(from === root ? pkg : { ...pkg, devDependencies: {} })
-    if (names.includes('@pyreon/auth') || (from !== root && names.some(isPyreon) && treeMatches(from, saysUsers))) return true
-    for (const name of names) {
-      if (isPyreon(name)) continue
-      const dir = packageDir(name, from)
-      if (dir === null && pkg.dependencies?.[name] !== undefined && pkg.optionalDependencies?.[name] === undefined) return true
-      if (dir === null || seen.has(dir)) continue
-      seen.add(dir)
-      queue.push(dir)
-    }
-  }
 
-  return false
+  return findInDependencies(root, isPyreon, (found) => {
+    if (found === null) return true
+    const { dir, pkg } = found
+    // The sources of a workspace package may use its devDependencies, as those of the app may.
+    const names = dependencyNames(dir === root || !isInstalled(dir) ? pkg : { ...pkg, devDependencies: {} })
+    // Listed, but no source names it: an alias or a plugin brings it, or a script in the HTML. Nobody sees here what of it.
+    if (names.includes('@pyreon/auth') && !treeMatches(dir, /['"`]@pyreon\/auth\b/, outputs)) return true
+
+    return dir !== root && names.some(isPyreon) && treeMatches(dir, saysUsers)
+  })
 }
