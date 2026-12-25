@@ -247,8 +247,8 @@ describe('the names a const made from the props mentions', () => {
 
   it('a parameter of its own does not either', () => {
     const source =
-      'export function App(props) { const on = props.tags.filter((tag) => tag.on); return <ul>{props.tags.map((tag) => <li title={on.length}>{tag.id}</li>)}</ul> }'
-    for (const [backend, code] of emits(source)) expect(code, backend).toContain('(props.tags.filter((tag) => tag.on)).length')
+      'export function App(props) { const on = { of: props.on, is: (tag) => tag.on }; return <ul>{props.tags.map((tag) => <li title={on.of}>{tag.id}</li>)}</ul> }'
+    for (const [backend, code] of emits(source)) expect(code, backend).toContain('({ of: props.on, is: (tag) => tag.on }).of')
   })
 
   it('a parameter in the signature of an overload does not either', () => {

@@ -969,6 +969,12 @@ struct Ctx<'a> {
     callback_depth: u32,
     /// The functions that `ComponentsInCalls` finds in the file, by span.
     components_in_calls: FxHashSet<(u32, u32)>,
+    /// The component whose own code is walked (jsx.ts `componentFns`): not inside a function of it.
+    component: Option<Span>,
+    /// `componentRows` in jsx.ts, by the start of the component.
+    component_rows: FxHashMap<u32, std::rc::Rc<ComponentRows>>,
+    /// `onceReads` in jsx.ts: what a const that is computed once is read by, by the start of its initializer.
+    once_reads: FxHashMap<u32, String>,
 
     /// Whether the current JSX element's parent is another JSX element/fragment.
     parent_is_jsx: bool,
@@ -1225,6 +1231,9 @@ impl<'a> Ctx<'a> {
             suspension_cache: FxHashMap::default(),
             callback_depth: 0,
             components_in_calls: FxHashSet::default(),
+            component: None,
+            component_rows: FxHashMap::default(),
+            once_reads: FxHashMap::default(),
             parent_is_jsx: false,
             parent_is_component_jsx_element: false,
             client_tpl_components: false,
@@ -1572,6 +1581,10 @@ impl<'a> Ctx<'a> {
                 core_imports.join(", "),
                 result
             );
+        }
+
+        if !self.once_reads.is_empty() {
+            result = format!("import {{ _propConst }} from \"@pyreon/reactivity\";\n{result}");
         }
 
         // Collapse imports + injectRules prologue — prepended LAST so they land
@@ -3290,6 +3303,9 @@ fn resolve_var_to_string(var_name: &str, ctx: &mut Ctx) -> String {
     // Cache by the entry's init span start, NOT the name: two lexically distinct
     // prop-derived consts can share a name (sibling components / blocks).
     let cache_key = ctx.prop_derived_vars.get(var_name).map(|sp| sp.start).unwrap_or(u32::MAX);
+    if let Some(once) = ctx.once_reads.get(&cache_key) {
+        return once.clone();
+    }
     if let Some(cached) = ctx.resolved_cache.get(&cache_key) {
         return cached.clone();
     }
@@ -3415,6 +3431,41 @@ struct FreeNames {
 /// is no variable, and neither is a type. oxc's exhaustive walk, so a node kind
 /// that is new is walked too. Mirrors jsx.ts `freeNames`.
 fn free_names(expr: &Expression) -> FreeNames {
+    free_names_in(Code::Expression(expr))
+}
+
+/// A piece of code to look into.
+#[derive(Clone, Copy)]
+enum Code<'b, 'a> {
+    Expression(&'b Expression<'a>),
+    Function(&'b Function<'a>),
+    Arrow(&'b ArrowFunctionExpression<'a>),
+    Element(&'b JSXElement<'a>),
+    Fragment(&'b JSXFragment<'a>),
+}
+
+impl<'a> Code<'_, 'a> {
+    fn visit(self, visitor: &mut impl Visit<'a>) {
+        match self {
+            Code::Expression(it) => visitor.visit_expression(it),
+            Code::Function(it) => visitor.visit_function(it, oxc_syntax::scope::ScopeFlags::empty()),
+            Code::Arrow(it) => visitor.visit_arrow_function_expression(it),
+            Code::Element(it) => visitor.visit_jsx_element(it),
+            Code::Fragment(it) => visitor.visit_jsx_fragment(it),
+        }
+    }
+    fn span(self) -> Span {
+        match self {
+            Code::Expression(it) => it.span(),
+            Code::Function(it) => it.span,
+            Code::Arrow(it) => it.span,
+            Code::Element(it) => it.span,
+            Code::Fragment(it) => it.span,
+        }
+    }
+}
+
+fn free_names_in(code: Code) -> FreeNames {
     struct Finder {
         names: FreeNames,
         shadowed: Vec<String>,
@@ -3537,8 +3588,333 @@ fn free_names(expr: &Expression) -> FreeNames {
     }
     let mut finder =
         Finder { names: FreeNames { free: Vec::new(), bound: FxHashSet::default() }, shadowed: Vec::new() };
-    finder.visit_expression(expr);
+    code.visit(&mut finder);
     finder.names
+}
+
+// ── A const that is computed once ──────────────────────────────────────────
+// Mirrors the section of that name in jsx.ts, function by function.
+
+/// Is there more to it than reading: a call, a `new`, a tagged template?
+fn does_work(init: &Expression, ctx: &Ctx) -> bool {
+    struct Finder<'c, 'x> {
+        ctx: &'c Ctx<'x>,
+        found: bool,
+    }
+    impl<'a> Visit<'a> for Finder<'_, '_> {
+        fn visit_function(&mut self, _: &Function<'a>, _: oxc_syntax::scope::ScopeFlags) {}
+        fn visit_arrow_function_expression(&mut self, _: &ArrowFunctionExpression<'a>) {}
+        fn visit_ts_type(&mut self, _: &TSType<'a>) {}
+        fn visit_new_expression(&mut self, _: &NewExpression<'a>) {
+            self.found = true;
+        }
+        fn visit_tagged_template_expression(&mut self, _: &TaggedTemplateExpression<'a>) {
+            self.found = true;
+        }
+        fn visit_import_expression(&mut self, _: &ImportExpression<'a>) {
+            self.found = true;
+        }
+        fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+            let is_read = it.arguments.is_empty()
+                && (is_props_read(unwrap_type_layers(&it.callee), &self.ctx.props_names)
+                    || matches!(&it.callee, Expression::Identifier(id) if is_active_signal(id.name.as_str(), self.ctx)));
+            if !is_read && !is_pure_coercion_call(it) {
+                self.found = true;
+            }
+            oxc_ast_visit::walk::walk_call_expression(self, it);
+        }
+    }
+    let mut finder = Finder { ctx, found: false };
+    finder.visit_expression(init);
+    finder.found
+}
+
+/// What `is_read_in_rows` asks about a component.
+struct ComponentRows {
+    /// The names that its rows read.
+    names: FxHashSet<String>,
+    first_await: u32,
+    /// Where the declarations of its own body start, those in a block excepted.
+    declarations: FxHashSet<u32>,
+    is_async: bool,
+    is_generator: bool,
+}
+
+fn is_read_in_rows(declaration: &VariableDeclaration, name: &str, ctx: &mut Ctx) -> bool {
+    let Some(component) = ctx.component else { return false };
+    let rows = match ctx.component_rows.get(&component.start) {
+        Some(rows) => rows.clone(),
+        None => {
+            let Some(rows) = find_rows(ctx.program, component) else { return false };
+            let rows = std::rc::Rc::new(rows);
+            ctx.component_rows.insert(component.start, rows.clone());
+            rows
+        }
+    };
+    let start = declaration.span.start;
+    // What is computed behind an `await` has no owner that would end it.
+    if rows.is_generator || rows.is_async && (!rows.declarations.contains(&start) || start > rows.first_await) {
+        return false;
+    }
+    rows.names.contains(name)
+}
+
+/// The rows of the component at `target`.
+fn find_rows(program: &Program, target: Span) -> Option<ComponentRows> {
+    struct Finder {
+        target: Span,
+        out: Option<ComponentRows>,
+    }
+    impl<'a> Visit<'a> for Finder {
+        fn visit_function(&mut self, it: &Function<'a>, flags: oxc_syntax::scope::ScopeFlags) {
+            if it.span != self.target {
+                return oxc_ast_visit::walk::walk_function(self, it, flags);
+            }
+            let body = it.body.as_ref().map_or(&[][..], |b| &b.statements);
+            let mut rows = rows_of(body, |finder| oxc_ast_visit::walk::walk_function(finder, it, flags));
+            (rows.is_async, rows.is_generator) = (it.r#async, it.generator);
+            self.out = Some(rows);
+        }
+        fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
+            if it.span != self.target {
+                return oxc_ast_visit::walk::walk_arrow_function_expression(self, it);
+            }
+            let body = it.get_function_body().map_or(&[][..], |b| &b.statements);
+            let mut rows =
+                rows_of(body, |finder| oxc_ast_visit::walk::walk_arrow_function_expression(finder, it));
+            rows.is_async = it.r#async;
+            self.out = Some(rows);
+        }
+        fn visit_statement(&mut self, it: &Statement<'a>) {
+            if self.out.is_none() && it.span().contains_inclusive(self.target) {
+                oxc_ast_visit::walk::walk_statement(self, it);
+            }
+        }
+        fn visit_expression(&mut self, it: &Expression<'a>) {
+            if self.out.is_none() && it.span().contains_inclusive(self.target) {
+                oxc_ast_visit::walk::walk_expression(self, it);
+            }
+        }
+    }
+    let mut finder = Finder { target, out: None };
+    finder.visit_program(program);
+    finder.out
+}
+
+/// The names that a component reads for JSX more than once per change: in a function that JSX calls.
+struct RowFinder {
+    names: FxHashSet<String>,
+    /// The names that JSX reads at all.
+    shown: FxHashSet<String>,
+    consts: Vec<ConstReads>,
+    first_await: u32,
+    in_jsx: bool,
+}
+
+/// A const, the names it is made from, and the functions in it.
+struct ConstReads {
+    name: String,
+    free: Vec<FreeName>,
+    functions: Vec<Span>,
+}
+
+fn rows_of(body: &[Statement], walk: impl FnOnce(&mut RowFinder)) -> ComponentRows {
+    let mut finder = RowFinder {
+        names: FxHashSet::default(),
+        shown: FxHashSet::default(),
+        consts: Vec::new(),
+        first_await: u32::MAX,
+        in_jsx: false,
+    };
+    walk(&mut finder);
+    // A const is put in where it is read, with what it is made from.
+    for ConstReads { name, free, functions } in finder.consts.into_iter().rev() {
+        let in_rows = finder.names.contains(&name);
+        if !in_rows && !finder.shown.contains(&name) {
+            continue;
+        }
+        for id in free {
+            let names = if in_rows || functions.iter().any(|f| id.is_in(f)) { &mut finder.names } else { &mut finder.shown };
+            names.insert(id.name);
+        }
+    }
+    ComponentRows {
+        names: finder.names,
+        first_await: finder.first_await,
+        declarations: body
+            .iter()
+            .filter_map(|st| match st {
+                Statement::VariableDeclaration(d) => Some(d.span.start),
+                _ => None,
+            })
+            .collect(),
+        is_async: false,
+        is_generator: false,
+    }
+}
+
+impl FreeName {
+    fn is_in(&self, span: &Span) -> bool {
+        self.start >= span.start && self.end <= span.end
+    }
+}
+
+/// The names that `code` reads in its elements (or all of it, `in_jsx`) and in no handler.
+fn reads_for_jsx(code: Code, in_jsx: bool) -> impl Iterator<Item = String> {
+    struct Places {
+        elements: Vec<Span>,
+        handlers: Vec<Span>,
+        in_element: bool,
+    }
+    impl Places {
+        fn in_element(&mut self, span: Span, walk: impl FnOnce(&mut Self)) {
+            let outer = std::mem::replace(&mut self.in_element, true);
+            if !outer {
+                self.elements.push(span);
+            }
+            walk(self);
+            self.in_element = outer;
+        }
+    }
+    impl<'a> Visit<'a> for Places {
+        fn visit_jsx_element(&mut self, it: &JSXElement<'a>) {
+            self.in_element(it.span, |s| oxc_ast_visit::walk::walk_jsx_element(s, it));
+        }
+        fn visit_jsx_fragment(&mut self, it: &JSXFragment<'a>) {
+            self.in_element(it.span, |s| oxc_ast_visit::walk::walk_jsx_fragment(s, it));
+        }
+        fn visit_jsx_attribute(&mut self, it: &JSXAttribute<'a>) {
+            if is_handler_attribute(it) {
+                self.handlers.push(it.span);
+            } else {
+                oxc_ast_visit::walk::walk_jsx_attribute(self, it);
+            }
+        }
+    }
+    let elements = if in_jsx { vec![code.span()] } else { Vec::new() };
+    let mut places = Places { elements, handlers: Vec::new(), in_element: in_jsx };
+    code.visit(&mut places);
+    let Places { elements, handlers, .. } = places;
+    free_names_in(code)
+        .free
+        .into_iter()
+        .filter(move |id| elements.iter().any(|e| id.is_in(e)) && !handlers.iter().any(|h| id.is_in(h)))
+        .map(|id| id.name)
+}
+
+/// The outermost functions in `init`; if it is `() => …` itself, those in there.
+fn functions_in(init: &Expression) -> Vec<Span> {
+    struct Finder {
+        found: Vec<Span>,
+    }
+    impl<'a> Visit<'a> for Finder {
+        fn visit_function(&mut self, it: &Function<'a>, _: oxc_syntax::scope::ScopeFlags) {
+            self.found.push(it.span);
+        }
+        fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
+            self.found.push(it.span);
+        }
+    }
+    let mut finder = Finder { found: Vec::new() };
+    walk_accessor(init, &mut finder);
+    finder.found
+}
+
+/// Walks `code`; if it is a function without parameters, what is in there.
+fn walk_accessor<'a>(code: &Expression<'a>, visitor: &mut impl Visit<'a>) {
+    match unwrap_type_layers(code) {
+        Expression::ArrowFunctionExpression(f) if !has_params(&f.params) => {
+            oxc_ast_visit::walk::walk_arrow_function_expression(visitor, f)
+        }
+        Expression::FunctionExpression(f) if !has_params(&f.params) => {
+            oxc_ast_visit::walk::walk_function(visitor, f, oxc_syntax::scope::ScopeFlags::empty())
+        }
+        _ => visitor.visit_expression(code),
+    }
+}
+
+impl RowFinder {
+    fn in_element(&mut self, code: Code, walk: impl FnOnce(&mut Self)) {
+        let outer = std::mem::replace(&mut self.in_jsx, true);
+        if !outer {
+            self.shown.extend(reads_for_jsx(code, true));
+        }
+        walk(self);
+        self.in_jsx = outer;
+    }
+}
+
+impl<'a> Visit<'a> for RowFinder {
+    fn visit_function(&mut self, it: &Function<'a>, flags: oxc_syntax::scope::ScopeFlags) {
+        if it.body.is_none() {
+            return oxc_ast_visit::walk::walk_function(self, it, flags);
+        }
+        self.names.extend(reads_for_jsx(Code::Function(it), self.in_jsx));
+    }
+    fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
+        self.names.extend(reads_for_jsx(Code::Arrow(it), self.in_jsx));
+    }
+    fn visit_jsx_element(&mut self, it: &JSXElement<'a>) {
+        self.in_element(Code::Element(it), |s| oxc_ast_visit::walk::walk_jsx_element(s, it));
+    }
+    fn visit_jsx_fragment(&mut self, it: &JSXFragment<'a>) {
+        self.in_element(Code::Fragment(it), |s| oxc_ast_visit::walk::walk_jsx_fragment(s, it));
+    }
+    fn visit_jsx_attribute(&mut self, it: &JSXAttribute<'a>) {
+        if !is_handler_attribute(it) {
+            oxc_ast_visit::walk::walk_jsx_attribute(self, it);
+        }
+    }
+    // `{() => …}` itself runs once per change.
+    fn visit_jsx_expression_container(&mut self, it: &JSXExpressionContainer<'a>) {
+        if let Some(value) = it.expression.as_expression() {
+            walk_accessor(value, self);
+        }
+    }
+    fn visit_variable_declaration(&mut self, it: &VariableDeclaration<'a>) {
+        if it.kind == VariableDeclarationKind::AwaitUsing {
+            self.first_await = self.first_await.min(it.span.start);
+        }
+        if it.kind == VariableDeclarationKind::Const {
+            for d in &it.declarations {
+                if let (BindingPattern::BindingIdentifier(id), Some(init)) = (&d.id, &d.init) {
+                    let (free, functions) = (free_names(init).free, functions_in(init));
+                    self.consts.push(ConstReads { name: id.name.to_string(), free, functions });
+                }
+            }
+        }
+        oxc_ast_visit::walk::walk_variable_declaration(self, it);
+    }
+    fn visit_await_expression(&mut self, it: &AwaitExpression<'a>) {
+        self.first_await = self.first_await.min(it.span.start);
+        oxc_ast_visit::walk::walk_await_expression(self, it);
+    }
+    fn visit_for_of_statement(&mut self, it: &ForOfStatement<'a>) {
+        if it.r#await {
+            self.first_await = self.first_await.min(it.span.start);
+        }
+        oxc_ast_visit::walk::walk_for_of_statement(self, it);
+    }
+}
+
+fn has_params(params: &FormalParameters) -> bool {
+    !params.items.is_empty() || params.rest.is_some()
+}
+
+fn is_handler_attribute(attr: &JSXAttribute) -> bool {
+    matches!(&attr.name, JSXAttributeName::Identifier(id) if is_event_handler(id.name.as_str()))
+}
+
+/// `ranked = rank(props.items)` becomes `__const0 = _propConst(() => (rank(props.items))), ranked = __const0()`.
+fn compute_once(declarator: &VariableDeclarator, init: &Expression, ctx: &mut Ctx) {
+    let span = init.span();
+    let edits = prop_derived_edits(init, ctx);
+    let text = splice_source(ctx.source, span, edits);
+    let name = format!("__const{}", ctx.once_reads.len());
+    let start = declarator.span.start;
+    ctx.once_reads.insert(span.start, format!("{name}()"));
+    ctx.replacements.push(Replacement { start, end: start, text: format!("{name} = _propConst(() => ({text})), ") });
+    ctx.replacements.push(Replacement { start: span.start, end: span.end, text: format!("{name}()") });
 }
 
 fn declared_names(d: &VariableDeclaration) -> Vec<String> {
@@ -5317,8 +5693,9 @@ fn walk_arrow(arrow: &ArrowFunctionExpression, ctx: &mut Ctx) {
     ctx.in_callback_argument = false;
     // A capitalized `const X = () => …` (read before the props arm takes it).
     let is_component = !is_callback_arg && ctx.fold_decl_name.is_some();
-    if !is_jsx_child_cb && !is_callback_arg {
-        maybe_register_component_props_arrow(arrow, ctx);
+    let outer_component = ctx.component.take();
+    if !is_jsx_child_cb && !is_callback_arg && maybe_register_component_props_arrow(arrow, ctx) {
+        ctx.component = component_at(arrow.span, is_component, ctx);
     }
     let old = ctx.parent_is_jsx;
     ctx.parent_is_jsx = false;
@@ -5336,6 +5713,7 @@ fn walk_arrow(arrow: &ArrowFunctionExpression, ctx: &mut Ctx) {
     let outer_depth = enter_component_body(is_component, ctx);
     walk_arrow_body(arrow, ctx);
     ctx.callback_depth = outer_depth;
+    ctx.component = outer_component;
     for name in &shadows { ctx.shadowed_signals.remove(name); }
     for name in &jsx_fn_shadows { ctx.shadowed_jsx_fns.remove(name); }
     ctx.parent_is_jsx = old;
@@ -5362,8 +5740,16 @@ fn walk_function(func: &Function, ctx: &mut Ctx) {
     pop_prop_derived_scope(ctx, mark);
 }
 
+/// The function at `span` as the component whose own code is walked, if it is one.
+fn component_at(span: Span, is_component: bool, ctx: &Ctx) -> Option<Span> {
+    (is_component || ctx.components_in_calls.contains(&(span.start, span.end))).then_some(span)
+}
+
 fn walk_function_decl(func: &Function, ctx: &mut Ctx) {
-    maybe_register_component_props_fn(func, ctx);
+    let outer_component = ctx.component.take();
+    if maybe_register_component_props_fn(func, ctx) {
+        ctx.component = component_at(func.span, is_capitalized_fn_decl(func), ctx);
+    }
     maybe_register_jsx_fn_decl(func, ctx);
     let shadows = if !ctx.signal_vars.is_empty() {
         let s = find_shadowing_names(func, ctx);
@@ -5378,6 +5764,7 @@ fn walk_function_decl(func: &Function, ctx: &mut Ctx) {
     let outer_depth = enter_component_body(is_capitalized_fn_decl(func), ctx);
     walk_fn_body(func.id.as_ref(), &func.params, func.body.as_ref().map_or(&[][..], |b| &b.statements), ctx);
     ctx.callback_depth = outer_depth;
+    ctx.component = outer_component;
     for name in &shadows { ctx.shadowed_signals.remove(name); }
     for name in &jsx_fn_shadows { ctx.shadowed_jsx_fns.remove(name); }
 }
@@ -5396,8 +5783,9 @@ fn walk_function_expr(func: &Function, ctx: &mut Ctx) {
     ctx.in_callback_argument = false;
     // A capitalized `const X = function (…) {…}` (read before the props arm takes it).
     let is_component = !is_callback_arg && ctx.fold_decl_name.is_some();
-    if !is_jsx_child_cb && !is_callback_arg {
-        maybe_register_component_props_fn(func, ctx);
+    let outer_component = ctx.component.take();
+    if !is_jsx_child_cb && !is_callback_arg && maybe_register_component_props_fn(func, ctx) {
+        ctx.component = component_at(func.span, is_component, ctx);
     }
     let old = ctx.parent_is_jsx;
     ctx.parent_is_jsx = false;
@@ -5414,6 +5802,7 @@ fn walk_function_expr(func: &Function, ctx: &mut Ctx) {
     let outer_depth = enter_component_body(is_component, ctx);
     walk_fn_body(func.id.as_ref(), &func.params, func.body.as_ref().map_or(&[][..], |b| &b.statements), ctx);
     ctx.callback_depth = outer_depth;
+    ctx.component = outer_component;
     for name in &shadows { ctx.shadowed_signals.remove(name); }
     for name in &jsx_fn_shadows { ctx.shadowed_jsx_fns.remove(name); }
     ctx.parent_is_jsx = old;
@@ -6550,7 +6939,7 @@ fn is_plain_child_expr(expr: &Expression) -> bool {
     }
 }
 
-fn unwrap_type_layers<'a>(expr: &'a Expression<'a>) -> &'a Expression<'a> {
+fn unwrap_type_layers<'b, 'a>(expr: &'b Expression<'a>) -> &'b Expression<'a> {
     let mut cur = expr;
     loop {
         cur = match cur {
@@ -12715,11 +13104,12 @@ fn process_children(
 
 // ─── Component props detection ──────────────────────────────────────────────
 
-fn maybe_register_component_props_fn(func: &oxc_ast::ast::Function, ctx: &mut Ctx) {
+/// Gives whether the function takes props.
+fn maybe_register_component_props_fn(func: &oxc_ast::ast::Function, ctx: &mut Ctx) -> bool {
     // Taken unconditionally so a pending declarator name never leaks.
     let decl_name = ctx.fold_decl_name.take();
     if func.params.items.is_empty() {
-        return;
+        return false;
     }
     let first = &func.params.items[0];
     if let BindingPattern::BindingIdentifier(id) = &first.pattern {
@@ -12738,15 +13128,17 @@ fn maybe_register_component_props_fn(func: &oxc_ast::ast::Function, ctx: &mut Ct
                         register_fold_props_name(ctx, id.name.as_str());
                     }
                 }
+                return true;
             }
         }
     }
+    false
 }
 
-fn maybe_register_component_props_arrow(arrow: &ArrowFunctionExpression, ctx: &mut Ctx) {
+fn maybe_register_component_props_arrow(arrow: &ArrowFunctionExpression, ctx: &mut Ctx) -> bool {
     let decl_name = ctx.fold_decl_name.take();
     if arrow.params.items.is_empty() {
-        return;
+        return false;
     }
     let first = &arrow.params.items[0];
     if let BindingPattern::BindingIdentifier(id) = &first.pattern {
@@ -12759,8 +13151,10 @@ fn maybe_register_component_props_arrow(arrow: &ArrowFunctionExpression, ctx: &m
                     register_fold_props_name(ctx, id.name.as_str());
                 }
             }
+            return true;
         }
     }
+    false
 }
 
 /// A capitalized `const X = (…) => …` / `const X = function (…) {…}`
@@ -13161,8 +13555,12 @@ fn collect_prop_derived(decl: &VariableDeclaration, ctx: &mut Ctx) {
                 if references_prop_derived(init, &ctx.prop_derived_vars)
                     || (!is_function && reads_from_props(init, &ctx.props_names))
                 {
-                    let free = collect_alias_free_names(init, ctx);
+                    let is_once = does_work(init, ctx) && is_read_in_rows(decl, id.name.as_str(), ctx);
+                    let free = if is_once { FxHashSet::default() } else { collect_alias_free_names(init, ctx) };
                     ctx.alias_free_names.insert(init.span().start, free);
+                    if is_once {
+                        compute_once(declarator, init, ctx);
+                    }
                     let source = handler_source(init, ctx);
                     ctx.const_handler_sources.insert(init.span().start, source);
                     let prev = ctx

@@ -1067,16 +1067,22 @@ An inlinable `const` is inlined wherever JSX uses it: text, attributes, componen
 
 A use where inlining would change what a name means keeps the `const`: if the initializer mentions a name that a binding between the declaration and the use re-binds (`const lbl = props.label + tag` used inside `items.map((tag) => …)`), the inlined text would read that binding, so the `const`'s captured value is used there instead.
 
-An inlined `const` is evaluated at every place that reads it, and in a `.map()` callback that is once per row. Put costly work, such as sorting a list, into a `computed`. It follows the prop too and is evaluated once for all places:
+### Work that rows share is done once
+
+When a `const` calls something and a function in JSX reads it (a `.map()` callback, a render prop, a helper that returns an element), all reads in JSX share one value. It is evaluated once when the component is created, and once per change of what it reads:
 
 ```tsx
 function Ranking(props: { items: Item[] }) {
-  const ranked = computed(() => rank(props.items))
-  const best = computed(() => ranked()[0]?.score ?? 1)
+  const ranked = rank(props.items) // once per change of `items`, however many rows
+  const best = Math.max(...ranked.map((item) => item.score))
 
-  return <ol>{ranked().map((item) => <li>{item.score / best()}</li>)}</ol>
+  return <ol>{ranked.map((item) => <li>{item.score / best}</li>)}</ol>
 }
 ```
+
+The compiler writes `const __const0 = _propConst(() => (rank(props.items))), ranked = __const0()` and puts `__const0()` in where JSX reads `ranked`. A member, a condition, a template string, `props.accessor()` or a signal costs nothing to read again and stays inlined, and so does a `const` that only plain places or handlers read.
+
+It needs a component that the compiler knows by its capitalized name, `defineComponent`, or a call around it. In an `async` component, write such a `const` before the first `await`: behind it, it is evaluated at each read.
 
 ### Non-JSX Usage
 

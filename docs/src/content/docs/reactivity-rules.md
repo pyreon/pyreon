@@ -179,7 +179,7 @@ function MyComponent(props) {
 - However the prop is read: `props.x`, `props['data-id']`, `props[key]`, `props?.x`, `(props as CardProps).x`, or `const p = props` and `p.x`
 - Also inside a function that reads the `const`: `{items.filter((item) => item.tag === tag).length}`
 - A `const` that holds a function (`const save = () => props.onSave(props.id)`) reads the props when it is called; it stays one function and is not copied to where it is used
-- A `const` is evaluated at every place that reads it, in a `.map()` callback once per row. Put costly work into a `computed`: `const ranked = computed(() => rank(props.items))`, then read `ranked()`
+- Rows share the work: with `const ranked = rank(props.items)` read in a `.map()` callback, `rank` runs once per change of `items` and not once per row
 - Non-JSX usage stays static: `console.log(name)` uses the captured value (correct behavior)
 
 ## What Is NOT Reactive
