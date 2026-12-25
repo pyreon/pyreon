@@ -3431,7 +3431,7 @@ export const collections = {
       fix: 'Put the `<Match>` into the `<Switch>`, and the other element or component into the `<Match>`. For one `<Match>` per item, use `.map()` instead of `<For>`. If nothing in there is a `<Match>`, move it out of the `<Switch>`.',
       fixCode:
         '<Switch fallback={<p>Choose a tab.</p>}>\n  {tabs().map((tab) => (\n    <Match when={() => active() === tab.id}>{tab.text}</Match>\n  ))}\n</Switch>',
-      related: 'https://pyreon.dev/docs/core#switch--match',
+      related: 'https://pyreon.dev/docs/core#switch-match',
     }),
   },
 ]

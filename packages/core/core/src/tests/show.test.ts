@@ -367,7 +367,22 @@ describe('Switch', () => {
       expect(warn.mock.calls[1]![0]).toContain('look into <div>')
       expect(shown(h(Role, null), when(true, 'b'))).toBe('b')
       expect(warn).toHaveBeenCalledTimes(2)
+      expect(shown(h((() => () => when(true, 'a'))(), null))).toBe('none')
+      expect(warn.mock.calls[2]![0]).toContain('look into <Component>')
       warn.mockRestore()
+    })
+
+    test('in production the fallback is shown without a warning', () => {
+      vi.stubEnv('NODE_ENV', 'production')
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      try {
+        expect(shown(h('div', null, when(true, 'a')))).toBe('none')
+        expect(shown(h('div', null), when(true, 'b'))).toBe('b')
+        expect(warn).not.toHaveBeenCalled()
+      } finally {
+        warn.mockRestore()
+        vi.unstubAllEnvs()
+      }
     })
   })
 })
