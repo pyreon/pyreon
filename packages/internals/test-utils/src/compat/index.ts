@@ -1,5 +1,6 @@
 /** What the tests of the React and the Preact layer share, and with `failed-run-cases` those of all five. */
 export { apiCases } from './api-cases'
+export { browserStateCases } from './browser-state-cases'
 export { classCases } from './class-cases'
 export { elementCases, fire, write } from './element-cases'
 export { failedFirstRunCases, failedRunCases, type FailingLayer, type RebuildingLayer } from './failed-run-cases'

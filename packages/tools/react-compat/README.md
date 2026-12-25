@@ -10,7 +10,7 @@ React-compatible API shim — write React-style hooks that run on Pyreon's react
 
 ```bash
 bun add @pyreon/react-compat @pyreon/core @pyreon/reactivity @pyreon/runtime-dom
-bun add -d vite @pyreon/vite-plugin
+bun add -D vite @pyreon/vite-plugin
 ```
 
 ## Quick start

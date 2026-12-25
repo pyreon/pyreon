@@ -430,7 +430,7 @@ Convert React code to idiomatic Pyreon in one pass. Reports per-edit changes so 
 
 ### migrate_pyreon
 
-The Pyreon → correct-Pyreon codemod — the parallel to [`migrate_react`](#migrate_react). Where `validate` / `explain_reactivity` *report* footguns, `migrate_pyreon` *fixes* the mechanically-safe ones and returns the rest for a human. This is what makes those three `detectPyreonPatterns` codes report `fixable: true`.
+The Pyreon → correct-Pyreon codemod — the parallel to [`migrate_react`](#migrate_react). Where `validate` / `explain_reactivity` *report* footguns, `migrate_pyreon` *fixes* the mechanically-safe ones and returns the rest for a human. It goes by the import: a `<For>` or a `signal` from another package stays as it is. A snippet often comes without its imports, so a name that it neither imports nor declares is taken for Pyreon's.
 
 **Auto-fixed** (conservative — span-based, idempotent, never mangles surrounding code):
 

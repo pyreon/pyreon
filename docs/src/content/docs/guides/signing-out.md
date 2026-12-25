@@ -225,9 +225,9 @@ A language is not the user's. So a component that provides one, such as `<I18nPr
 
 The tabs of a browser share the session cookie and the storage. If one signs out and another user signs in, the others would show the first user's page and act as the second. So every other tab starts over: it loads its page again, like a tab that was closed and opened. A page in the back/forward cache does the same when it is shown again. After two such loads within half a minute of each other the tab waits: it is empty, the console says why, and the next click or key press loads it. Without a network it is empty as well, and loads as soon as there is one.
 
-Put `<UserScope>` (or an import of `resetScope`) into the part of the app that every page loads; then every open tab follows a sign-out. In zero this is done, on a page of islands too, and also when the code for it could not be loaded.
+Put `<UserScope>` (or an import of `resetScope`) into the part of the app that every page loads; then every open tab follows a sign-out. In zero this is done, on a page of islands too, and also when the code for it could not be loaded. A page that has loaded `useOidc` or `createAuth` of `@pyreon/auth` follows too. A store, a query or a permission set alone does not follow.
 
-If each tab of your app has a session of its own, tell none: `resetScope('user', { tabs: false })`.
+If each tab of your app has a session of its own, tell none: `resetScope('user', { tabs: false })`. `auth.signOut()` always tells them.
 
 ## Signing out with a mutation
 
@@ -284,7 +284,7 @@ Each request has its own state, and it is gone when the request ends. `resetScop
 
 ## An app without users
 
-An app that signs nobody out does not carry the code for it, which is 7.5 KB gzipped with a call of `resetScope` and 8.2 KB with a zero session. `perUser` without a sign-out keeps 1.9 KB of it. The build (`@pyreon/vite-plugin`, with or without zero) looks for `resetScope`, `<UserScope>`, `perUser`, zero's sessions and `@pyreon/auth` in your source and in the packages it depends on, and keeps the code whenever it cannot tell. It then checks the finished files. The build stops when `resetScope` or `<UserScope>` is in them all the same: a plugin generated the call, a file outside the project has it, or a dependency has it that does not list the `@pyreon/*` package it uses in its `package.json`. It also stops when a file loads Pyreon itself from outside the build (`https://esm.sh/@pyreon/reactivity`, or a plugin that leaves every dependency out), because other code on the page can then share it. Keep Pyreon in the bundle there. A module that is not Pyreon is fine. An app whose module federation shares a `@pyreon/*` package (`shared`) keeps the code from the start, because a remote can sign the user out with it. The build asks for one line:
+An app that signs nobody out does not carry the code for it, which is 7.5 KB gzipped with a call of `resetScope` and 8.2 KB with a zero session. `perUser` without a sign-out keeps 1.9 KB of it. The build (`@pyreon/vite-plugin`, with or without zero) looks for `resetScope`, `<UserScope>`, `perUser`, zero's sessions and a sign-in of `@pyreon/auth` (`createAuth`, `useOidc`) in your source and in the packages it depends on, and keeps the code whenever it cannot tell. It then checks the finished files. The build stops when `resetScope` or `<UserScope>` is in them all the same: a plugin generated the call, a file outside the project has it, or a dependency has it that does not list the `@pyreon/*` package it uses in its `package.json`. It also stops when a file loads Pyreon itself from outside the build (`https://esm.sh/@pyreon/reactivity`, or a plugin that leaves every dependency out), because other code on the page can then share it. Keep Pyreon in the bundle there. A module that is not Pyreon is fine. An app whose module federation shares a `@pyreon/*` package (`shared`) keeps the code from the start, because a remote can sign the user out with it. The build asks for one line:
 
 ```ts
 zero({ users: true })

@@ -359,8 +359,8 @@ export function readAuditOutput(run: AuditRun, where: string): Advisory[] {
 /** A silent registry held `bun audit` for over 90 s; a normal run takes about one. */
 const AUDIT_TIMEOUT_MS = 60_000
 
-/** Wait before the one retry of an outage. */
-const RETRY_DELAY_MS = 5_000
+/** The waits before the second and the third try of an outage. */
+const RETRY_DELAYS_MS = [5_000, 15_000]
 
 const sleep = (ms: number): void => {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
@@ -383,17 +383,19 @@ export function bunAudit(cwd: string, timeout = AUDIT_TIMEOUT_MS): AuditRun {
   }
 }
 
-/** Audit `where`, retrying once when the advisory service is at fault. */
+/** Audit `where`, up to three times while the advisory service is at fault. */
 export function auditDir(where: string, run: (cwd: string) => AuditRun = bunAudit, wait = sleep): Advisory[] {
-  try {
-    return readAuditOutput(run(where), where)
-  } catch (err) {
-    if (!(err instanceof AuditDidNotRun && err.outage)) throw err
-    console.log(`The advisory service gave no usable answer; trying once more in ${RETRY_DELAY_MS / 1000} s.`)
-    wait(RETRY_DELAY_MS)
-
-    return readAuditOutput(run(where), where)
+  for (const delay of RETRY_DELAYS_MS) {
+    try {
+      return readAuditOutput(run(where), where)
+    } catch (err) {
+      if (!(err instanceof AuditDidNotRun && err.outage)) throw err
+      console.log(`The advisory service gave no usable answer; trying again in ${delay / 1000} s.`)
+      wait(delay)
+    }
   }
+
+  return readAuditOutput(run(where), where)
 }
 
 const lockAt = (ref: string): string =>
