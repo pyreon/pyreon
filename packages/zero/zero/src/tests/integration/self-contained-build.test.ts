@@ -268,14 +268,18 @@ const WORKSPACE: Record<string, string> = Object.fromEntries(
 )
 
 WORKSPACE['packages/built/dist/index.js'] = `export const text = 'acme built from dist'\n`
+
 // With a `node` beside it, `bun` is a build for Bun and not the source. The app chooses by runtime in the same way.
 WORKSPACE['packages/runtimes/package.json'] =
   '{ "name": "@acme/runtimes", "version": "1.0.0", "type": "module", "exports": { "bun": "./bun.js", "node": "./node.js", "default": "./other.js" } }'
+
 WORKSPACE['package.json'] = '{ "name": "app", "type": "module", "imports": { "#db": { "bun": "./db.bun.js", "node": "./db.node.js", "default": "./db.other.js" } } }'
+
 for (const runtime of ['bun', 'node', 'other']) {
   WORKSPACE[`packages/runtimes/${runtime}.js`] = `export const text = 'acme runtimes for ${runtime}'\n`
   WORKSPACE[`db.${runtime}.js`] = `export const text = 'acme db for ${runtime}'\n`
 }
+
 WORKSPACE['src/entry-client.ts'] = `import { startClient } from '@pyreon/zero/client'\nimport { routes } from 'virtual:zero/routes'\nstartClient({ routes })\n`
 
 it.each([
