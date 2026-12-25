@@ -3,6 +3,7 @@ import { declareDevParity } from './dev-parity'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Plugin } from 'vite'
+import { drawPicture, inTurn } from './draw-svg'
 import { createIcoFromPngs } from './favicon-ico'
 import { stripBase } from './base-path'
 import { joinBase } from './join-base'
@@ -50,7 +51,7 @@ function warnSharpMissing() {
   sharpWarned = true
   // oxlint-disable-next-line no-console
   console.warn(
-    '\n[Pyreon] sharp not installed — favicons will not be generated. Install for full support: bun add -D sharp\n',
+    '\n[Pyreon] sharp not installed — favicons will not be generated. Install for full support: bun add -D sharp (or npm/pnpm/yarn)\n',
   )
 }
 
@@ -491,7 +492,7 @@ export function faviconPlugin(config: FaviconPluginConfig): Plugin {
           console.warn(
             '[Pyreon] faviconPlugin: `src/favicon.svg` was auto-detected but ' +
               '`sharp` is not installed — skipping favicon generation.\n' +
-              '  To generate the full favicon set: bun add -D sharp\n' +
+              '  To generate the full favicon set: bun add -D sharp (or npm/pnpm/yarn)\n' +
               '  To silence this warning: zero({ favicon: false })',
           )
           return
@@ -500,7 +501,8 @@ export function faviconPlugin(config: FaviconPluginConfig): Plugin {
           '[Pyreon] faviconPlugin: a favicon `source` is configured but ' +
             '`sharp` is not installed — NO favicons would be generated and ' +
             'the production build would silently ship none.\n' +
-            '  Fix:    bun add -D sharp   (or: npm i -D sharp)\n' +
+            '  Fix (with Bun here; npm, pnpm and yarn work too):\n' +
+            '    bun add -D sharp\n' +
             `  Source: ${config.source}\n` +
             'To intentionally build without favicons, remove faviconPlugin() ' +
             'from your Vite plugins.',
@@ -712,7 +714,9 @@ async function generateFaviconSet(
 async function resizeToPng(input: string, size: number): Promise<Uint8Array | null> {
   try {
     const sharp = await import('sharp').then((m) => m.default ?? m)
-    return await sharp(input).resize(size, size, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } } as any).png().toBuffer()
+    return await drawPicture(sharp, input, () =>
+      sharp(input).resize(size, size, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } } as any).png().toBuffer(),
+    )
   } catch {
     warnSharpMissing()
     return null
@@ -722,8 +726,12 @@ async function resizeToPng(input: string, size: number): Promise<Uint8Array | nu
 async function generateIco(input: string): Promise<Uint8Array | null> {
   try {
     const sharp = await import('sharp').then((m) => m.default ?? m)
-    const png16 = await sharp(input).resize(16, 16, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } } as any).png().toBuffer()
-    const png32 = await sharp(input).resize(32, 32, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } } as any).png().toBuffer()
+    const icon = (size: number): Promise<Buffer> =>
+      drawPicture(sharp, input, () =>
+        sharp(input).resize(size, size, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } } as any).png().toBuffer(),
+      )
+    const png16 = await icon(16)
+    const png32 = await icon(32)
 
     // ICO format: header + directory entries + PNG data
     return createIcoFromPngs([
@@ -780,7 +788,7 @@ async function addDevBadgeToPng(pngBuffer: Uint8Array, size: number): Promise<Ui
       <text x="${r}" y="${r}" font-size="${fontSize}" font-weight="bold" fill="white" text-anchor="middle" dominant-baseline="central" font-family="sans-serif">D</text>
     </svg>`
 
-    const badgePng = await sharp(Buffer.from(badgeSvg)).png().toBuffer()
+    const badgePng = await inTurn(() => sharp(Buffer.from(badgeSvg)).png().toBuffer())
 
     return await (sharp(Buffer.from(pngBuffer)) as any)
       .composite([{

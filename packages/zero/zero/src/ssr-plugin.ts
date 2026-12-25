@@ -56,7 +56,7 @@ import { term } from '@pyreon/ansi'
 import { existsSync, readFileSync } from 'node:fs'
 import { readFile, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import type { BuildOptions, Plugin, PluginOption, UserConfig } from 'vite'
+import type { BuildOptions, Plugin, PluginOption, ResolvedConfig, UserConfig } from 'vite'
 import { resolveAdapter } from './adapters'
 import { collectDeployTargets } from './adapters/deploy-scan'
 import { checkDeployCapabilities, EDGE_SERVER_SUBDIR, needsEdgeBundle } from './adapters/deploy-targets'
@@ -77,6 +77,7 @@ import {
   innerBuildFlagSet,
 } from './build-flags'
 import { adoptRouteBase } from './adopt-route-base'
+import { runBeforeAdapter } from './before-adapter'
 import { lastStep, writtenOutput } from './written-output'
 import { resolveConfig } from './config'
 import { consoleWarn } from './config-code'
@@ -164,6 +165,7 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
   // option for the filtering rules. Same propagation pattern keeps SSR
   // and SSG modes consistent.
   let resolvedPlugins: readonly Plugin[] = []
+  let thisBuild!: ResolvedConfig
   // The raw `plugins` option, read in `config()`: which of the resolved
   // entries the USER supplied (see `pickUserPlugins`).
   let declaredPlugins: PluginOption | undefined
@@ -228,6 +230,7 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
     },
 
     configResolved(resolved) {
+      thisBuild = resolved
       root = resolved.root
       cacheDir = resolved.cacheDir
       distDir = resolve(root, resolved.build.outDir)
@@ -489,6 +492,8 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
           }) — SSR will fall back to the default template + dev client entry.`,
         )
       }
+
+      await runBeforeAdapter(thisBuild)
 
       // Invoke the configured adapter with the canonical SSR shape.
       // `validateBuildInputs` (called by each adapter's `build()`)

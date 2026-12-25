@@ -36,6 +36,22 @@ function A() {
     expect(r.code).toContain('n.set(inc(n()))')
   })
 
+  it('leaves a name that another clause of the `switch` declares alone', () => {
+    const r = migrate(`import { useState } from 'react'
+function A(props) {
+  const [n, setN] = useState(1)
+  switch (props.kind) {
+    case 'a':
+      const n = props.first
+      return <b>{n}</b>
+    default:
+      return <i>{n}</i>
+  }
+}`)
+    expect(r.code).toContain('return <b>{n}</b>')
+    expect(r.code).toContain('return <i>{n}</i>')
+  })
+
   it('wraps a function-expression lazy initializer and calls it once', () => {
     expect(migrate(`const [a, setA] = useState(function () { return 1 })`).code).toContain(
       'a = signal((function () { return 1 })())',

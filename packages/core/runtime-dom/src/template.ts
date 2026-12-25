@@ -36,6 +36,7 @@ import {
   _bindWithAdoption,
   _markServerText,
   rangeText,
+  _noteReads,
   reportFirstText,
   devAdoptedTextWrite,
   reportTextWrite,
@@ -394,8 +395,10 @@ export function _bindProp(props: object, key: string, node: Text, parent: Node):
         node.data = next as string
         return _noopDispose
       }
-      if (process.env.NODE_ENV !== 'production' && _adoptingCompiledBind)
+      if (process.env.NODE_ENV !== 'production' && _adoptingCompiledBind) {
+        _noteReads()
         reportFirstText(node, v, next, 'reactive')
+      }
       if (textChanged(next, node.data)) node.data = next as string
 
       return _noopDispose
@@ -421,6 +424,7 @@ function bindTextTracked(fn: () => unknown, node: Text, ownerAtSetup: ReturnType
   let into = _at(node)
   const mark = _of.l.length
   const disposeEffect = _renderBind(() => {
+    if (process.env.NODE_ENV !== 'production') _noteReads()
     const v = _call(into, fn)
     if (core !== null) {
       core.apply(v as VNodeChild)
@@ -496,6 +500,7 @@ export function _bindText(
     // mount is the error of a slot that is there, and the next value is mounted.
     let core: PolyTextCore | null = null
     const textUpdate = () => {
+      if (process.env.NODE_ENV !== 'production') _noteReads()
       const v = source._v
       if (core !== null) {
         if (!_waits(contentOwner, _directRunner(textUpdate))) core.apply(v as VNodeChild, textUpdate)
