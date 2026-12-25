@@ -5,23 +5,22 @@ import type { VNodeChild } from '@pyreon/core'
 import { hydrateRoot, mount, onHydrationMismatch } from '@pyreon/runtime-dom'
 import { batch, signal } from '@pyreon/reactivity'
 import axe from 'axe-core'
-import { userEvent } from 'vitest/browser'
+import { commands, userEvent } from 'vitest/browser'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import '../../styles.css'
 import { Calendar } from '../components'
 import { createCalendar } from '../index'
 import type { CalendarEvent, CalendarOptions } from '../index'
+import { base, calendarPage, ev, NOW } from './fixtures/calendar-page'
+
+declare module 'vitest/browser' {
+  interface BrowserCommands {
+    renderCalendar: (view: string) => Promise<string>
+  }
+}
 
 const cleanups: (() => void)[] = []
 const sleep = (ms = 30): Promise<void> => new Promise((r) => setTimeout(r, ms))
-const NOW = Date.UTC(2026, 10, 18, 11, 0) // 12:00 in Prague
-const ev = (id: string, start: string, end: string, extra?: Partial<CalendarEvent>): CalendarEvent => ({ id, title: id, start: start as never, end: end as never, ...extra })
-
-const base: CalendarEvent[] = [
-  ev('Design review', '2026-11-18T14:00', '2026-11-18T15:00'),
-  ev('Public holiday', '2026-11-17', '2026-11-18'),
-  ev('Conference', '2026-11-16', '2026-11-19'),
-]
 
 function render(node: VNodeChild, dir?: string): HTMLElement {
   const root = document.createElement('div')
@@ -565,29 +564,29 @@ describe('fine-grained updates and scale', () => {
 })
 
 describe('hydration', () => {
-  it('a month and a week hydrate with no mismatch, and the now line comes from the same clock', async () => {
-    const calendar = createCalendar({ events: () => base, date: '2026-11-18', now: () => NOW, view: 'week' })
-    const scratch = document.createElement('div')
-    document.body.append(scratch)
-    const stop = mount(<Calendar calendar={calendar} />, scratch)
-    const html = scratch.innerHTML
-    stop()
-    scratch.remove()
+  it.each(['month', 'week'] as const)('a %s takes over the elements of the server with no mismatch', async (view) => {
     const root = document.createElement('div')
-    root.innerHTML = html
+    root.innerHTML = await commands.renderCalendar(view)
     document.body.append(root)
+    const server = [...root.querySelectorAll('*')]
     const mismatches: unknown[] = []
     const off = onHydrationMismatch((m) => void mismatches.push(m))
-    const hydratedCalendar = createCalendar({ events: () => base, date: '2026-11-18', now: () => NOW, view: 'week' })
-    const dispose = hydrateRoot(root, <Calendar calendar={hydratedCalendar} />)
+    const { calendar, page } = calendarPage(view)
+    const dispose = hydrateRoot(root, page)
     off()
     cleanups.push(() => {
       dispose()
       root.remove()
     })
     expect(mismatches).toEqual([])
+    expect(server.length).toBeGreaterThan(50)
+    const now = [...root.querySelectorAll('*')]
+    expect(now.length).toBe(server.length)
+    expect(now.filter((el, i) => el !== server[i])).toEqual([])
+    if (view === 'month') return
+    // The line of the time comes from the same clock.
     expect(root.querySelector('.pcal-now')).not.toBeNull()
-    hydratedCalendar.selectSlot('2026-11-19', 600)
+    calendar.selectSlot('2026-11-19', 600)
     await sleep()
     expect(slot(root, '2026-11-19', 600).getAttribute('aria-selected')).toBe('true')
   })
