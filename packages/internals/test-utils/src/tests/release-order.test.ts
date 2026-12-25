@@ -420,6 +420,7 @@ describe('the workflows', () => {
     function detect(facts: { lag?: number[]; platforms?: number; tag?: string; earlier?: unknown[]; builds?: string[] | 'no answer' }) {
       const step = releaseJobs['resume-detect']!.steps.find((s) => s.run?.includes('--lag-json'))!.run!
       at.write('lag', (facts.lag ?? [1]).join('\n'))
+      at.write('looked', '0') // a second call in one test starts at the first line again
       at.write('jobs.json', { jobs: facts.earlier ?? [] })
       at.write(
         'bin/bun',
