@@ -1,7 +1,8 @@
 import { signal } from '@pyreon/reactivity'
 import { _browserSignal } from '@pyreon/reactivity/internal'
 
-const isHere = /* @__PURE__ */ _browserSignal(signal(true), false)
+// Both calls are marked: an argument that is not would stay in every app that imports any hook.
+const isHere = /* @__PURE__ */ _browserSignal(/* @__PURE__ */ signal(true), false)
 
 /**
  * An answer that is always no on a server: what this browser can do. A page of the
