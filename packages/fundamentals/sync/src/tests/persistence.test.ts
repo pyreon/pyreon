@@ -369,6 +369,25 @@ describe('persistViaIndexedDB: connection lost mid-flight', () => {
     }
   })
 
+  it('dispose while the stored state is being read leaves the doc and the database as they are', async () => {
+    const name = freshName()
+    const a = persisted(name)
+    await a.persist.whenSynced
+    map(a.doc).set('stored', 1)
+    await settle()
+    const before = await entries(name)
+
+    const b = persisted(name)
+    const restore = onNextTransaction(() => void b.persist.dispose())
+    try {
+      await expect(b.persist.whenSynced).rejects.toThrow('disposed before the stored state was loaded')
+    } finally {
+      restore()
+    }
+    expect(map(b.doc).toJSON()).toEqual({})
+    expect(await entries(name)).toBe(before)
+  })
+
   it('a database deleted while it is being read does not strand later edits', async () => {
     const name = freshName()
     const a = persisted(name)

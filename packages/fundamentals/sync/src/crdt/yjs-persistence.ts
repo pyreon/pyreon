@@ -66,34 +66,6 @@ function openDatabase(name: string, dbName: string): Promise<IDBDatabase> {
   })
 }
 
-/**
- * Read every update in `store`, apply them to `yDoc` in one Yjs transaction,
- * and report how many there were. Runs inside the caller's IndexedDB
- * transaction, which stays open because `done` runs in the request callback.
- */
-function readInto(
-  store: IDBObjectStore,
-  yDoc: Y.Doc,
-  origin: object,
-  done: (count: number) => void,
-): void {
-  const request = store.getAll()
-  request.onsuccess = () => {
-    const updates = request.result as Uint8Array[]
-    Y.transact(
-      yDoc,
-      () => {
-        for (const update of updates) {
-          Y.applyUpdate(yDoc, update, origin)
-        }
-      },
-      origin,
-      false,
-    )
-    done(updates.length)
-  }
-}
-
 /** One doc bound to one database, from the first open to `dispose()`. */
 class IndexedDbPersistence {
   readonly whenSynced: Promise<void>
@@ -137,7 +109,7 @@ class IndexedDbPersistence {
   }
 
   readonly #onUpdate = (update: Uint8Array, origin: unknown): void => {
-    // Applied from storage by this instance (`readInto`): already stored.
+    // Applied from storage by this instance (`#read`): already stored.
     if (origin === this) {
       return
     }
@@ -186,7 +158,7 @@ class IndexedDbPersistence {
       if (!closed) {
         await this.#load(conn, () => {
           this.#loaded = true
-          this.#db = closed || this.#disposed ? null : conn
+          this.#db = closed ? null : conn
         })
       }
     } catch (error) {
@@ -209,7 +181,7 @@ class IndexedDbPersistence {
     return new Promise((resolve, reject) => {
       const tx = conn.transaction(UPDATES, 'readwrite')
       const store = tx.objectStore(UPDATES)
-      readInto(store, this.#yDoc, this, (count) => {
+      this.#read(store, (count) => {
         const merge = count > COMPACT_AFTER
         if (merge) {
           store.clear()
@@ -221,6 +193,33 @@ class IndexedDbPersistence {
       tx.oncomplete = () => resolve()
       tx.onabort = () => reject(tx.error)
     })
+  }
+
+  /**
+   * Apply every update in `store` to the doc in one Yjs transaction, then call
+   * `done` with their number. It runs inside the caller's IndexedDB
+   * transaction, which stays open because `done` runs in the request callback.
+   * After `dispose()` neither the doc nor the store is touched any more.
+   */
+  #read(store: IDBObjectStore, done: (count: number) => void): void {
+    const request = store.getAll()
+    request.onsuccess = () => {
+      if (this.#disposed) {
+        return
+      }
+      const updates = request.result as Uint8Array[]
+      Y.transact(
+        this.#yDoc,
+        () => {
+          for (const update of updates) {
+            Y.applyUpdate(this.#yDoc, update, this)
+          }
+        },
+        this,
+        false,
+      )
+      done(updates.length)
+    }
   }
 
   #reconnect(): void {
@@ -272,7 +271,7 @@ class IndexedDbPersistence {
     // Merge what is stored now (another tab's appends included) into the doc,
     // then replace it with the merged state. No other write can fall in
     // between: IndexedDB runs one readwrite transaction on a store at a time.
-    readInto(store, this.#yDoc, this, () => {
+    this.#read(store, () => {
       store.clear()
       store.add(Y.encodeStateAsUpdate(this.#yDoc))
       this.#stored = 1
