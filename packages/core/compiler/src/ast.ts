@@ -19,7 +19,12 @@ export const TYPE_LAYERS: ReadonlySet<string> = new Set([
 export const FUNCTION_NODE_TYPES: ReadonlySet<string> = new Set(['ArrowFunctionExpression', 'FunctionExpression', 'FunctionDeclaration'])
 
 /** Statements that declare the one name in their `id`. */
-export const NAMED_DECLARATIONS: ReadonlySet<string> = new Set(['FunctionDeclaration', 'ClassDeclaration', 'TSEnumDeclaration'])
+export const NAMED_DECLARATIONS: ReadonlySet<string> = new Set([
+  'FunctionDeclaration',
+  'TSDeclareFunction',
+  'ClassDeclaration',
+  'TSEnumDeclaration',
+])
 
 /**
  * The value of an accessor `() => value`. A function with parameters or an `async`

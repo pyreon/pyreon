@@ -2690,6 +2690,11 @@ fn expr_children_any_dynamic(expr: &Expression, ctx: &mut Ctx) -> bool {
                     _ => a.as_expression().map_or(false, |e| is_dynamic(e, ctx)),
                 })
         }
+        Expression::ImportExpression(e) => {
+            is_dynamic(&e.source, ctx) || e.options.as_ref().is_some_and(|o| is_dynamic(o, ctx))
+        }
+        Expression::PrivateFieldExpression(m) => is_dynamic(&m.object, ctx),
+        Expression::PrivateInExpression(e) => is_dynamic(&e.right, ctx),
         // Don't recurse into function expressions
         Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_) => false,
         // TypeScript expression wrappers — recurse through
@@ -2697,6 +2702,7 @@ fn expr_children_any_dynamic(expr: &Expression, ctx: &mut Ctx) -> bool {
         Expression::TSSatisfiesExpression(e) => is_dynamic(&e.expression, ctx),
         Expression::TSNonNullExpression(e) => is_dynamic(&e.expression, ctx),
         Expression::TSTypeAssertion(e) => is_dynamic(&e.expression, ctx),
+        Expression::TSInstantiationExpression(e) => is_dynamic(&e.expression, ctx),
         // JSX elements: recurse into attributes and children to detect calls
         Expression::JSXElement(el) => {
             // Check attributes for dynamic expressions
@@ -3451,6 +3457,10 @@ fn free_names(expr: &Expression) -> FreeNames {
             }
         }
         fn visit_function(&mut self, it: &Function<'a>, flags: oxc_syntax::scope::ScopeFlags) {
+            // An overload, `abstract` or `declare`: types only (`TYPE_ONLY_NODES` in jsx.ts).
+            if it.body.is_none() {
+                return;
+            }
             let names = function_names(it.id.as_ref(), &it.params);
             self.in_scope(names, |s| oxc_ast_visit::walk::walk_function(s, it, flags));
         }
@@ -6638,6 +6648,7 @@ fn reads_variable(expr: &Expression, ctx: &mut Ctx) -> bool {
     impl<'a> Visit<'a> for Finder {
         fn visit_function(&mut self, _: &Function<'a>, _: oxc_syntax::scope::ScopeFlags) {}
         fn visit_arrow_function_expression(&mut self, _: &ArrowFunctionExpression<'a>) {}
+        fn visit_ts_type(&mut self, _: &TSType<'a>) {}
         fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
             self.found |= self.facts.written.contains(it.name.as_str());
         }

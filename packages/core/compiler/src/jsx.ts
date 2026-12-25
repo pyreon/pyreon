@@ -459,8 +459,13 @@ const SCOPES = new Set([
   'ForOfStatement',
 ])
 
-/** Declarations that hold types only. */
-const TYPE_ONLY_STATEMENTS = new Set(['TSInterfaceDeclaration', 'TSTypeAliasDeclaration'])
+/** Nodes that hold types only. A function without a body (an overload, `abstract`, `declare`) has no parameters to read. */
+const TYPE_ONLY_NODES = new Set([
+  'TSInterfaceDeclaration',
+  'TSTypeAliasDeclaration',
+  'TSDeclareFunction',
+  'TSEmptyBodyFunctionExpression',
+])
 
 /**
  * The block-comment closes and line terminators of a source, found once (each
@@ -1729,9 +1734,9 @@ export function transformJSX_JS(
       if (Array.isArray(val)) {
         for (let j = 0; j < val.length; j++) {
           const item = val[j]
-          if (item && typeof item === 'object' && item.type && !TYPE_ONLY_STATEMENTS.has(item.type)) kids.push(item)
+          if (item && typeof item === 'object' && item.type && !TYPE_ONLY_NODES.has(item.type)) kids.push(item)
         }
-      } else if (val && typeof val === 'object' && val.type) {
+      } else if (val && typeof val === 'object' && val.type && !TYPE_ONLY_NODES.has(val.type)) {
         kids.push(val)
       }
     }
