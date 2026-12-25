@@ -4,7 +4,6 @@ export default defineNodeConfig({
   category: 'core',
   environment: 'happy-dom',
   excludeBrowserTests: true,
-  setupFiles: ['./src/tests/happy-dom.setup.ts'],
   // Branch threshold at 86% (post real-test coverage hardening). Lowered
   // from 88 to honest measurement (currently 86.43%). Coverage drifted as
   // template.ts (29 uncov), nodes.ts (27 uncov), hydrate.ts (25 uncov), and

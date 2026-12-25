@@ -8,8 +8,8 @@ const REPO = 'pyreon/pyreon'
 const BRANCH = 'main'
 
 export const editUrlOf = (slug: string): string => `https://github.com/${REPO}/edit/${BRANCH}/${sourcePathOf(slug)}`
-/** The page's Markdown source, served by GitHub (same text the page was built from on `main`). */
-export const rawUrlOf = (slug: string): string => `https://raw.githubusercontent.com/${REPO}/${BRANCH}/${sourcePathOf(slug)}`
+/** The page as Markdown, on this site (vite-plugins/page-markdown.ts): the text the page was built from. */
+export const markdownPathOf = (slug: string): string => `/docs/${slug}.md`
 
 /**
  * The prompt "Ask your AI" hands an assistant: the site's llms.txt for the
@@ -17,8 +17,8 @@ export const rawUrlOf = (slug: string): string => `https://raw.githubusercontent
  * tests. Nothing is sent anywhere by the site: the reader copies it, or opens
  * it in an assistant of their choice through a plain link.
  */
-export function aiPrompt(page: { title: string; url: string; raw?: string | undefined }): string {
-  const source = page.raw ? ` (Markdown source: ${page.raw})` : ''
+export function aiPrompt(page: { title: string; url: string; markdown?: string | undefined }): string {
+  const source = page.markdown ? ` (as Markdown: ${page.markdown})` : ''
   return [
     `I'm working with Pyreon, a TypeScript UI framework. Read ${SITE_ORIGIN}/llms.txt for an overview of its packages and APIs,`,
     `then read the docs page "${page.title}" at ${page.url}${source}.`,
@@ -65,7 +65,7 @@ function useFlash() {
   }
 }
 
-function AskAi(props: { title: string; url: string; raw?: string | undefined; align?: 'start' | 'end' | undefined }) {
+function AskAi(props: { title: string; url: string; markdown?: string | undefined; align?: 'start' | 'end' | undefined }) {
   const open = signal(false)
   const { msg, flash } = useFlash()
   let root: HTMLElement | null = null
@@ -132,7 +132,7 @@ export default function PageActions(props: { title: string; url: string; slug?: 
   const slug = props.slug
   const copyMarkdown = async () => {
     if (slug === undefined) return
-    const text = fetch(rawUrlOf(slug)).then((r) => {
+    const text = fetch(markdownPathOf(slug)).then((r) => {
       if (!r.ok) throw new Error(`HTTP ${r.status}`)
       return r.text()
     })
@@ -144,7 +144,7 @@ export default function PageActions(props: { title: string; url: string; slug?: 
     { class: 'dx-actions' },
     slug !== undefined ? h('a', { class: 'dx-action', href: editUrlOf(slug), rel: 'noopener noreferrer' }, 'Edit this page') : null,
     slug !== undefined ? h('button', { type: 'button', class: 'dx-action', onClick: copyMarkdown }, 'Copy as Markdown') : null,
-    h(AskAi, { title: props.title, url: props.url, raw: slug !== undefined ? rawUrlOf(slug) : undefined }),
+    h(AskAi, { title: props.title, url: props.url, markdown: slug !== undefined ? `${SITE_ORIGIN}${markdownPathOf(slug)}` : undefined }),
     h('output', { class: 'dx-actions__status' }, () => msg()),
   )
 }

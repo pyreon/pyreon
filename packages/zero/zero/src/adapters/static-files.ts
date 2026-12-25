@@ -7,15 +7,14 @@
  * ## Why this exists
  *
  * The serverless / edge adapters route every request to the SSR function by
- * default and carve out static files with a hand-written list —
- * `/favicon.*`, `/robots.txt`, `/sitemap.xml`, `/site.webmanifest`. Anything
- * else in `public/` (`humans.txt`, `og.png`, `icons/…`,
- * `/.well-known/security.txt`) was SHADOWED: the function answered it with a
- * server-rendered HTML page, status 200. Netlify Edge Functions run before
- * static files, so there even `robots.txt` was shadowed. Found by running the
- * emitted artifacts in workerd, Deno and Vercel's Edge Runtime
- * (`e2e/edge-runtimes.spec.ts`); a Node-invoked unit test cannot see it,
- * because routing is the platform's, not the handler's.
+ * default. A file without a route of its own (`humans.txt`, `og.png`,
+ * `icons/…`, `/.well-known/security.txt`) is SHADOWED: the function answers it
+ * with a server-rendered HTML page, status 200. A route for a file that is NOT
+ * there is wrong too: the host answers 404 for a `/robots.txt` or
+ * `/sitemap.xml` that a middleware of the app serves. So a route list names
+ * these files, and nothing written by hand. `e2e/edge-runtimes.spec.ts` runs
+ * the artifacts in workerd, Deno and Vercel's Edge Runtime; a Node-invoked
+ * unit test cannot see the routing, which is the platform's.
  *
  * Enumerating the files at build time is the only complete answer: a
  * runtime "does this file exist?" check needs a filesystem the edge does not
@@ -63,6 +62,13 @@ export async function listStaticFiles(
   await walk(dir, '')
   return out.sort()
 }
+
+/** `path`, with the names as they are on the disk, as a request has it: `/größe.pdf` is asked for as `/gr%C3%B6%C3%9Fe.pdf`. */
+export const requestedPath = (path: string): string =>
+  new URL(`http://host${path.replace(/[%?#\\]/g, encodeURIComponent)}`).pathname
+
+/** The two forms of `path`, for a host that does not say which one it compares its rules with. */
+export const pathForms = (path: string): string[] => [...new Set([path, requestedPath(path)])]
 
 /**
  * Strip every leading and trailing `/` — `'//assets/'` → `'assets'`.

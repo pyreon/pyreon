@@ -754,6 +754,16 @@ describe('doc page count', () => {
       expect(forCheck(r, 'doc-count'), 'README + a.md = 2; posts excluded').toEqual([])
     })
   })
+
+  it('does not count the Markdown that a build of the site writes', async () => {
+    build({
+      'AGENTS.md': 'the docs site — 1 doc pages covering all packages\n',
+      'docs/src/content/docs/a.md': '# a\n',
+      'docs/dist/docs/a.md': '# a\n',
+      'docs/dist-scheduled/docs/a.md': '# a\n',
+    })
+    expect(forCheck(await run(), 'doc-count')).toEqual([])
+  })
 })
 
 describe('canonical primitive count', () => {

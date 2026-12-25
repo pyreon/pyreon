@@ -89,11 +89,11 @@ describe('renderContentTypes', () => {
     // needing `allowImportingTsExtensions`.
     expect(out).toContain(`"docs": InferSchemaOutput<`)
     expect(out).toContain(
-      `(typeof import("../content.config"))['default']['collections']["docs"]['schema']`,
+      `NonNullable<(typeof import("../content.config"))['default']['collections']["docs"]>['schema']`,
     )
     expect(out).toContain(`"blog": InferSchemaOutput<`)
     expect(out).toContain(
-      `(typeof import("../content.config"))['default']['collections']["blog"]['schema']`,
+      `NonNullable<(typeof import("../content.config"))['default']['collections']["blog"]>['schema']`,
     )
   })
 

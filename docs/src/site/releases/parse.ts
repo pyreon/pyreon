@@ -10,6 +10,10 @@
  *     files; entries are merged by pull request.
  *   - Unreleased: the `.changeset/*.md` files on `main` (front matter of
  *     `"<package>": minor|patch`, then the prose).
+ *
+ * A version is written to the changelogs before npm has it, and one that could
+ * not be published stays in them. `onNpm` (the versions npm has) tells them
+ * apart: only those are releases.
  */
 
 export type Bump = 'minor' | 'patch'
@@ -27,6 +31,8 @@ export interface Release {
   version: string
   /** ISO date (YYYY-MM-DD) of the commit that wrote the version, or null when git is unavailable. */
   date: string | null
+  /** Versions npm never had, whose changes came out with this one; newest first. */
+  includes: string[]
   minor: number
   patch: number
   /** Minor changes first, then patch; each pull request once; at most `maxEntries` (the counts cover all). */
@@ -133,10 +139,15 @@ export function parseChangelog(pkg: string, md: string): Map<string, ReleaseEntr
   return out
 }
 
-/** Compare two semver strings, newest first. */
+/** Compare two semver strings, newest first; a release candidate is older than its release. */
 export function compareVersionsDesc(a: string, b: string): number {
-  const pa = a.split(/[.-]/).map((n) => Number.parseInt(n, 10) || 0)
-  const pb = b.split(/[.-]/).map((n) => Number.parseInt(n, 10) || 0)
+  // The fourth number is 1 for a release and 0 for a prerelease: 1.0.0 → 1,0,0,1 and 1.0.0-rc.2 → 1,0,0,0,0,2.
+  const numbers = (v: string) => {
+    const [core = '', ...pre] = v.split('-')
+    return [...core.split('.'), pre.length > 0 ? '0' : '1', ...pre.join('.').split('.')].map((n) => Number.parseInt(n, 10) || 0)
+  }
+  const pa = numbers(a)
+  const pb = numbers(b)
   for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
     const d = (pb[i] ?? 0) - (pa[i] ?? 0)
     if (d !== 0) return d
@@ -144,21 +155,47 @@ export function compareVersionsDesc(a: string, b: string): number {
   return 0
 }
 
+/** The versions npm has, from the text the docs deploy passes in; null when there is none. */
+export function parseNpmVersions(text: string | undefined): ReadonlySet<string> | null {
+  const versions = (text ?? '').split(/\s+/).filter(Boolean)
+  return versions.length > 0 ? new Set(versions) : null
+}
+
+/**
+ * Changelog version → the version that brought its changes to npm: itself, the
+ * next newer one npm has, or null while there is none. Without an answer from
+ * npm, or with one that knows none of these versions, every version counts.
+ */
+export function shippedWith(versions: readonly string[], onNpm: ReadonlySet<string> | null): Map<string, string | null> {
+  const known = onNpm && versions.some((v) => onNpm.has(v)) ? onNpm : null
+  const out = new Map<string, string | null>()
+  let next: string | null = null
+  for (const version of [...versions].sort(compareVersionsDesc)) {
+    if (!known || known.has(version)) next = version
+    out.set(version, next)
+  }
+  return out
+}
+
 /**
  * Merge every package's changelog into releases, newest first: one entry per
  * pull request (its packages listed), minor changes before patch changes.
+ * `waiting` holds the changes of the versions npm does not have yet.
  */
 export function mergeReleases(
   changelogs: readonly { pkg: string; md: string }[],
   limit: number,
   dateOf: (version: string) => string | null,
-  maxEntries = 12,
-): Release[] {
-  const byVersion = new Map<string, Map<string, ReleaseEntry>>()
-  for (const { pkg, md } of changelogs) {
-    for (const [version, entries] of parseChangelog(pkg, md)) {
-      let merged = byVersion.get(version)
-      if (!merged) byVersion.set(version, (merged = new Map()))
+  { onNpm = null, maxEntries = 12 }: { onNpm?: ReadonlySet<string> | null; maxEntries?: number } = {},
+): { releases: Release[]; waiting: ReleaseEntry[] } {
+  const parsed = changelogs.map(({ pkg, md }) => ({ pkg, versions: parseChangelog(pkg, md) }))
+  const shipped = shippedWith([...new Set(parsed.flatMap((p) => [...p.versions.keys()]))], onNpm)
+  const byVersion = new Map<string | null, Map<string, ReleaseEntry>>()
+  for (const { pkg, versions } of parsed) {
+    for (const [version, entries] of versions) {
+      const release = shipped.get(version) ?? null
+      let merged = byVersion.get(release)
+      if (!merged) byVersion.set(release, (merged = new Map()))
       for (const e of entries) {
         const key = e.pr !== null ? `#${e.pr}:${e.summary}` : e.summary
         const seen = merged.get(key)
@@ -169,7 +206,8 @@ export function mergeReleases(
       }
     }
   }
-  return [...byVersion.keys()]
+  const releases = [...byVersion.keys()]
+    .filter((version) => version !== null)
     .sort(compareVersionsDesc)
     .slice(0, limit)
     .map((version) => {
@@ -179,11 +217,13 @@ export function mergeReleases(
       return {
         version,
         date: dateOf(version),
+        includes: [...shipped].filter(([v, release]) => release === version && v !== version).map(([v]) => v),
         minor: entries.filter((e) => e.bump === 'minor').length,
         patch: entries.filter((e) => e.bump === 'patch').length,
         entries: entries.slice(0, maxEntries),
       }
     })
+  return { releases, waiting: [...(byVersion.get(null)?.values() ?? [])] }
 }
 
 /** One `.changeset/*.md` file → its package bumps. */
@@ -198,12 +238,21 @@ export function parseChangeset(md: string): { packages: { name: string; bump: Bu
   return { packages }
 }
 
-/** Pending changesets → counts. A changeset with any minor (or major) bump counts as minor. */
-export function summarizeChangesets(files: readonly string[], top = 8): Unreleased {
+/**
+ * Pending changesets → counts. A changeset with any minor (or major) bump counts as minor.
+ * `waiting` are the changesets a version already took up that npm does not have yet.
+ */
+export function summarizeChangesets(files: readonly string[], waiting: readonly ReleaseEntry[] = [], top = 8): Unreleased {
   let minor = 0
   let patch = 0
   let count = 0
   const perPackage = new Map<string, number>()
+  for (const e of waiting) {
+    count++
+    if (e.bump === 'minor') minor++
+    else patch++
+    for (const name of e.packages) perPackage.set(name, (perPackage.get(name) ?? 0) + 1)
+  }
   for (const md of files) {
     const cs = parseChangeset(md)
     if (!cs || cs.packages.length === 0) continue
