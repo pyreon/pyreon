@@ -2057,9 +2057,9 @@ export function findPyreonPatterns(
   filename: string,
   options?: SourceOptions,
 ): { diagnostics: PyreonDiagnostic[]; edits: ReadonlyMap<PyreonDiagnostic, PyreonEdit> } {
+  const isTs = /\.[cm]?ts$/.test(filename)
   assertClassicTs()
-  const kind = /\.[cm]?ts$/.test(filename) ? ts.ScriptKind.TS : ts.ScriptKind.TSX
-  const sf = ts.createSourceFile(filename, code, ts.ScriptTarget.ESNext, true, kind)
+  const sf = ts.createSourceFile(filename, code, ts.ScriptTarget.ESNext, true, isTs ? ts.ScriptKind.TS : ts.ScriptKind.TSX)
   const bindings = collectAccessorBindings(sf)
   const ctx: DetectContext = {
     sf,
