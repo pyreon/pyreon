@@ -16,6 +16,7 @@ import { denoAdapter } from '../adapters/deno'
 import { STATIC_MIME_TYPES } from '../adapters/mime'
 import { netlifyAdapter } from '../adapters/netlify'
 import { nodeAdapter } from '../adapters/node'
+import { PRERENDERED_PATHS } from '../adapters/stage'
 import { listStaticFiles } from '../adapters/static-files'
 import { vercelAdapter } from '../adapters/vercel'
 
@@ -102,8 +103,9 @@ const HOSTS = {
   },
 }
 
-async function cloudflareRoutes(): Promise<{ include: string[]; exclude: string[]; worker: string; outDir: string }> {
+async function cloudflareRoutes(pages: string[] = []): Promise<{ include: string[]; exclude: string[]; worker: string; outDir: string }> {
   const outDir = await mkdtemp(join(root, 'cf-'))
+  if (pages.length > 0) await writeFile(join(outDir, PRERENDERED_PATHS), JSON.stringify({ paths: pages }))
   await cloudflareAdapter().build(ssr(outDir))
 
   return {
@@ -111,6 +113,15 @@ async function cloudflareRoutes(): Promise<{ include: string[]; exclude: string[
     ...(JSON.parse(await readFile(join(outDir, CLOUDFLARE_ADAPTER_OUTPUT.routesFile), 'utf-8')) as { include: string[]; exclude: string[] }),
     worker: await readFile(join(outDir, CLOUDFLARE_ADAPTER_OUTPUT.workerFile), 'utf-8'),
   }
+}
+
+/** What the worker answers when a request for `path` reaches it. `node` is the server bundle of these tests. */
+async function askWorker(outDir: string, path: string, method = 'GET'): Promise<string> {
+  const { default: worker } = (await import(join(outDir, CLOUDFLARE_ADAPTER_OUTPUT.workerFile))) as {
+    default: { fetch: (request: Request, env: object) => Promise<Response> }
+  }
+
+  return (await worker.fetch(new Request(`https://example.com${path}`, { method }), { ASSETS: { fetch: async () => new Response('the file') } })).text()
 }
 
 const PUBLIC = ['/.well-known/security.txt', '/humans.txt', '/icons/a+b.png', '/robots.txt']
@@ -161,6 +172,25 @@ describe('adapters route public files to the static layer', () => {
     expect(worker).toContain('return secured(await env.ASSETS.fetch(request), new URL(request.url))')
   })
 
+  it.each(Object.entries(HOSTS))('%s: a name with a space, special letters or a percent sign is the file, as a request has it', async (_, build) => {
+    const names = ['/größe.txt', '/two words.txt', '/100%.txt']
+    for (const name of names) await writeFile(join(client, name), '')
+    const answers = await build()
+    expect(names.map((name) => answers(new URL(`https://example.com${name.replace('%', '%25')}`).pathname))).toEqual(['file', 'file', 'file'])
+    expect(answers('/gr%C3%B6%C3%9Fer.txt')).toBe('server')
+  })
+
+  it('cloudflare: the worker sends the prerendered pages that have no rule', async () => {
+    const pages = ['/', ...Array.from({ length: 150 }, (_, i) => `/posts/${i}`), '/über uns']
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { exclude, outDir } = await cloudflareRoutes(pages).finally(() => warn.mockRestore())
+    expect(exclude).toContain('/posts/0')
+    expect(exclude).not.toContain('/posts/149')
+    for (const path of ['/', '/posts/149', '/posts/149/', '/posts/149?page=2', '/über uns', '/%c3%bcber%20uns/']) expect(await askWorker(outDir, path), path).toBe('the file')
+    for (const path of ['/posts', '/posts/150', '/posts/149/edit']) expect(await askWorker(outDir, path), path).toBe('node')
+    expect(await askWorker(outDir, '/posts/149', 'POST')).toBe('node')
+  })
+
   it('cloudflare: stays within the 100-rule _routes.json limit, says so, and leaves the overflow to the worker', async () => {
     for (let i = 0; i < 150; i++) await writeFile(join(client, `f${String(i).padStart(3, '0')}.txt`), '')
     await writeFile(join(client, 'sitemap.xml'), '')
@@ -173,17 +203,10 @@ describe('adapters route public files to the static layer', () => {
     // 150 files, the sitemap and the four of `PUBLIC`, for 98 rules.
     expect(said).toEqual([expect.stringContaining('100 rules in _routes.json. 57 of the 155 ')])
 
-    // Past the limit the worker is asked. It has the file, and the app has the page.
+    // Past the limit the worker is asked, and it has the file.
     expect(exclude).not.toContain('/f149.txt')
-    const { default: worker } = (await import(join(outDir, CLOUDFLARE_ADAPTER_OUTPUT.workerFile))) as { default: { fetch: (request: Request, env: object) => Promise<Response> } }
-    const answer = async (path: string) => {
-      const response = await worker.fetch(new Request(`https://example.com${path}`), { ASSETS: { fetch: async () => new Response('the file') } })
-
-      return [response.status, await response.text()]
-    }
-    expect(await answer('/f149.txt')).toEqual([200, 'the file'])
-    // `node` is what the server bundle in this test answers.
-    expect(await answer('/posts/149')).toEqual([200, 'node'])
+    expect(await askWorker(outDir, '/f149.txt')).toBe('the file')
+    expect(await askWorker(outDir, '/posts/149')).toBe('node')
   })
 })
 
