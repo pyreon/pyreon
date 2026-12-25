@@ -58,7 +58,10 @@ function _reconcileInner(source: object, target: object, seen: WeakSet<object>):
   }
 }
 
-/** Whether both are objects to walk in parallel. */
+/**
+ * Whether both are objects to walk in parallel. What is no store is replaced: nobody
+ * hears a change in a row of a `shallowReactive` list, in a `Date` or in a `Map`.
+ */
 function canDiff(sv: unknown, tv: unknown): boolean {
   return (
     sv !== null &&
@@ -66,7 +69,8 @@ function canDiff(sv: unknown, tv: unknown): boolean {
     tv !== null &&
     typeof tv === 'object' &&
     _isMergeable(sv) &&
-    _isMergeable(tv)
+    _isMergeable(tv) &&
+    isStore(tv)
   )
 }
 
@@ -80,10 +84,10 @@ function _reconcileArray(source: unknown[], target: unknown[], seen: WeakSet<obj
     const tv = (target as unknown[])[i]
 
     if (i < targetLen && canDiff(sv, tv)) {
-      // Both sides are objects — recurse
+      // Both sides are objects — recurse into the store node
       _reconcileInner(sv as object, tv as object, seen)
     } else {
-      // Scalar or new entry — write directly (signal will skip if equal via Object.is)
+      // Scalar, new entry, or an object that is no store — write directly (signal will skip if equal via Object.is)
       ;(target as unknown[])[i] = sv
     }
   }
@@ -103,7 +107,7 @@ function _reconcileObject(source: AnyObject, target: AnyObject, seen: WeakSet<ob
     const sv = source[key]
     const tv = target[key]
 
-    if (canDiff(sv, tv) && isStore(tv)) {
+    if (canDiff(sv, tv)) {
       // Both objects — recurse into the store node
       _reconcileInner(sv as object, tv as object, seen)
     } else {

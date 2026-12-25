@@ -53,7 +53,11 @@ test.describe('build output', () => {
     for (const p of ['index.html', '404.html', 'robots.txt', 'sitemap.xml', 'site.webmanifest', 'brand/favicon.svg', 'brand/icon-512.png', 'media/og/home.png', 'media/og/default.png']) {
       expect(existsSync(join(DIST, p)), p).toBe(true)
     }
-    expect(readFileSync(join(DIST, 'robots.txt'), 'utf8')).toContain('Sitemap: https://pyreon.dev/sitemap.xml')
+    const robots = readFileSync(join(DIST, 'robots.txt'), 'utf8')
+    expect(robots).toContain('Sitemap: https://pyreon.dev/sitemap.xml')
+    // The Markdown of a docs page is a second copy of it: not for the search engines, and not in the sitemap.
+    expect(robots).toContain('User-agent: Googlebot\nAllow: /\nDisallow: /docs/*.md$\n')
+    expect(readFileSync(join(DIST, 'sitemap.xml'), 'utf8')).not.toContain('.md<')
   })
 
   test('the sitemap lists every content route that is in the build', () => {

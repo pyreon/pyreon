@@ -1254,9 +1254,8 @@ export function generateRouteModuleFromRoutes(
     if (notFoundName) {
       props.push(`${indent}notFoundComponent: ${notFoundName}`)
     }
-    if (children.length > 0) {
-      props.push(`${indent}children: [\n${children.join(',\n')}\n${indent}]`)
-    }
+    // Also without any: that is how a layout differs from a page.
+    props.push(children.length > 0 ? `${indent}children: [\n${children.join(',\n')}\n${indent}]` : `${indent}children: []`)
 
     return `${indent}{\n${props.map((p) => `  ${p}`).join(',\n')}\n${indent}}`
   }

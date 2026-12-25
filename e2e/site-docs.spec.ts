@@ -102,13 +102,12 @@ test.describe('docs page types', () => {
 test.describe('reader tools', () => {
   test('page actions: edit link, copy as Markdown, ask your AI', async ({ page, context }) => {
     await context.grantPermissions(['clipboard-read', 'clipboard-write'])
-    await page.route('https://raw.githubusercontent.com/**', (route) => route.fulfill({ status: 200, contentType: 'text/plain', body: '# Forms & Validation\n' }))
     await page.goto(PAGES.guide)
     await waitForDocs(page)
     await expect(page.locator('.dx-actions a', { hasText: 'Edit this page' })).toHaveAttribute('href', 'https://github.com/pyreon/pyreon/edit/main/docs/src/content/docs/guides/forms.md')
     await page.locator('.dx-actions button', { hasText: 'Copy as Markdown' }).click()
     await expect(page.locator('.dx-actions__status')).toHaveText('Markdown copied')
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('# Forms & Validation\n')
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(readFileSync(resolve(__dirname, '../docs/src/content/docs/guides/forms.md'), 'utf8'))
 
     const ask = page.locator('.dx-ask .dx-action')
     await ask.click()
@@ -116,7 +115,7 @@ test.describe('reader tools', () => {
     const claude = page.locator('.dx-ask__item', { hasText: 'Open in Claude' })
     const prompt = decodeURIComponent(new URL((await claude.getAttribute('href'))!).searchParams.get('q')!)
     expect(prompt).toContain('https://pyreon.dev/llms.txt')
-    expect(prompt).toContain('https://pyreon.dev/docs/guides/forms')
+    expect(prompt).toContain('https://pyreon.dev/docs/guides/forms (as Markdown: https://pyreon.dev/docs/guides/forms.md)')
     await page.keyboard.press('Escape')
     await expect(ask).toHaveAttribute('aria-expanded', 'false')
     await expect(ask).toBeFocused()

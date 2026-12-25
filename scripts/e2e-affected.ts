@@ -341,6 +341,7 @@ const SUITES: Suite[] = [
       ...RENDER_CORE,
       ...ROUTER_CORE,
       'packages/fundamentals/a11y/',
+      'packages/fundamentals/auth/',
       'packages/fundamentals/command/',
       'packages/fundamentals/http/',
       'packages/fundamentals/permissions/',

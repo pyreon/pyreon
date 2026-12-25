@@ -110,8 +110,10 @@ const CONCURRENCY = 4
  * Serial, not excluded: the point of this gate is that a package IS measured.
  * Dropping them would recreate the hole the timeout comment describes, where a
  * threshold silently stops being enforced.
+ *
+ * In CI they have a job of their own, `Coverage (Nested builds)` in ci-main.yml.
  */
-const SERIAL_PACKAGES = new Set(['@pyreon/zero', '@pyreon/mcp', '@pyreon/vite-plugin'])
+export const SERIAL_PACKAGES: ReadonlySet<string> = new Set(['@pyreon/zero', '@pyreon/mcp', '@pyreon/vite-plugin'])
 /**
  * Per-package wall-clock ceiling.
  *
@@ -1452,7 +1454,8 @@ async function runWithConcurrency(
   // Nested-build packages run AFTER the pool drains, one at a time — see
   // SERIAL_PACKAGES. Partitioning the queue rather than lowering CONCURRENCY
   // globally keeps the other packages parallel while bounding the memory
-  // peak to one nested-build suite. The job must budget for BOTH phases.
+  // peak to one nested-build suite. A run of both must budget for BOTH phases;
+  // ci-main.yml measures them in two jobs.
   const serial = queue.filter((p) => SERIAL_PACKAGES.has(p.name))
   const parallel = queue.filter((p) => !SERIAL_PACKAGES.has(p.name))
   queue.length = 0

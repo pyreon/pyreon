@@ -29,6 +29,10 @@ describe('defineConfig', () => {
     const result = defineConfig(input)
     expect(result).toBe(input)
   })
+
+  it('gives a config without collections an empty set of them', () => {
+    expect(defineConfig({ mdxDir: 'src/mdx' })).toEqual({ mdxDir: 'src/mdx', collections: {} })
+  })
 })
 
 describe('defineCollection', () => {

@@ -1650,11 +1650,25 @@ The standalone form (`import { seoPlugin } from '@pyreon/zero/seo'` + a separate
 
 **`lastmod`.** Set `sitemap: { lastmod: 'build-time' }` to stamp every entry with the build date (`YYYY-MM-DD`), or pass an explicit ISO date. Per-entry `additionalPaths[].lastmod` always wins. `'build-time'` is the honest automated choice — file mtimes are unreliable in CI (a git checkout stamps checkout time on every file), so "when did this deploy happen" is the strongest truthful freshness signal.
 
-**`exclude`.** A string entry drops that path and everything under it on a segment boundary (`'/blog'` drops `/blog` and `/blog/post`, not `/blogroll`). To drop one page but keep its children, pass a RegExp: `exclude: [/^\/why$/]` drops `/why` and keeps `/why/<id>`. Both forms apply to file-scanned routes and to `additionalPaths`. When the app has a base, name a page without it: `'/drafts'`, not `'/app/drafts'`. An `additionalPaths` entry that you write with the base is also found the way you wrote it.
+**`exclude`.** A string entry drops that path and everything under it on a segment boundary (`'/blog'` drops `/blog` and `/blog/post`, not `/blogroll`). To drop one page but keep its children, pass a RegExp: `exclude: [/^\/why$/]` drops `/why` and keeps `/why/<id>`. Both forms apply to file-scanned routes and to `additionalPaths`. When the app has a base, name a page without it: `'/drafts'`, not `'/app/drafts'`. An `additionalPaths` entry that you write with the base is also found the way you wrote it. With `zero({ i18n })` a page has one name in all languages: `'/admin'` drops `/de/admin` too, and `'/de/admin'` drops the German page only. A page whose address has no language prefix (the default language, unless the strategy is `'prefix'`) can only be dropped in all languages.
 
 **`origin` and a base.** Keep `origin: 'https://example.com'` when the app has a [`base`](#base-path): `zero({ seo, ai })` adds it to the addresses in the sitemap, the feed and `llms.txt`, so they are the same as the canonical URLs of `<Meta>`. An `origin` that ends with the base already gives the same files. A full URL in `additionalPaths` or the feed stays exactly as you write it, also when it is on another site. When you call `generateSitemap` or `generateRssFeed` yourself, include the base in `origin`.
 
-`generateSitemap(paths, config)`, `generateRobots(config)`, and `jsonLd(data)` are also exported for manual use. `seoMiddleware(config)` serves sitemap/robots in development. In SSG mode, the sitemap can be driven by the actual prerendered path set including dynamic and per-locale variants — see [SSG → Sitemap](/docs/ssg#sitemap-from-resolved-paths).
+`generateSitemap(paths, config)`, `generateRobots(config)`, and `jsonLd(data)` are also exported for manual use. In SSG mode, the sitemap can be driven by the actual prerendered path set including dynamic and per-locale variants — see [SSG → Sitemap](/docs/ssg#sitemap-from-resolved-paths).
+
+**Per request.** `seoMiddleware(config)` takes the same config and answers `/sitemap.xml`, `/robots.txt` and `/rss.xml` when they are asked for, in development and on the built server. The sitemap lists the app's routes without a param, in every language of `zero({ i18n })`; `additionalPaths` adds the others. It lists the pages behind a sign-in too, unless `exclude` names them. (The `sitemap.xml` of an SSG build with `useSsgPaths` leaves those out by itself.) When the build has a `robots.txt` or `sitemap.xml` of its own, from `public/` or `seoPlugin`, a host serves that file and does not ask the server. `hreflang: true` links the languages of a page:
+
+```ts title="src/entry-server.ts"
+import { routes } from 'virtual:zero/routes'
+import { createServer, seoMiddleware } from '@pyreon/zero/server'
+
+export default createServer({
+  routes,
+  middleware: [seoMiddleware({ sitemap: { origin: 'https://example.com' } })],
+})
+```
+
+When the app has a [`base`](#base-path), the sitemap and the feed are below it (`/app/sitemap.xml`), and so are the addresses in them. `/robots.txt` stays at the root of the site, the only place where crawlers ask for it.
 
 ## Font Optimization
 
