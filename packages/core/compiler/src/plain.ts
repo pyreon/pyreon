@@ -1313,10 +1313,11 @@ function plainPass(
         if (simple !== 'complex' && keptReason !== undefined) {
           warnPropsKept(d.id.start, keptReason)
         } else if (simple !== 'complex') {
+          // Up to the declaration, so that the statement keeps its own `;`: the next line may start with `(` or `[`.
           if (simple.rest !== null) {
-            ms.overwrite(stmt.start, stmt.end, `const ${simple.rest} = ${restInit(fnInfo.propsVar, simple)}`)
+            ms.overwrite(stmt.start, d.end, `const ${simple.rest} = ${restInit(fnInfo.propsVar, simple)}`)
           } else {
-            ms.remove(stmt.start, stmt.end)
+            ms.remove(stmt.start, d.end)
           }
           const names = new Set<string>()
           collectPatternNames(d.id, names)

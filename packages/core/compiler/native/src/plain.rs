@@ -2251,15 +2251,16 @@ impl<'a> P<'a> {
                                     self.warn_props_kept(op.span.start, kept_reason.as_deref().unwrap_or_default());
                                 }
                                 PropsPattern::Simple(entries) => {
+                                    // Up to the declaration, so that the statement keeps its own `;` (mirror of JS).
                                     if let Some(rest) = entries.rest.clone() {
                                         let init = self.rest_init(&props_var, &entries);
                                         self.ms.overwrite(
                                             stmt.span.start,
-                                            stmt.span.end,
+                                            d.span.end,
                                             format!("const {rest} = {init}"),
                                         );
                                     } else {
-                                        self.ms.remove(stmt.span.start, stmt.span.end);
+                                        self.ms.remove(stmt.span.start, d.span.end);
                                     }
                                     let mut names = FxHashSet::default();
                                     collect_pattern_names(&d.id, &mut names);
