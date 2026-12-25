@@ -33,6 +33,14 @@ afterEach(async () => {
   }
 })
 
+function deleteDatabase(name: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.deleteDatabase(name)
+    request.onsuccess = () => resolve()
+    request.onerror = () => reject(request.error)
+  })
+}
+
 /** Wait for IndexedDB requests queued so far to settle. */
 const settle = (ms = 30): Promise<void> => new Promise((r) => setTimeout(r, ms))
 
@@ -323,7 +331,7 @@ describe('persistViaIndexedDB: dispose', () => {
 
 describe('persistViaIndexedDB: connection lost mid-flight', () => {
   /** Run `action` once, right after the next readwrite transaction starts. */
-  function onNextTransaction(action: () => void): () => void {
+  function onNextTransaction(action: (tx: IDBTransaction) => void): () => void {
     const real = IDBDatabase.prototype.transaction
     const spy = vi.spyOn(IDBDatabase.prototype, 'transaction').mockImplementation(function (
       this: IDBDatabase,
@@ -331,7 +339,7 @@ describe('persistViaIndexedDB: connection lost mid-flight', () => {
     ) {
       spy.mockRestore()
       const tx = real.apply(this, args)
-      action()
+      action(tx)
 
       return tx
     })
@@ -394,9 +402,7 @@ describe('persistViaIndexedDB: connection lost mid-flight', () => {
     const deleted = new Promise<void>((resolve, reject) => {
       const restore = onNextTransaction(() => {
         restore()
-        const request = indexedDB.deleteDatabase(name)
-        request.onsuccess = () => resolve()
-        request.onerror = () => reject(request.error)
+        deleteDatabase(name).then(resolve, reject)
       })
     })
     await a.persist.whenSynced
@@ -407,6 +413,87 @@ describe('persistViaIndexedDB: connection lost mid-flight', () => {
     const b = persisted(name)
     await b.persist.whenSynced
     expect(map(b.doc).get('after')).toBe(1)
+  })
+
+  it('a database deleted before the read answers is made again by the next edit', async () => {
+    const name = freshName()
+    let deleted: Promise<void> | undefined
+    const restore = onNextTransaction((tx) => {
+      // These come first, so the other tab is heard while the read still waits.
+      for (let i = 0; i < 50; i++) {
+        tx.objectStore('updates').count()
+      }
+      deleted = deleteDatabase(name)
+    })
+    const a = persisted(name)
+    await a.persist.whenSynced
+    restore()
+    await deleted
+    expect((await indexedDB.databases()).map((db) => db.name)).not.toContain(name)
+    map(a.doc).set('after', 1)
+    await settle(60)
+
+    const b = persisted(name)
+    await b.persist.whenSynced
+    expect(map(b.doc).get('after')).toBe(1)
+  })
+
+  it('every edit made while it connects again is stored', async () => {
+    const name = freshName()
+    const a = persisted(name)
+    await a.persist.whenSynced
+    await deleteDatabase(name)
+    map(a.doc).set('one', 1)
+    map(a.doc).set('two', 2)
+    await settle(60)
+
+    const b = persisted(name)
+    await b.persist.whenSynced
+    expect(map(b.doc).toJSON()).toEqual({ one: 1, two: 2 })
+  })
+
+  it('dispose while it connects again stores nothing and reports nothing', async () => {
+    const name = freshName()
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const a = persisted(name)
+    await a.persist.whenSynced
+    await deleteDatabase(name)
+    map(a.doc).set('late', 1)
+    await a.persist.dispose()
+    await settle(60)
+    expect(error).not.toHaveBeenCalled()
+    error.mockRestore()
+    expect(await entries(name)).toBe(0)
+  })
+
+  it('a merge that is due after the database was deleted does nothing', async () => {
+    const name = freshName()
+    const a = persisted(name)
+    await a.persist.whenSynced
+    for (let i = 0; i < 500; i++) {
+      map(a.doc).set(`k${i}`, i)
+    }
+    await settle()
+    await deleteDatabase(name)
+    await settle(1200)
+    expect((await indexedDB.databases()).map((db) => db.name)).not.toContain(name)
+  })
+
+  it('an update that could not be stored is not reported in production', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    vi.stubEnv('NODE_ENV', 'production')
+    const a = persisted(freshName())
+    await a.persist.whenSynced
+    const restore = abortNextAdd()
+    try {
+      map(a.doc).set('lost', 1)
+      await settle()
+      expect(error).not.toHaveBeenCalled()
+    } finally {
+      restore()
+      vi.unstubAllEnvs()
+      error.mockRestore()
+    }
   })
 
   it('an update that could not be stored is reported and stored with the next edit', async () => {
