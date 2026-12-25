@@ -481,6 +481,7 @@ describe('components of Pyreon', () => {
     const stop = await show(views(3, (i) => h('div', null, view(i))), () => {
       seen.push(el.textContent! + target.textContent)
     })
+    expect(seen[0]).toContain('0')
     expect(seen[2]).toBe(seen[0]!.replaceAll('0', '2'))
     expect(log.filter((line) => line.startsWith('-'))).toEqual([])
     stop()
