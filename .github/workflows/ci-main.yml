@@ -82,8 +82,10 @@ jobs:
     # nested-build suites used to follow it here, one after another: 24:16 of
     # the 25 minutes, so a slower runner stopped the job without a table. They
     # have a job of their own below.
-    # Budget up to 6m restore + 25m coverage + 3m diagnostic upload + cleanup.
-    timeout-minutes: 35
+    # The pool takes 19 minutes on one of GitHub's machines and about 30 on a
+    # slower one (runs 51758039244 and 51782759397): 25 stopped it there.
+    # Budget up to 6m restore + 40m coverage + 3m diagnostic upload + cleanup.
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # @pyreon/compiler's floor is measured WITH its native binary loaded
@@ -141,7 +143,7 @@ jobs:
           path: packages/core/compiler/native/pyreon-compiler.node
           key: compiler-native-bin-${{ runner.os }}-${{ hashFiles('packages/core/compiler/native/Cargo.lock', 'packages/core/compiler/native/**/*.toml', 'packages/core/compiler/native/**/*.rs', 'packages/core/compiler/scripts/build-native.ts') }}
       - name: Run full per-package coverage
-        timeout-minutes: 25
+        timeout-minutes: 40
         shell: bash
         # `@pyreon/native-compiler` is measured by `Coverage (Native)` below.
         # Its suite spawns hundreds of real swiftc/kotlinc processes, and
