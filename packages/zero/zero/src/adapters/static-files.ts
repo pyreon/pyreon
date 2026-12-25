@@ -63,6 +63,13 @@ export async function listStaticFiles(
   return out.sort()
 }
 
+/** `path`, with the names as they are on the disk, as a request has it: `/größe.pdf` is asked for as `/gr%C3%B6%C3%9Fe.pdf`. */
+export const requestedPath = (path: string): string =>
+  new URL(`http://host${path.replace(/[%?#\\]/g, encodeURIComponent)}`).pathname
+
+/** The two forms of `path`, for a host that does not say which one it compares its rules with. */
+export const pathForms = (path: string): string[] => [...new Set([path, requestedPath(path)])]
+
 /**
  * Strip every leading and trailing `/` — `'//assets/'` → `'assets'`.
  *
