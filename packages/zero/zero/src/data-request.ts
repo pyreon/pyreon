@@ -16,6 +16,8 @@
  * Server only. The marks live in a `WeakMap` keyed by the request's context,
  * so they end with the request.
  */
+import type { RouteRecord } from '@pyreon/router'
+import type { I18nRoutingConfig } from './i18n-routing'
 import type { EndpointKind } from './request-pages'
 
 /** What {@link dataRequestOf} reports for a data request. */
@@ -29,6 +31,13 @@ export interface DataRequestInfo {
 /** The part of a middleware context these read (any `MiddlewareContext` fits). */
 export interface RequestContextLike {
   url: URL
+}
+
+/** The app that a request came to. */
+export interface RequestedApp {
+  routes: readonly RouteRecord[]
+  /** `zero({ i18n })` */
+  i18n?: I18nRoutingConfig | undefined
 }
 
 /** What the gates are told of the request, besides the URL `ctx` shows. */
@@ -45,6 +54,7 @@ export interface PageRequestMark {
   base: string
   /** Whether the request came without the `base` (a proxy removed it). */
   missingBase: boolean
+  app: RequestedApp
 }
 
 const marks = new WeakMap<RequestContextLike, PageRequestMark>()
@@ -70,6 +80,11 @@ export function _endpointUrlOf(ctx: RequestContextLike): URL | null {
  */
 export function _baseOf(ctx: RequestContextLike): string {
   return marks.get(ctx)?.base ?? ''
+}
+
+/** @internal The app whose middleware runs, `undefined` outside of zero's pipeline. */
+export function _requestedAppOf(ctx: RequestContextLike): RequestedApp | undefined {
+  return marks.get(ctx)?.app
 }
 
 /** @internal The pipeline marks a request that acts for a page while its gates run (`null` clears the mark). */

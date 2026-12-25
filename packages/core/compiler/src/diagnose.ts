@@ -1773,7 +1773,7 @@ pyreon upgrade   # align them all to one release
     pattern: /Cannot find module '(@pyreon\/\w[\w-]*)'/,
     diagnose: (m) => ({
       cause: `Package ${m[1]} is not installed.`,
-      fix: `Run: bun add ${m[1]}`,
+      fix: `Run: bun add ${m[1]} (or npm/pnpm/yarn)`,
       fixCode: `bun add ${m[1]}`,
     }),
   },

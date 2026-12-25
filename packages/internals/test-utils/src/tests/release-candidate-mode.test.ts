@@ -30,6 +30,7 @@ import {
   resolvePublishTag,
   type PreState,
 } from '../../../../../scripts/release-channel'
+import { compareVersions } from '../../../version-order/src/index'
 import { classifyOneZeroMove, majorReleaseAllowed } from '../../../../../scripts/major-release'
 import { checkNoMajor, majorOffenders } from '../../../../../scripts/check-no-major-changesets'
 import { shouldCapMajors } from '../../../../../scripts/cap-changeset-bumps'
@@ -76,6 +77,19 @@ describe('release-channel — which dist-tag a version ships on', () => {
     expect(isPreModeVersion('1.0.0-rc.3', RC)).toBe(true)
     expect(isPreModeVersion('1.0.0-rc', RC)).toBe(false)
     expect(isPreModeVersion('1.0.0-rc.3', null)).toBe(false)
+  })
+
+  // The release job runs it before any install, so it cannot import the order that the published tools share.
+  it.each([
+    ['1.0.0-alpha', '1.0.0-alpha.1', '1.0.0-alpha.beta', '1.0.0-beta', '1.0.0-beta.2', '1.0.0-beta.11', '1.0.0-rc.1', '1.0.0'],
+    ['0.60.0', '1.0.0-rc.2', '1.0.0-rc.9', '1.0.0-rc.10', '1.0.0', '1.0.1-rc.9', '1.0.1-rc.10'],
+  ])('compareSemver and the compareVersions of the tools agree: %s, %s, …', (...ordered) => {
+    for (const [i, a] of ordered.entries()) {
+      for (const [j, b] of ordered.entries()) {
+        const order = Math.sign(i - j)
+        expect([Math.sign(compareSemver(a, b)), compareVersions(a, b)], `${a} and ${b}`).toEqual([order, order])
+      }
+    }
   })
 
   it('compareSemver follows semver precedence', () => {

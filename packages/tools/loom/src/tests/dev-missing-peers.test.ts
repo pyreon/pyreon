@@ -28,7 +28,7 @@ describe('loom dev without its optional peers', () => {
     // The actionable half: what to run, and the reassurance that the CI-facing
     // command is unaffected. Asserted because a message is the deliverable here.
     await expect(startDevServer({ cwd: process.cwd() })).rejects.toThrow(
-      /bun add -d vite @pyreon\/vite-plugin/,
+      /bun add -D vite @pyreon\/vite-plugin/,
     )
     await expect(startDevServer({ cwd: process.cwd() })).rejects.toThrow(
       /`loom scan` does not need Vite/,

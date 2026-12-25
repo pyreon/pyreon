@@ -234,11 +234,9 @@ export default { fetch: vercelHandler }
             src: `${assetPrefix}/(.*)`,
             headers: { 'Cache-Control': 'public, max-age=31536000, immutable' },
           },
-          // Favicon and manifest
-          { src: '/(favicon\\..*|site\\.webmanifest|robots\\.txt|sitemap\\.xml)', dest: '/$1' },
-          // Every other file in `static/` (the user's `public/`): without a
-          // route it falls to the catch-all below and the SSR function answers
-          // it with an HTML page.
+          // Every other file in `static/`: without a route it falls to the
+          // catch-all below and the SSR function answers it with an HTML page.
+          // Only files that are there: the app may answer `/robots.txt` itself.
           ...(staticFiles.length > 0
             ? [{ src: `/(${staticFiles.map((p) => escapeRegExp(p.slice(1))).join('|')})`, dest: '/$1' }]
             : []),

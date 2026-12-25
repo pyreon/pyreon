@@ -59,6 +59,7 @@ import {
   computeGlobalSalt,
   computeLibHash,
   computePkgHash,
+  findInlinedPackages,
   type Manifest,
   parseManifest,
   serializeManifest,
@@ -84,12 +85,14 @@ const ROOT = resolve(import.meta.dirname, '..')
 // `restore-keys` so a source-changed PR restores the nearest lib and rebuilds
 // ONLY the changed packages (~236s cold → ~15-30s for a 1-2 package PR).
 //
-// CORRECTNESS — no dep-graph needed: each package's lib depends ONLY on its own
-// src + package.json. Workspace deps are EXTERNALIZED in the JS (`@pyreon/*`
-// stays an import, never bundled) and the DTS bundler REFERENCES cross-package
-// types (`import { X } from "@pyreon/dep"`), never inlines them. So a dep
-// changing does NOT change a dependent's lib; any real break from a dep's API
-// change is caught by the dependent's src-based typecheck. The per-package hash
+// CORRECTNESS — no dep-graph needed: PUBLISHED workspace deps are EXTERNALIZED
+// in the JS (`@pyreon/*` stays an import, never bundled) and the DTS bundler
+// REFERENCES their types (`import { X } from "@pyreon/dep"`), never inlines
+// them. So such a dep changing does NOT change a dependent's lib; any real break
+// from its API change is caught by the dependent's src-based typecheck. A
+// PRIVATE package without a build (`@pyreon/ansi`, `@pyreon/ai-guidance`) is the
+// exception: its code IS written into the lib/ of each package that imports it,
+// so its source is part of their hash (`findInlinedPackages`). The per-package hash
 // salts in `bun.lock` (third-party dep versions can be BUNDLED) + this script's
 // own version, so a dep bump or build-tooling change rebuilds everything —
 // matching the prior exact-key semantics.
@@ -288,9 +291,10 @@ const manifest = readManifest()
 // Current source hash per package, computed once here and reused for the
 // post-build manifest update (avoids re-hashing).
 const currentHashes: Record<string, string> = {}
+const inlinedPackages = findInlinedPackages(ROOT)
 const dirty: MissingPackage[] = []
 for (const pkg of packages) {
-  const hash = computePkgHash(pkg.path, salt)
+  const hash = computePkgHash(pkg.path, salt, inlinedPackages)
   currentHashes[pkg.name] = hash
   // Lib-freshness checks apply ONLY to lib emitters. A non-lib package
   // (e.g. devtools → dist/) has no lib/ by design, so a missing lib/ is
@@ -458,9 +462,9 @@ try {
     throw new Error('forced-build-threw (test only)')
   }
   // Build ONLY the dirty packages (content-hash incremental). Each
-  // package's lib is self-contained — workspace deps are externalized in
-  // the JS and referenced (not inlined) in the DTS — so building a subset
-  // is correct. A fresh checkout has ALL buildable packages dirty, so this
+  // package's lib is self-contained — it needs no other lib/ to be built
+  // first: published workspace deps stay imports, private ones are read
+  // from source — so building a subset is correct. A fresh checkout has ALL buildable packages dirty, so this
   // builds everything (equivalent to the old `./packages/*/*` filter); a
   // 1-2 package PR builds only those — the big speedup. `dirty` is
   // guaranteed non-empty here (the all-clean path exits early above).

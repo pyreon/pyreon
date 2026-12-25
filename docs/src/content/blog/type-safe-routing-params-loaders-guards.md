@@ -153,6 +153,8 @@ mount(
 )
 ```
 
+*Updated for Pyreon 0.60. Up to 0.59 there is no `defineSearch`, and the route's `search`, `useSearch` and `Link` are called `validateSearch`, `useValidatedSearch` and `RouterLink`. `pyreon upgrade` rewrites them.*
+
 Four decisions in it carry over to any router.
 
 **Parse params where they enter.** `postLoader` throws `notFound()` for any id that is not a positive integer. Without it, `/posts/banana` sends `NaN` to your API and the user gets an error page; with it, the router renders the nearest `notFoundComponent` and a server render answers 404.

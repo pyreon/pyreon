@@ -1077,7 +1077,7 @@ export function applyAttrProp(el: Element, key: string, value: unknown): void {
  * string keys), and an own property rather than a module-level Map so it dies
  * with the element — a registry keyed by DOM node is leak class C.
  */
-const DEFAULT_VALUE_INIT = Symbol('pyreon.defaultValueInit')
+export const DEFAULT_VALUE_INIT = Symbol('pyreon.defaultValueInit')
 
 /**
  * `<select value>` whose option arrives after mount (#4820) — see
@@ -1252,9 +1252,9 @@ export function applyDangerousHtmlStatic(el: Element, value: unknown): () => voi
  * `defaultValue` prop.
  *
  * The default is scoped to `input`/`textarea`, the only elements with a
- * `defaultValue`. A `select` (whose default lives in `<option selected>`) only
- * gets its value assigned and, if no option matches yet, waits for one
- * (`select-wait.ts`, #4820). Media `muted` is deliberately NOT normalized here — React, Preact and Solid all diverge
+ * `defaultValue`. The default of a `select` lives in `<option selected>`:
+ * `select-wait.ts` marks the option of the first value there, and waits for it
+ * if it does not exist yet (#4820). Media `muted` is deliberately NOT normalized here — React, Preact and Solid all diverge
  * identically on both, so matching them is the industry-normal behaviour.
  */
 export function applyValueProp(el: Element, value: unknown): void {
@@ -1332,11 +1332,10 @@ function applyLiveBooleanProp(
   const isFirst = !(WRITTEN_CHECKED in seen)
   if (key === 'checked') {
     seen[WRITTEN_CHECKED] = node.checked
-    if (isFirst) node.defaultChecked = on
-  } else if (isFirst) {
-    seen[WRITTEN_CHECKED] = undefined
-    if (key === 'selected') node.defaultSelected = on
-  }
+  } else if (isFirst) seen[WRITTEN_CHECKED] = undefined
+  // The attribute, not `defaultSelected`: that property says the same in every
+  // browser, and happy-dom does not have it.
+  if (isFirst && key !== 'defaultChecked') node.toggleAttribute(key, on)
 }
 
 /**

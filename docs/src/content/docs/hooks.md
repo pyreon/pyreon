@@ -55,6 +55,21 @@ function Delivery() {
 
 Call a hook in the body of a component, not in an event handler and not after an `await`. A hook that adds a listener, a timer or an observer removes it when the component is removed. One hook needs your help: [`usePush`](#usepush) stays connected until you call `push.stop()`. All hooks can run during server rendering: there they return a start value and do nothing else.
 
+A server does not know the window, the screen or the network. On a page that the server rendered, such a hook has the real value from its first read, in the JSX and in your own code. Where the JSX shows it, the page then differs from the HTML of the server. That is expected, and Pyreon does not report it.
+
+So read it in the JSX. A value that you read once in the body and then show is still a hydration mismatch: the page is right in the end, but the development server reports it.
+
+```tsx
+const size = useWindowResize()
+
+const isWide = size().width > 800 // Read once: a mismatch when the page shows it.
+const isWide = () => size().width > 800 // A function: the page reads it.
+
+return <p>{isWide() ? 'Wide' : 'Narrow'}</p>
+```
+
+A `computed` keeps its value. If something read it before the page did, it is a mismatch too. Use a function for a value that the page shows.
+
 ## Find a hook
 
 A name with `()` is a function that you call: see [Read a value](#read-a-value). `…` means that the section lists more. The last column is about an app for iOS and Android.

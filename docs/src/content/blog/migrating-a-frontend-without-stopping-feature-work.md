@@ -43,16 +43,17 @@ A compat layer is the most tempting tool and the most misunderstood. Pyreon ship
 
 What they do: you change imports, and your components keep their old shape on Pyreon's runtime. With React compat, `useState` returns a value, the component body re-runs on a state change, and `useEffect`, `useMemo` and `useCallback` honour their dependency arrays, including stale-closure behaviour. A scaffold can start in this mode with `npm create @pyreon/zero@latest -- --compat react` (also `vue`, `solid` or `preact`).
 
-What they do not do, from the [React compat page](https://pyreon.dev/docs/react-compat):
+What they do not do, from the compat pages for [React](https://pyreon.dev/docs/react-compat) and [Vue](https://pyreon.dev/docs/vue-compat):
 
-- **Libraries that depend on React internals** (the reconciler, fibers, their own renderers) do not work. Libraries that use only the public hooks may work through a bundler alias.
-- **Class components** are stubs: lifecycle methods never fire. Convert them first.
-- **Concurrent features** (`useTransition`, `useDeferredValue`, `startTransition`) run synchronously.
-- **A child's state resets when an ancestor re-renders,** because the subtree is rebuilt. State that must survive goes up a level.
+- **Libraries that depend on React internals** (the reconciler, fibers, their own renderers) do not work. Many that use React's public API do: zustand, SWR, React Hook Form and React Flow were tried, and the React page lists the results.
+- **Concurrent features** (`useTransition`, `useDeferredValue`, `startTransition`) do not put off work. It runs at once.
+- **In Vue, Solid and Svelte mode, a render of the parent makes the DOM of its children again.** In Vue mode the state of the child starts over too, so state that must survive goes up a level or into a store.
+
+Since version 0.60, class components run, and in React and Preact mode a child keeps its state when its parent renders again.
 
 The Vue layer has no single-file-component templates, plugins or directives: templates become JSX. The Solid layer re-runs a whole component on a signal change, a coarser update than Solid's own.
 
-So treat a compat layer as a bridge, not a destination. It lets you switch the runtime first and rewrite components to native signals one file at a time. Pyreon components can sit inside a compat app: a framework component that uses Pyreon's own lifecycle is marked with `nativeCompat()` so the compat runtime does not wrap it.
+So treat a compat layer as a bridge, not a destination. It lets you switch the runtime first and rewrite components to native signals one file at a time. Pyreon components can sit inside a compat app: those from `@pyreon/*` packages work as they are, and one of your own that makes signals or a form is marked with `nativeCompat()`, so that its body runs once.
 
 ## Sequence the work
 

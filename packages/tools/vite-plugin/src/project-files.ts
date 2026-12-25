@@ -4,8 +4,9 @@
  * out of an app that does not use it. A wrong "no" would leave out something
  * the app needs, so every doubt answers `true`.
  */
-import { type Dirent, readdirSync, readFileSync, realpathSync } from 'node:fs'
+import { type Dirent, existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { isInstalled } from './installed-packages'
 
 /** What a source file is asked: a pattern, or a function that gets its text and its name. */
 export type SourceMatch = RegExp | ((source: string, file: string) => boolean)
@@ -66,43 +67,62 @@ export function dependencyNames(pkg: PackageJson): string[] {
 
 /** The installed directory of `name` as seen from `fromDir` (node resolution), or null. */
 export function packageDir(name: string, fromDir: string): string | null {
-  let dir = fromDir
-  for (;;) {
+  for (let dir = fromDir; ; dir = dirname(dir)) {
+    // Most folders do not have it, and `realpathSync` alone would throw for each of them: a walk asks thousands of times.
     const candidate = join(dir, 'node_modules', name)
-    try {
-      return realpathSync(candidate)
-    } catch {
-      // not installed here: try the parent
-    }
-    const parent = dirname(dir)
-    if (parent === dir) return null
-    dir = parent
+    if (existsSync(candidate)) return realpathSync(candidate)
+    if (dirname(dir) === dir) return null
   }
 }
 
+/** A package of the tree: its real folder and its package.json. */
+export interface FoundPackage {
+  dir: string
+  pkg: PackageJson
+}
+
 /**
- * Whether a package in the dependency tree that itself depends on one of
- * `providers` has a file that matches `pattern`. The providers themselves are
- * not looked at.
+ * Whether `matches` says yes to a package that `root` uses, at any depth:
+ * `root` itself first, then each installed copy once. A package is followed
+ * whatever it depends on: one that knows nothing of Pyreon may bring one that
+ * does. `isKnown`: names that are not looked at and not followed. `null` stands
+ * for one that has no readable package.json, or that is not installed where its
+ * user needs it.
+ *
+ * `devDependencies` count for `root` and for a package of the workspace, whose
+ * sources may use them. Those of an installed package are not installed.
  */
-export function dependencyMatches(root: string, providers: readonly string[], pattern: SourceMatch): boolean {
-  const rootPkg = readPackageJson(root)
-  if (!rootPkg) return false
+export function findInDependencies(root: string, isKnown: (name: string) => boolean, matches: (found: FoundPackage | null) => boolean): boolean {
   const seen = new Set<string>()
-  const queue = dependencyNames(rootPkg).map((name) => ({ name, from: root }))
+  const queue = [root]
   while (queue.length > 0) {
-    const { name, from } = queue.pop()!
-    if (providers.includes(name)) continue
-    const dir = packageDir(name, from)
-    if (dir === null || seen.has(dir)) continue
-    seen.add(dir)
+    const dir = queue.pop()!
     const pkg = readPackageJson(dir)
-    if (!pkg) continue
-    const deps = dependencyNames(pkg)
-    if (!deps.some((dep) => providers.includes(dep))) continue
-    if (treeMatches(dir, pattern)) return true
-    for (const dep of deps) queue.push({ name: dep, from: dir })
+    if (matches(pkg && { dir, pkg })) return true
+    if (pkg === null) continue
+    for (const name of dependencyNames(dir === root || !isInstalled(dir) ? pkg : { ...pkg, devDependencies: {} })) {
+      if (isKnown(name)) continue
+      const next = packageDir(name, dir)
+      if (next === null) {
+        if (pkg.dependencies?.[name] !== undefined && pkg.optionalDependencies?.[name] === undefined && matches(null)) return true
+      } else if (!seen.has(next)) {
+        seen.add(next)
+        queue.push(next)
+      }
+    }
   }
 
   return false
+}
+
+/**
+ * Whether a package in the dependency tree of `root`, at any depth, that itself
+ * depends on one of `providers` has a file that matches `pattern`. The
+ * providers themselves are not looked at, and a package that is not installed
+ * or not readable is no match.
+ */
+export function dependencyMatches(root: string, providers: readonly string[], pattern: SourceMatch): boolean {
+  const isProvider = (name: string): boolean => providers.includes(name)
+
+  return findInDependencies(root, isProvider, (found) => found !== null && found.dir !== root && dependencyNames(found.pkg).some(isProvider) && treeMatches(found.dir, pattern))
 }
