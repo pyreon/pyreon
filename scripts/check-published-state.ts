@@ -42,33 +42,23 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { parsePublishResult } from './heal-release-chain'
 import { REGISTRY_LOOKUP_CONCURRENCY, REGISTRY_VISIBILITY_TIMEOUT_MS, waitForRegistryVisibility } from './wait-for-registry'
+import { platformPackages } from './platform-packages'
 import { compareSemver, DIST_TAG_RE, distTagFor, readPreState } from './release-channel'
 
 export const SENTINELS = ['@pyreon/reactivity', '@pyreon/core', '@pyreon/zero'] as const
 
-// Native compiler binaries publish in a SEPARATE workflow (release-native.yml,
-// triggered by the `v<version>` tag) AFTER the JS packages — so the in-release
-// post-publish check (release.yml) can NOT include them: they aren't on npm yet
-// when it runs, and would false-fail. The DAILY scheduled check runs long after,
-// when native has caught up, so it passes `--native` to ALSO guard the
-// native-binary cascade (JS published, but the tag→native step failed or the tag
-// never pushed — the historical skew class where `@pyreon/compiler-*` lagged a
-// version behind). EVERY binary is a sentinel, not one representative: the
+// The platform packages of `@pyreon/compiler` publish in a SEPARATE workflow
+// (release-native.yml, from the `v<version>` tag) BEFORE the JS packages:
+// `release.ts` waits for them and `publish.ts` refuses without them. The DAILY
+// check passes `--native` to look at them once more, whatever way the version
+// was published. EVERY binary is a sentinel, not one representative: the
 // release-native publish MATRIX is `fail-fast: false` per target, so one
 // target can be a version behind while the others published — and on that
 // platform `@pyreon/compiler`'s optionalDependency then resolves to a stale
 // binary, i.e. the 3.7-8.9× slower JS fallback, silently. The set is READ from
 // the parent package's `optionalDependencies` so a new target cannot be
 // forgotten here (the one hand-maintained list this gate used to carry).
-export const NATIVE_SENTINELS: readonly string[] = readNativeSentinels()
-
-function readNativeSentinels(): string[] {
-  const manifest = join(findRepoRoot(), 'packages', 'core', 'compiler', 'package.json')
-  const pkg = JSON.parse(readFileSync(manifest, 'utf8')) as { optionalDependencies?: Record<string, string> }
-  const names = Object.keys(pkg.optionalDependencies ?? {}).filter((n) => n.startsWith('@pyreon/compiler-'))
-  if (names.length === 0) throw new Error(`[check-published-state] no @pyreon/compiler-* optionalDependencies in ${manifest}`)
-  return names.sort()
-}
+export const NATIVE_SENTINELS: readonly string[] = platformPackages(findRepoRoot())
 
 /** Walk up from this script to the `.changeset/config.json` marker. */
 function findRepoRoot(): string {
@@ -124,9 +114,8 @@ export function repoVersion(pkg: string, root: string = repoRoot): string {
  * Every publishable (non-private) `@pyreon/*` package in the workspace —
  * `packages/<category>/<dir>/package.json`, two levels exactly. The native
  * compiler binary stubs live a level deeper (`packages/core/compiler/npm/<t>/`)
- * and are deliberately NOT enumerated: they publish via release-native.yml
- * AFTER the JS release, so an existence sweep during release.yml's post-publish
- * step would false-fail on them (same reasoning as the sentinel `--native` gate).
+ * and are deliberately NOT enumerated: release-native.yml publishes them, and
+ * a resume of this list must not try to.
  */
 /**
  * Every publishable package WITH its repo version — the input the lag sweep
@@ -389,7 +378,10 @@ if (import.meta.main) {
       const lagNow = classifyLag(sweep, repoVersions)
       const repoNow = repoVersion('@pyreon/core')
       const current = lagNow.filter((l) => l.repo === repoNow)
-      console.log(JSON.stringify({ version: current.length > 0 ? repoNow : '', packages: current.map((l) => l.pkg) }))
+      // Is any package of that version out? The platform packages of the
+      // compiler do not count, nothing names them yet (and they are not swept).
+      const partial = sweep.some((s) => s.npm === repoNow)
+      console.log(JSON.stringify({ version: current.length > 0 ? repoNow : '', packages: current.map((l) => l.pkg), partial }))
     }
 
     // DEAD-RELEASE detection: the repo's package.json version is only ever
@@ -417,7 +409,9 @@ if (import.meta.main) {
         `  A "chore: version packages" commit merged but the publish step did not complete.\n` +
           `  Users on npm are missing released fixes. Re-run the release workflow\n` +
           `  (scripts/publish.ts is idempotent — already-published versions are skipped),\n` +
-          `  or cut the next release. See .agents/guides/ci/README.md "Release".`,
+          `  or cut the next release. If a @pyreon/compiler-<platform> package is missing at\n` +
+          `  this version, the release waits for it: re-run the failed jobs of the\n` +
+          `  "Release Native Binaries" run. See .agents/guides/ci/README.md "Release".`,
       )
       process.exit(1)
     }

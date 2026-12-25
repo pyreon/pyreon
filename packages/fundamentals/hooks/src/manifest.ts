@@ -576,7 +576,7 @@ effect(() => { if (idle()) showAwayBanner() })`,
       kind: 'hook',
       signature: 'useOnline() => () => boolean',
       summary:
-        'Reactive network status accessor — seeded from `navigator.onLine` (or `true` on the server), updated by `online`/`offline` window events. SSR-safe (guards on `isClient`); listeners auto-removed via `onCleanup`.',
+        'Reactive network status accessor — seeded from `navigator.onLine` (`true` on the server), updated by `online`/`offline` window events. SSR-safe (guards on `isClient`); listeners auto-removed via `onCleanup`.',
       example: `const online = useOnline()
 <Show when={() => !online()}><OfflineBanner /></Show>`,
       mistakes: [
@@ -781,11 +781,11 @@ const prev = usePrevious(() => count())
       kind: 'hook',
       signature: 'useWindowResize(options?: { debounceMs?: number }) => () => { width: number; height: number }',
       summary:
-        'Reactive window size accessor (default debounce 200ms). Seeded from `window.innerWidth/Height` (or `{0,0}` on the server); a debounced `resize` listener updates it (listener + pending timer cleaned up on unmount).',
+        'Reactive window size accessor (default debounce 200ms). Seeded from `window.innerWidth/Height` (`{ width: 0, height: 0 }` on the server); a debounced `resize` listener updates it (listener + pending timer cleaned up on unmount).',
       example: `const size = useWindowResize()
 <div>{() => size().width + '×' + size().height}</div>`,
       mistakes: [
-        'Expecting real dimensions on the first render / SSR — it seeds `{ width: 0, height: 0 }` on the server and until mount.',
+        'Showing a value that was read once at setup (`const wide = size().width > 800`) — it does not follow a resize, and on a page the server rendered it is a hydration mismatch. Read it in the JSX, or through a function (`const wide = () => size().width > 800`).',
         'Returns an accessor — call `size()`.',
       ],
       seeAlso: ['useElementSize', 'useWindowScroll', 'useBreakpoint'],

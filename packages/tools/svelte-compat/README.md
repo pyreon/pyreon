@@ -10,7 +10,7 @@ Svelte-compatible importable runtime — stores, lifecycle, context — running 
 
 ```bash
 bun add @pyreon/svelte-compat @pyreon/core @pyreon/reactivity @pyreon/runtime-dom
-bun add -d vite @pyreon/vite-plugin
+bun add -D vite @pyreon/vite-plugin
 ```
 
 ## Quick start

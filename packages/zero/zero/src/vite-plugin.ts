@@ -15,7 +15,7 @@ import { _isRefusedAnswer, _localsCarryVisitorData, _newLocals } from "@pyreon/s
 import { collectBuildStats, formatBuildSummary } from './build-summary'
 import { pipeline as pipeStreams, Readable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
-import type { ConfigEnv, Plugin, Rollup, ViteDevServer } from 'vite'
+import type { ConfigEnv, Connect, Plugin, Rollup, ViteDevServer } from 'vite'
 import { type IncomingMessage, type ServerResponse, STATUS_CODES } from 'node:http'
 import type { ApiRouteEntry } from './api-routes'
 import { generateApiRouteModule } from './api-routes'
@@ -564,29 +564,16 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 			// Registered FIRST so endpoints don't get SSR'd or 404'd. Runs the
 			// production request pipeline — see `dispatchDevPipeline`.
 			const plan = resolveSecurity(config);
-			server.middlewares.use((req, res, next) => {
-				const path = devPath(server, req.url);
-				const proxyOwned = proxyContexts.length > 0 && matchesProxyContext(req.url ?? "/", proxyContexts);
-				// A file Vite sends has the headers a host sends with it after the
-				// deploy; a page gets those of its request from the pipeline.
-				const addFileHeaders = () => {
-					if (isAppAnswer(path, req, proxyOwned)) addConfigHeaders(plan, req, res);
-				};
-				if (isDevServerPath(path, req)) {
-					addFileHeaders();
-					return next();
-				}
-				// Skip files (extension-bearing) — let Vite's static pipeline serve.
-				// NOT under `/api`: API routes live only there (top-level `api/`
-				// dir), and a dotted path is a legitimate API URL
-				// (`/api/users/jane.doe`, `/api/export.csv`, `/api/v1.2/x`) that
-				// production dispatches — skipping it in dev returned Vite's 404.
-				if (!isApiPathname(path) && /\.\w+$/.test(path)) {
-					addFileHeaders();
-					return next();
-				}
-
-				dispatchDevPipeline(server, root, config, req, res, proxyOwned).then(
+			const runPipeline = (
+				req: Connect.IncomingMessage,
+				res: ServerResponse,
+				next: (err?: unknown) => void,
+				{ url, isFile }: { url: string; isFile: boolean },
+			): void => {
+				const proxyOwned = proxyContexts.length > 0 && matchesProxyContext(url, proxyContexts);
+				// `POST /trpc/post.add`: a dev middleware of the user's own may answer it, and Vite answers 404 when none does.
+				const ownedDownstream = proxyOwned || isFile;
+				dispatchDevPipeline(server, root, config, req, res, { url, proxyOwned, ownedDownstream }).then(
 					(handled) => {
 						if (!handled) next();
 					},
@@ -597,11 +584,11 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 						server.ssrFixStacktrace(error);
 						// The same line production logs: it names the middleware, not the request.
 						if (_isRefusedAnswer(error)) server.config.logger.error(error.message, { error });
-						else logDevSsrError(server, req.url, error);
+						else logDevSsrError(server, url, error);
 						if (res.headersSent) return res.end();
 						const html = renderErrorOverlay(error, {
 							root,
-							url: req.originalUrl ?? req.url,
+							url: req.originalUrl ?? url,
 							kind: "middleware",
 						});
 						res.statusCode = 500;
@@ -609,6 +596,37 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 						res.end(html);
 					},
 				).catch((err: unknown) => failDevAnswer(res, next, err));
+			};
+
+			/** Requests for a file that Vite looks for first, with the URL they were sent to: see the end of this hook. */
+			const fileRequests = new WeakMap<IncomingMessage, string>();
+			server.middlewares.use((req, res, next) => {
+				const url = req.url ?? "/";
+				const path = devPath(server, url);
+				const proxyOwned = proxyContexts.length > 0 && matchesProxyContext(url, proxyContexts);
+				// A file Vite sends has the headers a host sends with it after the
+				// deploy; a page gets those of its request from the pipeline.
+				const addFileHeaders = () => {
+					if (isAppAnswer(path, req, proxyOwned)) addConfigHeaders(plan, req, res);
+				};
+				if (isDevServerPath(path, req)) {
+					addFileHeaders();
+					return next();
+				}
+				// A path with an extension is most often a file of Vite's.
+				// NOT under `/api`: API routes live only there (top-level `api/`
+				// dir), and a dotted path is a legitimate API URL
+				// (`/api/users/jane.doe`, `/api/export.csv`, `/api/v1.2/x`) that
+				// production dispatches — skipping it in dev returned Vite's 404.
+				const isFile = !isApiPathname(path) && /\.\w+$/.test(path);
+				// Outside of the base (`/robots.txt`) Vite has no files and answers 404 itself.
+				if (isFile && url.startsWith(server.config.base)) {
+					fileRequests.set(req, url);
+					addFileHeaders();
+					return next();
+				}
+
+				runPipeline(req, res, next, { url, isFile });
 			});
 
 			// Dev-mode SSR middleware — for mode: "ssr", actually render each
@@ -931,6 +949,18 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 					server.ws.send({ type: "full-reload" });
 				}
 			});
+
+			// Vite runs this after its own middlewares: there is no such file, so
+			// the app may answer (`/sitemap.xml`, `/feed.json`), as on the built
+			// server, where the static files come first too.
+			return () => {
+				server.middlewares.use((req, res, next) => {
+					const url = fileRequests.get(req);
+					if (url === undefined) return next();
+					// Vite may have rewritten `req.url` to `/index.html`.
+					runPipeline(req, res, next, { url, isFile: true });
+				});
+			};
 		},
 
 		async config(viteUserConfig, configEnv: ConfigEnv) {
@@ -1512,12 +1542,12 @@ async function loadEntryPipelineOptions(
  * For a request no web `Request` can carry, the status to answer, as the
  * standalone runners do: 501 for its method, 400 when its Host forms no URL.
  */
-function toWebRequest(req: IncomingMessage): Request | 400 | 501 {
+function toWebRequest(req: IncomingMessage, target: string): Request | 400 | 501 {
 	if (isUnsupportedMethod(req.method)) return 501;
 	// Origin from Host, the request-target only as a PATH: resolving the
 	// target against a base let `//other.host/x` choose the URL's origin,
 	// which the server-action CSRF check compares against.
-	const url = requestUrlFromTarget(req.url, `http://${req.headers.host ?? "localhost"}`);
+	const url = requestUrlFromTarget(target, `http://${req.headers.host ?? "localhost"}`);
 	if (url === null) return 400;
 	const method = (req.method ?? "GET").toUpperCase();
 	const headers = new Headers();
@@ -1592,7 +1622,7 @@ async function dispatchDevPipeline(
 	config: ZeroConfig,
 	req: IncomingMessage,
 	res: ServerResponse,
-	proxyOwned: boolean,
+	{ url: target, proxyOwned, ownedDownstream }: { url: string; proxyOwned: boolean; ownedDownstream: boolean },
 ): Promise<boolean> {
 	// The entry first, as in production: an API route may import the server from
 	// it (to purge a page), and the entry imports the API routes. Started from
@@ -1627,7 +1657,7 @@ async function dispatchDevPipeline(
 		proxied: proxyOwned,
 	});
 
-	const webReq = toWebRequest(req);
+	const webReq = toWebRequest(req, target);
 	if (typeof webReq === "number") {
 		addConfigHeaders(resolveSecurity(config), req, res);
 		res.statusCode = webReq;
@@ -1685,9 +1715,9 @@ async function dispatchDevPipeline(
 		// Nothing answered a non-GET/HEAD: production's handler replies
 		// 405/204 here. Page form actions (a route `action` export or
 		// `?_action=`) are pipeline middleware, so they answer first and
-		// never reach this fallback, so dev must too — unless a vite `server.proxy`
-		// context owns the URL (the proxy runs downstream of this middleware).
-		(proxyOwned || apiOwnedDownstream ? undefined : pageMethodResponse(webReq.method));
+		// never reach this fallback, so dev must too — unless something that runs
+		// after this middleware owns the URL, such as a vite `server.proxy`.
+		(ownedDownstream || apiOwnedDownstream ? undefined : pageMethodResponse(webReq.method));
 	if (response) {
 		sendWebResponse(res, await applyResponseHooks(webReq, finishInScope(scope, response)));
 		return true;

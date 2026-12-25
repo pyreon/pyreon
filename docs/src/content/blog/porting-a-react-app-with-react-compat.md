@@ -1,6 +1,6 @@
 ---
 title: "Bring your React app. Change two config lines. Go fine-grained one component at a time"
-description: "@pyreon/react-compat runs the React components you already have on Pyreon’s runtime, with near-full public-API parity with React 19. Then convert them to signals one at a time, starting where it pays. What carries over, what changes, and the one behaviour to plan around."
+description: "@pyreon/react-compat runs the React components you already have on Pyreon’s runtime, with near-full public-API parity with React 19. Then convert them to signals one at a time, starting where it pays. What carries over, what differs, and when to switch the layer off."
 date: 2027-01-25
 slug: porting-a-react-app-with-react-compat
 tags: [react, javascript, migration, webdev]
@@ -11,12 +11,13 @@ A rewrite is the most expensive way to find out whether a framework is worth it.
 
 `@pyreon/react-compat` gives you a cheaper path. Change two lines of config, run the React components you already have on Pyreon's runtime, then convert them to native Pyreon one at a time, starting with the components where fine-grained updates pay off most. Your app keeps working the whole way, and the payoff is real: on a TodoMVC-shaped benchmark, native Pyreon toggles 1,000 todos about **2.4× faster than React 19** and clears them 3–4× faster (synthetic, author-run, Apple M3 Max; [benchmarks](/docs/benchmarks)).
 
-Here is the full route: what runs as-is, what behaves differently (including one difference you must plan for), how a converted component lives inside a compat app, and the moment you switch compat off and let the compiler take over. The compat layer has near-full public-API parity with React 19. It is a migration path, not React, and every place it differs is listed below.
+Here is the full route: what runs as-is, what behaves differently, how a converted component lives inside a compat app, and the moment you switch compat off and let the compiler take over. The compat layer has near-full public-API parity with React 19. It is a migration path, not React, and the differences that matter are below.
 
 ## Step 1: point React at the compat layer
 
 ```bash
-npm install @pyreon/react-compat @pyreon/vite-plugin
+npm install @pyreon/react-compat @pyreon/core @pyreon/reactivity @pyreon/runtime-dom
+npm install -D vite @pyreon/vite-plugin
 ```
 
 ```ts
@@ -62,7 +63,7 @@ useEffect(() => {
 }, [])
 ```
 
-The surface covers React 19's public API: `useReducer`, `useRef`, `useId`, `useSyncExternalStore`, `useImperativeHandle`, `useActionState`, `useOptimistic`, `use`, `useLayoutEffect`, `useInsertionEffect`, plus `forwardRef`, `memo`, `lazy`, `Suspense`, `createContext`, `createPortal`, `cloneElement`, `Children`, `StrictMode` and `Profiler`. We call that **near-full public-API parity**. Here is where the "near" lives.
+The surface covers React 19's public API: `useReducer`, `useRef`, `useId`, `useSyncExternalStore`, `useImperativeHandle`, `useActionState`, `useOptimistic`, `use`, `useLayoutEffect`, `useInsertionEffect`, plus class components, `forwardRef`, `memo`, `lazy`, `Suspense`, `createContext`, `createPortal`, `cloneElement`, `Children`, `StrictMode` and `Profiler`. We call that **near-full public-API parity**. Here is where the "near" lives.
 
 > **A rewrite is the most expensive way to find out whether a framework is worth it.**
 
@@ -70,18 +71,17 @@ The surface covers React 19's public API: `useReducer`, `useRef`, `useId`, `useS
 
 | behaviour | React | `@pyreon/react-compat` |
 | --- | --- | --- |
-| nested child state when an **ancestor** re-renders | preserved by reconciliation | **reset**: the child subtree is rebuilt, so `useState`/`useRef` return to their initial values and `useEffect([])` fires again; `memo` does not prevent this |
-| class components | full lifecycle | stubs: `setState`/`forceUpdate` warn and do nothing, lifecycle methods never run, `render()` returns `null` |
-| `useTransition`, `useDeferredValue`, `startTransition`, `flushSync` | defer work | synchronous pass-throughs; there is no concurrent mode |
-| `useLayoutEffect`, `useInsertionEffect` | run in the commit phase, after DOM mutations | run synchronously right after the component body, in React's order (insertion, then layout); passive `useEffect` runs in a microtask after them. There is no separate commit phase. |
-| DOM on re-render | diffed | the component's subtree is replaced; tests must re-query nodes after a state change |
+| a child when its **parent** renders again | keeps its state, DOM nodes, focus and typed text | the same, except inside `Element` and `Text` of `@pyreon/elements` and components built on them |
+| class components | full lifecycle | the same, with small differences in `getSnapshotBeforeUpdate` and `componentDidCatch` |
+| `useTransition`, `useDeferredValue`, `startTransition` | put off work | run at once; `useTransition` is pending while an async function runs |
+| `useEffect` | after the browser painted | in a microtask, before the browser paints |
+| a render that throws, without an `ErrorBoundary` | takes the whole page away | keeps the old content and reports the error |
 | `version` | the React version | `19.0.0-pyreon` |
 
-**Plan for the first row.** Here's the shape that catches people:
+**The first row is the one to know.** A compat layer that rebuilt every child would lose what people typed:
 
 ```tsx
 // <Editor> holds its own draft in useState.
-// Under compat, that draft resets on every count change.
 function Parent() {
   const [count, setCount] = useState(0)
   return (
@@ -93,44 +93,46 @@ function Parent() {
 }
 ```
 
-In React, `<Editor>` keeps its draft. Under compat, clicking the button rebuilds `<Editor>` and the draft is gone. The fix is to lift that state into `Parent` and pass it down as `value`/`onChange`. Before you ship anything, search your app for components that hold meaningful local state under a parent that re-renders often: forms, editors, open/closed panels.
+Click the button, and `<Editor>` keeps its draft, as in React. We tried it with 0.60: after two renders of the parent, the draft and its DOM node were the same, the child's `useEffect(…, [])` had run once, and a class component beside it still had its state.
 
 **Third-party libraries** sort into three groups:
 
-- **Built only on public hooks** (form helpers, debounce hooks, simple input controllers): generally work.
-- **Framework-agnostic core** (`zustand/vanilla`, `xstate`, `nanostores`): work when you use that core directly.
-- **Built on React internals or scheduler tricks**: don't. The package README names `zustand/react`'s `useStore`, the heavier `react-aria` composables, `@xyflow/react`, and virtual lists that subscribe through `useSyncExternalStore` fed by `useLayoutEffect`.
+- **Tried, and working:** `@tanstack/react-query`, `zustand`, `jotai`, `swr`, `react-hook-form`, `react-redux`, `virtua` and `@xyflow/react`.
+- **Working in part:** `react-aria-components`. Buttons, checkboxes, text fields and dialogs work; select and other lists open empty for now.
+- **Not working:** libraries that need the inside of React, with a renderer of their own or reads of React's internal fields.
+
+The plugin also covers the `react` imports inside your dependencies, so none of these needs an alias. The current list is on the [react-compat page](/docs/react-compat#third-party-react-libraries).
 
 ## Step 4: convert one component
 
 While everything still re-renders React-style, you get the compat model, not Pyreon's. The payoff arrives when a component moves to signals. Pick a leaf component that renders a lot and holds little cross-component state.
 
-The Pyreon MCP server's `migrate_react` tool does the mechanical part. Here is its real output for a small React `TodoList`:
+The Pyreon MCP server's `migrate_react` tool does the mechanical part. Here is what version 0.60 says about a small React `TodoList`, with the last two messages shortened:
 
 ```text
-Changes applied (7):
-- Line 4: useState → signal: todos
-- Line 5: useState → signal: filter
-- Line 6: useMemo → computed (auto-tracks deps)
-- Line 8: useEffect → effect (auto-tracks deps)
+Changes applied (6):
+- Line 1: Removed import from 'react'
+- Line 4: useState → signal: todos (reads → todos(), setTodos(v) → todos.set(v))
+- Line 5: useState → signal: filter (reads → filter(), setFilter(v) → filter.set(v))
+- Line 6: useMemo → computed (dependencies tracked from the signals it reads)
+- Line 8: useEffect → effect (dependencies tracked from the signals it reads)
 - Line 13: className → class
-- Line 14: onChange on <select> → onInput (native DOM events)
-- Line 1: Removed React import
 
 Remaining issues (manual fix needed):
-- Line 19: Array.map() in JSX is not reactive in Pyreon. Use <For> for efficient keyed list rendering.
+- Line 3 [props-destructured]: Destructuring props at the component signature captures the values ONCE during setup
+- Line 19 [array-map-jsx]: Array.map() in JSX is not reactive in Pyreon. Use <For> for efficient keyed list rendering.
 ```
 
-Now read the code it hands back. The tool rewrites declarations and leaves the **reads** to you: `todos.filter(...)` must become `todos().filter(...)`, the leftover `setFilter(...)` call becomes `filter.set(...)`, and the destructured `{ initial }` parameter stays. Here that destructure is harmless, because `initial` is read once to seed the signal.
+Now read the code it hands back. The reads are converted too: `todos.filter(...)` is `todos().filter(...)`, and `setFilter(...)` is `filter.set(...)`. The two remaining issues are yours. The destructured `{ initial }` is harmless here, because `initial` is read once to seed the signal. The `.map()` becomes a `<For>`, as in the next example.
 
-Then run the MCP `validate` tool on the result. It flagged two things: the destructured props (`props-destructured`) and the `.map()` in JSX (`array-map-jsx`). It did not flag the uncalled `todos.filter`; TypeScript catches that one. So the workflow is: tool for the first draft, type-checker and validator to finish the job.
+The list of remaining issues comes from the same checks as the MCP `validate` tool, so run that again after your own edits, and the type checker after it.
 
 ### Running a converted component inside the compat app
 
 One fact shapes this step: **while `compat: 'react'` is on, the Pyreon JSX compiler skips your files.** Everything goes through the compat JSX runtime, so a converted component gets no compiler help. That means two things:
 
 1. Write reactive reads as explicit accessors, `{() => count()}` and `value={() => filter()}`, because nothing adds the call for you.
-2. Wrap the component in `nativeCompat()`, so the compat runtime mounts it through Pyreon's own `h()` instead of a React-style re-render shell. Without the marker, `provide()`, `onMount`, `onUnmount` and `effect` in the body run outside Pyreon's setup frame and break on re-render.
+2. Wrap the component in `nativeCompat()`, so that its body runs once. Without the mark the body runs again when its parent renders or a signal it read changes, and every signal made in it starts over.
 
 ```tsx
 import { signal, computed } from '@pyreon/reactivity'
@@ -167,13 +169,17 @@ export const TodoList = nativeCompat(function TodoList(props: { initial: Todo[] 
 
 This component runs once. A change to `filter` updates the count text and the keyed list without calling the function again, and its React-style parent never hears about it.
 
-We checked that composition against the compat runtime on today's `main`: a `nativeCompat` child holding a signal, mounted under a `useState` parent. A signal write updated only the child's text, with zero parent re-renders. **Then the parent re-rendered, and the child's signal went back to its initial value.** The ancestor rule from Step 3 applies to converted children too, because the parent still rebuilds its subtree.
+We tried that composition with 0.60: a `nativeCompat` child with a signal of its own, under a `useState` parent that rendered twice and passed another label each time. The child's body ran once, its signal kept its value, and the text that reads `{() => props.label}` showed the new label.
 
-So convert from the leaves up, and keep long-lived state out of components that sit under a re-rendering parent. A module-level signal or a `@pyreon/store` store survives the rebuild.
+One rule comes with it: read a prop that changes in a function. When a component reads a prop only while it is set up and that prop gets another value, the component starts over, so that it never shows an old one. In `TodoList` that is `initial`: another list makes a new `TodoList`.
+
+So convert from the leaves up. State that several components share goes into a module-level signal or a `@pyreon/store` store, which React-style and converted components can both read.
 
 ### Framework components ship marked
 
-`RouterProvider`, `RouterView`, `FormProvider`, `Form`, `QueryClientProvider`, `Toaster`, `ErrorBoundary`, `Suspense` and the other framework providers and boundaries already carry the marker. You can use Pyreon's router, forms and query inside a compat app today. Only **your own** Pyreon-style helpers that call `provide()`, `onMount` or `effect` need `nativeCompat()`. Pure render components without those calls don't.
+`RouterProvider`, `RouterView`, `FormProvider`, `Form`, `QueryClientProvider`, `Toaster`, `ErrorBoundary`, `Suspense` and the other framework providers and boundaries already carry the mark. You can use Pyreon's router, forms and query inside a compat app today. Only **your own** Pyreon components whose body must run once need `nativeCompat()`, for example because it makes a signal or a form. Those that only put other components together don't.
+
+Pyreon's hooks work in React-style components too. The ones of `@pyreon/hooks`, `useSubscription()` and `useSSE()` last as long as the component calls them, as React's hooks do. `onMount()`, `effect()`, `useHead()` and `useQuery()` begin and end with each run of the body, so give `useQuery()` a `staleTime`, or it asks the server again on every run.
 
 > **Change two lines of config. Keep shipping. Convert where it pays.**
 
@@ -191,10 +197,10 @@ Two React habits to retire at this point. The [reactivity rules](/docs/reactivit
 ## Plan around these
 
 - **One switch for the whole app.** `compat: 'react'` applies to all your files, so converted components run without compiler help until compat is off.
-- **Converted children under a re-rendering parent lose state** when that parent re-renders. That's the current compat model, and it's the most likely source of migration bugs.
-- **Class components don't run.** Convert them before you expect them to render.
+- **`Element` and `Text` of `@pyreon/elements` start their content over** when the component that shows them renders again, and so does a component built on one of them. Put fields and components with state into a plain element.
 - **No concurrent rendering.** Code that relies on `useTransition` deferring work needs a different approach.
-- **Library support is case by case.** We haven't run a broad sweep of the React ecosystem. If a library that uses only public hooks breaks, open an issue with a minimal reproduction and we'll dig in.
+- **Library support is case by case.** The list above is what was tried. If a library that uses only React's public API breaks, open an issue with a minimal reproduction and we'll dig in.
+- **The layer has a size.** A counter in React mode is 24.2 KB gzipped with 0.60.
 - **No compat-mode benchmark is published**, so judge Pyreon's speed on converted components, not on an app still running under compat.
 
 ## Start your port

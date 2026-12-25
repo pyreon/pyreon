@@ -30,6 +30,9 @@ function install(version: string): void {
 
 const declare = (range: string, path = 'package.json'): void => write(path, JSON.stringify({ dependencies: { '@pyreon/form': range } }))
 
+/** Where a command without `--to` goes from the old versions. It moves with every release of this CLI. */
+const NEWEST = newestKnown('0.59.0')
+
 /** The state the guide leads to: the old versions declared and installed, the code still old. */
 function goBack(): void {
   declare('^0.59.0')
@@ -46,10 +49,11 @@ function commandsOf(options: Omit<UpgradeOptions, 'cwd'>): string[] {
 
 const commandsIn = (text: string): string[] => text.match(/npx @pyreon\/cli@\S+ upgrade(?: --[a-z]+| \d[\w.-]*)*/g) ?? []
 
-/** Run one as a shell would, in `folder`. */
+/** Run one as a shell would, in `folder`. A release candidate needs its own CLI: `latest` does not have it. */
 async function runPrinted(command: string, folder = ''): Promise<void> {
   const [npx, cli, ...argv] = command.split(' ')
-  expect([npx, cli]).toEqual(['npx', '@pyreon/cli@latest'])
+  const to = argv[argv.indexOf('--to') + 1]!
+  expect([npx, cli]).toEqual(['npx', `@pyreon/cli@${to.includes('-') ? to : 'latest'}`])
   vi.spyOn(process, 'cwd').mockReturnValue(join(root, folder))
   await runPyreonCli(argv)
 }
@@ -68,7 +72,7 @@ afterEach(() => {
 
 describe('a printed upgrade command does what it says', () => {
   it.each([
-    ['without --to', {}, '^0.60.0'],
+    ['without --to', {}, `^${NEWEST}`],
     ['with --to', { to: '0.60.0', write: true }, '^0.60.0'],
     ['with --to and --exact, which only takes the caret away', { to: '0.60.0', exact: true, write: true }, '0.60.0'],
     ['with --exact in a dry run', { to: '0.60.0', exact: true }, '0.60.0'],
@@ -90,7 +94,7 @@ describe('a printed upgrade command does what it says', () => {
     goBack()
     const commands = commandsOf({ write: true })
     expect(read('a.ts')).toBe(OLD)
-    expect(commands).toEqual([upgradeCommand({ target: newestChange() })])
+    expect(commands).toEqual([upgradeCommand({ target: NEWEST })])
     await runPrinted(commands[0]!)
     expect(read('a.ts')).toBe(NEW)
   })
@@ -148,7 +152,9 @@ describe('a printed upgrade command does what it says', () => {
   it('the upgrade guide, for versions that are raised already', async () => {
     const guide = readFileSync(join(import.meta.dirname, '../../../../../docs/src/content/docs/upgrading-to-v1.md'), 'utf8')
     const section = guide.split('### The versions are raised already\n')[1]!.split('\n## ')[0]!
-    const commands = commandsIn(section)
+    // The page fills in the released version (docs/vite-plugins/released-version.ts).
+    expect(section).toContain(' --to {{@version}} ')
+    const commands = commandsIn(section.replaceAll('{{@version}}', NEWEST))
     expect(commands).toHaveLength(1)
     goBack()
     await runPrinted(commands[0]!)
@@ -167,6 +173,11 @@ describe('a printed upgrade command does what it says', () => {
     expect(newestKnown('0.59.0', cli, change)).toBe(to)
     // What the project has already is there, whatever the CLI is.
     expect(newestKnown('1.2.0', cli, change)).toBe('1.2.0')
+  })
+
+  it('the CLI that decides is the one that runs', () => {
+    const { version } = JSON.parse(readFileSync(join(import.meta.dirname, '../../package.json'), 'utf8')) as { version: string }
+    expect(NEWEST).toBe(newestKnown('0.59.0', version, newestChange()))
   })
 
   it('--json has the command in a field of its own', () => {

@@ -192,16 +192,16 @@ describe('auditDir', () => {
     return { go, waits, calls: () => calls }
   }
 
-  it('retries an outage once, then reads the second answer', () => {
-    const d = drive(outage, clean)
+  it('asks again after an outage, and reads the third answer', () => {
+    const d = drive(outage, outage, clean)
     expect(d.go()).toEqual([])
-    expect(d.waits).toEqual([5000])
+    expect(d.waits).toEqual([5000, 15_000])
   })
 
-  it('gives up after the second outage', () => {
-    const d = drive(outage, outage, clean)
+  it('gives up after the third outage', () => {
+    const d = drive(outage, outage, outage, clean)
     expect(d.go).toThrow(AuditDidNotRun)
-    expect(d.calls()).toBe(2)
+    expect(d.calls()).toBe(3)
   })
 
   it('does not retry a failure a re-run cannot clear', () => {
@@ -470,7 +470,7 @@ describe('the gate against a registry that answers wrongly', () => {
     const child = spawn('node', ['-e', SERVER, JSON.stringify(ANSWERS)])
     server = child
     const port = await new Promise<string>((ready) => child.stdout.once('data', (d) => ready(String(d).trim())))
-    // Together: an outage row waits for its retry, so in turn they take 25 s.
+    // Together: an outage row waits 20 s for its retries.
     const same = commit(project('same', ['parse5']))
     const changed = commit(project('changed', ['joi']))
     writeFileSync(join(changed, 'bun.lock'), readFileSync(join(same, 'bun.lock')))
@@ -540,7 +540,8 @@ describe('the CLI mode switch the Release Build step reads', () => {
 describe('the strict invocation is the release\'s, at every call site', () => {
   const STRICT = 'bun scripts/audit-new-advisories.ts --level high'
 
-  it('release.yml runs it, bare, in both publishing jobs', () => {
+  // `resume-publish` runs it too, and decides on its verdict (`release-order.test.ts`).
+  it('release.yml runs it, bare, in both jobs that publish their own commit', () => {
     const runs = Object.values(workflow('release.yml'))
       .flatMap(stepsOf)
       .filter((s) => s.name === 'Reject high-severity dependency advisories before publishing')
