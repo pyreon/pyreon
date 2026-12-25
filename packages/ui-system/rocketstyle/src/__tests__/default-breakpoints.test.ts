@@ -9,9 +9,11 @@ import '@pyreon/unistyle'
 import rocketstyle from '../init'
 
 let cleanup: () => void
+
 beforeAll(() => {
   cleanup = initTestConfig()
 })
+
 afterAll(() => cleanup())
 
 const makeGrid = (): any =>

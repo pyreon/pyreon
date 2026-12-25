@@ -285,6 +285,11 @@ export const getParamsTheme = (
   const isDefault = isEmpty(appTheme.breakpoints)
   const isSingle = (v: unknown): boolean =>
     isObj(v) ? isDefault && !order.some((bp) => bp in v) : !Array.isArray(v)
+  const at = (v: unknown, i: number): unknown => {
+    if (!isSingle(v)) return valueAt(v, order, i)
+
+    return i === 0 ? v : undefined
+  }
 
   if (order.length === 0 || keys.every((k) => isSingle(values[k]))) {
     for (const k of keys) mergeTheme(out, map(k, values[k]), appTheme)
@@ -293,8 +298,7 @@ export const getParamsTheme = (
     // breakpoint a later param wins, as later declarations in one media rule.
     order.forEach((bp, i) => {
       for (const k of keys) {
-        const value = values[k]
-        const v = isSingle(value) ? (i === 0 ? value : undefined) : valueAt(value, order, i)
+        const v = at(values[k], i)
         if (v != null) mergeTheme(out, atBreakpoint(map(k, v), bp), appTheme)
       }
     })

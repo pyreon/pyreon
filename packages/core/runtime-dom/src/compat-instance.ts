@@ -50,7 +50,7 @@ import {
 } from '@pyreon/reactivity/internal'
 import { isCapture, startSelect } from './compat-dom'
 import { type Field, keepField, shows, writeProp } from './compat-field'
-import { COMPONENT, EMPTY, FOREIGN, HOST, kindOf, LIST, listOf, rootKids, TEXT } from './compat-kind'
+import { COMPONENT, EMPTY, FOREIGN, holdsMatch, HOST, kindOf, LIST, listOf, rootKids, TEXT } from './compat-kind'
 import { EVENT_RE, Holes, isPlain, isSame, newest, raw } from './compat-props'
 import { endHooks, endRun, run, startHooks } from './compat-run'
 import { type HydrateWalk, keepsItself, type LiveFragment } from './live-fragment'
@@ -761,14 +761,6 @@ function detach(s: Slot): void {
 /** A VNode by its class, as a signal of the Preact layer is: a value that can also be shown. */
 const isValue = (v: object): boolean => _isVNode(v) && !Object.hasOwn(v, 'type') && !keepsItself(v)
 
-/** Whether `<Switch>` finds a `<Match>` in it, also in a list or a fragment. Each of them has its own live position. */
-function holdsMatch(v: unknown): boolean {
-  if (Array.isArray(v)) return v.some(holdsMatch)
-  if (!_isVNode(v) || keepsItself(v)) return false
-
-  return v.type === Match || (v.type === Fragment && (holdsMatch(v.children) || holdsMatch(v.props.children)))
-}
-
 /** Children (and elements in props) of a Pyreon component stay live positions. */
 function convert(s: Slot, path: string, v: unknown): unknown {
   const holes = s.h!
@@ -782,15 +774,12 @@ function convert(s: Slot, path: string, v: unknown): unknown {
     if (!shown) return v
     if (holdsMatch(v)) return v.map((c, i) => convert(s, `${path}.${i}`, c))
   } else if (!_isVNodeLike(v) || (!shown && isValue(v))) return v
-  else if (_isVNode(v) && v.type === Match) {
-    const { props } = v
-    return { ...v, props: { ...props, children: convert(s, `children.${path}`, props.children) } }
-  } else if (_isVNode(v) && shown && holdsMatch(v)) {
+  else if (_isVNode(v) && (v.type === Match || (shown && holdsMatch(v)))) {
     const { children, props } = v
     return {
       ...v,
-      children: children.map((c, i) => convert(s, `${path}.${i}`, c) as VNodeChild),
-      props: { ...props, children: convert(s, `${path}.children`, props.children) },
+      children: children.map((c, i) => convert(s, `children.${path}.${i}`, c) as VNodeChild),
+      props: { ...props, children: convert(s, `children.${path}`, props.children) },
     }
   }
   const hole = holes.at[path]

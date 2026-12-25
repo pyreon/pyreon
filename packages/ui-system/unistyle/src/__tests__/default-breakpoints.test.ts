@@ -35,9 +35,11 @@ const WITHOUT: [string, Record<string, unknown> | undefined][] = [
 ]
 
 let warn: ReturnType<typeof vi.spyOn>
+
 beforeEach(() => {
   warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
 })
+
 afterEach(() => {
   warn.mockRestore()
   vi.unstubAllEnvs()

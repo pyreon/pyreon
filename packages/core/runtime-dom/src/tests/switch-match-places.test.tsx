@@ -23,7 +23,7 @@ function compile(children: string, ssr: boolean): () => core.VNodeChild {
   const names = Object.keys(RUNTIME)
   // A name of the runtime that the compiler uses and nobody exports would be `undefined` here.
   for (const [, list] of code.matchAll(/^import\s*\{([^}]*)\}/gm))
-    for (const name of list!.split(',').map((one) => one.trim())) if (name && !names.includes(name)) throw new Error(`No ${name}`)
+    {for (const name of list!.split(',').map((one) => one.trim())) if (name && !names.includes(name)) throw new Error(`No ${name}`)}
   const body = transformSync(code.replace(/^import[^\n]*\n/gm, ''), {
     loader: 'jsx',
     jsx: 'transform',
@@ -36,6 +36,7 @@ function compile(children: string, ssr: boolean): () => core.VNodeChild {
 
 const tab = (id: string) => `<Match when={() => active() === '${id}'}><b>${id}</b></Match>`
 const mapped = '{tabs().map((id) => <Match when={() => active() === id}><b>{id}</b></Match>)}'
+
 const shapes: Record<string, string> = {
   'direct children': tab('a') + tab('b') + tab('c'),
   'a list': mapped,
@@ -49,12 +50,14 @@ const shapes: Record<string, string> = {
 }
 
 const cleanups: (() => void)[] = []
+
 const root = () => {
   const el = document.body.appendChild(document.createElement('div'))
   cleanups.push(() => el.remove())
 
   return el
 }
+
 afterEach(() => {
   for (const cleanup of cleanups.splice(0).reverse()) cleanup()
   active.set('b')
