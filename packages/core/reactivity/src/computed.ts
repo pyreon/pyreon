@@ -674,9 +674,9 @@ function isSamePrimitive(prev: unknown, next: unknown): boolean {
 }
 
 /**
- * @internal A `const` made from props that the compiler evaluates once per
- * change, for all rows that read it. The first evaluation runs here: what it
- * throws is thrown where the `const` stands, as in plain code.
+ * A `const` made from props that the compiler evaluates once per change, for
+ * all rows that read it. The first evaluation runs here: what it throws is
+ * thrown where the `const` stands, as in plain code.
  */
 export function _propConst<T>(fn: () => T): Computed<T> {
   let thrown: { error: unknown } | undefined
