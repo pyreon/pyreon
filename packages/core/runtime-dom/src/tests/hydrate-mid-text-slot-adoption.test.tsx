@@ -337,7 +337,7 @@ const App = () => (
     const text = host.innerHTML.replace(/<!--[^>]*-->/g, '')
     expect(text).toBe('<ul class="rows"><li class="r">Item a!<b></b></li><li class="r">Item b!<b></b></li><li class="r">Item c!<b></b></li></ul>')
     expect(retained(before, host)).toBe(before.length)
-    expect(counts['runtime.tpl.adoptPlanReplay'] ?? 0).toBe(0)
+    expect(counts['runtime.tpl.adoptSameShape'] ?? 0).toBe(0)
     expect((counts['runtime.tpl.adopt'] ?? 0) + (counts['runtime.mountFor.hydrateAdopt'] ?? 0)).toBeGreaterThan(0)
     dispose()
   })

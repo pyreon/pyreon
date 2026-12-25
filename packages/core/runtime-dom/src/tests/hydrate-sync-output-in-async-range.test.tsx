@@ -18,8 +18,8 @@
  *  - the compiled path: a REAL `transformJSX` client tree whose component
  *    child is a mount hole, and a compiled component whose root is a `_tpl`;
  *  - a client output that claims less than the range: the unclaimed server
- *    node is swept, siblings untouched; a `null` output leaves the range
- *    standing and still hydrates the siblings; unmount removes the markers.
+ *    node is swept, siblings untouched; a `null` output leaves nothing of the
+ *    range and still hydrates the siblings; unmount removes the markers.
  *
  * Bisect (recorded in the PR): removing the sync-range branch in
  * `hydrateComponent` fails every adoption spec with a `tag` mismatch
@@ -168,15 +168,15 @@ describe('sync client output over an async server range', () => {
     expect(host.querySelector('p')).toBe(p)
   })
 
-  it('a null client output leaves the range standing and still hydrates the siblings', () => {
+  it('a null client output leaves nothing of the range and still hydrates the siblings', () => {
     const host = container('<div><!--$pas--><b>server</b><!--$pae--><p>after</p></div>')
     const p = host.querySelector('p')!
     const Comp = (): VNodeChild => null
     let clicks = 0
     hydrateRoot(host, h('div', null, h(Comp, null), h('p', { onClick: () => clicks++ }, 'after')))
 
-    expect(mismatches).toEqual([])
-    expect(host.querySelector('b')?.textContent).toBe('server')
+    expect(mismatches).toEqual(['tag: expected , got b at root > div'])
+    expect(host.querySelector('b')).toBeNull()
     expect(host.querySelector('p')).toBe(p)
     ;(p as HTMLElement).click()
     expect(clicks).toBe(1)

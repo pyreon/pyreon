@@ -280,7 +280,13 @@ A compiled template leaves an element empty when its only child is a value the c
 
 #### Hydration Mismatch Handling
 
-When the server-rendered DOM does not match the client VNode tree, Pyreon falls back to a fresh `mountChild` call for the mismatched subtree. This means hydration is self-healing -- it always produces a correct result, though with a performance cost for the mismatched portion.
+When the server's HTML is not what the client renders, Pyreon reports the difference and corrects it node by node: what fits stays (the element, its text, what a visitor typed), what the server did not have is created, and what the client does not render is removed. A compiled template that differs is replaced as a whole.
+
+Every element, row of a list, accessor (`{() => …}`) and async component has bounds of its own. A difference inside one never touches what stands beside it.
+
+An attribute that only the server sent stays, and a different attribute is not reported.
+
+Two things keep the server's content although the client did not render it: a component that threw without an `<ErrorBoundary>` around it, and one that is still loading. The content stays until the component is there or the part of the page it is in renders again. An `async` component in a place where the server rendered something else keeps that content until then too, also when it has loaded.
 
 Common causes of hydration mismatches:
 
@@ -288,6 +294,24 @@ Common causes of hydration mismatches:
 - **Browser-specific APIs** (e.g., `window.innerWidth`) used during render.
 - **Random values** or UUIDs generated during render.
 - **Conditional rendering** based on client-only state.
+
+#### An element that a script fills
+
+An element that the client renders without children is empty after hydration, as it is after a client-side navigation. What a script put into it before hydration (a map, a widget, a page of its own with `hydrateRoot`) is removed and reported.
+
+Fill it in a `ref`, or in the `onMount` of the component that renders it. Both run after the element was emptied, and what they put in stays:
+
+```tsx
+<div ref={(el) => el && startMap(el)} />
+```
+
+If the content has to be there before, say that the page does not know it. Hydration then leaves the element alone:
+
+```tsx
+<div id="map" dangerouslySetInnerHTML={{ __html: '' }} />
+```
+
+Not emptied are a custom element (a name with a dash, which fills itself), a `<textarea>` (its text is its value), an element with `contenteditable` and what is in it (a visitor may have written there), `<html>`, `<head>`, `<body>` and the container that you hydrate. In a compiled element without children, one text with nothing beside it stays too, and is not reported.
 
 ### Hydration Debug
 
@@ -353,7 +377,7 @@ The hook fires on every hydration mismatch (in addition to the dev-mode console 
 
 Most JSX compiles to `_tpl` templates that adopt the server's DOM in place. In development, a compiled template reports what it corrects with the same message and handler payload as `h()` content: text it rewrites (`root > p > text` for a static child, `> reactive` for a bound one), and an element it cannot adopt because the server rendered a different tag or text there (the first difference, as `tag` or `text`). The rule is that a mismatch is reported exactly when hydration changes what the server rendered. A value the server already rendered is never reported, and any rewrite is, whitespace-only included, as on the `h()` path. Attribute differences are not reported on either path.
 
-These compiled-path reports are development-only, so they cost production bundles nothing. In production, `onHydrationMismatch` still receives `h()`-path mismatches but not compiled-template ones.
+These compiled-path reports are development-only, so they cost production bundles nothing. So are the ones for a text in a row of an `h()` list. In production, `onHydrationMismatch` still receives every other `h()`-path mismatch.
 
 ## Template Cloning
 
