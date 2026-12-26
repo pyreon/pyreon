@@ -2185,7 +2185,7 @@ import { startClient } from '@pyreon/zero/client'
 startClient({ routes })
 ```
 
-`startClient` auto-detects whether to hydrate (SSR-rendered HTML present) or mount fresh (SPA). It also reads the Vite-injected `__ZERO_BASE__` so the router prefix matches the SSR/build output. With fs-router, never pass `layout` to `startClient`. For apps with [islands-only pages](#islands-only-pages-export-const-hydrate-islands), `startClientLazy` from `@pyreon/zero/client-lazy` takes `routes` as a loader so the app never downloads on those pages.
+`startClient` auto-detects whether to hydrate (SSR-rendered HTML present) or mount fresh (SPA). A page that came without its loader data keeps the server's HTML on screen until the browser has loaded the data, and hydrates then. It also reads the Vite-injected `__ZERO_BASE__` so the router prefix matches the SSR/build output. With fs-router, never pass `layout` to `startClient`. For apps with [islands-only pages](#islands-only-pages-export-const-hydrate-islands), `startClientLazy` from `@pyreon/zero/client-lazy` takes `routes` as a loader so the app never downloads on those pages.
 
 ### `zero preview`
 

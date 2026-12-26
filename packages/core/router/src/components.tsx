@@ -9,9 +9,10 @@ import {
   useContext,
 } from '@pyreon/core'
 import { _appComponent, _readServerFallback, _showsChildren, createErrorBoundary } from '@pyreon/core/internal'
-import { computed, isClient, signal } from '@pyreon/reactivity'
+import { computed, isClient, signal, untrack } from '@pyreon/reactivity'
 import { announceRouteChange } from './announcer'
 import { createLoaderDataCell, LoaderDataContext, type LoaderDataCell } from './loader'
+import { hasLoader } from './loader-data-store'
 import { _setDefaultChromeLayout, sameParams } from './match'
 import { isLazy, RouterContext, RouterTabContext, setActiveRouter } from './router'
 import type { LazyComponent, ResolvedRoute, RouteRecord, Router, RouterInstance } from './types'
@@ -127,17 +128,11 @@ interface DepthEntry {
    */
   route: ResolvedRoute
   /**
-   * This depth's record's OWN loader data (only when the record carries a
-   * loader; `undefined` otherwise). Compared in `equals` for non-leaf depths
-   * so a parameterised parent LAYOUT with its own loader re-emits — and thus
-   * re-mounts, re-reading `useLoaderData()` in its body — when its data
-   * changes across a child navigation (`/users/42/… → /users/99/…`). A
-   * loader-LESS layout (the common chrome/sidebar case) keeps `loaderData`
-   * `undefined` on both sides → still mounts once (preserves the layout-
-   * persistence win). Read inside the computed so it tracks the `currentRoute`
-   * / `_loadingSignal` deps already subscribed above.
+   * What the route shows for what its OWN loader came to (`viewOf`). `equals`
+   * compares it with what is on screen: the page and its error page cannot
+   * become one another in place, but data that changes arrives in place.
    */
-  loaderData: unknown
+  view: LoaderView
   /**
    * This depth's loader cache key (`loaderKey`, else path + params);
    * `undefined` for a loader-less record. A different key is a different
@@ -147,17 +142,34 @@ interface DepthEntry {
   loaderKey: string | undefined
 }
 
+type LoaderView = 'page' | 'error' | undefined
+
+/**
+ * What a route shows for what its loader came to (#5408): its page, or its
+ * `errorComponent` when the loader failed. `undefined`: it has not answered
+ * for `route` (a navigation writes the next page's answer before the route
+ * switches), so what is on screen stays.
+ */
+function viewOf(router: RouterInstance, rec: RouteRecord, route: ResolvedRoute): LoaderView {
+  const key = router._loaderDataKeys.get(rec)
+  if (key === undefined || key !== router._loaderKeyOf(rec, route)) return undefined
+
+  return router._loaderData.has(rec) || !rec.errorComponent ? 'page' : 'error'
+}
+
 /**
  * What is on screen at one depth. `equals` consults it: a route error boundary
- * showing its fallback must be remounted to recover, and an error page that
- * stood in for missing loader data cannot turn into the page in place.
+ * showing its fallback must be remounted to recover, and so must a view that
+ * its loader's answer is not for.
  */
 interface ViewState {
   cell: LoaderDataCell
   /** The route's error boundary is showing its `errorComponent`. */
   boundaryErrored: boolean
-  /** The route rendered its `errorComponent` while the loader data was missing. */
-  needsRemountForData: boolean
+  /** `undefined` while the loader has not answered: the `pendingComponent` gives way by itself. */
+  view: LoaderView
+  /** `viewOf` for the route on screen now. */
+  answer: () => LoaderView
 }
 
 function createViewState(
@@ -177,21 +189,18 @@ function createViewState(
     // a revalidation / SWR refresh (`_loadingSignal` ticks).
     router._loadingSignal()
     const r = routeOf()
-    if (r.matched[depth] === rec && (!isLeaf || sameParams(r.params, rendered.params))) {
-      // The stored value must have been loaded for the route on screen: a
-      // navigation writes the next page's data BEFORE the route switches (a
-      // View Transition defers the switch), and a tick in that window must
-      // not hand it to this page.
-      const loadedFor = router._loaderDataKeys.get(rec)
-      if (loadedFor === undefined || loadedFor === router._loaderKeyOf(rec, r)) {
-        last = router._loaderData.get(rec)
-      }
+    // The stored value must have been loaded for the route on screen (`viewOf`):
+    // a navigation writes the next page's data BEFORE the route switches (a
+    // View Transition defers the switch), and a tick in that window must not
+    // hand it to this page.
+    if (r.matched[depth] === rec && (!isLeaf || sameParams(r.params, rendered.params)) && viewOf(router, rec, r)) {
+      last = router._loaderData.get(rec)
     }
 
     return last
   })
 
-  return { cell, boundaryErrored: false, needsRemountForData: false }
+  return { cell, boundaryErrored: false, view: undefined, answer: () => viewOf(router, rec, routeOf()) }
 }
 
 /**
@@ -200,7 +209,7 @@ function createViewState(
  * unchanged. Only the query or the hash moving never remounts, and loader data
  * that changes under the same key arrives in place (`useLoaderData()` is an
  * accessor). Two exceptions remount: a route error boundary showing its
- * fallback (so it recovers), and an error page that stood in for missing data.
+ * fallback (so it recovers), and a loader's answer that needs another view.
  */
 function sameDepth(a: DepthEntry, b: DepthEntry, depth: number, shown: ViewState | null): boolean {
   if (a.rec !== b.rec || a.comp !== b.comp || a.errored !== b.errored) return false
@@ -210,9 +219,8 @@ function sameDepth(a: DepthEntry, b: DepthEntry, depth: number, shown: ViewState
   const isLeaf = depth >= b.route.matched.length - 1
   if (isLeaf && !sameParams(a.route.params, b.route.params)) return false
   if (a.loaderKey !== b.loaderKey) return false
-  // The error page that stood in for missing data cannot become the page in
-  // place: remount once the data the shown subtree lacked has arrived.
-  return !(shown?.needsRemountForData && b.loaderData !== undefined)
+
+  return !b.view || !shown?.view || shown.view === b.view
 }
 
 const RouterView: ComponentFn<RouterViewProps> = (props) => {
@@ -246,8 +254,9 @@ const RouterView: ComponentFn<RouterViewProps> = (props) => {
   // Arm the initial navigation's guard pipeline BEFORE the first render reads
   // the route, so a guarded deep link renders nothing until its guards approve
   // it (idempotent — a host that already awaited `preload`/`isReady` finds it
-  // settled and the first render is unchanged).
-  void router._startInitialNavigation?.()
+  // settled and the first render is unchanged). In a browser it also loads the
+  // data that the first page came without.
+  void router._loadFirst?.()
 
   // Root-only, client-only route announcer (a11y — WAI-ARIA / Next.js-style):
   // tell screen-reader users the page changed on each navigation. Registered
@@ -303,7 +312,7 @@ const RouterView: ComponentFn<RouterViewProps> = (props) => {
       // Initial navigation pending or not approved: render nothing.
       const rec = router._initialGate?.() ? null : (route.matched[depth] ?? null)
       if (!rec) {
-        return { rec: null, comp: null, errored: false, route, loaderData: undefined, loaderKey: undefined }
+        return { rec: null, comp: null, errored: false, route, view: undefined, loaderKey: undefined }
       }
       // A revalidation / SWR refresh writes loader data outside a navigation
       // and ticks `_loadingSignal` (+1 then -1, balanced) to wake readers.
@@ -312,17 +321,12 @@ const RouterView: ComponentFn<RouterViewProps> = (props) => {
       // good, an HMR swap): re-emit with `comp` set. Never the loading
       // counter, which counts navigations in flight (#5109).
       router._viewTick()
-      // This depth's OWN loader data (undefined for a loader-less layout).
-      // `_loaderData` is written by `runBlockingLoaders` BEFORE `commitNavigation`
-      // flips `currentRoute`, and bumps `_loadingSignal` on async settle — both
-      // subscribed above — so this read reflects the latest data and `equals`
-      // re-emits a loader-bearing parent layout when its data changes.
-      const hasLoader = Boolean(rec.loader || rec.serverLoader || rec.hasServerLoader)
-      const loaderData = hasLoader ? router._loaderData.get(rec) : undefined
+      const loads = (globalThis as { __PYREON_ROUTER_LOADERS__?: boolean }).__PYREON_ROUTER_LOADERS__ !== false && hasLoader(rec)
+      const view = loads ? viewOf(router, rec, route) : undefined
       // The MOUNT key, not the cache key: the search is not part of it, so a
       // query-only navigation keeps the page and its data arrives in place.
-      const loaderKey = hasLoader ? router._loaderMountKeyOf(rec, route) : undefined
-      const base = { rec, route, loaderData, loaderKey }
+      const loaderKey = loads ? router._loaderMountKeyOf(rec, route) : undefined
+      const base = { rec, route, view, loaderKey }
       if (router._erroredChunks.has(rec)) return { ...base, comp: null, errored: true }
       const cached = router._componentCache.get(rec)
       if (cached) return { ...base, comp: cached, errored: false }
@@ -499,21 +503,8 @@ function renderWithLoader(
   routeProps: RouteProps,
   state: ViewState,
 ): VNodeChild {
-
-  // Phase 5 — server-loader records carry data too (`serverLoader` is the
-  // fn on the server graph; `hasServerLoader` is the client marker). Pre-
-  // fix BOTH gates below checked only `record.loader`, so a server-loader
-  // route rendered WITHOUT the LoaderDataProvider — useLoaderData() read
-  // the context default (undefined) even though preload had populated
-  // router._loaderData and the hydration blob carried the value. ONE
-  // predicate for both branches so they can't drift again (the
-  // errorComponent branch is the one EVERY zero route takes — fs-router
-  // attaches a default errorComponent — and it was missed first).
-  // With loaders compiled out this folds to false, which drops the whole
-  // loader render path (renderLoaderContent, PendingLoader, the provider).
-  const carriesLoaderData =
-    (globalThis as { __PYREON_ROUTER_LOADERS__?: boolean }).__PYREON_ROUTER_LOADERS__ !== false &&
-    (Boolean(record.loader) || Boolean(record.serverLoader) || record.hasServerLoader === true)
+  // With loaders compiled out this is `false`, which drops the loader render path from both branches below.
+  const loads = (globalThis as { __PYREON_ROUTER_LOADERS__?: boolean }).__PYREON_ROUTER_LOADERS__ !== false && hasLoader(record)
 
   // If route has an error component, wrap rendering in error boundary
   if (record.errorComponent) {
@@ -531,13 +522,13 @@ function renderWithLoader(
 
         return given(record.errorComponent!, withError(routeProps, error as Error, recover))
       },
-      children: carriesLoaderData
+      children: loads
         ? renderLoaderContent(router, record, Comp, routeProps, state)
         : given(Comp, routeProps),
     })
   }
 
-  if (!carriesLoaderData) {
+  if (!loads) {
     return given(Comp, routeProps)
   }
 
@@ -563,6 +554,7 @@ function withError(
   }
 }
 
+/** A route with a loader: its page or its error page, and until the loader has answered its `pendingComponent`. */
 function renderLoaderContent(
   router: RouterInstance,
   record: RouteRecord,
@@ -570,122 +562,59 @@ function renderLoaderContent(
   routeProps: RouteProps,
   state: ViewState,
 ): VNodeChild {
-  const data = router._loaderData.get(record)
+  const show = (view: LoaderView): VNodeChild => {
+    state.view = view
 
-  if (data !== undefined) {
-    return h(LoaderDataProvider, { cell: state.cell, children: given(Comp, routeProps) })
+    return view === 'error'
+      ? given(record.errorComponent!, routeProps)
+      : h(LoaderDataProvider, { cell: state.cell, children: given(Comp, routeProps) })
   }
+  const view = untrack(state.answer)
+  // Not answered, and the page shows all the same: with the data of another
+  // address while it loads again (`staleWhileRevalidate`), and on a server that
+  // ran no loaders, where it is all there is to send.
+  if (view || router._loaderData.has(record) || !(isClient || record.pendingComponent)) return show(view ?? 'page')
 
-  // Data not yet available — show pending component if configured
-  if (record.pendingComponent) {
-    return h(PendingLoader as unknown as ComponentFn, {
-      router,
-      record,
-      Comp,
-      routeProps,
-      cell: state.cell,
+  /**
+   * The first page until its loader has answered: the `pendingComponent`, after
+   * `pendingMs` and then for at least `pendingMinMs`; nothing when there is none.
+   */
+  const PendingLoader: ComponentFn = () => {
+    const { pendingComponent, pendingMs = 0, pendingMinMs = 200 } = record
+    const isShown = signal(false)
+    const isHeld = signal(true)
+    let timer: ReturnType<typeof setTimeout> | undefined
+
+    const appear = (): void => {
+      isShown.set(true)
+      timer = setTimeout(() => isHeld.set(false), pendingMinMs)
+    }
+    if (pendingComponent) {
+      if (pendingMs === 0) appear()
+      else timer = setTimeout(appear, pendingMs)
+    }
+    onUnmount(() => clearTimeout(timer))
+
+    // One value, so that what it shows is built once, however often the router wakes this.
+    let last: LoaderView
+    const now = computed(() => {
+      router._loadingSignal()
+      const isPending = isShown()
+      if (!isPending || !isHeld()) last ??= state.answer()
+      // Also after a navigation that came to nothing: it went first.
+      if (!last) void router._loadFirst()
+
+      return last ?? isPending
     })
-  }
 
-  // No data and no pending component: the error page stands in, and cannot
-  // turn into the page in place when the data arrives.
-  if (record.errorComponent) {
-    state.needsRemountForData = true
-    return given(record.errorComponent, routeProps)
-  }
+    return () => {
+      const shown = now()
 
-  return h(LoaderDataProvider, { cell: state.cell, children: given(Comp, routeProps) })
-}
-
-/**
- * Signal-based pending component with timing control.
- *
- * State machine: hidden → pending → ready
- * - hidden: initial state, nothing shown (lasts pendingMs)
- * - pending: pendingComponent shown (lasts at least pendingMinMs)
- * - ready: real component shown (loader data arrived + minTime elapsed)
- */
-function PendingLoader(props: {
-  router: RouterInstance
-  record: RouteRecord
-  Comp: ComponentFn
-  routeProps: RouteProps
-  cell: LoaderDataCell
-}): VNodeChild {
-  const { router, record, Comp, routeProps, cell } = props
-  const pendingMs = record.pendingMs ?? 0
-  const pendingMinMs = record.pendingMinMs ?? 200
-
-  type Phase = 'hidden' | 'pending' | 'ready'
-  const phase = signal<Phase>(pendingMs === 0 ? 'pending' : 'hidden')
-
-  let pendingTimer: ReturnType<typeof setTimeout> | null = null
-  let minTimer: ReturnType<typeof setTimeout> | null = null
-  let minTimeElapsed = pendingMs === 0 ? false : true // if no delay, minTime matters
-  let dataReady = false
-
-  if (pendingMs === 0) {
-    // Show pending immediately, start minTime countdown
-    minTimeElapsed = false
-    minTimer = setTimeout(() => {
-      minTimeElapsed = true
-      minTimer = null
-      if (dataReady) phase.set('ready')
-    }, pendingMinMs)
-  } else {
-    // Delay before showing pending
-    pendingTimer = setTimeout(() => {
-      pendingTimer = null
-      if (dataReady) {
-        // Data arrived during delay — skip pending entirely
-        phase.set('ready')
-      } else {
-        phase.set('pending')
-        minTimeElapsed = false
-        minTimer = setTimeout(() => {
-          minTimeElapsed = true
-          minTimer = null
-          if (dataReady) phase.set('ready')
-        }, pendingMinMs)
-      }
-    }, pendingMs)
-  }
-
-  // Watch for loader data arrival
-  const checkData = () => {
-    const data = router._loaderData.get(record)
-    if (data !== undefined) {
-      dataReady = true
-      if (phase.peek() === 'hidden') {
-        // Data arrived before pendingMs — skip pending, go straight to ready
-        if (pendingTimer) { clearTimeout(pendingTimer); pendingTimer = null }
-        phase.set('ready')
-      } else if (minTimeElapsed) {
-        phase.set('ready')
-      }
-      // else: pending is showing but minTime hasn't elapsed — wait for minTimer
+      return shown === true ? given(pendingComponent!, routeProps) : shown && show(shown)
     }
   }
 
-  // Poll via loadingSignal reactivity — re-checks when navigation completes
-  // This runs inside the reactive accessor below
-
-  onUnmount(() => {
-    if (pendingTimer) clearTimeout(pendingTimer)
-    if (minTimer) clearTimeout(minTimer)
-  })
-
-  return (() => {
-    // Track router's loading signal to re-run when loader completes
-    router._loadingSignal()
-    checkData()
-
-    const p = phase()
-    if (p === 'hidden') return null
-    if (p === 'pending') return given(record.pendingComponent!, routeProps)
-    // ready
-    return h(LoaderDataProvider, { cell, children: given(Comp, routeProps) })
-  })
+  return h(PendingLoader, null)
 }
 
 /**

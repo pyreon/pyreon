@@ -11,6 +11,7 @@ import { batch, effect, registerReset, resetScope, resetSignal, setErrorHandler,
 import { mount } from '@pyreon/runtime-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createRouter, notFound, prefetchLoaderData, redirect, RouterProvider, RouterView, useLoaderData, useMiddlewareData } from '../index'
+import { setLoaderData } from '../loader-data-store'
 import { serverData } from '../server-data'
 import type { NavigationGuard, ResolvedRoute, RouteRecord, RouterInstance, RouterOptions } from '../types'
 
@@ -446,10 +447,10 @@ describe('the load of the page after a reset is a first load', () => {
       const fail = (): void => {
         if (down) throw new Error('the server is down')
       }
-      const router = make({
+      const router: RouterInstance = make({
         onError,
         initialEntries: ['/news'],
-        serverData: { _fetch: async () => (fail(), { action: 'continue' }) } as never,
+        serverData: { _fetch: async (_: unknown, { to }: { to: ResolvedRoute }) => (fail(), setLoaderData(router, to.matched[0]!, to, 1), { action: 'continue' }) } as never,
         routes: [...routes(), { path: '/news', component: () => 'news', ...(guard ? {} : { hasServerLoader: true }) }],
       })
       router.beforeEach(() => {

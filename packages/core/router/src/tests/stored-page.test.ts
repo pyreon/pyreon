@@ -7,6 +7,7 @@ import { hydrateRoot, mount } from '@pyreon/runtime-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRouter, defineSearch, lazySearch, type Router, type RouteRecord, type RouteSearch, RouterProvider, RouterView, useLoaderData, useRoute, useSearch } from '../index'
 import { _hydrateStored, _otherQuery, _storedQuery } from '../stored-page'
+import { hydrateLoaderData } from '../loader'
 import type { RouterInstance } from '../types'
 
 const Page = () => null
@@ -152,6 +153,8 @@ describe('_hydrateStored: the browser at another address than the page was rende
     const app = h(RouterProvider, { router }, h(RouterView, null))
     const other = _otherQuery()
     const hydrate = () => hydrateRoot(container, app)
+    // The client puts the data in place itself for a page of this address.
+    if (other === null) hydrateLoaderData(router as RouterInstance, data)
     cleanup = other === null ? hydrate() : _hydrateStored(router as RouterInstance, other, data, hydrate)
     if (cleanup === null) {
       container.replaceChildren()
@@ -232,7 +235,6 @@ describe('_hydrateStored: the browser at another address than the page was rende
   ])('hydrates a page that %s at once', async (_, stated) => {
     const { container, node } = open('/list?page=3', stated, '3 - rows of 3', { '/list': 'rows of 3' })
     expect(_otherQuery()).toBeNull()
-    // zero's client puts the data in place itself for such a page.
     expect(router!.currentRoute().query).toEqual({ page: '3' })
     await settle(10)
 

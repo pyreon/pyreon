@@ -86,8 +86,8 @@ async function runChainLoaders(r: RouterInstance, path: string, request: Request
             if (process.env.NODE_ENV !== 'production') markLoaderError(err, rec.path)
             throw err
           }
+          // It has answered, with nothing: a layout of its own shows around the not-found page.
           notFoundThrown = true
-          return
         }
         if (alive() && mayStorePrefetched(r, rec, resolved)) setLoaderData(r, rec, resolved, data)
       }),
