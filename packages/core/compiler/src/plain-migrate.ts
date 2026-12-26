@@ -343,9 +343,8 @@ export function migrateToPlain(code: string, filename = 'input.tsx'): MigrateToP
   // to `let n = state(0)` while the closure kept `n.set(n.peek() + 1)` — a
   // runtime crash. Every statement list therefore registers its declarations
   // before its statements are walked — and a candidate referenced ABOVE its
-  // declaration is declined (`forward-reference`): the plain transform resolves
-  // a name at its declaration too, so it would compile such a reference as a
-  // plain variable and leave `n = …` assigning to the signal.
+  // declaration is declined (`forward-reference`). The plain transform compiles
+  // such a reference like any other; the codemod does not convert it yet.
   /** Candidates created by `hoistBlock`, by declarator — the walk reuses them. */
   const hoisted = new Map<N, Candidate>()
 

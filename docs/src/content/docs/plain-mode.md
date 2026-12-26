@@ -166,6 +166,8 @@ All three compile to the bare signal — no wrapper, no copy. `signalOf(x)` stay
 - **`for (x of …)` heads writing state** — use a local loop variable and assign once.
 - **Rest inside a nested props pattern, computed props keys, and a default on a nested props object** — they have no live form; take `props` and read directly.
 - **A default with `await`, or one that reads a name declared after it** (`{ a = b, b }`): the destructuring stays as you wrote it, so its props are read once.
+- **`const { a } = props` below a function that reads `a`**: it stays as you wrote it too. Destructure at the start of the component.
+- **An early return above a state that a function further up uses** (`const add = () => { count++ }`, then `if (loading) return …`, then `let count = state(0)`): the condition is checked once. Declare the state above the condition.
 - **Assigning to `derived`, to props, or to imported state** (directly or through destructuring).
 
 These are compiler warnings, printed in the Vite terminal. The
