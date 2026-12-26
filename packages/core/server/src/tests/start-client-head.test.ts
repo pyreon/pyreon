@@ -210,6 +210,30 @@ describe('useHead in an app that startClient started', () => {
     expect(metas()).toEqual([])
   })
 
+  it('two heads set attributes of <html>: each changes and takes away only its own', async () => {
+    const lang = signal<string | undefined>('cs')
+    const theme = signal('dark')
+    const shown = signal(true)
+    const Inside = sets(() => ({ htmlAttrs: lang() ? { lang: lang() as string, 'data-in': 'yes' } : {} }))
+    const Outside = sets(() => ({ htmlAttrs: { class: theme(), 'data-theme': theme() } }))
+    const { stop } = await start(() => [h(HeadProvider, null, h(Inside, null)), () => (shown() ? h(Outside, null) : null)])
+    const html = document.documentElement
+    const all = () => ['lang', 'data-in', 'class', 'data-theme'].map((name) => html.getAttribute(name))
+    expect(all()).toEqual(['cs', 'yes', 'dark', 'dark'])
+    lang.set('de')
+    expect(all()).toEqual(['de', 'yes', 'dark', 'dark'])
+    theme.set('light')
+    expect(all()).toEqual(['de', 'yes', 'light', 'light'])
+    lang.set(undefined)
+    expect(all()).toEqual([null, null, 'light', 'light'])
+    lang.set('cs')
+    shown.set(false)
+    expect(all()).toEqual(['cs', 'yes', null, null])
+    stop()
+    expect(all()).toEqual([null, null, null, null])
+    expect(html.getAttributeNames().filter((name) => name.startsWith('data-pyreon-head'))).toEqual([])
+  })
+
   it('two apps in one document: each has its own head', async () => {
     const App = (template: string, name: string) =>
       sets({ titleTemplate: template, meta: [{ name, content: 'app' }] }, () => h(RouterView, null))

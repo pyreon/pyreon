@@ -7,8 +7,8 @@ import { applyTitleTemplate } from './title'
 const managedElements = new Map<string, Element>()
 
 /**
- * The head that wrote each of them, and the marker of the attributes on <html> and <body>. Two heads can be in one
- * document (two apps, a call beside a `<HeadProvider>`): each takes away only what it wrote itself, or the server did.
+ * The head that wrote each of them, and each attribute of <html> and <body>. Two heads can be in one document (two
+ * apps, a call beside a `<HeadProvider>`): each takes away only what it wrote itself, or the server did.
  */
 const writtenBy = new WeakMap<Node, HeadContextValue>()
 
@@ -180,24 +180,22 @@ function syncClassTokens(el: Element, value: string | undefined): void {
 /** Sync pyreon-managed attributes on <html> or <body>. */
 function syncElementAttrs(el: Element, desired: Record<string, unknown>, ctx: HeadContextValue): void {
   const attrs = safeAttrs(el, desired)
-  const keys = Object.keys(attrs)
   const marker = `${ATTR}-attrs`
-  const managed = el.getAttributeNode(marker)
-  if (managed) {
-    if (!keys.length && isOthers(managed, ctx)) return
-    // Remove previously managed attrs that are no longer present
-    for (const name of managed.value.split(',')) {
-      if (!name || name in attrs) continue
-      if (name === 'class') syncClassTokens(el, undefined)
-      else el.removeAttribute(name)
-    }
+  const managed = Object.keys(attrs)
+  // Remove previously managed attrs that are no longer present
+  for (const name of (el.getAttribute(marker) ?? '').split(',')) {
+    if (!name || name in attrs) continue
+    const written = el.getAttributeNode(name)
+    if (written && isOthers(written, ctx)) managed.push(name)
+    else if (name === 'class') syncClassTokens(el, undefined)
+    else el.removeAttribute(name)
   }
   for (const [k, v] of Object.entries(attrs)) {
     if (k === 'class') syncClassTokens(el, v)
     else if (el.getAttribute(k) !== v) el.setAttribute(k, v)
+    const written = el.getAttributeNode(k)
+    if (written) writtenBy.set(written, ctx)
   }
-  if (keys.length > 0) {
-    el.setAttribute(marker, keys.join(','))
-    writtenBy.set(el.getAttributeNode(marker) as Attr, ctx)
-  } else el.removeAttribute(marker)
+  if (managed.length > 0) el.setAttribute(marker, managed.join(','))
+  else el.removeAttribute(marker)
 }
