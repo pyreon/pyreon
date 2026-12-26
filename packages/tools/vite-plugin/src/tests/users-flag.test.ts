@@ -5,7 +5,7 @@
  * would leave the data of a user behind, so every doubt has to answer "yes".
  * Which builds are asked at all is in `users-flag-build.test.ts`.
  */
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { _NO_USERS } from '@pyreon/reactivity/internal'
@@ -74,8 +74,15 @@ describe('mayHaveUsers', () => {
     ['registerReset', "import { registerReset } from '@pyreon/reactivity'\n"],
     ['resetSignal', "import { resetSignal } from '@pyreon/reactivity'\n"],
     ['perUser', "const theme = useStorage('theme', 'light', { perUser: false })\n"],
-    ['@pyreon/auth', "import { createAuth } from '@pyreon/auth'\n"],
-    ['@pyreon/auth/server', "import '@pyreon/auth/server'\n"],
+    ['createAuth', "import { createAuth } from '@pyreon/auth'\n"],
+    ['useOidc among other names, renamed', "import { createGuard, useOidc as useSignIn } from '@pyreon/auth'\n"],
+    ['a sign-in that is exported again', "export { useOidc } from '@pyreon/auth'\n"],
+    ['all of @pyreon/auth', "import * as auth from '@pyreon/auth'\n"],
+    ['all of @pyreon/auth exported again', "export * from '@pyreon/auth'\n"],
+    ['all of @pyreon/auth when it runs', "const { createGuard } = await import('@pyreon/auth')\n"],
+    ['an entry of @pyreon/auth that is not known here', "import { x } from '@pyreon/auth/server'\n"],
+    ['@pyreon/auth in a text beside an import that signs nobody in', "import { createGuard } from '@pyreon/auth'\nexport const alias = { '#auth': '@pyreon/auth' }\n"],
+    ['@pyreon/auth through require', "const auth = require('@pyreon/auth')\n", 'src/auth.cjs'],
     ['a page that carries Pyreon twice', "globalThis.process = { env: { PYREON_SINGLE_INSTANCE: 'silent' } }\n"],
     ['a file beside src/', "import { resetScope } from '@pyreon/reactivity'\n", 'shared/sign-out.js'],
     ['JSX in a .js file', "import { UserScope } from '@pyreon/core'\nexport const Shell = () => <UserScope>hi</UserScope>\n", 'src/shell.js'],
@@ -87,6 +94,8 @@ describe('mayHaveUsers', () => {
   it.each([
     ['a page', PAGE],
     ['other names of the packages', "import { signal } from '@pyreon/reactivity'\nimport { h, type Props } from '@pyreon/core'\nexport { batch } from '@pyreon/reactivity'\n"],
+    ['what @pyreon/auth has for guards, sessions and codes', "import { createGuard, signSession as sign } from '@pyreon/auth'\nexport { totp } from '@pyreon/auth'\n// a comment\nexport const a = 1\n"],
+    ['a type of @pyreon/auth', "import type { Auth } from '@pyreon/auth'\nimport { type createAuth } from '@pyreon/auth'\nexport type { FlowStore } from '@pyreon/auth'\n"],
     ['a comment', "// resetScope() and `@pyreon/auth` are for apps with users\n/* import (which one?) */\nimport { signal } from '@pyreon/reactivity'\n"],
     ['a type', "import type * as r from '@pyreon/reactivity'\nexport type * from '@pyreon/core'\nexport type Node = import('@pyreon/core').VNodeChild\n"],
     ['the app\'s own modules', "void import('./page')\nexport const load = (name: string) => import(`./pages/${name}.ts`)\nvoid import('@/other')\nvoid import('chart.js')\n"],
@@ -115,9 +124,61 @@ describe('mayHaveUsers', () => {
     expect(mayHaveUsers(withDeps({ kit: uses('our-auth'), 'our-auth': { ...signsOut, pkg: { peerDependencies: { '@pyreon/reactivity': '*' } } } }, ['kit']))).toBe(true)
   })
 
-  it('yes: @pyreon/auth in the package.json of the app, or of a dependency', () => {
-    expect(mayHaveUsers(withDeps({}, ['@pyreon/auth']))).toBe(true)
-    expect(mayHaveUsers(withDeps({ kit: uses('@pyreon/auth') }))).toBe(true)
+  it('a package of the workspace that has Pyreon only in its devDependencies: yes when it signs out, no when it does not', () => {
+    const shared = project()
+    writeFileSync(join(shared, 'package.json'), JSON.stringify({ devDependencies: { '@pyreon/reactivity': '*' } }))
+    const root = withDeps({}, ['shared'])
+    mkdirSync(join(root, 'node_modules'))
+    symlinkSync(shared, join(root, 'node_modules/shared'))
+    expect(mayHaveUsers(root)).toBe(false)
+    writeFileSync(join(shared, 'src/sign-out.ts'), "export { resetScope as signOut } from '@pyreon/reactivity'\n")
+    expect(mayHaveUsers(root)).toBe(true)
+  })
+
+  /** An app that lists `@pyreon/auth` and has these files. */
+  const listsAuth = (files: Record<string, string>): string => {
+    const root = withDeps({ '@pyreon/auth': uses() })
+    for (const [file, source] of Object.entries(files)) writeFileSync(join(root, file), source)
+
+    return root
+  }
+
+  it.each([
+    ['nothing uses it', {}],
+    ['an alias of the config leads to a file outside the project', { 'src/app.ts': "import { auth } from '~session'\n" }],
+    [
+      'an alias of the package.json names it',
+      { 'package.json': '{ "dependencies": { "@pyreon/auth": "*" }, "imports": { "#auth": "@pyreon/auth" } }', 'src/app.ts': "import { useOidc } from '#auth'\n" },
+    ],
+    ['a script in the HTML imports it', { 'index.html': '<script type="module">import { useOidc } from "@pyreon/auth"</script>' }],
+    ['a virtual module brings it', { 'src/app.ts': "import { auth } from 'virtual:session'\n" }],
+    ['a plugin writes the import', { 'src/app.ts': "export const auth = useOidc({ issuer: 'https://idp.example' })\n" }],
+  ])('yes: @pyreon/auth in the package.json when no source names it (%s)', (_name, files) => {
+    expect(mayHaveUsers(listsAuth(files))).toBe(true)
+  })
+
+  it('no: when a source names it and takes nothing that signs anybody in', () => {
+    const root = listsAuth({ 'src/app.ts': "import { createGuard } from '@pyreon/auth'\n" })
+    expect(mayHaveUsers(root)).toBe(false)
+    // What a build wrote is no source.
+    writeFileSync(join(root, 'src/app.ts'), PAGE)
+    mkdirSync(join(root, 'out'))
+    writeFileSync(join(root, 'out/app.js'), "import{createGuard as g}from'@pyreon/auth';export{g}\n")
+    expect(mayHaveUsers(root, [join(root, 'out')])).toBe(true)
+  })
+
+  it('yes: also for an app that is itself in a node_modules folder and lists it in its devDependencies', () => {
+    const app = join(project(), 'node_modules/app')
+    mkdirSync(app, { recursive: true })
+    writeFileSync(join(app, 'package.json'), JSON.stringify({ devDependencies: { '@pyreon/auth': '*' } }))
+    expect(mayHaveUsers(app)).toBe(true)
+  })
+
+  it('@pyreon/auth in the package.json of a dependency: what its files import counts, and that they do not name it', () => {
+    const kit = (source: string) => ({ kit: { ...uses('@pyreon/auth'), files: { 'lib/index.js': source } } })
+    expect(mayHaveUsers(withDeps(kit('export {}\n')))).toBe(true)
+    expect(mayHaveUsers(withDeps(kit('import{verifySession as v}from"@pyreon/auth";export{v}\n')))).toBe(false)
+    expect(mayHaveUsers(withDeps(kit('import{createAuth as c}from"@pyreon/auth";export{c}\n')))).toBe(true)
   })
 
   it("no: Pyreon's own packages, and a dependency that uses Pyreon and signs nobody out", () => {
@@ -125,10 +186,10 @@ describe('mayHaveUsers', () => {
     expect(mayHaveUsers(withDeps({ kit: uses('@pyreon/core') }))).toBe(false)
   })
 
-  it('no: a dependency that does not use Pyreon and loads what it is told to, or that tests with @pyreon/auth', () => {
+  it('no: a dependency that does not use Pyreon and loads what it is told to, or that signs in in its tests only', () => {
     const loader = { pkg: {}, files: { 'lib/index.js': 'export const load = (name) => import(name)\n' } }
     expect(mayHaveUsers(withDeps({ loader }))).toBe(false)
-    expect(mayHaveUsers(withDeps({ kit: { ...uses('@pyreon/core'), pkg: { dependencies: { '@pyreon/core': '*' }, devDependencies: { '@pyreon/auth': '*' } } } }))).toBe(false)
+    expect(mayHaveUsers(withDeps({ kit: { ...uses('@pyreon/core'), pkg: { dependencies: { '@pyreon/core': '*' }, devDependencies: { '@pyreon/auth': '*' } }, files: { 'src/a.test.ts': "import { useOidc } from '@pyreon/auth'\n" } } }))).toBe(false)
   })
 
   it('yes: nobody can tell, without a package.json, or with a dependency that is not where it should be', () => {
@@ -143,8 +204,8 @@ describe('mayHaveUsers', () => {
 })
 
 it('every package of Pyreon that signs out is known to the build', () => {
-  // `mayHaveUsers` does not look into `@pyreon/*`. The ones that call `resetScope`: `@pyreon/auth` and
-  // `@pyreon/zero/session` count as users by their name, and `@pyreon/testing` runs in tests only.
+  // `mayHaveUsers` does not look into `@pyreon/*`. The ones that call `resetScope`: the sign-ins of `@pyreon/auth`
+  // (which of its exports, is in `users-flag-build.test.ts`) and `@pyreon/zero/session` count as users by their name, and `@pyreon/testing` runs in tests only.
   // No app can install `internals`: its files hold the cases that several test suites share.
   const packages = join(import.meta.dirname, '../../../..')
   const callers = readdirSync(packages)
@@ -170,7 +231,10 @@ describe('usesReset', () => {
       'import * as r from "@pyreon/reactivity"; r.resetScope("user");',
       'export * from "@pyreon/reactivity"; const doc = "resetScope";',
       'const { resetScope } = await import("@pyreon/reactivity");',
-      'import { createAuth } from "@pyreon/auth";',
+      'import { createGuard, createAuth } from "@pyreon/auth";',
+      'export { useOidc } from "@pyreon/auth";',
+      'import * as auth from "@pyreon/auth";',
+      'const auth = await import("@pyreon/auth");',
       'import "@pyreon/auth/server";',
     ]) expect(usesReset(code), code).toBe(true)
     for (const code of [
@@ -178,6 +242,7 @@ describe('usesReset', () => {
       'import * as r from "@pyreon/reactivity"; r.signal(1);',
       'import { resetScope } from "./my-own.js"; import "@pyreon/core";',
       'const doc = "@pyreon/auth";',
+      'import { createGuard } from "@pyreon/auth"; const doc = "createAuth";',
       // A server file keeps its comments, and this package has no reset to give.
       '/** `resetScope()` ends one. */ let s; try { s = await import("@pyreon/styler") } catch {}',
     ]) expect(usesReset(code), code).toBe(false)

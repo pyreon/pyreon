@@ -443,9 +443,13 @@ const TYPE_ONLY_CHILD_KEYS = new Set([
   'predicate',
 ])
 
+/** Functions without a body: an overload, `abstract` or `declare`. Nothing in one runs. */
+const SIGNATURES = new Set(['TSDeclareFunction', 'TSEmptyBodyFunctionExpression'])
+
 /** Nodes that open a scope of names (`scopeBindingNames`). */
 const SCOPES = new Set([
   ...FUNCTION_NODE_TYPES,
+  ...SIGNATURES,
   'ClassDeclaration',
   'ClassExpression',
   'CatchClause',
@@ -3035,9 +3039,10 @@ export function transformJSX_JS(
     // a client handler plus a divergence from the h() path (and, for a string
     // value, a live inline handler the h() path refuses to emit).
     if (SSR_HANDLER_NAME_RE.test(name)) return true
-    // innerHTML / dangerouslySetInnerHTML / textContent / innerText are INNER
-    // CONTENT, not attrs → bail (the h() path renders the content).
+    // children / innerHTML / dangerouslySetInnerHTML / textContent / innerText are
+    // INNER CONTENT, not attrs → bail (the h() path renders the content).
     if (
+      name === 'children' ||
       name === 'innerHTML' ||
       name === 'dangerouslySetInnerHTML' ||
       name === 'textContent' ||
@@ -5410,7 +5415,9 @@ export function transformJSX_JS(
         // stays one function, and no copy of it is put in where it is used.
         const isFunction = FUNCTION_NODE_TYPES.has(unwrapTypeLayers(decl.init).type)
         if (referencesPropDerived(decl.init) || (!isFunction && readsFromProps(decl.init))) {
-          aliasFreeNames.set(decl.init.start as number, collectAliasFreeNames(decl.init))
+          const isOnce = doesWork(decl.init) && isReadInRows(node, decl.id.name)
+          aliasFreeNames.set(decl.init.start as number, isOnce ? new Set() : collectAliasFreeNames(decl.init))
+          if (isOnce) computeOnce(decl)
           propDerivedLog.push({ name: decl.id.name, prev: propDerivedVars.get(decl.id.name) })
           constHandlerSources.set(decl.init.start as number, handlerSource(decl.init))
           propDerivedVars.set(decl.id.name, {
@@ -5430,15 +5437,129 @@ export function transformJSX_JS(
     }
   }
 
+  // ── A const that is computed once ─────────────────────────────────────────
+  //
+  // Put in where it is read, `const ranked = rank(props.items)` runs again at every read, and in a function that JSX calls
+  // for each row that is once per row. Such a const is one `computed` of its component: `__const0 = _propConst(() => rank(…))`.
+  // The const takes its value from it, and every read in JSX reads it. Mirrored by `compute_once` in Rust.
+
+  /** What such a const is read by, by the start of its initializer. */
+  const onceReads = new Map<number, string>()
+  /** The components of the file that have props. */
+  const componentFns = new Set<N>()
+  /** By component: the names that its rows read, and where its first `await` stands. */
+  const componentRows = new Map<N, { names: Set<string>; firstAwait: number }>()
+
+  /** Is there more to it than reading: a call, a `new`, a tagged template? A signal, a prop that is a function and `String(…)` are read. */
+  function doesWork(node: N): boolean {
+    if (FUNCTION_NODE_TYPES.has(node.type)) return false
+    if (node.type === 'NewExpression' || node.type === 'TaggedTemplateExpression' || node.type === 'ImportExpression') return true
+    if (node.type === 'CallExpression') {
+      const callee = unwrapTypeLayers(node.callee)
+      const isRead =
+        node.arguments.length === 0 &&
+        (isPropsRead(callee.type === 'ChainExpression' ? callee.expression : callee) || bareSignalCallee(node) !== null)
+      if (!isRead && !isPureCoercionCall(node)) return true
+    }
+
+    return (childrenMap.get(node) ?? []).some(doesWork)
+  }
+
+  function isReadInRows(declaration: N, name: string): boolean {
+    let fn = findParent(declaration)
+    while (fn && !FUNCTION_NODE_TYPES.has(fn.type)) fn = findParent(fn)
+    if (!fn || !componentFns.has(fn) || fn.generator) return false
+    let rows = componentRows.get(fn)
+    if (rows === undefined) componentRows.set(fn, (rows = rowsOf(fn)))
+    // What is computed behind an `await` has no owner that would end it.
+    if (fn.async && (findParent(declaration) !== fn.body || declaration.start > rows.firstAwait)) return false
+
+    return rows.names.has(name)
+  }
+
   /**
-   * A component that is written inside a call: `defineComponent((props) => …)`,
-   * `const Row = memo((props) => …)`, `export default wrap(function (props) {…})`.
-   * It is the first argument, and what the calls around it give is a component: the
+   * The names that this component reads for JSX more than once per change: in a function that JSX calls, like a row callback, a
+   * render prop or a helper that returns an element. A handler does not count, and `{() => …}` itself runs once.
+   */
+  function rowsOf(component: N): { names: Set<string>; firstAwait: number } {
+    const names = new Set<string>()
+    const shown = new Set<string>()
+    const consts: N[] = []
+    let firstAwait = Infinity
+    const visit = (node: N, inJsx: boolean): void => {
+      if (FUNCTION_NODE_TYPES.has(node.type)) return readsForJsx(node, inJsx, names)
+      if (isHandlerAttribute(node)) return
+      if (!inJsx && isElement(node)) readsForJsx(node, true, shown)
+      if (node.type === 'VariableDeclaration' && node.kind === 'const') {
+        consts.push(...node.declarations.filter((d: N) => d.id.type === 'Identifier' && d.init))
+      }
+      if (node.type === 'AwaitExpression' || node.await === true || node.kind === 'await using') firstAwait = Math.min(firstAwait, node.start)
+      const value = node.type === 'JSXExpressionContainer' ? accessorOf(node.expression) : null
+      forEachChildFast(value ?? node, (child) => visit(child, inJsx || node.type.startsWith('JSX')))
+    }
+    forEachChildFast(component, (child) => visit(child, false))
+    // A const is put in where it is read, with what it is made from.
+    for (const { id, init } of consts.toReversed()) {
+      if (!names.has(id.name) && !shown.has(id.name)) continue
+      const functions: N[] = []
+      const find = (node: N): void => void (FUNCTION_NODE_TYPES.has(node.type) ? functions.push(node) : forEachChildFast(node, find))
+      const accessor = accessorOf(init)
+      if (accessor) forEachChildFast(accessor, find)
+      else find(init)
+      for (const { node } of freeNames(init, init.start, init.end).free) {
+        (names.has(id.name) || functions.some(contains(node)) ? names : shown).add(node.name)
+      }
+    }
+
+    return { names, firstAwait }
+  }
+
+  /** Adds the names that `root` reads in its elements (or all of it, `inJsx`) and in no handler. */
+  function readsForJsx(root: N, inJsx: boolean, names: Set<string>): void {
+    const elements: N[] = inJsx ? [root] : []
+    const handlers: N[] = []
+    const visit = (node: N, inElement: boolean): void => {
+      if (isElement(node) && !inElement) elements.push(node)
+      if (isHandlerAttribute(node)) handlers.push(node)
+      else forEachChildFast(node, (child) => visit(child, inElement || isElement(node)))
+    }
+    visit(root, inJsx)
+    for (const { node } of freeNames(root, root.start as number, root.end as number).free) {
+      if (elements.some(contains(node)) && !handlers.some(contains(node))) names.add(node.name)
+    }
+  }
+
+  const contains = (inner: N) => (node: N): boolean => inner.start >= node.start && inner.end <= node.end
+  const isElement = (node: N): boolean => node.type === 'JSXElement' || node.type === 'JSXFragment'
+  const isHandlerAttribute = (node: N): boolean => node.type === 'JSXAttribute' && EVENT_RE.test(node.name.name)
+
+  /** The function `() => …` that `node` is, if it is one without parameters. */
+  function accessorOf(node: N): N | null {
+    const value = unwrapTypeLayers(node)
+
+    return FUNCTION_NODE_TYPES.has(value.type) && value.params.length === 0 ? value : null
+  }
+
+  /** `ranked = rank(props.items)` becomes `__const0 = _propConst(() => (rank(props.items))), ranked = __const0()`. */
+  function computeOnce(decl: N): void {
+    const { start, end } = decl.init as { start: number; end: number }
+    const name = `__const${onceReads.size}`
+    const text = resolveIdentifiersInText(code.slice(start, end), start, decl)
+    onceReads.set(start, `${name}()`)
+    replacements.push({ start: decl.start as number, end: decl.start as number, text: `${name} = _propConst(() => (${text})), ` })
+    replacements.push({ start, end, text: `${name}()` })
+  }
+
+  /**
+   * A component by what stands around it: `export default (props) => …`,
+   * `const Card = ((props) => …) as ComponentFn`, and inside a call `defineComponent((props) => …)`,
+   * `const Row = memo((props) => …)`, `export default wrap(function (props) {…})`. In a call
+   * it is the first argument, and what the calls around it give is a component: the
    * call is `defineComponent`, or the result gets a capitalized name or is the
    * default export. A function that `map()` and the like call with an item is none.
-   * Mirrored by `ComponentsInCalls` in Rust.
+   * Mirrored by `ComponentsByPlace` in Rust.
    */
-  function isComponentInCall(fn: N): boolean {
+  function isComponentByPlace(fn: N): boolean {
     let node = fn
     let parent = findParent(node)
     while (parent) {
@@ -5452,9 +5573,8 @@ export function transformJSX_JS(
       node = parent
       parent = findParent(node)
     }
-    if (node === fn || !parent) return false
 
-    return parent.type === 'ExportDefaultDeclaration' || isNamedComponent(node, parent)
+    return !!parent && (parent.type === 'ExportDefaultDeclaration' || isNamedComponent(node, parent))
   }
 
   /** `const Card = <node>`. */
@@ -5536,7 +5656,7 @@ export function transformJSX_JS(
 
   /** A function given to a call, `items.map((item) => …)`, that is not a component written there. */
   function isCallbackArg(node: N, parent: N | undefined): boolean {
-    return parent?.type === 'CallExpression' && (parent.arguments ?? []).includes(node) && !isComponentInCall(node)
+    return parent?.type === 'CallExpression' && (parent.arguments ?? []).includes(node) && !isComponentByPlace(node)
   }
 
   /** Detect component functions and register their first param as a props name.
@@ -5608,6 +5728,7 @@ export function transformJSX_JS(
         forEachChildFast(node, checkJSX)
         if (hasJSX) {
           registerPropsName(firstParam.name)
+          if (isCapitalizedComponent(node, parent) || isComponentByPlace(node)) componentFns.add(node)
           if (isCapitalizedComponent(node, parent) && countBindingsAndWrites(node, firstParam.name, forEachChildFast) === 1)
             registerFoldPropsName(firstParam.name)
         }
@@ -5624,6 +5745,8 @@ export function transformJSX_JS(
     // Cache by the entry's init span, NOT the name: two lexically distinct
     // prop-derived consts can share a name (sibling components / blocks).
     const cacheKey = propDerivedVars.get(varName)!.start
+    const once = onceReads.get(cacheKey)
+    if (once !== undefined) return once
     if (resolvedCache.has(cacheKey)) return resolvedCache.get(cacheKey)!
     if (resolving.has(varName)) {
       const cycleKey = [...resolving, varName].sort().join(',')
@@ -6101,6 +6224,8 @@ export function transformJSX_JS(
       case 'FunctionDeclaration':
       case 'FunctionExpression':
       case 'ArrowFunctionExpression':
+      case 'TSDeclareFunction':
+      case 'TSEmptyBodyFunctionExpression':
         collectPatternNames(node.id, names)
         for (const p of node.params ?? []) collectPatternNames(p, names)
         break
@@ -6165,6 +6290,7 @@ export function transformJSX_JS(
       if ((node.start as number) >= end || (node.end as number) <= start) return
       // A scope around the code is the registry's matter (`enterPropDerivedScope`).
       const inside = (node.start as number) >= start && (node.end as number) <= end
+      if (inside && SIGNATURES.has(node.type)) return
       if (inside && node.type === 'Identifier' && !shadowed.has(node.name) && !isNamePosition(node, findParent(node)))
         free.push({ node, written: targets.has(node) })
       eachWriteTarget(node, addTarget)
@@ -6273,7 +6399,7 @@ export function transformJSX_JS(
       const parent = findParent(node)
       isCallback = isCallbackArg(node, parent)
       if (isCallback) _callbackDepth++
-      else if (_callbackDepth > 0 && (isCapitalizedComponent(node, parent) || isComponentInCall(node))) {
+      else if (_callbackDepth > 0 && (isCapitalizedComponent(node, parent) || isComponentByPlace(node))) {
         // A component declared inside a callback (`test('…', () => { function
         // Page() {…} })`, a factory passed to a call) is a component body like
         // any other: its `const s = signal()` / prop-derived consts are tracked
@@ -6546,6 +6672,8 @@ export function transformJSX_JS(
     if (needsWrapSpreadImport) coreImports.push('_wrapSpread')
     preamble = `import { ${coreImports.join(', ')} } from "@pyreon/core";\n` + preamble
   }
+
+  if (onceReads.size > 0) preamble = `import { _propConst } from "@pyreon/reactivity";\n` + preamble
 
   if (needsCollapse || needsCollapseDyn || needsCollapseDynH) {
     const cfg = options.collapseRocketstyle!
@@ -9122,6 +9250,7 @@ export function transformJSX_JS(
       if (parent && parent.type === 'CallExpression' && parent.callee === node) return false // already called
       // `sig.set` by reference — the signal's method, not a read of its value.
       if (isSignalMethodRef(node)) return false
+
       return true
     }
     const kids = childrenMap.get(node)
@@ -9653,6 +9782,8 @@ function collapseFlag(html: string): string {
 }
 
 const TPL_PROPERTY_ONLY_ATTRS = new Set([
+  // Content written as a prop: the JSX runtime puts it into the element.
+  'children',
   'innerHTML',
   'textContent',
   'innerText',

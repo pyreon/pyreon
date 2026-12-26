@@ -329,6 +329,7 @@ describe('JS syntax and optional native parity — template emission', () => {
   // #4473: a property-only prop (no content attribute under its own name)
   // bails the element to h() in both backends.
   test.each([
+    'children',
     'innerHTML',
     'textContent',
     'innerText',

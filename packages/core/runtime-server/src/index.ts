@@ -214,8 +214,8 @@ function decorateRootTag(html: string, extra: Record<string, unknown>): string {
   let open = html.slice(0, selfClosing ? close - 1 : close).trimEnd()
   const tag = (/^<([^\s/>]+)/.exec(open) as RegExpExecArray)[1] as string
   for (const key in extra) {
-    // `renderProp` renders nothing for `ref`, `key` and event handlers.
-    const attr = key === 'children' ? null : renderProp(tag, key, extra[key])
+    // `renderProp` renders nothing for `ref`, `key`, `children` and event handlers.
+    const attr = renderProp(tag, key, extra[key])
     if (attr === null) continue
     const eq = attr.indexOf('=')
     const name = eq < 0 ? attr : attr.slice(0, eq)
@@ -4827,6 +4827,9 @@ function renderPropSkipped(key: string): boolean {
   // inner content in `streamElementNode`. Without this skip they'd serialize as
   // literal attributes, costing bytes and forcing a hydration fix-up.
   if (key === 'key' || key === 'ref') return true
+  // An element's content is `vnode.children`. A `children` left in the props, as in
+  // `h('button', props, props.children)`, is not an attribute: the client skips it too.
+  if (key === 'children') return true
   if (key === 'innerHTML' || key === 'dangerouslySetInnerHTML') return true
   // Content too, emitted by `contentFromProps` (see there).
   if (key === 'textContent' || key === 'innerText') return true
@@ -5108,6 +5111,9 @@ function normalizeStyle(value: unknown): string {
     const proto = Object.getPrototypeOf(value)
     if (proto === Object.prototype || proto === null) {
       return Object.entries(value)
+        // Not set, as in the browser. Written out, `null` is a value for a custom property (no fallback of
+        // `var()` applies) and a name for `font-family`, `animation-name` and others.
+        .filter(([, v]) => v != null && v !== '' && typeof v !== 'boolean')
         // Custom properties (`--x`) are case-sensitive and MUST pass through
         // verbatim — kebab-casing corrupts the name. Mirrors the client
         // `applyStyleProp` guard; without it SSR and the client disagree on any

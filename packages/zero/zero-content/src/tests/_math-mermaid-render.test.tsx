@@ -61,8 +61,8 @@ describe('the console says why a page shows a source', () => {
     render(<Mermaid>{'graph TD'}</Mermaid>)
     await flush()
     expect(warn.mock.calls.map(([message]) => message).sort()).toEqual([
-      '[Pyreon] <Math> shows its source, because "katex" could not be loaded. Install it: bun add katex',
-      '[Pyreon] <Mermaid> shows its source, because "mermaid" could not be loaded. Install it: bun add mermaid',
+      '[Pyreon] <Math> shows its source, because "katex" could not be loaded. Install it: bun add katex (or npm/pnpm/yarn)',
+      '[Pyreon] <Mermaid> shows its source, because "mermaid" could not be loaded. Install it: bun add mermaid (or npm/pnpm/yarn)',
     ])
   })
 

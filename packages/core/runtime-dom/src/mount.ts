@@ -74,7 +74,7 @@ import type { LiveFragment } from './live-fragment'
 import { guardTeardown, releaseRef } from './teardown'
 import { portalHost } from './portal-targets'
 import { _adoptParkedText, _parkedPending } from './parked-text'
-import { _adoptingCompiledBind, reportFirstText } from './hydration-debug'
+import { _adoptingCompiledBind, _noteReads, reportFirstContent, reportFirstText } from './hydration-debug'
 import { textChanged, textValue, type TextValue } from './text-value'
 import { _devInspectable, registerComponent, unregisterComponent } from './devtools'
 import { _takePendingForAdoption, detachNode, mountFor, mountKeyedList, mountReactive } from './nodes'
@@ -1287,6 +1287,7 @@ export function bindPolymorphicText(
   const mark = _of.l.length
   const into = _at(parentAtSetup)
   const dispose = _renderBind(() => {
+    if (process.env.NODE_ENV !== 'production') _noteReads()
     const v = _call(into, child)
     if (core === null) {
       if (isPolyTextish(v)) {
@@ -1294,6 +1295,11 @@ export function bindPolymorphicText(
         return
       }
       core = createPolyTextCore(text, parentAtSetup, ownerAtSetup)
+      if (process.env.NODE_ENV !== 'production' && _adoptingCompiledBind && written === null) {
+        reportFirstContent(text, () => (core as PolyTextCore).apply(v))
+
+        return
+      }
     }
     core.apply(v)
   })

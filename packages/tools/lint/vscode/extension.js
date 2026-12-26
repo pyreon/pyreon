@@ -23,7 +23,7 @@ function activate(_context) {
   const serverModule = findServer()
   if (!serverModule) {
     require('vscode').window.showWarningMessage(
-      'Pyreon Lint: Could not find pyreon-lint. Run `bun add -d @pyreon/lint`.',
+      'Pyreon Lint: Could not find pyreon-lint. Run `bun add -D @pyreon/lint` (or npm/pnpm/yarn).',
     )
     return
   }

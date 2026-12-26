@@ -110,7 +110,7 @@ export function _setParkHooks(hide: (el: Element) => void, settle: (parked: Node
 export type SlotHydrator = (
   children: VNodeChild | VNodeChild[],
   parent: Node,
-  open: Comment | null,
+  open: Comment | Text | null,
   unit?: 1,
 ) => () => void
 

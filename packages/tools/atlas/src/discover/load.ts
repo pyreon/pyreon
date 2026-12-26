@@ -150,7 +150,7 @@ export async function createModuleLoader(
           enforce: 'pre' as const,
           resolveId(id: string, importer?: string): string | undefined {
             // Tier 1 — a workspace package, by name. Exact for everyone.
-            const own = resolveWorkspaceSpecifier(id, packages)
+            const own = resolveWorkspaceSpecifier(id, packages, 'source')
             if (own) return own
             // Tier 2 — the CONFIG only: anything else it imports
             // (`@pyreon/core`, for a `wrapper`), resolved from a package that
@@ -293,7 +293,7 @@ export function missingRuntimeMessage(message: string): string | undefined {
   if (missing.length === 0) return undefined
   return (
     `[Pyreon] atlas: this project does not resolve ${missing.join(', ')}, so no component can be ` +
-    `mounted. Install the framework runtime in the project being scanned:\n\n` +
+    `mounted. Install the framework runtime in the project being scanned (with Bun here; npm, pnpm and yarn work too):\n\n` +
     `    bun add ${REQUIRED_RUNTIME.join(' ')}\n\n` +
     `  (or run with --no-mount for a static scan).`
   )

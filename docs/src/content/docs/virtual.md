@@ -591,7 +591,7 @@ export function ItemFeed() {
 }
 ```
 
-`count` must be the number of items that are loaded. With `useInfiniteQuery`, the query loads the first page itself, and the list asks for the second one right after it ([#5539](https://github.com/pyreon/pyreon/issues/5539)).
+`count` must be the number of items that are loaded. With `useInfiniteQuery`, the query loads the first page itself. The list asks for the next one when the user comes near the end, or when the rows do not fill the box yet.
 
 ### Your own source
 

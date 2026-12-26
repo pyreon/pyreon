@@ -473,7 +473,8 @@ export interface ZeroConfig {
    * `true`: the build always carries what `resetScope('user')` and
    * `<UserScope>` need. Unset: the build decides. It is kept when the app's source,
    * or a package it depends on, uses one of them, `perUser`, zero's sessions
-   * or `@pyreon/auth`, and when the build cannot tell, and compiled out otherwise.
+   * or a sign-in of `@pyreon/auth` (`createAuth`, `useOidc`), and when the build
+   * cannot tell, and compiled out otherwise.
    * If `resetScope` or `<UserScope>` ends up in a build without it (from
    * generated code, a file outside the project, or a dependency that does not
    * list the `@pyreon/*` package it uses), or a file loads such a package from
@@ -1216,6 +1217,14 @@ export interface AdapterCapabilities {
    * host installs the dependencies or bundles the function itself.
    */
   selfContained?: boolean
+  /**
+   * The export conditions of the runtime that the server runs in. A server
+   * bundle holds the npm packages that it cannot import by name, and one with
+   * several builds gives the one that is named here. When left out: a worker's
+   * (`['workerd', 'worker']`) with `edgeRoutes: 'native'`, else Node's
+   * (`['node']`). An edge bundle takes `worker`, then `browser`.
+   */
+  conditions?: readonly string[]
 }
 
 /**

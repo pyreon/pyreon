@@ -334,17 +334,16 @@ describe('#4599: a real divergence in this shape is still reported and repaired'
     expect(r.reports).toEqual(['text:  vs tLx'])
   })
 
-  it('a component that renders nothing keeps the server content, as on the h() path', async () => {
-    // "Degrade, don't destroy" (`sweepUnclaimed`): the walk claimed nothing,
-    // which a throwing or null-rendering component cannot tell apart.
+  it('a component that renders nothing leaves nothing, as on a fresh mount', async () => {
+    // A component that THROWS keeps the server's content (`standing` in hydrate.ts); this one rendered, and rendered nothing.
     const s = { ...scope(), vNul: h(() => null, null) }
     const r = await diverge(
       'const App = () => <div><span>{vNode}</span></div>',
       'const App = () => <div><span>{vNul}</span></div>',
       s,
     )
-    expect(r.html).toBe('<div><span><b>n</b></span></div>')
-    expect(r.reports).toEqual([])
+    expect(r.html).toBe('<div><span></span></div>')
+    expect(r.reports).toEqual(['tag:  vs b'])
   })
 
   it('unclaimed server structure with no text is still reported (as a tag)', async () => {
@@ -517,7 +516,6 @@ describe('#4599: <For> rows with a structural cell', () => {
     const sink = globalThis as { __pyreon_count__?: ((n: string, k?: number) => void) | undefined }
     const prev = sink.__pyreon_count__
     const s = { ...scope(), rowsS }
-    // A distinct class per test: the replay plan is cached per template.
     const src = `const App = () => <ul><For each={rowsS} by={(r) => r.id}>{(r) => <li class="${cls}">{r.cell}</li>}</For></ul>`
     const server = compile(src, s, 'h').App
     const client = compile(src, s, 'client').App
@@ -531,19 +529,19 @@ describe('#4599: <For> rows with a structural cell', () => {
     expect(r.replaced).toEqual([])
     expect(r.html).toBe(r.freshHtml)
 
-    return { replays: counts.get('runtime.tpl.adoptPlanReplay') ?? 0, adopts: counts.get('runtime.tpl.adopt') ?? 0 }
+    return { short: counts.get('runtime.tpl.adoptSameShape') ?? 0, adopts: counts.get('runtime.tpl.adopt') ?? 0 }
   }
 
   it('structural rows are adopted, each through the full verify', async () => {
-    const { replays, adopts } = await countRows([1, 2, 3, 4].map((id) => ({ id, cell: h('b', null, `c${id}`) })), 'fs')
-    expect(replays).toBe(0)
+    const { short, adopts } = await countRows([1, 2, 3, 4].map((id) => ({ id, cell: h('b', null, `c${id}`) })), 'fs')
+    expect(short).toBe(0)
     // 4 rows adopted, plus the container template.
     expect(adopts).toBe(5)
   })
 
-  it('text rows still replay the plan', async () => {
-    const { replays, adopts } = await countRows([1, 2, 3, 4].map((id) => ({ id, cell: `c${id}` })), 'ft')
-    expect(replays).toBe(3)
+  it('text rows are taken over by the short compare', async () => {
+    const { short, adopts } = await countRows([1, 2, 3, 4].map((id) => ({ id, cell: `c${id}` })), 'ft')
+    expect(short).toBe(4)
     expect(adopts).toBe(5)
   })
 })

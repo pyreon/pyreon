@@ -410,7 +410,7 @@ export function metaFailures(metaSource: string, fields: Map<string, StabilityFi
  */
 export const COMPILER_ABI: Record<string, readonly string[]> = {
   '@pyreon/core': ['_fuse', '_pk', '_pp', '_rp', '_rpd', '_slot', '_wrapSpread'],
-  '@pyreon/reactivity': ['_bind'],
+  '@pyreon/reactivity': ['_bind', '_propConst'],
   '@pyreon/runtime-dom': [
     '_afterContent',
     '_applyProps',

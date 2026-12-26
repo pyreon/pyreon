@@ -38,12 +38,16 @@ const FORMS = [
   'class extends step {}',
   '{ class K { run() { use(step) } } new K().run() }',
   '{ class step {} use(step) }',
+  'new (class { run(step: string): void; run(a: any) { use(step, a) } })().run(1)',
+  '{ abstract class K { abstract run(step: string): void; abstract step: string } use(step) }',
   // a function
   '{ function go() { use(step) } go() }',
   '{ function step() {} step() }',
   '{ const go = function step() { return step }; go() }',
   '((a = step) => a)()',
   '((step = 1) => step)()',
+  '{ function go(step: string): void; function go(a: any) { use(step, a) } go(1) }',
+  '{ function step(a: string): void; function step(a: any) { use(a) } step(1) }',
   '((step) => { { use(step) } })(step)',
   '(({ a = step }) => a)({})',
   '(({ [step]: a }) => a)({})',
@@ -204,6 +208,22 @@ describe('the names an expression uses', () => {
   })
 })
 
+describe('what is live', () => {
+  const inClass = (jsx: string): string => `let last = 0; last++; class K { #own; static App(props) { return ${jsx} } }`
+
+  it.each(['import(props.path)', "import('./x', props.options)", 'props.box.#own', '#own in props.box', 'props.make<string>'])(
+    '%s as the prop of a component',
+    (value) => {
+      for (const [backend, code] of emits(inClass(`<Row value={${value}} />`))) expect(code, backend).toContain(`value={_rp(() => ${value})}`)
+    },
+  )
+
+  it('a handler from the props, also when its type names a variable that changes', () => {
+    for (const [backend, code] of emits(inClass('<button onClick={props.on as typeof last}>t</button>')))
+      {expect(code, backend).toContain('(__ev) => ((props.on as typeof last) || undefined)?.(__ev)')}
+  })
+})
+
 describe('a function in a const', () => {
   it('that reads the props stays one function', () => {
     const source =
@@ -227,8 +247,23 @@ describe('the names a const made from the props mentions', () => {
 
   it('a parameter of its own does not either', () => {
     const source =
-      'export function App(props) { const on = props.tags.filter((tag) => tag.on); return <ul>{props.tags.map((tag) => <li title={on.length}>{tag.id}</li>)}</ul> }'
-    for (const [backend, code] of emits(source)) expect(code, backend).toContain('(props.tags.filter((tag) => tag.on)).length')
+      'export function App(props) { const on = { of: props.on, is: (tag) => tag.on }; return <ul>{props.tags.map((tag) => <li title={on.of}>{tag.id}</li>)}</ul> }'
+    for (const [backend, code] of emits(source)) expect(code, backend).toContain('({ of: props.on, is: (tag) => tag.on }).of')
+  })
+
+  it('a parameter in the signature of an overload does not either', () => {
+    const source =
+      'export function App(props) { const tag = props.tag; return <p>{new (class { go(props: string): void; go(a: any) { return a } })().go(tag)}</p> }'
+    for (const [backend, code] of emits(source)) expect(code, backend).toContain('.go((props.tag))')
+  })
+
+  it('an element in the default of a signature follows like one beside it', () => {
+    const source =
+      'export function App(props) { const tag = props.tag; return <p>{new (class { go(a = <b title={tag} />): void; go(a: any) { return a } })().go(tag)}</p> }'
+    for (const [backend, code] of emits(source)) {
+      expect(code, backend).toContain('title={() => (props.tag)}')
+      expect(code, backend).toContain('.go((props.tag))')
+    }
   })
 
   it('a variable that the place of use binds anew does', () => {

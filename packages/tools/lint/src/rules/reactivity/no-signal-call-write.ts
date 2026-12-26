@@ -67,7 +67,7 @@ export const noSignalCallWrite: Rule = {
               ? `Use \`${callee.name}.set(value)\` or \`${callee.name}.update((prev) => …)\`.`
               : `\`${callee.name}\` is a computed and has no \`.set\`: write the signals it reads.`),
           span: getSpan(node),
-          ...(isSignal && signalWriteFix(program, node)),
+          ...(isSignal && signalWriteFix(program, node, 'signal')),
         })
       },
     }
