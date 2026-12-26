@@ -166,7 +166,7 @@ describe.each(['h()', 'compiled'] as const)('the browser renders other content t
   const FROM = Number(env.PYREON_FUZZ_FROM) || 1
   const SHOWN = Number(env.PYREON_FUZZ_MAXFAIL) || 5
 
-  it(`${SEEDS} pages, seeds ${FROM} to ${FROM + SEEDS - 1}`, { timeout: 30_000 + SEEDS * 60 }, async () => {
+  it(`${SEEDS} pages, seeds ${FROM} to ${FROM + SEEDS - 1}`, { timeout: 60_000 + SEEDS * 150 }, async () => {
     disableHydrationWarnings()
     const wrong: string[] = []
     for (let seed = FROM; seed < FROM + SEEDS && wrong.length < SHOWN; seed++) {

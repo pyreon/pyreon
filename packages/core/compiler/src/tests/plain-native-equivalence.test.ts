@@ -158,7 +158,7 @@ function scopeOracle(code: string, seed: number, out: { checked: number; skipped
 }
 
 describeNative(`plain pre-pass fuzz equivalence (${SEEDS} seeds)`, () => {
-  it('every seed is byte-identical across implementations', () => {
+  it('every seed is byte-identical across implementations', { timeout: 60_000 + SEEDS * 200 }, () => {
     // Anti-vacuity: a fuzz only covers what its grammar GENERATES. Count each
     // feature across the run and require it to appear — an edit that stops
     // generating a shape fails here instead of silently shrinking coverage.

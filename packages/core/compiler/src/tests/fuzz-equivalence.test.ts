@@ -973,13 +973,13 @@ const FOUND_SEEDS = [8766]
  * this file tells you to reach for could not finish. A timeout that scales with
  * the work makes the documentation runnable.
  *
- * ~12ms/seed is the measured rate (300 seeds × 4 modes in ~1.6s) rounded up
- * about 2x for a loaded CI runner, plus a flat 20s of headroom so the small
- * committed run keeps exactly the budget it has today. This is a BACKSTOP, not
- * a target: it must EXCEED the work, and it is derived from the same constant
- * the work is, so the two cannot drift (the `ws-relay` lesson).
+ * While coverage is measured, 300 seeds take ~2s on a laptop and took more than
+ * 27s on a machine of GitHub's: ~90ms/seed, rounded up about 2x, plus a flat
+ * minute. This is a BACKSTOP, not a target: it must EXCEED the work, and it is
+ * derived from the same constant the work is, so the two cannot drift (the
+ * `ws-relay` lesson).
  */
-const SWEEP_TIMEOUT_MS = 20_000 + SEEDS * 25
+const SWEEP_TIMEOUT_MS = 60_000 + SEEDS * 200
 
 // Three compilation modes exercised per seed: client (`ssr:false`), SSR h()
 // (`ssr:true`), and SSR compile-to-string (`ssr:true, ssrTemplate:true`). The

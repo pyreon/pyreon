@@ -88,8 +88,8 @@ const wrong = (codes: string[], uses: (Set<number> | null)[], live: RegExp): { c
     return found.length > 0 ? [{ code, faults: found }] : []
   })
 
-
-describe('random programs', () => {
+// While coverage is measured, one takes 2 s on a laptop and took 31 s on a machine of GitHub's.
+describe('random programs', { timeout: 120_000 }, () => {
   it.each([
     ['a const from the props, uses in plain code', 'props.item', FROM_PROPS, false, 0],
     ['a const from the props, uses in elements', 'props.item', FROM_PROPS, true, 10_000],

@@ -147,7 +147,7 @@ function frozen(programs: string[]): string[] {
   return found
 }
 
-describe('every way to write a value in JSX follows it', { timeout: 60_000 }, () => {
+describe('every way to write a value in JSX follows it', { timeout: 120_000 }, () => {
   it('each source at each place', () => {
     expect(frozen(pairs(SOURCES, PLACES, (s, p) => write(s, plain, p, asFunction)))).toEqual([])
   })
