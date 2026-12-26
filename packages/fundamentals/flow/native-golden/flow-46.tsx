@@ -1733,9 +1733,11 @@ function ToolkitScreen() {
   // drag state the native runtime exposes (the TS-side items array is input,
   // not a readable member of PyreonSortableState).
   const sortable = useSortable({
-    items: () => nums(),
+    items: () => nums,
     by: (n: number) => String(n),
-    onReorder: (next: number[]) => nums.set(next),
+    onReorder: (next: number[]) => {
+      nums = next
+    },
   })
   // rx: a derived chain over a signal, which lowers to chained computeds.
   let nums = state.raw<number[]>([1, 2, 3, 4])

@@ -170,6 +170,12 @@ describe('Plain Mode — a function above a declaration uses what is declared', 
     expect(run(code, COMPILED)).toEqual(['2', '3'])
   })
 
+  it('`signalOf` above the declaration hands over the signal', () => {
+    const { code, warnings } = compile(`'use plain'\nimport { state, signalOf } from '@pyreon/core/plain'\nconst give = () => signalOf(count)\nlet count = state(1)\ngive().set(5)\nlog(count)`)
+    expect(warnings).toEqual([])
+    expect(run(code, COMPILED)).toEqual(['5'])
+  })
+
   it('a function of the body that is named like a marker is that function', () => {
     const { output } = both('function f() { const make = () => state(1); const state = (n) => n + 1; return make() }\nlog(f())')
     expect(output).toEqual(['2'])
