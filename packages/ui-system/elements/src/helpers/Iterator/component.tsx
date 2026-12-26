@@ -88,6 +88,7 @@ const renderItemAs = (component: ElementType | undefined, props: Record<string, 
   // No `key` on the element, see renderChild.
   const { key: _key, children, ...attributes } = props
 
+  // door: `component` is a tag name
   return children === undefined ? h(component, attributes) : h(component, attributes, children as VNodeChild)
 }
 
