@@ -9505,7 +9505,8 @@ export function transformJSX_JS(
     const name = /^[^.?)!/\s]*/u.exec(code.slice(start, end))?.[0] ?? ''
     if (start + name.length !== end) return ['', `.bind(${name})`]
 
-    return /[^\w$.]new\s+$/.test(code.slice(Math.max(0, start - 100), start)) ? ['(', '())'] : ['', '()']
+    // In `o.new` it is a name. The last dot of a spread is none of a member.
+    return /(?:[^\w$.]|\.{3})new\s+$/.test(code.slice(Math.max(0, start - 100), start)) ? ['(', '())'] : ['', '()']
   }
 
   function isSignalCallTarget(node: N): boolean {

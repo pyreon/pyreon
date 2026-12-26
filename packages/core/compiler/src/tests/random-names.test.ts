@@ -141,10 +141,26 @@ describe('found programs', () => {
     ['new item.K(item)', 'new (item()).K(item())'],
     ['new (item.K)()', 'new (item().K)()'],
     ['o.new [item]', 'o.new [item()]'],
+    ['o?.new [item]', 'o?.new [item()]'],
+    ['...new item()', '...new (item())()'],
+    ['[...new item.Rows()]', '[...new (item()).Rows()]'],
+    ['[...o.new [item]]', '[...o.new [item()]]'],
   ])('%s with a signal makes what the signal holds', (written, made) => {
     const code = `export function App() { const item = signal(0); return <p title={save(0, ${written})}>{() => save(1, ${written})}</p> }`
     const js = transformJSX_JS(code, 'a.tsx').code
     expect(js.split(`, ${made})`)).toHaveLength(3)
+    if (nativeTransform) expect(nativeTransform(code, 'a.tsx', false, null).code).toBe(js)
+  })
+
+  it.each([
+    ['<C {...new item()} />', 'new (item())()'],
+    ['<p {...new item.Rows()} />', 'new (item()).Rows()'],
+    ['<p {...o.new [item]} />', 'o.new [item()]'],
+  ])('%s with a signal: the spread reads the signal', (element, made) => {
+    const code = `export function App() { const item = signal(0); return ${element} }`
+    const js = transformJSX_JS(code, 'a.tsx').code
+    expect(js).toContain(made)
+    expect(parseSync('a.tsx', js).errors).toEqual([])
     if (nativeTransform) expect(nativeTransform(code, 'a.tsx', false, null).code).toBe(js)
   })
 

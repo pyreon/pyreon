@@ -5048,7 +5048,9 @@ fn signal_edit(source: &str, start: u32, end: u32) -> (&'static str, String) {
     let word = head.trim_end();
     let after_new = word.len() < head.len()
         && word.strip_suffix("new").is_some_and(|rest| {
-            rest.chars().next_back().is_some_and(|c| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '$' | '.')))
+            // In `o.new` it is a name. The last dot of a spread is none of a member.
+            rest.ends_with("...")
+                || rest.chars().next_back().is_some_and(|c| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '$' | '.')))
         });
     if after_new { ("(", "())".to_string()) } else { ("", "()".to_string()) }
 }
