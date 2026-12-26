@@ -163,9 +163,14 @@ import { connectViaWebSocket, createYjsDoc } from '@pyreon/sync/yjs'
 const doc = createYjsDoc()
 // The token goes in the query string: browser WebSockets can't set headers. URLs
 // are commonly written to access logs, so never send your session token here.
-// Issue one that opens this room only and that your server can revoke, valid for
-// as long as the client may reconnect (every attempt uses this same URL).
-const transport = connectViaWebSocket(doc, 'wss://sync.example.com/my-room?token=abc')
+// The function is called for every attempt: fetch a token that opens this room
+// only and is valid for about a minute. A plain string works too; every attempt
+// then uses that same URL. A function that throws or rejects is retried.
+const transport = connectViaWebSocket(doc, async () => {
+  const res = await fetch('/api/sync-token?room=my-room', { method: 'POST' })
+  if (!res.ok) throw new Error(`no sync token: ${res.status}`)
+  return `wss://sync.example.com/my-room?token=${encodeURIComponent(await res.text())}`
+})
 // reconnects with exponential backoff by default; a 4401 (authz) close is terminal.
 
 // Attach the transport BEFORE creating synced signals — `syncedSignal`'s
@@ -195,7 +200,7 @@ import { createSyncServer } from '@pyreon/sync/server'
 
 const relay = await createSyncServer({
   port: 8787,
-  // The per-room/per-doc access gate — REQUIRED for any real deployment.
+  // Required: who may join a room. Pass `'everyone'` for an open relay.
   // Reject → the socket is closed (code 4401) before any doc data flows.
   authorize: async ({ room, token, req }) => isMember(room, token),
 })
@@ -205,10 +210,11 @@ const relay = await createSyncServer({
 document, live updates and presence, and may publish its own presence, but every
 document update it sends is dropped at the relay. The relay reads nothing from a
 client until `authorize` has answered; what the client sends meanwhile waits on
-the network, in order. A hook that throws refuses, as `false` does. One that does
-not answer within `authorizeTimeoutMs` is logged and closed with 1013, and the
-client tries again. `whenSynced()` **rejects** on a 4401 refusal or after
-`disconnect()`, so an awaiter never hangs on a transport that cannot sync.
+the network, in order. A hook that throws, rejects or does not answer within
+`authorizeTimeoutMs` has given no answer: that is logged and closed with 1013,
+and the client tries again. Return `false` to refuse for good. `whenSynced()`
+**rejects** on a 4401 refusal, after `disconnect()`, and when the connection ends
+with `reconnect: false`, so an awaiter never hangs on a transport that cannot sync.
 
 Operational limits (all optional):
 
@@ -218,15 +224,15 @@ await createSyncServer({
   authorize,
   heartbeatIntervalMs: 30_000, // default; ping each socket, terminate half-open ones. 0 = off
   authorizeTimeoutMs: 10_000,  // default; no answer by then → 1013. 0 = wait forever
-  maxPayload: 16 * 1024 * 1024, // largest inbound frame (bytes) → 1009 past it. Default: ws's 100 MiB
+  maxPayload: 16 * 1024 * 1024, // default; largest inbound frame (bytes) → 1009 past it
   maxBufferedBytes: 16 * 1024 * 1024, // default; live updates kept for a client that reads slowly
   maxRooms: 10_000,             // refuse a connection that would OPEN a room past the cap (1013)
 })
 ```
 
-Set `maxPayload` lower for a public room: it is what one frame of one client can
-make the relay hold. Keep it above your largest document, because a client that
-joins a room which lacks its document sends all of it in one frame. A client past
+Set `maxPayload` above your largest document, because a client that joins a room
+which lacks its document sends all of it in one frame. In a public room keep it as
+low as that allows: it is what one frame of one client can make the relay hold. A client past
 `maxBufferedBytes` is dropped; it reconnects and receives the current state. The
 document a client is sent when it joins does not count towards that limit.
 
@@ -258,12 +264,10 @@ an async check in `authorize`, which gets the `origin` too.
 `authorize` receives the checked `origin` too. If it reads cookies, keep that
 list tight — a cookie alone does not prove the page is yours.
 
-> **Omitting `authorize` makes an open relay.** Every connection is accepted, so
-> anyone who can reach the port joins any room and reads and rewrites its
-> document. That default exists for local development only, and
-> `createSyncServer` now says so at startup — once per server, **in production
-> too**, because it is a live misconfiguration rather than a developer-time
-> nicety.
+> **An open relay has to be asked for.** `createSyncServer` does not start
+> without `authorize`. `authorize: 'everyone'` lets every client that can reach
+> the port join any room and read and rewrite its document: use it for local
+> development, or for a relay that is meant to be public.
 
 One authoritative `Y.Doc` per room: a late-joiner catches up via the
 state-vector handshake, each inbound update is applied + fanned out to the
