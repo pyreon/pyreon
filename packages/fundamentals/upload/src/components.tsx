@@ -30,7 +30,7 @@ export interface FileIntakeProps extends IntakeOptions {
   /** The id of an element that names the zone (`aria-labelledby`); it replaces `label`. */
   labelledby?: string
   /** An upload is running: exposed as `aria-busy`. */
-  busy?: boolean
+  pending?: boolean
   /** Class of the interactive element, for styling. State is also on `data-drag-over`, `data-drop-valid`, `data-disabled` and `data-has-rejections`. */
   class?: string
   /** Class of the live region. Without it the region is visually hidden but still announced. */
@@ -94,6 +94,7 @@ function LiveRegion(props: { intake: Intake; show: () => boolean; class: () => s
   )
 }
 
+/** The children as they are now: what they read (a signal, the state) shows them again. Call it in a child accessor. */
 function content(props: FileIntakeProps, state: FileIntakeState): VNodeChild {
   return typeof props.children === 'function' ? (props.children as (s: FileIntakeState) => VNodeChild)(state) : props.children
 }
@@ -101,7 +102,7 @@ function content(props: FileIntakeProps, state: FileIntakeState): VNodeChild {
 /**
  * A drop zone with no styling: a `role="button"` control that opens the file dialog on click, Enter and Space, takes dropped
  * files (and pasted ones with `paste`), judges them while dragging, and keeps the reasons for the files it refuses. The drag
- * state does not flicker over children (enter and leave are counted). `accept` ignores case. The zone is labelled
+ * state does not flicker over children (enter and leave are followed). `accept` ignores case. The zone is labelled
  * (`aria-label`), reports `aria-busy` and `aria-disabled`, leaves the tab order when disabled, and after every drop, pick or
  * refusal returns focus to itself. A visually hidden `<output>` (an implicit `role="status"`, polite and atomic) announces what was added and what was refused and
  * why; place it yourself with `live={false}` and `state.liveRegionProps`. Style it with `class` and the `data-` attributes.
@@ -132,7 +133,7 @@ export function FileDrop(props: FileIntakeProps): VNodeChild {
         aria-label={() => (props.labelledby === undefined ? props.label || 'Upload files' : undefined)}
         aria-labelledby={() => props.labelledby}
         aria-disabled={() => (props.disabled === true ? 'true' : undefined)}
-        aria-busy={() => (props.busy === true ? 'true' : undefined)}
+        aria-busy={() => (props.pending === true ? 'true' : undefined)}
         class={() => props.class}
         data-drag-over={() => (intake.drop.isOver() ? 'true' : undefined)}
         data-drop-valid={() => (intake.drop.isValid() === null ? undefined : String(intake.drop.isValid()))}
@@ -152,7 +153,7 @@ export function FileDrop(props: FileIntakeProps): VNodeChild {
           intake.picker.open()
         }}
       >
-        {content(props, state)}
+        {(() => content(props, state)) as never}
       </div>
       <Input intake={intake} accept={() => props.accept} multiple={() => props.multiple !== false} directories={() => props.directories} />
       <LiveRegion intake={intake} show={() => props.live !== false} class={() => props.liveClass} />
@@ -187,11 +188,11 @@ export function FilePicker(props: FileIntakeProps): VNodeChild {
         class={() => props.class}
         disabled={() => props.disabled === true}
         aria-label={() => props.label}
-        aria-busy={() => (props.busy === true ? 'true' : undefined)}
+        aria-busy={() => (props.pending === true ? 'true' : undefined)}
         data-has-rejections={() => (intake.rejections().length > 0 ? '' : undefined)}
         onClick={() => intake.picker.open()}
       >
-        {content(props, state)}
+        {(() => content(props, state)) as never}
       </button>
       <Input intake={intake} accept={() => props.accept} multiple={() => props.multiple !== false} directories={() => props.directories} />
       <LiveRegion intake={intake} show={() => props.live !== false} class={() => props.liveClass} />

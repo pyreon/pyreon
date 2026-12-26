@@ -12,6 +12,12 @@ name: Dependency Audit
 # tree on day one would red every PR for pre-existing transitive advisories
 # with no merge path — same advisory-first rationale the repo applies to
 # perf.yml. Ratchet to blocking once the baseline is clean.
+#
+# The `tracking-issue` job makes main's STRICT set visible without blocking
+# anything: it runs the release's own check (`audit-new-advisories.ts --level
+# high`, what release.yml enforces before publishing) and keeps one issue in
+# step with it. On 0.59 a pre-existing high (parse5) was first noticed by the
+# release step, after the Version PR had merged.
 
 on:
   push:
@@ -74,3 +80,54 @@ jobs:
           name: bun-audit
           path: bun-audit.json
           retention-days: 5
+
+  # One tracking issue for the high-severity advisories main carries
+  # (scripts/advisory-tracking-issue.ts: create, rewrite the body, comment only
+  # when the set changes, close when empty). Never red for an advisory: the
+  # Version PR's `Release Build` and release.yml are the gates. Red only when
+  # the audit or the issue update itself fails, so a broken notifier is seen.
+  # Default branch only (push or schedule): `issues: write` is held by a job
+  # that runs main's own code, never a pull request's.
+  tracking-issue:
+    name: High advisories → tracking issue
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write # create / edit / comment on / close the one tracking issue
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        with:
+          egress-policy: audit
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+      # The release's strict invocation plus --json-out. Its exit code is the
+      # release verdict, reported here and not enforced; the file is written
+      # only after a successful audit, so its absence fails this step.
+      - name: Strict advisory set (the release's check, reported only)
+        env:
+          OUT: ${{ runner.temp }}/strict-advisories.json
+        run: |
+          code=0
+          bun scripts/audit-new-advisories.ts --level high --json-out "$OUT" || code=$?
+          if [ ! -f "$OUT" ]; then
+            echo "::error::The strict advisory audit did not complete (exit $code); the tracking issue is left as it is."
+            exit 1
+          fi
+          echo "Strict audit exit $code (1 = the release would stop; not enforced here)."
+      - name: Open, update or close the tracking issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OUT: ${{ runner.temp }}/strict-advisories.json
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: bun scripts/advisory-tracking-issue.ts --advisories "$OUT" --lock bun.lock --repo "$REPO" --sha "$SHA" --run-url "$RUN_URL"

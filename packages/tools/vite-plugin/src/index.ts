@@ -32,7 +32,16 @@
  *   vite build --ssr src/entry-server.ts --outDir dist/server   # server bundle
  */
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import {
+  type Dirent,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { dirname, isAbsolute, join as pathJoin, relative as pathRelative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
@@ -45,19 +54,17 @@ import {
 } from './compat-aliases'
 import { _handleSsrRequest } from './dev-ssr'
 import { _isTruthyEnv } from './env'
+import { clientCommonjs } from './client-commonjs'
+import { type CompatPackages, compatPackages, requireToImport } from './compat-libraries'
+import { compatAttributeEdits, foldNodeEnvProduction } from './ast-rewrite'
 import {
-  _collectImportedNames,
-  _computeLineStarts,
-  _extractBalancedArgs,
-  _maskComments,
-  _maskCommentsAndStrings,
-  _maskStringsAndComments,
-  _offsetToLineCol,
-  _reactiveCalleeStarts,
-  _skipStringLiteral,
-} from './source-scan'
-import { compatAttributeEdits, foldNodeEnvProduction, islandCallOffsets } from './ast-rewrite'
-import { createAppScriptFilter, storeSignalEdits } from './store-hmr'
+  componentModuleSignals,
+  hotSignalEdits,
+  readReactiveCalls,
+  signalNameEdits,
+  storeSignals,
+} from './reactive-calls'
+import { createAppScriptFilter } from './store-hmr'
 import {
   detectPlain,
   type CollapsibleSite,
@@ -65,11 +72,12 @@ import {
   transformDeferInline,
   transformJSX,
 } from '@pyreon/compiler'
+import { isBuildOutput } from '@pyreon/compiler/build-output'
 import {
   DEV_ERROR_PRINTER_ID,
   DEV_ERROR_PRINTER_IMPORT,
-  DEV_ERROR_PRINTER_SCRIPT_TAG,
   DEV_ERROR_PRINTER_SOURCE,
+  devErrorPrinterScriptTag,
 } from './dev-error-printer'
 import {
   configuredOutputDirs,
@@ -78,16 +86,20 @@ import {
   recordedOutputDirs,
   recordOutputDir,
 } from './build-output-dirs'
-import { injectIslandNames, islandNameEdits } from './island-auto-name'
+import { mayPassInnerHtml } from './inner-html'
+import { type IslandCall, islandCalls } from './island-calls'
+import { createPrimitiveImports } from './jsx-imports'
 import { buildLpihClientScript, registerLpihMiddleware } from './lpih-bridge'
-import { AS_SPLIT_RE, plainMarkerLocalNames } from './plain-markers'
+import { ModuleSyntax } from './module-syntax'
+import { exportedSignals, importedSignals } from './signal-exports'
 import { isPyreonPackageFile } from './pyreon-package-file'
 import { bareSpecifierPackage, externalSpecifier, noExternalMatches, pyreonOptionalPeersOf } from './optional-peers'
 import { serverConditionFor } from './server-condition'
-import { SourceMapChain, type TextEdit } from './source-map-chain'
+import { SourceMapChain, type SourceMapLike } from './source-map-chain'
+import { checkUsers, checkWritten, defineUsers } from './users-flag'
 import type { CollapseResolver } from './rocketstyle-collapse'
 import { createFilter, defaultClientConditions } from 'vite'
-import type { FilterPattern, Plugin, ViteDevServer } from 'vite'
+import type { FilterPattern, IndexHtmlTransformContext, Plugin, ViteDevServer } from 'vite'
 
 // Dev-mode counter sink — see packages/internals/perf-harness for contract.
 const _countSink = globalThis as { __pyreon_count__?: (name: string, n?: number) => void }
@@ -128,6 +140,13 @@ export type { CompatFramework }
 export interface PyreonPluginApi {
   /** Exactly the options the instance was constructed with. */
   pyreonOptions: PyreonPluginOptions
+  /**
+   * The `define` this instance has written into its browser build: whether the
+   * app has users (`users`). A server build that follows it takes the same.
+   * Empty when the build leaves that open: a library, the dev server, a server
+   * build.
+   */
+  told: Record<string, string>
 }
 
 export interface PyreonPluginOptions {
@@ -175,6 +194,18 @@ export interface PyreonPluginOptions {
    * pyreon({ compat: "preact" })  // preact + hooks + signals → @pyreon/preact-compat
    */
   compat?: CompatFramework
+
+  /**
+   * The app has users that sign out: keep what `resetScope()` and
+   * `<UserScope>` need in the browser build.
+   *
+   * The build finds that out from the sources of the app and of the packages it
+   * uses, and leaves this code out of an app that signs nobody out.
+   * Set it when neither shows a sign-out that happens all the same, for example
+   * in another app on the same origin. In an app with `@pyreon/zero`, set
+   * `users` in the options of `zero()`.
+   */
+  users?: true | undefined
 
   /**
    * Enable SSR dev middleware.
@@ -276,8 +307,8 @@ export interface PyreonPluginOptions {
 
   /**
    * P0 — opt-in compile-time rocketstyle wrapper collapse. `true` uses
-   * the default provider/theme/mode wiring (PyreonUI + theme +
-   * useMode from @pyreon/ui-core / @pyreon/ui-theme). Pass an object to
+   * the default provider and theme (PyreonUI from @pyreon/ui-core, theme
+   * from @pyreon/ui-theme). The mode is the one rocketstyle reads. Pass an object to
    * override. OFF by default (zero behaviour change). When on, the
    * plugin SSR-resolves every literal-prop call site of a candidate
    * component (real component, light + dark) and the compiler collapses
@@ -446,8 +477,6 @@ export interface PyreonCollapseOptions {
   provider?: { name: string; source: string }
   /** Override the theme object. Default theme@@pyreon/ui-theme. */
   theme?: { name: string; source: string }
-  /** Override the live mode accessor. Default useMode@@pyreon/ui-core. */
-  mode?: { name: string; source: string }
 }
 
 export interface PyreonLpihOptions {
@@ -601,8 +630,14 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
     name: 'PyreonUI',
     source: '@pyreon/ui-core',
   }
+  if ('mode' in collapseUserCfg) {
+    console.warn(
+      "[Pyreon] pyreon({ collapse: { mode } }) has no effect since 0.60: a collapsed component reads the same mode as the component itself. Remove the option.",
+    )
+  }
   const collapseTheme = collapseUserCfg.theme ?? { name: 'theme', source: '@pyreon/ui-theme' }
-  const collapseMode = collapseUserCfg.mode ?? { name: 'useMode', source: '@pyreon/ui-core' }
+  // Rocketstyle reads the mode from this context, so a collapsed component does too.
+  const collapseModeContext = { name: 'context', source: '@pyreon/ui-core' }
   const collapseSources = new Set(collapseUserCfg.sources ?? ['@pyreon/ui-components'])
 
   // ── JSX auto-import config ───────────────────────────────────────────────
@@ -629,41 +664,29 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
     // auto-injected here instead of imported in source.
     { source: '@pyreon/runtime-dom', names: ['TransitionGroup'] },
   ]
-  const jsxAutoImportMappings = jsxAutoImportUserCfg.mappings ?? defaultMappings
+  const primitiveImports = createPrimitiveImports(jsxAutoImportUserCfg.mappings ?? defaultMappings)
   const collapseComponentFilter = collapseUserCfg.components
     ? (n: string) => collapseUserCfg.components!.includes(n)
     : null
   // Lazily created on first client-graph transform; one Vite SSR server
   // reused for every resolve in the build. Disposed in closeBundle.
-  let collapseResolver: import('./rocketstyle-collapse').CollapseResolver | null = null
-  let collapseResolverInit: Promise<
-    import('./rocketstyle-collapse').CollapseResolver | null
-  > | null = null
-  // An opted-in collapse that can collapse NOTHING says so once per build.
+  let collapseResolver: Promise<CollapseResolver | null> | null = null
+  // An opted-in collapse that can collapse NOTHING says so once, not again in each watch build.
   let collapseUnavailableWarned = false
 
   /**
    * Lazily spin ONE programmatic Vite SSR server (bound to the project's
    * own vite config) the first time a client-graph module actually has a
-   * collapsible call site. Memoized via `collapseResolverInit` so
-   * concurrent transforms share the single server. Returns null if the
-   * server fails to start (graceful — every call site then keeps its
-   * normal rocketstyle mount).
+   * collapsible call site. Memoized as a promise so concurrent transforms
+   * share the single server. Returns null if the server fails to start
+   * (graceful — every call site then keeps its normal rocketstyle mount).
    */
-  function ensureCollapseResolver(): Promise<
-    import('./rocketstyle-collapse').CollapseResolver | null
-  > {
-    if (collapseResolver) return Promise.resolve(collapseResolver)
-    if (collapseResolverInit) return collapseResolverInit
-    collapseResolverInit = loadCreateCollapseResolver()
+  function ensureCollapseResolver(): Promise<CollapseResolver | null> {
+    collapseResolver ??= loadCreateCollapseResolver()
       .then((create) => create(projectRoot))
-      .then((r) => {
-        collapseResolver = r
-        return r
-      })
       .catch(() => null)
 
-    return collapseResolverInit
+    return collapseResolver
   }
 
   let isBuild = false
@@ -683,18 +706,22 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
   // consumer running `vite dev` isn't left wondering why nothing collapsed.
   let warnedDevCollapse = false
   let projectRoot = ''
+  let compatServer: CompatPackages | undefined
   // Build output the prescans must not read as source — see
   // `build-output-dirs.ts`. Set in `configResolved`; empty when a harness
   // drives `buildStart` without one (then only the name-based skips apply).
   let configOutputDirs: string[] = []
   let viteCacheDir: string | undefined
   // Vite's resolved (realpath'd) root. `projectRoot` is the user's spelling,
-  // which may go through a symlink (macOS `/var` → `/private/var`), so the
-  // skip set is kept RELATIVE to the root to compare across the two.
+  // which may go through a symlink (macOS `/var` → `/private/var`). Vite's
+  // module ids start with the resolved one, so whatever is compared with an id
+  // starts there too: the prescanned files and the path in an island's name.
   let viteRoot: string | undefined
+  const sourceRoot = (): string => viteRoot ?? projectRoot
+  let keepsLinks = false
   // App script modules whose top-level signals hot reload keeps (#5097): the
   // root is read on first use, after `configResolved` set it.
-  const isAppScript = createAppScriptFilter(() => viteRoot ?? projectRoot)
+  const isAppScript = createAppScriptFilter(sourceRoot)
   // `include`/`exclude` — see the option docs. The default `exclude` keeps
   // third-party `node_modules` out of the transform while letting the
   // `@pyreon/*` packages (resolved via the `bun` condition to their `.tsx`
@@ -711,7 +738,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
   // Tracks which modules export signal() declarations so imported signals
   // can be auto-called in JSX across file boundaries.
   // Key: normalized module ID, Value: set of exported signal names
-  const signalExportRegistry = new Map<string, Set<string>>()
+  const signalExportRegistry = new Map<string, ReadonlySet<string>>()
   // Cache resolved import specifiers to avoid redundant resolution calls
   const resolveCache = new Map<string, string | null>()
   // Cache `isPyreonWorkspaceFile` lookups by directory — package.json reads
@@ -736,6 +763,8 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
   let _devServer: ViteDevServer | undefined
   let disposeDevWork: (() => void) | undefined
 
+  const api: PyreonPluginApi = { pyreonOptions: options ?? {}, told: {} }
+
   return {
     name: 'pyreon',
     enforce: 'pre',
@@ -758,27 +787,44 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
      * `ssr.entry` would replace the synthetic entry); see
      * `inner-pyreon-options.ts` for that split.
      */
-    api: { pyreonOptions: options ?? {} } satisfies PyreonPluginApi,
+    api,
 
     // Server environments (and test runs) resolve `pyreon-server` before a
     // package's `browser` build: see `./server-condition`.
     configEnvironment(name, config, env) {
-      return serverConditionFor(name, config, env)
+      const server = serverConditionFor(name, config, env)
+      if (name !== 'ssr' || !compatServer || isBuild) return server
+      // Here the export conditions are known, the app's own ones too.
+      const conditions = [...(config.resolve?.conditions ?? []), ...(server?.resolve?.conditions ?? [])]
+
+      return {
+        ...server,
+        optimizeDeps: {
+          include: compatServer.commonjs(conditions),
+          exclude: Object.keys(COMPAT_ALIASES[compat!]),
+          rolldownOptions: { plugins: [requireToImport(compat!)] },
+        },
+      }
     },
 
     configResolved(resolved) {
       isProductionBuild = resolved.command === 'build' && resolved.isProduction
       configOutputDirs = configuredOutputDirs(resolved)
       viteRoot = resolved.root
+      keepsLinks = resolved.resolve.preserveSymlinks
       viteCacheDir = resolved.cacheDir
+      api.told = defineUsers(resolved, options?.users)
     },
+
+    generateBundle: checkUsers,
 
     // Record where this build wrote, so a LATER build of the same project
     // (a separate `vite build --ssr --outDir dist-ssr`, or zero's nested SSR
     // pass) knows that directory is output and never prescans it as source.
-    writeBundle(outputOptions) {
+    writeBundle(outputOptions, bundle) {
       const dir = outputDirOf(outputOptions)
       if (viteCacheDir && dir) recordOutputDir(viteCacheDir, dir)
+      checkWritten(this, bundle)
     },
 
     config(userConfig, env) {
@@ -789,6 +835,8 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
       // Tell Vite's dep scanner not to pre-bundle the aliased framework imports —
       // they resolve to workspace packages via our resolveId hook, not node_modules.
       const compatExclude = compat ? Object.keys(COMPAT_ALIASES[compat]) : []
+      // The server must not hand the framework, or a library that imports it, to Node: see `compat-libraries.ts`.
+      compatServer = compat ? compatPackages(compat, projectRoot) : undefined
       // Auto-detect `@pyreon/*` deps in the consumer's package.json and add
       // them to optimizeDeps.exclude. Vite's deps optimizer pre-bundles
       // node_modules deps via esbuild, but the plugin's `bun` resolve
@@ -875,11 +923,16 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
         // user-side `@pyreon/*` import. Internal `@pyreon/*` resolution
         // chains (zero → runtime-server → core; user `_layout.tsx` →
         // ui-core → core) all converge on the same module instance.
+        //
+        // The drag library of `@pyreon/dnd` goes with it. Its entries are folders with a package.json of their own, which
+        // Node's loader refuses (ERR_UNSUPPORTED_DIR_IMPORT). npm puts the library at the app's root, where Vite would
+        // keep it outside the bundle, and the built server would not start.
         ssr: {
-          noExternal: [/@pyreon\//],
+          noExternal: [/@pyreon\//, /^@atlaskit\/pragmatic-drag-and-drop/, ...(compatServer?.noExternal ?? [])],
         },
         optimizeDeps: {
           exclude: optimizeDepsExclude,
+          include: clientCommonjs(projectRoot),
         },
         // Vite 8 uses oxc for JSX transform (not esbuildOptions or rolldownOptions)
         oxc: {
@@ -908,11 +961,12 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
       // is complete before any transforms run. This solves the build
       // ordering problem where component.tsx is transformed before
       // store.ts — without pre-scanning, the registry would be empty.
-      const skipDirs = outputDirsToSkip(viteRoot ?? projectRoot, [
+      const skipDirs = outputDirsToSkip(sourceRoot(), [
         ...configOutputDirs,
         ...(viteCacheDir ? recordedOutputDirs(viteCacheDir) : []),
       ])
-      await prescanSignalExports(projectRoot, signalExportRegistry, skipDirs)
+      const files = collectSourceFiles(sourceRoot(), skipDirs, keepsLinks)
+      prescanSignalExports(files, signalExportRegistry)
 
       // Mirror prescan for `island()` declarations. The result populates
       // `virtual:pyreon/islands-registry`, consumed by `hydrateIslandsAuto()`
@@ -920,7 +974,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
       // `island()` source-of-truth and the client `hydrateIslands({ ... })`
       // call — the #1 author foot-gun for islands.
       if (islandsEnabled) {
-        await prescanIslandDeclarations(projectRoot, islandRegistry, skipDirs)
+        prescanIslandDeclarations(files, sourceRoot(), islandRegistry)
       }
     },
 
@@ -946,8 +1000,8 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
     // size in practice, but a real leak over hours of editing.
     //
     // `'create' | 'update'` events are handled implicitly by the
-    // existing transform-time `scanSignalExports` /
-    // `scanIslandDeclarations` calls — they re-populate the registry
+    // existing transform-time `recordSignalExports` /
+    // `recordIslands` calls — they re-populate the registry
     // every time a file's `transform` hook fires, overwriting any
     // stale entry. So watchChange only needs to handle `'delete'`.
     watchChange(id: string, change: { event: 'create' | 'update' | 'delete' }) {
@@ -999,11 +1053,10 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
     // Release deferred dev work and the lazily-created collapse resolver.
     async closeBundle() {
       disposeDevWork?.()
-      if (collapseResolver) {
-        await collapseResolver.dispose()
-        collapseResolver = null
-        collapseResolverInit = null
-      }
+      // Taken out first: a watch build can start before this one is closed.
+      const resolver = collapseResolver
+      collapseResolver = null
+      await (await resolver)?.dispose()
     },
 
     // ── Virtual module + compat alias resolution ─────────────────────────────
@@ -1089,6 +1142,19 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
         return HMR_RUNTIME_SOURCE
       }
       if (id === ISLANDS_REGISTRY_ID) {
+        // Only an app that starts its islands from the registry loads it. In
+        // any other one an island brings its own loader, whatever that does.
+        for (const [file, decls] of islandRegistry) {
+          for (const { name, hydrate, loaderAbsPath } of decls) {
+            if (loaderAbsPath || hydrate === 'never') continue
+            this.warn(
+              `[Pyreon] The islands registry has no loader for the island "${name}" (${pathRelative(sourceRoot(), file)}), ` +
+                'so hydrateIslandsAuto() does not start it. Write its loader as `() => import(\'…\')` and nothing ' +
+                'else, and export the component as the default of that module.',
+            )
+          }
+        }
+
         return renderIslandsRegistry(islandRegistry, islandsEnabled)
       }
       if (id === DEV_ERROR_PRINTER_ID) {
@@ -1100,9 +1166,6 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
       if (!moduleFilter(id)) return
       // The text Vite handed us: the source map this hook returns maps to it.
       const hookInput = code
-      // True once the NODE_ENV fold below rewrote `code`: every later
-      // "nothing to do" exit must then hand the folded code back, not `undefined`.
-      let folded = false
 
       // ── Fold Pyreon's own `process.env.NODE_ENV` in production SSR builds ──
       // Vite replaces `process.env.NODE_ENV` in CLIENT builds but deliberately
@@ -1134,11 +1197,41 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
         const foldedCode = foldNodeEnvProduction(code, id)
         if (foldedCode !== null) {
           code = foldedCode
-          folded = true
           // A built `lib/*.js` module has nothing else for this plugin to do.
           if (/\.[cm]?js$/.test(id.split('?')[0]!)) return { code, map: null }
         }
       }
+
+      // Every pass from here on records how it moved text, so the hook
+      // returns ONE map from Vite's input to its output (see
+      // `source-map-chain.ts`). The NODE_ENV fold above is same-length and
+      // needs no step.
+      const chain = new SourceMapChain(code, id, hookInput)
+      let syntax = new ModuleSyntax(code, id)
+      const ext = getExt(id)
+      const isScript = ext === '.ts' || ext === '.mts' || ext === '.js' || ext === '.mjs'
+      const isJsx = ext === '.tsx' || ext === '.jsx' || ext === '.pyreon'
+
+      // ── island() calls: their names and the browser's registry ─────────
+      // In every script and in every mode, so before the exits below: the
+      // prescan has put the islands of a plain `src/islands.ts` into the
+      // registry, and the call needs the same name when it runs. A registry
+      // that changed is loaded again with the next request. (It is known by
+      // the id that `resolveId` returns, not by the one an app imports.)
+      if (islandsEnabled && (isScript || isJsx)) {
+        const calls = islandCalls(syntax, sourceRoot())
+        chain.edit(calls.flatMap((c) => c.nameEdit ?? []))
+        code = chain.code
+        syntax = syntax.withCode(code)
+        if (recordIslands(calls, id, islandRegistry) && _devServer) {
+          const mod = _devServer.moduleGraph.getModuleById(ISLANDS_REGISTRY_ID)
+          if (mod) _devServer.moduleGraph.invalidateModule(mod)
+        }
+      }
+      // What an exit without further passes hands back.
+      const output = (): { code: string; map: SourceMapLike | null } | undefined =>
+        chain.code === hookInput ? undefined : { code: chain.code, map: chain.map() }
+
       // ── Validator tree-shake rewrite (opt-in, build-only) ──────────────
       // Rewrite chainable `const X = s.<chain>` schemas to the lean
       // `@pyreon/validate/mini` form so the bundle prunes unused checks — the
@@ -1148,7 +1241,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
       if (
         optimizeValidatorsEnabled &&
         isBuild &&
-        getExt(id) === '.ts' &&
+        ext === '.ts' &&
         code.includes('@pyreon/validate')
       ) {
         // Lazy: `optimize-validators` imports `@pyreon/compiler/validate`
@@ -1157,9 +1250,9 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
         const { optimizeValidatorEdits } = await import('./optimize-validators')
         const edits = optimizeValidatorEdits(code, id)
         if (edits !== null) {
-          const chain = new SourceMapChain(code, id, hookInput)
           chain.edit(edits)
-          return { code: chain.code, map: chain.map() }
+
+          return output()
         }
       }
 
@@ -1170,21 +1263,23 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
       // keeps every original line position intact → the source map stays exact.
       let verdictTail = ''
       if (compileValidatorsEnabled && isBuild) {
-        const e0 = getExt(id)
-        if ((e0 === '.ts' || e0 === '.tsx') && code.includes('@pyreon/validate')) {
+        if ((ext === '.ts' || ext === '.tsx') && code.includes('@pyreon/validate')) {
           // Lazy for the same reason as `optimizeValidators` above.
           const { buildCompiledVerdicts } = await import('./compiled-verdicts')
           const v = buildCompiledVerdicts(code, id)
           if (v) {
             // `.ts` isn't JSX-compiled by this plugin — inject + hand back to
             // esbuild. `.tsx` falls through to the JSX compile, then appends.
-            if (e0 === '.ts') return { code: code + v, map: null }
+            if (ext === '.ts') {
+              chain.append(v)
+
+              return output()
+            }
             verdictTail = v
           }
         }
       }
 
-      const ext = getExt(id)
       // Plain Mode: a `.ts` module carrying the `'use plain'` directive or a
       // `@pyreon/core/plain` import (the store-module shape — no JSX, so it
       // would never match the JSX extensions) must still run through
@@ -1208,16 +1303,15 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
       // the JSX compile, and the boot-time prescan is a walk that can miss a
       // file (created later, outside the walked root) — so a `.ts` module's
       // exported signals are registered every time it is transformed, the
-      // same way a `.tsx` one's are. Cheap: two regexes per module.
-      const isScript = ext === '.ts' || ext === '.mts' || ext === '.js' || ext === '.mjs'
-      if (isScript) scanSignalExports(code, normalizeModuleId(id), signalExportRegistry)
-      if (ext !== '.tsx' && ext !== '.jsx' && ext !== '.pyreon' && !isPlainTs) {
+      // same way a `.tsx` one's are. Parsed only when the text may export one.
+      if (isScript) recordSignalExports(syntax, signalExportRegistry)
+      if (!isJsx && !isPlainTs) {
         // ── Dev: keep a script module's top-level signals across hot reload ──
         // A store in `src/stores/app.ts` is the state a developer most
         // expects an edit to keep, and it never reaches the JSX compile
         // below, where `.tsx` modules get the same rewrite (#5097). Only app
         // modules that import `signal` from a Pyreon package and declare one
-        // at the top level (read from the AST, see `store-hmr.ts`): two
+        // at the top level (read from the AST, see `reactive-calls.ts`): two
         // `includes` calls are the whole cost for every other file. The
         // footer self-accepts, so the module's `dispose` runs and saves the
         // values, then invalidates, so every importer re-executes against the
@@ -1230,17 +1324,14 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
           code.includes('@pyreon/') &&
           isAppScript(id)
         ) {
-          const edits = storeSignalEdits(code, id, id.split('?')[0]!)
-          if (edits.length > 0) {
-            const chain = new SourceMapChain(code, id, hookInput)
-            chain.edit(edits)
+          const signals = storeSignals(readReactiveCalls(syntax))
+          if (signals.length > 0) {
+            chain.edit(hotSignalEdits(signals, id))
             chain.append(hmrFooter(id, true))
-
-            return { code: chain.code, map: chain.map() }
           }
         }
 
-        return folded ? { code, map: null } : undefined
+        return output()
       }
 
       // In compat mode, skip Pyreon's reactive JSX transform but apply
@@ -1254,61 +1345,17 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
         compat === 'svelte'
       ) {
         if (compat === 'react' || compat === 'preact') {
-          const edits = compatAttributeEdits(code, id)
-          if (edits.length > 0) {
-            const chain = new SourceMapChain(code, id, hookInput)
-            chain.edit(edits)
-            return { code: chain.code, map: chain.map() }
-          }
+          chain.edit(compatAttributeEdits(code, id))
         }
 
-        return folded ? { code, map: null } : undefined
+        return output()
       }
 
       // ── Scan for exported signal declarations (populate registry) ──────
       // This runs on every .tsx/.jsx file so the registry is built
       // incrementally. buildStart pre-scans all files, but this handles
       // files created/modified after buildStart (dev mode HMR).
-      scanSignalExports(code, normalizeModuleId(id), signalExportRegistry)
-
-      // ── Same incremental update for island() declarations ──────────────
-      // HMR: when a user adds/renames/removes an island() call, the
-      // virtual:pyreon/islands-registry module needs to reflect it on the
-      // next dev-server module reload.
-      // PR-S12: invalidate the virtual registry module when declarations
-      // change. Pre-fix the scan updated the registry but Vite kept
-      // serving the cached virtual module — the new island silently
-      // failed to hydrate until a manual full reload. Now: the scan
-      // returns whether anything changed; on a change, we look up the
-      // virtual module in Vite's module graph and invalidate it so the
-      // next request triggers a fresh `load` hook.
-      //
-      // **Look up by ISLANDS_REGISTRY_ID, not a constructed
-      // `\0${ISLANDS_REGISTRY_IMPORT}` string.** Vite stores virtual modules
-      // under the id returned by `resolveId` — here that's
-      // `'\0pyreon/islands-registry'` (no `virtual:` prefix). A lookup of
-      // `'\0virtual:pyreon/islands-registry'` always misses → invalidation
-      // never fires → PR-S12's stated bug ("the new island silently fails to
-      // hydrate until a manual reload") shipped UNFIXED. Single-character
-      // fix: use the same constant `resolveId` returns.
-      // Every pass from here on records how it moved text, so the hook
-      // returns ONE map from Vite's input to its output (see
-      // `source-map-chain.ts`). The NODE_ENV fold above is same-length and
-      // needs no step.
-      const chain = new SourceMapChain(code, id, hookInput)
-      if (islandsEnabled) {
-        // Auto-name nameless const-bound island() calls BEFORE scanning —
-        // the scan then always sees a literal `name:`, and the runtime
-        // receives it (same derivation the prescan applies to raw disk
-        // source, so registry and marker can never disagree).
-        chain.edit(islandNameEdits(code, id, projectRoot))
-        code = chain.code
-        const changed = scanIslandDeclarations(code, id, islandRegistry)
-        if (changed && _devServer) {
-          const mod = _devServer.moduleGraph.getModuleById(ISLANDS_REGISTRY_ID)
-          if (mod) _devServer.moduleGraph.invalidateModule(mod)
-        }
-      }
+      recordSignalExports(syntax, signalExportRegistry)
 
       // ── JSX auto-import for canonical primitives ───────────────────────
       // Phase D2 — auto-inject `import { Stack, ... } from
@@ -1318,7 +1365,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
       // compiler resolves bare tags via its own table — imports are
       // no-ops there). Conservative: skips if the name is already
       // imported OR shadowed by a local declaration.
-      if (jsxAutoImportEnabled) chain.edit(autoImportCanonicalPrimitives(code, jsxAutoImportMappings))
+      if (jsxAutoImportEnabled) chain.edit(primitiveImports(syntax))
       const codeAfterAutoImport = chain.code
 
       // ── Inline-Defer pre-pass ──────────────────────────────────────────
@@ -1340,12 +1387,9 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
       // ── Resolve imported signals from the registry ─────────────────────
       // Check each import in this file: if the imported module has signal
       // exports in the registry, pass them as knownSignals to the compiler.
-      const knownSignals = await resolveImportedSignals(
-        sourceForJsx,
-        id,
-        signalExportRegistry,
-        this,
-        resolveCache,
+      // The passes above add imports and move some, but bind no signal.
+      const knownSignals = await importedSignals(syntax, signalExportRegistry, (source) =>
+        resolveModuleId(source, id, this, resolveCache),
       )
 
       // Vite passes `ssr: true` when transforming for the SSR module graph
@@ -1399,7 +1443,6 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
                 config: {
                   provider: collapseProvider,
                   theme: collapseTheme,
-                  mode: collapseMode,
                 },
               })
               if (!resolved) continue
@@ -1413,7 +1456,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
               })
             }
             if (sites.size > 0) {
-              collapseRocketstyle = { candidates, sites, mode: collapseMode }
+              collapseRocketstyle = { candidates, sites, modeContext: collapseModeContext }
             }
           }
           // After the loop: a capability failure surfaces during `resolve`.
@@ -1501,25 +1544,12 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
       // ── Sanitizer auto-registration ────────────────────────────────────
       // The default innerHTML sanitizer lives behind a tree-shakeable
       // registration seam (@pyreon/runtime-dom/sanitizer). Inject the
-      // side-effect import into any module whose SOURCE uses the sanitized
+      // side-effect import into any module whose SOURCE may pass the sanitized
       // `innerHTML` prop, so Vite apps keep zero-config semantics while apps
       // that never use it drop the ~100-tag allowlists + walker entirely.
-      // (`dangerouslySetInnerHTML` is raw by design and needs no sanitizer —
-      // the check deliberately excludes it via the negative lookbehind on
-      // the attribute/key spellings that end in `innerHTML`.)
-      // Tested against the MASKED source (strings + comments blanked, the
-      // same helper `injectSignalNames` uses) and only in PROP position — a
-      // JSX attribute `innerHTML={…}` or an object key `innerHTML:` — never a
-      // raw DOM assignment `el.innerHTML = ''` (the `.` lookbehind), which
-      // needs no sanitizer. Each false positive pinned a ~1.9 kB gz
-      // side-effect import into a module that never used the prop.
-      // (`dangerouslySetInnerHTML` cannot match: its `I` is uppercase.)
-      // `includes` first: masking only blanks characters, so a module without
-      // the substring cannot match, and the mask is a full-source pass.
-      if (
-        code.includes('innerHTML') &&
-        /(?<![.\w$])innerHTML\s*(?:=(?!=)|:)/.test(_maskStringsAndComments(code))
-      ) {
+      // (`dangerouslySetInnerHTML` is raw by design and needs no sanitizer,
+      // and neither does a raw DOM assignment `el.innerHTML = ''`.)
+      if (mayPassInnerHtml(syntax)) {
         // APPENDED, not prepended: an ESM import is hoisted wherever it
         // sits, and a prepend shifted every line the compiler's source map
         // describes by one — a frame then resolved to the WRONG statement.
@@ -1534,19 +1564,22 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
 
       // ── Dev-only transforms ────────────────────────────────────────────
       if (!isBuild) {
-        const hmr = hmrEdits(chain.code, id)
-        if (hmr) {
-          chain.edit(hmr.edits)
-          chain.append(hmr.footer)
-        }
-        // Inject debug names + LPIH source locations for signal() calls
-        // not rewritten by HMR. `id` is Vite's resolved module path —
-        // the same path the runtime would have parsed from new Error().
-        // The location is the SOURCE position (traced back through the
-        // compile), not the position in the compiled text.
-        chain.edit(
-          signalNameEdits(chain.code, id, (line, col) => chain.originalPosition(line, col)),
+        // Module-scope signals keep their value across a hot reload; every
+        // other reactive call gets its debug name and source location. `id`
+        // is Vite's resolved module path, the same path the runtime would
+        // have parsed from new Error(). Both sets of edits come from one
+        // parse of the compiled code, so they are applied together.
+        const compiled = readReactiveCalls(new ModuleSyntax(chain.code, id))
+        const hot = componentModuleSignals(compiled)
+        const named = signalNameEdits(
+          chain.code,
+          compiled.calls.filter((c) => !hot.some((h) => h === c)),
+          id,
+          (line, col) => chain.originalPosition(line, col),
         )
+        const needsFooter = hot.length > 0 || EXPORT_COMPONENT_RE.test(chain.code)
+        chain.edit([...hotSignalEdits(hot, id), ...named])
+        if (needsFooter) chain.append(hmrFooter(id, hot.length > 0))
       }
 
       // One map from Vite's input to the returned code, through every pass
@@ -1652,7 +1685,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
     },
 
     // ── LPIH auto-bridge client injection ────────────────────────────────────
-    transformIndexHtml(html: string): string | undefined {
+    transformIndexHtml(html: string, ctx?: IndexHtmlTransformContext): string | undefined {
       // DEV-only injections. Production builds never inject either script, so
       // neither the LPIH poller nor the error-printer (nor its compiler-diagnose
       // import) ships client-side.
@@ -1662,7 +1695,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
       // sole import is `virtual:pyreon/dev-error-printer` — the load hook wires
       // registerErrorHandler → diagnoseError. Injected FIRST so the handler is
       // registered before the app entry mounts (and thus before it can throw).
-      if (devErrorPrinterEnabled) scripts.push(DEV_ERROR_PRINTER_SCRIPT_TAG)
+      if (devErrorPrinterEnabled) scripts.push(devErrorPrinterScriptTag(ctx?.server?.config.base ?? '/'))
       // LPIH: injects a <script type="module"> that activates devtools + polls
       // getFireSummaries() and POSTs to /__pyreon_lpih__. The dev server
       // middleware (above) writes the body to <projectRoot>/.pyreon-lpih.json
@@ -1700,280 +1733,11 @@ async function generateProjectContext(root: string, isDisposed: () => boolean): 
 // ── HMR injection ─────────────────────────────────────────────────────────────
 
 /**
- * Regex that detects signal declarations (prefix + variable name).
- * The arguments are extracted via balanced-paren matching in `rewriteSignalEdits`.
- * A brace-depth check filters out matches inside functions/blocks — only
- * module-scope (depth 0) signals are rewritten for HMR state preservation.
- *
- * The optional `<...>` group accepts a TypeScript type parameter so that
- * `signal<T>(initial)` declarations are also rewritten — without it, any
- * generic-typed module-scope signal silently skipped HMR preservation.
- *
- * The inner `(?:[^<>]|<[^<>]*>)*` permits one level of generic nesting
- * (e.g. `signal<Array<Row>>([])`, `signal<Map<string, number>>(m)`).
- * Deeper nesting (`signal<Array<{ id: T<U> }>>(...)`) falls back to
- * not-rewritten — tracked as a follow-up if real consumers need it,
- * but unlikely at module scope where generics are usually shallow.
- */
-const SIGNAL_PREFIX_RE =
-  /^((?:export\s+)?(?:const|let)\s+(\w+)\s*=\s*)signal(?:<(?:[^<>]|<[^<>]*>)*>)?\(/gm
-
-/**
  * Detect whether the module exports any component-like functions
  * (uppercase first letter — standard convention for JSX components).
  */
 const EXPORT_COMPONENT_RE =
   /export\s+(?:default\s+)?(?:function\s+([A-Z]\w*)|const\s+([A-Z]\w*)\s*[=:])/
-
-/**
- * Compute brace depth at position `pos` — returns 0 for module scope.
- * Skips string literals to avoid counting braces inside strings.
- */
-function braceDepthAt(code: string, pos: number): number {
-  let depth = 0
-  for (let i = 0; i < pos; i++) {
-    const ch = code[i]
-    if (ch === '{') depth++
-    else if (ch === '}') depth--
-    else if (ch === '"' || ch === "'" || ch === '`') {
-      i = _skipStringLiteral(code, i, ch)
-    }
-  }
-
-  return depth
-}
-
-/**
- * Rewrite module-scope `signal()` calls to `__hmr_signal()` for state
- * preservation, as edits: only the callee is replaced
- * (`signal(` → `__hmr_signal(id, "name", signal, `), so the arguments and the
- * closing paren keep their mapped positions.
- */
-function rewriteSignalEdits(code: string, moduleId: string): TextEdit[] {
-  const escapedId = JSON.stringify(moduleId)
-  const edits: TextEdit[] = []
-  let m: RegExpExecArray | null = SIGNAL_PREFIX_RE.exec(code)
-  while (m !== null) {
-    const argsStart = m.index + m[0].length
-    const args = _extractBalancedArgs(code, argsStart)
-    if (args === null) {
-      m = SIGNAL_PREFIX_RE.exec(code)
-      continue // unbalanced — skip
-    }
-    // Only rewrite module-scope signals (brace depth 0).
-    if (braceDepthAt(code, m.index) === 0) {
-      const prefix = m[1] ?? ''
-      const name = m[2] ?? ''
-      edits.push({
-        start: m.index + prefix.length,
-        end: argsStart,
-        text: `__hmr_signal(${escapedId}, ${JSON.stringify(name)}, signal, `,
-      })
-    }
-    m = SIGNAL_PREFIX_RE.exec(code)
-  }
-  SIGNAL_PREFIX_RE.lastIndex = 0
-
-  return edits
-}
-
-/** Check if an argument string contains a top-level comma (i.e. has multiple arguments). */
-function hasMultipleArgs(args: string): boolean {
-  let depth = 0
-  for (const ch of args) {
-    if (ch === '(' || ch === '[' || ch === '{') depth++
-    else if (ch === ')' || ch === ']' || ch === '}') depth--
-    else if (ch === ',' && depth === 0) return true
-  }
-
-  return false
-}
-
-/**
- * Inject `{ name?, __sourceLocation: { file, line, col } }` into
- * `signal()` / `computed()` / `effect()` calls that don't already have
- * an options argument. Only runs in dev mode for debugging/devtools.
- *
- * Three forms covered:
- *
- *   `const count = signal(0)` →
- *     `const count = signal(0, { name: "count", __sourceLocation: {...} })`
- *
- *   `const doubled = computed(() => count() * 2)` →
- *     `const doubled = computed(() => count() * 2, { name: "doubled", __sourceLocation: {...} })`
- *
- *   `effect(() => console.log(count()))` →
- *     `effect(() => console.log(count()), { __sourceLocation: {...} })`
- *     (no `name` — anonymous effects have no binding to derive from)
- *
- * Module-scope signals rewritten to __hmr_signal() are naturally skipped
- * because the regex matches `signal(` not `__hmr_signal(`.
- *
- * **LPIH integration**: `__sourceLocation` is consumed by
- * `@pyreon/reactivity`'s `signal()` / `computed()` / `effect()` to skip
- * the `new Error().stack` capture in `_rdRegister` — saves ~2.2µs per
- * creation when devtools is active. The injected literal is byte-for-byte
- * the same info the runtime would have parsed from the stack, so behavior
- * is identical except no stack-parse cost.
- *
- * **Anonymous-effect detection**: `effect(` can also appear as a property
- * access (`obj.effect(...)`), a longer identifier (`sideEffect(...)`), or
- * a previously-injected call (`effect(fn, { ... })`). The unbound-effect
- * pass guards against all three:
- *   - preceded by NOT `[A-Za-z0-9_$.]` (so `.effect`/`sideEffect` skip)
- *   - args do NOT already contain a 2nd arg (`hasMultipleArgs` check)
- *
- * @param code - source text
- * @param moduleId - the file path to embed in the injected `__sourceLocation`.
- *                   Vite passes the resolved module ID (absolute path).
- */
-function signalNameEdits(
-  code: string,
-  moduleId: string,
-  toSource: (line: number, col: number) => { line: number; col: number } | null = () => null,
-): TextEdit[] {
-  // Pre-pass: mask string-literal, template-literal, and comment regions
-  // so the regexes below don't false-fire on `effect(` inside docstrings,
-  // help-text strings, JS-as-text test fixtures, or comments mentioning
-  // reactive primitives. The regex runs against the MASKED code (positions
-  // are preserved), so a match's index points at real code; args extraction
-  // pulls from the ORIGINAL code for accurate output.
-  //
-  // Without this, user code like `const docs = \`effect(() => x)\`` would
-  // get `, { __sourceLocation: ... }` injected INSIDE the template literal,
-  // corrupting the help-text content at runtime.
-  // Both regexes below need a literal `signal(` / `computed(` / `effect(`, and
-  // masking only blanks characters — a module without any of them cannot
-  // match, so skip the full-source mask (and the AST confirmation below).
-  if (!code.includes('signal(') && !code.includes('computed(') && !code.includes('effect(')) {
-    return []
-  }
-  const masked = _maskStringsAndComments(code)
-  // The mask cannot see JSX TEXT (`<Code>effect()</Code>` in a demo), and a
-  // character scanner cannot tell a JSX `<` from less-than reliably. So every
-  // regex hit is CONFIRMED against the AST: only a real call whose callee is
-  // the matched identifier gets the injection. `null` (the file did not parse)
-  // keeps the regex-only behaviour — the pre-existing conservative default.
-  //
-  // The parse is LAZY: it runs on the first regex hit that needs confirming,
-  // so a module with no `signal(`/`computed(`/`effect(` text (~80% of a real
-  // app's .tsx files) never pays a second full parse. That parse cost about
-  // 3x the whole native JSX compile across a 775-file corpus; deferring it
-  // changes no output, because `isRealCall` is only ever asked about a hit.
-  let realCallees: Set<number> | null | undefined
-  const isRealCall = (tokenStart: number): boolean => {
-    if (realCallees === undefined) realCallees = _reactiveCalleeStarts(code, moduleId)
-    return realCallees === null || realCallees.has(tokenStart)
-  }
-
-  // Pass 1: bound forms — `const X = (signal|computed|effect)(…)`.
-  // Extract `X` as the debug name + the reactive primitive kind.
-  const reBound = /(?:const|let)\s+(\w+)\s*=\s*(signal|computed|effect)\(/gm
-  // Pass 2: unbound effect — `effect(() => …)` at statement position,
-  // not following a member-access (.) or identifier char ($_a-zA-Z0-9).
-  // Reactive primitives other than `effect` are rare without binding,
-  // so we skip the bare `signal(` / `computed(` form to stay conservative.
-  const reUnboundEffect = /(?<![\w$.])effect\(/gm
-
-  type Match = {
-    start: number
-    end: number
-    name: string | null
-    args: string
-    matchIdx: number
-  }
-  const matches: Match[] = []
-  // Track call positions covered by pass 1 so pass 2 can skip them.
-  const covered = new Set<number>()
-
-  let m: RegExpExecArray | null = reBound.exec(masked)
-  while (m !== null) {
-    const argsStart = m.index + m[0].length
-    const args = _extractBalancedArgs(code, argsStart)
-    const boundTokenStart = m.index + m[0].length - (m[2]?.length ?? 0) - 1
-    if (args !== null && !hasMultipleArgs(args) && isRealCall(boundTokenStart)) {
-      matches.push({
-        start: argsStart,
-        end: argsStart + args.length,
-        name: m[1] ?? '',
-        args,
-        matchIdx: m.index,
-      })
-      // Mark the `effect(`/`signal(`/`computed(` token start so the
-      // unbound-effect pass doesn't double-process it.
-      const tokStart = m.index + m[0].length - (m[2]?.length ?? 0) - 1
-      covered.add(tokStart)
-    }
-    m = reBound.exec(masked)
-  }
-  reBound.lastIndex = 0
-
-  m = reUnboundEffect.exec(masked)
-  while (m !== null) {
-    if (!covered.has(m.index) && isRealCall(m.index)) {
-      const argsStart = m.index + m[0].length
-      const args = _extractBalancedArgs(code, argsStart)
-      if (args !== null && !hasMultipleArgs(args)) {
-        matches.push({
-          start: argsStart,
-          end: argsStart + args.length,
-          name: null,
-          args,
-          matchIdx: m.index,
-        })
-      }
-    }
-    m = reUnboundEffect.exec(masked)
-  }
-  reUnboundEffect.lastIndex = 0
-
-  if (matches.length === 0) return []
-
-  // Pre-compute line offsets ONCE — avoids O(N²) when many calls share
-  // a file. Each lookup becomes O(log N) via binary search.
-  const lineStarts = _computeLineStarts(code)
-
-  // Each edit INSERTS after the call's arguments, so nothing before it moves.
-  const edits: TextEdit[] = []
-  for (const { end, name, matchIdx } of matches) {
-    // `code` is the COMPILED module; report where the call is in the source
-    // (`toSource` traces back through the transform's map), and fall back to
-    // the compiled position only when it does not map.
-    const here = _offsetToLineCol(matchIdx, lineStarts)
-    const { line, col } = toSource(here.line, here.col) ?? here
-    const locLiteral = `__sourceLocation: { file: ${JSON.stringify(moduleId)}, line: ${line}, col: ${col} }`
-    const inner = name !== null ? `name: ${JSON.stringify(name)}, ${locLiteral}` : locLiteral
-    edits.push({ start: end, end, text: `, { ${inner} }` })
-  }
-
-  return edits
-}
-
-/**
- * The HMR rewrite of `code`: edits for module-scope signals plus a footer to
- * append, or `null` when the module needs no HMR wiring.
- */
-function hmrEdits(code: string, moduleId: string): { edits: TextEdit[]; footer: string } | null {
-  // `includes` first — the regex needs the literal `signal` and scans line by line.
-  const mentionsSignal = code.includes('signal')
-  const regexHit = mentionsSignal && SIGNAL_PREFIX_RE.test(code)
-  SIGNAL_PREFIX_RE.lastIndex = 0
-  // The top-level declarations read from the AST, as for a `.ts` store: a
-  // typed binding and several declarators in one statement included. The
-  // line regex stays the fallback for a module whose `signal` is not a direct
-  // Pyreon import the AST pass recognises.
-  const astEdits = mentionsSignal ? storeSignalEdits(code, moduleId, moduleId.split('?')[0]!) : []
-  const hasSignals = regexHit || astEdits.length > 0
-
-  const hasComponentExport = EXPORT_COMPONENT_RE.test(code)
-
-  // Only inject HMR if the module exports components or has module-scope signals
-  if (!hasComponentExport && !hasSignals) return null
-
-  const edits = astEdits.length > 0 ? astEdits : regexHit ? rewriteSignalEdits(code, moduleId) : []
-
-  return { edits, footer: hmrFooter(moduleId, hasSignals) }
-}
 
 /**
  * The HMR footer of a module: dispose (saving module-scope signal values when
@@ -2034,193 +1798,6 @@ function hmrFooter(moduleId: string, hasSignals: boolean): string {
 
 // ── Compat attribute transforms ──────────────────────────────────────────────
 
-/**
- * Auto-inject `import { ... } from '<source>'` for bare JSX references
- * to canonical primitives. Closes the Phase D2 "literally same .tsx
- * file across web + native" gap — the native PMTC compiler resolves
- * bare tags via its canonical-primitives table (no import needed); the
- * web build needs the imports for symbol resolution.
- *
- * Pass shape:
- *   1. Regex-scan `<Name` JSX opening tags + `<Name/>` self-closing
- *      shapes against the configured names set.
- *   2. Parse existing imports from the source to find what's already
- *      imported as a value (we don't auto-add a name that's already in
- *      scope, regardless of source — a user-defined `<Button>` from a
- *      local file takes precedence).
- *   3. Inject the auto-import ONLY for names that are used but not
- *      already imported. Skips entirely if the diff is empty.
- *
- * Conservative by construction: regex matches only at JSX opening-tag
- * positions (`<Name` followed by `[\s/>]`). String/comment scans aren't
- * needed because the regex requires the `<` boundary. Names in regular
- * code positions (function calls, type references) don't trigger the
- * import.
- *
- * Same module's own export shape is detected — if the source exports
- * a `Stack` symbol via `export function Stack(...)` or `export const
- * Stack = ...`, the auto-import is suppressed for that name (it's
- * already a top-level identifier in scope, and importing from the
- * primitives package would shadow it).
- */
-function autoImportCanonicalPrimitives(
-  code: string,
-  mappings: Array<{ source: string; names: string[] }>,
-): TextEdit[] {
-  if (mappings.length === 0) return []
-  // Build a unified name → source map. First mapping wins on overlap.
-  const nameToSource = new Map<string, string>()
-  for (const { source, names } of mappings) {
-    for (const n of names) {
-      if (!nameToSource.has(n)) nameToSource.set(n, source)
-    }
-  }
-  if (nameToSource.size === 0) return []
-
-  // Mask out comments + string/template literals BEFORE scanning so
-  // documentation containing literal `<Stack>` text inside JSDoc
-  // doesn't false-positive as a JSX usage. Same trick used by other
-  // syntactic scanners in this plugin (cf. `prescanIslandDeclarations`).
-  // The mask preserves positions (replaces with spaces) so existing-
-  // import detection later in this function still aligns with the
-  // original source for the splice.
-  // TWO masks, deliberately, because the two consumers want opposite things.
-  //
-  // USAGE scanning must not see a primitive name written inside a string — a
-  // diagnostic message containing `<Field name="…">` is not JSX usage, and
-  // treating it as such injects an import for a package the file's own package
-  // may not depend on, which breaks the build.
-  //
-  // IMPORT detection and the splice must still see module SPECIFIERS, which
-  // are strings. Masking them blinds `_collectImportedNames` and the
-  // extend-existing-import path, so the pass re-injects names the file already
-  // imports and emits a duplicate import line.
-  //
-  // Masking only BLANKS characters, so a tag the raw source does not contain
-  // cannot appear in the masked source either: test the raw text first and
-  // skip both masks for the (common) file that uses none of the names.
-  // Build alternation matching all configured names — single regex pass.
-  const allNames = Array.from(nameToSource.keys())
-  const nameAlt = allNames.join('|')
-  const jsxTagRe = new RegExp(`<(${nameAlt})(?=[\\s/>])`, 'g')
-  if (!jsxTagRe.test(code)) return []
-  jsxTagRe.lastIndex = 0
-  const maskedForUsage = _maskCommentsAndStrings(code)
-  const used = new Set<string>()
-  let m: RegExpExecArray | null
-  while ((m = jsxTagRe.exec(maskedForUsage)) !== null) {
-    used.add(m[1]!)
-  }
-  if (used.size === 0) return []
-  const masked = _maskComments(code)
-
-  // Find names already imported (any source). The auto-import respects
-  // existing imports — we don't shadow a user's local symbol or
-  // duplicate an already-explicit import from any source.
-  // Use the MASKED source so JSDoc example imports
-  // (`// import { Stack, ... } from '...'`) don't false-positive as
-  // real imports.
-  const alreadyInScope = _collectImportedNames(masked)
-
-  // Detect same-module top-level declarations that shadow the
-  // canonical names — `export function Stack(...)`, `function Stack`,
-  // `const Stack = ...`. These are local symbols; auto-importing the
-  // upstream package would shadow them.
-  // Only names this file USES can be injected, so only those need the
-  // shadowing check; the loop builds two regexes per name it visits.
-  for (const name of used) {
-    const declRe = new RegExp(
-      `(?:^|\\n)\\s*(?:export\\s+)?(?:function\\s+${name}\\b|const\\s+${name}\\b|let\\s+${name}\\b|var\\s+${name}\\b|class\\s+${name}\\b)`,
-    )
-    if (declRe.test(code)) alreadyInScope.add(name)
-    // DESTRUCTURED bindings — `const { Form, Text } = createForm(schema)`.
-    //
-    // The pattern above requires the name immediately after the keyword, so a
-    // destructured binding was invisible to it and the auto-import injected a
-    // colliding `import { Text }`, failing the build outright with
-    // `Identifier 'Text' has already been declared`. Found on a real app: a
-    // form factory returning named components is an entirely ordinary shape,
-    // and it made the file unbuildable with nothing pointing at the cause —
-    // the error names a line the author never wrote.
-    //
-    // Deliberately over-eager: `const { Text: Renamed } = x` binds `Renamed`,
-    // not `Text`, and is matched anyway. Skipping an auto-import costs an
-    // explicit import the author can add; injecting a colliding one costs them
-    // a build, so the two errors are not worth trading evenly.
-    const destructureRe = new RegExp(
-      `(?:^|\\n)\\s*(?:export\\s+)?(?:const|let|var)\\s*(?:\\{[^}]*\\b${name}\\b[^}]*\\}|\\[[^\\]]*\\b${name}\\b[^\\]]*\\])`,
-    )
-    if (destructureRe.test(code)) alreadyInScope.add(name)
-  }
-
-  // The set to inject, grouped by source.
-  const bySource = new Map<string, string[]>()
-  for (const name of used) {
-    if (alreadyInScope.has(name)) continue
-    const src = nameToSource.get(name)!
-    if (!bySource.has(src)) bySource.set(src, [])
-    bySource.get(src)!.push(name)
-  }
-  if (bySource.size === 0) return []
-
-  // Per source: extend its existing import, or add a new import line at the
-  // top. Positions are the ORIGINAL source's (the edits are applied together
-  // through `SourceMapChain`, which maps them), so the comment-masked source
-  // locates existing imports directly. JSDoc examples such as
-  // `// import { X } from '@pyreon/primitives'` must not match.
-  // Sources are processed in mapping order so the output is deterministic.
-  const edits: TextEdit[] = []
-  const newLines: string[] = []
-  const orderedSources = mappings.map((mp) => mp.source).filter((s, i, a) => a.indexOf(s) === i)
-  for (const source of orderedSources) {
-    const toInject = bySource.get(source)
-    if (!toInject || toInject.length === 0) continue
-    toInject.sort()
-    const existingImportRe = new RegExp(
-      `import\\s*\\{([^}]*)\\}\\s*from\\s*['"]${escapeRegex(source)}['"]`,
-    )
-    const existing = existingImportRe.exec(masked)
-    if (existing) {
-      // Reuse the matched specifier list from the original (not masked)
-      // source so aliases like `Stack as Container` survive.
-      const realMatch = code.slice(existing.index, existing.index + existing[0].length)
-      const insideBraces = /\{([^}]*)\}/.exec(realMatch)?.[1] ?? ''
-      const existingSpecifiers = insideBraces
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean)
-      // Set-dedupe by LOCAL name (last-`as`-segment or whole spec).
-      const existingLocalNames = new Set(
-        existingSpecifiers.map((s) => {
-          const asIdx = s.indexOf(' as ')
-          return asIdx >= 0 ? s.slice(asIdx + 4).trim() : s
-        }),
-      )
-      const merged = [...existingSpecifiers]
-      for (const n of toInject) {
-        if (!existingLocalNames.has(n)) merged.push(n)
-      }
-      merged.sort()
-      edits.push({
-        start: existing.index,
-        end: existing.index + existing[0].length,
-        text: `import { ${merged.join(', ')} } from '${source}'`,
-      })
-    } else {
-      // Each new line goes ABOVE the ones added before it.
-      newLines.unshift(`import { ${toInject.join(', ')} } from '${source}'\n`)
-    }
-  }
-  if (newLines.length > 0) edits.push({ start: 0, end: 0, text: newLines.join('') })
-
-  return edits
-}
-
-/** Escape a string for safe use inside a RegExp. */
-function escapeRegex(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-}
-
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 function getExt(id: string): string {
@@ -2247,12 +1824,26 @@ function isAssetRequest(url: string): boolean {
 // ─── Cross-module signal auto-call helpers ──────────────────────────────────
 
 /**
- * Normalize a Vite module ID by stripping query strings (?v=..., ?t=...)
- * and resolving to an absolute path for consistent registry lookups.
+ * One spelling for a module, whether its path comes from Vite or from the
+ * prescan's own walk: without the query (`?v=…`, `?t=…`) and with forward
+ * slashes, as Vite writes a path on Windows too.
  */
 function normalizeModuleId(id: string): string {
   const queryIndex = id.indexOf('?')
-  return queryIndex >= 0 ? id.slice(0, queryIndex) : id
+
+  return (queryIndex >= 0 ? id.slice(0, queryIndex) : id).replaceAll('\\', '/')
+}
+
+/**
+ * Is this id the file itself? `?v=…` and `?t=…` only tell one version from
+ * another. Any other query names a module of its own that is made from the
+ * file: `store.ts?raw` exports the file's text, and `?url` and `?worker` an
+ * address. It says nothing about the exports and islands of the file.
+ */
+function isFileItself(id: string): boolean {
+  const query = id.split('?')[1]
+
+  return !query || query.split('&').every((q) => /^[vt]=/.test(q))
 }
 
 // ─── Island declaration scanner ────────────────────────────────────────────
@@ -2268,16 +1859,17 @@ function normalizeModuleId(id: string): string {
 interface IslandDecl {
   name: string
   hydrate: string
-  loaderAbsPath: string
+  /** `undefined` when the loader does more than import a module: the registry cannot repeat it. */
+  loaderAbsPath: string | undefined
 }
 
 /**
- * Every `.ts`/`.tsx`/`.js`/`.jsx` source file under `root`, for the boot-time
- * prescans (signal exports, `island()` declarations). ONE walker for both —
+ * Every source file under `root` that the transform hook reads as well, for the
+ * boot-time prescans (signal exports, `island()` declarations). ONE walker for both —
  * they were duplicated, and a fix landed in one of them and not the other.
  *
- * `lib`/`dist`/`build` are skipped ONLY as a package's BUILD OUTPUT — i.e.
- * at the walk root or beside a `package.json`. Skipping every directory of
+ * `lib`/`dist`/`build` are skipped ONLY as a package's BUILD OUTPUT
+ * (`isBuildOutput`). Skipping every directory of
  * that name at any depth made `src/lib/store.ts` (the `$lib` / shadcn
  * convention) invisible: its exported signal then rendered as its own
  * function SOURCE, non-reactively, in every importer, because a plain `.ts`
@@ -2289,31 +1881,41 @@ interface IslandDecl {
  * above only cover the default layout; a custom `build.outDir` (`dist-ssr`,
  * `out`, `.output/public`) is known only from there. Reading it as source put
  * a server bundle's `island()` calls into the CLIENT islands registry.
+ *
+ * A link is followed to where it leads, because that path is the module's id
+ * in Vite (`keepsLinks` is Vite's `resolve.preserveSymlinks`). Under any other
+ * path nobody finds what the prescan has recorded.
  */
-function collectSourceFiles(root: string, skipDirs: ReadonlySet<string> = new Set()): string[] {
-  const files: string[] = []
-  function walk(dir: string) {
-    let entries: string[]
+function collectSourceFiles(
+  root: string,
+  skipDirs: ReadonlySet<string>,
+  keepsLinks: boolean,
+): string[] {
+  const files = new Set<string>()
+  const walked = new Set<string>()
+  function walk(dir: string): void {
+    // A link may lead back to a folder above it, or to one that is walked anyway.
+    if (walked.has(dir)) return
+    walked.add(dir)
+    let entries: Dirent[]
     try {
-      entries = readdirSync(dir)
+      entries = readdirSync(dir, { withFileTypes: true })
     } catch {
       return // permission error / race — skip the directory
     }
-    const isPackageRoot = dir === root || existsSync(pathJoin(dir, 'package.json'))
+    const names = entries.map((entry) => entry.name)
     for (const entry of entries) {
-      if (
-        entry.startsWith('.') ||
-        entry === 'node_modules' ||
-        (isPackageRoot && (entry === 'dist' || entry === 'lib' || entry === 'build'))
-      )
-        continue
-      const full = pathJoin(dir, entry)
+      const { name } = entry
+      if (name.startsWith('.') || name === 'node_modules' || isBuildOutput(dir, name, names)) continue
       try {
-        const stat = statSync(full)
-        if (stat.isDirectory()) {
+        const written = pathJoin(dir, name)
+        const isLink = entry.isSymbolicLink()
+        const full = isLink && !keepsLinks ? realpathSync(written) : written
+        if ((isLink ? statSync(full) : entry).isDirectory()) {
           if (!skipDirs.has(pathRelative(root, full))) walk(full)
+        } else if (/\.(?:m?[jt]s|[jt]sx|pyreon)$/.test(full)) {
+          files.add(full)
         }
-        else if (/\.(ts|tsx|js|jsx)$/.test(entry)) files.push(full)
       } catch {
         /* unreadable entry */
       }
@@ -2321,38 +1923,28 @@ function collectSourceFiles(root: string, skipDirs: ReadonlySet<string> = new Se
   }
   walk(root)
 
-  return files
+  return [...files]
 }
 
 /**
- * Pre-scan all source files in the project for `island()` declarations.
+ * Put the islands of every source file into the registry before the first
+ * module is transformed, because the browser may ask for the registry first.
+ * `island-calls.ts` says what counts and how an island is called.
  *
- * Called from `buildStart` (when `islands: true`) so the registry is fully
- * populated before any transforms run. Mirrors `prescanSignalExports` shape;
- * the per-file regex pattern matches:
- *
- *   island(() => import('PATH'), { name: 'NAME', hydrate: 'STRATEGY' })
- *
- * Edge cases the regex deliberately doesn't cover (user falls back to manual
- * `hydrateIslands({ ... })`):
- *   - Loader is a variable, not an inline arrow: `island(myLoader, { name })`
- *   - Name is a variable: `island(() => import('./X'), { name: NAME_CONST })`
- *   - Options come from a spread: `island(loader, { ...opts })`
+ * Left to a manual `hydrateIslands({ … })`:
+ *   - a loader that is a variable or does more than import: `island(load, …)`,
+ *     `island(() => import('./x').then((m) => m.X), …)`. The build says so.
+ *   - a name that is a variable: `island(…, { name: NAME })`
  */
-async function prescanIslandDeclarations(
+function prescanIslandDeclarations(
+  files: readonly string[],
   root: string,
   registry: Map<string, IslandDecl[]>,
-  skipDirs?: ReadonlySet<string>,
-): Promise<void> {
-  const files = collectSourceFiles(root, skipDirs)
-
+): void {
   for (const file of files) {
     try {
-      const raw = readFileSync(file, 'utf-8')
-      // Same auto-naming the transform applies — keeps the prescan's view
-      // of derived names byte-identical to what the runtime will receive.
-      const code = injectIslandNames(raw, file, root) ?? raw
-      scanIslandDeclarations(code, file, registry)
+      const module = new ModuleSyntax(readFileSync(file, 'utf-8'), file)
+      recordIslands(islandCalls(module, root), file, registry)
     } catch {
       /* read error */
     }
@@ -2360,57 +1952,23 @@ async function prescanIslandDeclarations(
 }
 
 /**
- * Scan a single source file for `island()` declarations and record them.
+ * Put a file's islands into the registry, instead of the ones it had before.
+ * Returns whether that changed anything.
  *
- * The regex captures:
- *   - Group 1: dynamic-import path (`./components/Counter`)
- *   - Group 2: options block contents
- *
- * Then a follow-up regex pulls `name: 'X'` and `hydrate: 'Y'` from the
- * options block. Single-line and multi-line forms both work.
- *
- * Resolves the loader path relative to the file where the call lives so
- * the emitted virtual-module registry gets an absolute path Vite's resolver
- * can find.
+ * An island whose name is not written down is left out: nothing here can tell
+ * what the page will ask for. `hydrateIslands({ … })` takes it.
  */
-function scanIslandDeclarations(
-  code: string,
+function recordIslands(
+  calls: readonly IslandCall[],
   filePath: string,
   registry: Map<string, IslandDecl[]>,
 ): boolean {
-  // `[\s\S]` lets the options block span multiple lines. The lazy `?` after
-  // the options block prevents over-matching when several `island()` calls
-  // appear in the same file.
-  // `[^}]{0,500}` instead of `[\s\S]*?` — real island() option blocks
-  // are tiny (`{ name: 'X', hydrate: 'load' }`); excluding `}` from
-  // the inner class also tightens the match against the outer `\}`.
-  const ISLAND_CALL_RE =
-    /island\s*\(\s*\(\s*\)\s*=>\s*import\s*\(\s*['"]([^'"]+)['"]\s*\)\s*,\s*\{([^}]{0,500})\}\s*\)/g
-  const callOffsets = islandCallOffsets(code, filePath)
+  if (!isFileItself(filePath)) return false
   const decls: IslandDecl[] = []
-  let match: RegExpExecArray | null
-  while ((match = ISLAND_CALL_RE.exec(code)) !== null) {
-    if (!callOffsets.has(match.index)) continue
-    const importPath = match[1]!
-    const optsBlock = match[2]!
-    const nameMatch = /(?:^|[\s,{])name\s*:\s*['"]([^'"]+)['"]/.exec(optsBlock)
-    if (!nameMatch) continue // can't auto-register without a name
-    const hydrateMatch = /(?:^|[\s,{])hydrate\s*:\s*['"]([^'"]+)['"]/.exec(optsBlock)
-    const hydrate = hydrateMatch ? hydrateMatch[1]! : 'load'
-    // PR-S12: Windows path normalization. `pathJoin` uses native
-    // separators — on Windows that's `\`. The emitted `loaderAbsPath`
-    // goes into a JSON string in `renderIslandsRegistry`, then into
-    // `import('${path}')` in the generated registry module. Vite's
-    // resolver expects FORWARD slashes regardless of OS, so backslash
-    // paths fail to resolve. `normalizeModuleId` already does the
-    // forward-slash conversion (its body is `id.replace(/\\/g, '/')`),
-    // so applying it to the resolved path before storage closes the
-    // Windows-dev gap.
-    const rawAbsPath = importPath.startsWith('.')
-      ? resolveRelative(filePath, importPath)
-      : importPath
-    const loaderAbsPath = normalizeModuleId(rawAbsPath)
-    decls.push({ name: nameMatch[1]!, hydrate, loaderAbsPath })
+  for (const { name, hydrate, source } of calls) {
+    if (!name) continue
+    const path = source?.startsWith('.') ? resolveRelative(filePath, source) : source
+    decls.push({ name, hydrate, loaderAbsPath: path && normalizeModuleId(path) })
   }
   // PR-S12: return whether the registry actually changed so the caller
   // can decide whether to invalidate downstream consumers (the
@@ -2488,7 +2046,7 @@ function renderIslandsRegistry(registry: Map<string, IslandDecl[]>, enabled: boo
   const all = Array.from(registry.values()).flat()
   all.sort((a, b) => a.name.localeCompare(b.name))
   for (const { name, hydrate, loaderAbsPath } of all) {
-    if (hydrate === 'never') continue
+    if (hydrate === 'never' || !loaderAbsPath) continue
     if (seen.has(name)) continue
     seen.add(name)
     // JSON.stringify gives proper escaping for both name (object key) and path.
@@ -2515,146 +2073,36 @@ function renderIslandsRegistry(registry: Map<string, IslandDecl[]>, enabled: boo
  * is transformed before store.ts — without pre-scanning, the registry would
  * be empty and imported signals would not be auto-called.
  */
-async function prescanSignalExports(
-  root: string,
-  registry: Map<string, Set<string>>,
-  skipDirs?: ReadonlySet<string>,
-): Promise<void> {
-  const files = collectSourceFiles(root, skipDirs)
-
+function prescanSignalExports(
+  files: readonly string[],
+  registry: Map<string, ReadonlySet<string>>,
+): void {
   for (const file of files) {
     try {
       const code = readFileSync(file, 'utf-8')
-      scanSignalExports(code, file, registry)
+      recordSignalExports(new ModuleSyntax(code, file), registry)
     } catch {
       /* read error */
     }
   }
 }
 
-/**
- * Scan a module's source for exported signal declarations and register them.
- *
- * Detects patterns:
- *   1. `export const x = signal(...)` or `export const x = computed(...)` — inline export
- *   2. `const x = signal(...); export { x }` — separate declaration + named export
- *   3. `export default signal(...)` — default export (tracked as 'default')
- *
- * Re-exports (`export { x } from './signals'`) are NOT detected — the source
- * module must be scanned directly. This is a known limitation.
- *
- * Uses simple regex — no AST parse needed.
- */
-function scanSignalExports(
-  code: string,
-  moduleId: string,
-  registry: Map<string, Set<string>>,
+/** Keep the registry entry of a module in step with what it exports now. */
+function recordSignalExports(
+  syntax: ModuleSyntax,
+  registry: Map<string, ReadonlySet<string>>,
 ): void {
-  const normalizedId = normalizeModuleId(moduleId)
-  // Every classic pattern below needs the literal `signal` or `computed`, and
-  // the Plain Mode ones only run for a plain module — so a module with none of
-  // them exports no signals. Same outcome as falling through: drop any stale
-  // registry entry (the module may have just been edited).
-  if (!code.includes('signal') && !code.includes('computed') && !detectPlain(code)) {
-    registry.delete(normalizedId)
-    return
-  }
-  let match: RegExpExecArray | null
-  const signals = new Set<string>()
-
-  // Pattern 1: export const x = signal(...) or export const x = computed(...)
-  const EXPORT_CONST_RE = /export\s+const\s+(\w+)\s*=\s*(?:signal|computed)\s*[<(]/g
-  while ((match = EXPORT_CONST_RE.exec(code)) !== null) {
-    signals.add(match[1]!)
-  }
-
-  // Plain Mode: `export let x = state(...)` / `export const d = derived(...)`
-  // compile to exported signals, so importers need them in the registry for
-  // cross-module auto-call. GATED on the module actually being plain — a
-  // classic module with its own `state()` helper must not be misregistered
-  // (a false registry entry would auto-call a non-signal in every importer).
-  // The plain markers are recognised by their IMPORT SOURCE, so an alias
-  // (`import { state as s } from '@pyreon/core/plain'`) compiles — the
-  // registry scan matched the literal names only, so an aliased store's
-  // export was never registered and its importer rendered the signal's
-  // SOURCE. Match whatever local names the module bound from the marker
-  // package (falling back to the canonical names when there is no import).
-  const plainNames = detectPlain(code) ? plainMarkerLocalNames(code) : null
-  if (plainNames) {
-    const PLAIN_EXPORT_RE = new RegExp(
-      `export\\s+(?:let|const|var)\\s+(\\w+)\\s*=\\s*(?:${plainNames.state}(?:\\s*\\.\\s*raw)?|${plainNames.derived})\\s*[<(]`,
-      'g',
-    )
-    while ((match = PLAIN_EXPORT_RE.exec(code)) !== null) {
-      signals.add(match[1]!)
-    }
-  }
-
-  // Pattern 2: const x = signal(...) followed by export { x }
-  // First, find all local `const x = signal(` or `const x = computed(` declarations
-  const localSignals = new Set<string>()
-  const LOCAL_SIGNAL_RE = /(?:^|[\s;])const\s+(\w+)\s*=\s*(?:signal|computed)\s*[<(]/gm
-  while ((match = LOCAL_SIGNAL_RE.exec(code)) !== null) {
-    localSignals.add(match[1]!)
-  }
-  if (plainNames) {
-    const PLAIN_LOCAL_RE = new RegExp(
-      `(?:^|[\\s;])(?:let|const|var)\\s+(\\w+)\\s*=\\s*(?:${plainNames.state}(?:\\s*\\.\\s*raw)?|${plainNames.derived})\\s*[<(]`,
-      'gm',
-    )
-    while ((match = PLAIN_LOCAL_RE.exec(code)) !== null) {
-      localSignals.add(match[1]!)
-    }
-  }
-
-  // Then check named exports: export { x, y as z }
-  if (localSignals.size > 0) {
-    // Bounded `[^}]{1,500}` — real export blocks fit easily.
-    const NAMED_EXPORT_RE = /export\s*\{([^}]{1,500})\}/g
-    while ((match = NAMED_EXPORT_RE.exec(code)) !== null) {
-      // Skip re-exports (export { x } from '...')
-      const afterBrace = code.slice(match.index + match[0].length).trimStart()
-      if (afterBrace.startsWith('from')) continue
-
-      for (const spec of match[1]!.split(',')) {
-        const trimmed = spec.trim()
-        if (!trimmed) continue
-        const parts = trimmed.split(AS_SPLIT_RE)
-        const localName = parts[0]!.trim()
-        const exportedName = (parts[1] ?? parts[0])!.trim()
-        if (localSignals.has(localName)) {
-          signals.add(exportedName)
-        }
-      }
-    }
-  }
-
-  // Pattern 3: export default signal(...) or export default computed(...) — tracked as 'default'
-  if (/export\s+default\s+(?:signal|computed)\s*[<(]/.test(code)) {
-    signals.add('default')
-  }
-
-  if (signals.size > 0) {
-    registry.set(normalizedId, signals)
-  } else {
-    // Clean up if module no longer exports signals (e.g. after edit)
-    registry.delete(normalizedId)
-  }
+  if (!isFileItself(syntax.id)) return
+  const id = normalizeModuleId(syntax.id)
+  const names = exportedSignals(syntax)
+  if (names.size > 0) registry.set(id, names)
+  else registry.delete(id)
 }
 
-/**
- * Resolve imported signal names from the signal export registry.
- *
- * For each import in the source, resolves the module and checks if it has
- * signal exports in the registry. Returns the local names of imported signals.
- *
- * Handles named imports (`import { x } from ...`) and default imports
- * (`import x from ...` — matched against 'default' in the registry).
- */
-async function resolveImportedSignals(
-  code: string,
-  _moduleId: string,
-  registry: Map<string, Set<string>>,
+/** The module id an import source resolves to, as the registry spells it. */
+async function resolveModuleId(
+  source: string,
+  importer: string,
   pluginCtx: {
     resolve: (
       id: string,
@@ -2663,77 +2111,19 @@ async function resolveImportedSignals(
     ) => Promise<{ id: string } | null>
   },
   resolveCache: Map<string, string | null>,
-): Promise<string[]> {
-  if (registry.size === 0) return []
-
-  const knownSignals: string[] = []
-  let match: RegExpExecArray | null
-
-  /** Resolve a source specifier to a normalized module ID, using the cache. */
-  async function resolveSource(source: string): Promise<string | null> {
-    const cacheKey = `${_moduleId}::${source}`
-    if (resolveCache.has(cacheKey)) return resolveCache.get(cacheKey) ?? null
-    let resolvedId: string | null = null
-    try {
-      const resolved = await pluginCtx.resolve(source, _moduleId, { skipSelf: true })
-      resolvedId = resolved?.id ? normalizeModuleId(resolved.id) : null
-    } catch {
-      /* resolve error */
-    }
-    resolveCache.set(cacheKey, resolvedId)
-
-    return resolvedId
+): Promise<string | null> {
+  const cacheKey = `${importer}::${source}`
+  if (resolveCache.has(cacheKey)) return resolveCache.get(cacheKey) ?? null
+  let resolvedId: string | null = null
+  try {
+    const resolved = await pluginCtx.resolve(source, importer, { skipSelf: true })
+    resolvedId = resolved?.id ? normalizeModuleId(resolved.id) : null
+  } catch {
+    /* resolve error */
   }
+  resolveCache.set(cacheKey, resolvedId)
 
-  // Named imports: import { name1, name2 as alias } from 'source'
-  // Excludes `import type { ... }` — type-only imports have no runtime value
-  const IMPORT_RE = /import\s+(?!type\s)\{([^}]+)\}\s*from\s*['"]([^'"]+)['"]/g
-  while ((match = IMPORT_RE.exec(code)) !== null) {
-    const specifiers = match[1]!
-    const source = match[2]!
-
-    const resolvedId = await resolveSource(source)
-    if (!resolvedId) continue
-    const exportedSignals = registry.get(resolvedId)
-    if (!exportedSignals) continue
-
-    // Parse import specifiers: "count, theme as t, other"
-    for (const spec of specifiers.split(',')) {
-      const trimmed = spec.trim()
-      if (!trimmed) continue
-
-      const parts = trimmed.split(AS_SPLIT_RE)
-      const importedName = parts[0]!.trim()
-      const localName = (parts[1] ?? parts[0])!.trim()
-
-      if (exportedSignals.has(importedName)) {
-        knownSignals.push(localName)
-      }
-    }
-  }
-
-  // Default imports: import count from './store'
-  // Excludes: `import { ... }`, `import type X`, `import * as X`
-  const DEFAULT_IMPORT_RE = /import\s+(?!type\s)(\w+)\s+from\s*['"]([^'"]+)['"]/g
-  while ((match = DEFAULT_IMPORT_RE.exec(code)) !== null) {
-    // Skip if this is actually a `import type X from` pattern
-    const fullMatch = match[0]
-    if (/import\s+type\s+/.test(fullMatch)) continue
-
-    const localName = match[1]!
-    const source = match[2]!
-
-    const resolvedId = await resolveSource(source)
-    if (!resolvedId) continue
-    const exportedSignals = registry.get(resolvedId)
-    if (!exportedSignals) continue
-
-    if (exportedSignals.has('default')) {
-      knownSignals.push(localName)
-    }
-  }
-
-  return knownSignals
+  return resolvedId
 }
 
 const HMR_RUNTIME_SOURCE = `

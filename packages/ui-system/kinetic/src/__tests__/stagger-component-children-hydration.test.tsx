@@ -79,7 +79,7 @@ describe('kinetic("div").stagger() — function-wrapped children survive render'
     const Entrance = kinetic('div')
       .enter({ opacity: '0' })
       .enterTo({ opacity: '1' })
-      .stagger({ interval: 20 })
+      .stagger({ intervalMs: 20 })
 
     const tree = buildEntranceWithFunctionChildren(Entrance as never, [
       h('h1', { 'data-id': 'heading' }, 'Hello'),
@@ -135,7 +135,7 @@ describe('kinetic("div").stagger() — function-wrapped children survive render'
     const tree = h(TransitionItem, {
       show: () => true,
       appear: false,
-      timeout: 100,
+      timeoutMs: 100,
       enterStyle: { opacity: '0' },
       enterToStyle: { opacity: '1' },
       enterTransition: 'opacity 50ms ease',
@@ -166,7 +166,7 @@ describe('kinetic("div").stagger() — function-wrapped children survive render'
     const Entrance = kinetic('div')
       .enter({ opacity: '0' })
       .enterTo({ opacity: '1' })
-      .stagger({ interval: 20 })
+      .stagger({ intervalMs: 20 })
 
     // No compiler wrap — children as a plain array.
     const tree = h(

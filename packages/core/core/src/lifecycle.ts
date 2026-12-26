@@ -122,6 +122,8 @@ function warnOutsideSetup(hookName: string): void {
       `[Pyreon] ${hookName}() called outside component setup. ` +
         "Lifecycle hooks must be called synchronously during a component's setup function." +
         callSiteSuffix +
+        '\n  A function child (`<Provider>{() => { useQuery(…); … }}</Provider>`) is no component: it runs again when what it reads changes, ' +
+        'and it has no mount and no unmount, so nothing ends what the hook started. Move the hooks into a component and render that: `<Provider><Page /></Provider>`.' +
         (hookName === 'onUnmount'
           ? '\n  Hint: `provide()` internally calls onUnmount(). If you use provide(), ensure it runs during synchronous component setup — not inside effects, callbacks, or after awaits.'
           : ''),

@@ -25,8 +25,8 @@
 // disagreed with it).
 
 import { describe, expect, it } from 'vitest'
-import { transform } from './first-party-plugins'
-import { isSwiftcAvailable, validateSwiftWithStubs } from '../validate'
+import { transform, validateSwiftWithStubs } from './first-party-plugins'
+import { isSwiftcAvailable } from '../validate'
 
 const head = `import { Stack, Text } from '@pyreon/primitives'
 import { signal } from '@pyreon/reactivity'
@@ -40,6 +40,15 @@ export function C(){ return (<Stack><Portal><Text>p</Text></Portal></Stack>) }`
 
 const SHOW = `${head}import { Show } from '@pyreon/core'
 export function C(){ const f=signal(true); return (<Stack><Show when={f()}><Text>s</Text></Show></Stack>) }`
+
+const ASYNC = `${head}import { Async } from '@pyreon/core'
+import { useQuery } from '@pyreon/query'
+export function C(){ const q = useQuery<string>(() => ({ queryKey: ['q'], queryFn: () => fetch('https://example.test/q').then((r) => r.json()) })); return (<Stack><Async of={q}>{(text) => <Text>{text()}</Text>}</Async></Stack>) }`
+
+// The way the warning for <Async> names, with a failure in the fallback.
+const ASYNC_BY_HAND = `${head}import { Show } from '@pyreon/core'
+import { useQuery } from '@pyreon/query'
+export function C(){ const q = useQuery<string>(() => ({ queryKey: ['q'], queryFn: () => fetch('https://example.test/q').then((r) => r.json()) })); return (<Stack><Show when={() => q.data() !== undefined} fallback={<Text>{q.error() ? 'failed' : 'wait'}</Text>}><Text>{q.data()!}</Text></Show></Stack>) }`
 
 const warns = (src: string, target: 'swift' | 'kotlin' = 'swift') =>
   transform(src, { target }).warnings ?? []
@@ -60,6 +69,7 @@ describe('control-flow components with no native lowering', () => {
     // which of the eight documented primitives is safe.
     expect(warns(SWITCH).some((w) => w.includes('<Show>'))).toBe(true)
     expect(warns(PORTAL).some((w) => w.includes('<Modal>'))).toBe(true)
+    expect(warns(ASYNC).find((w) => w.startsWith('<Async> has NO native lowering'))).toContain('<Show when={() => q.data() !== undefined}')
   })
 
   it('lists what DOES lower, so the author can pick', () => {
@@ -89,6 +99,16 @@ export function C(){ return (<Stack><Switch><Text>x</Text></Switch></Stack>) }`
   // UNLOWERED_CONTROL_FLOW — the list must not outlive the defect.
   it.skipIf(!isSwiftcAvailable())('the four supported ones really do type-check', () => {
     expect(validateSwiftWithStubs(transform(SHOW, { target: 'swift' }).code).ok).toBe(true)
+  })
+
+  it('the way out of <Async> lowers without a warning', () => {
+    for (const target of ['swift', 'kotlin'] as const) expect(warns(ASYNC_BY_HAND, target), target).toEqual([])
+  })
+
+  it.skipIf(!isSwiftcAvailable())('<Async> does NOT type-check, and its way out does', () => {
+    const swift = (src: string) => validateSwiftWithStubs(transform(src, { target: 'swift' }).code)
+    expect(swift(ASYNC).error ?? '').toContain('Async')
+    expect(swift(ASYNC_BY_HAND).ok, swift(ASYNC_BY_HAND).error).toBe(true)
   })
 
   it.skipIf(!isSwiftcAvailable())('<Switch> really does NOT type-check — the warning is earned', () => {

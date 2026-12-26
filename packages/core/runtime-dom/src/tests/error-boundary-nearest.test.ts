@@ -12,10 +12,11 @@
  *    rejection went to whichever boundary mounted last. The boundary is now
  *    resolved through the context owner chain (the component tree).
  */
-import { type ComponentFn, Defer, ErrorBoundary, h, Show, type VNodeChild } from '@pyreon/core'
+import { type ComponentFn, Defer, ErrorBoundary, h, registerErrorHandler, Show, type VNodeChild } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
+import { renderToString } from '@pyreon/runtime-server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { mount } from '../index'
+import { hydrateRoot, mount } from '../index'
 
 let container: HTMLElement
 let unmount: () => void = () => {}
@@ -243,5 +244,57 @@ describe("the boundary's own render is contained", () => {
       container,
     )
     expect(container.querySelector('#outer')?.textContent).toBe('Error: real bug')
+  })
+})
+
+describe('the error handler of the app hears of an error once', () => {
+  let heard: string[]
+  let stop: () => void
+
+  beforeEach(() => {
+    heard = []
+    stop = registerErrorHandler(({ component, error }) => void heard.push(`${component}: ${(error as Error).message}`))
+  })
+
+  afterEach(() => stop())
+
+  const fails = (message: string) => {
+    throw new Error(message)
+  }
+
+  const Fails: ComponentFn = () => fails('first')
+  const FailsToo: ComponentFn = () => fails('second')
+  const Rejects = (() => Promise.reject(new Error('first'))) as unknown as ComponentFn
+
+  /** A boundary with `fallback` in one that shows what it gets. */
+  const within = (fallback: (err: unknown) => VNodeChild, Child = Fails) =>
+    boundary('outer', h(ErrorBoundary, { fallback, children: h(Child, null) }))
+
+  const throwsOn = (err: unknown) => {
+    throw err
+  }
+
+  it.each<[string, () => VNodeChild, string, string[]]>([
+    ['a component that throws', () => boundary('caught', h(Fails, null)), 'first', ['Fails: first']],
+    ['children that throw', () => boundary('caught', () => fails('first')), 'first', ['ErrorBoundary: first']],
+    ['a promise that is rejected', () => boundary('caught', h(Rejects, null)), 'first', ['ErrorBoundary: first']],
+    ['a fallback that throws it on', () => within(throwsOn), 'first', ['Fails: first']],
+    ['the same after a promise', () => within(throwsOn, Rejects), 'first', ['ErrorBoundary: first']],
+    ['a fallback with one of its own', () => within(() => fails('second')), 'second', ['Fails: first', 'ErrorBoundary: second']],
+    ['a component in the fallback', () => within(() => h(FailsToo, null)), 'second', ['Fails: first', 'FailsToo: second']],
+  ])('%s', async (_, view, shown, reports) => {
+    unmount = mount(view(), container)
+    await tick()
+    expect(container.textContent).toBe(`Error: ${shown}`)
+    expect(heard).toEqual(reports)
+  })
+
+  it('a component that throws while it takes over the page of the server', async () => {
+    const view = (Child: ComponentFn) => h('div', null, boundary('caught', h(Child, null)))
+    container.innerHTML = await renderToString(view(() => h('i', null, 'fine')))
+    unmount = hydrateRoot(container, view(Fails))
+    await tick()
+    expect(container.textContent).toBe('Error: first')
+    expect(heard).toEqual(['Fails: first'])
   })
 })

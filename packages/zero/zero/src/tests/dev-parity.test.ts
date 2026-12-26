@@ -19,10 +19,12 @@ import { describe, expect, it } from 'vitest'
 import { aiPlugin } from '../ai'
 import { devParityOf } from '../dev-parity'
 import { faviconPlugin } from '../favicon'
+import { hostHeadersPlugin } from '../host-headers-plugin'
 import { https } from '../https'
 import { iconsPlugin } from '../icons-plugin'
 import { ogImagePlugin } from '../og-image'
 import * as pipeline from '../pipeline'
+import { staticPreviewPlugin } from '../static-preview'
 import { zeroPlugin } from '../vite-plugin'
 
 const SRC = join(import.meta.dirname, '..')
@@ -34,7 +36,10 @@ const FACTORIES: Record<string, () => PluginOption> = {
   'og-image.ts': () => ogImagePlugin({ templates: [] }),
   'icons-plugin.ts': () => iconsPlugin({ dir: 'src/icons' }),
   'https/index.ts': () => https(),
-  'vite-plugin.ts': () => zeroPlugin({ mode: 'ssr' }),
+  'static-preview.ts': () => staticPreviewPlugin(),
+  'host-headers-plugin.ts': () => hostHeadersPlugin({ mode: 'spa' }),
+  // `zero()` brings the plugin of the line above along; it is counted there.
+  'vite-plugin.ts': () => flatten(zeroPlugin({ mode: 'ssr' })).filter((p) => p.name !== 'pyreon-zero-host-headers'),
 }
 
 /**
@@ -153,7 +158,7 @@ describe('every zero plugin with a dev-server hook declares its production count
 describe('aiPlugin: dev serves exactly what the build emits', () => {
   it('every URL the dev middleware answers is a file generateBundle emits (openapi.yaml included)', async () => {
     const plugin = aiPlugin({ name: 'App', description: 'An app', origin: 'https://app.test' }) as Plugin
-    ;(plugin.configResolved as (c: unknown) => void)({ root: '/nonexistent', command: 'build' })
+    ;(plugin.configResolved as (c: unknown) => void)({ root: '/nonexistent', command: 'build', plugins: [] })
 
     const emitted = new Map<string, string>()
     await (plugin.generateBundle as (this: unknown) => Promise<void>).call({
@@ -161,7 +166,7 @@ describe('aiPlugin: dev serves exactly what the build emits', () => {
     })
 
     let middleware: ((req: unknown, res: unknown, next: () => void) => void) | undefined
-    ;(plugin.configureServer as (s: unknown) => void)({ middlewares: { use: (fn: typeof middleware) => (middleware = fn) } })
+    ;(plugin.configureServer as (s: unknown) => void)({ config: { base: '/' }, middlewares: { use: (fn: typeof middleware) => (middleware = fn) } })
     const served = new Map<string, { type: string; body: string }>()
     for (const url of ['/llms.txt', '/llms-full.txt', '/.well-known/ai-plugin.json', '/.well-known/openapi.json', '/.well-known/openapi.yaml', '/other']) {
       const headers: Record<string, string> = {}

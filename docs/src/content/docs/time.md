@@ -7,7 +7,7 @@ description: Dates and times as plain strings and numbers for Pyreon — ISO val
 
 `@pyreon/time` treats a date as what it already is in your props, your JSON and your URL: a string. `"2026-11-18"` is a date, `"14:30"` is a time of day, and an instant is the epoch-millisecond number `Date.now()` returns. Every operation is one plain function, so there is nothing to construct, nothing to clone and nothing to unwrap, and a bundler keeps only the functions you import.
 
-> **Experimental.** The value layer described here is complete and checked against `Temporal`. The clock hooks sit on `@pyreon/ambient`. The API may still change in a minor version.
+> **Experimental.** The value layer described here is complete and checked against `Temporal`. The clock hooks sit on `@pyreon/ambient`. The API may still change in a minor version. The package is web only for now.
 
 ## Installation
 
@@ -150,10 +150,10 @@ yearOfWeek('2027-01-01') // 2026: this day belongs to the last ISO week of 2026
 ```tsx
 import { signal } from '@pyreon/reactivity'
 import { For } from '@pyreon/core'
-import { monthGrid, add, isSame } from '@pyreon/time'
+import { add, monthGrid, type PlainYearMonth } from '@pyreon/time'
 
 function Month() {
-  const month = signal('2026-11' as const)
+  const month = signal<PlainYearMonth>('2026-11')
   const grid = () => monthGrid(month(), { weekStart: 1, weeks: 6 })
 
   return (
@@ -225,7 +225,7 @@ Every operation above takes the value first. `@pyreon/time/fp` has the value-las
 
 ```ts
 // @check
-import { add, endOf, isBetween, pipe, startOf } from '@pyreon/time/fp'
+import { add, isBetween, pipe, startOf } from '@pyreon/time/fp'
 import type { PlainDate } from '@pyreon/time/core'
 
 const nextMonthStart = pipe(add({ months: 1 }), startOf('month'))
@@ -270,9 +270,10 @@ Adjusters are plain unary functions, so `@pyreon/rx`'s `map`, `groupBy` and `sor
 ```ts
 import { signal } from '@pyreon/reactivity'
 import { groupBy } from '@pyreon/rx'
+import type { PlainDate } from '@pyreon/time'
 import { startOf } from '@pyreon/time/fp'
 
-const dates = signal(['2026-02-10', '2026-01-05', '2026-02-20'])
+const dates = signal<PlainDate[]>(['2026-02-10', '2026-01-05', '2026-02-20'])
 const byMonth = groupBy(dates, startOf('month'))
 byMonth() // { '2026-02-01': ['2026-02-10', '2026-02-20'], '2026-01-01': ['2026-01-05'] }
 ```
@@ -298,8 +299,9 @@ prague.today() // today's date in Prague
 Values are plain strings and numbers, so `@pyreon/time` and `@pyreon/format` compose without depending on each other: a PlainDate, a PlainDateTime or an Instant is already a date input for a formatter, and `between(a, b)` is already the `Duration` shape `formatDuration` takes. The examples below require `@pyreon/format`; they are not executed by this package's tests (the shapes line up structurally, and a type test proves it).
 
 ```ts
-import { between, toPlainDate } from '@pyreon/time/fp'
 import { formatDate, formatDuration } from '@pyreon/format'
+import { between } from '@pyreon/time'
+import { toPlainDate } from '@pyreon/time/fp'
 
 formatDate('2026-11-18', 'long') // a PlainDate is a date input
 formatDuration(between('2026-01-01', '2026-03-05')) // a Duration from between() is a duration input

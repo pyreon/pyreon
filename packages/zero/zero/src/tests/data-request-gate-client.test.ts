@@ -109,9 +109,19 @@ describe('a gate redirect on a client navigation is a client redirect', () => {
     expect(res.path).toBe('/')
   })
 
+  it('requireUser({ redirectTo }) under a base: push(/dash) lands on /app/login, with the whole path in next=', async () => {
+    const res = await navigate(makeServer([], '/app/'), '/dash', '/app')
+    expect(res.path).toBe('/login')
+    expect(window.location.pathname).toBe('/app/login')
+    expect(res.query.next).toBe('/app/dash')
+    expect(res.documentLoads).toEqual([])
+  })
+
   it('under a base: a target outside the base is a document load, one inside is a client navigation', async () => {
-    const outside = await navigate(makeServer([], '/app/'), '/dash', '/app')
-    expect(outside.documentLoads).toEqual([`${ORIGIN}/login?next=%2Fapp%2Fdash`])
+    const toOutside: Middleware = (ctx) =>
+      ctx.url.pathname === '/app/open' ? Response.redirect(new URL('/login?from=gate', ctx.url), 307) : undefined
+    const outside = await navigate(makeServer([toOutside], '/app/'), '/open', '/app')
+    expect(outside.documentLoads).toEqual([`${ORIGIN}/login?from=gate`])
     const toLoginInBase: Middleware = (ctx) =>
       ctx.url.pathname === '/app/open' ? Response.redirect(new URL('/app/login?from=gate', ctx.url), 307) : undefined
     const inside = await navigate(makeServer([toLoginInBase], '/app/'), '/open', '/app')

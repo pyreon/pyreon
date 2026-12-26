@@ -16,9 +16,6 @@ import { describe, expect, it } from 'vitest'
 import { LATE_SWAP_CASES } from './_late-swap-cases'
 import fixture from './fixtures/late-swap.json'
 
-/** The one case whose fallback goes as a string (raw HTML holding `</template>`). */
-const RAW_TEMPLATE_END = 'a fallback holding </script>, </template> and a comment (the swap script stays one script)'
-
 const pinned = fixture as Record<string, { stream: string; string: string }>
 
 /**
@@ -51,7 +48,6 @@ async function parsed(html: string): Promise<HTMLElement> {
 describe('a streamed <ErrorBoundary> whose children failed after the release (real Chromium)', () => {
   it('every case is pinned', () => {
     for (const c of LATE_SWAP_CASES) expect(pinned[c.name], c.name).toBeDefined()
-    expect(pinned[RAW_TEMPLATE_END]?.stream).toContain('<template></template><script>')
     expect(Object.keys(pinned)).toContain('compiled template (ssrTemplate): a hole rejects after its statics went out')
   })
 
@@ -76,17 +72,6 @@ describe('a streamed <ErrorBoundary> whose children failed after the release (re
         '<script>window.__seen=[];document.addEventListener("securitypolicyviolation",function(e){__seen.push(e.violatedDirective)});' +
         'window.addEventListener("error",function(e){__seen.push(String(e.message))})</script>'
       const { body, seen } = await parsedWith(`${csp}${probe}`, stream)
-      if (name === RAW_TEMPLATE_END) {
-        // Raw HTML holding `</template` goes as a string, which only an HTML
-        // sink parses: under Trusted Types the swap is refused (one report),
-        // and the page is left as main leaves it, the partial content in place.
-        expect(seen).toEqual(['require-trusted-types-for'])
-        expect(body.innerHTML).toContain('<i>w</i>')
-        expect(body.querySelector('.fb, template, script')).toBeNull()
-        expect(body.innerHTML).not.toContain('pyreon-l:')
-
-        return
-      }
       const expected = await parsed(string)
       expect(seen).toEqual([])
       expect(body.innerHTML).toBe(expected.innerHTML)

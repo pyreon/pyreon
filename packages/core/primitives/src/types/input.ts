@@ -1,10 +1,11 @@
 // Input primitive type definitions — Field / Toggle / Select / Modal.
 
-import type { ChildrenProp, HtmlPassthroughProps, ValueOrSignal } from './shared'
+import type { MaybeAccessor } from '@pyreon/reactivity'
+import type { ChildrenProp, HtmlPassthroughProps } from './shared'
 
 /** Props every `<Field>` shape shares — text, multi-line, or a date / time picker. */
 export interface FieldBaseProps extends HtmlPassthroughProps {
-  value: ValueOrSignal<string>
+  value: MaybeAccessor<string>
   onChangeText: (next: string) => void
   placeholder?: string
   disabled?: boolean
@@ -96,7 +97,7 @@ export type FieldProps = SingleLineFieldProps | MultilineFieldProps | DateFieldP
  * - Android: `Switch(checked=..., onCheckedChange=...)`
  */
 export interface ToggleProps extends HtmlPassthroughProps {
-  value: ValueOrSignal<boolean>
+  value: MaybeAccessor<boolean>
   onChange: (next: boolean) => void
   disabled?: boolean
 }
@@ -123,8 +124,8 @@ export interface SelectOption {
  * - Android: Material 3 `ExposedDropdownMenuBox` — a read-only field that opens a menu
  */
 export interface SelectProps extends HtmlPassthroughProps {
-  value: ValueOrSignal<string>
-  options: ValueOrSignal<readonly SelectOption[]>
+  value: MaybeAccessor<string>
+  options: MaybeAccessor<readonly SelectOption[]>
   onChange: (next: string) => void
   placeholder?: string
   disabled?: boolean
@@ -139,6 +140,6 @@ export interface SelectProps extends HtmlPassthroughProps {
  * - Android: `Dialog(onDismissRequest = ...) { ... }`
  */
 export interface ModalProps extends ChildrenProp, HtmlPassthroughProps {
-  open: ValueOrSignal<boolean>
+  open: MaybeAccessor<boolean>
   onClose: () => void
 }

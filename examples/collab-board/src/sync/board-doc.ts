@@ -137,7 +137,9 @@ export function createBoardDoc(
   // The seed is the board's name from the list (an unknown room seeds '').
   let ready = state(false)
   let titleStore: SyncedStore<{ title: string }> | null = null
-  void Promise.all([persist.whenSynced, initialTitle.catch(() => '')]).then(([, title]) => {
+  // Without IndexedDB (or when the route moved on mid-load) `whenSynced`
+  // rejects; the board then opens in memory only.
+  void Promise.all([persist.whenSynced.catch(() => undefined), initialTitle.catch(() => '')]).then(([, title]) => {
     if (disposed) return // the route moved on before the load finished
     titleStore = syncedStore({ title }, { doc })
     ready = true
@@ -197,9 +199,9 @@ export function createBoardDoc(
       presence.dispose() // detaches this view's observer only (see syncedAwareness)
       backlog.dispose()
       titleStore?.dispose()
-      void persist.destroy()
+      void persist.dispose()
       // The doc OWNS the shared awareness lifecycle — destroy() tears it down.
-      doc.destroy()
+      doc.dispose()
     },
   }
 }

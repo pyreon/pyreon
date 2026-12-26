@@ -21,23 +21,38 @@ import { exampleDir, REPO_ROOT } from '../scripts/example-dirs'
  * `workers: 1` — the spec mutates a committed source file and restores
  * it; concurrent specs editing the same file would race.
  *
+ * `zero-gate.spec.ts` runs against the same server, and once more against the
+ * packages' built `lib/` (the same dev server with `bun` removed by
+ * `shipped-lib.vite.config.ts`): what a page loads in an installed app.
+ *
  * CI: `bun run test:e2e:zero-hmr` (own step).
  */
+const VITE = `node ${join(REPO_ROOT, 'node_modules/.bin/vite')}`
+
 export default definePlaywrightConfig({
   testDir: '../e2e',
   timeout: 60_000,
   workers: 1,
   projects: [
     { name: 'zero-hmr', testMatch: /zero-hmr\.spec\.ts$/, port: 5201 },
+    { name: 'zero-gate', testMatch: /zero-gate\.spec\.ts$/, port: 5201 },
+    { name: 'zero-gate-lib', testMatch: /zero-gate\.spec\.ts$/, port: 5246 },
   ],
   webServer: [
     {
       // Absolute paths: the workspace-root vite binary, run inside the
       // example (examples/fixtures/ssr-showcase; exampleDir() fails loudly
       // if it ever moves).
-      command: `node ${join(REPO_ROOT, 'node_modules/.bin/vite')} --port 5201 --strictPort`,
+      command: `${VITE} --port 5201 --strictPort`,
       cwd: exampleDir('fixtures/ssr-showcase'),
       port: 5201,
+      timeout: 180_000,
+      env: { PYREON_HMR_TEST: '1' },
+    },
+    {
+      command: `${VITE} --config ${join(REPO_ROOT, 'e2e-configs/shipped-lib.vite.config.ts')} --port 5246 --strictPort`,
+      cwd: exampleDir('fixtures/ssr-showcase'),
+      port: 5246,
       timeout: 180_000,
       env: { PYREON_HMR_TEST: '1' },
     },

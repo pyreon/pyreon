@@ -10,12 +10,16 @@
 import type { ComponentFn } from '@pyreon/core'
 import { hydrateIslandsAuto, setServerIslandBase } from '@pyreon/server/client'
 import type { IslandRootLoader, IslandsRegistry } from './client-marker'
+import type { I18nRoutingConfig } from './i18n-routing'
+import { localeIslandRoot } from './island-locale'
 import { isObjectLiteral } from './object-literal'
 
 /** zero's route base, a build-time constant (see vite-plugin.ts). */
 declare const __ZERO_BASE__: string
 /** `false` when the app's source declares no server island (client-flags-plugin.ts). */
 declare const __ZERO_SERVER_ISLANDS__: boolean | undefined
+/** The `zero({ i18n })` config, `false` without one (see vite-plugin.ts). */
+declare const __ZERO_I18N__: I18nRoutingConfig | false | undefined
 
 /**
  * Hydrate the islands on an islands-only page. Returns a cleanup that ends
@@ -44,11 +48,13 @@ export function startIslands(
   }
   if (!islands) return () => {}
 
+  // The routed locale around every island; compiled out without `zero({ i18n })`.
+  // The check inline, so the minifier folds it (see client-marker.ts).
+  const root =
+    typeof __ZERO_I18N__ !== 'undefined' && __ZERO_I18N__ ? localeIslandRoot(__ZERO_I18N__, islandRoot) : islandRoot
+
   return hydrateIslandsAuto(
     islands,
-    islandRoot
-      ? { root: islandRoot as () => Promise<{ default: ComponentFn } | ComponentFn> }
-      : undefined,
+    root ? { root: root as () => Promise<{ default: ComponentFn } | ComponentFn> } : undefined,
   )
 }
-

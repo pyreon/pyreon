@@ -1872,4 +1872,31 @@ final class PyreonRouterDemoUITests: XCTestCase {
         app.buttons["View loaded"].tapWhenReady()
         XCTAssertTrue(app.otherElements["loaded-page"].firstMatch.waitToExist(timeout: 15), "An allowed navigation was blocked")
     }
+
+    /// An app that starts signed out (SignInApp.tsx). The guard refuses the launch link and the start page; signing in
+    /// changes state the guard reads, which makes SwiftUI evaluate the view that builds the router again; a link to the
+    /// running app must still open in the router that is on screen.
+    func test_signInStartThenALinkToTheRunningApp() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-pyreonSignInDemo"]
+        app.launchFresh()
+        XCTAssertTrue(app.buttons["signin-button"].waitToExist(timeout: 30), "a refused start did not lead to the sign-in page")
+        XCTAssertFalse(app.staticTexts["signin-notes-title"].exists, "the refused launch link opened")
+        XCTAssertFalse(app.navigationBars.buttons.firstMatch.exists, "the sign-in page offers a way back to the refused start page")
+
+        app.buttons["signin-button"].tapWhenReady()
+        XCTAssertTrue(app.staticTexts["signin-account-title"].waitToExist(timeout: 15), "signing in did not open the start page")
+
+        XCUIDevice.shared.system.open(try XCTUnwrap(URL(string: "pyreondemo://signin/notes")))
+        XCTAssertTrue(
+            app.staticTexts["signin-notes-title"].waitToExist(timeout: 20),
+            "a link to the running app did not reach the router on screen"
+        )
+        app.navigationBars.buttons.firstMatch.tapWhenReady()
+        XCTAssertTrue(app.staticTexts["signin-account-title"].waitToExist(timeout: 15), "Back did not return to the start page")
+
+        app.buttons["signout-button"].tapWhenReady()
+        XCTAssertTrue(app.buttons["signin-button"].waitToExist(timeout: 15), "signing out did not open the sign-in page")
+        XCTAssertFalse(app.navigationBars.buttons.firstMatch.exists, "a signed-in page is one step back")
+    }
 }

@@ -140,7 +140,7 @@ describe('syncedAwareness — view edges', () => {
     expect(pa.local()).toEqual({ name: 'Zed' })
     expect(pa.states().some((p) => p.state.name === 'Zed')).toBe(true)
     pa.dispose()
-    a.destroy()
+    a.dispose()
   })
 
   it('dispose is idempotent (second call is a no-op)', () => {
@@ -148,7 +148,7 @@ describe('syncedAwareness — view edges', () => {
     const pa = syncedAwareness<{ name: string }>(a, { name: 'A' })
     pa.dispose()
     expect(() => pa.dispose()).not.toThrow() // `if (disposed) return` true side
-    a.destroy()
+    a.dispose()
   })
 
   it('a DISPOSED view STOPS tracking — a later awareness change does NOT update its signals (listener-detach invariant)', () => {
@@ -190,7 +190,7 @@ describe('syncedAwareness — view edges', () => {
 
     src.destroy()
     src2.destroy()
-    a.destroy()
+    a.dispose()
   })
 
   it('snapshot skips a null (removed-but-pending) awareness state', () => {
@@ -205,15 +205,15 @@ describe('syncedAwareness — view edges', () => {
     pa.setLocal({ name: 'B' })
     expect(pa.states().some((p) => p.clientId === 999)).toBe(false)
     pa.dispose()
-    a.destroy()
+    a.dispose()
   })
 
   it('destroyDocAwareness is a no-op when the doc never had awareness', () => {
-    // Reaching destroy via doc.destroy() WITHOUT ever creating a syncedAwareness
+    // Reaching destroy via doc.dispose() WITHOUT ever creating a syncedAwareness
     // exercises `if (!aw) return` (no awareness cached for the doc).
     const a = createYjsDoc()
     expect(peekDocAwareness(a)).toBeUndefined()
-    expect(() => a.destroy()).not.toThrow()
+    expect(() => a.dispose()).not.toThrow()
   })
 
   it('getDocAwareness creates-then-caches; a second call returns the same instance', () => {
@@ -221,7 +221,7 @@ describe('syncedAwareness — view edges', () => {
     const aw1 = getDocAwareness(a)
     const aw2 = getDocAwareness(a)
     expect(aw1).toBe(aw2)
-    a.destroy()
+    a.dispose()
   })
 })
 
@@ -239,7 +239,7 @@ describe('connectViaBroadcastChannel — awareness + race edges', () => {
     const a = createYjsDoc()
     const pa = syncedAwareness<{ name: string }>(a, { name: 'A' })
     const la = connectViaBroadcastChannel(a, channel)
-    cleanup.push(() => la.disconnect(), () => pa.dispose(), () => a.destroy())
+    cleanup.push(() => la.disconnect(), () => pa.dispose(), () => a.dispose())
 
     const rogue = new BroadcastChannel(channel)
     cleanup.push(() => rogue.close())
@@ -261,14 +261,14 @@ describe('connectViaBroadcastChannel — awareness + race edges', () => {
     const channel = `bc-no-aw-${crypto.randomUUID()}`
     const a = createYjsDoc() // no syncedAwareness on `a`
     const la = connectViaBroadcastChannel(a, channel)
-    cleanup.push(() => la.disconnect(), () => a.destroy())
+    cleanup.push(() => la.disconnect(), () => a.dispose())
 
     // A presence-using peer posts an awareness frame on the same channel.
     const otherDoc = createYjsDoc()
     const otherAw = getDocAwareness(otherDoc)
     otherAw.setLocalState({ name: 'Other' })
     const rogue = new BroadcastChannel(channel)
-    cleanup.push(() => rogue.close(), () => otherDoc.destroy())
+    cleanup.push(() => rogue.close(), () => otherDoc.dispose())
     rogue.postMessage({
       kind: 'awareness',
       update: encodeAwarenessUpdate(otherAw, [otherAw.clientID]),
@@ -285,7 +285,7 @@ describe('connectViaBroadcastChannel — awareness + race edges', () => {
     const channel = `bc-late-msg-${crypto.randomUUID()}`
     const a = createYjsDoc()
     const la = connectViaBroadcastChannel(a, channel)
-    cleanup.push(() => a.destroy())
+    cleanup.push(() => a.dispose())
 
     // Grab a handle to post a message, then disconnect THIS peer. A message that
     // arrives after `connected=false` must early-return at the top of onmessage.
@@ -322,7 +322,7 @@ describe('connectViaWebSocket — option + lifecycle edges', () => {
       expect(() => connectViaWebSocket(a, 'ws://localhost:1/x', { reconnect: false })).toThrow(
         /no WebSocket implementation/,
       )
-      a.destroy()
+      a.dispose()
     } finally {
       ;(globalThis as { WebSocket?: unknown }).WebSocket = saved
     }
@@ -355,7 +355,7 @@ describe('connectViaWebSocket — option + lifecycle edges', () => {
       // open() ran against the stub; tear down.
       t.disconnect()
       expect(t.connected).toBe(false)
-      a.destroy()
+      a.dispose()
     } finally {
       ;(globalThis as { WebSocket?: unknown }).WebSocket = saved
     }
@@ -383,7 +383,7 @@ describe('connectViaWebSocket — option + lifecycle edges', () => {
     t.disconnect() // closed=true immediately; any later open() short-circuits
     await sleep(50)
     expect(t.connected).toBe(false)
-    a.destroy()
+    a.dispose()
   })
 
   it('an awareness change fired while the socket is NOT open is not sent (readyState guard)', async () => {
@@ -401,7 +401,7 @@ describe('connectViaWebSocket — option + lifecycle edges', () => {
     expect(pa.local()).toEqual({ name: 'B' }) // local update applied; no send/throw
     t.disconnect()
     pa.dispose()
-    a.destroy()
+    a.dispose()
   })
 
   it('onerror handler runs on a failed connection (no throw)', async () => {
@@ -419,7 +419,7 @@ describe('connectViaWebSocket — option + lifecycle edges', () => {
     disposers.push(() => t.disconnect())
     await waitFor(() => disconnected)
     expect(t.connected).toBe(false)
-    a.destroy()
+    a.dispose()
   })
 })
 
@@ -437,6 +437,6 @@ describe('syncedStore — own-key filter', () => {
     // The inherited key was NOT turned into a field.
     expect((store as Record<string, unknown>).inherited).toBeUndefined()
     store.dispose()
-    a.destroy()
+    a.dispose()
   })
 })

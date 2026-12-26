@@ -250,7 +250,7 @@ export function KitGallery() {
             <ProofBand
               title="Same app. Less code shipped, less work done."
               items={[
-                { stat: '4×', label: 'less JavaScript than React 19 for the same app', detail: '17.2 KB vs 69.6 KB gzip', condition: 'same app, gzip -9' },
+                { stat: '3.2×', label: 'less JavaScript than React 19 for the same app', detail: '21.7 KB vs 69.6 KB gzip', condition: 'same app, gzip -9' },
                 { stat: '2.6×', label: 'faster than React 19 creating 10,000 rows', detail: '72.6 ms vs 192.0 ms', condition: 'real Chromium, row board' },
                 { stat: '1.94–1.95×', label: 'faster batching of 50 signals than Preact Signals', detail: '456 ns vs 888 ns', condition: 'final pass, two runs' },
               ]}

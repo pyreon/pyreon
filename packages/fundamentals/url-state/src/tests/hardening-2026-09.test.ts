@@ -1,89 +1,28 @@
-import { createRouter } from '@pyreon/router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { inferSerializer } from '../serializers'
-import { setUrlRouter } from '../url'
 import { useUrlState } from '../use-url-state'
+import { ownScope, tick } from './helpers'
 
-const settle = () => new Promise<void>((r) => setTimeout(r, 0))
+ownScope()
+
 const setSearch = (s: string) => history.replaceState(null, '', `/${s}`)
 
-let dispose: (() => void) | undefined
 beforeEach(() => {
   history.replaceState(null, '', '/')
-  setUrlRouter(null)
 })
 afterEach(() => {
-  setUrlRouter(null)
-  dispose?.()
-  dispose = undefined
   vi.restoreAllMocks()
-})
-
-// ─── 1. Router navigations refresh the signal ──────────────────────────────
-
-describe('a navigation through the registered router updates the signal', () => {
-  const routes = [
-    { path: '/', component: () => null },
-    { path: '/products', component: () => null },
-  ]
-
-  it('history mode: router.push("/products?page=2") is reflected', async () => {
-    const router = createRouter({ routes, mode: 'history' })
-    dispose = () => router.destroy()
-    setUrlRouter(router)
-    const page = useUrlState('page', 1)
-    const onChange = vi.fn()
-    const page2 = useUrlState('page', 1, { onChange })
-    expect(page()).toBe(1)
-    await router.push('/products?page=2')
-    await settle()
-    expect(page()).toBe(2)
-    expect(page2()).toBe(2)
-    expect(onChange).toHaveBeenCalledWith(2)
-  })
-
-  it('hash mode: router.push("/products?page=4") is reflected', async () => {
-    history.replaceState(null, '', '#/')
-    const router = createRouter({ routes })
-    dispose = () => router.destroy()
-    setUrlRouter(router)
-    const page = useUrlState('page', 1)
-    await router.push('/products?page=4')
-    await settle()
-    expect(page()).toBe(4)
-  })
-
-  it('a router registered AFTER the signal was created is still followed', async () => {
-    const page = useUrlState('page', 1)
-    const router = createRouter({ routes, mode: 'history' })
-    dispose = () => router.destroy()
-    setUrlRouter(router)
-    await router.push('/?page=7')
-    await settle()
-    expect(page()).toBe(7)
-  })
-
-  it("a signal's own write does not report itself as an external change", async () => {
-    const router = createRouter({ routes, mode: 'history' })
-    dispose = () => router.destroy()
-    setUrlRouter(router)
-    const onChange = vi.fn()
-    const page = useUrlState<number>('page', 1, { onChange })
-    page.set(3)
-    await settle()
-    expect(page()).toBe(3)
-    expect(onChange).not.toHaveBeenCalled()
-  })
 })
 
 // ─── 2. Typed, separator-safe arrays ────────────────────────────────────────
 
 describe('array params keep their element type and survive commas', () => {
-  it('number[] round-trips as numbers', () => {
+  it('number[] round-trips as numbers', async () => {
     setSearch('?ids=1,2,30')
     const ids = useUrlState('ids', [0])
     expect(ids()).toEqual([1, 2, 30])
     ids.set([4, 5])
+    await tick()
     expect(new URLSearchParams(location.search).get('ids')).toBe('4,5')
     expect(useUrlState('ids', [0])()).toEqual([4, 5])
   })
@@ -109,6 +48,14 @@ describe('array params keep their element type and survive commas', () => {
     expect(useUrlState('n', [0], { arrayFormat: 'repeat' })()).toEqual([1, 2])
   })
 
+  it('repeat format: boolean[] is written per element and read back as booleans', async () => {
+    const flags = useUrlState('f', [true], { arrayFormat: 'repeat' })
+    flags.set([false, true])
+    await tick()
+    expect(window.location.search).toBe('?f=false&f=true')
+    expect(useUrlState('f', [true], { arrayFormat: 'repeat' })()).toEqual([false, true])
+  })
+
   it('the inferred comma serializer is exported typed too', () => {
     const { serialize, deserialize } = inferSerializer([1, 2])
     expect(deserialize(serialize([3, 4]))).toEqual([3, 4])
@@ -124,10 +71,22 @@ describe('a custom serialize OR deserialize alone is honoured', () => {
     expect(d()).toBe('parsed:2024-01-02')
   })
 
-  it('serialize alone is used for writing', () => {
+  it('serialize alone is used for writing', async () => {
     const n = useUrlState('n', 0, { serialize: (v) => `n${v}` })
     n.set(5)
+    await tick()
     expect(new URLSearchParams(location.search).get('n')).toBe('n5')
+  })
+
+  it('a default that the own serialize cannot write still takes values', async () => {
+    const day = { serialize: (v: Date | null) => v!.toISOString().slice(0, 10), deserialize: (raw: string) => new Date(raw) }
+    const from = useUrlState<Date | null>('from', null, day)
+    from.set(new Date('2026-01-31'))
+    await tick()
+    expect(window.location.search).toBe('?from=2026-01-31')
+    from.remove()
+    await tick()
+    expect([from(), window.location.search]).toEqual([null, ''])
   })
 
   it('repeat format applies a custom deserialize per element', () => {
@@ -181,12 +140,13 @@ describe('element codec edge cases', () => {
     expect(useUrlState('b', [false])()).toEqual([false])
   })
 
-  it('repeat format: a custom serialize is applied per element', () => {
+  it('repeat format: a custom serialize is applied per element', async () => {
     const t = useUrlState('t', [0], {
       arrayFormat: 'repeat',
       serialize: ((v: number) => `#${v}`) as never,
     })
     t.set([1, 2])
+    await tick()
     expect(new URLSearchParams(location.search).getAll('t')).toEqual(['#1', '#2'])
   })
 

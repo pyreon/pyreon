@@ -50,11 +50,11 @@ describe('unary `!` — one arm per inferred operand type', () => {
     expect(out).toMatch(/private var c: Bool \{ b \}/)
   })
 
-  it('OPTIONAL: !x → (x == nil); !!x → (x != nil)', () => {
+  it('OPTIONAL string: !x and !!x test the value, not only presence (#5191)', () => {
     const out = sw(`  const a = computed(() => !opt())
   const c = computed(() => !!opt())`)
-    expect(out).toContain('(opt == nil)')
-    expect(out).toContain('(opt != nil)')
+    expect(out).toContain('(opt?.isEmpty != false)')
+    expect(out).toContain('(opt?.isEmpty == false)')
   })
 
   it('a NON-`!` unary is emitted verbatim', () => {

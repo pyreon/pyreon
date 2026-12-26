@@ -18,7 +18,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import pyreonPlugin, { type PyreonPluginOptions } from '../index'
-import { plainMarkerLocalNames } from '../plain-markers'
 
 // A signal read compiles to `name()` in expression position and to the direct
 // `_bindText(name, …)` binding when it is the sole text child (`<div>{name}</div>`).
@@ -242,14 +241,6 @@ describe('cross-module: ALIASED plain markers and non-.ts plain stores', () => {
   // exports were never registered and a classic importer rendered the
   // signal's SOURCE. And the transform gate accepted only `.ts`/`.mts` while
   // the prescan walks `.js`: a `.js` plain store threw at runtime.
-  it('plainMarkerLocalNames reads aliases (and keeps the canonical names)', () => {
-    expect(plainMarkerLocalNames("import { state as s, derived as d } from '@pyreon/core/plain'")).toEqual({
-      state: 'state|s',
-      derived: 'derived|d',
-    })
-    expect(plainMarkerLocalNames("'use plain'")).toEqual({ state: 'state', derived: 'derived' })
-  })
-
   it('registers `export let x = s(0)` from an aliased store so a classic {x} auto-calls', async () => {
     writeFile(
       'src/store.ts',

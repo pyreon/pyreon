@@ -31,14 +31,23 @@ export interface SyncedList<T> extends Signal<T[]> {
  * concurrency matters.
  */
 export function syncedList<T>(doc: YjsCrdtDoc, key: string): SyncedList<T> {
-  const yarr = doc.yDoc.getArray<T>(key)
+  let yarr = doc.yDoc.getArray<T>(key)
   const base = signal<T[]>(yarr.toArray())
 
   // The single update path: Y.Array → base, on every committed change (local and
   // remote). `toArray()` returns a fresh array each time, so the keyed `<For>`
   // reconciles against the new snapshot.
   const observer = () => base.set(yarr.toArray())
-  yarr.observe(observer)
+  const unbind = doc._bind(() => {
+    const own = doc.yDoc.getArray<T>(key)
+    own.observe(observer)
+    if (own !== yarr) {
+      yarr = own
+      observer()
+    }
+
+    return () => own.unobserve(observer)
+  })
 
   const facade = wrapSignal(base, {
     set: (next: T[]) => {
@@ -63,7 +72,7 @@ export function syncedList<T>(doc: YjsCrdtDoc, key: string): SyncedList<T> {
   facade.dispose = () => {
     if (disposed) return
     disposed = true
-    yarr.unobserve(observer)
+    unbind()
   }
   onCleanup(facade.dispose)
 

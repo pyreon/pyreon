@@ -68,24 +68,6 @@ describe('D5 — subscribe() listeners vs effects of the same write', () => {
   })
 })
 
-describe('D9 — an effect that writes a signal it reads during its FIRST run re-runs nested', () => {
-  // D9: re-entrant runs are serialised; the re-run happens right after the
-  // first run returns, still before effect() returns. After stage (ii):
-  // ['start0', 'end0', 'start1', 'end1'].
-  test('D9: first-run self-write — nested today', () => {
-    const s = signal(0)
-    const log: string[] = []
-    effect(() => {
-      const v = s()
-      log.push(`start${v}`)
-      if (v === 0) s.set(1)
-      log.push(`end${v}`)
-    })
-    expect(log).toEqual(['start0', 'start1', 'end1', 'end0']) // stage (ii): ['start0', 'end0', 'start1', 'end1']
-    expect(s.peek()).toBe(1)
-  })
-})
-
 describe('§6 — createSelector subscribers run nested inside the selector source effect', () => {
   // §6: "createSelector subscribers run after the selector's source effect
   // finishes, not nested inside it". Today a row effect runs inside the

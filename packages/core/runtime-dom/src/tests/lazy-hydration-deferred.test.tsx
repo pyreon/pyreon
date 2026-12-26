@@ -20,6 +20,7 @@ import type { ComponentFn, VNodeChild } from '@pyreon/core'
 import {
   createContext,
   ErrorBoundary,
+  Fragment,
   h,
   lazy,
   onMount,
@@ -251,8 +252,8 @@ describe('hydrating a still-loading lazy keeps the server DOM', () => {
   })
 
   it('a streamed boundary is kept and adopted the same way', async () => {
-    async function read(st: ReadableStream<string>): Promise<string> {
-      const r = st.getReader()
+    async function read(st: ReadableStream<Uint8Array<ArrayBuffer>>): Promise<string> {
+      const r = st.pipeThrough(new TextDecoderStream()).getReader()
       let out = ''
       for (;;) {
         const { value, done } = await r.read()
@@ -308,5 +309,37 @@ describe('hydrating a still-loading lazy keeps the server DOM', () => {
     hydrateRoot(c, shapes.bare(L))
     expect(c.querySelector('p.q')).toBe(p)
     expect(c.innerHTML).not.toContain('<!--$-->')
+  })
+
+  it.each(['lazy', 'async'])('%s: it hydrates where <Suspense> has put it meanwhile', async (kind) => {
+    const name = signal('Ann')
+    const more = signal(false)
+    const Content: ComponentFn = () => h(Fragment, null, h('p', null, 'by '), () => h('b', null, name()))
+    const tree = (Part: ComponentFn, Other: ComponentFn) =>
+      h('main', null, h(Suspense, { fallback: 'wait' }, h(Part, {}), () => (more() ? h(Other, {}) : null)))
+    const other = controlled(() => h('i', null, 'more'))
+    const part = controlled(Content)
+    const arrived = new Promise<void>((done) => part.Lazy.__load?.().then(done))
+    const asyncOf = (ready: Promise<void>) => (async () => {
+      await ready
+
+      return h(Content, {})
+    }) as unknown as ComponentFn
+    const [ServerPart, ClientPart] =
+      kind === 'lazy' ? [loadedOnServer(Content), part.Lazy] : [asyncOf(Promise.resolve()), asyncOf(arrived)]
+    const c = host(await renderToString(tree(ServerPart, () => null)))
+    hydrateRoot(c, tree(ClientPart, other.Lazy))
+    const serverP = c.querySelector('p')
+
+    // Something else in the boundary starts to load: its content is put away.
+    more.set(true)
+    expect(c.textContent).toBe('wait')
+    part.land()
+    await tick()
+    other.land()
+    await tick()
+    name.set('Bob')
+    expect(c.querySelector('p') === serverP).toBe(true)
+    expect(c.querySelector('main')!.textContent).toBe('by Bobmore')
   })
 })

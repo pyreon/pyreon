@@ -16,11 +16,11 @@
     "`observable`, `from`, `lazy`, `createDeferred`, `createReaction`, `catchError`, `createUniqueId`, `render`, `hydrate`."
   ],
   "doesNotCover": [
-    "Fine-grained updates inside compat components: a setter re-runs the whole component body (output and lifecycle stay correct). Converted Pyreon components get per-node updates back.",
+    "Fine-grained updates inside compat components: a setter re-runs the whole component body (output and lifecycle stay correct). Child components keep their state, but their elements are made again. Converted Pyreon components get per-node updates back.",
     "Mutable stores (`createMutable`, `modifyMutable`), `onError` and `isServer`: not exported, so an import fails loudly.",
     "Solid's SSR entry points (`renderToString`, `renderToStream`, `HydrationScript`, `NoHydration`, `Assets`): use Pyreon's own SSR.",
     "`dom-expressions` helpers (`template`, `insert`, `spread`, `classList`, `delegateEvents`): Pyreon's compiler replaces Solid's Babel plugin.",
-    "`startTransition` and `useTransition` run synchronously; `isPending` is always `false`."
+    "Transitions: `startTransition` runs its function at once and `isPending` is always `false`. A resource that asks again inside one keeps its content on the page, as in Solid."
   ],
   "install": "npm install @pyreon/solid-compat @pyreon/core @pyreon/reactivity @pyreon/runtime-dom\nnpm install -D @pyreon/vite-plugin",
   "config": [

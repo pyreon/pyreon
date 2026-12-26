@@ -1,321 +1,353 @@
-import { effect, isClient, onCleanup, signal, untrack } from '@pyreon/reactivity'
+import { batch, effect, isClient, signal, wrapSignal } from '@pyreon/reactivity'
+import {
+  _address,
+  _MAX_PARAM,
+  _readSearch,
+  _searchText,
+  type InferSearch,
+  type SearchReader,
+  type SearchSchema,
+} from '@pyreon/reactivity/internal'
 import { INVALID, inferElementCodec, inferSerializer } from './serializers'
-import { isBatching, subscribeKey, writeRepeatedParam, writeSingleParam } from './sync'
-import type { Serializer, UrlStateOptions, UrlStateSignal } from './types'
-import { getParam, getParamAll, trackUrlRouter, type UrlRouter } from './url'
-
-// ─── Single-param overload ──────────────────────────────────────────────────
+import { type AddressStore, connect, same, type Values } from './store'
+import type { UrlCells, UrlStateOptions, UrlStateSignal, UrlWriteOptions } from './types'
 
 /**
- * Bind a single URL search parameter to a reactive signal.
+ * One parameter of the address as a writable signal. The type comes from the
+ * default; text that does not fit it reads as the default.
  *
  * @example
  * ```ts
- * const page = useUrlState("page", 1)
+ * const page = useUrlState('page', 1)
  * page()        // read reactively (number)
- * page.set(2)   // updates signal + URL
+ * page.set(2)   // ?page=2
  * page.reset()  // back to 1
- * page.remove() // removes ?page entirely
  * ```
  */
-export function useUrlState<T>(
-  key: string,
-  defaultValue: T,
-  options?: UrlStateOptions<T>,
-): UrlStateSignal<T>
-
-// ─── Schema overload ────────────────────────────────────────────────────────
+export function useUrlState<T>(key: string, defaultValue: T, options?: UrlStateOptions<T>): UrlStateSignal<T>
 
 /**
- * Bind multiple URL search parameters at once via a schema object.
+ * The cells of a route's `search`, which also validates the address for the
+ * loader. Without a router: any synchronous Standard Schema, or a function.
  *
  * @example
  * ```ts
- * const { page, q } = useUrlState({ page: 1, q: "" })
- * page()       // number
- * q.set("hi") // updates ?q=hi
+ * export const search = defineSearch(s.object({ q: s.string().default(''), page: s.coerce.number().default(1) }))
+ *
+ * const { q, page } = useUrlState(search, { resets: 'page' })
+ * q.set('hi')   // ?q=hi, and the page is 1 again
+ * ```
+ */
+export function useUrlState<S extends SearchSchema | SearchReader>(
+  search: S,
+  options?: UrlWriteOptions<keyof InferSearch<S> & string>,
+): UrlCells<S>
+
+/**
+ * Several parameters at once, each with its default.
+ *
+ * @example
+ * ```ts
+ * const { page, q } = useUrlState({ page: 1, q: '' })
  * ```
  */
 export function useUrlState<T extends Record<string, unknown>>(
-  schema: T,
+  defaults: T,
   options?: UrlStateOptions,
 ): { [K in keyof T]: UrlStateSignal<T[K]> }
 
-// ─── Implementation ─────────────────────────────────────────────────────────
-
-export function useUrlState<T>(
-  keyOrSchema: string | Record<string, unknown>,
-  defaultOrOptions?: T | UrlStateOptions,
-  maybeOptions?: UrlStateOptions<T>,
-): UrlStateSignal<T> | Record<string, UrlStateSignal<unknown>> {
-  // Schema mode
-  if (typeof keyOrSchema === 'object') {
-    const schema = keyOrSchema as Record<string, unknown>
-    const opts = defaultOrOptions as UrlStateOptions | undefined
-    const result: Record<string, UrlStateSignal<unknown>> = {}
-
-    for (const key of Object.keys(schema)) {
-      result[key] = createUrlSignal(key, schema[key], opts)
-    }
-
-    return result
+export function useUrlState(
+  what: string | SearchSchema | SearchReader | Record<string, unknown>,
+  second?: unknown,
+  third?: UrlStateOptions,
+): unknown {
+  if (typeof what === 'string') return single(what, second, third)
+  const options = second as UrlStateOptions | undefined
+  if (typeof what === 'function' || '~standard' in what) {
+    return fromSchema(what as SearchSchema | SearchReader, options)
   }
 
-  // Single-param mode
-  const key = keyOrSchema
-  const defaultValue = defaultOrOptions as T
-  const options = maybeOptions
-  return createUrlSignal(key, defaultValue, options)
+  return Object.fromEntries(Object.keys(what).map((key) => [key, single(key, (what as Record<string, unknown>)[key], options)]))
 }
 
-// ─── Core factory ───────────────────────────────────────────────────────────
+/** How a cell reads its value from the address and writes it there. */
+interface Codec<T> {
+  /** The parameter's own text decides the value, no other parameter does. */
+  alone: boolean
+  /** The value the address gives now. */
+  read(): T
+  /** `value` as text, to tell whether two are equal; `null` when that cannot be told. */
+  text(value: T): string | null
+  /** What a write of `value` leaves in the address. */
+  toUrl(value: T): Values
+  /** The value without the parameter. */
+  fallback(): T
+  /** The value a reload gives when the address holds `values`. May throw. */
+  readBack(values: Values): T
+}
 
-function createUrlSignal<T>(
+/**
+ * Stop with the component, scope or effect run the cell is made in; a cell made
+ * in a module stays. On a server the store goes with the request.
+ */
+function connected(sync: () => void): () => AddressStore {
+  const [store, end] = connect(sync)
+  if (isClient) effect(() => end)
+
+  return store
+}
+
+function makeCell<T>(
   key: string,
-  defaultValue: T,
-  options?: UrlStateOptions<T>,
-): UrlStateSignal<T> {
+  codec: Codec<T>,
+  store: () => AddressStore,
+  options: UrlStateOptions<T> = {},
+): [UrlStateSignal<T>, sync: () => void] {
   // `debounce` was renamed `debounceMs`. TypeScript rejects the old key in a
   // literal, but a JavaScript caller (or a non-literal options object) still
   // passing it would get undebounced URL writes with nothing saying why.
   /* v8 ignore next — the production arm of a dev gate. */
   if (process.env.NODE_ENV !== 'production') {
-    if (options != null && 'debounce' in options) {
+    if ('debounce' in options) {
       console.warn(
         `[Pyreon] url-state: useUrlState("${key}") was passed \`debounce\`, which is not an option any more and is ignored — URL writes are NOT debounced. Rename it to \`debounceMs\` (same value, in milliseconds).`,
       )
     }
   }
-  const replace = options?.replace !== false
-  const debounceMs = options?.debounceMs ?? 0
-  const arrayFormat = options?.arrayFormat ?? 'comma'
-  const clearOnDefault = options?.clearOnDefault !== false
-  const isArray = Array.isArray(defaultValue)
-  const isRepeat = isArray && arrayFormat === 'repeat'
+  if (process.env.NODE_ENV !== 'production' && store().closed) warnDefault(key)
+  const { debounceMs = 0, onChange } = options
+  const resets = ([] as string[]).concat(options.resets ?? [])
+  const state = signal(codec.read())
+  /** What the address held when last looked at, and the value it gave. */
+  let shown = store().read(key)
+  let last = codec.text(state.peek())
+  let writing = false
 
-  // Each half of a custom codec stands on its own: a lone `deserialize` (the
-  // common case — parse a date) used to be IGNORED unless `serialize` came
-  // with it. The missing half is inferred from the default.
-  const inferred = inferSerializer(defaultValue, arrayFormat)
-  const { serialize, deserialize }: Serializer<T> = {
-    serialize: options?.serialize ?? inferred.serialize,
-    deserialize: options?.deserialize ?? inferred.deserialize,
+  const sync = (): void => {
+    const values = store().read(key)
+    const unchanged = same(values, shown)
+    shown = values
+    // The cell that writes keeps the very value it was given.
+    if (codec.alone && (unchanged || writing)) return
+    const value = codec.read()
+    const text = codec.text(value)
+    const still = unchanged && text !== null && text === last
+    last = text
+    if (still || writing || (text !== null && text === codec.text(state.peek()))) return
+    state.set(value)
+    onChange?.(value)
   }
 
-  // Repeat format writes one `?k=` per ELEMENT, so the codec is per element: a
-  // custom `serialize` / `deserialize` is applied to each element, otherwise
-  // the element type is inferred from the default's first element. (Repeat
-  // mode used to return raw strings, ignoring both the element type and any
-  // custom deserializer.)
-  const elementCodec = inferElementCodec(defaultValue)
-  const serializeElement = options?.serialize
-    ? (e: unknown) => (options.serialize as (v: unknown) => string)(e)
-    : elementCodec.serialize
-  const deserializeElement = options?.deserialize
-    ? (raw: string) => (options.deserialize as (r: string) => unknown)(raw)
-    : elementCodec.deserialize
-
-  // Read the current URL value (falls back to default when missing or in SSR).
-  const readFromUrl = (): T => {
-    if (isRepeat) {
-      const values = getParamAll(key)
-      if (values.length === 0) return defaultValue
-      try {
-        const out: unknown[] = []
-        for (const raw of values) {
-          const v = deserializeElement(raw)
-          if (v === INVALID) return defaultValue
-          out.push(v)
-        }
-        return out as T
-      } catch (err) {
-        /* v8 ignore next — production arm of a dev gate. */
-        if (process.env.NODE_ENV !== 'production') {
-          console.warn(
-            `[Pyreon] url-state: could not deserialize ?${key} — using the default. ${String(err)}`,
-          )
-        }
-        return defaultValue
-      }
-    }
-    const raw = getParam(key)
-    if (raw === null) return defaultValue
-    // A URL is UNTRUSTED input — hand-edited, truncated by a chat client,
-    // shared from an older version of the app. The inferred object serializer
-    // is `JSON.parse`, so `?f={oops` threw out of here at component SETUP and
-    // took the page down; a custom `deserialize` can throw on garbage just as
-    // easily. Falling back to the default matches what the number serializer
-    // already did for `?page=abc`, and keeps the failure to one param.
-    try {
-      return deserialize(raw)
-    } catch (err) {
-      // Loud in dev, because the other reason this fires is a serializer that
-      // genuinely disagrees with what the app writes — which a silent default
-      // would hide for as long as the URL happens to be well-formed.
-      /* v8 ignore next — the production arm of a dev gate; unreachable under
-         vitest, where NODE_ENV is 'test'. */
+  const write = (value: T, values: Values, delay: number): void => {
+    if (store().closed) {
       if (process.env.NODE_ENV !== 'production') {
-        console.warn(
-          `[Pyreon] url-state: could not deserialize ?${key}=${raw} — using the default. ${String(err)}`,
+        console.error(
+          `[Pyreon] url-state: a write to ?${key} on the server was ignored: the cell was made outside of a component, so every request would see it. ` +
+            'Call `useUrlState` in the component that needs it (before its first `await`), or in a store.',
         )
       }
-      return defaultValue
+
+      return
     }
+    batch(() => {
+      writing = true
+      try {
+        state.set(value)
+        store().write(key, values, resets, options.replace === false, delay)
+      } finally {
+        writing = false
+      }
+    })
   }
 
-  const state = signal<T>(readFromUrl())
+  const cell = wrapSignal(state, {
+    set(value) {
+      const values = codec.toUrl(value)
+      /* v8 ignore next — the production arm of a dev gate. */
+      if (process.env.NODE_ENV !== 'production') warnLost(key, codec, value, values)
+      write(value, values, debounceMs)
+    },
+  }) as UrlStateSignal<T>
+  cell.reset = () => {
+    const value = codec.fallback()
+    write(value, codec.toUrl(value), debounceMs)
+  }
+  cell.remove = () => write(codec.fallback(), [], 0)
 
-  // Pending debounce timer
-  let timer: ReturnType<typeof setTimeout> | undefined
+  return [cell, sync]
+}
 
-  // A comparable string for a value, so a re-read can tell whether the URL
-  // actually moved. Custom codecs may throw — then treat it as changed.
-  const snapshot = (value: T): string | undefined => {
+/** Development, on a server: say so when a cell without an owner shows its default and the address has a value. */
+function warnDefault(key: string): void {
+  const address = _address.peek()?.()?._currentPath.peek() ?? ''
+  if (process.env.NODE_ENV !== 'production' && new URLSearchParams(address.split('#', 1)[0]!.split(/\?(.*)/s)[1]).has(key)) {
+    console.warn(
+      `[Pyreon] url-state: ?${key} is in the address, and the server renders its default: the cell was made outside of a component's body. ` +
+        'Call `useUrlState` in the body of the component (before its first `await`), or in a store.',
+    )
+  }
+}
+
+/** Development: say so when a reload would not show `value` again. */
+function warnLost<T>(key: string, codec: Codec<T>, value: T, values: Values): void {
+  let lost: string | undefined
+  try {
+    const back = codec.text(codec.readBack(values))
+    if (back !== codec.text(value)) lost = `it reads back as ${back}`
+  } catch (err) {
+    lost = err instanceof Error ? err.message : String(err)
+  }
+  if (process.env.NODE_ENV !== 'production' && lost !== undefined) {
+    console.warn(
+      `[Pyreon] url-state: a reload does not show the value just set for ?${key}: ${lost}. ` +
+        'Give the default the shape of every value you set (leave an optional field out, use `null` for a ' +
+        'nullable one), or pass your own `serialize` and `deserialize`.',
+    )
+  }
+}
+
+/** A cell whose type comes from its default. */
+function single<T>(key: string, fallback: T, options: UrlStateOptions<T> = {}): UrlStateSignal<T> {
+  const isRepeat = Array.isArray(fallback) && options.arrayFormat === 'repeat'
+  // Each half of a custom codec stands on its own; the missing one is inferred
+  // from the default. The repeat format writes one `?k=` per ELEMENT, so there
+  // both work on an element, and so do the inferred ones.
+  const inferred = (isRepeat ? inferElementCodec(fallback) : inferSerializer(fallback)) as {
+    serialize: (value: unknown) => string
+    deserialize: (raw: string) => unknown
+  }
+  const serialize = (options.serialize as typeof inferred.serialize | undefined) ?? inferred.serialize
+  const deserialize = options.deserialize ?? inferred.deserialize
+
+  const write = (value: T): Values => (isRepeat ? (value as unknown[]).map(serialize) : [serialize(value)])
+  // Throws, or gives the default, when `values` stands for no value.
+  const parse = (values: Values): T => {
+    if (values.length === 0) return fallback
+    if (values.some((value) => value.length > _MAX_PARAM)) throw new RangeError(`it is longer than ${_MAX_PARAM} characters`)
+    if (!isRepeat) return deserialize(values[0]!) as T
+    const out = values.map(deserialize)
+
+    return out.includes(INVALID) ? fallback : (out as T)
+  }
+  // The inferred codecs carry JSON data, so its JSON tells whether two values are
+  // equal; a custom one may drop detail on purpose (a date without its time).
+  const custom = options.serialize !== undefined || options.deserialize !== undefined
+  const text = (value: T): string | null => {
     try {
-      return isRepeat
-        ? JSON.stringify((value as unknown[]).map(serializeElement))
-        : serialize(value)
+      return String(JSON.stringify(!custom ? value : isRepeat ? write(value) : serialize(value)))
     } catch {
-      return undefined
+      return null
+    }
+  }
+  const isDefault = (values: Values): boolean => {
+    try {
+      return same(values, write(fallback))
+    } catch {
+      return false
+    }
+  }
+  const store = connected(() => sync())
+  const codec: Codec<T> = {
+    alone: true,
+    // An address is the input of a stranger: hand-edited, cut off by a chat
+    // client, shared from an older version of the app. What does not parse
+    // costs this one parameter, never the page.
+    read() {
+      const values = store().read(key)
+      try {
+        return parse(values)
+      } catch (err) {
+        // Loud in development: the other reason to get here is a codec that
+        // disagrees with what the app writes.
+        /* v8 ignore next — the production arm of a dev gate. */
+        if (process.env.NODE_ENV !== 'production') {
+          console.warn(
+            `[Pyreon] url-state: could not deserialize ?${key}=${values.join().slice(0, 100)} — using the default. ${String(err)}`,
+          )
+        }
+
+        return fallback
+      }
+    },
+    text,
+    toUrl(value) {
+      const values = write(value)
+
+      return options.clearOnDefault !== false && isDefault(values) ? [] : values
+    },
+    fallback: () => fallback,
+    readBack: parse,
+  }
+  const [cell, sync] = makeCell(key, codec, store, options)
+
+  return cell
+}
+
+/** The cells of a schema, made when they are first asked for. */
+function fromSchema(schema: SearchSchema | SearchReader, options: UrlWriteOptions = {}): Record<string, UrlStateSignal<unknown>> {
+  const made = new Map<string, [cell: UrlStateSignal<unknown>, sync: () => void]>()
+  const store = connected(() => {
+    for (const [, sync] of made.values()) sync()
+  })
+  let raw: Readonly<Record<string, string>> | undefined
+  let view: Record<string, unknown> | null = null
+  /** The whole search, validated once per change. A refused one keeps the last valid. */
+  const read = (): Record<string, unknown> => {
+    const now = store().all()
+    if (now !== raw) {
+      raw = now
+      view = _readSearch(schema, now) ?? view
+    }
+    if (!view) {
+      throw new Error(
+        '[Pyreon] url-state: the `search` schema accepts neither this address nor one without parameters. Give every key a default, or make it optional.',
+      )
+    }
+
+    return view
+  }
+  read()
+  const codecOf = (key: string): Codec<unknown> => {
+    const readBack = (values: Values): unknown => {
+      const { [key]: _, ...rest } = store().all()
+      const [value] = values
+
+      return _readSearch(schema, value === undefined ? rest : { ...rest, [key]: value })?.[key]
+    }
+    const text = (value: unknown): string | null => _searchText({ value })
+    const fallback = (): unknown => readBack([])
+
+    return {
+      // A refusal of one key can take out another (see `_readSearch`).
+      alone: false,
+      read: () => read()[key],
+      text,
+      toUrl(value) {
+        if (value == null) return []
+        const own = text(value)
+
+        return options.clearOnDefault !== false && own !== null && own === text(fallback()) ? [] : [format(value)]
+      },
+      fallback,
+      readBack,
     }
   }
 
-  // Re-read from the URL and reflect it into the signal + onChange. Runs on
-  // popstate (back/forward), after a navigation through the registered
-  // router, AND when a SIBLING signal for the same key writes. Only a value
-  // that actually differs is reported — a popstate for an unrelated param (or
-  // a navigation this signal caused itself) used to fire `onChange` anyway.
-  const reRead = () => {
-    const value = readFromUrl()
-    const next = snapshot(value)
-    if (next !== undefined && next === snapshot(state.peek())) return
-    state.set(value)
-    options?.onChange?.(value)
-  }
+  return new Proxy(Object.create(null) as Record<string, UrlStateSignal<unknown>>, {
+    get(_target, key) {
+      // `then`: the cells may pass through an `await`.
+      if (typeof key !== 'string' || key === 'then') return undefined
+      let entry = made.get(key)
+      if (!entry) made.set(key, (entry = makeCell(key, codecOf(key), store, options)))
 
-  // Write URL when signal changes.
-  const writeUrl = (value: T) => {
-    if (isRepeat) {
-      const arr = (value as unknown[]).map(serializeElement)
-      const defaultArr = (defaultValue as unknown[]).map(serializeElement)
-      // Remove the param when the value equals the default (unless clearOnDefault:false).
-      const equalsDefault =
-        arr.length === defaultArr.length && arr.every((v, i) => v === defaultArr[i])
-      writeRepeatedParam(key, clearOnDefault && equalsDefault ? null : arr, replace, reRead)
-      return
-    }
+      return entry[0]
+    },
+  })
+}
 
-    const serialized = serialize(value)
-    // Remove the param when the value equals the default (unless clearOnDefault:false).
-    if (clearOnDefault && serialized === serialize(defaultValue)) {
-      writeSingleParam(key, null, replace, reRead)
-    } else {
-      writeSingleParam(key, serialized, replace, reRead)
-    }
-  }
+/** A typed value as a schema reads it from an address: text, a list with commas. */
+function format(value: unknown): string {
+  if (value instanceof Date) return value.toISOString()
 
-  /** Force-remove the param from URL regardless of value. */
-  const removeFromUrl = () => {
-    if (isRepeat) {
-      writeRepeatedParam(key, null, replace, reRead)
-    } else {
-      writeSingleParam(key, null, replace, reRead)
-    }
-  }
-
-  const scheduleWrite = (value: T) => {
-    // Inside a batch, writes land synchronously so they coalesce into the
-    // single history op — debounce is bypassed. Same for debounceMs <= 0.
-    if (isBatching() || debounceMs <= 0) {
-      writeUrl(value)
-      return
-    }
-    if (timer !== undefined) clearTimeout(timer)
-    timer = setTimeout(() => {
-      timer = undefined
-      writeUrl(value)
-    }, debounceMs)
-  }
-
-  // Listen for popstate (back/forward) and cross-hook writes.
-  if (isClient) {
-    // Why effect() and not onMount() — `useUrlState` is intentionally
-    // callable OUTSIDE a component-mount context (modules, stores,
-    // route loaders, and tests). `onMount` would silently no-op there,
-    // so the popstate listener + cross-hook subscription would never
-    // register. `effect()` runs in any context and `onCleanup` ties
-    // teardown to whatever effect-scope owns it (component scope when
-    // called from a component, root scope otherwise). The static lint
-    // rule flags this site by name — the suppression is load-bearing.
-    //
-    // Bisect-verified: replacing this with `onMount(() => { ...; return cleanup })`
-    // breaks url-state tests because they call `useUrlState` directly
-    // without a mount tree.
-    // pyreon-lint-disable-next-line pyreon/no-imperative-effect-on-create
-    effect(() => {
-      window.addEventListener('popstate', reRead)
-      const unsubscribe = subscribeKey(key, reRead)
-      onCleanup(() => {
-        window.removeEventListener('popstate', reRead)
-        unsubscribe()
-        if (timer !== undefined) clearTimeout(timer)
-      })
-    })
-
-    // Follow navigations made THROUGH the registered router
-    // (`router.push('?page=2')`, `<RouterLink>`). Those are `pushState` /
-    // `replaceState` calls, which fire no event, so without this the signal
-    // stayed stale until the next popstate. Tracks the router REGISTRATION too,
-    // so a signal created before `setUrlRouter()` picks the router up.
-    // The router this effect last subscribed to. Kept (not the route object —
-    // retaining a snapshot for the effect's lifetime is leak class H).
-    let subscribedTo: UrlRouter | null = null
-    // pyreon-lint-disable-next-line pyreon/no-imperative-effect-on-create
-    effect(() => {
-      const router = trackUrlRouter()
-      if (typeof router?.currentRoute !== 'function') return
-      router.currentRoute() // the tracked dependency
-      // The subscribing run is not a navigation — the value was just read.
-      // Re-reading here raced a write of our own that an async router has
-      // not committed yet, and briefly reverted it.
-      const first = subscribedTo !== router
-      subscribedTo = router
-      if (first) return
-      // Deferred one microtask: `@pyreon/router` commits the route signal
-      // BEFORE it writes the browser URL (same synchronous block), so reading
-      // the URL inside this run saw the PREVIOUS query — and clobbered the
-      // signal's own fresh write with it.
-      let live = true
-      onCleanup(() => {
-        live = false
-      })
-      queueMicrotask(() => {
-        // A debounced write of our own is still pending: its value is newer
-        // than the URL, so a re-read would clobber it.
-        if (!live || timer !== undefined) return
-        untrack(reRead)
-      })
-    })
-  }
-
-  // Build the signal-like accessor
-  const accessor = (() => state()) as UrlStateSignal<T>
-
-  accessor.set = (value: T) => {
-    state.set(value)
-    scheduleWrite(value)
-  }
-
-  accessor.reset = () => {
-    state.set(defaultValue)
-    scheduleWrite(defaultValue)
-  }
-
-  accessor.remove = () => {
-    state.set(defaultValue)
-    if (timer !== undefined) clearTimeout(timer)
-    removeFromUrl()
-  }
-
-  return accessor
+  return typeof value === 'object' && !Array.isArray(value) ? JSON.stringify(value) : String(value)
 }

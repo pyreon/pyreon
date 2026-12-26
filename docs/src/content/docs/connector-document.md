@@ -12,19 +12,19 @@ description: The bridge between Pyreon UI-system / document-primitive components
 :::code-group
 
 ```bash [npm]
-npm install @pyreon/connector-document
+npm install @pyreon/connector-document @pyreon/document-primitives @pyreon/document
 ```
 
 ```bash [bun]
-bun add @pyreon/connector-document
+bun add @pyreon/connector-document @pyreon/document-primitives @pyreon/document
 ```
 
 ```bash [pnpm]
-pnpm add @pyreon/connector-document
+pnpm add @pyreon/connector-document @pyreon/document-primitives @pyreon/document
 ```
 
 ```bash [yarn]
-yarn add @pyreon/connector-document
+yarn add @pyreon/connector-document @pyreon/document-primitives @pyreon/document
 ```
 
 :::

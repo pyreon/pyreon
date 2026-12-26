@@ -17,8 +17,8 @@ export function CrashScreen() {
   return (
     <Stack gap={2} padding={4} data-testid="crash-page">
       <Text data-testid="crash-armed">Armed</Text>
-      <Text data-testid="crash-had">Had crash: {String(crash.hadCrash)}</Text>
-      <Text data-testid="crash-proof">Proof: {crash.lastCrash.includes('PyreonCrashProof') ? 'yes' : 'no'}</Text>
+      <Text data-testid="crash-had">Had crash: {String(crash.hadCrash())}</Text>
+      <Text data-testid="crash-proof">Proof: {crash.lastCrash().includes('PyreonCrashProof') ? 'yes' : 'no'}</Text>
       <Button onPress={() => crash.clear()} data-testid="crash-clear">
         Clear crash
       </Button>

@@ -77,21 +77,28 @@ function App() {
 Components run once. What's reactive depends on **where** you read a signal:
 
 ```tsx
-// REACTIVE — compiler wraps DOM text in an accessor
-<div>{name()}</div>
+function List(props: { name: string; items: Item[] }) {
+  // STATIC: read once, when the component is created
+  const { items } = props
 
-// REACTIVE — explicit accessor
-<div>{`Hi ${name()}`}</div>
+  return (
+    <section>
+      {/* REACTIVE: text and props that read a prop or a signal */}
+      <h2>{props.name}</h2>
+      <Badge label={`Hi ${props.name}`} />
 
-// REACTIVE — props read inside a reactive scope
-<Comp title={name()} />
+      {/* REACTIVE: follows a new list */}
+      <For each={props.items} by={(item) => item.id}>
+        {(item) => <p>{item.name}</p>}
+      </For>
 
-// STATIC — destructured at component setup, captured once
-const { items } = props
-return <For each={items} ...>...</For>   // items is frozen at first read
-
-// REACTIVE — read live
-return <For each={props.items} ...>...</For>
+      {/* STATIC: stays on the first list */}
+      <For each={items} by={(item) => item.id}>
+        {(item) => <p>{item.name}</p>}
+      </For>
+    </section>
+  )
+}
 ```
 
 `const x = props.y` IS reactive: the compiler inlines `props.y` back at the use site when `x` is a `const`. `let x = props.y` is static (mutable, not safe to inline).
@@ -105,8 +112,7 @@ onMount(() => {
 })
 
 onUnmount(() => { /* … */ })
-onUpdate(() => { /* … */ })
-onErrorCaptured((err, info) => { /* return true to stop propagation */ })
+onUpdate(() => { /* after an effect of this component has run again */ })
 ```
 
 `onMount`'s return value is the cleanup function — there's no separate `useEffect`-style pair. Hook arrays are lazy-allocated; components with no hooks pay zero cost.
@@ -131,24 +137,40 @@ return <div>{getMode()}</div>
 ## Control flow
 
 ```tsx
-<Show when={isReady()}>{() => <Page />}</Show>
-<Show when={count} fallback={<Loading />}>{(n) => <p>{n}</p>}</Show>
+<Show when={() => isReady()} fallback={<Loading />}>
+  <Page />
+</Show>
 
 <Switch fallback={<NotFound />}>
-  <Match when={isAdmin()}><AdminPanel /></Match>
-  <Match when={isUser()}><UserPanel /></Match>
+  <Match when={() => isAdmin()}><AdminPanel /></Match>
+  <Match when={() => isUser()}><UserPanel /></Match>
 </Switch>
 
 <For each={items} by={item => item.id}>
   {(item) => <li>{item.name}</li>}
 </For>
 
-<Portal mount={document.body}><Modal /></Portal>
+<Portal><Modal /></Portal>                        // into document.body, or target={() => el}
 <Dynamic component={tag()} {...props} />
-<Defer>{() => <Heavy />}</Defer>   // mount after first paint
+
+// Download and show the component when it scrolls into view
+<Defer on="visible" chunk={() => import('./Heavy')} fallback={<Loading />} />
 ```
 
-`<For>` uses **`by`** (not `key`) — JSX reserves `key` as a VNode reconciliation prop. `Show` / `Match` accept either a value (`when={isOpen()}`) or an accessor (`when={() => isOpen()}`) — both work, but only the accessor form re-evaluates on signal change.
+`<For>` uses **`by`** (not `key`) — JSX reserves `key` as a VNode reconciliation prop. For a condition that changes, give `Show` and `Match` a function: `when={() => isOpen()}`.
+
+### `<UserScope>`: what belongs to the signed-in user
+
+```tsx
+<RouterProvider router={router}>
+  <UserScope>
+    <Header />
+    <RouterView />
+  </UserScope>
+</RouterProvider>
+```
+
+While `resetScope('user')` (from `@pyreon/reactivity`) runs at sign-out, what is inside leaves the page, and it is built again from cleared state. `<RouterView>` does this for the pages; `<UserScope>` is for the shell around it. Its page also starts over when another tab signs the user out.
 
 ## Suspense + lazy
 
@@ -160,25 +182,27 @@ const Heavy = lazy(() => import('./Heavy'))
 </Suspense>
 ```
 
-`lazy()` integrates with `Suspense` — async work inside the lazy module pauses rendering until resolved. SSR streams the fallback then patches in the resolved subtree. The chunk is requested on first use (render, or `Heavy.preload()`), not when `lazy()` is called, and a failed load is retried on the next render (for example an `ErrorBoundary` reset).
+`lazy()` integrates with `Suspense` — async work inside the lazy module pauses rendering until resolved. SSR streams the fallback then patches in the resolved subtree. The chunk is requested on first use (render, or `Heavy.preload()`), not when `lazy()` is called, and a failed load is retried on the next render (for example an `ErrorBoundary` reset). Several places on a page that wait for the same load share its failure: each shows it, and the module is not requested again for that.
 
 ## Async data
 
 ```tsx
-import type { AsyncLike } from '@pyreon/core'
+import { Async, For, type AsyncLike } from '@pyreon/core'
 
-// Any source exposing isPending/isError/error/data satisfies AsyncLike<T> —
-// a @pyreon/query result, a @pyreon/http resource, or a hand-rolled one.
+// Any source with pending(), error() and data() is an AsyncLike<T>:
+// a @pyreon/query result, or your own.
 declare const todos: AsyncLike<{ id: number; title: string }[]>
 
-<Async of={todos} empty="No todos yet." error={(e) => <p>{String(e)}</p>}>
-  {(rows) => <ul>{rows.map((r) => <li>{r.title}</li>)}</ul>}
+<Async of={todos} pending="Loading…" empty="No todos yet." error={(e) => <p>{String(e)}</p>}>
+  {(rows) => <For each={rows} by={(r) => r.id}>{(r) => <p>{r.title}</p>}</For>}
 </Async>
 ```
 
-`<Async>` renders one of pending / error / empty / data instead of a hand-written guard chain, and re-evaluates on source change (same reactive-accessor shape as `Show`). `empty` covers both null/undefined data and an empty array — but only when you pass it: an empty array with no `empty` prop is handed to `children` instead, so a list that renders its own empty state keeps working.
+`<Async>` shows `pending`, `error`, `empty` or the content. The content gets an accessor (`rows()`), is built once and updates in place: rows keep their elements when new data arrives, and the content stays while a reload runs or fails. Read the accessor inside the JSX; a read outside it runs the content function again.
 
-There is **no default for `error`** — `<ErrorBoundary>` cannot catch it. A reactive re-run's throw happens outside the boundary's reach (only a throw during the *initial* mount is caught), which is exactly the common case: a request that fails after mount. Omitting `error` renders nothing and warns once in development; pass `error={(e) => …}` to surface it.
+- `of={[a, b]}` shows several sources together and hands the content one accessor each.
+- Without `empty`, an empty array goes to the content, so a list can render its own empty state.
+- Pass `error`: `<ErrorBoundary>` does not catch a request that fails after the mount. Without it, a failure shows nothing and warns once in development.
 
 ## Props utilities
 
@@ -186,12 +210,12 @@ There is **no default for `error`** — `<ErrorBoundary>` cannot catch it. A rea
 import { splitProps, mergeProps, cx, createUniqueId } from '@pyreon/core'
 
 function Button(props: ButtonProps) {
-  const [local, rest] = splitProps(props, ['variant', 'size'])
+  const [local, rest] = splitProps(props, ['variant', 'size', 'children'])
   const merged = mergeProps({ type: 'button' }, rest)
   const id = createUniqueId()  // 'pyreon-1' — the same id on the server and after hydration
   return (
-    <button id={id} {...merged} class={cx('btn', `btn-${local.variant}`, local.size && `size-${local.size}`)}>
-      {props.children}
+    <button id={id} class={cx(['btn', `btn-${local.variant}`, local.size && `size-${local.size}`])} {...merged}>
+      {local.children}
     </button>
   )
 }
@@ -199,20 +223,27 @@ function Button(props: ButtonProps) {
 
 `splitProps` and `mergeProps` copy property **descriptors** (not values), so getter-shaped reactive props survive. Plain `result[key] = source[key]` fires the getter at copy time and collapses reactivity — use these helpers instead.
 
+The attributes from a spread stay live wherever it stands. The last write of a name decides: with the spread last, as above, a prop of the caller wins.
+
 **`useControllableState`** is the controlled/uncontrolled pattern as one primitive — it lives here (not in `@pyreon/hooks`) because it's a props primitive with no lifecycle, used in the same breath as `splitProps`. `@pyreon/hooks` re-exports it for back-compat.
 
 ```tsx
 import { splitProps, useControllableState } from '@pyreon/core'
+import type { VNodeChild } from '@pyreon/core'
 
-function Switch(props: { checked?: boolean; onChange?: (v: boolean) => void }) {
-  const [own, rest] = splitProps(props, ['checked', 'onChange'])
+function Switch(props: { checked?: boolean; onChange?: (v: boolean) => void; children?: VNodeChild }) {
+  const [own, rest] = splitProps(props, ['checked', 'onChange', 'children'])
   // `value` MUST be a getter, or the controlled prop is read once and frozen.
   const [checked, setChecked] = useControllableState({
     value: () => own.checked,
     defaultValue: false,
     onChange: own.onChange,
   })
-  return <button {...rest} aria-checked={() => (checked() ? 'true' : 'false')} onClick={() => setChecked(!checked())} />
+  return (
+    <button type="button" role="switch" aria-checked={checked()} onClick={() => setChecked(!checked())} {...rest}>
+      {own.children}
+    </button>
+  )
 }
 ```
 

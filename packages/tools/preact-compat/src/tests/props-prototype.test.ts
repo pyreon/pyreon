@@ -7,10 +7,8 @@ import { jsx } from '../jsx-runtime'
 
 // `makeReactiveProps` builds a NULL-prototype props object when a component
 // receives a reactive prop (a V8 hidden-class win). Third-party code written
-// for preact cannot be asked to use `Object.hasOwn`, so the compat wrapper
-// re-links `Object.prototype` at setup — in place, so getters stay live.
-// Bisect-verified: removing the `_compatProps(props)` call from the wrapper
-// fails the first spec with `props.hasOwnProperty is not a function`.
+// for Preact cannot be asked to use `Object.hasOwn`, so every render of a
+// compat component gets an ordinary object.
 
 function container(): HTMLElement {
   const el = document.createElement('div')
@@ -19,7 +17,7 @@ function container(): HTMLElement {
 }
 
 describe('preact-compat — props keep Object.prototype', () => {
-  it('a wrapped component with a reactive prop can call props.hasOwnProperty', () => {
+  it('a wrapped component with a reactive prop can call props.hasOwnProperty', async () => {
     const s = signal('a')
     let captured: Record<string, unknown> | null = null
     let own = false
@@ -33,10 +31,12 @@ describe('preact-compat — props keep Object.prototype', () => {
     const p = captured as unknown as Record<string, unknown>
     expect(Object.getPrototypeOf(p)).toBe(Object.prototype)
     expect(String(p)).toBe('[object Object]')
-    // Still a live getter, not a value copy.
+    // As in Preact: a changed prop renders again, with a props object of its own.
     expect(p.label).toBe('a')
     s.set('b')
-    expect(p.label).toBe('b')
+    await Promise.resolve()
+    expect(captured!.label).toBe('b')
+    expect(p.label).toBe('a')
     dispose()
   })
 

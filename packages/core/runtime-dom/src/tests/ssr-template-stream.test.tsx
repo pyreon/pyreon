@@ -50,8 +50,8 @@ function compile(ssrTemplate: boolean): (p: { ms: number }) => unknown {
   return new Function(...names, `${lowered}\nreturn Node`)(...vals)
 }
 
-async function readChunks(stream: ReadableStream<string>): Promise<string[]> {
-  const r = stream.getReader()
+async function readChunks(stream: ReadableStream<Uint8Array<ArrayBuffer>>): Promise<string[]> {
+  const r = stream.pipeThrough(new TextDecoderStream()).getReader()
   const out: string[] = []
   for (;;) {
     const { value, done } = await r.read()

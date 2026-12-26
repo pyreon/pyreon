@@ -50,6 +50,9 @@
     "@pyreon/ambient",
     "@pyreon/upload",
     "@pyreon/calendar",
-    "@pyreon/query"
+    "@pyreon/sync",
+    "@pyreon/query",
+    "@pyreon/form",
+    "@pyreon/url-state"
   ]
 }

@@ -1,18 +1,26 @@
-import { existsSync } from 'node:fs'
-import { readFile, rm, writeFile } from 'node:fs/promises'
-import { requestUrl } from './data-request'
+import { writeFile } from 'node:fs/promises'
+import { _baseOf, _requestedAppOf, requestUrl, type RequestContextLike } from './data-request'
 import { join, resolve } from 'node:path'
+import { isApiRoute } from '@pyreon/compiler/fs-route-convention'
 import { escapeJsonForScript } from '@pyreon/core'
 import type { Middleware } from '@pyreon/server'
-import type { Plugin } from 'vite'
+import type { Plugin, ResolvedConfig } from 'vite'
+import { beforeAdapter } from './before-adapter'
+import { viteI18n, viteRouteBase } from './config'
+import { appAddress, isFullUrl, joinBase, pathInApp, withoutBase } from './join-base'
+import { getPrerenderedList } from './prerendered-list'
 import { generateRssFeed } from './seo-rss'
+import { writtenOutput } from './written-output'
+import { escapeXml } from './xml'
 import type { RssConfig } from './seo-rss'
-import type { I18nRoutingConfig } from './i18n-routing'
+import { buildLocalePath, type I18nRoutingConfig } from './i18n-routing'
+import { fixedPagesOn } from './request-pages'
 import {
   clusterPathsByLocale,
   formatLoc,
   isExcluded,
   resolveHreflangI18n,
+  stripTrailingSlash,
   type Cluster,
 } from './seo-internals'
 
@@ -25,7 +33,7 @@ import {
 // - Open Graph / Twitter Card meta helpers
 
 export interface SitemapConfig {
-  /** Base URL of the site (required). e.g. "https://example.com" */
+  /** The site's origin (required), e.g. "https://example.com". `seoPlugin` adds the app's base, unless it is there already. */
   origin: string
   /**
    * Paths to exclude from the sitemap. Applies to file-scanned routes AND to
@@ -39,6 +47,13 @@ export interface SitemapConfig {
    *
    * Excluding a prefix that a page sits under is a string; excluding one
    * page without its children is a RegExp.
+   *
+   * When the app has a base, name a page without it. An `additionalPaths`
+   * entry that you write with the base is also found the way you wrote it.
+   *
+   * With `zero({ i18n })`, a page has one name in all languages: `'/admin'`
+   * and `/^\/admin$/` drop `/de/admin` too. To drop one language only, name
+   * the page with its prefix: `'/de/admin'`.
    */
   exclude?: (string | RegExp)[]
   /** Default change frequency. Default: "weekly" */
@@ -59,23 +74,18 @@ export interface SitemapConfig {
   /** Additional URLs to include (for dynamic routes). */
   additionalPaths?: SitemapEntry[]
   /**
-   * When `true` AND the build is running in SSG mode, the sitemap reads
-   * the resolved-paths manifest emitted by the SSG plugin
-   * (`dist/_pyreon-ssg-paths.json`) and includes EVERY prerendered URL —
+   * When `true` and the build prerenders pages, the sitemap takes the list of
+   * them from the SSG plugin and includes EVERY prerendered URL —
    * including dynamic routes enumerated via `getStaticPaths` (PR A) and
    * per-locale variants (PR H, when shipped). Without this flag the
    * sitemap walks the file-system route tree directly and silently
    * skips dynamic routes (`[id]` / `[...slug]`) because their concrete
    * values aren't knowable without running each route's enumerator.
    *
-   * Sequencing: when `true`, sitemap.xml emission moves from Vite's
-   * `generateBundle` hook (where the SSG plugin's path enumeration
-   * hasn't run yet) to `closeBundle` with `enforce: 'post'` so it
-   * runs AFTER the SSG plugin. The user must ensure `seoPlugin()` is
-   * placed AFTER `zero()` in the Vite plugin array (the canonical
-   * ordering — `closeBundle` hooks fire in plugin-registration order).
+   * The file is then written after the pages and before the adapter takes the
+   * output, wherever `seoPlugin()` stands among the plugins.
    *
-   * Falls back gracefully: when the manifest doesn't exist (mode is
+   * Falls back gracefully: when nothing was prerendered (mode is
    * not `ssg`, or the SSG step was skipped), the sitemap still walks
    * the file-system routes — same shape as without this flag.
    *
@@ -89,12 +99,9 @@ export interface SitemapConfig {
    * page (PR K — i18n follow-up).
    *
    * Accepts:
-   *   - `true` — read the i18n config from the SSG paths manifest
-   *     (which `zero({ i18n: ... })` automatically embeds when SSG runs).
-   *     Zero-config win — declare i18n once, sitemap picks it up.
-   *   - `I18nRoutingConfig` — pass the i18n config explicitly. Use when
-   *     the project doesn't run SSG (file-scan sitemap path) but still
-   *     wants hreflang in the emitted sitemap.
+   *   - `true` — take the languages from `zero({ i18n })`.
+   *   - `I18nRoutingConfig` — pass the i18n config explicitly. For a sitemap
+   *     whose languages `zero({ i18n })` does not know.
    *   - `false` / omitted — no hreflang, plain `<url>` entries.
    *
    * The emitted shape per page-cluster is the Google-recommended form:
@@ -119,7 +126,7 @@ export interface SitemapConfig {
    * `xhtml:link` hreflang hrefs).
    *
    * - `'preserve'` (default) — emit paths exactly as resolved. No
-   *   behaviour change.
+   *   behaviour change. Under a base the root is `/app/`, as its canonical.
    * - `'always'` — append a trailing slash to every non-root path
    *   (`/resume` → `/resume/`, root → `${origin}/`).
    * - `'never'` — strip trailing slashes from non-root paths
@@ -142,6 +149,7 @@ export interface SitemapConfig {
 }
 
 export interface SitemapEntry {
+  /** A path in the app, or a full URL, which stays as it is. */
   path: string
   changefreq?: ChangeFreq
   priority?: number
@@ -156,29 +164,12 @@ export type TrailingSlash = 'always' | 'never' | 'preserve'
 /** Route files that are not pages (see the special files in `fs-router.ts`). */
 const NON_PAGE_ROUTE_FILES = new Set(['_layout', '_error', '_loading', '_404', '_not-found'])
 
-/**
- * Generate a sitemap.xml string from route file paths.
- *
- * When `i18n` is set (PR K — passed by `seoPlugin` after reading the
- * i18n config from `zero({ i18n: ... })`), URLs are clustered by their
- * un-prefixed (default-locale) form and each `<url>` carries
- * `<xhtml:link rel="alternate" hreflang="...">` siblings for every
- * locale variant + an `x-default` entry pointing at the default locale.
- */
-export function generateSitemap(
-  routeFiles: string[],
-  config: SitemapConfig,
-  i18n?: I18nRoutingConfig,
-): string {
-  const { origin, exclude = [], changefreq = 'weekly', priority = 0.7, trailingSlash = 'preserve' } = config
-  // Resolve the config-level default <lastmod>. 'build-time' stamps the day
-  // this sitemap was generated (W3C date form); an explicit string passes
-  // through verbatim; per-entry lastmod always wins (see renderClusterEntry).
-  const defaultLastmod =
-    config.lastmod === 'build-time' ? new Date().toISOString().slice(0, 10) : config.lastmod
-
-  const paths = routeFiles
+/** The path of every page with one address among the files in `src/routes`, as the router names it: `/posts` for `posts/index.tsx`. */
+function pagesIn(routeFiles: string[]): string[] {
+  return routeFiles
     .filter((f) => {
+      // API routes answer requests; they are not pages either.
+      if (isApiRoute(f)) return false
       // Exclude the fs-router's special files — they are not pages. The
       // set mirrors `fs-router.ts` (`_layout`, `_error`, `_loading`, and
       // the not-found view under both its names); `_404` used to slip
@@ -205,10 +196,52 @@ export function generateSitemap(
 
       if (!path.startsWith('/')) path = `/${path}`
 
-      return path
+      return stripTrailingSlash(path)
     })
     .filter((p): p is string => p !== null)
-    .filter((p) => !isExcluded(p, exclude))
+}
+
+/** `pages` in every language, at the addresses that `expandRoutesForLocales` gives their routes. */
+function inLanguages(pages: string[], i18n: I18nRoutingConfig | undefined): string[] {
+  if (!i18n || i18n.locales.length === 0) return pages
+  const { locales, defaultLocale, strategy = 'prefix-except-default' } = i18n
+
+  return locales.flatMap((locale) => pages.map((page) => buildLocalePath(page, locale, defaultLocale, strategy)))
+}
+
+/**
+ * Generate a sitemap.xml string from route file paths.
+ *
+ * When `i18n` is set, URLs are clustered by their un-prefixed
+ * (default-locale) form and each `<url>` carries
+ * `<xhtml:link rel="alternate" hreflang="...">` siblings for every
+ * locale variant + an `x-default` entry pointing at the default locale.
+ */
+export function generateSitemap(
+  routeFiles: string[],
+  config: SitemapConfig,
+  i18n?: I18nRoutingConfig,
+): string {
+  return renderSitemap(pagesIn(routeFiles), { ...config, hreflang: i18n ?? false }, i18n)
+}
+
+/** The sitemap of `pages`, in an app with the languages `appI18n`. A path in `unlisted` names one address, in its own language. */
+function renderSitemap(
+  pages: string[],
+  config: SitemapConfig,
+  appI18n: I18nRoutingConfig | undefined,
+  unlisted: readonly string[] = [],
+): string {
+  const { origin, exclude = [], changefreq = 'weekly', priority = 0.7, trailingSlash = 'preserve' } = config
+  const i18n = resolveHreflangI18n(config.hreflang, appI18n)
+  const absent = new Set(unlisted.map(stripTrailingSlash))
+  // An excluded page is excluded in every language, whether the sitemap links them or not.
+  const isLeftOut = (path: string) => absent.has(stripTrailingSlash(path)) || isExcluded(path, exclude, appI18n ?? i18n)
+  // Resolve the config-level default <lastmod>. 'build-time' stamps the day
+  // this sitemap was generated (W3C date form); an explicit string passes
+  // through verbatim; per-entry lastmod always wins (see renderClusterEntry).
+  const defaultLastmod =
+    config.lastmod === 'build-time' ? new Date().toISOString().slice(0, 10) : config.lastmod
 
   // Dedup by path (first-wins, order-preserving). The same static route
   // routinely appears in BOTH the file-system route scan AND
@@ -220,20 +253,23 @@ export function generateSitemap(
   // both branches at the single source. The route-scan entry wins so its
   // configured `changefreq`/`priority` is kept over a bare dup.
   //
-  // The key ignores a trailing slash: a nested index file scans as
-  // `/posts/` while the SSG manifest lists the same page as `/posts`, and
-  // both used to be emitted. The `trailingSlash` policy decides the
-  // spelling at render time.
+  // The key is the address without a trailing slash, because
+  // `additionalPaths` may name a page as `/posts/` or by its full URL. The
+  // `trailingSlash` policy decides the spelling at render time.
   const allPaths: SitemapEntry[] = (() => {
     const byPath = new Map<string, SitemapEntry>()
     for (const e of [
-      ...paths.map((p) => ({ path: p, changefreq, priority })),
+      ...pages.filter((path) => !isLeftOut(path)).map((path) => ({ path, changefreq, priority })),
       // `exclude` applies to every source, not just the route-file scan: the
       // SSG manifest (`useSsgPaths`) and `additionalPaths` arrive here, and
       // an excluded page they listed used to reach the sitemap anyway.
-      ...(config.additionalPaths ?? []).filter((entry) => !isExcluded(entry.path, exclude)),
+      ...(config.additionalPaths ?? []).filter(({ path }) => {
+        const inApp = isFullUrl(path) ? pathInApp(path, origin, '/') : undefined
+
+        return !isLeftOut(path) && (inApp === undefined || !isLeftOut(inApp))
+      }),
     ]) {
-      const key = e.path.length > 1 && e.path.endsWith('/') ? e.path.slice(0, -1) : e.path
+      const key = stripTrailingSlash(formatLoc(origin, e.path, 'preserve'))
       if (!byPath.has(key)) byPath.set(key, e)
     }
 
@@ -305,33 +341,6 @@ function renderClusterEntry(
   lines.push('  </url>')
 
   return lines.join('\n')
-}
-
-function escapeXml(str: string): string {
-  return str
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&apos;')
-}
-
-/**
- * Duck-type guard for `I18nRoutingConfig`. The SSG manifest is JSON,
- * so the embedded i18n field could in principle be malformed if a
- * downstream user hand-edits the manifest (don't). Validate the shape
- * before trusting it.
- *
- * @internal
- */
-function isI18nRoutingConfig(value: unknown): value is I18nRoutingConfig {
-  if (value == null || typeof value !== 'object') return false
-  const v = value as Record<string, unknown>
-  return (
-    Array.isArray(v.locales)
-    && v.locales.every((l: unknown) => typeof l === 'string')
-    && typeof v.defaultLocale === 'string'
-  )
 }
 
 // ─── Robots.txt ─────────────────────────────────────────────────────────────
@@ -450,6 +459,45 @@ export interface SeoPluginConfig {
   rss?: RssConfig
 }
 
+/** `config` for an app under `base`: the origins are the app's address, and the paths that the app wrote itself have no base. A full URL stays as it is. */
+function underBase({ sitemap, rss, ...rest }: SeoPluginConfig, base: string): SeoPluginConfig {
+  const own = (url: string, origin: string) => (isFullUrl(url) ? url : (pathInApp(url, origin, base) ?? url))
+  // `generateSitemap` tests `exclude` on the path in the app. An entry may also name a page the way the app wrote it, with the base.
+  const isExcludedAsWritten = (path: string, { origin, exclude = [] }: SitemapConfig) => {
+    const inApp = isFullUrl(path) ? pathInApp(path, appAddress(origin, base), base) : undefined
+
+    return isExcluded(path, exclude) || (inApp !== undefined && isExcluded(joinBase(base, inApp), exclude))
+  }
+
+  return {
+    ...rest,
+    ...(sitemap && {
+      sitemap: {
+        ...sitemap,
+        origin: appAddress(sitemap.origin, base),
+        additionalPaths: (sitemap.additionalPaths ?? [])
+          .filter((entry) => !isExcludedAsWritten(entry.path, sitemap))
+          .map((entry) => ({ ...entry, path: own(entry.path, sitemap.origin) })),
+      },
+    }),
+    ...(rss && {
+      rss: {
+        ...rss,
+        origin: appAddress(rss.origin, base),
+        items: rss.items.map((item) => ({ ...item, link: own(item.link, rss.origin) })),
+        ...(rss.feedUrl && { feedUrl: own(rss.feedUrl, rss.origin) }),
+      },
+    }),
+  }
+}
+
+/** What a build says when the route files cannot be read: `what` it did instead. */
+function sitemapSays(what: string, error: unknown, routesDir: string): string {
+  const cause = error instanceof Error ? error.message : String(error)
+
+  return `[Pyreon] seoPlugin ${what}: ${cause}. It lists the pages of ${routesDir}: check Vite's \`root\`, or remove \`sitemap\` from the config of seoPlugin.`
+}
+
 /**
  * Zero SEO Vite plugin.
  * Generates sitemap.xml and robots.txt at build time.
@@ -471,50 +519,84 @@ export interface SeoPluginConfig {
  *   ],
  * }
  */
-export function seoPlugin(config: SeoPluginConfig = {}): Plugin {
-  // PR F — when `useSsgPaths` is true, sitemap.xml emission moves to
-  // `closeBundle` (post-SSG) so the SSG plugin's resolved-paths manifest
-  // is available. Otherwise it stays at `generateBundle` for the
-  // file-scan-only fast path.
-  const useSsgPaths = config.sitemap?.useSsgPaths === true
+export function seoPlugin(userConfig: SeoPluginConfig = {}): Plugin {
+  const useSsgPaths = userConfig.sitemap?.useSsgPaths === true
+  let root = process.cwd()
   let distDir = ''
+  let thisBuild!: ResolvedConfig
+  const output = writtenOutput()
+  // Known once zero has resolved them.
+  let base = () => '/'
+  let i18n = (): I18nRoutingConfig | undefined => undefined
+
+  /** `useSsgPaths`: the pages are known when all are written, so the file is written then too. */
+  const writeSitemap = async (): Promise<void> => {
+    const config = underBase(userConfig, base())
+    if (!output.take() || !config.sitemap || !useSsgPaths) return
+
+    const { scanRouteFiles } = await import('./fs-router')
+    const routesDir = join(root, 'src', 'routes')
+    // None when nothing was prerendered. `unlisted`: the scan of the route
+    // files below finds the static ones of them too.
+    const prerendered = getPrerenderedList(thisBuild) ?? { paths: [], unlisted: [] }
+
+    try {
+      // The static routes that were not prerendered. A page that both name is
+      // in the sitemap once. An app can name its pages in `ssg.paths` and have
+      // no route files.
+      const files = await scanRouteFiles(routesDir).catch((error: unknown) => {
+        const known = prerendered.paths.length > 0
+        if (!known && !config.sitemap?.additionalPaths?.length) throw error
+        if (!known) thisBuild.logger.warn(sitemapSays('names only the `additionalPaths` in sitemap.xml', error, routesDir))
+
+        return []
+      })
+      const merged: SitemapConfig = {
+        ...config.sitemap,
+        additionalPaths: [...prerendered.paths.map((path) => ({ path })), ...(config.sitemap.additionalPaths ?? [])],
+      }
+      const sitemap = renderSitemap(inLanguages(pagesIn(files), i18n()), merged, i18n(), prerendered.unlisted)
+      await writeFile(join(distDir, 'sitemap.xml'), sitemap, 'utf-8')
+    } catch (error) {
+      thisBuild.logger.warn(sitemapSays('wrote no sitemap.xml', error, routesDir))
+    }
+  }
 
   return {
     name: 'pyreon-zero-seo',
     apply: 'build',
-    // `enforce: 'post'` for the closeBundle case so we run AFTER the
-    // SSG plugin's path-manifest write. `closeBundle` hooks fire in
-    // plugin-registration order, but enforce-post pushes us to the
-    // tail regardless of where seoPlugin lands in the user's array.
+    // Zero writes the sitemap before its adapter runs, wherever this plugin stands.
+    // A build without that step (a SPA) writes it in the last `closeBundle`.
     ...(useSsgPaths ? ({ enforce: 'post' } as const) : {}),
 
     configResolved(resolved) {
+      thisBuild = resolved
+      root = resolved.root
+      base = () => viteRouteBase(resolved)
+      i18n = () => viteI18n(resolved)
       distDir = resolve(resolved.root, resolved.build.outDir)
+      if (useSsgPaths) beforeAdapter(resolved, writeSitemap)
     },
 
     async generateBundle(_, _bundle) {
-      // Skip sitemap emission here when `useSsgPaths` is true — moves to
-      // `closeBundle` below where the SSG manifest is readable.
+      const config = underBase(userConfig, base())
+
+      // With `useSsgPaths` it is written once the prerendered pages are known: `writeSitemap`.
       if (config.sitemap && !useSsgPaths) {
         const { scanRouteFiles } = await import('./fs-router')
-        const routesDir = `${process.cwd()}/src/routes`
+        const routesDir = join(root, 'src', 'routes')
 
         try {
           const files = await scanRouteFiles(routesDir)
-          // File-scan path can't auto-detect i18n from the SSG manifest
-          // (the manifest only exists in SSG mode). Honour explicit user
-          // config (`hreflang: { locales: [...] }`); auto-detect mode
-          // (`hreflang: true`) is a no-op here since there's no manifest.
-          const hreflangI18n = resolveHreflangI18n(config.sitemap.hreflang, undefined)
-          const sitemap = generateSitemap(files, config.sitemap, hreflangI18n)
+          const sitemap = renderSitemap(inLanguages(pagesIn(files), i18n()), config.sitemap, i18n())
 
           this.emitFile({
             type: 'asset',
             fileName: 'sitemap.xml',
             source: sitemap,
           })
-        } catch {
-          // Sitemap generation failed — skip silently
+        } catch (error) {
+          this.warn(sitemapSays('wrote no sitemap.xml', error, routesDir))
         }
       }
 
@@ -541,107 +623,73 @@ export function seoPlugin(config: SeoPluginConfig = {}): Plugin {
       }
     },
 
-    async closeBundle() {
-      // PR F — `useSsgPaths` path. Read the manifest the SSG plugin
-      // wrote at its own `closeBundle`, merge into the file-scan paths,
-      // emit sitemap.xml to dist via writeFile (Vite's `emitFile` API
-      // only works during the bundling phase, not at closeBundle).
-      if (!config.sitemap || !useSsgPaths) return
+    writeBundle: output.written,
 
-      const { scanRouteFiles } = await import('./fs-router')
-      const routesDir = `${process.cwd()}/src/routes`
-      const manifestPath = join(distDir, '_pyreon-ssg-paths.json')
-
-      try {
-        let ssgPaths: SitemapEntry[] = []
-        // PR K: pick up the i18n config the SSG plugin embeds into the
-        // manifest when `zero({ i18n: ... })` is set. Read it here so
-        // hreflang siblings emit without the user having to declare
-        // i18n in two places.
-        let manifestI18n: I18nRoutingConfig | undefined
-        if (existsSync(manifestPath)) {
-          const raw = await readFile(manifestPath, 'utf-8')
-          const parsed = JSON.parse(raw) as { paths?: unknown; i18n?: unknown }
-          if (Array.isArray(parsed.paths)) {
-            ssgPaths = parsed.paths
-              .filter((p): p is string => typeof p === 'string')
-              .map((path) => ({ path }))
-          }
-          if (isI18nRoutingConfig(parsed.i18n)) manifestI18n = parsed.i18n
-          // Cleanup — manifest is an internal artifact, not for
-          // the published static host.
-          try {
-            await rm(manifestPath, { force: true })
-          } catch {
-            // best-effort
-          }
-        }
-
-        // File-scan still runs as a fallback for static routes that
-        // weren't enumerated by the SSG manifest (e.g. mode is `ssg`
-        // but the manifest write was skipped, or static routes
-        // are present alongside the SSG output). The merge dedups
-        // by path so a static route emitted by both paths only
-        // appears once in the sitemap.
-        let files: string[] = []
-        try {
-          files = await scanRouteFiles(routesDir)
-        } catch {
-          // routesDir missing — only the SSG manifest paths land in the sitemap.
-        }
-
-        const merged: SitemapConfig = {
-          ...config.sitemap,
-          additionalPaths: [...ssgPaths, ...(config.sitemap.additionalPaths ?? [])],
-        }
-        // Resolve hreflang i18n config in priority order:
-        //   1. Explicit user config (object form: hreflang: { locales: [...] })
-        //   2. Auto-detect from SSG manifest (hreflang: true)
-        //   3. Nothing — emit plain sitemap without xhtml:link
-        const hreflangI18n = resolveHreflangI18n(config.sitemap.hreflang, manifestI18n)
-        const sitemap = generateSitemap(files, merged, hreflangI18n)
-        await writeFile(join(distDir, 'sitemap.xml'), sitemap, 'utf-8')
-      } catch {
-        // Sitemap generation failed — skip silently
-      }
-    },
+    closeBundle: { order: 'post', sequential: true, handler: writeSitemap },
   }
 }
 
-// ─── SEO middleware (serve sitemap/robots/rss in dev) ──────────────────────
+// ─── SEO middleware (sitemap/robots/rss per request) ───────────────────────
 
 /**
- * SEO middleware for dev server.
- * Serves sitemap.xml, robots.txt, and rss.xml dynamically during
- * development.
+ * Serves `/sitemap.xml`, `/robots.txt` and `/rss.xml` per request, in
+ * development and on the built server: the files that `seoPlugin` writes in a
+ * build. When the app has a base, the sitemap and the feed are below it and
+ * their addresses have it; `/robots.txt` stays at the root of the site, the
+ * only place where crawlers ask for it.
+ *
+ * @example
+ * export default createServer({
+ *   routes,
+ *   middleware: [seoMiddleware({ sitemap: { origin: 'https://example.com' } })],
+ * })
  */
-export function seoMiddleware(config: SeoPluginConfig = {}): Middleware {
+export function seoMiddleware(userConfig: SeoPluginConfig = {}): Middleware {
   return async (ctx) => {
-    if (requestUrl(ctx).pathname === '/robots.txt' && config.robots) {
-      return new Response(generateRobots(config.robots), {
+    const { pathname } = requestUrl(ctx)
+    if (pathname === '/robots.txt' && userConfig.robots) {
+      return new Response(generateRobots(userConfig.robots), {
         headers: { 'Content-Type': 'text/plain' },
       })
     }
 
-    if (requestUrl(ctx).pathname === '/rss.xml' && config.rss) {
-      return new Response(generateRssFeed(config.rss), {
+    const base = _baseOf(ctx)
+    const path = withoutBase(base, pathname)
+    if (path === '/rss.xml' && userConfig.rss) {
+      const { rss } = underBase({ rss: userConfig.rss }, base)
+
+      return new Response(generateRssFeed(rss!), {
         headers: { 'Content-Type': 'application/rss+xml; charset=utf-8' },
       })
     }
 
-    if (requestUrl(ctx).pathname === '/sitemap.xml' && config.sitemap) {
-      try {
-        const { scanRouteFiles } = await import('./fs-router')
-        const routesDir = `${process.cwd()}/src/routes`
-        const files = await scanRouteFiles(routesDir)
-        const sitemap = generateSitemap(files, config.sitemap)
+    if (path === '/sitemap.xml' && userConfig.sitemap) {
+      const { sitemap } = underBase({ sitemap: userConfig.sitemap }, base)
 
-        return new Response(sitemap, {
-          headers: { 'Content-Type': 'application/xml' },
-        })
-      } catch {
-        // Sitemap generation failed — continue to rendering
-      }
+      const xml = await sitemapOfApp(ctx, sitemap!)
+      if (xml !== null) return new Response(xml, { headers: { 'Content-Type': 'application/xml' } })
     }
+  }
+}
+
+/**
+ * The sitemap of the app that `ctx` came to, made of its routes: a deployed
+ * server has no `src/routes`. Outside of zero's pipeline nobody knows the
+ * routes, and the files below the working directory are read, `null` without any.
+ */
+async function sitemapOfApp(ctx: RequestContextLike, config: SitemapConfig): Promise<string | null> {
+  const app = _requestedAppOf(ctx)
+  const pages = app ? fixedPagesOn(app.routes) : await scannedPages()
+
+  return pages && renderSitemap(pages, config, app?.i18n)
+}
+
+async function scannedPages(): Promise<string[] | null> {
+  try {
+    const { scanRouteFiles } = await import('./fs-router')
+
+    return pagesIn(await scanRouteFiles(`${process.cwd()}/src/routes`))
+  } catch {
+    return null
   }
 }

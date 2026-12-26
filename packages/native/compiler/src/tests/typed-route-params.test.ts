@@ -68,10 +68,10 @@ describe('typed route params — Swift', () => {
   it('dispatcher constructs the typed struct from the matchPath dict', () => {
     const out = tx(TYPED_PARAMS_APP, 'swift')
     expect(out).toContain(
-      'UserPage(params: UserPageParam(id: params["id"] ?? ""))',
+      'UserPage(params: UserPageParam(id: __pyreonParams["id"] ?? ""))',
     )
     // The old raw-dict pass must be gone.
-    expect(out).not.toContain('UserPage(params: params)')
+    expect(out).not.toContain('UserPage(params: __pyreonParams)')
   })
 
   it('coerces number + boolean param fields from the string dict', () => {
@@ -91,8 +91,8 @@ describe('typed route params — Swift', () => {
       `,
       'swift',
     )
-    expect(out).toContain('Int(params["count"] ?? "") ?? 0')
-    expect(out).toContain('(params["active"] ?? "") == "true"')
+    expect(out).toContain('Int(__pyreonParams["count"] ?? "") ?? 0')
+    expect(out).toContain('(__pyreonParams["active"] ?? "") == "true"')
   })
 
   it('component with NO params prop is called with no arguments (no dict binding)', () => {
@@ -114,7 +114,7 @@ describe('typed route params — Swift', () => {
     )
     // Passing `params:` to a struct without that property is a swiftc
     // error — the branch matches without binding the dict.
-    expect(out).toContain('PyreonRouter.matchPath(path, "/about/:section") != nil {')
+    expect(out).toContain('PyreonRouter.matchPath(__pyreonPath, "/about/:section") != nil {')
     expect(out).toContain('AboutPage()')
     expect(out).not.toContain('AboutPage(params:')
   })
@@ -140,7 +140,7 @@ describe('typed route params — Swift', () => {
     // Structural match wins — the prop type AND the dispatcher
     // construction agree on the user's own declared struct.
     expect(out).toContain('let params: RouteParams')
-    expect(out).toContain('UserPage(params: RouteParams(id: params["id"] ?? ""))')
+    expect(out).toContain('UserPage(params: RouteParams(id: __pyreonParams["id"] ?? ""))')
     expect(out).not.toContain('UserPageParam')
   })
 
@@ -159,7 +159,7 @@ describe('typed route params — Swift', () => {
       `,
       'swift',
     )
-    expect(out).toContain('ExternalPage(params: params)')
+    expect(out).toContain('ExternalPage(params: __pyreonParams)')
   })
 
   it('general prop synthesis: anonymous object-array prop becomes a named struct array', () => {
@@ -197,10 +197,10 @@ describe('typed route params — Kotlin (mirror)', () => {
     expect(out).toContain('data class UserPageParam(val id: String)')
     expect(out).toContain('fun UserPage(params: UserPageParam)')
     expect(out).toContain(
-      'UserPage(params = UserPageParam(id = params["id"] ?: ""))',
+      'UserPage(params = UserPageParam(id = __pyreonParams["id"] ?: ""))',
     )
     // The old raw-Map pass (a kotlinc type error) must be gone.
-    expect(out).not.toContain('UserPage(params = params)')
+    expect(out).not.toContain('UserPage(params = __pyreonParams)')
   })
 
   it('coerces number + boolean param fields from the string map', () => {
@@ -220,8 +220,8 @@ describe('typed route params — Kotlin (mirror)', () => {
       `,
       'kotlin',
     )
-    expect(out).toContain('(params["count"] ?: "").toLongOrNull() ?: 0L')
-    expect(out).toContain('(params["active"] ?: "") == "true"')
+    expect(out).toContain('(__pyreonParams["count"] ?: "").toLongOrNull() ?: 0L')
+    expect(out).toContain('(__pyreonParams["active"] ?: "") == "true"')
   })
 
   it('component with NO params prop is called with no arguments and no map binding', () => {
@@ -261,7 +261,7 @@ describe('typed route params — Kotlin (mirror)', () => {
       `,
       'kotlin',
     )
-    expect(out).toContain('ExternalPage(params = params)')
+    expect(out).toContain('ExternalPage(params = __pyreonParams)')
   })
 })
 

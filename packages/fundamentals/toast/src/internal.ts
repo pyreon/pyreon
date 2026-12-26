@@ -8,7 +8,7 @@
  *
  * It holds the test-reset helper `_reset` (clears the queue, timers and
  * defaults) and `_toasts`, the raw `Signal<Toast[]>` store. In tests, prefer
- * `@pyreon/testing/toast` (`getToasts`, `expectToast`, `clearToasts`).
+ * `@pyreon/testing/toast` (`getToasts`, `expectToast`) and `resetScope('test')`.
  */
 
 export { _reset, _toasts } from './toast'

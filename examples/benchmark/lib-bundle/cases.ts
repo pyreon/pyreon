@@ -94,12 +94,12 @@ ${KEEP} = () => { effect(() => console.log(b())); a(2) }
     host: 'pyreon',
     ext: 'tsx',
     pyreon: true,
-    source: `${P}import { createRouter, RouterProvider, RouterView, RouterLink } from '@pyreon/router'
+    source: `${P}import { createRouter, RouterProvider, RouterView, Link } from '@pyreon/router'
 const Home = () => <p>home</p>
 const A = () => <p>a</p>
 const B = () => <p>b</p>
 const router = createRouter({ mode: 'history', routes: [{ path: '/', component: Home }, { path: '/a', component: A }, { path: '/b/:id', component: B }] })
-${pmount(`<RouterProvider router={router}><nav><RouterLink to="/a">a</RouterLink></nav><RouterView /></RouterProvider>`)}`,
+${pmount(`<RouterProvider router={router}><nav><Link to="/a">a</Link></nav><RouterView /></RouterProvider>`)}`,
     marker: 'pushState',
   },
   {
@@ -375,7 +375,7 @@ ${rmount('h(Todo)')}`,
     ext: 'tsx',
     pyreon: true,
     source: `${P}import { createHttp } from '@pyreon/http'
-const api = createHttp({ baseUrl: '/api', timeout: 10_000 })
+const api = createHttp({ baseUrl: '/api', timeoutMs: 10_000 })
 ${KEEP} = () => api.get('/users/:id', { params: { id: '1' } }).json()
 ${pmount('<div>x</div>')}`,
     marker: '',

@@ -22,13 +22,19 @@ export default {
 
 ## Where configuration lives
 
-There are two distinct config surfaces, and the distinction is load-bearing for SSR:
+There are two config surfaces:
 
-1. **`zero({ ... })` in `vite.config.ts`** — controls the *build* (which mode, which adapter, base path, SSG paths, image/font wiring). This is where `mode: 'ssr' | 'isr'` is selected.
-2. **`createServer({ config: { ... } })` in `src/entry-server.ts`** — controls *runtime rendering* (streaming vs buffered, the live `ISRConfig`, request middleware).
+1. **`zero({ ... })` in `vite.config.ts`** controls the *build* (which mode, which adapter, SSG paths, image/font wiring) and holds the server's settings that are data. The build hands `mode`, `base`, `ssr`, `isr`, `routeRules`, `i18n`, `security` and `compression` to `createServer`, with or without a server entry of your own.
+2. **`createServer({ config, middleware })` in `src/entry-server.ts`** holds everything that is code: request middleware, a `cacheKey` function, a cache `store`. A `config` you pass here wins over `zero({ ... })` key by key.
 
-:::warning{title="Runtime config does NOT flow into the synthetic entry"}
-The auto-generated synthetic entry calls `createServer({ routes, routeMiddleware, apiRoutes })` with **no `config`**. So options that only the runtime handler reads — `ssr: { mode: 'stream' }` and the entire `isr: { ... }` block — are **ignored unless you author your own `src/entry-server.ts` and pass them via `config`**. `zero({ mode: 'isr' })` in `vite.config.ts` enables the ISR *wrapper* (with `{ revalidate: 60 }` defaults), but `cacheKey`, `store`, `tagsForRequest`, etc. only take effect when passed to `createServer`. The "synthetic-vs-user-entry contract" section below shows the shape.
+:::warning{title="Functions belong in src/entry-server.ts"}
+`vite.config.ts` is not part of the server, so a function in `zero({ ... })` does not run, in `zero dev` or in production. The build compares the functions it finds there with what the server entry passes to `createServer`, and `zero dev` prints the same when it starts:
+
+- **`middleware`**: put it in `config.middleware` of the entry. When the entry does not have it, the build stops and the error shows the lines to add. A list of only `loggerMiddleware()`, `corsMiddleware()` or `varyEncoding()` gives a warning, because the app is no less protected without them.
+- **`isr.cacheKey`, `isr.responseFilter`, `isr.store`, `isr.tagsForRequest` and `isr.revalidateRequest`**, in an app with an ISR cache: the build stops when the entry does not have them in `config.isr`. A `createISRHandler` around a handler that is not `createServer`'s takes them in its options.
+- **An entry with its own `createServer({ middleware })`** gives a warning: check that your function is in it, then remove it from `zero({ ... })`.
+
+When the build cannot tell from the entry's source, the built server compares again, and does not start without what stops the build.
 :::
 
 ## When to use SSR vs SSG / SPA / ISR
@@ -79,30 +85,30 @@ The build log line `[zero:ssr] Built dist/server/entry-server.js` reports where 
 
 ## The synthetic-vs-user-entry contract
 
-The framework looks for `src/entry-server.ts` and uses **that file** as the SSR bundle entry when present. Author it when you need to:
+The framework looks for `src/entry-server.ts` and uses **that file** as the SSR bundle entry when present, in `zero dev` and in the build (or a `.tsx` or `.js` file of that name that is a server: it has a default export and imports from `@pyreon/zero` or `@pyreon/server`; the build says when it does not use one). An app with a server has one of them: two are an error. Author it when you need to:
 
-- pass runtime `config` — `ssr: { mode: 'stream' }` for streaming, or the full `isr: { ... }` block
-- ship request middleware (`securityHeaders()`, `varyEncoding()`, per-path `cacheMiddleware({ rules })` overrides from `@pyreon/zero/cache`; every page is otherwise `private, no-cache`, and letting a CDN keep ISR pages is the opt-in `isr.sharedCache`, see [Zero → ISR](/docs/zero#isr-incremental-static-regeneration-runtime))
-- configure `actions: { corsOrigins }`
-- construct the ISR handler yourself with `createISRHandler` to expose its imperative invalidation methods
+- pass the ISR options that are functions (`cacheKey`, `responseFilter`, `store`, `tagsForRequest`, `revalidateRequest`) in `config.isr`
+- ship request middleware (`loggerMiddleware()`, `corsMiddleware()`, per-path `cacheMiddleware({ rules })` overrides from `@pyreon/zero/cache`; [security headers](/docs/zero#security-headers) and [compression](/docs/zero#compression) are on without any; every page is otherwise `private, no-cache`, and letting a CDN keep ISR pages is the opt-in `isr.sharedCache`, see [Zero → ISR](/docs/zero#isr-incremental-static-regeneration-runtime))
+- configure `actions: { corsOrigins, allowMissingOrigin, bodyLimit }`
+- purge ISR pages from a webhook: export the server under a name, see [Imperative invalidation](#imperative-invalidation)
+- put a function of your own around the whole server, see [A function around the server](#a-function-around-the-server)
 
 ```ts title="src/entry-server.ts"
 import { routes } from 'virtual:zero/routes'
 import { routeMiddleware } from 'virtual:zero/route-middleware'
 import { apiRoutes } from 'virtual:zero/api-routes'
 import { createServer } from '@pyreon/zero/server'
-import { securityHeaders, varyEncoding } from '@pyreon/zero/cache'
+import { loggerMiddleware } from '@pyreon/zero/logger'
 
 export default createServer({
   routes,
   routeMiddleware,
   apiRoutes,
-  config: { ssr: { mode: 'stream' } },
-  middleware: [securityHeaders(), varyEncoding()],
+  middleware: [loggerMiddleware()],
 })
 ```
 
-If no `src/entry-server.ts` exists, the framework materializes the canonical shape automatically — **note it passes no `config`**:
+If no `src/entry-server.ts` exists, the framework materializes the canonical shape automatically. The data settings of `zero({ ... })` reach it through the build:
 
 ```ts
 // synthetic entry — created by ssrPlugin, removed after build
@@ -118,6 +124,20 @@ The synthetic entry is cleaned up after the build completes. A user-authored `sr
 :::tip{title="Why per-mode env flag"}
 The recursive SSR sub-build is gated by `PYREON_ZERO_SSR_INNER_BUILD` (distinct from SSG's `PYREON_ZERO_SSG_INNER_BUILD`). The inner build loads the SAME plugin chain as the outer build, so without a gate the outer plugin's `closeBundle` would re-trigger inside the inner build → infinite loop. Per-mode flag namespaces eliminate the cross-mode flag-leak failure class structurally.
 :::
+
+### A function around the server
+
+For something that has to sit outside the whole server, such as an error tracker that wraps the request handler, use `wrapServer` from `@pyreon/server`:
+
+```ts title="src/entry-server.ts"
+import { wrapServer } from '@pyreon/server'
+
+const server = createServer({ routes, routeMiddleware, apiRoutes })
+
+export default wrapServer(server, (req) => tracker.wrapRequest(req, () => server(req)))
+```
+
+The result is a server like the one you passed: its purges are on it, and `zero dev` runs its middleware. A plain function hides both, and `zero dev` says so. `zero dev` renders the pages itself, so it does not call your function. For a request logger, a header or a redirect, use [middleware](#where-configuration-lives) instead.
 
 ## Loaders
 
@@ -149,6 +169,8 @@ export default function PostPage() {
 
 `useLoaderData()` returns a reactive accessor, not the data: read `data()` inside JSX, an `effect` or a `computed`. The page stays mounted when its loader data changes under the same loader key (a `router.revalidate()`, a `staleWhileRevalidate` refresh), so a `data()` read once in the component body, or a destructured result, would never see the new value.
 
+Loader data reaches the browser as JSON, so return data, not JSX: JSX returned from a loader does not render after hydration. In development the server logs a warning that names the route and the field.
+
 :::warning{title="useLoaderData takes the DATA type, not typeof loader"}
 `useLoaderData<T>()` is generic over the loader's *return* type (`useLoaderData<PostData>()`), not the loader function (`useLoaderData<typeof loader>()` does not infer correctly). Declare the loader's return shape as a named type and pass it to both `loader(): Promise<T>` and `useLoaderData<T>()`.
 :::
@@ -159,8 +181,9 @@ The argument every loader receives is `LoaderContext` (re-exported from `@pyreon
 
 | Field     | Type                       | Notes                                                                                                          |
 | --------- | -------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `path`    | `string`                   | Path of the page the loader runs for, without the base, the query and the hash |
 | `params`  | `Record<string, string>`   | URL params from the route pattern (`/posts/[id]` → `params.id`)                                                |
-| `query`   | `Record<string, string>`   | Parsed query string as a plain object (NOT a `URLSearchParams`)                                                |
+| `query`   | `Record<string, string>`   | Parsed query string as a plain object (NOT a `URLSearchParams`). A route with a [`search`](/docs/router#search) gets `search`, the checked and typed values, instead                                                |
 | `signal`  | `AbortSignal`              | Aborted when a newer navigation supersedes this one — pass to `fetch(url, { signal })` to cancel stale loads   |
 | `request` | `Request \| undefined`     | The incoming Web `Request`. Read cookies / `Authorization` here. **Populated only during SSR** — `undefined` on every client-side navigation |
 
@@ -173,7 +196,7 @@ The argument every loader receives is `LoaderContext` (re-exported from `@pyreon
 import { redirect } from '@pyreon/router'
 
 export async function serverLoader({ request }: { request?: Request }) {
-  const session = request?.headers.get('cookie')?.match(/session=([^;]+)/)?.[1]
+  const session = request?.headers.get('cookie')?.match(/(?:^|; ?)session=([^;]+)/)?.[1]
   if (!session) redirect('/login') // throws — nothing after this runs
   return { user: await fetchUser(session) }
 }
@@ -232,6 +255,7 @@ During a server render (`createServer`, `createHandler`, `renderPage`, `renderTo
 | `QueryClient` from `@pyreon/query` (0.56) | every method runs on that request's own client, which starts empty and is dropped when the request ends, so a module-level client is safe in renders and loaders (see [one client per request on the server](/docs/query#one-client-per-request-on-the-server)) |
 | `@pyreon/storage` hooks (`useStorage`, `useCookie`, …) and `@pyreon/state-tree` `asHook()` instances | per-request registries, installed the same way as the store's (the cookie source is not: see below) |
 | `effect()` / `computed()` created during the render | owned by the request and stopped when it ends |
+| A module-level `computed()` that reads something of the current request (context, a store, the request, the query cache) | one value per request; a render that starts while another one of the same request is still open (an e-mail inside a page) has its own |
 | `useHead()` | collected per render |
 | `createUniqueId()` | counts from 1 in every request |
 | styler CSS | one style collection per request inside `runWithRequestContext` or `renderToStream`, so under `createHandler`, `createServer` and Zero; a bare `renderToString` with no surrounding request context writes to the shared style buffer, which you read right after it returns |
@@ -240,10 +264,10 @@ During a server render (`createServer`, `createHandler`, `renderPage`, `renderTo
 
 ### What is not scoped
 
-- **Your own module state.** A `signal`, `Map`, array, class instance or `let` at module scope, and anything a module-level object holds, is shared. That includes a client from another library (a TanStack `QueryClient` imported from `@tanstack/query-core`, an Apollo or urql client) created at module scope.
+- **Your own module state.** A `signal`, the override a module-level `linked()` gets from `.set()`, a `Map`, array, class instance or `let` at module scope, and anything a module-level object holds, is shared. That includes a client from another library (a TanStack `QueryClient` imported from `@tanstack/query-core`, an Apollo or urql client) created at module scope.
 - **Data from middleware to the page through anything but `ctx.locals`.** Middleware, API routes and server actions run in the request's own handler scope (their stores and query client are per request), but the page renders in a fresh scope and never sees that state. Pass what the page needs in `ctx.locals`, which makes the request per-visitor.
-- **A per-request value you put in a module slot yourself** (a `let currentUser`, a module-level `createI18n()` whose `locale.set()` you call per request). Read per-request data from the request instead: `currentRequest()` from `@pyreon/server`, `useCookie` (it reads the current request's `Cookie` header; see [`useCookie` SSR support](/docs/storage#ssr-support)), or `ctx.locals`.
-- **Module top-level code a request loads through your own `import()`.** Pyreon loads route modules (zero's generated routes, `lazy()` components, server islands, OG images, actions) outside the request, so a module's top-level `registerErrorHandler` or `setSSRThemeDefault` is startup code. A hand-written `beforeEnter: () => import('./x')` or an `await import()` inside a component or loader cannot be intercepted: that module's top-level code runs in the request that first loads it, so keep startup registrations in modules your server entry imports statically.
+- **A per-request value you put in a module slot yourself** (a `let currentUser` that your middleware assigns). Read per-request data from the request instead: `currentRequest()` from `@pyreon/server`, `useCookie` (it reads the current request's `Cookie` header; see [`useCookie` SSR support](/docs/storage#ssr-support)), or `ctx.locals`.
+- **Module top-level code a request loads through your own `import()`.** Pyreon loads route modules (zero's generated routes, `lazy()` components, server islands, OG images, actions) outside the request, so a module's top-level `registerErrorHandler` or `setSSRColorModeDefault` is startup code. A hand-written `beforeEnter: () => import('./x')` or an `await import()` inside a component or loader cannot be intercepted: that module's top-level code runs in the request that first loads it, so keep startup registrations in modules your server entry imports statically.
 - **Work that outlives the request**: a timer, an un-awaited promise, a listener registered on a module-level emitter. It runs after the request ended, or in another request's context.
 - **Cached responses.** ISR (and any CDN in front of the server) stores the HTML of one render and serves it to everyone. What is per request during the render is shared once it is cached. See [Cache key](#cache-key-two-trade-offs) and the `htmlAttrs` note below.
 
@@ -254,7 +278,7 @@ During a server render (`createServer`, `createHandler`, `renderPage`, `renderTo
 ```ts
 // src/routes/account.server.ts: runs only on the server, never ships to the browser
 export async function serverLoader({ request }: { request?: Request }) {
-  const session = request?.headers.get('cookie')?.match(/session=([^;]+)/)?.[1]
+  const session = request?.headers.get('cookie')?.match(/(?:^|; ?)session=([^;]+)/)?.[1]
   return { user: session ? await fetchUser(session) : null }
 }
 ```
@@ -284,20 +308,22 @@ export const useSession = defineStore('session', () => ({ token: signal('') }), 
 
 **3. Share public data on purpose, and only public data.** Data that is the same for every visitor (site configuration, navigation, feature flags) may be shared across requests: memoise the value at module scope, or give it a `@pyreon/query` client created with `shareAcrossRequests: true` (see [public data for every request](/docs/query#public-data-for-every-request)). Never put anything that depends on the visitor in either.
 
-**4. In middleware, API routes and server actions, scope the work yourself.** Create a client per call, or run the code in its own request context:
+**4. Middleware, API routes and server actions are scoped for you.** Under `createHandler` and Zero they run in a scope of their own for each request, so their stores and your module-level query client belong to that request. The page renders in a separate scope: pass what it needs in `ctx.locals`. A server of your own opens the scope itself:
 
 ```ts
-// src/routes/api/me.ts
 import { runWithRequestContext } from '@pyreon/runtime-server'
-import type { ApiContext } from '@pyreon/zero/api-routes'
-import { getQueryClient } from '../../lib/query-client'
+import { getQueryClient } from './lib/query-client'
+import { fetchMe } from './lib/users'
 
-export function GET(ctx: ApiContext) {
-  return runWithRequestContext(async () => {
-    // Inside the context the module-level client is this request's own.
-    const me = await getQueryClient().fetchQuery({ queryKey: ['me'], queryFn: () => fetchMe(ctx.request) })
-    return Response.json(me)
-  })
+export function me(request: Request): Promise<Response> {
+  return runWithRequestContext(
+    async () => {
+      // In here the module-level client is this request's own.
+      const user = await getQueryClient().fetchQuery({ queryKey: ['me'], queryFn: () => fetchMe(request) })
+      return Response.json(user)
+    },
+    { request },
+  )
 }
 ```
 
@@ -309,9 +335,31 @@ A quick check for a server-rendered app: search for `signal(`, `new Map(`, `new 
 
 ## ISR (Incremental Static Regeneration)
 
-`mode: 'isr'` wraps the SSR handler with a stale-while-revalidate in-memory cache. The first request for a key MISSes and renders fresh; subsequent requests within the revalidation window serve the cached HTML as a HIT; once stale, the cached HTML is still served immediately while a fresh render runs in the background (the next request gets the updated entry).
+`mode: 'isr'` wraps the SSR handler with a stale-while-revalidate in-memory cache. The first request for a key MISSes and renders fresh; subsequent requests within the revalidation window serve the cached HTML as a HIT; once stale, the cached HTML is still served immediately while a fresh render runs in the background (the next request gets the updated entry). When that render finds the page gone, because its loader answers `notFound()` or `redirect()` or its route was removed, the entry is deleted and the next request gets that answer. A server error keeps the entry.
 
-Because the runtime cache config lives on `createServer`, configuring anything beyond the defaults requires a `src/entry-server.ts`:
+The settings that are data go in `zero({ ... })`:
+
+```ts title="vite.config.ts"
+import pyreon from '@pyreon/vite-plugin'
+import zero from '@pyreon/zero/server'
+
+export default {
+  plugins: [
+    pyreon(),
+    zero({
+      mode: 'isr',
+      isr: {
+        revalidate: 60, // seconds before a cached entry is considered stale
+        maxEntries: 1000, // LRU cap on the in-memory cache (default 1000)
+        // a page is stored under its path and what its route's `search` reads;
+        // without a `search`, under `url.pathname + url.search`
+      },
+    }),
+  ],
+}
+```
+
+The options that are functions (`cacheKey`, `responseFilter`, `store`, `tagsForRequest`, `revalidateRequest`) need the server entry; see [where configuration lives](#where-configuration-lives):
 
 ```ts title="src/entry-server.ts"
 import { routes } from 'virtual:zero/routes'
@@ -324,59 +372,56 @@ export default createServer({
   routeMiddleware,
   apiRoutes,
   config: {
-    mode: 'isr',
     isr: {
-      revalidate: 60, // seconds before a cached entry is considered stale
-      maxEntries: 1000, // LRU cap on the in-memory cache (default 1000)
-      // cacheKey defaults to `url.pathname + url.search`
+      revalidate: 60,
+      cacheKey: (req) => new URL(req.url).pathname,
     },
   },
 })
 ```
 
-```ts title="vite.config.ts"
-import pyreon from '@pyreon/vite-plugin'
-import zero from '@pyreon/zero/server'
-
-export default {
-  plugins: [pyreon(), zero({ mode: 'isr' })],
-}
-```
-
-With the synthetic entry (no `src/entry-server.ts`) the ISR layer still activates with `{ revalidate: 60 }` defaults, but `cacheKey` / `store` / `tagsForRequest` etc. cannot be supplied.
-
 ### ISRConfig reference
 
-Pass these inside `isr: { ... }` on `createServer({ config })`. `revalidate` is the only required field.
+`isr: { ... }` takes the same fields in `zero({ ... })` and in `createServer({ config })`; the functions among them work only in `createServer`. Every field is optional.
 
 | Field                 | Type                                            | Default               | Purpose                                                                              |
 | --------------------- | ----------------------------------------------- | --------------------- | ------------------------------------------------------------------------------------ |
-| `revalidate`          | `number`                                        | — (required)          | Seconds before a cached entry is considered stale                                    |
-| `maxEntries`          | `number`                                        | `1000`                | LRU cap on the default in-memory store (ignored when `store` is set)                 |
-| `cacheKey`            | `(req) => string \| 'path-only'`                | `pathname + search`   | Cache-key derivation (see [Cache key](#cache-key-two-trade-offs)). `'path-only'` keys by pathname and ignores the query string; it does not count as a custom key for the credential checks below |
+| `revalidate`          | `number \| false`                               | `60`                  | Seconds before a cached entry is considered stale; `0` never caches, `false` caches until a purge |
+| `maxEntries`          | `number`                                        | `1000`                | LRU cap on the default in-memory store. Pages of addresses with a query take at most a fifth of it, also in a `store` of your own                 |
+| `cacheKey`            | `(req) => string \| 'path-only'`                | `pathname + search`   | Cache-key derivation (see [Cache key](#cache-key-two-trade-offs)). `'path-only'` keys by pathname and ignores the query string, except for what a route's `search` reads; it does not count as a custom key for the credential checks below |
 | `store`               | `ISRStore`                                       | in-memory `Map`       | Pluggable backing store (Redis / KV / filesystem)                                    |
 | `tagsForRequest`      | `(req) => string[] \| Promise<string[]>`        | none                  | Tags recorded at cache-set time for `revalidateTag` group invalidation               |
-| `revalidateTimeoutMs` | `number`                                        | `30000`               | Max wall-time for one background revalidation before it's abandoned + aborted        |
-| `revalidateRequest`   | `(req) => Request \| null`                      | the original request  | Construct the request used for background revalidation; `null` skips revalidation    |
+| `revalidateTimeoutMs` | `number`                                        | `30000`               | Max wall-time for one background revalidation, its body included, before it's abandoned + aborted; also how long requests wait for a page that another request renders, how long that render goes on after its visitor left, and how long a purge waits for a store write in progress |
+| `revalidateRequest`   | `(req) => Request \| null`                      | the original request  | Construct the request used for background revalidation; `null` removes the stored page, and the next visitor gets a new one |
 | `responseFilter`      | `(res) => Response \| null`                     | none                  | Final say on cacheability; `null` bypasses cache for that render                     |
 | `expireOnTimeout`     | `boolean`                                       | `false`               | On a background-revalidation timeout, drop the stale entry so the next request renders fresh (default keeps serving stale) |
 
 ### Cache key — two trade-offs
 
-The default cache key is `url.pathname + url.search`. Query strings vary the cache (`/posts?id=42` vs `?id=99` are correctly distinct). **Cookies and `Authorization` headers are NOT included by default.**
+A page whose route declares a [`search`](/docs/router#search) is stored under its path and what that `search` reads of the query, so `?utm_source=x` makes no page of its own. Any other page is stored under `url.pathname + url.search` (`/posts?id=42` and `/posts?id=99` are two pages). **Cookies and `Authorization` headers are NOT included by default.**
 
-:::warning{title="Credentialed requests are not cached with the default key"}
-With the default key (or `'path-only'`), a request that carries a `Cookie` or `Authorization` header is not cached — it is passed through with `x-isr-cache: BYPASS` — unless the response sets `Cache-Control: public`. This prevents one user's personalized render from being replayed to others.
-
-A `cacheKey` function lifts that refusal, but it does **not** make a personalized page cacheable. A render that read the visitor — a loader reading `ctx.request`, `currentRequest()`, `useCookie`, the session, or `ctx.locals` holding visitor data — is per-visitor, and ISR never stores or serves it, whatever the key: the framework cannot know the key covers everything the render read, and `cacheKey: (req) => new URL(req.url).pathname` (the documented way to strip analytics parameters) would otherwise store one user's page for everyone. Serve personalized routes with `mode: 'ssr'`, or keep the page the same for everyone (gate in route middleware, personalise a server island) so ISR can cache it.
-:::
-
-:::warning{title="High-cardinality query params explode the cache"}
-Analytics tokens (`utm_*`, `fbclid`, `gclid`, `mc_eid`) generate one cache entry per click variant under the default key. For routes that ignore the query string entirely, strip it:
+**A function in front of the handler that writes a value of the visitor into the URL** (a language, a tenant, the value of a header): return that value as part of the `cacheKey`, so every value has pages of its own.
 
 ```ts
-isr: { revalidate: 60, cacheKey: (req) => new URL(req.url).pathname }
+cacheKey: (req) => `${new URL(req.url).pathname} ${req.headers.get('x-tenant') ?? ''}`
 ```
+
+A value that a visitor can choose comes after a separator that the part before it cannot contain. A path has no space, so two tenants never share a page here. `revalidateNow` takes the whole key: `server.revalidateNow('/news acme')` drops the page of one tenant. For the page of every tenant, [tag it](#imperative-invalidation) and call `revalidateTag`.
+
+:::warning{title="Credentialed requests are not cached with the default key"}
+With the default key (or `'path-only'`), a request that carries a `Cookie` or `Authorization` header is not cached — it is passed through with `x-isr-cache: BYPASS` — unless the page itself sets `Cache-Control: public` (one that middleware sets does not count). This prevents one user's personalized render from being replayed to others.
+
+A `cacheKey` function lifts that refusal, but it does **not** make a personalized page cacheable. A render that read the visitor — a loader reading `ctx.request`, `currentRequest()`, `useCookie`, the session, or `ctx.locals` holding visitor data — is per-visitor, and ISR never stores or serves it, whatever the key: the framework cannot know the key covers everything the render read, and `cacheKey: (req) => new URL(req.url).pathname` (a key for an app that ignores queries) would otherwise store one user's page for everyone. Serve personalized routes with `mode: 'ssr'`, or keep the page the same for everyone (gate in route middleware, personalise a server island) so ISR can cache it.
+:::
+
+:::warning{title="Analytics parameters fill the cache"}
+On a route without a `search`, analytics tokens (`utm_*`, `fbclid`, `gclid`, `mc_eid`) make one cache entry per click variant. Give a page that reads its query an `export const search`: parameters it does not read then make no page of their own. For an app that ignores queries altogether:
+
+```ts
+isr: { revalidate: 60, cacheKey: 'path-only' }
+```
+
+Pages of addresses with a query take at most a fifth of `maxEntries`, so they never push out the pages of your paths.
 :::
 
 A one-time dev-mode warning fires at handler init when no `cacheKey` is configured — it names both fixes inline. It is deduped per handler instance and tree-shakes out of production builds. The warning for a refused credentialed request is different: it fires in production too (once per handler), because it signals a live misconfiguration.
@@ -395,7 +440,7 @@ The handler refuses to cache a render whose response matches any of these disqua
 Without a custom `cacheKey` function (the default key or `'path-only'`), additionally:
 
 - any `Vary` token other than `Accept-Encoding` — `Vary: Cookie | Authorization | *` and also `Origin`, `Accept-Language`, …, since the key does not include them
-- a request that carried `Cookie` or `Authorization`, unless the response sets `Cache-Control: public`
+- a request that carried `Cookie` or `Authorization`, unless the page itself sets `Cache-Control: public`; one that middleware sets does not count
 
 `responseFilter` is the final-say override — return the response to cache it, or `null` to bypass:
 
@@ -444,7 +489,7 @@ const store: ISRStore = {
 createServer({ routes, config: { mode: 'isr', isr: { revalidate: 60, store } } })
 ```
 
-The store interface accepts BOTH sync and async returns — the in-memory default stays cheap (no Promise allocation per request), while a Redis store returns its native promises. When `store` is set, `maxEntries` is ignored (the custom store owns its own eviction / TTL policy). `delete`, `clear`, `setTags`, and `keysByTag` are optional; omitting them disables the corresponding imperative-invalidation method (which then throws a clear error naming the missing method).
+The store interface accepts BOTH sync and async returns — the in-memory default stays cheap (no Promise allocation per request), while a Redis store returns its native promises. When `store` is set, it owns its eviction and the lifetime of its entries; `maxEntries` then only limits the pages of addresses with a query, and each process counts those it stores and serves. So give the entries of a shared store a lifetime, as `EX` does above. Keep every field of an entry. `delete`, `clear`, `setTags`, and `keysByTag` are optional; omitting them disables the corresponding imperative-invalidation method (which then throws a clear error naming the missing method).
 
 For single-box node/bun deploys, the framework ships **`createFsStore(dir)`** — one JSON file per entry plus a tag-index sidecar, so the cache survives server restarts (the in-memory default means every restart is a cold cache + a thundering herd on your origin):
 
@@ -459,50 +504,84 @@ createServer({
 
 Both shipped stores (`createMemoryStore`, `createFsStore`) implement the full surface including tag support; `createFsStore` is per-box, so multi-instance deploys still want a shared Redis / KV store.
 
-`createFsStore` is bounded like the memory store: at most `maxEntries` entries (default `1000`, `createFsStore(dir, { maxEntries: 5000 })` to change it), least recently used evicted first together with its tags. The cap survives restarts: a new store counts what is already in the directory. Under the default cache key every distinct query string is a separate entry, so an unbounded set of `?x=` values churns the cache (the disk stays bounded) — see the `cacheKey` advice below.
+`createFsStore` is bounded like the memory store: at most `maxEntries` entries (default `1000`, `createFsStore(dir, { maxEntries: 5000 })` to change it), least recently used evicted first together with its tags. The cap survives restarts: a new store counts what is already in the directory. Under the default cache key every distinct query string of a page without a `search` is a separate entry, and all pages with a query take at most a fifth of `maxEntries` — see the `cacheKey` advice below.
 
 ### Imperative invalidation
 
-When you construct the ISR handler yourself with `createISRHandler(handler, config)`, the returned callable carries methods for webhook / CMS-driven cache busting — strictly more responsive than waiting for the TTL cycle:
+A server has one page cache, and its purges are methods of the server that `createServer` returns. Call them from a webhook when a page changed, so visitors get the new page before its window ends:
 
 | Method                  | Returns                       | Drops                                                                            |
 | ----------------------- | ----------------------------- | -------------------------------------------------------------------------------- |
-| `revalidateNow(key)`    | `{ dropped: boolean }`        | A single key (the next request for it MISSes and re-renders fresh)               |
+| `revalidateNow(page)`   | `{ dropped: boolean }`        | The page of an address, given as a visitor opens it: with `base` and the query (the next request for it MISSes and re-renders fresh) |
 | `revalidateAll()`       | `void`                        | Every entry (requires a store implementing `clear()`)                            |
 | `revalidateTag(tag)`    | `{ dropped: number }`         | Every entry carrying `tag` (requires a store implementing `setTags`/`keysByTag`) |
+
+`revalidateNow` finds a page the way it was stored. On a route with a `search`, `/orders?page=1` and `/orders?utm_source=x` drop the page `/orders` when 1 is the default page, and `/orders?page=2` stays. The path may be written in any usual way: `/news/`, `//news` and `/%6eews` drop the page `/news`. With a `cacheKey` function, give it a key that function returns: every page under the key goes, also those with a query, and those that another server or an earlier run put into the same store.
+
+When a stored page cannot be dropped, or nothing can be stored under what you gave, the answer has a `problem`: a text that says why. So does an address given in place of a key of your `cacheKey`, when the page of that address is stored under its key.
+
+A `search` can read one meaning from several texts that it does not write back the same way, for example a list or a date. Such a page can be stored more than once, and `revalidateNow` drops the one whose address you give. Tag these pages and use `revalidateTag`.
+
+A purge also covers the renders in progress. Once its promise resolves, the page of a render that started before the purge is not in the store, whether it was still rendering, streaming its body or being written, and the next visitor's request is a cold render that does not wait for the earlier one. `revalidateTag` asks `tagsForRequest` about the requests being rendered, so a page counts before it was ever stored; a lookup that fails, or does not answer within `revalidateTimeoutMs`, counts as tagged.
+
+When the store cannot delete a page, a purge still tries all the others, then rejects: `revalidateNow(page)` when that page is still there, `revalidateTag` when one of its pages is, or one an earlier purge left behind (it may carry the tag), and `revalidateAll` when `clear` fails. Call the purge again on the same instance; otherwise use `revalidateNow(page)` or `revalidateAll()`. The instance remembers the page, and every later purge of any kind tries it again, until a delete works or a new render replaces it (a `revalidateNow` for another page logs an error when that fails, and still resolves). It remembers up to 10,000 such pages, in memory. At that number it logs an error once and from then on forgets the oldest first; only `revalidateNow` for that page and `revalidateAll` reach a forgotten one.
+
+It has four limits:
+
+- **A store write that takes longer than `revalidateTimeoutMs`.** The purge stops waiting for it. The page is taken out when the write lands, so it can be in the store for a moment after the purge resolved.
+- **A custom store without `delete`.** `revalidateNow` and `revalidateTag` cannot take a page out of it: a stored page stays until a revalidation replaces it or the store evicts it, and they report `dropped: false` and `0`, with a `problem`. A render that was not being written yet is still not stored. `revalidateAll` needs only `clear`.
+- **Another process.** The purge covers the instance you call. Another one that shares the store can still finish a render it started earlier, so notify every instance.
+- **The clocks of servers that share a store.** A purge of a `cacheKey` key stores its time, and older pages with a query under that key do not count any more. A page from a server whose clock is ahead can count as newer than the purge.
 
 Tag-based invalidation is the webhook-ergonomic unit — "a post changed → drop every page that rendered posts" — without enumerating concrete paths. Record tags at cache-set time with `tagsForRequest`, then drop by tag:
 
 ```ts title="src/entry-server.ts"
 import { routes } from 'virtual:zero/routes'
+import { routeMiddleware } from 'virtual:zero/route-middleware'
 import { apiRoutes } from 'virtual:zero/api-routes'
-import { createServer, createISRHandler } from '@pyreon/zero/server'
+import { createServer } from '@pyreon/zero/server'
 
-const ssr = createServer({ routes, apiRoutes })
-
-export const isrHandler = createISRHandler(ssr, {
-  revalidate: 60,
-  tagsForRequest: (req) => (new URL(req.url).pathname.startsWith('/blog') ? ['posts'] : []),
+export const server = createServer({
+  routes,
+  routeMiddleware,
+  apiRoutes,
+  config: {
+    isr: {
+      tagsForRequest: (req) => (new URL(req.url).pathname.startsWith('/blog') ? ['posts'] : []),
+    },
+  },
 })
 
-export default isrHandler
-
-// in a webhook handler, somewhere with access to `isrHandler`:
-await isrHandler.revalidateTag('posts') // → { dropped: n }
+export default server
 ```
 
-:::warning{title="The handler is typed as a plain request function"}
-`createServer` returns its handler typed as `(req) => Promise<Response>` — the ISR invalidation methods are erased from the type. To call `revalidateNow` / `revalidateAll` / `revalidateTag`, construct the ISR handler yourself with `createISRHandler` (as above) and keep your own reference to it; the plain `mode: 'isr'` path on `createServer` does not expose them.
+```ts title="src/routes/api/posts-changed.ts"
+import { server } from '../../entry-server'
+
+export async function POST({ request }: { request: Request }) {
+  const secret = process.env.CMS_SECRET
+  if (!secret || request.headers.get('authorization') !== `Bearer ${secret}`) {
+    return new Response('Unauthorized', { status: 401 })
+  }
+
+  return Response.json(await server.revalidateTag('posts')) // → { dropped: n }
+}
+```
+
+The same `config.isr` and the same purges serve `mode: 'isr'` and single pages with `export const renderMode = 'isr'` in an SSR app. A server that keeps no page has the methods too, and they find nothing. `zero dev` renders every request, so there is nothing to purge in development.
+
+:::warning{title="No second cache around the server"}
+`createISRHandler(createServer({ ... }), options)` stops the build, and the server does not start: a purge of the outer cache would not reach the pages the server keeps itself. Pass the options to `createServer({ config: { isr } })` and turn the cache on with `mode: 'isr'` or a page's `renderMode`. A page that sets its own `renderMode = 'ssr'` is then rendered for every request. `createISRHandler` is for a handler that is not `createServer`'s: a `createHandler` of `@pyreon/server`, or a function of your own.
 :::
 
-### Build-time ISR
+### From a webhook
 
-Build-time ISR (per-route `export const revalidate = 60` + platform-driven rebuild-on-stale via `Adapter.revalidate(path)`) is a **separate** mechanism documented in [SSG → Build-time ISR](/docs/ssg#build-time-isr-per-route-revalidate). The two can coexist: a `mode: 'isr'` app with per-route `revalidate` exports gets BOTH runtime caching AND deploy-time ISR config.
+`revalidateHandler` is an API route that checks a secret and the path, and then calls `revalidateNow` for you. See [SSG → `revalidateHandler`](/docs/ssg#revalidatehandler).
 
 ## Streaming
 
 :::warning{title="Buffered is the default — streaming is opt-in"}
-SSR renders in **buffered (`'string'`) mode by default** — the full HTML is produced, then sent in one response. Streaming is **not** automatic: the synthetic entry passes no config, and `createServer` only streams when `config.ssr.mode === 'stream'` (or `config.mode === 'ssr'` reaches the handler). To stream, author `src/entry-server.ts` and pass `config: { ssr: { mode: 'stream' } }`.
+SSR renders in **buffered (`'string'`) mode by default** — the full HTML is produced, then sent in one response. Streaming is **not** automatic. To stream, set `ssr: { mode: 'stream' }` in `zero({ ... })`, or in the `config` of your own `src/entry-server.ts`, which wins over it.
 :::
 
 ```ts title="src/entry-server.ts"
@@ -517,7 +596,7 @@ export default createServer({
 })
 ```
 
-In streaming mode, chunked transfer encoding sends the document's `<head>` and the shell at the render's first flush point (see [the head in a streamed page](#the-head-in-a-streamed-page)), then streams each Suspense boundary as its data resolves:
+In streaming mode the server sends `<head>` and the shell first (see [the head in a streamed page](#the-head-in-a-streamed-page)), and then the content of each `<Suspense>` as soon as its data is there:
 
 ```tsx
 import { Suspense } from '@pyreon/core'
@@ -525,10 +604,10 @@ import { Suspense } from '@pyreon/core'
 export default function ProductPage() {
   return (
     <Layout>
-      {/* Above-the-fold renders in the initial chunk */}
+      {/* In the first part */}
       <Hero />
       <Suspense fallback={<RelatedSkeleton />}>
-        {/* Streams when the loader resolves */}
+        {/* Follows when its data is there */}
         <RelatedProducts />
       </Suspense>
     </Layout>
@@ -536,24 +615,36 @@ export default function ProductPage() {
 }
 ```
 
-Streaming improves Time-To-First-Byte for pages with slow data — Suspense boundaries are independent, so a slow one doesn't block earlier chunks. The default per-boundary timeout is `30000` ms; an unresolved boundary keeps its fallback. The node/bun server entries pipe the response body straight to the socket, so out-of-order boundaries reach the client as they resolve rather than being buffered to the end. The node runner also follows the client: a disconnect aborts the request's `signal` and stops the streamed render, and a slow client holds the body back instead of it buffering in memory.
+A visitor sees the first part of the page before the slow data is there, and one slow `<Suspense>` does not hold back the others. A boundary that has no content after 30 seconds keeps its fallback. When the visitor leaves, the Node runner aborts the request's `signal` and stops the render. On a slow connection it waits until the browser has read a part before it writes the next one.
+
+A server of your own can stream without the handler. `renderToStream` yields UTF-8 bytes, so it is the body of a `Response` on every runtime (before 0.60 it yielded strings, which Node refuses):
+
+```tsx
+import { renderToStream } from '@pyreon/runtime-server'
+
+return new Response(renderToStream(<App />, { signal: request.signal }), {
+  headers: { 'content-type': 'text/html; charset=utf-8' },
+})
+```
+
+To read it as text, pipe it through a `TextDecoderStream`.
 
 ### The head in a streamed page
 
-Since 0.56, `useHead()` works in stream mode as it does in string mode (before, stream mode sent the template's `<head>` before rendering and every `useHead()` was dropped: wrong `<title>`, no description or OpenGraph meta). The `<head>` cannot be changed once it is sent, so the server holds the first chunk until the render's **first flush point**: the shell's first real wait (an awaited async component, a `lazy()` whose chunk is still loading, a Promise child, outside Suspense), its first 4 KB, or the end of the shell, whichever comes first. Everything registered by then is in the first chunk's `<head>`, including `htmlAttrs` / `bodyAttrs` on the shell's `<html>` / `<body>` tags.
+`<head>` is in the first part of the page and cannot be changed after that. The server sends this part at the first wait outside `<Suspense>` (an async component, a `lazy()` component whose code is still loading, or a promise as a child), after the first 4 KB, or at the end of the shell, whichever comes first.
 
-What registers later (after that wait, or inside a Suspense boundary) reaches the browser as a small inline script that applies only what changed. Crawlers and link-preview bots that do not run scripts never see it. So register a page's title and SEO tags **before its first await and outside Suspense**:
+What a component registers with `useHead()` later reaches the browser in a small inline script. Crawlers and link previews that run no scripts never see it. So register a page's title and SEO tags **before its first await and outside Suspense**. Put an async component that stands before the page, for example in the layout, in `<Suspense>`:
 
 ```tsx
 import { Suspense } from '@pyreon/core'
 import { useHead } from '@pyreon/head'
 
 export default function ProductPage(props: { product: { name: string; summary: string } }) {
-  // In the first chunk: crawlers see it.
+  // In the first part of the page: crawlers see it.
   useHead({
     title: props.product.name,
     meta: [{ name: 'description', content: props.product.summary }],
-    script: [{ children: 'window.consentDefaults = { ads: false }' }],
+    script: [{ key: 'consent', children: 'window.consentDefaults = { ads: false }' }],
   })
   return (
     <Layout>
@@ -567,9 +658,9 @@ export default function ProductPage(props: { product: { name: string; summary: s
 }
 ```
 
-Inline head scripts without a `key` (and no `src`) are keyed by their position in the component that registers them (`script-0`, `script-1`, …), so a shell script and a late boundary's first inline script share `script-0`, and both run. Give each inline head script its own `key` (`script: [{ key: 'consent', children: '…' }]`): different keys are both kept, and a late one is added without touching the shell's (a script with a `src` and no `key` is keyed by its `src`). Do not set the title in a Suspense fallback. The full rules (which key wins, what a timed-out boundary retracts, CSP nonces) are in [Head → Streaming SSR](/docs/head#streaming-ssr).
+Give each inline script in the head its own `key` (`script: [{ key: 'consent', children: '…' }]`), so that a late one is added and does not replace the first. Do not set the title in a Suspense fallback. All rules, also for CSP nonces and for content that fails: [Head → Streaming SSR](/docs/head#streaming-ssr).
 
-The cost is a later first byte for a page whose shell renders synchronously: the template's head (stylesheets, preloads) used to leave before rendering started, and now leaves with the synchronous part of the shell. A shell that awaits early sends its first chunk at the same moment as before.
+The stylesheets and preloads of your template are in the first part too. They leave when the loaders of the route are done and about 4 KB of HTML, or less, is rendered.
 
 :::note{title="ISR stays buffered regardless"}
 The SWR cache stores complete response bodies, so caching a stream would either drain it (defeating streaming) or store nothing (defeating caching). `mode: 'isr'` therefore always renders in buffered mode — including per-route `renderMode: 'isr'` routes inside an otherwise-streaming app, which transparently use a separate buffered handler.
@@ -642,13 +733,13 @@ zero({ mode: 'ssr', adapter: vercelAdapter() })
 | ------------ | ----------------------------- | ------------------------------ | ------------------------------------------------------------- |
 | `node`       | `dist/client/`                | `dist/server/`                 | `dist/index.js` (`http` server) + `dist/package.json`         |
 | `bun`        | `dist/client/`                | `dist/server/`                 | `dist/index.ts` (`Bun.serve`)                                 |
-| `vercel`     | `.vercel/output/static/`      | `.vercel/output/functions/ssr.func/` | `index.js` + `.vc-config.json` (nodejs20.x) + `config.json` (v3) |
+| `vercel`     | `.vercel/output/static/`      | `.vercel/output/functions/ssr.func/` | `index.js` + `.vc-config.json` (nodejs22.x) + `config.json` (v3) |
 | `cloudflare` | dist root (left flat)         | `dist/_server/`                | `_worker.js` + `_routes.json` + `_headers`                    |
 | `netlify`    | `dist/publish/`               | `dist/netlify/functions/_server/` | `netlify/functions/ssr.mjs` + `netlify.toml`               |
-| `static`     | `outDir` (no restructuring)   | —                              | none — packages the client only (does NOT error in SSR mode)  |
+| `static`     | `outDir` (no restructuring)   | —                              | none. Fails when a page is not prerendered                    |
 
-:::warning{title="`static` does not error in SSR mode"}
-The `static` adapter is a client-only output packager — under `mode: 'ssr' | 'isr'` it copies the client to `outDir` and ignores the server bundle (the SSR bundle is still emitted on disk by `ssrPlugin`, just unused). The build error you might expect comes from a *different* mechanism: declaring a per-route `renderMode: 'ssr' | 'isr'` inside a `mode: 'ssg'` / `'spa'` app (`assertModesSupported`). For a true static deploy, use `mode: 'ssg'` — see [SSG](/docs/ssg).
+:::warning{title="`static` has no server"}
+With `mode: 'ssr'` or `'isr'` and the `static` adapter, the build fails and names every page that is not prerendered, because nothing could answer its URL. Prerender the page (`export const renderMode = 'ssg'`), or choose an adapter with a server. When every page is prerendered, the output is the same as with `mode: 'ssg'` and has no server bundle. For a static site, use `mode: 'ssg'`: see [SSG](/docs/ssg).
 :::
 
 :::warning{title="Adapter throws are NOT rethrown"}
@@ -666,7 +757,7 @@ $ vite build           # adapter defaults to node
 $ node dist/index.js   # http server; honors $PORT (default 3000)
 ```
 
-The emitted server serves static + prerendered files first, falling through to the SSR handler. Routes declaring `renderMode = 'ssg'` are listed in `_pyreon-ssg-paths.json` and served straight from disk (no SSR render); a missing file falls through to SSR gracefully.
+The emitted server serves static + prerendered files first, falling through to the SSR handler. Routes declaring `renderMode = 'ssg'` are listed in `server/_pyreon-ssg-paths.json` and served straight from disk (no SSR render); a missing file falls through to SSR gracefully.
 
 ### Bun (self-host)
 
@@ -682,14 +773,14 @@ zero({ mode: 'ssr', adapter: bunAdapter() })
 
 ### Vercel
 
-`adapter: 'vercel'` produces `.vercel/output/` (Build Output API v3): client assets in `static/`, the SSR serverless function in `functions/ssr.func/` (runtime `nodejs20.x`), and a `config.json` routing the asset prefix to long-cache and everything else to the function. Deploy with `vercel deploy` or push to a connected Git repo.
+`adapter: 'vercel'` produces `.vercel/output/` (Build Output API v3): client assets in `static/`, the SSR serverless function in `functions/ssr.func/` (runtime `nodejs22.x`), and a `config.json` routing the asset prefix to long-cache and everything else to the function. Vercel gets no `node_modules`, so the function holds the npm packages your server imports. A package with a native addon (a `.node` file), or one that reads its own files at run time, does not work there. Deploy with `vercel deploy` or push to a connected Git repo.
 
 ```ts title="vite.config.ts"
 import { vercelAdapter } from '@pyreon/zero/server'
 zero({ mode: 'ssr', adapter: vercelAdapter() })
 ```
 
-For platform-driven build-time ISR, `vercelAdapter().revalidate(path)` POSTs to a deployment revalidation endpoint reading `VERCEL_DEPLOYMENT_URL` (auto-injected) + `VERCEL_REVALIDATE_TOKEN` (set in dashboard).
+`vercelAdapter().revalidate(path)` sends a request to the [`revalidateHandler`](/docs/ssg#revalidatehandler) of your deployment. It reads `VERCEL_DEPLOYMENT_URL` (or `VERCEL_URL`, which Vercel sets) and `PYREON_REVALIDATE_SECRET` (set it in the dashboard).
 
 ### Cloudflare Pages
 
@@ -713,8 +804,6 @@ Cloudflare runs in **workerd, not Node**, so two requirements apply:
   A hand-rolled deploy must set it in the Pages dashboard (Settings → Functions → Compatibility flags) or `wrangler.toml`, or pass `--compatibility-flags nodejs_compat` to `wrangler pages dev`.
 
 - **The SSR template is inlined automatically.** workerd has no filesystem, so the adapter inlines the built `template.html` (with its hashed client `<script>`) into a global in `_worker.js` at build time and reads it from there at runtime — there's nothing to configure. Without this, SSR pages would render but never hydrate (they'd reference the dev client entry). This is transparent; it's documented here only so the larger `_worker.js` is expected.
-
-  Cloudflare Pages Functions have a ~1 MB module size limit. For large apps, set `ssr: { noExternal: true }` in `vite.config.ts` so server deps bundle into the worker.
 
 ### Netlify
 
@@ -745,9 +834,9 @@ Per-route opt-in is the gentler path: keep `mode: 'ssg'` and add `export const r
 When you outgrow the per-request render cost but the content can tolerate brief staleness:
 
 1. Change `mode: 'ssr'` → `mode: 'isr'` in `vite.config.ts`
-2. Author `src/entry-server.ts` (if you don't already have one) and pass `config: { mode: 'isr', isr: { revalidate: 60 } }` — the synthetic entry can't carry `isr` config
+2. Add `isr: { revalidate: 60 }` there. An option that is a function (`cacheKey`, `store`, …) goes in `config.isr` of `createServer` in `src/entry-server.ts` instead
 3. **If your loaders read the request** (cookies, `Authorization`, even its URL), those pages are per-visitor and ISR will not cache them under any key: move the visitor check to route middleware and read `params` / `query` instead, or keep those routes on `mode: 'ssr'`
-4. **If your URLs have high-cardinality query params** (`utm_*`, `fbclid`), supply `cacheKey: (req) => new URL(req.url).pathname` to strip them
+4. **If your URLs have high-cardinality query params** (`utm_*`, `fbclid`), give each page that reads its query an `export const search`: parameters it does not read then make no page of their own. For an app that ignores queries altogether, set `cacheKey: 'path-only'`
 5. Consider a shared `store` (Redis / KV) for multi-instance deploys, or `createFsStore` for a single box
 
 ### From Next.js / Remix
@@ -757,7 +846,7 @@ When you outgrow the per-request render cost but the content can tolerate brief 
 | `getServerSideProps`                | `export const loader` (`mode: 'ssr'`)                                                            |
 | `getStaticProps`                    | `export const loader` (results cached via SSG mode)                                              |
 | `getStaticPaths`                    | Same name, same shape — see [SSG → Dynamic routes](/docs/ssg#dynamic-routes-getstaticpaths)      |
-| `revalidate: N` in `getStaticProps` | `export const revalidate = N` per route — see [SSG → Build-time ISR](/docs/ssg#build-time-isr-per-route-revalidate) |
+| `revalidate: N` in `getStaticProps` | `export const renderMode = 'isr'` and `export const revalidate = N` — see [SSG → Keeping prerendered pages fresh](/docs/ssg#keeping-prerendered-pages-fresh) |
 | `unstable_cache` / on-demand revalidation | `mode: 'isr'` runtime caching + `revalidateTag` / `revalidateNow`                          |
 | `app/api/*` (App Router)            | `src/routes/api/*.ts` — see [Zero → API Routes](/docs/zero#api-routes)                            |
 | `next/link` `<Link>`                | `<Link>` from `@pyreon/zero`                                                                      |

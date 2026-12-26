@@ -1,4 +1,4 @@
-import { RouterLink } from '@pyreon/router'
+import { Link } from '@pyreon/router'
 import { Card, Paragraph, Title } from '@pyreon/ui-components'
 import { LIBRARY_COUNTS, categoryCount, componentDemoCount } from '../home-stats'
 
@@ -72,12 +72,12 @@ export default function HomePage() {
       <Title size="h2" style="margin-bottom: 16px">Browse by category</Title>
       <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; margin-bottom: 32px;">
         {featured.map((f) => (
-          <RouterLink to={f.path} style={cardStyle}>
+          <Link to={f.path} style={cardStyle}>
             <Card style="height: 100%;">
               <Title size="h3" style="margin-bottom: 8px; color: #0070f3;">{f.title} →</Title>
               <Paragraph style="font-size: 14px; color: #4b5563;">{f.desc}</Paragraph>
             </Card>
-          </RouterLink>
+          </Link>
         ))}
       </div>
 

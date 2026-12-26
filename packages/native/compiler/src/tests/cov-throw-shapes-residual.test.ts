@@ -3,7 +3,8 @@
 //
 //   - `throw new Error()` with no message throws an empty message;
 //   - `new Error(m, { cause })` (two arguments), a constructor whose name does not end in `Error`, and a call through
-//     a member (`errors.make('x')`) throw some other value: each is named and dropped;
+//     a member (`errors.make('x')`) throw some other value: each is named and dropped in a handler, and stops the
+//     build in a function that the page calls, which would show what comes after it;
 //   - a destructured catch binding (`catch ({ message })`) is named; the catch body is kept (Kotlin).
 import { describe, expect, it } from 'vitest'
 import { transform } from './first-party-plugins'
@@ -36,6 +37,19 @@ describe('throw shapes', () => {
   ])('%s is named and dropped', (_label, stmt) => {
     for (const target of ['swift', 'kotlin'] as const) {
       expect(transform(app(stmt), { target }).warnings.join('\n'), target).toContain(DROPPED)
+    }
+  })
+
+  it.each(['swift', 'kotlin'] as const)('one that has no native form stops the build where the page runs it (%s)', (target) => {
+    const page = (run: string, thrown: string) => `import { Text } from '@pyreon/primitives'
+import { signal } from '@pyreon/reactivity'
+const errors = { make: (m: string) => new Error(m) }
+const open = signal(true)
+function check(): string { if (!open()) throw ${thrown}; return 'x' }
+export function App() { ${run} }`
+    for (const run of ['return <Text>{check()}</Text>', 'const x = check(); return <Text>{x}</Text>', 'const x = check(); return <Text>x</Text>']) {
+      expect(() => transform(page(run, "errors.make('no')"), { target }), run).toThrow(/`throw` in a component's body .* Or throw an `Error` with a message, which lowers\./)
+      expect(() => transform(page(run, "new Error('no')"), { target }), run).not.toThrow()
     }
   })
 

@@ -15,7 +15,7 @@ export function Profile() {
           <Text>{user.data()?.name ?? 'none'}</Text>
         </Suspense>
       </ErrorBoundary>
-      <Show when={maybe.isPending()}><Text>pending</Text></Show>
+      <Show when={maybe.pending()}><Text>pending</Text></Show>
       <Text>{maybe.data()?.name ?? 'nobody'}</Text>
       <Text>{String(list.data()?.length ?? 0)}</Text>
       <Text>{user.error() ? 'bad' : 'ok'}</Text>

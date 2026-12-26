@@ -12,6 +12,10 @@
  *
  *   { "data": { "0": {...}, "1": {...} } }   // keyed by matched-chain index
  *
+ * A chain with route middleware and no server loader makes the same request
+ * with `&gate=1` (`hasServerMiddleware`): what the middleware lets through is
+ * answered with `{ "data": {} }`, and no guard runs here.
+ *
  * A server loader throwing `redirect()` returns `{ "redirect": { to,
  * status } }` (HTTP 200 — the CLIENT router performs the navigation;
  * a real 30x would make `fetch` follow it transparently and return the
@@ -19,15 +23,18 @@
  *
  * The target route's guards (`beforeEnter`, global guards) and route
  * middleware run BEFORE any server loader, as they do for the page itself
- * (`runServerLoaders`), after the route's lazy `validateSearch` resolved: the
+ * (`runServerLoaders`), after the route's lazy `search` resolved: the
  * endpoint is reachable directly, so data the page would not render is never
  * answered here. A guard that cancels answers HTTP 403
  * `{ "error": "navigation denied" }`; a guard that throws `notFound()`
  * answers 404 `{ "error": "not found" }` (the client router cancels the
  * navigation on either, as for a client guard returning false); a guard
- * redirect answers the redirect envelope.
+ * redirect answers the redirect envelope. A guard's `notFound()` with a
+ * not-found page above the denier (#5114) answers 404 with that page's data
+ * and `at`, the path the page is looked up for: a browser whose own guards
+ * chose the same page renders it with that data, any other cancels.
  *
- * Loader, guard or preparation THROWS (a lazy `validateSearch` chunk that
+ * Loader, guard or preparation THROWS (a lazy `search` chunk that
  * failed to load is the preparation) surface as HTTP 500 with a JSON error
  * envelope and no data; on the client the navigation fails (`push()` rejects
  * naming the status) and the target never commits. The error is logged and
@@ -41,9 +48,11 @@
  */
 import type { RouteRecord, ServerLoadersResult } from '@pyreon/router'
 import { createRouter, runServerLoaders, stringifyLoaderData } from '@pyreon/router'
+import { guardNotFoundPages } from '@pyreon/router/guard-not-found'
+import { _redirectForRouter } from '@pyreon/router/internal'
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
 import { provideRequestLocals } from '@pyreon/server'
-import { _logSafe, _withRequestCookies } from '@pyreon/server/internal'
+import { _canonicalPathname, _logSafe, _withRequestCookies } from '@pyreon/server/internal'
 import { _isSharedCacheHeader } from '@pyreon/runtime-server/internal'
 import { runWithRequestContext } from '@pyreon/runtime-server'
 import { _linkVisitorRequest } from './visitor-request'
@@ -64,8 +73,9 @@ const DATA_PREFIX = '/_pyreon/data'
  * `/admin/report`'s middleware and was then served `/admin/report`'s
  * serverLoader data.
  *
- * Canonical form: the pathname with runs of `/` collapsed (the router ignores
- * empty segments, so this never changes which route matches), then the query;
+ * Canonical form: the pathname as every page request has it (the one
+ * normaliser, `_canonicalPathname`: runs of `/` collapsed, encoded unreserved
+ * characters decoded; neither changes which page matches), then the query;
  * the fragment is dropped, and the result parsed once as a URL (what the
  * router, the guards and the server loader all read). Refused: a target that
  * does not start with `/`; a control character or a trailing space anywhere
@@ -109,15 +119,15 @@ function canonicalPagePath(raw: string | null): string | null {
   const pathname = queryAt === -1 ? beforeHash : beforeHash.slice(0, queryAt)
   // `\` (WHATWG parsing turns it into `/`).
   if (pathname.includes('\\')) return null
-  const segments = pathname.split('/').filter((s) => s.length > 0)
   // `.`/`..` segments, also percent-encoded (`%2e` resolves like `.`).
-  if (segments.some((s) => DOT_SEGMENT.test(s))) return null
-  // A trailing slash is kept (it is part of what the client asked for).
-  const collapsed = segments.length === 0 ? '/' : `/${segments.join('/')}${pathname.endsWith('/') ? '/' : ''}`
+  if (pathname.split('/').some((s) => DOT_SEGMENT.test(s))) return null
+  // The form a page request has when middleware and the router read it
+  // (`canonical-path.ts`); a trailing slash is kept.
+  const canonical = _canonicalPathname(pathname)
   // Parsed ONCE, as the page URL every reader gets: the gate's `ctx.url`,
   // the router (guards, `useRoute`, the loader context) and the server
   // loader's `request` all read this pathname and query.
-  const url = new URL(collapsed + (queryAt === -1 ? '' : beforeHash.slice(queryAt)), 'http://page.invalid')
+  const url = new URL(canonical + (queryAt === -1 ? '' : beforeHash.slice(queryAt)), 'http://page.invalid')
 
   return url.pathname + url.search
 }
@@ -256,6 +266,8 @@ function rewriteInternalUrlParams(search: string, page: URL, internalPage: Inter
     let ref: URL
     try {
       value = decodeURIComponent(pair.slice(eq + 1).replace(/\+/g, ' '))
+      // A word (`next=account`) is the app's own value, not the path `/account`.
+      if (!/^(?:[/?]|https?:)/i.test(value)) continue
       ref = new URL(value, page)
     } catch {
       continue
@@ -311,13 +323,13 @@ function pageRequest(req: Request, path: string): Request {
 const json = (body: string, status = 200): Response =>
   new Response(body, { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store' } })
 
-export function createDataEndpointMiddleware(routes: RouteRecord[]): Middleware {
+export function createDataEndpointMiddleware(routes: RouteRecord[], base = ''): Middleware {
   return async (ctx) => {
     if (ctx.url.pathname !== DATA_PREFIX) return
     if (ctx.req.method !== 'GET' && ctx.req.method !== 'HEAD') {
       return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD', 'Cache-Control': 'no-store' } })
     }
-    const res = frameworkAnswer(await answerDataRequest(routes, ctx), ctx.headers)
+    const res = frameworkAnswer(await answerDataRequest(routes, ctx, base), ctx.headers)
     // HEAD: the GET answer's status and headers, no body.
     if (ctx.req.method === 'HEAD') {
       void res.body?.cancel().catch(() => {})
@@ -391,12 +403,17 @@ function envelopeHeaders(headers: Headers): Headers {
   return headers
 }
 
-async function answerDataRequest(routes: RouteRecord[], ctx: MiddlewareContext): Promise<Response> {
+async function answerDataRequest(routes: RouteRecord[], ctx: MiddlewareContext, base: string): Promise<Response> {
   // The SAME normalised target the route-middleware gate matched
   // (`routingPathname` → `dataEndpointTargetPathname`), so the page whose
   // middleware ran is the page whose loaders run.
   const path = dataEndpointTarget(ctx.url)
   if (path === null) return json('{"error":"missing or invalid path"}', 400)
+
+  // The request passed the page's middleware, and that is all this one asks for
+  // (a chain without a server loader). Its guards run in the browser: one that
+  // needs the browser could not decide here.
+  if (ctx.url.searchParams.get('gate') === '1') return json('{"data":{}}')
 
   // The PAGE request, as on a full page load of it: the server loader's
   // `request` and `currentRequest()` in anything it calls (#5143).
@@ -404,7 +421,14 @@ async function answerDataRequest(routes: RouteRecord[], ctx: MiddlewareContext):
 
   return runWithRequestContext(async () => {
     // Created inside the render frame, never the handler's (#5012).
-    const router = createRouter({ routes, mode: 'history', url: path })
+    // `guardNotFound`: as the page render, a guard's `notFound()` answers the
+    // data of the not-found page above it (#5114), in one run of the steps.
+    const router = createRouter({
+      routes,
+      mode: 'history',
+      url: path,
+      guardNotFound: guardNotFoundPages(),
+    })
     provideRequestLocals(ctx.locals)
     /**
      * A failure: logged (constant format string; the path is request text),
@@ -431,7 +455,7 @@ async function answerDataRequest(routes: RouteRecord[], ctx: MiddlewareContext):
       // result, so what reaches here failed after the guards: a server loader.
       return failed(err, 'loader', 'loader')
     }
-    // The route's lazy `validateSearch` did not load: nothing ran.
+    // The route's lazy `search` did not load: nothing ran.
     if (result.kind === 'prepareError') return failed(result.error, 'route preparation', 'preparation')
     // The target's guards or route middleware threw.
     if (result.kind === 'guardError') return failed(result.error, 'guard or middleware', 'guard')
@@ -441,7 +465,9 @@ async function answerDataRequest(routes: RouteRecord[], ctx: MiddlewareContext):
     if (result.kind === 'denied') {
       return result.status === 404 ? json('{"error":"not found"}', 404) : json('{"error":"navigation denied"}', 403)
     }
-    if (result.kind === 'redirect') return json(JSON.stringify({ redirect: { to: result.to, status: result.status } }))
+    if (result.kind === 'redirect') {
+      return json(JSON.stringify({ redirect: { to: _redirectForRouter(result.to, base), status: result.status } }))
+    }
     // A server loader threw `notFound()` — the client router renders the
     // not-found page for this navigation (a payload, like a redirect).
     if (result.kind === 'notFound') return json('{"notFound":true}')
@@ -449,6 +475,11 @@ async function answerDataRequest(routes: RouteRecord[], ctx: MiddlewareContext):
     // `stringifyLoaderData` is the SAFE serializer (cycle detection with a
     // named path, function/symbol drops, `</script>` escaping). The keys
     // are matched-chain indices (numbers stringify cleanly).
-    return json(`{"data":${stringifyLoaderData(result.data)}}`)
+    const data = `"data":${stringifyLoaderData(result.data)}`
+    // A guard's not-found page (#5114): 404, so a client that did not choose
+    // the same page (or predates it) cancels, as for the bare 404.
+    if (result.at !== undefined) return json(`{"error":"not found","at":${JSON.stringify(result.at)},${data}}`, 404)
+
+    return json(`{${data}}`)
   }, { request })
 }

@@ -23,7 +23,7 @@ import { signal } from '@pyreon/reactivity'
 // returns a new component), so each definition is reusable.
 const FadeBox = kinetic('div').preset(fade)          // transition mode (default)
 const Accordion = kinetic('div').collapse()          // collapse mode (height 0 <-> auto)
-const StaggerList = kinetic('ul').preset(slideUp).stagger({ interval: 75 })
+const StaggerList = kinetic('ul').preset(slideUp).stagger({ intervalMs: 75 })
 const AnimatedList = kinetic('ul').preset(fade).group() // keyed-list mode — no show prop
 
 // Inline style-based config (zero-CSS path):
@@ -77,7 +77,7 @@ const Reveal = kinetic('section').preset(slideUp)
     'prefers-reduced-motion respected automatically — visuals skipped, callbacks still fire',
     'SSR contract: initially-hidden content always emitted with hidden-state class inlined (SSG scroll-reveal safe)',
     'Low-level hooks exported: useTransitionState (state machine) + useAnimationEnd (end listener + timeout)',
-    'Stagger sets per-child `--stagger-index` / `--stagger-interval` CSS custom props (drive your own CSS-based timing) + a `transition-delay` preserved across the CSS transition-shorthand reset',
+    'Stagger sets per-child `--pyreon-kinetic-index` / `--pyreon-kinetic-interval` CSS custom props (drive your own CSS-based timing) + a `transition-delay` preserved across the CSS transition-shorthand reset',
   ],
   api: [
     {
@@ -85,7 +85,7 @@ const Reveal = kinetic('section').preset(slideUp)
       kind: 'function',
       signature: "<Tag extends string>(tag: Tag) => KineticComponent<Tag, 'transition'>",
       summary:
-        'Create a renderable, chainable animated component in transition mode. Every chain method returns a NEW component (immutable) — define once at module scope and reuse. Style methods (`.enter`/`.enterTo`/`.enterTransition` + `leave` siblings) set inline-style phases; `.enterClass`/`.leaveClass({ active, from, to })` set class phases (Tailwind-friendly); `.preset(p)` spreads a `Preset`\'s fields; `.on(callbacks)` attaches lifecycle callbacks; `.config(opts)` sets mode-scoped options. Mode switches: `.collapse(opts?)` (height 0 ↔ auto, measures `scrollHeight`), `.stagger({ interval?, reverseLeave? })` (sequenced children), `.group()` (keyed-list enter/exit, no `show` prop). Rendered props: `show` (not in group mode) — an accessor `() => boolean`, a boolean, or ABSENT (absent = always shown; use `appear` to animate the entrance). A compiled `show={visible()}` stays reactive because the compiler emits it as a live getter, and kinetic reads it per call rather than once at setup; `appear` (default false), `timeout` (default 5000ms), mode extras (`unmount` transition-only default true, `transition` collapse-only default "height 300ms ease", `interval` stagger-only default 50, `reverseLeave` stagger-only), the four callbacks, plus any HTML attr — forwarded to the rendered tag with reactivity preserved — and `ref` (a callback ref or a ref object), which receives the rendered element in every mode, alongside kinetic\'s own internal ref (the scroll-reveal pattern `useIntersection(() => node)` depends on it).',
+        'Create a renderable, chainable animated component in transition mode. Every chain method returns a NEW component (immutable) — define once at module scope and reuse. Style methods (`.enter`/`.enterTo`/`.enterTransition` + `leave` siblings) set inline-style phases; `.enterClass`/`.leaveClass({ active, from, to })` set class phases (Tailwind-friendly); `.preset(p)` spreads a `Preset`\'s fields; `.on(callbacks)` attaches lifecycle callbacks; `.config(opts)` sets mode-scoped options. Mode switches: `.collapse(opts?)` (height 0 ↔ auto, measures `scrollHeight`), `.stagger({ intervalMs?, reverseLeave? })` (sequenced children), `.group()` (keyed-list enter/exit, no `show` prop). Rendered props: `show` (not in group mode) — an accessor `() => boolean`, a boolean, or ABSENT (absent = always shown; use `appear` to animate the entrance). A compiled `show={visible()}` stays reactive because the compiler emits it as a live getter, and kinetic reads it per call rather than once at setup; `appear` (default false), `timeoutMs` (default 5000ms), mode extras (`unmount` transition-only default true, `transition` collapse-only default "height 300ms ease", `intervalMs` stagger-only default 50, `reverseLeave` stagger-only), the four callbacks, plus any HTML attr — forwarded to the rendered tag with reactivity preserved — and `ref` (a callback ref or a ref object), which receives the rendered element in every mode, alongside kinetic\'s own internal ref (the scroll-reveal pattern `useIntersection(() => node)` depends on it).',
       params: [
         {
           name: 'tag',
@@ -100,7 +100,7 @@ const Reveal = kinetic('section').preset(slideUp)
       },
       example: `const FadeBox = kinetic('div').preset(fade)                     // transition
 const Accordion = kinetic('div').collapse({ transition: 'height 400ms ease-in-out' })
-const StaggerList = kinetic('ul').preset(slideUp).stagger({ interval: 80, reverseLeave: true })
+const StaggerList = kinetic('ul').preset(slideUp).stagger({ intervalMs: 80, reverseLeave: true })
 const AnimatedList = kinetic('ul').preset(fade).group()          // keyed list
 
 <FadeBox show={() => visible()} onAfterLeave={() => console.warn('gone')}>
@@ -118,8 +118,8 @@ const AnimatedList = kinetic('ul').preset(fade).group()          // keyed list
         'Passing a plain snapshot `{todos().map(...)}` to a group and expecting later additions to animate — pass a reactive accessor `{() => todos().map(...)}` so the group re-evaluates and diffs keys on data change',
         'Using stagger mode for a list whose entries are added/removed at runtime — stagger snapshots its children once at render; use group mode for runtime add/remove',
         'Setting `unmount` outside transition mode — it is a transition-mode option only; collapse keeps content in the DOM and animates height, stagger/group manage per-child lifecycle',
-        'Expecting `.config()` to accept every option in every mode — it takes only the current mode\'s set: `{ appear, unmount, timeout }` (transition), `{ appear, timeout, transition }` (collapse), `{ appear, timeout, interval, reverseLeave }` (stagger), `{ appear, timeout }` (group)',
-        'Treating stagger `interval` as a total duration — it is the per-CHILD delay: five children at 75ms = 375ms stagger window',
+        'Expecting `.config()` to accept every option in every mode — it takes only the current mode\'s set: `{ appear, unmount, timeoutMs }` (transition), `{ appear, timeoutMs, transition }` (collapse), `{ appear, timeoutMs, intervalMs, reverseLeave }` (stagger), `{ appear, timeoutMs }` (group)',
+        'Treating stagger `intervalMs` as a total duration — it is the per-CHILD delay: five children at 75ms = 375ms stagger window',
         'Animating `width` / `height` / `top` / `left` in a preset — those run on the main thread and can jank; animate `transform` / `opacity` / `filter` for compositor-thread work, and use collapse mode for height',
         'Expecting an INITIALLY-HIDDEN transition with `unmount: true` to be removed from the DOM after a later leave — the SSR-structural contract keeps it in the DOM with the leave-to class applied; initially-visible transitions keep the true-unmount semantic (drive mount/unmount yourself if you need removal)',
         'Relying on the animation completing under `prefers-reduced-motion: reduce` — visuals are skipped instantly but callbacks (`onEnter` → `onAfterEnter`, `onLeave` → `onAfterLeave`) still fire; drive dependent logic from callbacks, not timing',
@@ -153,7 +153,7 @@ const SlideBox = kinetic('div').preset(presets.slideUp)   // map access for dyna
           name: 'options',
           type: '{ show?: boolean | (() => boolean); appear?: boolean }',
           description:
-            'Visibility — an accessor, a boolean, or absent (absent = shown); read per call, so a getter-backed `options.show` stays live. Plus `appear` (default false) to run the enter animation on initial mount.',
+            'Visibility — an accessor, a boolean, or absent (absent = shown); a getter-backed `options.show` stays live. Only a change of the answer starts an animation: `show={items().length > 0}` keeps the content when a second item comes. Plus `appear` (default false) to run the enter animation on initial mount.',
         },
       ],
       returns: {
@@ -178,13 +178,13 @@ useAnimationEnd({ ref: elementRef, active: () => stage() === 'entering' || stage
       name: 'useAnimationEnd',
       kind: 'hook',
       signature:
-        '(options: { ref: Ref<HTMLElement>; onEnd: () => void; active: () => boolean; timeout?: number | (() => number | undefined) }) => void',
+        '(options: { ref: Ref<HTMLElement>; onEnd: () => void; active: () => boolean; timeoutMs?: number | (() => number | undefined) }) => void',
       summary:
-        'Listens for `transitionend` / `animationend` on `ref.current` while `active()` is true and calls `onEnd` exactly once when the animation finishes — or after `timeout` ms (default 5000) as a safety fallback if the event never fires. Events bubbling from child elements are ignored (`e.target` must be the element itself). Listeners attach when `active` flips true and are cleaned up when it flips false. `timeout` also accepts an ACCESSOR (`() => number`): the deadline is re-armed on every active cycle, so a caller whose own `timeout` prop arrives as a compiler-emitted getter can forward the read instead of resolving it once at setup and freezing it. Its signature type is exported as `UseAnimationEnd`.',
+        'Listens for `transitionend` / `animationend` on `ref.current` while `active()` is true and calls `onEnd` exactly once when the animation finishes — or after `timeoutMs` ms (default 5000) as a safety fallback if the event never fires. Events bubbling from child elements are ignored (`e.target` must be the element itself). Listeners attach when `active` flips true and are cleaned up when it flips false. `timeoutMs` also accepts an ACCESSOR (`() => number`): the deadline is re-armed on every active cycle, so a caller whose own `timeoutMs` prop arrives as a compiler-emitted getter can forward the read instead of resolving it once at setup and freezing it. Its signature type is exported as `UseAnimationEnd`.',
       params: [
         {
           name: 'options',
-          type: '{ ref: Ref<HTMLElement>; onEnd: () => void; active: () => boolean; timeout?: number | (() => number | undefined) }',
+          type: '{ ref: Ref<HTMLElement>; onEnd: () => void; active: () => boolean; timeoutMs?: number | (() => number | undefined) }',
           description:
             'Element ref object, one-shot end callback, reactive listen-gate accessor, and safety timeout in ms — a number or an accessor for one (default 5000).',
         },
@@ -193,13 +193,13 @@ useAnimationEnd({ ref: elementRef, active: () => stage() === 'entering' || stage
       example: `useAnimationEnd({
   ref: elementRef,                     // Ref<HTMLElement> object, read via .current
   active: () => stage() === 'entering' || stage() === 'leaving',
-  timeout: 5000,
+  timeoutMs: 5000,
   onEnd: () => complete(),
 })`,
       mistakes: [
-        'Resolving a signal-driven `timeout` at setup (`timeout: ms()`) instead of passing the accessor (`timeout: () => ms()`) — the deadline is re-armed per cycle, so a resolved value freezes at its mount-time reading',
+        'Resolving a signal-driven `timeoutMs` at setup (`timeoutMs: ms()`) instead of passing the accessor (`timeoutMs: () => ms()`) — the deadline is re-armed per cycle, so a resolved value freezes at its mount-time reading',
         'Passing a callback ref — the option is a `Ref<HTMLElement>` OBJECT; the hook reads `ref.current` when `active` flips true',
-        'Setting `timeout` shorter than the actual transition duration — the fallback timer calls `onEnd` early, before the animation finishes',
+        'Setting `timeoutMs` shorter than the actual transition duration — the fallback timer calls `onEnd` early, before the animation finishes',
         'Expecting `onEnd` for a child element\'s transition — bubbled events where `e.target !== el` are deliberately ignored',
         'Passing a static boolean for `active` — it is a reactive accessor; the listeners attach/detach as it flips',
       ],
@@ -236,7 +236,7 @@ function describe(t: TransitionStateResult): string {
       signature:
         "type KineticComponent<Tag extends string, Mode extends KineticMode = 'transition'> = ComponentFn<KineticComponentProps<Tag, Mode>> & KineticChain<Tag, Mode>",
       summary:
-        'The value `kinetic(tag)` returns — a renderable component intersected with the chain methods. The `Mode` parameter switches the accepted prop set (`show`/`unmount` in transition, `transition` in collapse, `interval`/`reverseLeave` in stagger, no `show` in group) and narrows what `.config(opts)` accepts.',
+        'The value `kinetic(tag)` returns — a renderable component intersected with the chain methods. The `Mode` parameter switches the accepted prop set (`show`/`unmount` in transition, `transition` in collapse, `intervalMs`/`reverseLeave` in stagger, no `show` in group) and narrows what `.config(opts)` accepts.',
       example: `import type { KineticComponent } from '@pyreon/kinetic'
 
 const FadeBox: KineticComponent<'div', 'transition'> = kinetic('div').preset(fade)

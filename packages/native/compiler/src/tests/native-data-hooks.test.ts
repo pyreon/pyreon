@@ -35,7 +35,7 @@ describe('Phase 5 — native data/services hook emit', () => {
   const pay = usePayments()
   const map = useMap()
   const auth = useAuth<Member>()
-  return (<Stack><Text>{loc.latitude}</Text></Stack>)`),
+  return (<Stack><Text>{loc.latitude()}</Text></Stack>)`),
       { target: 'swift' },
     ).code
     expect(out).toContain('@State private var loc = PyreonGeolocation()')
@@ -58,7 +58,7 @@ describe('Phase 5 — native data/services hook emit', () => {
   const pay = usePayments()
   const map = useMap()
   const auth = useAuth<Member>()
-  return (<Stack><Text>{loc.latitude}</Text></Stack>)`),
+  return (<Stack><Text>{loc.latitude()}</Text></Stack>)`),
       { target: 'kotlin' },
     ).code
     // Geolocation lowers to the SELF-INSTALLING composable (mirrors
@@ -88,10 +88,10 @@ describe('Phase 5 — native data/services hook emit', () => {
       wrap(`  const loc = useGeolocation()
   const auth = useAuth<Member>()
   return (<Stack>
-    <Text>{loc.latitude}</Text>
+    <Text>{loc.latitude()}</Text>
     <Text>{loc.isAuthorized}</Text>
-    <Text>{auth.status}</Text>
-    <Text>{auth.isAuthenticated}</Text>
+    <Text>{auth.status()}</Text>
+    <Text>{auth.isAuthenticated()}</Text>
   </Stack>)`),
       { target: 'kotlin' },
     ).code
@@ -107,7 +107,7 @@ describe('Phase 5 — native data/services hook emit', () => {
   it('Swift: reactive fields read bare (@Observable — no .value rewrite)', () => {
     const out = transform(
       wrap(`  const loc = useGeolocation()
-  return (<Stack><Text>{loc.latitude}</Text></Stack>)`),
+  return (<Stack><Text>{loc.latitude()}</Text></Stack>)`),
       { target: 'swift' },
     ).code
     // The invariant is the BARE read: Swift's @Observable needs no `.value`
@@ -242,14 +242,14 @@ function FinanceRealtimeApp() {
   const pay = usePayments()
   const push = usePush()
   return (<Stack>
-    <Text>{auth.isAuthenticated}</Text>
-    <Text>{ws.lastMessage}</Text>
-    <Text>{ws.isConnected}</Text>
-    <Text>{loc.latitude}</Text>
-    <Text>{loc.longitude}</Text>
-    <Text>{map.selectedMarkerId}</Text>
-    <Text>{pay.purchasing}</Text>
-    <Text>{push.token}</Text>
+    <Text>{auth.isAuthenticated()}</Text>
+    <Text>{ws.lastMessage()}</Text>
+    <Text>{ws.isConnected()}</Text>
+    <Text>{loc.latitude()}</Text>
+    <Text>{loc.longitude()}</Text>
+    <Text>{map.selectedMarkerId()}</Text>
+    <Text>{pay.purchasing()}</Text>
+    <Text>{push.token()}</Text>
   </Stack>)
 }`
 
@@ -452,4 +452,31 @@ export function MotionDemo() {
       expect(r.warnings.some((w) => w.includes('<Transition duration>'))).toBe(true)
     }
   })
+})
+
+describe('a web accessor writes the property of the native container', () => {
+  // hook → its accessors; `web=native` where the runtime has another name
+  const READS: readonly (readonly [string, string])[] = [
+    ['useAuth<Member>()', 'status user isAuthenticated error pending=isSigningIn'],
+    ['useGeolocation()', 'latitude longitude accuracy isTracking error'],
+    ['useWebSocket("wss://example.com")', 'lastMessage messages isConnected error'],
+    ['usePayments()', 'products ownedProductIds purchasing error'],
+    ['usePush()', 'token lastNotification notifications isAuthorized isRegistered error'],
+    ['useMap()', 'camera markers selectedMarkerId selectedMarker'],
+    ['useBackgroundTasks()', 'runs lastRun'],
+    ['useCrashReporter()', 'lastCrash hadCrash'],
+  ]
+
+  for (const target of ['swift', 'kotlin'] as const) {
+    it.each(READS)(`${target}: %s, held as one value or taken apart`, (hook, names) => {
+      const emit = (decl: string, read: string) => transform(wrap(`  const ${decl} = ${hook}\n  return (<Stack><Text>{String(${read})}</Text></Stack>)`), { target })
+      for (const entry of names.split(' ')) {
+        const [web = '', native = web] = entry.split('=')
+        const property = emit('x', `x.${native}`).code
+        expect(property).toContain(`x.${native}`)
+        expect(emit('x', `x.${web}()`).code, web).toBe(property)
+        expect(emit(`{ ${web} }`, `${web}()`).code.replaceAll(/__py(?:Hook|Destr)0/g, 'x'), `{ ${web} }`).toBe(property)
+      }
+    })
+  }
 })

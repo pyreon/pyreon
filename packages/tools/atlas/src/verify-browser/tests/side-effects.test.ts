@@ -13,11 +13,12 @@
  * missing browser is a FAILURE, because a spec that silently skips is a gate
  * that reports green over nothing.
  */
-import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { runScan } from '../../cli/run'
 import { INTERACTION_GUARD_SOURCE, runBrowserVerify, summarizeSuppressed } from '../runner'
+import { provisionedChromium } from './chromium'
 
 /**
  * A port the OS says is free. A fixed port made this suite fail whenever
@@ -39,23 +40,7 @@ async function freePort(): Promise<number> {
 
 const FIXTURE = resolve(import.meta.dirname, 'fixtures/side-effects')
 
-async function chromiumAvailable(): Promise<boolean> {
-  try {
-    const pw = (await import('playwright-core')) as unknown as {
-      chromium: { executablePath(): string }
-    }
-    return existsSync(pw.chromium.executablePath())
-  } catch {
-    return false
-  }
-}
-
-const HAS_CHROMIUM = await chromiumAvailable()
-if (!HAS_CHROMIUM) {
-  console.warn(
-    '[atlas] side-effects.test.ts: real-Chromium specs SKIPPED — Chromium is not installed (bunx playwright-core install chromium). CI runs them in the atlas-verify-browser e2e suite, which sets PYREON_REQUIRE_CHROMIUM=1.',
-  )
-}
+const HAS_CHROMIUM = (await provisionedChromium('side-effects.test.ts')) !== undefined
 
 describe('verify-browser interaction guard (pure)', () => {
   it('summarizeSuppressed collapses repeats and keeps first-seen order', () => {
@@ -96,7 +81,12 @@ describe('verify-browser side effects (real Chromium)', () => {
     async () => {
       cpSync(FIXTURE, work, { recursive: true })
       await runScan({ cwd: work, mount: false })
-      const summary = await runBrowserVerify({ cwd: work, port: await freePort(), axe: false })
+      const summary = await runBrowserVerify({
+        cwd: work,
+        port: await freePort(),
+        axe: false,
+        updateSnapshots: true,
+      })
 
       // Every scenario was driven — nothing aborted the catalog.
       expect(summary.scenarios).toBeGreaterThanOrEqual(7)

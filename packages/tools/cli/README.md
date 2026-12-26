@@ -4,7 +4,7 @@
 
 The `pyreon` developer-tool binary — anti-pattern scanning, Plain-Mode readiness/codemod, package install recipes, project scaffolding, MCP/Atlas/Loom/Lathe front doors, project health audit, AI context generation, environment + version-skew check, dependency alignment, and linting.
 
-`@pyreon/cli` ships the `pyreon` command. **`pyreon check`** is the fast, file-scoped anti-pattern scan — it runs the compiler's static detectors over git-changed files (or explicit paths) and prints each Pyreon/React anti-pattern with its inline fix, exiting non-zero so it doubles as a pre-commit / CI gate (`--fix` applies the mechanically-safe fixes in place). **`pyreon plain`** is a Plain-Mode readiness report (per-file convertibility + a declined-shape histogram) and, with `--write`, the classic → plain codemod. **`pyreon add <pkg...>`** installs one or more `@pyreon/*` packages — auto-detecting the project's package manager from the lockfile — and prints a tailored, verified setup recipe for each. **`pyreon new [name] [--native]`** scaffolds a new project (a thin delegator to `@pyreon/create-zero` / `@pyreon/create-multiplatform`). **`pyreon mcp`** / **`pyreon atlas`** / **`pyreon loom`** / **`pyreon lathe`** are thin, dependency-free delegators to the MCP server, the Atlas component workbench, the Loom dependency observatory, and the Lathe spec-to-client generator — a single front door instead of a separately-remembered `npx @pyreon/X`. The flagship subcommand is **`pyreon doctor`** — a single entry point that runs every gate Pyreon enforces (15 gates: lint rules, anti-pattern detection, distribution hygiene, doc-claim sync, island/SSG/content/native audits, dependency-fabric health, memory-leak heuristics, type-surface audit, bundle budgets) in parallel and produces a 0-100 health score with a per-category breakdown. **`pyreon context`** writes a `.pyreon/context.json` snapshot of the project's routes, components, and islands for AI coding assistants. **`pyreon info`** reports the environment and every installed `@pyreon/*` version, flagging version skew before it trips the duplicate-instance guard; **`pyreon upgrade`** is the fix — it aligns every `@pyreon/*` dependency to one version. **`pyreon lint`** is a thin front door to `@pyreon/lint` that forwards every `pyreon-lint` flag. Output renders with brand-mapped ANSI colors on a TTY (`NO_COLOR` / `FORCE_COLOR` honored), JSON for tooling, and GitHub Actions annotations for inline PR review.
+`@pyreon/cli` ships the `pyreon` command. **`pyreon check`** is the fast, file-scoped anti-pattern scan — it runs the compiler's static detectors over git-changed files (or explicit paths) and prints each Pyreon/React anti-pattern with its inline fix, exiting non-zero so it doubles as a pre-commit / CI gate (`--fix` applies the mechanically-safe fixes in place). **`pyreon plain`** is a Plain-Mode readiness report (per-file convertibility + a declined-shape histogram) and, with `--write`, the classic → plain codemod. **`pyreon add <pkg...>`** installs one or more `@pyreon/*` packages — with the package manager of the project — and prints a tailored, verified setup recipe for each. **`pyreon new [name] [--native]`** scaffolds a new project (a thin delegator to `@pyreon/create-zero` / `@pyreon/create-multiplatform`). **`pyreon mcp`** / **`pyreon atlas`** / **`pyreon loom`** / **`pyreon lathe`** are thin, dependency-free delegators to the MCP server, the Atlas component workbench, the Loom dependency observatory, and the Lathe spec-to-client generator — a single front door instead of a separately-remembered `npx @pyreon/X`. The flagship subcommand is **`pyreon doctor`** — a single entry point that runs every gate Pyreon enforces (15 gates: lint rules, anti-pattern detection, distribution hygiene, doc-claim sync, island/SSG/content/native audits, dependency-fabric health, memory-leak heuristics, type-surface audit, bundle budgets) in parallel and produces a 0-100 health score with a per-category breakdown. **`pyreon context`** writes a `.pyreon/context.json` snapshot of the project's routes, components, and islands for AI coding assistants. **`pyreon info`** reports the environment and every installed `@pyreon/*` version, flagging version skew before it trips the duplicate-instance guard; **`pyreon upgrade`** is the fix — it aligns every `@pyreon/*` dependency to one version. **`pyreon lint`** is a thin front door to `@pyreon/lint` that forwards every `pyreon-lint` flag. Output renders with brand-mapped ANSI colors on a TTY (`NO_COLOR` / `FORCE_COLOR` honored), JSON for tooling, and GitHub Actions annotations for inline PR review.
 
 ## Install
 
@@ -12,22 +12,22 @@ The `pyreon` developer-tool binary — anti-pattern scanning, Plain-Mode readine
 bun add -D @pyreon/cli
 ```
 
-`@pyreon/cli` declares `typescript` as a peer dependency (`>=5.0.0`) because the audit gates lean on TypeScript's compiler API for AST analysis. It works in any project — the gates that target Pyreon-specific surfaces (SSG conventions, islands, doc claims) skip gracefully when the project isn't a Pyreon repo.
+`@pyreon/cli` needs no `typescript` of yours: the codemods and the audit gates parse with the copy that `@pyreon/compiler` installs, so your project can be on any version, TypeScript 7 included. It works in any project — the gates that target Pyreon-specific surfaces (SSG conventions, islands, doc claims) skip gracefully when the project isn't a Pyreon repo.
 
 ## `pyreon check`
 
 Fast, file-scoped Pyreon/React anti-pattern scan — the terminal-native twin of the MCP `validate` tool. Runs `detectPyreonPatterns` ("using Pyreon wrong" footguns — `signal-write-as-call`, `<For>` without `by`, destructured props, …) and `detectReactPatterns` ("from React" mistakes — `useState`, `className`, …), printing each finding with its inline fix.
 
 ```bash
-pyreon check                 # scan git-changed .ts/.tsx files (the pre-commit inner loop)
-pyreon check src/            # scan a directory (recursive; skips node_modules/lib/dist/build/.git/coverage)
+pyreon check                 # scan git-changed .ts/.tsx files, in every folder (the pre-commit inner loop)
+pyreon check src/            # scan a directory (recursive; skips node_modules and build folders, and names them)
 pyreon check src/App.tsx     # scan specific files
 pyreon check --fix           # apply the mechanically-safe auto-fixes in place
 pyreon check --json          # machine-readable findings for tooling
 pyreon check --gha           # GitHub Actions annotations (inline on the PR diff)
 ```
 
-Exits non-zero on any finding. `--fix` applies `migratePyreonCode` + `migrateReactCode` (only the mechanically-safe fixes; anything else stays reported so it still gates).
+Exits non-zero on any finding, and when a path you pass does not exist. `--fix` applies `migratePyreonCode` + `migrateReactCode` (only the mechanically-safe fixes, and a name such as `signal` or `For` only where the file imports it from `@pyreon/*`; anything else stays reported so it still gates).
 
 ## `pyreon plain`
 
@@ -47,11 +47,16 @@ Install one or more `@pyreon/*` packages **and print exactly how to wire each on
 ```bash
 pyreon add query                    # installs @pyreon/query (bare name → @pyreon/query)
 pyreon add query toast i18n         # several at once
+pyreon add query@0.60.0             # a version of your choice
 pyreon add @pyreon/form --dry-run   # show the plan + recipe without installing
 pyreon add query --json             # machine-readable plan
 ```
 
-Auto-detects the package manager from the lockfile (`bun.lock`/`bun.lockb` → bun, `pnpm-lock.yaml` → pnpm, `yarn.lock` → yarn, else npm), walking up from the current directory. Curated recipes exist for the flagship packages (query, toast, i18n, permissions, form, store, router, head) plus the dev-tool packages whose "usage" is a command rather than JSX (loom, atlas, config); any other `@pyreon/*` package still installs with a generic docs pointer.
+Installs the version your other `@pyreon/*` packages are on, not the newest one: they are released together and need each other in exactly one version. It reads the installed `@pyreon/*` packages that the `package.json` of your app names, `@pyreon/core` first, or else another installed one. Before the first install, while there is no lockfile, it reads the range in `package.json`. It prints which one it took. A project without a `@pyreon/*` package gets the newest. Bun writes that exact version into `package.json`, and `bun update` then leaves this package behind the others: raise them with `pyreon upgrade --write` ([below](#pyreon-upgrade)).
+
+When a `@pyreon/*` range in `package.json` does not include the installed version, a package is not installed although there is a lockfile, or the lockfile has another version than `node_modules` (after a `git pull`), `pyreon add` stops and names the step to run first. A version you write yourself (`query@0.60.0`) is not stopped.
+
+Takes the package manager from the nearest folder that names one: `packageManager` in `package.json`, or else the lockfile beside it (`bun.lock`/`bun.lockb` → bun, `pnpm-lock.yaml` → pnpm, `yarn.lock` → yarn, else npm), walking up from the current directory. Curated recipes exist for the flagship packages (query, toast, i18n, permissions, form, store, router, head) plus the dev-tool packages whose "usage" is a command rather than JSX (loom, atlas, config); any other `@pyreon/*` package still installs with a generic docs pointer.
 
 ## `pyreon new`
 
@@ -97,6 +102,18 @@ pyreon doctor --format text|json|gha   # explicit format (alternative to --json 
 pyreon doctor --roots src,apps/*       # explicit scan roots (non-standard layouts)
 ```
 
+### `pyreon doctor diagnose`
+
+Explains one error message: the cause, the fix and an example, from the same catalog as the MCP `diagnose` tool. It checks nothing in the project.
+
+```bash
+pyreon doctor diagnose "props.when is not a function"
+my-app 2>&1 | pyreon doctor diagnose          # reads standard input, colours and control characters are dropped
+pyreon doctor diagnose --json "…"             # { "found": true, "cause", "fix", "fixCode"?, "related"? }
+```
+
+Exit code 0 when the cause is known, 1 when not. A log gets one answer, for the first entry of the catalog that matches.
+
 ### Scan scope — workspace roots
 
 The file-scanning gates (`react-patterns`, `pyreon-patterns`, `lint`, `audit-tests`) resolve their scan scope from the workspace's OWN configuration — the root `package.json` `workspaces` globs (array or `{ packages }` shape) or `pnpm-workspace.yaml` — discovered by walking up from the cwd, so results are identical from any directory in the repo. Multi-root layouts (`apps/* + packages/* + modules/*`) are fully covered; a repo with no workspaces is treated as a single package (nearest `package.json` dir). Per package, `src/**` is scanned when present (else the package tree), always minus tests / fixtures / `.d.ts`.
@@ -113,7 +130,7 @@ The file-scanning gates (`react-patterns`, `pyreon-patterns`, `lint`, `audit-tes
 | `pyreon-patterns` | correctness | fast | `<For>` missing `by`, destructured props, signal-write-as-call, and more — codes a `@pyreon/lint` rule fully owns are deferred to the `lint` gate |
 | `lint` | per-rule | fast | Every configured `@pyreon/lint` rule across first-party source (reads `.pyreonlintrc.json`) |
 | `distribution` | architecture | fast | `sideEffects` declared, source maps shipped (not excluded) — includes a live `npm pack --dry-run` probe |
-| `doc-claims` | documentation | fast | Hand-quoted numeric claims agree with source of truth; no unscoped `npx <our-bin>` in docs, READMEs or user-facing source strings |
+| `doc-claims` | documentation | fast | Hand-quoted numeric claims agree with source of truth; no unscoped `npx <our-bin>` or `npm create <our-starter>` in docs, READMEs, examples or user-facing source strings |
 | `islands-audit` | architecture | fast | Cross-file island foot-guns (`duplicate-name`, `never-with-registry-entry`, `registry-mismatch`, `nested-island`, `dead-island`) |
 | `dependency-fabric` | architecture | fast | The workspace's dependency fabric via the project's OWN installed `@pyreon/loom` — phantom deps, version drift, runtime cycles, prod-imports-of-dev-deps, peer mismatches. Skips (never installs) when loom isn't present |
 | `ssg-audit` | architecture | fast | `_404.tsx` placement, dynamic routes missing `getStaticPaths` (warn — legit under `mode: 'ssr'`/`'isr'`), non-literal `revalidate` exports |
@@ -211,8 +228,8 @@ Reports the Pyreon CLI version, runtime (node/bun/platform), the project name (a
 
 ```text
   ! Version skew — 2 versions installed:
-      0.51.0: @pyreon/core, @pyreon/router
-      0.30.0: @pyreon/query
+      0.60.0: @pyreon/core, @pyreon/router
+      0.59.1: @pyreon/query
 ```
 
 Self-contained — reads the project's `package.json` + `node_modules/@pyreon/*` only; no framework packages required.
@@ -221,20 +238,22 @@ Self-contained — reads the project's `package.json` + `node_modules/@pyreon/*`
 
 ```bash
 pyreon upgrade              # dry-run: show how to align @pyreon/* to one version
-pyreon upgrade --write      # rewrite package.json ranges (then run your install)
-pyreon upgrade --to 0.51.0  # target a specific version
-pyreon upgrade --exact      # pin without the caret (0.51.0, not ^0.51.0)
+pyreon upgrade --write      # rewrite package.json ranges, and print the step that installs them
+pyreon upgrade --to 0.60.0  # target a specific version
+pyreon upgrade --exact      # pin without the caret (0.60.0, not ^0.60.0)
 ```
 
 The fix for the skew `pyreon info` detects. Rewrites every `@pyreon/*` range in `package.json` to one target — by default the **highest** version already present (aligning laggards up), or an explicit `--to`. **Dry-run by default**:
 
 ```text
-  pyreon upgrade → align 1 package(s) to 0.51.0
+  pyreon upgrade → align 1 package(s) to 0.60.0
 
-    @pyreon/core  ^0.30.0 → ^0.51.0
+    @pyreon/core  ^0.59.1 → ^0.60.0
 ```
 
-`upgrade` never runs your package manager's install itself — run it after `--write`. `workspace:` / `link:` / `file:` / git specifiers and non-`@pyreon` dependencies are left untouched.
+In a workspace, run it in each package: it changes the versions and the code of one `package.json`, and names the packages below that need a run of their own.
+
+`upgrade` never installs anything itself. After `--write` it prints the step for your package manager: `bun install`, `pnpm install`, `yarn install`, and with npm `npm update`. There `npm install` stops with `ERESOLVE`, because it starts from the lockfile, whose `@pyreon/*` packages ask for each other in the old version. `npm update` also raises your other packages within their ranges. `workspace:` / `link:` / `file:` / git specifiers and non-`@pyreon` dependencies are left untouched.
 
 ## `pyreon lint`
 

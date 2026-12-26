@@ -4,9 +4,9 @@ export default defineManifest({
   name: '@pyreon/ui-core',
   title: 'UI Provider + Config',
   tagline:
-    'Unified `PyreonUI` provider (theme + mode + config), `useMode()` hook, init() escape hatch',
+    'Unified `PyreonUI` provider (theme + mode + config), CSS-variables theming, init() escape hatch',
   description:
-    'Foundation layer for the Pyreon UI system. `PyreonUI` is the single provider replacing the previous theme / mode / config split — it accepts a theme, a `mode` of `"light" | "dark" | "system"`, and an optional `inversed` flip, then auto-detects OS preference via `prefers-color-scheme` when `mode="system"`. `useMode()` returns the resolved mode as a reactive signal. The package also exposes the `init()` escape hatch (called internally by `PyreonUI` but available for SSR / test setups), the static `HTML_TAGS` / `HTML_TEXT_TAGS` lists used by the bases, and zero-dep utilities (`get`, `set`, `merge`, `pick`, `omit`, `throttle`, `isEmpty`, `isEqual`).',
+    'Foundation layer for the Pyreon UI system. `PyreonUI` is the single provider replacing the previous theme / mode / config split — it accepts a theme, a `mode` of `"light" | "dark" | "system"`, and an optional `inversed` flip, then auto-detects OS preference via `prefers-color-scheme` when `mode="system"`. Components read the resolved mode with `useColorMode()` from `@pyreon/core`. The package also exposes the `init()` escape hatch (called internally by `PyreonUI` but available for SSR / test setups), the static `HTML_TAGS` / `HTML_TEXT_TAGS` lists used by the bases, and zero-dep utilities (`get`, `set`, `merge`, `pick`, `omit`, `throttle`, `isEmpty`).',
   category: 'browser',
   multiplatform: {
     tier: 'shared',
@@ -17,15 +17,16 @@ export default defineManifest({
     'Optional native-plugin tooling entry: PyreonUI and PyreonUIProvider lower to SwiftUI Group / Compose Column without adding a compiler dependency to the web runtime',
     'PyreonUI({ theme, mode, inversed }) — single provider replaces 3 separate providers',
     'mode="system" auto-detects OS preference via matchMedia and updates reactively',
-    'useMode() returns Signal<"light" | "dark"> resolved against system preference + inversed',
+    'Provides the framework-wide color mode: useColorMode() from @pyreon/core reads it, and so do charts, flow and the code editor',
     'init() callable directly for custom environments (tests, SSR without PyreonUI)',
     'init({ cssVariables: true }) — opt-in CSS-variables theming: theme becomes custom properties, dark/light is one attribute write (no re-render)',
     'cssVariablesPrePaintScript() — blocking <head> script that sets the mode attribute on documentElement before first paint (FOUC fix)',
     'enrichTheme() (from @pyreon/unistyle, not re-exported here) merges a user theme with the defaults',
-    'Zero-dep utilities: get, set, merge, pick, omit, throttle, isEmpty, isEqual',
+    'Zero-dep utilities: get, set, merge, pick, omit, throttle, isEmpty',
     'HTML_TAGS / HTML_TEXT_TAGS constants drive Element / Text base tag dispatching',
   ],
-  longExample: `import { PyreonUI, useMode } from '@pyreon/ui-core'
+  longExample: `import { useColorMode } from '@pyreon/core'
+import { PyreonUI } from '@pyreon/ui-core'
 import { enrichTheme } from '@pyreon/unistyle'
 
 // Single provider — wraps theme, mode, and config in one tree
@@ -40,9 +41,9 @@ const App = () => (
   </PyreonUI>
 )
 
-// useMode() reads the resolved mode reactively
+// useColorMode() gives a function that returns the resolved mode
 function ThemeBadge() {
-  const mode = useMode()
+  const mode = useColorMode()
   return <div class={mode() === 'dark' ? 'badge-dark' : 'badge-light'}>{mode()}</div>
 }
 
@@ -59,7 +60,7 @@ const InvertedSection = () => (
       signature:
         "(props: { theme?: Theme; mode?: 'light' | 'dark' | 'system'; inversed?: boolean; children: VNodeChild }) => VNodeChild",
       summary:
-        "Unified provider replacing the previous theme / mode / config split (3 nested providers became 1). Accepts an enriched `theme` object (merge with defaults via `enrichTheme()`), a `mode` of `'light' | 'dark' | 'system'`, and an optional `inversed` flip. When `mode='system'`, the provider subscribes to `matchMedia('(prefers-color-scheme: dark)')` and re-resolves the mode reactively. Calls `init()` internally so consumers don\\\'t need to wire it up themselves. Whole-theme swaps (user-preference themes) propagate through the styler resolver and re-resolve CSS without remounting the VNode. Under `init({ cssVariables: true })` the provider additionally autogenerates CSS custom properties from the theme (unistyle\\'s `themeToCssVars`), writes the `:root` block into the sheet's one root-variables slot (replaced on every theme swap, so A -> B -> A shows A), provides a var-leaf theme tree, and renders a layout-neutral `display: contents` wrapper carrying the mode attribute — a dark/light flip becomes ONE attribute write (zero re-resolution, zero className churn), nested `inversed` providers scope via the CSS cascade, and SSR ships the right mode server-rendered.",
+        "Unified provider replacing the previous theme / mode / config split (3 nested providers became 1). Accepts an enriched `theme` object (merge with defaults via `enrichTheme()`), a `mode` of `'light' | 'dark' | 'system'`, and an optional `inversed` flip. When `mode='system'`, the provider subscribes to `matchMedia('(prefers-color-scheme: dark)')` and re-resolves the mode reactively. Calls `init()` internally so consumers don\\\'t need to wire it up themselves. Whole-theme swaps (user-preference themes) propagate through the styler resolver and re-resolve CSS without remounting the VNode. Under `init({ cssVariables: true })` the provider additionally autogenerates CSS custom properties from the theme (unistyle\\'s `themeToCssVars`), writes the `:root` block into the sheet's one root-variables slot (replaced on every theme swap, so A -> B -> A shows A), provides a var-leaf theme tree and writes the mode attribute to `<html>` — a dark/light flip becomes ONE attribute write (zero re-resolution, zero className churn). A NESTED provider renders a layout-neutral `display: contents` wrapper with its mode and the values of its own theme, so both hold only in its part of the page, on the server and the client; portals opened from inside it get the same wrapper.",
       example: `import { PyreonUI } from "@pyreon/ui-core"
 import { enrichTheme } from "@pyreon/unistyle"
 
@@ -79,24 +80,7 @@ const theme = enrichTheme({ colors: { primary: "#3b82f6" } })
         'Destructuring `props` inside the provider — components run once; destructuring captures values at setup. Read `props.mode` lazily inside reactive scopes',
         'Re-augmenting the `ThemeDefault` / `StylesDefault` interfaces in your app — `@pyreon/ui-theme` already augments them; double-augmentation throws TS2320',
       ],
-      seeAlso: ['useMode', 'enrichTheme', 'init'],
-    },
-    {
-      name: 'useMode',
-      kind: 'hook',
-      signature: "useMode(): Signal<'light' | 'dark'>",
-      summary:
-        "Returns the currently resolved mode as a reactive signal — `'light'` or `'dark'`. When the nearest `PyreonUI` ancestor uses `mode='system'`, the signal reflects the OS preference and updates when the user changes their system setting. When `inversed` is true on any ancestor, the mode is flipped before resolution. Component-scoped subscription — readers re-run only when the resolved mode actually changes.",
-      example: `import { useMode } from "@pyreon/ui-core"
-
-const mode = useMode()
-// mode() returns "light" or "dark" (resolved, reactive)
-// Reflects OS preference when PyreonUI mode="system"`,
-      mistakes: [
-        'Reading `useMode()` without calling it — the value is a `Signal`; use `mode()` to read',
-        'Using `useMode()` outside any `PyreonUI` ancestor — falls back to a default but loses the reactive system / inversed handling',
-      ],
-      seeAlso: ['PyreonUI'],
+      seeAlso: ['enrichTheme', 'init'],
     },
     {
       name: 'useThemeValue',
@@ -143,7 +127,7 @@ const mode = useMode()
       signature:
         'cssVariablesPrePaintScript(options?: { attribute?: string; storageKey?: string; fallback?: "light" | "dark" }): string',
       summary:
-        'Build the blocking pre-paint script that sets the CSS-variables mode attribute on `document.documentElement` BEFORE first paint — the standard dark-mode FOUC fix for `init({ cssVariables: true })`. Inject the returned string as a synchronous `<script>` in `<head>`: it reads a persisted toggle from localStorage (default key `zero-theme`), else the OS `prefers-color-scheme`, else `fallback`, and writes the attribute at `:root` — exactly where the var rules cascade from and where the ROOT `PyreonUI` writes after hydration, so the two agree and there is no flash for `mode="system"` or a persisted toggle. Self-contained + try/catch-wrapped. (zero apps can use the existing `themeScript` export, which writes the same attribute.)',
+        'Build the blocking pre-paint script that sets the CSS-variables mode attribute on `document.documentElement` BEFORE first paint — the standard dark-mode FOUC fix for `init({ cssVariables: true })`. Inject the returned string as a synchronous `<script>` in `<head>`: it reads a persisted toggle from localStorage (default key `zero-theme`), else the OS `prefers-color-scheme`, else (only in a browser without `matchMedia`) `fallback`, and writes the attribute at `:root` — exactly where the var rules cascade from and where the ROOT `PyreonUI` writes after hydration, so the two agree and there is no flash for `mode="system"` or a persisted toggle. Self-contained + try/catch-wrapped. (zero apps can use the existing `colorModeScript` export, which writes the same attribute.)',
       example: `import { cssVariablesPrePaintScript } from '@pyreon/ui-core'
 
 // In your document <head>, before the app bundle:
@@ -173,28 +157,26 @@ init({ cssVariables: true, styleExtraction: true })`,
       seeAlso: ['PyreonUI', 'config'],
     },
     {
-      name: 'get / set / merge / pick / omit / isEmpty / isEqual',
+      name: 'get / set / merge / pick / omit / isEmpty',
       kind: 'function',
       signature:
-        'get(obj, path, default?) · set(obj, path, value) · merge(target, ...sources) · pick(obj, keys?) · omit(obj, keys?) · isEmpty(value) · isEqual(a, b)',
+        'get(obj, path, default?) · set(obj, path, value) · merge(target, ...sources) · pick(obj, keys?) · omit(obj, keys?) · isEmpty(value)',
       summary:
-        'Zero-dependency object utilities the ui-system builds its HOC/prop pipelines on — `@pyreon/lodash` without the dependency. `get`/`set` take a dot-or-bracket PATH string or a pre-split array (`"a.b[0].c"` or `["a","b",0,"c"]`) and both refuse `__proto__`/`prototype`/`constructor` segments (prototype-pollution guard). `pick`/`omit` copy own-property DESCRIPTORS, not values, so getter-shaped reactive props (`makeReactiveProps`\' `_rp()` wrappers) survive the copy with their subscription intact — critical for any HOC that filters props before forwarding them. `merge` deep-merges plain objects (arrays and non-plain objects are replaced, not merged) and mutates+returns `target`. `isEqual` is a structural deep-equal (arrays + plain objects); `isEmpty` is true for `null`/`undefined`/non-objects/empty arrays/objects with no own keys.',
-      example: `import { get, set, merge, pick, omit, isEqual } from '@pyreon/ui-core'
+        'Zero-dependency object utilities the ui-system builds its HOC/prop pipelines on — `@pyreon/lodash` without the dependency. `get`/`set` take a dot-or-bracket PATH string or a pre-split array (`"a.b[0].c"` or `["a","b",0,"c"]`) and both refuse `__proto__`/`prototype`/`constructor` segments (prototype-pollution guard). `pick`/`omit` copy own-property DESCRIPTORS, not values, so getter-shaped reactive props (`makeReactiveProps`\' `_rp()` wrappers) survive the copy with their subscription intact — critical for any HOC that filters props before forwarding them. `merge` deep-merges plain objects (arrays and non-plain objects are replaced, not merged) and mutates+returns `target`. `isEmpty` is true for `null`/`undefined`/non-objects/empty arrays/objects with no own keys.',
+      example: `import { get, set, merge, pick, omit } from '@pyreon/ui-core'
 
 get({ a: { b: [1, 2] } }, 'a.b[1]')        // 2
 get({}, 'missing.path', 'fallback')        // 'fallback'
 set({}, 'a.b', 1)                          // { a: { b: 1 } }
 merge({ a: 1 }, { b: 2 }, { a: 3 })        // { a: 3, b: 2 }
 pick({ a: 1, b: 2, c: 3 }, ['a', 'c'])     // { a: 1, c: 3 }
-omit({ a: 1, b: 2 }, ['a'])                // { b: 2 }
-isEqual({ x: [1] }, { x: [1] })            // true`,
+omit({ a: 1, b: 2 }, ['a'])                // { b: 2 }`,
       mistakes: [
         'Reaching for a value-copying `{ ...obj }` / manual filter loop instead of `pick`/`omit` when the object may carry compiler-emitted reactive getter props — a plain spread reads the getter once and freezes the value; `pick`/`omit` preserve the getter',
         '`merge` mutates its FIRST argument — pass `merge({}, base, overrides)` when you need an immutable result',
         '`set` with a numeric-looking next key (`"a.0.b"`) creates an ARRAY at that segment, not an object — matches lodash `set` but can surprise a hand-rolled path builder',
-        'isEqual/isEmpty are NOT reactive — they compare snapshots at call time; wrap the comparison in a `computed()`/`effect()` if you need it to re-run on signal change',
+        'isEmpty is NOT reactive — it checks a snapshot at call time; wrap the check in a `computed()`/`effect()` if you need it to re-run on signal change',
       ],
-      seeAlso: ['useStableValue'],
     },
     {
       name: 'throttle',
@@ -271,29 +253,16 @@ isPyreonComponent(rocketstyle(Element))  // true — IS_ROCKETSTYLE marker`,
         'render(content?: ComponentFn | string | VNodeChild | VNodeChild[] | ((props) => VNodeChild), attachProps?): VNodeChild',
       summary:
         "A flexible one-shot renderer used internally by the ui-system's content/slot props: primitives (string/number/boolean) and arrays pass through unchanged, a component function is mounted via `h(content, attachProps)`, a render-prop function is called with `attachProps`, and an already-built VNode passes through. `key` is stripped out of `attachProps` before mounting (it's a VNode reconciliation concept, not a component prop, and passing it through triggers a JSX runtime warning).",
-      example: `import render from '@pyreon/ui-core'
-// (default export — most consumers reach it through resolveSlot instead)`,
+      example: `import { render } from '@pyreon/ui-core'
+
+const SaveIcon = (props: { size: number }) => <svg width={props.size} />
+
+render('Save') // text and arrays pass through
+render(SaveIcon, { size: 16 }) // a component gets the props`,
       mistakes: [
         'Calling it directly for a content prop that should be LIVE (reactive) — `render()` is a one-shot resolve; wrap the call in `() => render(...)` inside a reactive accessor, or prefer `resolveSlot()` which is built for exactly this',
       ],
       seeAlso: ['resolveSlot'],
-    },
-    {
-      name: 'useStableValue',
-      kind: 'hook',
-      signature: 'useStableValue<T>(value: T): T',
-      summary:
-        'Returns a referentially-stable version of `value` — the returned reference only changes when the new value is no longer deeply equal (`isEqual`) to the last one it returned. Backed by a signal held internally; useful for passing a freshly-constructed object/array literal (which would otherwise be a NEW reference every call) into something that memoizes on identity, without needing the caller to hoist the literal to module scope.',
-      example: `import { useStableValue } from '@pyreon/ui-core'
-
-// options is a fresh object literal every call — useStableValue keeps
-// its IDENTITY stable across calls that produce a deep-equal result
-const options = useStableValue({ page: page(), size: 20 })`,
-      mistakes: [
-        "Expecting it to be reactive — it returns a plain (non-accessor) value snapshotted at call time via `.peek()`; call `useStableValue` again on the next reactive re-run to get the latest stabilized value, don't cache the return across renders",
-        'Using it on huge or deeply-nested objects in a hot path — `isEqual` walks the whole structure on every call to decide whether to update',
-      ],
-      seeAlso: ['get / set / merge / pick / omit / isEmpty / isEqual'],
     },
     {
       name: 'HTML_TAGS / HTML_TEXT_TAGS',
@@ -304,7 +273,7 @@ const options = useStableValue({ page: page(), size: 20 })`,
       example: `import { HTML_TAGS, HTML_TEXT_TAGS } from '@pyreon/ui-core'
 
 HTML_TAGS.includes('button')      // true
-HTML_TEXT_TAGS.includes('div')    // false — div is structural, not text`,
+HTML_TEXT_TAGS.includes('p')      // true: a tag that holds text`,
       mistakes: [],
       seeAlso: [],
     },
@@ -356,7 +325,7 @@ hoistNonReactStatics(Wrapped, Original)`,
     },
     {
       label: 'System-mode subscription',
-      note: '`mode="system"` lazily creates a `matchMedia(\'(prefers-color-scheme: dark)\')` subscription on first read; the listener stays alive for the document lifetime, so a single subscription handles every `useMode()` consumer.',
+      note: '`mode="system"` lazily creates a `matchMedia(\'(prefers-color-scheme: dark)\')` subscription on first read; the listener stays alive for the document lifetime, so a single subscription handles every reader of the mode.',
     },
     {
       label: 'Un-enriched theme means unistyle is not loaded',
@@ -364,7 +333,7 @@ hoistNonReactStatics(Wrapped, Original)`,
     },
     {
       label: 'Low-level Provider / context',
-      note: 'The package also exports a low-level `Provider` (default export) + `context` from `context.tsx`. It feeds the core theme + mode context and is the path `@pyreon/rocketstyle`\'s public `Provider` delegates to, so it is supported and does not warn. App code should still mount `<PyreonUI theme={theme}>`, which sets up every context layer, and read with `useMode()` / `useThemeValue()`.',
+      note: 'The package also exports a low-level `Provider` (default export) + `context` from `context.tsx`. It feeds the core theme + mode context and is the path `@pyreon/rocketstyle`\'s public `Provider` delegates to, so it is supported and does not warn. App code should still mount `<PyreonUI theme={theme}>`, which sets up every context layer, and read with `useColorMode()` (`@pyreon/core`) / `useThemeValue()`.',
     },
   ],
 })

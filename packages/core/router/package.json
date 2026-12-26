@@ -1,6 +1,6 @@
 {
   "name": "@pyreon/router",
-  "version": "0.59.0",
+  "version": "0.60.1",
   "description": "Official router for Pyreon",
   "homepage": "https://github.com/pyreon/pyreon/tree/main/packages/core/router#readme",
   "bugs": {
@@ -30,10 +30,20 @@
       "import": "./lib/index.js",
       "types": "./lib/types/index.d.ts"
     },
+    "./guard-not-found": {
+      "bun": "./src/guard-not-found.ts",
+      "import": "./lib/guard-not-found.js",
+      "types": "./lib/types/guard-not-found.d.ts"
+    },
     "./native-plugin": {
       "bun": "./src/native-plugin.ts",
       "import": "./lib/native-plugin.js",
       "types": "./lib/types/native-plugin.d.ts"
+    },
+    "./internal": {
+      "bun": "./src/internal.ts",
+      "import": "./lib/internal.js",
+      "types": "./lib/types/internal.d.ts"
     }
   },
   "engines": {
@@ -68,7 +78,7 @@
   "peerDependencies": {
     "@pyreon/core": "workspace:*",
     "@pyreon/native-compiler": "workspace:^",
-    "@pyreon/reactivity": "workspace:^",
+    "@pyreon/reactivity": "workspace:*",
     "@pyreon/runtime-dom": "workspace:^"
   },
   "peerDependenciesMeta": {

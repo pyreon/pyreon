@@ -67,10 +67,10 @@ const CreateForm = () => {
 const EditForm = (props: { id: string }) => {
   const form = Posts.useForm({ mode: 'edit', id: props.id })
   return (
-    <form onSubmit={form.handleSubmit}>
+    <form method="post" onSubmit={form.handleSubmit}>
       <input {...form.register('title')} />
       <textarea {...form.register('body')} />
-      <button disabled={form.isSubmitting()}>Save</button>
+      <button disabled={form.pending()}>Save</button>
     </form>
   )
 }
@@ -203,7 +203,7 @@ isReference('users')                       // false — a bare string is not a r
         "Render ONE schema field — label, typed control and error — from the feature's own `fields`. The control type is derived from the schema (string → text, number → number, boolean → checkbox, enum → select with its values), the required marker from the field's optionality, and the wiring from the form's `register` / `labelProps` / `errorProps`, so the label↔control association and the error's `role=\"alert\"` come for free. Deliberately PER-FIELD rather than a whole-form renderer: a generated form is excellent until a designer wants one field different, at which point an all-or-nothing component is worse than the markup it replaced. Every derived value has an override prop (`label`, `type`, `options`, `placeholder`, `class`, `inputClass`), and a field you do not want generated is simply written by hand next to the ones you do.",
       example: `const form = Posts.useForm()
 
-<form onSubmit={(e) => form.handleSubmit(e)}>
+<form method="post" onSubmit={(e) => form.handleSubmit(e)}>
   <Posts.Field form={form} name="title" />
   <Posts.Field form={form} name="status" />
   <Posts.Field form={form} name="views" label="View count" />
@@ -294,7 +294,7 @@ const form = useForm({ initialValues: initial, ... })`,
     },
     {
       label: 'Hook return shapes',
-      note: '`useList` / `useById` / `useSearch` return @pyreon/query results (`data` is a Signal — `useList`’s is `T[]`). `useCreate` / `useUpdate` / `useDelete` return mutations (`mutate(vars)` + `isPending()`). `useForm(options?)` returns a @pyreon/form `FormState` (`register` / `handleSubmit` / `isSubmitting`). `useTable(data, options?)` returns `{ table, sorting, globalFilter, columns }`.',
+      note: '`useList` / `useById` / `useSearch` return @pyreon/query results (`data` is a Signal — `useList`’s is `T[]`). `useCreate` / `useUpdate` / `useDelete` return mutations (`mutate(vars)` + `isPending()`). `useForm(options?)` returns a @pyreon/form `FormState` (`register` / `handleSubmit` / `pending`). `useTable(data, options?)` returns `{ table, sorting, globalFilter, columns }`.',
     },
   ],
 })

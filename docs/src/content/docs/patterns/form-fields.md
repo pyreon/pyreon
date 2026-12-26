@@ -16,21 +16,7 @@ declare const api: { register(values: unknown): Promise<void> }
 declare function PasswordInput(): JSX.Element
 declare function ConfirmInput(): JSX.Element
 
-// 1. One declaration: initial values (which type the form) + per-field validators.
-const form = useForm({
-  initialValues: { email: '', password: '', confirmPassword: '' },
-  validators: {
-    email: (v) => (!v.includes('@') ? 'Invalid email' : undefined),
-    password: (v) => (v.length < 8 ? 'Too short' : undefined),
-    confirmPassword: (v, all) => (v !== all.password ? 'Must match password' : undefined),
-  },
-  onSubmit: async (values) => {
-    // values is typed as { email: string; password: string; confirmPassword: string }
-    await api.register(values)
-  },
-})
-
-// 3. Components read the form from context — no prop drilling.
+// An input reads its field from the nearest <Form>.
 function EmailInput() {
   const f = useField<string>('email')
   return (
@@ -41,29 +27,45 @@ function EmailInput() {
   )
 }
 
-// 4. Render. <Form> provides context + binds onSubmit. <Submit> auto-disables.
-const RegisterForm = () => (
-  <Form of={form}>
-    <EmailInput />
-    <PasswordInput />
-    <ConfirmInput />
-    <Submit>Register</Submit>
-  </Form>
-)
+// The form is declared once, inside the component that shows it.
+function RegisterForm() {
+  const form = useForm({
+    initialValues: { email: '', password: '', confirmPassword: '' },
+    validators: {
+      email: (v) => (!v.includes('@') ? 'Invalid email' : undefined),
+      password: (v) => (v.length < 8 ? 'Too short' : undefined),
+      confirmPassword: (v, all) => (v !== all.password ? 'Must match password' : undefined),
+    },
+    onSubmit: async (values) => {
+      // values is typed as { email: string; password: string; confirmPassword: string }
+      await api.register(values)
+    },
+  })
+
+  // <Form> gives the fields to the inputs. <Submit> is off while the form is sent.
+  return (
+    <Form of={form}>
+      <EmailInput />
+      <PasswordInput />
+      <ConfirmInput />
+      <Submit>Register</Submit>
+    </Form>
+  )
+}
 ```
 
 Key rules:
 
 - `initialValues` types the whole form: `FormState<TValues>`, every validator's `value` / `allValues`, and the names `useField` and `useWatch` accept are inferred from it. No manual type annotation needed.
 - `useField('name')` reads the form from the nearest `<Form>` / `<FormProvider>`. Accepts `useField<ValueType>('name')` for generic narrowing.
-- Validators are plain `(value, allValues) => string | undefined`. Cross-field access is free — see `confirm` above.
+- Validators are plain `(value, allValues) => string | undefined`. The second argument holds all values: see `confirmPassword` above.
 - `f.showError()` is `touched() && hasError()` — gated on blur so users aren't scolded mid-keystroke.
 
 ## Why
 
 Separating the form's data (one `useForm` declaration) from its rendering (`useField('name')` in each input) unlocks reuse: one form can back multiple layouts (a mobile single-column, a desktop two-column) without duplicating the validators or the state keys. Context-based reads kill prop-drilling through deep nested forms.
 
-`useForm` has one option shape. The `field()` + `useForm({ fields: [...] })` shape that earlier versions also accepted was removed in 0.55; `pyreon upgrade` rewrites it (codemod `form-use-form-fields`).
+Call `useForm` inside a component. A form at the top of a module would be shared by every visitor on the server.
 
 ## Anti-pattern
 
@@ -78,8 +80,8 @@ function EmailInput() {
 // (Destructuring `const { value } = useField('email')` is fine too:
 // `value` is the field's signal, so `value()` in JSX stays reactive.)
 function EmailInput() {
-  const f = useField('email')
-  return <input value={f.value()} onInput={(e) => f.value.set(e.currentTarget.value)} />
+  const f = useField<string>('email')
+  return <input value={f.value()} onInput={(e) => f.setValue(e.currentTarget.value)} />
 }
 ```
 
@@ -95,4 +97,4 @@ Validators are pure functions called on every validation run. Read configuration
 ## Related
 
 - Reference API: `useForm`, `useField`, `Form`, `Submit` — see `get_api({ package: "form", symbol: "..." })`
-- Anti-pattern: "Destructuring props" in `reactivity` category (same failure mode applies to `useField` destructuring)
+- [Form](/docs/form): the full guide, with schemas, arrays and server errors

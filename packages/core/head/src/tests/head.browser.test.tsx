@@ -32,10 +32,9 @@ describe('head in real browser', () => {
     document.title = ''
   })
 
-  // The client guard asks the ELEMENT which names are handlers
-  // (`isElementEventHandlerAttr`). happy-dom's <meta>/<link> do not define
-  // `onload`; Chromium's do, and a `<link onload>` really runs — so the refusal
-  // is asserted here, where both the premise and the danger are real.
+  // happy-dom's <meta>/<link> do not define `onload`; Chromium's do, and a
+  // `<link onload>` really runs — so the refusal is asserted here too, where
+  // the premise is real.
   it('syncDom refuses onload/onerror on head tags (engine-defined handlers)', () => {
     const tags = [
       { tag: 'meta', props: { name: 'guard-probe', onload: 'window.__headPwn = 1' }, key: 'meta:g' },

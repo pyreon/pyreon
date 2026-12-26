@@ -15,6 +15,7 @@
  * reachable there.
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { resetScope } from '@pyreon/reactivity'
 import { runWithRequestContext } from '@pyreon/runtime-server'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { useMemoryStorage } from '../custom'
@@ -58,6 +59,27 @@ describe('SSR per-request registry isolation', () => {
     const c = await render('')
     expect(c.value).toBe('anonymous')
     expect(c.sig).not.toBe(a.sig)
+  })
+
+  it("a request that signed the user out reads their cookies no more, only what every user shares", async () => {
+    const cookies = `${cookiePair('cart', 'of Ada')}; ${cookiePair('theme', 'dark')}`
+    const read = (): string[] => [useCookie('cart', '')(), useCookie('theme', '', { perUser: false })()]
+    const [signedOut, other] = await requestCookies.run(cookies, () =>
+      Promise.all([
+        runWithRequestContext(async () => {
+          await resetScope('user')
+
+          return read()
+        }),
+        runWithRequestContext(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 5))
+
+          return read()
+        }),
+      ]),
+    )
+    expect(signedOut).toEqual(['', 'dark'])
+    expect(other).toEqual(['of Ada', 'dark'])
   })
 
   it('isolates every backend that goes through the registry', async () => {

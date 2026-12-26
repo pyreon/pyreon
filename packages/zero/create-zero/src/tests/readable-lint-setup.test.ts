@@ -120,12 +120,18 @@ describe('the scaffolded readable setup', () => {
 describe('a fresh project lints with ZERO findings — base rules and readable', () => {
   // What `bun run lint` (pyreon-lint half) reports on a new project: the whole
   // project root, with the scaffolded config. Every template, with all and no
-  // features, with and without the integrations, and every adapter overlay.
+  // features, with each integration, both and none, and every adapter overlay.
+  // `pyreon doctor` runs the same rules with the same config over `src/`.
   const ALL = Object.keys(FEATURES) as ProjectConfig['features']
   const variants: Array<[string, Partial<ProjectConfig>]> = []
   for (const template of ['app', 'blog', 'dashboard', 'monorepo'] as const) {
     for (const [fl, features] of [['all features', ALL], ['no features', []]] as const) {
-      for (const [il, integrations] of [['both integrations', ['supabase', 'email']], ['no integrations', []]] as const) {
+      for (const [il, integrations] of [
+        ['both integrations', ['supabase', 'email']],
+        ['supabase', ['supabase']],
+        ['email', ['email']],
+        ['no integrations', []],
+      ] as const) {
         variants.push([`${template}, ${fl}, ${il}`, { template, features: [...features], integrations: [...integrations] }])
       }
     }

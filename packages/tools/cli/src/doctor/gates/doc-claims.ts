@@ -22,7 +22,9 @@ import { join } from 'node:path'
 import type { Finding, GateResult } from '../types'
 import { type ClaimSpec, SITE_LINT_CATEGORY_CLAIMS, SITE_HOOK_CLAIMS, SITE_LINT_RULE_CLAIMS, SITE_MCP_TOOL_CLAIMS } from './doc-claims-site'
 import { derivedClaimFindings, findUnknownPlaceholders, SITE_COUNT_CHECKS } from './doc-claims-site-counts'
+import { findUnknownPyreonCommands } from './doc-claims-pyreon-commands'
 import { findUnscopedRunnerCommands } from './doc-claims-runner-commands'
+import { findBunOnlyInstallHints } from './doc-claims-install-hints'
 import { documentFormatIds, findUnknownDocumentFormats } from './doc-claims-document-formats'
 
 export { documentFormatIds, findUnknownDocumentFormats } from './doc-claims-document-formats'
@@ -95,7 +97,7 @@ const countDocPages = (repoRoot: string): number => {
       if (
         name === 'node_modules' ||
         name === 'cache' ||
-        name === 'dist' ||
+        /^dist(-|$)/.test(name) || // what a build writes, also `dist-scheduled`
         name.startsWith('.')
       ) {
         continue
@@ -958,6 +960,8 @@ export const runDocClaimsGate = async (
   }
 
   findings.push(...findUnscopedRunnerCommands(opts.cwd))
+  findings.push(...findBunOnlyInstallHints(opts.cwd))
+  findings.push(...findUnknownPyreonCommands(opts.cwd))
   findings.push(...findUnknownDocumentFormats(opts.cwd))
 
   return {

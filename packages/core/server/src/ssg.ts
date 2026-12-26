@@ -31,6 +31,8 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve, sep } from 'node:path'
 import { _openHandlerScope } from '@pyreon/runtime-server/internal'
+import { _isRefusedAnswer, _refusedAnswerOf } from './middleware-answer'
+import { _renderForStore } from './stored-query'
 
 export interface PrerenderOptions {
   /** SSR handler created by createHandler() */
@@ -82,6 +84,7 @@ export async function prerender(options: PrerenderOptions): Promise<PrerenderRes
   async function renderPage(path: string): Promise<void> {
     const url = new URL(path, origin)
     const req = new Request(url.href)
+    _renderForStore(req, url.search)
     // The request's handler scope, opened here so its mark outlives the
     // handler (which joins it, the same `Request`): a page an
     // `<ErrorBoundary>` showed its fallback in is not the page (#5185), so it
@@ -90,6 +93,10 @@ export async function prerender(options: PrerenderOptions): Promise<PrerenderRes
     const scope = _openHandlerScope(req)
     try {
       const res = await respond(path, req, scope)
+      // A middleware returned what is no answer: wrong for every page, so the
+      // run stops with its message instead of listing one error per path.
+      const refused = _refusedAnswerOf(req)
+      if (refused !== undefined) throw refused
       await writePage(path, res, scope)
     } finally {
       scope.release()
@@ -126,7 +133,7 @@ export async function prerender(options: PrerenderOptions): Promise<PrerenderRes
       errors.push({
         path,
         error: new Error(
-          `[Pyreon] ${path} was not prerendered: a component threw while the page rendered, so an <ErrorBoundary> rendered its fallback or the stream left the component out (the error was logged above). Fix the error, or handle the failure in the route's loader.`,
+          `[Pyreon] ${path} was not prerendered: a part of the page is missing. A component threw, so an <ErrorBoundary> rendered its fallback or the stream left the component out (the error was logged above), or a <Suspense> boundary was not ready within suspenseTimeoutMs. Fix the error or raise the timeout, or load the data in the route's loader.`,
         ),
       })
 
@@ -169,6 +176,7 @@ export async function prerender(options: PrerenderOptions): Promise<PrerenderRes
         try {
           await renderPage(path)
         } catch (error) {
+          if (_isRefusedAnswer(error)) throw error
           errors.push({ path, error })
         }
       }),

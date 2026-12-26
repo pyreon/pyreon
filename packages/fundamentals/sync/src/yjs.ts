@@ -5,6 +5,7 @@ export {
   createYjsDoc,
   YjsAdapter,
   YjsCrdtDoc,
+  type YjsDocOptions,
   yjsAdapter,
 } from './crdt/yjs-adapter'
 export { connectViaBroadcastChannel, connectYDocs } from './crdt/yjs-transport'

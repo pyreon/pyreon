@@ -31,12 +31,12 @@ export default defineNodeConfig({
     // Server-runtime middleware / SSR entry:
     'src/entry-server.ts',
     'src/cache.ts',
-    'src/cache-glob.ts', // split out of cache.ts
     'src/compression.ts',
     'src/compression-filter.ts', // split out of compression.ts
     'src/isr.ts',
     'src/i18n-routing.ts',
     'src/i18n-locale-guards.ts', // split out of i18n-routing.ts
+    'src/i18n-locale-path.ts', // split out of i18n-routing.ts
     'src/ai.ts',
     'src/ai-manifests.ts', // split out of ai.ts
     'src/actions.ts',
@@ -45,7 +45,6 @@ export default defineNodeConfig({
     'src/seo.ts',
     'src/seo-internals.ts', // split out of seo.ts
     // JSX components (browser-tested):
-    'src/link.tsx',
     'src/image.tsx',
     'src/script.tsx',
     // Browser-only utility:
@@ -53,7 +52,7 @@ export default defineNodeConfig({
     'src/utils/use-intersection-observer.ts',
     // PerformanceObserver-driven; covered by web-vitals.browser.test.ts in real Chromium.
     'src/web-vitals.ts',
-    'src/theme.tsx', // JSX components — browser-tested integration tier
+    'src/color-mode.tsx', // JSX components — browser-tested integration tier
     'src/client.ts', // browser-runtime entry; tested via real-Chromium e2e
     'src/islands-navigation.ts', // split out of client.ts
     'src/fs-router.ts', // file-system router — exercised by integration fixtures

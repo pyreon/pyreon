@@ -1,5 +1,6 @@
-import type { Rule, Span, VisitorCallbacks } from '../../types'
+import type { Rule, Span } from '../../types'
 import { getSpan } from '../../utils/ast'
+import { isDomElement } from '../../utils/fix'
 
 /**
  * Opt-in frontend best-practice rule (fixable).
@@ -38,43 +39,28 @@ export const noAutofocus: Rule = {
     schema: { exemptPaths: 'string[]' },
   },
   create(context) {
-
-    const callbacks: VisitorCallbacks = {
-      JSXAttribute(node: any) {
-        const attrName = node.name
-        if (
-          !attrName ||
-          attrName.type !== 'JSXIdentifier' ||
-          (attrName.name !== 'autoFocus' && attrName.name !== 'autofocus')
-        ) {
-          return
-        }
-
-        // Skip the explicit opt-out shape `autoFocus={false}`.
-        const value = node.value
-        if (
-          value &&
-          value.type === 'JSXExpressionContainer' &&
-          value.expression &&
-          value.expression.type === 'Literal' &&
-          value.expression.value === false
-        ) {
-          return
-        }
-
-        const attrSpan = getSpan(node)
-        const removalSpan = attributeRemovalSpan(context.getSourceText(), attrSpan)
-
-        context.report({
-          message:
-            'Avoid `autoFocus` — moving focus on mount disorients screen-reader and keyboard users. Manage focus explicitly after a user action instead.',
-          span: attrSpan,
-          fix: { span: removalSpan, replacement: '' },
-        })
+    return {
+      JSXOpeningElement(opening: any) {
+        for (const attribute of opening.attributes) check(opening, attribute)
       },
     }
 
-    return callbacks
+    function check(opening: any, attribute: any): void {
+      const name = attribute.name?.name
+      if (name !== 'autoFocus' && name !== 'autofocus') return
+      // Skip the explicit opt-out shape `autoFocus={false}`.
+      if (attribute.value?.expression?.value === false) return
+
+      const span = getSpan(attribute)
+      const removal = { span: attributeRemovalSpan(context.getSourceText(), span), replacement: '' }
+
+      context.report({
+        message:
+          'Avoid `autoFocus` — moving focus on mount disorients screen-reader and keyboard users. Manage focus explicitly after a user action instead.',
+        span,
+        ...(isDomElement(opening) && { fix: removal }),
+      })
+    }
   },
 }
 

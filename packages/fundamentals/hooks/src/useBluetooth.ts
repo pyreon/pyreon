@@ -1,5 +1,7 @@
 import { batch, isClient, signal } from '@pyreon/reactivity'
+import { _lasting } from '@pyreon/reactivity/internal'
 
+import { browserOnly } from './browser-only'
 import { warnIfInsecureContext } from './secure-context'
 import { onHookCleanup } from './lifecycle'
 
@@ -13,7 +15,7 @@ export interface BluetoothDevice {
 
 export interface UseBluetoothResult {
   /** Whether this platform can scan at all (no adapter → false). */
-  available: () => boolean
+  supported: () => boolean
   /** True between `scan()` and `stopScan()`. */
   scanning: () => boolean
   /** Devices discovered so far, in FIRST-SEEN order, deduped by `id`. */
@@ -56,6 +58,10 @@ export interface UseBluetoothResult {
  * ```
  */
 export function useBluetooth(): UseBluetoothResult {
+  return _lasting(useBluetooth, null, makeBluetooth)
+}
+
+function makeBluetooth(): UseBluetoothResult {
   const scanning = signal(false)
   const devices = signal<BluetoothDevice[]>([])
   const error = signal('')
@@ -116,11 +122,11 @@ export function useBluetooth(): UseBluetoothResult {
   })
 
   return {
-    available: () => {
+    supported: browserOnly(() => {
       const ok = available()
       if (!ok) warnIfInsecureContext('useBluetooth')
       return ok
-    },
+    }),
     scanning: () => scanning(),
     devices: () => devices(),
     error: () => error(),

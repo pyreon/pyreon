@@ -11,7 +11,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, describe, expect, it } from 'vitest'
-import { createCompiler, isSwiftUIAvailable } from '@pyreon/native-compiler'
+import { createCompiler } from '@pyreon/native-compiler'
+import { isSwiftUIAvailable } from '@pyreon/native-compiler/validators'
 import { check } from '../check'
 import { discoverPlugins } from '../discover-plugins'
 
@@ -146,11 +147,9 @@ export function App() { return <Stack><Text>{first([])}</Text></Stack> }
       app({
         'App.tsx': FETCH,
         'Bad.tsx': `import { Stack, Text } from '@pyreon/primitives'
-export type Mode = 'on' | 'off'
-const costs: Record<Mode, number> = { on: 1, off: 2 }
+function twice(n: number): number { return n * 2 }
 export function Bad() {
-  const m: Mode = 'off'
-  return <Stack><Text>{String(costs[m])}</Text></Stack>
+  return <Stack><Text>{String(twice('2'))}</Text></Stack>
 }
 `,
       }),
@@ -158,9 +157,8 @@ export function Bad() {
     )
     const errors = res.findings.filter((f) => f.kind === 'typecheck-error')
     expect(errors.map((f) => f.file.split('/').pop())).toEqual(['Bad.tsx'])
-    // #4989 made the previous fixture (`show(m)` with `const m: Mode = 'off'`) compile, so it is no longer an error.
-    // `Record<Mode, number>` on Swift is a documented gap that fails on main and after #4989 alike (its literal is `[Any]`).
-    expect(errors[0]!.message).toContain("cannot convert value of type '[Any]'")
+    // TypeScript rejects the call too, so no later lowering makes it right.
+    expect(errors[0]!.message).toContain("cannot convert value of type 'String'")
   }, 300_000)
 
   const use = (name: string): string => `import { Text } from '@pyreon/primitives'

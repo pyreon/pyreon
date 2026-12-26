@@ -63,15 +63,27 @@ export function usePointer<Meta>(root: () => HTMLElement | null, calendar: Calen
   })
 }
 
-/** Keep focus in a grid when the focused cell moves or the view changes: refocus the cell that is the cursor, if focus was inside. */
+/**
+ * Keep focus in a grid when the focused cell moves or the view changes: refocus the cell that is the cursor, if focus was inside.
+ *
+ * It must not matter whether the update that moves the cursor removes the focused cell before or after `follow` runs. Removing
+ * a focused cell sends `focusout` with no next target in some browsers, exactly like a click on empty space. So a `focusout`
+ * that names no target is judged when the update is over: `follow` still sees that the focus was inside, and a real leave
+ * counts right after its event.
+ */
 export function followCursor(root: () => HTMLElement | null, cellOf: () => string | null, track: () => unknown): void {
-  let inside = false
   onMount(() => {
     const el = root()
     if (el === null) return undefined
+    let mounted = true
+    let inside = false
+    // asked of the grid's own tree: in a shadow root `document.activeElement` is only the host
+    const hasFocus = (): boolean => el.contains((el.getRootNode() as Document | ShadowRoot).activeElement)
+    const focusIsElsewhere = (): boolean => document.activeElement !== null && document.activeElement !== document.body && !hasFocus()
     const enter = (): void => void (inside = true)
     const leave = (event: FocusEvent): void => {
-      if (!(event.relatedTarget instanceof Node) || !el.contains(event.relatedTarget)) inside = el.contains(document.activeElement) && document.hasFocus() ? true : false
+      if (event.relatedTarget instanceof Node) inside = el.contains(event.relatedTarget)
+      else queueMicrotask(() => void (inside = hasFocus() && document.hasFocus()))
     }
     // pyreon-lint-disable-next-line pyreon/no-raw-addeventlistener -- focus tracking on the grid element this component renders; removed in the cleanup
     el.addEventListener('focusin', enter)
@@ -83,12 +95,14 @@ export function followCursor(root: () => HTMLElement | null, cellOf: () => strin
       const selector = cellOf()
       if (!inside || selector === null) return
       queueMicrotask(() => {
+        if (!mounted || focusIsElsewhere()) return
         const cell = el.querySelector<HTMLElement>(selector)
         if (cell !== null && cell !== document.activeElement) cell.focus({ preventScroll: false })
       })
     })
 
     return () => {
+      mounted = false
       el.removeEventListener('focusin', enter)
       el.removeEventListener('focusout', leave)
       follow.dispose()
@@ -122,13 +136,13 @@ const SAFE_COLOR = /^[#\w(),.%\s-]{1,64}$/
 
 /** An event's colour as a style fragment, or nothing when it is not a plain CSS colour. */
 export function colorStyle(color: string | undefined): string {
-  return color !== undefined && SAFE_COLOR.test(color) ? `;--pcal-event:${color}` : ''
+  return color !== undefined && SAFE_COLOR.test(color) ? `;--pyreon-calendar-event:${color}` : ''
 }
 
 function segmentStyle(segment: EventSegment, color: string | undefined): string {
   const span = segment.endColumn - segment.startColumn + 1
 
-  return `--pcal-span:${span};--pcal-lane:${segment.lane}${colorStyle(color)}`
+  return `--pyreon-calendar-span:${span};--pyreon-calendar-lane:${segment.lane}${colorStyle(color)}`
 }
 
 /** One event segment of a month week, inside the cell it starts in. */
@@ -176,7 +190,7 @@ function WeekRow<Meta>(props: { week: MonthWeek; view: ResolvedView<Meta>; occur
   const capacity = (): number => layout().lanes.length
 
   return (
-    <div class="pcal-week" role="row" style={() => `--pcal-lanes:${lanesCount()}`}>
+    <div class="pcal-week" role="row" style={() => `--pyreon-calendar-lanes:${lanesCount()}`}>
       {week.days.map((cell, column) => (
         <div
           class="pcal-day"
@@ -215,7 +229,7 @@ function WeekRow<Meta>(props: { week: MonthWeek; view: ResolvedView<Meta>; occur
                 type="button"
                 class="pcal-more"
                 dir="auto"
-                style={`--pcal-lane:${capacity()}`}
+                style={`--pyreon-calendar-lane:${capacity()}`}
                 onClick={(e: MouseEvent) => {
                   e.stopPropagation()
                   ;(props.view as ResolvedView<Meta> & MonthViewProps<Meta>).onMore?.(cell.date, e.currentTarget as HTMLElement)
@@ -260,7 +274,7 @@ export function MonthView<Meta = unknown>(props: MonthViewProps<Meta>): VNodeChi
       aria-label={() => `${calendar.messages().monthGrid}, ${calendar.title()}`}
       aria-multiselectable="true"
       data-view="month"
-      style={() => `--pcal-days:${calendar.month().weekdays.length};--pcal-capacity:${calendar.month().capacity}`}
+      style={() => `--pyreon-calendar-days:${calendar.month().weekdays.length};--pyreon-calendar-capacity:${calendar.month().capacity}`}
       ref={(el: HTMLElement | null) => {
         root = el
       }}

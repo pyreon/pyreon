@@ -711,7 +711,7 @@ describe('createISRHandler', () => {
       // Entry exists but the store can't physically drop it.
       // revalidateNow doesn't crash AND returns the honest answer.
       const result = await h.revalidateNow('/x')
-      expect(result).toEqual({ dropped: false })
+      expect(result).toEqual({ dropped: false, problem: expect.stringContaining('the store has no `delete`') })
 
       // The entry is STILL in the cache — TTL-only stores rely on
       // their TTL for eviction. revalidateNow can't override that.

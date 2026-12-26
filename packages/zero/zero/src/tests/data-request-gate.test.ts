@@ -110,14 +110,19 @@ describe('a gate redirect answering a data request becomes the { redirect } enve
     expect(await res.json()).toEqual({ document: true })
   })
 
-  it('under a base: the gate sees the based page; a target outside the base stays absolute', async () => {
+  it("under a base: the gate sees the based page, and requireUser's `redirectTo` is a path of the app", async () => {
     const server = makeServer([], '/app/')
     const wire = await get(server, dataUrl('/dash', '/app'))
-    // requireUser's `redirectTo: '/login'` is outside `/app`: the same document
-    // a full page load reaches, so the client loads it as one.
-    expect(await wire.json()).toEqual({ redirect: { to: `${ORIGIN}/login?next=%2Fapp%2Fdash`, status: 302 } })
+    expect(await wire.json()).toEqual({ redirect: { to: '/login?next=%2Fapp%2Fdash', status: 302 } })
     const full = await get(server, '/app/dash')
-    expect(full.headers.get('location')).toBe('/login?next=%2Fapp%2Fdash')
+    expect(full.headers.get('location')).toBe('/app/login?next=%2Fapp%2Fdash')
+  })
+
+  it('under a base: a target outside the base stays absolute, so the client loads it as a document', async () => {
+    const toOutside: Middleware = (ctx) =>
+      ctx.url.pathname === '/app/open' ? Response.redirect(new URL('/login', ctx.url), 302) : undefined
+    const wire = await get(makeServer([toOutside], '/app/'), dataUrl('/open', '/app'))
+    expect(await wire.json()).toEqual({ redirect: { to: `${ORIGIN}/login`, status: 302 } })
   })
 
   it('under a base: a same-origin target inside the base becomes a base-less router path', async () => {

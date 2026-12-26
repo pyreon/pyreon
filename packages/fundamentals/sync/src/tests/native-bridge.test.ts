@@ -14,7 +14,7 @@ describe('native sync bridge (JS side of the native host contract)', () => {
     off()
     host.set('doc', 'title', 'After') // no more callbacks after unsubscribe
     expect(seen).toEqual([undefined, 'Hello'])
-    host.destroy()
+    host.dispose()
   })
 
   it('two observers over one map share the dispatcher — unsubscribing one leaves the other live', () => {
@@ -34,7 +34,7 @@ describe('native sync bridge (JS side of the native host contract)', () => {
     expect(k1Seen).toEqual([undefined]) // unsubscribed key stays silent
 
     off2()
-    host.destroy()
+    host.dispose()
   })
 
   it('with a url: opens a transport and destroy() tears it down', () => {
@@ -53,7 +53,7 @@ describe('native sync bridge (JS side of the native host contract)', () => {
     const host = createNativeSyncHost({ actor: 'device-2', url: 'ws://relay', WebSocketImpl: FakeWS })
     host.set('doc', 'k', 'v') // engine still works locally with a transport attached
     expect(host.has('doc', 'k')).toBe(true)
-    host.destroy()
+    host.dispose()
     expect(closed).toBe(true) // transport.disconnect() → ws.close()
   })
 })

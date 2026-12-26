@@ -156,8 +156,8 @@ describe('FakeCrdtDoc — transactions + observers', () => {
     const map = doc.getMap('m')
     const obs = vi.fn()
     map.observe(obs)
-    doc.destroy()
-    doc.destroy() // idempotent — no throw
+    doc.dispose()
+    doc.dispose() // idempotent — no throw
     doc.transact(() => map.set('a', 1)) // no-op after destroy
     expect(obs).not.toHaveBeenCalled()
   })

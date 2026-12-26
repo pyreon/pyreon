@@ -20,20 +20,25 @@ export type SuspenseMount = (child: VNodeChild, parent: Node, anchor: Node | nul
  * such a pending tree mounted off-screen; this does the same.
  *
  * `start`/`end` delimit everything the `<Suspense>` rendered. While the boundary
- * has pending loads the nodes between them are MOVED into a detached fragment
+ * has pending loads the nodes between them are MOVED into a detached element
  * (still mounted, still reactive — every Pyreon boundary resolves its live
  * parent through its own marker) and the fallback is mounted in their place;
  * when the last load settles, the fallback goes and the same nodes move back.
  * No descendant is torn down, so nothing is lost and nothing runs twice.
+ *
+ * What it returns ends the boundary, and with it what it is given: the cleanup
+ * of the content.
  */
 export function attachSuspenseBoundary(
   boundary: SuspenseBoundary,
   start: Comment,
   end: Comment,
   mount: SuspenseMount,
-): Cleanup {
+): (endContent?: Cleanup) => void {
   const owner = getContextOwner()
-  let offscreen: DocumentFragment | null = null
+  // An element, not a fragment: the renderer takes a fragment for nodes that
+  // are already gone, and content replaced while off-screen came back twice.
+  let offscreen: Element | null = null
   let fallbackCleanup: Cleanup | null = null
 
   const e = effect(() => {
@@ -42,13 +47,12 @@ export function attachSuspenseBoundary(
       const parent = end.parentNode
       if (parent === null) return
       if (pending && offscreen === null) {
-        const frag = document.createDocumentFragment()
-        for (let n = start.nextSibling; n !== null && n !== end; ) {
-          const next: ChildNode | null = n.nextSibling
-          frag.appendChild(n)
-          n = next
+        offscreen = holderFor(parent)
+        // Read anew for each node: a custom element may move its neighbours when
+        // it is taken out of the page or put back.
+        for (let node = start.nextSibling; node !== null && node !== end; node = start.nextSibling) {
+          offscreen.appendChild(node)
         }
-        offscreen = frag
         // Bracketed and removed explicitly: `mount` may hand back a no-op
         // remover for nodes it expects a freshly-built parent to take with it
         // (`_elementDepth`), and this parent outlives the fallback.
@@ -67,20 +71,35 @@ export function attachSuspenseBoundary(
       } else if (!pending && offscreen !== null) {
         fallbackCleanup?.()
         fallbackCleanup = null
-        parent.insertBefore(offscreen, end)
+        while (offscreen.firstChild) parent.insertBefore(offscreen.firstChild, end)
         offscreen = null
       }
     })
   })
 
-  return () => {
+  return (endContent) => {
+    // First, or content that ends would be put back: the last one in it that waits is gone then.
     e.dispose()
+    // Before the fallback, whose cleanup may write what the content reads. Content
+    // still off-screen resolves its live parent; only the delimiters are ours.
+    endContent?.()
     fallbackCleanup?.()
     fallbackCleanup = null
-    // Content still off-screen is torn down by the subtree's own cleanup (it
-    // resolves its live parent — the fragment); only the delimiters are ours.
     offscreen = null
     start.parentNode?.removeChild(start)
     end.parentNode?.removeChild(end)
   }
+}
+
+/**
+ * Where the content of `parent` waits. What is created in it meanwhile takes its
+ * namespace from it, so SVG and MathML wait in a copy of their own parent. HTML
+ * takes a `div`: a copy of a custom element would start a second one.
+ */
+function holderFor(parent: Node): Element {
+  const ns = (parent as Element).namespaceURI
+
+  return ns && !ns.endsWith('xhtml')
+    ? (parent.cloneNode() as Element)
+    : (parent.ownerDocument as Document).createElement('div')
 }

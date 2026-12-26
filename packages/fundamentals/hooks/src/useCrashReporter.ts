@@ -1,4 +1,5 @@
-import { isClient, signal } from '@pyreon/reactivity'
+import { isClient, signal, type Signal } from '@pyreon/reactivity'
+import { _claimUserData, _holdsInstance, _lasting, _localStorage, _removeUserKey, type Holder } from '@pyreon/reactivity/internal'
 import { onHookCleanup } from './lifecycle'
 
 /**
@@ -7,19 +8,17 @@ import { onHookCleanup } from './lifecycle'
  * `mutableStateOf`) so ONE shared source reads the same value on web + iOS +
  * Android.
  *
- * Getters over signals, not plain values: a component body runs ONCE, so
- * returning `{ hadCrash: hadCrash() }` would freeze at the mount value. The
- * getters re-read the signal at each access — exactly how the native
- * reactive fields behave (the useAuth pattern).
+ * Both fields are accessors: a component body runs ONCE, so a plain value
+ * would freeze at the mount value.
  */
 export interface UseCrashReporterResult {
   /**
    * The PREVIOUS session's crash report as a JSON string (`''` when none) —
    * a {@link CrashReport} object, the same shape on web, iOS and Android.
    */
-  readonly lastCrash: string
+  lastCrash: () => string
   /** True once THIS session found a persisted report from the last one. */
-  readonly hadCrash: boolean
+  hadCrash: () => boolean
   /** Manual capture — caught errors, assertion failures. Persists + forwards. */
   recordError(message: string): void
   /** Ring-buffered context attached to the next report (capped at 32). */
@@ -35,6 +34,8 @@ export interface UseCrashReporterResult {
 }
 
 const KEY = 'pyreon.crash.last'
+/** A report quotes messages and breadcrumbs of the user it happened to: a sign-out deletes it. */
+const ENTRY = ['key', KEY] as const
 
 /**
  * The report every platform persists (and `lastCrash` / the transport
@@ -83,16 +84,20 @@ export interface CrashReport {
  * ```tsx
  * const crash = useCrashReporter()
  * onMount(() => crash.start())
- * <Show when={() => crash.hadCrash}>
+ * <Show when={crash.hadCrash}>
  *   <Banner>We're sorry — the app crashed last time.</Banner>
  * </Show>
  * ```
  */
 export function useCrashReporter(): UseCrashReporterResult {
-  const lastCrash = signal('')
-  const hadCrash = signal(false)
-  const breadcrumbs: string[] = []
+  return _lasting(useCrashReporter, null, makeCrashReporter)
+}
+
+function makeCrashReporter(): UseCrashReporterResult {
+  const about: AboutUser = { lastCrash: signal(''), hadCrash: signal(false), breadcrumbs: [] }
   let started = false
+  let stop: (() => void) | undefined
+  onHookCleanup(() => stop?.())
 
   const persist = (message: string, stack: string): void => {
     if (!isClient) return
@@ -100,37 +105,34 @@ export function useCrashReporter(): UseCrashReporterResult {
       platform: 'web',
       message,
       stack,
-      breadcrumbs: [...breadcrumbs],
+      breadcrumbs: [...about.breadcrumbs],
       timestamp: new Date().toISOString(),
     }
     try {
-      window.localStorage.setItem(KEY, JSON.stringify(report))
+      const store = window.localStorage
+      _claimUserData(store, _localStorage(), ENTRY, () => _removeUserKey(store, KEY), () => store.setItem(KEY, JSON.stringify(report)))
     } catch {
       /* quota / disabled storage — a crash reporter must never itself throw */
     }
   }
 
-  return {
-    get lastCrash() {
-      return lastCrash()
-    },
-    get hadCrash() {
-      return hadCrash()
-    },
+  const crash: UseCrashReporterResult = {
+    lastCrash: about.lastCrash,
+    hadCrash: about.hadCrash,
     recordError(message: string) {
       persist(message, new Error(message).stack ?? '')
       _transport?.(message)
     },
     breadcrumb(message: string) {
-      breadcrumbs.push(message)
-      if (breadcrumbs.length > 32) breadcrumbs.shift()
+      about.breadcrumbs.push(message)
+      if (about.breadcrumbs.length > 32) about.breadcrumbs.shift()
     },
     clear() {
-      lastCrash.set('')
-      hadCrash.set(false)
+      about.lastCrash.set('')
+      about.hadCrash.set(false)
       if (isClient) {
         try {
-          window.localStorage.removeItem(KEY)
+          _removeUserKey(window.localStorage, KEY)
         } catch {
           /* ignore */
         }
@@ -143,10 +145,11 @@ export function useCrashReporter(): UseCrashReporterResult {
       // app decides via clear()), so a transport wired one load late still
       // sees it. Mirrors the native rehydrate.
       try {
-        const raw = window.localStorage.getItem(KEY)
+        const store = window.localStorage
+        const raw = _claimUserData(store, _localStorage(), ENTRY, () => _removeUserKey(store, KEY)) && store.getItem(KEY)
         if (raw) {
-          lastCrash.set(raw)
-          hadCrash.set(true)
+          about.lastCrash.set(raw)
+          about.hadCrash.set(true)
           _transport?.(raw)
         }
       } catch {
@@ -161,12 +164,28 @@ export function useCrashReporter(): UseCrashReporterResult {
       }
       window.addEventListener('error', onError)
       window.addEventListener('unhandledrejection', onRejection)
-      onHookCleanup(() => {
+      stop = () => {
         window.removeEventListener('error', onError)
         window.removeEventListener('unhandledrejection', onRejection)
-      })
+      }
     },
   }
+  _holdsInstance(about, forget)
+
+  return crash
+}
+
+/** What a report says about the user. Every function of `useCrashReporter` closes over it. */
+interface AboutUser {
+  readonly lastCrash: Signal<string>
+  readonly hadCrash: Signal<boolean>
+  readonly breadcrumbs: string[]
+}
+
+const forget: Holder<AboutUser> = (_kit, about) => {
+  about.breadcrumbs.length = 0
+  about.lastCrash.set('')
+  about.hadCrash.set(false)
 }
 
 let _transport: ((report: string) => void) | undefined

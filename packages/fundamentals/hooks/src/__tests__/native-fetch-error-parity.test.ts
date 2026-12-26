@@ -22,7 +22,7 @@ describe('useFetch error parity corpus — the web behaviour', () => {
       globalThis.fetch = vi.fn(async () => new Response('{"message":"not read"}', { status: c.status }))
       const r = useFetch<unknown>(c.url)
       await settle()
-      expect(r.isPending()).toBe(false)
+      expect(r.pending()).toBe(false)
       expect(r.data()).toBeUndefined()
       expect(r.error()).toBeInstanceOf(Error)
       expect((r.error() as Error).message).toBe(c.message)

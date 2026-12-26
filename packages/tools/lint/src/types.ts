@@ -410,6 +410,12 @@ export interface LintResult {
   totalInfos: number
   /** Config-level diagnostics (malformed rule options, etc.). */
   configDiagnostics: ConfigDiagnostic[]
+  /**
+   * The folders with code that the run left out because their name says build
+   * output, like `lib/`, relative to the working directory. Pass one as a path
+   * to lint it.
+   */
+  skipped?: string[] | undefined
 }
 
 // ── Lint Options ────────────────────────────────────────────────────────────

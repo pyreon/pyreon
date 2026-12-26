@@ -128,7 +128,7 @@ describe('TransitionGroup — items + render variants', () => {
       h(TransitionGroup, {
         name: 'list',
         items: () => [] as string[],
-        keyFn: (_item: string, i: number) => i,
+        by: (_item: string, i: number) => i,
         render: (item: string) => h('div', { class: 'item' }, String(item)),
       }),
       root,
@@ -143,7 +143,7 @@ describe('TransitionGroup — items + render variants', () => {
       h(TransitionGroup, {
         name: 'list',
         items: () => ['A', 'B', 'C'],
-        keyFn: (item: string) => item,
+        by: (item: string) => item,
         render: (item: string) => h('div', { class: 'item' }, item),
       }),
       root,
@@ -159,7 +159,7 @@ describe('TransitionGroup — items + render variants', () => {
         name: 'list',
         tag: 'ul',
         items: () => ['A', 'B'],
-        keyFn: (item: string) => item,
+        by: (item: string) => item,
         render: (item: string) => h('li', null, item),
       }),
       root,
@@ -175,7 +175,7 @@ describe('TransitionGroup — items + render variants', () => {
       h(TransitionGroup, {
         name: 'list',
         items: () => items(),
-        keyFn: (item: string) => item,
+        by: (item: string) => item,
         render: (item: string) => h('div', { class: 'dyn-item' }, item),
       }),
       root,

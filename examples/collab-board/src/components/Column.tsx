@@ -1,5 +1,6 @@
 import { For } from '@pyreon/core'
 import { useSortable } from '@pyreon/dnd'
+import { computed } from '@pyreon/reactivity'
 import type { SyncedList } from '@pyreon/sync/yjs'
 import { type Card, type ColumnId, COLUMN_LABELS, newCardId } from '../sync/board-doc'
 
@@ -31,6 +32,10 @@ interface ColumnProps {
  */
 export function Column(props: ColumnProps) {
   const cards = props.cards
+
+  // `<For>` builds a row once per card id. An edit replaces the card under the
+  // same id, so a row reads its title and label from here, not from its item.
+  const byId = computed(() => new Map(cards().map((c) => [c.id, c])))
 
   const sortable = useSortable<Card>({
     items: () => cards(),
@@ -79,9 +84,9 @@ export function Column(props: ColumnProps) {
                 sortable.overId() === card.id ? (sortable.overEdge() ?? '') : ''
               }
             >
-              <span class="card-label" data-label={card.label} />
+              <span class="card-label" data-label={byId().get(card.id)?.label} />
               <span class="card-title" onClick={() => props.onOpen(card.id)}>
-                {card.title}
+                {byId().get(card.id)?.title}
               </span>
               {() =>
                 props.isLast ? null : (

@@ -19,7 +19,9 @@
  */
 import { For, Fragment, h } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
+import { afterEach, vi } from 'vitest'
 import { mount } from '../index'
+import { limitMoves } from './_row-end-cases'
 
 interface Item {
   id: number
@@ -122,5 +124,123 @@ describe('mountKeyedList — multi-node entry range moves', () => {
     ids.set([3, 5, 1, 4, 2])
     expect(domText(container)).toBe(expectedText([3, 5, 1, 4, 2]))
     cleanup()
+  })
+})
+
+describe('a row that ends in a value which was text first', () => {
+  afterEach(() => void vi.restoreAllMocks())
+
+  it('still moves when the value is text again', () => {
+    limitMoves()
+    const text = signal(true)
+    const ids = signal([1, 2, 3])
+    // Its setup makes an element of the text in front of it while the row is mounted.
+    const ShowElement = () => {
+      text.set(false)
+
+      return null
+    }
+    const row = (id: number) => {
+      text.set(true)
+
+      return h(Fragment, null, () => (text() ? `t${id} ` : h('b', null, `b${id} `)), h(ShowElement, null))
+    }
+    const container = document.createElement('div')
+    const stop = mount(h('p', null, h(For, { each: ids, by: (id: number) => id, children: row }), 'z'), container)
+    expect(container.textContent).toBe('b1 b2 b3 z')
+    text.set(true)
+    expect(container.textContent).toBe('t1 t2 t3 z')
+    ids.set([3, 1, 2])
+    expect(container.textContent).toBe('t3 t1 t2 z')
+    stop()
+    expect(container.innerHTML).toBe('')
+  })
+})
+
+describe('a row whose last node is gone', () => {
+  afterEach(() => void vi.restoreAllMocks())
+
+  /** Rows that end in text, so each has a comment at its end. Other code spoils the row that moves then. */
+  const reorderAfter = (order: number[], spoil: (start: Comment, end: Comment) => void) => {
+    limitMoves()
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const ids = signal([1, 2, 3, 4, 5, 6, 7, 8, 9])
+    const container = document.createElement('div')
+    const stop = mount(
+      h('p', null, h(For, { each: ids, by: (id: number) => id, children: (id: number) => h(Fragment, null, h('b', null, id), ' ') }), 'z'),
+      container,
+    )
+    const b = container.querySelectorAll('b')[order[0] === 9 ? 8 : 0]!
+    spoil(b.previousSibling as Comment, b.nextSibling!.nextSibling as Comment)
+    ids.set(order)
+    const said = errors.mock.calls.flat().map(String).join()
+    const text = container.textContent ?? ''
+    stop()
+
+    return { said, text }
+  }
+
+  it.each([
+    ['one row forward', [2, 3, 4, 5, 6, 7, 8, 9, 1]],
+    ['one row back', [9, 1, 2, 3, 4, 5, 6, 7, 8]],
+    ['all rows', [9, 8, 7, 6, 5, 4, 3, 2, 1]],
+    ['two rows', [9, 2, 3, 4, 5, 6, 7, 8, 1]],
+  ])('is an error that names the cause, and no row has moved: %s', (_what, order) => {
+    const { said, text } = reorderAfter(order, (_start, end) => end.remove())
+    expect(said).toContain('[Pyreon] A list cannot move one of its rows')
+    expect(text.replace(/ /g, '')).toBe('123456789z')
+  })
+
+  it('does not go on forever when other code moved it to the front', () => {
+    const { said, text } = reorderAfter([2, 3, 4, 5, 6, 7, 8, 9, 1], (start, end) => start.before(end))
+    expect(said).toContain('[Pyreon] A list cannot move one of its rows')
+    expect(text).toHaveLength('1 2 3 4 5 6 7 8 9 z'.length)
+  })
+
+  it('the next change shows the right rows again', () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const ids = signal([1, 2, 3, 4, 5])
+    const container = document.createElement('div')
+    const stop = mount(
+      h(For, { each: ids, by: (id: number) => id, children: (id: number) => h(Fragment, null, h('b', null, id), ' ') }),
+      container,
+    )
+    const shown = () => container.textContent?.trim()
+    container.querySelector('b')!.nextSibling!.nextSibling!.remove()
+
+    // Row 1 cannot move. By then row 6 is there and row 5 is gone.
+    ids.set([2, 6, 3, 4, 1])
+    expect(errors).toHaveBeenCalled()
+    ids.set([1, 2, 3, 4, 5])
+    expect(shown()).toBe('1 2 3 4 5')
+    ids.set([5, 4, 3, 2, 1])
+    expect(shown()).toBe('5 4 3 2 1')
+    stop()
+    expect(shown()).toBe('')
+  })
+})
+
+describe('a row whose function throws', () => {
+  afterEach(() => void vi.restoreAllMocks())
+
+  it.each([
+    ['at the first render', [], [1, 2, 0]],
+    ['in an update', [1, 2], [1, 3, 0, 2]],
+  ])('leaves no other row behind: %s', (_what, first, broken) => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const ids = signal<number[]>(first)
+    const container = document.createElement('div')
+    const row = (id: number) => {
+      if (id === 0) throw new Error('no row')
+
+      return h('b', null, id)
+    }
+    const stop = mount(h(For, { each: ids, by: (id: number) => id, children: row }), container)
+    ids.set(broken)
+    expect(errors).toHaveBeenCalled()
+    ids.set([1, 2])
+    expect(container.textContent).toBe('12')
+    stop()
+    expect(container.textContent).toBe('')
   })
 })

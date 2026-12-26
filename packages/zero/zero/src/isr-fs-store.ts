@@ -1,7 +1,7 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { ISRCacheEntry, ISRStore } from './isr'
+import type { ISRCacheEntry, ISRStore } from './isr-store'
 
 // Server-only: exported from `@pyreon/zero/server`, never from the edge entry
 // or the client-safe main entry (`node:*` imports).
@@ -154,11 +154,12 @@ class FsIndex {
   }
 }
 
-let tmpSeq = 0
-
-/** tmp + rename: a crash mid-write never leaves a torn file in place. */
+/**
+ * tmp + rename: a crash mid-write never leaves a torn file in place. The name
+ * is random: containers that share the folder can have the same process id.
+ */
 async function writeAtomic(dir: string, path: string, data: string): Promise<void> {
-  const tmp = `${path}.${process.pid}-${tmpSeq++}${TMP_SUFFIX}`
+  const tmp = `${path}.${randomUUID()}${TMP_SUFFIX}`
   try {
     await mkdir(dir, { recursive: true })
     await writeFile(tmp, data, 'utf-8')

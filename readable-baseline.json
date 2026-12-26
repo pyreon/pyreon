@@ -2527,7 +2527,6 @@
     "packages/ui-system/rocketstyle/src/context/localContext.ts": {"pyreon/padding-before-return":1,"pyreon/padding-between-declarations":1},
     "packages/ui-system/rocketstyle/src/hoc/rocketstyleAttrsHoc.ts": {"pyreon/padding-before-return":6},
     "packages/ui-system/rocketstyle/src/native-plugin/emit-rocketstyle.ts": {"pyreon/padding-before-return":2},
-    "packages/ui-system/rocketstyle/src/native-plugin/parse-rocketstyle.ts": {"pyreon/padding-before-return":12},
     "packages/ui-system/rocketstyle/src/native-plugin/plugin.ts": {"pyreon/padding-before-return":2},
     "packages/ui-system/rocketstyle/src/native-plugin/recognize.ts": {"pyreon/padding-before-return":12,"pyreon/padding-between-declarations":3},
     "packages/ui-system/rocketstyle/src/native-plugin/style-fidelity.ts": {"pyreon/padding-before-return":4},
@@ -2555,7 +2554,6 @@
     "packages/ui-system/styler/src/forward.ts": {"pyreon/padding-before-return":3},
     "packages/ui-system/styler/src/globalStyle.ts": {"pyreon/padding-before-return":1},
     "packages/ui-system/styler/src/hash.ts": {"pyreon/padding-before-return":1},
-    "packages/ui-system/styler/src/native-plugin/parse-styled.ts": {"pyreon/padding-before-return":10},
     "packages/ui-system/styler/src/native-plugin/plugin.ts": {"pyreon/padding-before-return":1},
     "packages/ui-system/styler/src/native-plugin/recognize.ts": {"pyreon/padding-before-return":4},
     "packages/ui-system/styler/src/resolve.ts": {"pyreon/padding-before-return":4},
@@ -2962,7 +2960,6 @@
     "packages/zero/zero/src/theme.tsx": {"pyreon/padding-before-return":1},
     "packages/zero/zero/src/utils/signed-cookie.ts": {"pyreon/padding-before-return":5},
     "packages/zero/zero/src/utils/use-intersection-observer.ts": {"pyreon/padding-before-return":1},
-    "packages/zero/zero/src/vercel-revalidate-handler.ts": {"pyreon/padding-before-return":1},
     "packages/zero/zero/src/vite-plugin.ts": {"pyreon/padding-before-return":19,"pyreon/padding-between-declarations":1},
     "packages/zero/zero/src/web-vitals.ts": {"pyreon/padding-before-return":2}
   }

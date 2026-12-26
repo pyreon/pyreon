@@ -528,6 +528,19 @@ describe('fontPlugin — self-hosted fonts under a base', () => {
     expect(html).not.toMatch(/["(]\/assets\/fonts\//)
   })
 
+  it('a local font from public/ gets the base once; a full URL stays', async () => {
+    const { fontPlugin } = await import('../font')
+    const plugin = fontPlugin({
+      local: ['/fonts/own.woff2', '/docs/fonts/by-hand.woff2', 'https://cdn.example.com/far.woff2', '//cdn.example.com/near.woff2'].map((src) => ({ family: 'Own', src })),
+    }) as any
+    plugin.configResolved({ command: 'build', root: '/', base: '/docs/' })
+    const html = plugin.transformIndexHtml('<html><head></head><body></body></html>') as string
+    const expected = ['/docs/fonts/own.woff2', '/docs/fonts/by-hand.woff2', 'https://cdn.example.com/far.woff2', '//cdn.example.com/near.woff2']
+
+    expect([...html.matchAll(/href="([^"]+)"/g)].map((m) => m[1])).toEqual(expected)
+    expect([...html.matchAll(/url\("([^"]+)"\)/g)].map((m) => m[1])).toEqual(expected)
+  })
+
   it('leaves root-relative URLs alone for the default base', async () => {
     const html = await renderHead('/')
     expect(html).toContain('url(/assets/fonts/inter-abc.woff2)')

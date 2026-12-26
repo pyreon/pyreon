@@ -30,9 +30,10 @@ See [Multiplatform](/docs/multiplatform) for the capability matrix and [Multipla
 - splitProps / mergeProps / removeUndefinedProps — reactivity-preserving props utilities
 - cx() — class value combiner (strings, objects, arrays, nested)
 - createUniqueId — hydration-stable unique ID generation (per-request on the server, one namespace per island)
-- Async — pending/error/empty/data over any structural AsyncLike source (query results, http resources, hand-rolled)
+- Async — pending/error/empty/data over any structural AsyncLike source (query results or your own)
 - use() — compose element directives (plain (el) =&gt; cleanup | void functions) into a single ref callback
 - elementRef() — one value that is both a ref and the () =&gt; T | null accessor element-consuming hooks take
+- UserScope — the part of the page that belongs to the signed-in user: leaves while a sign-out clears, and follows a sign-out in another tab
 
 ## Complete example
 
@@ -76,11 +77,11 @@ const Page = (props: { items: { id: number; name: string }[]; loggedIn: () => bo
 )
 
 // Props utilities — preserve reactivity
-const Button = (props: { class?: string; size?: string; onClick: () => void; children: any }) => {
-  const [local, rest] = splitProps(props, ["class", "size"])
+const Button = (props: { class?: string; size?: string; onClick: () => void; children?: any }) => {
+  const [local, rest] = splitProps(props, ["class", "size", "children"])
   const merged = mergeProps({ size: "md" }, local)
   const id = createUniqueId()
-  return <button id={id} {...rest} class={cx(["btn", `btn-${merged.size}`, local.class])} />
+  return <button id={id} class={cx(["btn", `btn-${merged.size}`, local.class])} {...rest}>{local.children}</button>
 }
 
 // Code splitting
@@ -96,7 +97,7 @@ import type { AsyncLike, Directive } from "@pyreon/core"
 declare const todos: AsyncLike<{ id: number; title: string }[]>
 const TodoList = () => (
   <Async of={todos} empty="No todos yet." error={(e) => <p>{String(e)}</p>}>
-    {(rows) => <ul>{rows.map(r => <li>{r.title}</li>)}</ul>}
+    {(rows) => <ul><For each={rows} by={(r) => r.id}>{(r) => <li>{r.title}</li>}</For></ul>}
   </Async>
 )
 
@@ -113,7 +114,7 @@ const Popover = (props: { close: () => void }) => (
 // elementRef — one value that is both the ref AND the () => T | null accessor
 const Card = () => {
   const cardEl = elementRef<HTMLDivElement>()
-  onMount(() => cardEl()?.focus())
+  onMount(() => queueMicrotask(() => cardEl()?.focus()))  // one microtask later the card is in the page
   return <div ref={cardEl} tabIndex={0} />
 }
 ```
@@ -124,7 +125,7 @@ const Card = () => {
 | --- | --- | --- |
 | [`h`](#h-function) | function | Create a VNode from a component function, HTML tag string, or symbol (Fragment, Portal). |
 | [`Fragment`](#fragment-constant) | constant | Symbol used as the type for fragment VNodes that group children without producing a wrapper DOM element. |
-| [`onMount`](#onmount-function) | function | Register a callback that runs after the component mounts into the DOM. |
+| [`onMount`](#onmount-function) | function | Register a callback that runs once, in the browser, when the elements of the component exist. |
 | [`onUnmount`](#onunmount-function) | function | Register a callback that runs when the component is removed from the DOM. |
 | [`onUpdate`](#onupdate-function) | function | Register a callback that runs after the component updates (reactive dependencies change and DOM patches complete). |
 | [`onErrorCaptured`](#onerrorcaptured-function) | function | Register an error handler that captures errors thrown by descendant components. |
@@ -133,7 +134,7 @@ const Card = () => {
 | [`provide`](#provide-function) | function | Push a context value for all descendant components. |
 | [`useContext`](#usecontext-function) | function | Read the nearest provided value for a context. |
 | [`Show`](#show-component) | component | Reactive conditional rendering. |
-| [`Async`](#async-component) | component | Renders one of pending / error / empty / data from any async-shaped source, replacing the hand-written guard chain at a… |
+| [`Async`](#async-component) | component | Shows an async source: `pending` until it has data, `error` when it failed without data, `empty` when there is nothing… |
 | [`use`](#use-function) | function | Composes element behaviours into a single ref. |
 | [`Switch`](#switch-component) | component | Multi-branch conditional rendering. |
 | [`Match`](#match-component) | component | A branch inside a `<Switch>`. |
@@ -146,15 +147,16 @@ const Card = () => {
 | [`useControllableState`](#usecontrollablestate-function) | function | The controlled/uncontrolled state pattern, as one primitive. |
 | [`lockScroll`](#lockscroll-function) | function | The ONE scroll lock every package shares. |
 | [`useColorMode`](#usecolormode-function) | function | The framework-wide light/dark mode, as an accessor — the ONE source every package reads, so `<PyreonUI>`, charts, flow… |
+| [`useLocaleSource`](#uselocalesource-function) | function | The locale and time zone in scope, one source for every package that reads them (`@pyreon/ambient`, and through it… |
 | [`splitProps`](#splitprops-function) | function | Split a props object into two parts: the picked keys and the rest. |
 | [`mergeProps`](#mergeprops-function) | function | Merge multiple props objects with last-source-wins semantics. |
 | [`removeUndefinedProps`](#removeundefinedprops-function) | function | Copy a props object, dropping keys whose DATA value is exactly `undefined` while preserving every getter-shaped… |
 | [`createUniqueId`](#createuniqueid-function) | function | Generate a unique string ID ("pyreon-1", "pyreon-2", ...) that is consistent between server and client when called in… |
-| [`Portal`](#portal-component) | component | Render children into a DOM element outside the component tree (typically `document.body`). |
+| [`Portal`](#portal-component) | component | Render children into a DOM element outside the component tree: `document.body`, or the `target` you pass (an element or… |
 | [`mapArray`](#maparray-function) | function | Low-level reactive array mapping used internally by `<For>`. |
 | [`createRef`](#createref-function) | function | Create a mutable ref object (`{ current: T \| null }`) for holding DOM element references. |
 | [`elementRef`](#elementref-function) | function | A single value that is BOTH a ref and the `() => T \| null` accessor element-consuming hooks take (`useElementSize`,… |
-| [`nativeCompat`](#nativecompat-function) | function | Mark a Pyreon framework component as "self-managing" so compat layers (`@pyreon/{react,preact,vue,solid}-compat`) skip… |
+| [`nativeCompat`](#nativecompat-function) | function | Mark a Pyreon component as "self-managing" so compat layers (`@pyreon/{react,preact,vue,solid,svelte}-compat`) skip… |
 | [`Defer`](#defer-component) | component | Client-side lazy-load a chunk on ONE of three triggers (exactly one is provided): `when` loads once the condition… |
 | [`registerErrorHandler / reportError`](#registererrorhandler-reporterror-function) | function | `registerErrorHandler` is the telemetry hook for Sentry/Datadog/custom error reporting — called whenever a component… |
 | [`isClient / isServer`](#isclient-isserver-constant) | constant | Re-exported from `@pyreon/reactivity` for convenience — `isServer = typeof document === 'undefined'`, `isClient` its… |
@@ -165,6 +167,7 @@ const Card = () => {
 | [`state / state.raw / state.from`](#state-stateraw-statefrom-function-experimental) | function | Plain Mode (experimental subpath `@pyreon/core/plain`): declare reactive state you read and assign like a variable. |
 | [`derived / derived.from`](#derived-derivedfrom-function-experimental) | function | Plain Mode (experimental subpath `@pyreon/core/plain`): a value derived from state, read like a variable. |
 | [`signalOf`](#signalof-function-experimental) | function | Plain Mode (experimental subpath `@pyreon/core/plain`): the underlying signal of a plain `state` / `derived` binding,… |
+| [`UserScope`](#userscope-component) | component | The part of the page that belongs to the signed-in user. |
 
 ## API
 
@@ -199,10 +202,10 @@ const vnode = h("div", { class: "container" },
 ### `Fragment` `constant`
 
 ```ts
-Fragment: symbol
+Fragment: symbol, also a JSX tag that takes `key` and `children`
 ```
 
-Symbol used as the type for fragment VNodes that group children without producing a wrapper DOM element. In JSX, `<>...</>` compiles to `h(Fragment, null, ...)`. Useful when a component needs to return multiple sibling elements.
+Symbol used as the type for fragment VNodes that group children without producing a wrapper DOM element. In JSX, `<>...</>` compiles to `h(Fragment, null, ...)`. Useful when a component needs to return multiple sibling elements. Write `<Fragment key={id}>` when the group needs a key, because `<>` cannot take one.
 
 **Example**
 
@@ -212,6 +215,14 @@ Symbol used as the type for fragment VNodes that group children without producin
   <h1>Title</h1>
   <p>Content</p>
 </>
+
+// With a key, inside a list:
+{terms.map((term) => (
+  <Fragment key={term.id}>
+    <dt>{term.name}</dt>
+    <dd>{term.meaning}</dd>
+  </Fragment>
+))}
 
 // h() API:
 h(Fragment, null, h("h1", null, "Title"), h("p", null, "Content"))
@@ -227,7 +238,7 @@ h(Fragment, null, h("h1", null, "Title"), h("p", null, "Content"))
 onMount(fn: () => CleanupFn | void): void
 ```
 
-Register a callback that runs after the component mounts into the DOM. The callback can optionally return a cleanup function that runs on unmount — this is the idiomatic pattern for event listeners, timers, and subscriptions. Must be called during component setup (the synchronous function body), not inside effects or async callbacks.
+Register a callback that runs once, in the browser, when the elements of the component exist. Its parent may not have inserted them into the page yet, so focus and measure one microtask later. The callback can optionally return a cleanup function that runs on unmount — this is the idiomatic pattern for event listeners, timers, and subscriptions. Must be called during component setup (the synchronous function body), not inside effects or async callbacks.
 
 **Example**
 
@@ -249,7 +260,7 @@ const Timer = () => {
 - Forgetting cleanup: `onMount(() => { const id = setInterval(...) })` leaks the interval. Return cleanup: `return () => clearInterval(id)`
 - Using `onMount` + separate `onUnmount` for paired setup/teardown — prefer returning cleanup from `onMount` instead
 - Calling `onMount` inside an `effect()` or async callback — it only works during synchronous component setup
-- Accessing DOM refs before mount — the callback runs AFTER mount, which is the right place for DOM measurements
+- Focusing or measuring directly in `onMount`: the element may not be in the page yet, so `focus()` does nothing and its size is 0. Do it one microtask later: `onMount(() => queueMicrotask(() => ref.current?.focus()))`
 
 **See also:** `onUnmount` · `onUpdate`
 
@@ -437,7 +448,7 @@ const getMode = useContext(ModeCtx)    // reactive: returns () => T
 <Show when={condition} fallback={alternative}>{children}</Show>
 ```
 
-Reactive conditional rendering. Mounts children when `when` is truthy, unmounts and shows `fallback` when falsy. On a re-run that keeps the truthiness, one or several compiled-template children are kept (DOM and an input's value survive); a component child, an `h()` child (a self-closing `<input />`) and several children that include one are rebuilt, and `<Switch>` rebuilds its picked branch. A compiled `{cond() ? <A /> : <B />}` / `{() => (cond() ? <A /> : <B />)}` child whose branches the compiler can prove pure to evaluate (lowered to `_cond`) keeps ANY branch, a component included, until the truthiness flips. `when` accepts BOTH a value (`when={true}`, `when={signal()}`) and an accessor (`when={() => signal()}`) — the framework normalizes via `typeof === "function"`. The accessor form is required for true reactivity (the framework re-evaluates it on signal change); a bare `when={signal}` reference works because the compiler's signal auto-call rewrites it to `when={signal()}`.
+Reactive conditional rendering. Mounts children when `when` is truthy, unmounts and shows `fallback` when falsy. On a re-run that keeps the truthiness, one or several compiled-template children are kept (DOM and an input's value survive); a component child, an `h()` child (a self-closing `<input />`) and several children that include one are rebuilt. `<Switch>` does the same with its picked branch. A compiled `{cond() ? <A /> : <B />}` / `{() => (cond() ? <A /> : <B />)}` child whose branches the compiler can prove pure to evaluate (lowered to `_cond`) keeps ANY branch, a component included, until the truthiness flips. `when` accepts BOTH a value (`when={true}`, `when={signal()}`) and an accessor (`when={() => signal()}`) — the framework normalizes via `typeof === "function"`. The accessor form is required for true reactivity (the framework re-evaluates it on signal change); a bare `when={signal}` reference works because the compiler's signal auto-call rewrites it to `when={signal()}`.
 
 **Example**
 
@@ -460,33 +471,45 @@ Reactive conditional rendering. Mounts children when `when` is truthy, unmounts 
 ### `Async` `component`
 
 ```ts
-<Async of={source} pending={…} error={(e) => …} empty={…}>{(data) => …}</Async>
+<Async of={source} pending={…} error={(e) => …} empty={…}>{(data) => …}</Async> // or of={[a, b]} with {(a, b) => …}
 ```
 
-Renders one of pending / error / empty / data from any async-shaped source, replacing the hand-written guard chain at a data boundary. The `of` prop is STRUCTURAL, not a dependency: anything exposing `isPending` / `isError` / `error` / `data` accessors satisfies `AsyncLike<T>`, so `@pyreon/query` results, `@pyreon/http` resources and hand-rolled sources all work without `@pyreon/core` importing any of them. Returns a reactive accessor (the same shape `Show` uses), so every branch re-evaluates on source change. `empty` covers BOTH null/undefined data and an empty array — but only when you pass it: an empty array with no `empty` prop is handed to `children` instead, so a list that renders its own empty state keeps working rather than silently vanishing.
+Shows an async source: `pending` until it has data, `error` when it failed without data, `empty` when there is nothing to show, else the content. The content function gets an ACCESSOR per source (`rows()`), is built once, and updates in place when new data arrives, so list rows keep their elements and what was typed in them. Data stays on screen while a reload runs and when it fails; read `error()` of the source to mention that. The accessor never returns null or undefined, and its type says so. `of` also takes an array: the content shows once every source has data, and gets one accessor per source in the same order. `of` is STRUCTURAL: anything with `pending` / `error` / `data` accessors is an `AsyncLike<T>` (`error()` is undefined when nothing failed), so `@pyreon/query` results (`useQueries` too) and hand-rolled sources all work without `@pyreon/core` importing any of them. `empty` covers null/undefined data and an empty array (with several sources: all of them empty arrays). Without `empty`, an empty array goes to the content, so a list that renders its own empty state keeps working, and null/undefined shows nothing. A source that waits for its input, such as a query with `enabled: false`, is pending.
 
 **Example**
 
 ```tsx
-import type { AsyncLike } from '@pyreon/core'
+import { For, type AsyncLike } from '@pyreon/core'
 
-// any source with these four accessors — e.g. a useQuery() result
+// any source with pending(), error() and data(), e.g. a useQuery() result
 declare const todos: AsyncLike<{ id: number; title: string }[]>
+declare const user: AsyncLike<{ name: string }>
 
-<Async of={todos} empty="No todos yet." error={(e) => <p>{String(e)}</p>}>
-  {(rows) => <ul>{rows.map((r) => <li>{r.title}</li>)}</ul>}
+<Async of={todos} pending="Loading…" empty="No todos yet." error={(e) => <p>{String(e)}</p>}>
+  {(rows) => (
+    <ul>
+      <For each={rows} by={(r) => r.id}>{(r) => <li>{r.title}</li>}</For>
+    </ul>
+  )}
+</Async>
+
+// several sources: one accessor each
+<Async of={[user, todos]} error={(e) => <p>{String(e)}</p>}>
+  {(me, rows) => <p>{me().name} has {rows().length} todos</p>}
 </Async>
 ```
 
 **Common mistakes**
 
-- Expecting `<ErrorBoundary>` to catch the source error — it CANNOT. Only a throw during the initial mount is caught; a reactive re-run throws outside its reach, which is exactly the common case (a request that fails after mount). That is why `<Async>` has no rethrowing default: pass `error={(e) => …}` or nothing renders.
-- Omitting `error` and assuming the failure is visible — it renders nothing and warns ONCE in development. In production it is silent.
-- Passing `empty` and expecting it for a non-empty falsy value — `0` and `""` are DATA and reach `children`. Only null/undefined and an empty array are empty.
-- Reaching for `<Async>` to catch a THROWN error — it reads an error off the source, it does not trap exceptions. `<ErrorBoundary>` is still the tool for a component that throws at mount.
-- Assuming `pending` defaults to a spinner or text — it defaults to rendering nothing, deliberately, so the framework never injects English into your UI.
+- Reading the accessor OUTSIDE the JSX of the content: `{(rows) => rows().length > 3 ? <A /> : <B />}` and `{(rows) => { const first = rows()[0]; … }}` run the whole function again on new data and rebuild the content, as any `{() => …}` does. Read it inside the JSX (`<p>{rows().length}</p>`, `<For each={rows} …>`) and only that place updates
+- `rows.map(…)` or `{user.name}`: the parameter is an accessor. Call it (`user().name`), or hand it to `<For each={rows}>` as it is
+- `of={todos.data()}`: `of` takes the source itself, `of={todos}`; development throws and says so
+- Omitting `error`: a failed first load then shows nothing and warns ONCE in development. `<ErrorBoundary>` does not catch it, because the request fails after the mount. Pass `error={(e) => …}`
+- Passing `empty` and expecting it for `0`, `false`, `""`, an array of empty arrays (a week without events, `useQueries` over empty lists) or an object with an empty list inside (`{ pages: [] }` of `useInfiniteQuery`): those are data. Put a `<Show>` with a `fallback` into the content
+- A query with `enabled: false` in `of`: it is pending until it is switched on, so `pending` stays on screen. Wrap it: `<Show when={() => userId() !== null} fallback="Choose a user."><Async …></Show>`
+- Expecting a default for `pending`: it renders nothing, so the framework never puts English into your UI
 
-**See also:** `Show` · `Switch` · `ErrorBoundary` · `Suspense`
+**See also:** `Show` · `For` · `Switch` · `ErrorBoundary` · `Suspense`
 
 ---
 
@@ -664,7 +687,7 @@ Catches render errors thrown by descendant components — the boundary that ENCL
 lazy(loader: () => Promise<{ default: ComponentFn }>): LazyComponent & { preload: () => Promise<void> }
 ```
 
-Wrap a dynamic import for code splitting. Returns a component that integrates with `Suspense` — the parent Suspense boundary shows its fallback until the import resolves. The loader is NOT called by `lazy()` itself: the chunk is requested on first use (the first render, a `Suspense` / SSR / hydration loading check, or `preload()`, which starts it early and returns a promise that settles when the load has). The loaded component is cached after first resolution. A FAILED load is retried: the render that meets the failure throws it (so an `ErrorBoundary` shows its fallback), and the next use — the boundary's `reset()`, a later mount, the next server request — calls the loader again (a chunk a deploy removed keeps failing until the page reloads). A lazy first rendered inside another lazy's chunk starts loading only after that chunk renders — `preload()` it to fetch both at once. Takes no options; `@pyreon/router`'s `lazy(loader, { loading, error })` is a different function for route components. On the SERVER a still-loading lazy is WAITED for like an async component: `renderToStream` resolves it inside the Suspense boundary after flushing the fallback, and `renderToString` renders the loaded content. If the client chunk has not landed when hydration reaches it, the server nodes are KEPT in place and hydrated once it lands (node identity, focus and typed input survive); preloading only makes the page interactive sooner. A lazy mounted while loading renders its component once the chunk lands, with or without a `Suspense`.
+Wrap a dynamic import for code splitting. Returns a component that integrates with `Suspense` — the parent Suspense boundary shows its fallback until the import resolves. The loader is NOT called by `lazy()` itself: the chunk is requested on first use (the first render, a `Suspense` / SSR / hydration loading check, or `preload()`, which starts it early and returns a promise that settles when the load has). The loaded component is cached after first resolution. A FAILED load is retried: the render that meets the failure throws it (so an `ErrorBoundary` shows its fallback), and the next use — the boundary's `reset()`, a later mount, the next server request — calls the loader again (a chunk a deploy removed keeps failing until the page reloads). In the browser every place that waited for a load shares its failure: each shows it, and none of those renders calls the loader again. A lazy first rendered inside another lazy's chunk starts loading only after that chunk renders — `preload()` it to fetch both at once. Takes no options; `@pyreon/router`'s `lazy(loader, { loading, error })` is a different function for route components. On the SERVER a still-loading lazy is WAITED for like an async component: `renderToStream` resolves it inside the Suspense boundary after flushing the fallback, and `renderToString` renders the loaded content. The loader runs outside of the request, because the chunk is loaded once for all requests. If the client chunk has not landed when hydration reaches it, the server nodes are KEPT in place and hydrated once it lands (node identity, focus and typed input survive); preloading only makes the page interactive sooner. A lazy mounted while loading renders its component once the chunk lands, with or without a `Suspense`.
 
 **Example**
 
@@ -746,14 +769,14 @@ The controlled/uncontrolled state pattern, as one primitive. Returns a `[getter,
 **Example**
 
 ```tsx
-const Switch = (props: { checked?: boolean; onChange?: (v: boolean) => void }) => {
-  const [own, rest] = splitProps(props, ["checked", "onChange"])
+const Switch = (props: { checked?: boolean; onChange?: (v: boolean) => void; children?: VNodeChild }) => {
+  const [own, rest] = splitProps(props, ["checked", "onChange", "children"])
   const [checked, setChecked] = useControllableState({
     value: () => own.checked,
     defaultValue: false,
     onChange: own.onChange,
   })
-  return <button {...rest} aria-checked={() => (checked() ? "true" : "false")} onClick={() => setChecked(!checked())} />
+  return <button type="button" role="switch" aria-checked={checked()} onClick={() => setChecked(!checked())} {...rest}>{own.children}</button>
 }
 ```
 
@@ -824,9 +847,43 @@ const Badge = () => {
 - Calling `useColorMode()()` once at setup — it returns an ACCESSOR; read it inside JSX, an effect or a computed so a flip re-renders
 - Adding a separate mode prop to each library component — `<PyreonUI mode>` or `<ColorModeProvider mode>` sets it for everything below; a component that takes its own mode prop should treat it as an override of `useColorMode()`, not the source
 - Reading `matchMedia('(prefers-color-scheme: dark)')` directly — it ignores both an app's pinned mode and the page's declared `color-scheme`
-- Calling it outside component setup — it reads context, so outside a component it returns the system mode, not a provider's
+- Calling it in an event handler, a timer or after an `await` — no component is active there, so it returns the mode of the page and the system, not a provider's (dev warns once); call it in setup and call the accessor in the handler
 
 **See also:** `createReactiveContext` · `provide`
+
+---
+
+### `useLocaleSource` `function`
+
+```ts
+useLocaleSource(): LocaleSource | undefined  // + provideLocaleSource(source)
+```
+
+The locale and time zone in scope, one source for every package that reads them (`@pyreon/ambient`, and through it `@pyreon/format`, `@pyreon/time` and `@pyreon/calendar`). A `LocaleSource` is a set of optional, read-only accessors, `locale` and `timeZone`: it says which locale is in scope, and changing it stays with its owner. Whoever owns the locale provides it with `provideLocaleSource(source)` (zero's i18n routing, `<I18nProvider>` and `@pyreon/ambient`'s `provideLocale` / `provideTimeZone` do); readers treat every field as optional and keep their own default when it is absent, so each package still works alone and none depends on another. `locale` and `timeZone` are checked where they are provided, so every reader gets the same valid value: tags are canonical (`de_DE` reads as `'de-DE'`), a malformed tag reads as `'en'` and an unknown or empty zone as `'UTC'`, with a development warning. A nested provider merges over the outer one: an absent field is inherited. Owner-based on the client and request-scoped on a server: provide the same locale on both sides. Web-only: native apps use the host locale.
+
+**Example**
+
+```tsx
+import { provideLocaleSource, useLocaleSource } from '@pyreon/core'
+import { signal } from '@pyreon/reactivity'
+
+const lang = signal('de')
+// in the component that owns the locale
+provideLocaleSource({ locale: lang })
+
+// anywhere below
+const Price = (props: { value: number }) => {
+  const source = useLocaleSource()
+  return <span>{() => props.value.toLocaleString(source?.locale?.() ?? 'en')}</span>
+}
+```
+
+**Common mistakes**
+
+- Calling `useLocaleSource()` in an event handler — it reads context; capture it in the component setup and call its accessors later
+- Reading `navigator.language` for a value the server also renders — the server cannot see it, so hydration mismatches; provide the locale on both sides and read the source
+
+**See also:** `useColorMode` · `provide`
 
 ---
 
@@ -842,8 +899,8 @@ Split a props object into two parts: the picked keys and the rest. Both halves p
 
 ```tsx
 const Button = (props: { class?: string; onClick: () => void; children: VNodeChild }) => {
-  const [local, rest] = splitProps(props, ["class"])
-  return <button {...rest} class={cx(["btn", local.class])} />
+  const [local, rest] = splitProps(props, ["class", "children"])
+  return <button class={cx(["btn", local.class])} {...rest}>{local.children}</button>
 }
 ```
 
@@ -915,7 +972,7 @@ const merged = mergeProps(defaults, filtered)
 createUniqueId(): string
 ```
 
-Generate a unique string ID ("pyreon-1", "pyreon-2", ...) that is consistent between server and client when called in the same order. Hydration-stable — the server counts per request, so every request restarts at 1; an island hydrates in its own namespace (`pyreon-i1-…`) that the server writes to `data-id-prefix`, so a component in an island gets the id it was rendered with. It holds while the components that call it render in the same order on both sides (the synchronous page render and each island do); a streamed Suspense boundary that resolves out of order is the exception. Use for `id`/`for`/`aria-*` attribute pairing in components.
+Generate a unique string ID ("pyreon-1", "pyreon-2", ...) that is consistent between server and client when called in the same order. Hydration-stable — the server counts per request, so every request restarts at 1; an island hydrates in its own namespace (`pyreon-i1-…`) that the server writes to `data-id-prefix`, so a component in an island gets the id it was rendered with. The content of a `<Portal>`, which the server does not render, has its own too (`pyreon-p1-…`). It holds while the components that call it render in the same order on both sides (the synchronous page render and each island do); a streamed Suspense boundary that resolves out of order is the exception. Make an id in the body of the component, `const id = createUniqueId()`, not inside the JSX: an id that is asked for in the JSX can differ between server and browser. Use for `id`/`for`/`aria-*` attribute pairing in components.
 
 **Example**
 
@@ -938,20 +995,29 @@ const LabeledInput = (props: { label: string }) => {
 ### `Portal` `component`
 
 ```ts
-<Portal target={element}>{children}</Portal>
+<Portal target?={element | () => element}>{children}</Portal>
 ```
 
-Render children into a DOM element outside the component tree (typically `document.body`). Useful for modals, tooltips, and overlays that need to escape parent overflow/z-index stacking contexts. Context values from the Portal source tree are preserved.
+Render children into a DOM element outside the component tree: `document.body`, or the `target` you pass (an element or a shadow root, or a function that returns it when the Portal mounts). Useful for modals, tooltips, and overlays that need to escape parent overflow/z-index stacking contexts. Context values from the Portal source tree are preserved. The server renders nothing for a Portal and does not run its content; hydration mounts it in the browser.
 
 **Example**
 
 ```tsx
-<Portal target={document.body}>
+<Portal>
   <div class="modal-overlay">
     <div class="modal">Content</div>
   </div>
 </Portal>
+
+// An element of your own, looked up when the Portal mounts:
+<Portal target={() => document.getElementById('modals')}><Toolbar /></Portal>
 ```
+
+**Common mistakes**
+
+- `target={document.body}` in a component that also renders on the server — the prop is evaluated before the Portal exists and throws "document is not defined". Leave `target` out, or pass a function
+- A `target` function whose element is not in the document yet, e.g. one created by the same first render as the Portal — the Portal renders nothing. Put the element in `index.html`, or open the Portal later
+- Relying on `useHead()` or a query inside a Portal for the server response — the content first runs in the browser. Put it outside the Portal
 
 **See also:** `Dynamic`
 
@@ -993,7 +1059,7 @@ Create a mutable ref object (`{ current: T | null }`) for holding DOM element re
 
 ```tsx
 const inputRef = createRef<HTMLInputElement>()
-onMount(() => inputRef.current?.focus())
+onMount(() => queueMicrotask(() => inputRef.current?.focus()))
 return <input ref={inputRef} />
 ```
 
@@ -1039,7 +1105,7 @@ function Card() {
 <T>(fn: T) => T
 ```
 
-Mark a Pyreon framework component as "self-managing" so compat layers (`@pyreon/{react,preact,vue,solid}-compat`) skip their wrapping and route the component through Pyreon's mount path. Use on every `@pyreon/*` JSX component whose setup body uses `provide()` / lifecycle hooks / signal subscriptions — wrapping breaks those by running the body inside the compat layer's render context instead of Pyreon's. Idempotent; non-function inputs pass through unchanged. The marker is a registry symbol (`Symbol.for("pyreon:native-compat")`), so framework and compat sides share it without an import dependency between them. The compat layers read it through `isNativeCompat()` from `@pyreon/core/compat`, an internal subpath with no semver promise.
+Mark a Pyreon component as "self-managing" so compat layers (`@pyreon/{react,preact,vue,solid,svelte}-compat`) skip their wrapping and route the component through Pyreon's mount path. Use on every `@pyreon/*` JSX component whose setup body uses `provide()` / lifecycle hooks / signal subscriptions, and on your own Pyreon components. In a React or Preact app an unmarked body runs again with each render: its hooks and effects start again, and a signal made in it goes back to its first value. A marked one runs once. In a Vue, Solid or Svelte app every child, marked or not, is mounted again when its parent renders again, so keep state that has to last outside of it. Idempotent; non-function inputs pass through unchanged. The marker is a registry symbol (`Symbol.for("pyreon:native-compat")`), so framework and compat sides share it without an import dependency between them. The compat layers read it through `isNativeCompat()` from `@pyreon/core/compat`, an internal subpath with no semver promise.
 
 **Example**
 
@@ -1053,8 +1119,8 @@ export const RouterView = nativeCompat(function RouterView(props) {
 
 **Common mistakes**
 
-- Forgetting to mark a new framework JSX export — under compat mode, the component's `provide()` / `onMount()` calls fail with "called outside component setup" warnings and the rendered DOM silently breaks.
-- Marking user-app components — only `@pyreon/*` framework components that already manage their own reactivity should be marked. User components in compat mode are SUPPOSED to be wrapped (that's how they get re-render-on-state-change semantics).
+- Forgetting to mark a new framework JSX export — in a React or Preact app its body runs again with each render, so `onMount()` runs again and a signal made in the body loses its value.
+- Marking a component written for the framework of the layer, with `useState`, `ref()` or `createSignal` — it is SUPPOSED to be wrapped (that's how it gets re-render-on-state-change semantics), and the hooks of the layer fail in a marked component.
 
 **See also:** `createContext` · `provide`
 
@@ -1098,7 +1164,7 @@ Client-side lazy-load a chunk on ONE of three triggers (exactly one is provided)
 registerErrorHandler(handler: (ctx: ErrorContext) => void) => () => void · reportError(ctx: ErrorContext) => void
 ```
 
-`registerErrorHandler` is the telemetry hook for Sentry/Datadog/custom error reporting — called whenever a component throws in ANY lifecycle phase (setup/render/mount/unmount) OR an `effect()` in `@pyreon/reactivity` throws (bridged via a `globalThis.__pyreon_report_error__` sink, since reactivity can't depend on core). Returns an unregister function; multiple handlers can be registered simultaneously (all fire). The `ErrorContext` passed to your handler carries `component`/`phase`/`error`/`timestamp`/`props`, plus (dev-only, tree-shaken in production) `reactiveTrace` — the last ~50 signal writes leading up to the error, answering "what reactive state changed in the run-up?" for free. `reportError` is the lower-level function the RUNTIME calls to dispatch a caught error through the registered handlers — call it directly only from custom framework-adjacent code (a hand-rolled error boundary, a compat-layer bridge) that catches an error the normal mount pipeline won't see.
+`registerErrorHandler` is the telemetry hook for Sentry/Datadog/custom error reporting — called whenever a component throws in ANY lifecycle phase (setup/render/mount/unmount) OR an `effect()` of `@pyreon/reactivity` throws, or a computed, a binding or a `subscribe()` listener throws in an update (bridged via a `globalThis.__pyreon_report_error__` sink, since reactivity can't depend on core). Returns an unregister function; multiple handlers can be registered simultaneously (all fire). The `ErrorContext` passed to your handler carries `component`/`phase`/`error`/`timestamp`/`props`, plus (dev-only, tree-shaken in production) `reactiveTrace` — the last ~50 signal writes leading up to the error, answering "what reactive state changed in the run-up?" for free. `reportError` is the lower-level function the RUNTIME calls to dispatch a caught error through the registered handlers — call it directly only from custom framework-adjacent code (a hand-rolled error boundary, a compat-layer bridge) that catches an error the normal mount pipeline won't see.
 
 **Example**
 
@@ -1129,7 +1195,7 @@ registerErrorHandler((ctx) => {
 isClient: boolean · isServer: boolean
 ```
 
-Re-exported from `@pyreon/reactivity` for convenience — `isServer = typeof document === 'undefined'`, `isClient` its inverse. Plain runtime constants evaluated ONCE at module load (not an export-condition fold), so they work correctly in any bundler regardless of whether it sets a `browser` condition. Use for small environment guards (module-level singletons, lazy globals, render output that differs server vs client); for DOM access INSIDE a component prefer `onMount`/`effect` (which never run during SSR at all) over branching on `isClient` yourself, and for large server-only code prefer a `/server` subpath export over a runtime branch.
+Re-exported from `@pyreon/reactivity` for convenience — `isServer = typeof document === 'undefined'`, `isClient` its inverse. Plain runtime constants evaluated ONCE at module load (not an export-condition fold), so they work correctly in any bundler regardless of whether it sets a `browser` condition. Use for small environment guards (module-level singletons, lazy globals, render output that differs server vs client); for DOM access INSIDE a component prefer `onMount` (which never runs during SSR) over branching on `isClient` yourself. An `effect` does run during SSR, once, and `onUnmount` does not, so an effect that opens a connection, starts a timer or adds a listener starts with `if (isServer) return`. And for large server-only code prefer a `/server` subpath export over a runtime branch.
 
 **Example**
 
@@ -1144,7 +1210,7 @@ if (isClient) {
 **Common mistakes**
 
 - Hand-rolling `const isBrowser = typeof window !== "undefined"` instead of importing `isClient`/`isServer` — `typeof document` (what this uses) is the more reliable discriminator than `typeof window`, and a hand-rolled local const is NOT recognized by the `no-window-in-ssr` lint rule's SSR-guard detection the way `isClient`/`isServer` imported from `@pyreon/core`/`@pyreon/reactivity` are
-- Using `isClient` to gate DOM access inside a component body when `onMount`/`effect` would do — those never run during SSR at all, which is simpler and doesn't need the guard
+- Using `isClient` to gate DOM access inside a component body when `onMount` would do — it never runs during SSR, which is simpler and doesn't need the guard
 
 **See also:** `onMount`
 
@@ -1344,6 +1410,34 @@ export function EmailInput() {
 - Calling `signalOf` on a non-plain value (a prop, a classic signal) — warns and throws at runtime; a classic signal is already a signal
 
 **See also:** `state / state.raw / state.from` · `derived / derived.from`
+
+---
+
+### `UserScope` `component`
+
+```ts
+<UserScope>{children}</UserScope>
+```
+
+The part of the page that belongs to the signed-in user. When `resetScope('user')` (from `@pyreon/reactivity`) runs, everything inside is unmounted first and built again once the state is cleared, so no component keeps a value it read at setup. Its page also follows a sign-out in another tab and starts over. `<RouterView>` takes the pages off by itself: wrap what lives outside it, the app shell with its header, menu and dialogs. `@pyreon/zero` wraps the `layout` it is given, and a `_layout.tsx` is inside `<RouterView>`.
+
+**Example**
+
+```tsx
+<RouterProvider router={router}>
+  <UserScope>
+    <Header />
+    <RouterView />
+  </UserScope>
+</RouterProvider>
+```
+
+**Common mistakes**
+
+- Putting it outside `<RouterProvider>` — the provider ends its router when it unmounts, and the next build would start with a router that is gone.
+- Expecting it to clear state — it takes the page off and builds it again; `resetScope()` clears.
+
+**See also:** `Show` · `resetScope (in @pyreon/reactivity)`
 
 ---
 

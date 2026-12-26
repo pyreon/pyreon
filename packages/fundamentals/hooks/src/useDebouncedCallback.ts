@@ -1,4 +1,6 @@
 import { onUnmount } from '@pyreon/core'
+import { runUntracked } from '@pyreon/reactivity'
+import { _lasting } from '@pyreon/reactivity/internal'
 
 type DebouncedFn<T extends (...args: any[]) => any> = {
   (...args: Parameters<T>): void
@@ -17,41 +19,41 @@ export type UseDebouncedCallback = <T extends (...args: any[]) => any>(
  * Always calls the latest callback (no stale closures).
  * Cleans up on unmount.
  */
-export const useDebouncedCallback: UseDebouncedCallback = (callback, delay) => {
-  const currentCallback = callback
-  let timer: ReturnType<typeof setTimeout> | null = null
-  let lastArgs: any[] | null = null
+export const useDebouncedCallback: UseDebouncedCallback = (callback, delay) =>
+  _lasting(useDebouncedCallback, { callback, delay }, (now) => {
+    let timer: ReturnType<typeof setTimeout> | null = null
+    let lastArgs: any[] | null = null
 
-  const cancel = () => {
-    if (timer != null) {
-      clearTimeout(timer)
-      timer = null
-    }
-    lastArgs = null
-  }
-
-  const flush = () => {
-    if (timer != null && lastArgs != null) {
-      clearTimeout(timer)
-      timer = null
-      currentCallback(...lastArgs)
+    const cancel = () => {
+      if (timer != null) {
+        clearTimeout(timer)
+        timer = null
+      }
       lastArgs = null
     }
-  }
 
-  const debounced = (...args: any[]) => {
-    lastArgs = args
-    if (timer != null) clearTimeout(timer)
-    timer = setTimeout(() => {
-      timer = null
-      currentCallback(...args)
-      lastArgs = null
-    }, delay)
-  }
+    const flush = () => {
+      if (timer != null && lastArgs != null) {
+        clearTimeout(timer)
+        timer = null
+        runUntracked(now).callback(...lastArgs)
+        lastArgs = null
+      }
+    }
 
-  onUnmount(() => cancel())
+    const debounced = (...args: any[]) => {
+      lastArgs = args
+      if (timer != null) clearTimeout(timer)
+      timer = setTimeout(() => {
+        timer = null
+        now().callback(...args)
+        lastArgs = null
+      }, runUntracked(now).delay)
+    }
 
-  return Object.assign(debounced, { cancel, flush }) as DebouncedFn<typeof callback>
-}
+    onUnmount(() => cancel())
+
+    return Object.assign(debounced, { cancel, flush }) as DebouncedFn<typeof callback>
+  })
 
 export default useDebouncedCallback

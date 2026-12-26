@@ -14,7 +14,8 @@
 // prop the emitters do not read — a web-only prop on a multiplatform
 // primitive is the same phantom-capability shape in reverse.
 
-import type { ChildrenProp, HtmlPassthroughProps, ValueOrSignal } from './shared'
+import type { MaybeAccessor } from '@pyreon/reactivity'
+import type { ChildrenProp, HtmlPassthroughProps } from './shared'
 
 /**
  * The `<Transition name>` preset vocabulary — the set with a real
@@ -84,7 +85,7 @@ export type TransitionEasing = 'linear' | 'ease-in' | 'ease-out' | 'ease-in-out'
  */
 export interface TransitionProps extends ChildrenProp, HtmlPassthroughProps {
   /** Whether the content is shown. Accepts a plain boolean, a signal, or an accessor. */
-  show: ValueOrSignal<boolean>
+  show: MaybeAccessor<boolean>
   /** Preset animation. Defaults to `fade`. */
   name?: TransitionPreset
   /** Symmetric duration in milliseconds. Defaults to 300. Must be a static literal. */

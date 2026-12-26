@@ -2,8 +2,10 @@ import type { Adapter, AdapterBuildOptions, AdapterRevalidateResult } from '../t
 import { assetUrlPrefix, writeAssetCacheHeaders } from './cache-headers'
 import { CLOUDFLARE_ADAPTER_OUTPUT, EDGE_SERVER_SUBDIR, ADAPTER_RESERVED_OUTPUTS } from './contract'
 import { platformCompressionLine } from './edge-wrapper'
-import { stageClientThenServer } from './stage'
-import { listStaticFiles } from './static-files'
+import { writeSecurityHeadersFile } from './host-headers'
+import { securityRuntime } from './security-runtime'
+import { PRERENDERED_PATHS, stageClientThenServer } from './stage'
+import { listStaticFiles, requestedPath } from './static-files'
 import { validateBuildInputs } from './validate'
 import { warnMissingEnv } from './warn-missing-env'
 
@@ -30,8 +32,6 @@ import { warnMissingEnv } from './warn-missing-env'
  * `readFileSync` fallback can't reach a sibling on workerd) → no hydration.
  *
  * Note: Cloudflare Pages Functions have a ~1MB module size limit.
- * For large apps, configure Vite's SSR build to bundle server code:
- * `ssr: { noExternal: true }` in vite.config.ts.
  *
  * Deploy with: `npx wrangler pages deploy ./dist` (with `nodejs_compat` set).
  *
@@ -45,8 +45,24 @@ import { warnMissingEnv } from './warn-missing-env'
  * }
  * ```
  */
-/** Cloudflare Pages' cap on `_routes.json` include + exclude rules. */
+/** Cloudflare Pages rejects a `_routes.json` with more include and exclude rules. The worker sends what is past it. */
 const CLOUDFLARE_ROUTES_RULE_LIMIT = 100
+
+/** The files that a browser or a crawler asks for by itself: first in line for a rule, which saves a call of the worker. */
+const ASKED_OFTEN = /^\/(?:favicon\.[^/]+|site\.webmanifest|robots\.txt|sitemap\.xml)$/
+
+/** The pages that the SSG pass wrote for `renderMode: 'ssg'`. No list: there was no such pass, and the worker renders every page. */
+async function prerenderedPages(outDir: string): Promise<string[]> {
+  const { readFile } = await import('node:fs/promises')
+  const { join } = await import('node:path')
+  try {
+    const { paths } = JSON.parse(await readFile(join(outDir, PRERENDERED_PATHS), 'utf-8')) as { paths?: unknown }
+
+    return Array.isArray(paths) ? paths.filter((path): path is string => typeof path === 'string' && path.startsWith('/')) : []
+  } catch {
+    return []
+  }
+}
 
 export function cloudflareAdapter(): Adapter {
   return {
@@ -90,6 +106,7 @@ export function cloudflareAdapter(): Adapter {
           options.outDir,
           assetUrlPrefix(options.config.base, options.assetsDir),
         )
+        await writeSecurityHeadersFile({ dir: options.outDir, config: options.config, dialect: 'cloudflare' })
         return
       }
       await validateBuildInputs(options)
@@ -119,16 +136,19 @@ export function cloudflareAdapter(): Adapter {
       // Give the staged Cloudflare-only bridge a stable absolute anchor. An
       // actually-used unavailable optional package still rejects inside its
       // existing lazy import/catch with the package's actionable error.
-      // Files from `public/` (and plugin output beside it). With a `_worker.js`,
-      // Pages serves a static file ONLY when `_routes.json` excludes its path
-      // or the worker hands it to `env.ASSETS` — anything else reaches the SSR
-      // handler and comes back as an HTML page. Excluded below as far as the
-      // 100-rule `_routes.json` limit allows; the worker serves ALL of them
-      // from `env.ASSETS`, so an overflow is still served correctly.
-      const staticFiles = await listStaticFiles(outDir, {
+      // Files from `public/` (and plugin output beside it), and prerendered
+      // pages. With a `_worker.js`, Pages serves one ONLY when `_routes.json`
+      // excludes its path or the worker hands it to `env.ASSETS`: a file would
+      // come back as an HTML page, a page would be rendered again, without the
+      // files its loader read in the build. Excluded below as far as the
+      // 100-rule limit allows; the worker knows ALL of them. Both compare the
+      // path as it is in the request.
+      const listed = await listStaticFiles(outDir, {
         assetsDir: options.assetsDir,
         skip: [basename(dirname(options.serverEntry)), EDGE_SERVER_SUBDIR],
       })
+      const staticFiles = listed.map(requestedPath)
+      const pages = (await prerenderedPages(options.outDir)).map(requestedPath)
 
       const stagedServerDir = join(outDir, CLOUDFLARE_ADAPTER_OUTPUT.serverDir)
       const anchorCreateRequire = async (dir: string): Promise<void> => {
@@ -180,17 +200,33 @@ globalThis.__PYREON_SSR_TEMPLATE__ = ${JSON.stringify(builtTemplate)}
 const { default: handler } = await import("./${CLOUDFLARE_ADAPTER_OUTPUT.serverDir}/entry-server.js")
 ${platformCompressionLine('cloudflare')}
 
-// Files from \`public/\` — served from the Pages asset store, never rendered.
-const STATIC_FILES = new Set(${JSON.stringify(staticFiles)})
+// Files from \`public/\` and prerendered pages — served from the Pages asset store, never rendered.
+const STATIC_FILES = new Set(${JSON.stringify([...staticFiles, ...pages])})
+
+// As a rule of _routes.json has it: a slash at the end makes no difference.
+function isStaticFile(pathname) {
+  const path = pathname.replace(/%[0-9a-f]{2}/gi, (escape) => escape.toUpperCase())
+  return STATIC_FILES.has(path) || (path.endsWith("/") && STATIC_FILES.has(path.slice(0, -1)))
+}
+
+${securityRuntime(options.config)}
+// A file the worker fetched from the asset store, with the security headers it lacks.
+function secured(response, url) {
+  const missing = Object.entries(__pyreonSecurityHeaders(url)).filter(([name]) => !response.headers.has(name))
+  if (missing.length === 0) return response
+  const headers = new Headers(response.headers)
+  for (const [name, value] of missing) headers.set(name, value)
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers })
+}
 
 export default {
   async fetch(request, env, ctx) {
     if (
       env?.ASSETS &&
       (request.method === "GET" || request.method === "HEAD") &&
-      STATIC_FILES.has(new URL(request.url).pathname)
+      isStaticFile(new URL(request.url).pathname)
     ) {
-      return env.ASSETS.fetch(request)
+      return secured(await env.ASSETS.fetch(request), new URL(request.url))
     }
     try {
       return await handler(request)
@@ -203,7 +239,7 @@ export default {
       // Workers logging surface (lands in \`wrangler tail\` + the
       // Cloudflare dashboard log stream).
       console.error("[Pyreon SSR] handler failed:", err)
-      return new Response("Internal Server Error", { status: 500 })
+      return new Response("Internal Server Error", { status: 500, headers: __pyreonSecurityHeaders(new URL(request.url)) })
     }
   },
 }
@@ -213,41 +249,24 @@ export default {
 
       // Cloudflare Pages config — _routes.json for routing.
       //
-      // Phase 2 — hybrid static-first: routes prerendered by the SSG pass
-      // (renderMode 'ssg' declarations; listed in `_pyreon-ssg-paths.json`,
-      // which the ssgPlugin's closeBundle writes BEFORE this adapter runs)
-      // are EXCLUDED from the worker so Pages' static layer serves their
-      // `<path>/index.html` directly — no function invocation, no SSR.
-      // Missing/malformed manifest → no excludes (every path hits the
-      // worker, which still renders correctly — graceful).
-      const prerenderedExcludes: string[] = []
-      try {
-        const manifestRaw = await readFile(
-          join(options.outDir, '_pyreon-ssg-paths.json'),
-          'utf-8',
-        )
-        const parsed = JSON.parse(manifestRaw) as { paths?: unknown }
-        if (Array.isArray(parsed.paths)) {
-          for (const p of parsed.paths) {
-            if (typeof p === 'string' && p.startsWith('/')) prerenderedExcludes.push(p)
-          }
-        }
-      } catch {
-        // No hybrid prerender pass ran — nothing to exclude.
-      }
-      const exclude = [
+      // The assets, the files and the prerendered pages (listed in
+      // `_pyreon-ssg-paths.json`, which the ssgPlugin's closeBundle writes BEFORE
+      // this adapter runs) are EXCLUDED from the worker, so Pages' static layer
+      // serves them without a call of it.
+      const isAskedOften = (path: string): boolean => ASKED_OFTEN.test(path)
+      const wanted = [
         `${assetPrefix}/*`,
-        '/favicon.*',
-        '/site.webmanifest',
-        '/robots.txt',
-        '/sitemap.xml',
-        ...prerenderedExcludes,
+        ...staticFiles.filter(isAskedOften),
+        ...pages,
+        ...staticFiles.filter((path) => !isAskedOften(path)),
       ]
-      // Cloudflare rejects a `_routes.json` with more than 100 include+exclude
-      // rules; files past the limit are still served, by the worker (above).
-      for (const path of staticFiles) {
-        if (1 + exclude.length >= CLOUDFLARE_ROUTES_RULE_LIMIT) break
-        if (!exclude.includes(path)) exclude.push(path)
+      const exclude = wanted.slice(0, CLOUDFLARE_ROUTES_RULE_LIMIT - 1)
+      const rest = wanted.length - exclude.length
+      if (rest > 0) {
+        // oxlint-disable-next-line no-console
+        console.warn(
+          `[Pyreon] Cloudflare accepts ${CLOUDFLARE_ROUTES_RULE_LIMIT} rules in _routes.json. ${rest} of the ${wanted.length - 1} prerendered pages and static files have no rule: the worker sends them, and each request for one counts as a call of it. When every page is prerendered, mode: 'ssg' needs no rules.`,
+        )
       }
       const routesConfig = { version: 1, include: ['/*'], exclude }
 
@@ -258,14 +277,16 @@ export default {
       // `<base><assetsDir>/*` is excluded from the worker above and served by
       // Pages' static layer — pin it immutable via `_headers` (same as SSG).
       await writeAssetCacheHeaders(outDir, assetPrefix)
+      // Pages applies `_headers` to what its static layer serves, never to the worker's answers.
+      await writeSecurityHeadersFile({ dir: outDir, config: options.config, dialect: 'cloudflare' })
     },
     async revalidate(path: string): Promise<AdapterRevalidateResult> {
       // Cloudflare Pages ISR via Cache API delete + zone purge.
       // Reads `CLOUDFLARE_ZONE_ID` and `CLOUDFLARE_API_TOKEN` from env
       // (set in Workers / Pages dashboard → Variables). The zone
       // purge endpoint accepts a list of URLs and removes them from
-      // every PoP's edge cache; the next visitor triggers a fresh
-      // origin fetch which rebuilds the prerendered page.
+      // every PoP's edge cache. The next visitor gets the page from the
+      // deployment again: a prerendered file stays the one that was deployed.
       //
       // Reference: https://developers.cloudflare.com/api/operations/zone-purge
       const zoneId = process.env.CLOUDFLARE_ZONE_ID
@@ -297,14 +318,14 @@ export default {
             body: JSON.stringify({ files: [fullUrl] }),
           },
         )
-        return { regenerated: res.ok }
+        return { accepted: res.ok }
       } catch (err) {
         if (process.env.NODE_ENV !== 'production') {
           console.warn(
             `[Pyreon] cloudflareAdapter.revalidate(${path}) failed: ${err instanceof Error ? err.message : String(err)}`,
           )
         }
-        return { regenerated: false }
+        return { accepted: false }
       }
     },
   }

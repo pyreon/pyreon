@@ -49,7 +49,7 @@ function UserList() {
 function CreateUser() {
   const form = users.useForm()
   return (
-    <form onSubmit={(e) => form.handleSubmit(e)}>
+    <form method="post" onSubmit={(e) => form.handleSubmit(e)}>
       <input {...form.register('name')} />
       <input {...form.register('email')} />
       <select {...form.register('role')}>
@@ -66,7 +66,7 @@ function CreateUser() {
 function EditUser({ id }: { id: number }) {
   const form = users.useForm({ mode: 'edit', id })
   return (
-    <form onSubmit={(e) => form.handleSubmit(e)}>
+    <form method="post" onSubmit={(e) => form.handleSubmit(e)}>
       <input {...form.register('name')} />
       <input {...form.register('email')} />
       <button type="submit">Save</button>
@@ -131,7 +131,7 @@ const { data, isPending } = users.useList({ page, pageSize: 10 })
 
 ## Edit form (auto-fetch)
 
-`useForm({ mode: 'edit', id })` fetches the item by ID (through the same query-cache entry `useById(id)` uses) and makes it the form's BASELINE — the loaded values are not dirty and are not validated until the user edits them. `isLoading()` (and `isSubmitting()`, which keeps `<Submit>` disabled) is `true` until the data lands. If the load fails, `loadError()` / `submitError()` carry the error, `onError` is called, the form is disabled, and submitting is refused — a blank form can never be PUT over the real record.
+`useForm({ mode: 'edit', id })` fetches the item by ID (through the same query-cache entry `useById(id)` uses) and makes it the form's BASELINE — the loaded values are not dirty and are not validated until the user edits them. `record.pending()` (and `pending()`, which keeps `<Submit>` disabled) is `true` until the data lands. If the load fails, `record.error()` / `error()` carry the error, `onError` is called, the form is disabled, and submitting is refused — a blank form can never be PUT over the real record.
 
 ```tsx
 const form = users.useForm({
@@ -206,7 +206,7 @@ Every feature exposes `fields: FieldInfo[]` extracted from the schema at runtime
 function AutoForm({ feature }: { feature: Feature<any> }) {
   const form = feature.useForm()
   return (
-    <form onSubmit={(e) => form.handleSubmit(e)}>
+    <form method="post" onSubmit={(e) => form.handleSubmit(e)}>
       {feature.fields.map((field) => {
         if (field.type === 'enum') {
           return (
@@ -277,7 +277,7 @@ isError() && (
 - **`schema` is a real Zod (or Zod-compatible) schema**, not a runtime-string map. `TValues` is inferred via the `_output` field that Zod v3 and v4 both expose.
 - **`api` is a string base path**, not an object. RESTful URLs are derived: `GET /api`, `GET /api/:id`, `POST /api`, `PUT /api/:id`, `DELETE /api/:id`, `GET /api?q=…`.
 - **`useUpdate` does optimistic updates with rollback** — the cache reflects the new value immediately and rolls back on error. Useful by default; if you don't want this, write the mutation manually via `useMutation`.
-- **`useForm({ mode: 'edit', id })` triggers a fetch** — `isLoading` (and `isSubmitting`) is `true` while loading; submitting is refused until it lands. Skip the `id` (or pass `mode: 'create'`) to use the form for creation.
+- **`useForm({ mode: 'edit', id })` triggers a fetch** — `record.pending` (and `pending`) is `true` while loading; submitting is refused until it lands. Skip the `id` (or pass `mode: 'create'`) to use the form for creation.
 - **`reference(feature)` is a Zod-shaped schema** — it returns `string | number` runtime-validated values. Pass any `{ name: string }` (a Feature is one) — the metadata flows into the generated form / table renderers.
 - **Auto-generated `initialValues` use type defaults** — `string → ''`, `number → 0`, `boolean → false`, `enum → first value`. Override via `initialValues` if your schema has non-default defaults.
 

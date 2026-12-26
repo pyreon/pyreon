@@ -6,9 +6,11 @@
 // SAME idiomatic native emit the hand-written `.set(x().map(...))`
 // form produces (no IIFE, no closure-invocation noise).
 
+import { mentions } from './expr-walk'
 import { swiftIdent } from './identifier-safety'
 import { irSideTable } from './source-location'
 import { hashServiceDeclsAsLegacy, itemLegacyList } from './registry-lookup'
+import { ROUTE_PARAMS } from './route-ir-helpers'
 import type { AttrIR, ChildIR, DeclIR, ExprIR, ParseResult, StatementIR, StructIR, TypeIR } from './types'
 
 /**
@@ -1019,21 +1021,24 @@ export function substituteIdentifier(
  * What {@link substituteMatching} replaces. `matches` decides a node; `shadow`
  * is the root name a nested arrow parameter would rebind (a bail, as in
  * `substituteIdentifier`). `narrowing` is the optional-narrowing use: `x?.y`
- * with `x` replaced by its unwrapped binding becomes `x.y`, and an arrow with
- * a statement body — which the identifier walker passes through untouched —
- * is a bail rather than a silent miss.
+ * with `x` replaced by its unwrapped binding becomes `x.y`, and any arrow with
+ * a statement body is a bail. Elsewhere such an arrow is a bail only when its
+ * statements mention the name.
  */
 export interface Substitution {
   matches: (e: ExprIR) => boolean
   replacement: ExprIR
   shadow: string
   narrowing?: boolean
+  /** An expression that stays as it is, with everything in it. */
+  keep?: (e: ExprIR) => boolean
 }
 
 /** Total structural replace — the engine behind `substituteIdentifier`. */
 export function substituteMatching(expr: ExprIR, subst: Substitution): ExprIR | null {
   const { replacement } = subst
   const name = subst.shadow
+  if (subst.keep?.(expr) === true) return expr
   if (subst.matches(expr)) return replacement
   switch (expr.kind) {
     case 'new-collection': {
@@ -1117,7 +1122,8 @@ export function substituteMatching(expr: ExprIR, subst: Substitution): ExprIR | 
       // Shadow boundary — a nested arrow re-binding `name` makes the
       // inner occurrences BOUND, not free. Conservative bail (see doc).
       if (expr.params.includes(name)) return null
-      if (subst.narrowing === true && expr.stmts !== undefined && expr.stmts.length > 0) return null
+      // Statements are not rewritten: a body that may need it is a bail, never a silent miss.
+      if (expr.stmts !== undefined && expr.stmts.length > 0 && (subst.narrowing === true || mentions(expr.stmts, name))) return null
       const body = substituteMatching(expr.body, subst)
       if (body === null) return null
 
@@ -1229,13 +1235,13 @@ export function substituteMatching(expr: ExprIR, subst: Substitution): ExprIR | 
 
 /**
  * Lower a route `loader: (ctx) => …ctx.params.X…` body's param reads to a
- * native dict read on a synthetic `params` binding. `ctx.params.id` and
- * `ctx.params["id"]` both become `index(identifier('params'), 'id')`, which
- * the emitters render as `params["id"]` — and the route-dispatch branch
- * already binds `params` from `matchPath(path, "/x/:id")` in scope.
+ * native dict read on a synthetic `ROUTE_PARAMS` binding. `ctx.params.id` and
+ * `ctx.params["id"]` both become an index of it, which the emitters render as
+ * `__pyreonParams["id"]` — and the route-dispatch branch
+ * already binds `ROUTE_PARAMS` from `matchPath(…, "/x/:id")` in scope.
  *
  * Returns the rewritten expr plus two flags: `usesParams` (the body read at
- * least one `ctx.params.*`, so the emit must bind `params` even if the
+ * least one `ctx.params.*`, so the emit must bind the params even if the
  * component prop doesn't) and `residualCtx` (the body referenced `ctx` in some
  * OTHER way — `ctx.request`, a bare `ctx`, etc. — which v1 does NOT support;
  * the caller drops the loader + warns rather than emit an unbound `ctx`).
@@ -1255,15 +1261,15 @@ export function lowerRouteParams(expr: ExprIR, ctxName: string): LowerParamsResu
   return { expr: out, usesParams: flags.usesParams, residualCtx: flags.residualCtx }
 }
 
-// `(params[<key>] ?? "")` — a native dict read defaulted to "" so it matches
-// the web `string` type of `ctx.params.x` (a bare `params["id"]` is `String?`
+// `(__pyreonParams[<key>] ?? "")` — a native dict read defaulted to "" so it matches
+// the web `string` type of `ctx.params.x` (a bare dict read is `String?`
 // on both targets, which mismatches non-optional consumers). The `??`
 // lowers to Swift `??` and Kotlin Elvis `?:`.
 function paramRead(key: ExprIR): ExprIR {
   return {
     kind: 'logical',
     op: '??',
-    left: { kind: 'index', object: { kind: 'identifier', name: 'params' }, index: key },
+    left: { kind: 'index', object: { kind: 'identifier', name: ROUTE_PARAMS }, index: key },
     right: { kind: 'literal', value: '' },
   }
 }
@@ -1782,8 +1788,12 @@ export function untypeableTupleLabel(name: string, target: string): string {
   return target === 'swift' ? swiftIdent(name) : name
 }
 
-/** Whether evaluating `e` can have an effect another field's value could observe (a call, a write, `new`). */
-function mayHaveEffect(e: ExprIR): boolean {
+/**
+ * Whether evaluating `e` can have an effect another field's value could observe: a call, a write, `new`, an `await`
+ * (it suspends, and other code runs) or a plugin expression (it lowers to a call). Conservative: a closure is a value
+ * and is free; everything else is free only when nothing inside it is one of these.
+ */
+export function mayHaveEffect(e: ExprIR): boolean {
   let found = false
   const visit = (n: unknown): void => {
     if (found || n === null || typeof n !== 'object') return
@@ -1793,7 +1803,15 @@ function mayHaveEffect(e: ExprIR): boolean {
     }
     const kind = (n as { kind?: unknown }).kind
     if (kind === 'arrow') return // a closure is a value; its body does not run here
-    if (kind === 'call' || kind === 'new-collection' || kind === 'assign' || kind === 'postfix' || kind === 'update') {
+    if (
+      kind === 'call' ||
+      kind === 'new-collection' ||
+      kind === 'assign' ||
+      kind === 'postfix' ||
+      kind === 'update' ||
+      kind === 'await' ||
+      kind === 'ext-expr'
+    ) {
       found = true
       return
     }

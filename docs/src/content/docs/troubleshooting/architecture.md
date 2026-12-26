@@ -35,7 +35,7 @@ Theme `display:'flex'`/`flexDirection`/`alignItems` on a rocketstyle(Element) co
 Ui-core owns the `PyreonTheme` type and a slot (`theme-engine.ts`: `setThemeEngine`/`getThemeEngine`); `@pyreon/unistyle` registers its engine at module load. Same shape as `setStyleExtraction`/`setSnapshotCapture`/`_setDefaultChromeLayout`. Rules for any such seam:
   - Put the type and slot in the package that must not depend upward; register from the package that already depends downward.
   - Read the seam lazily at use sites, never at setup. The root `<PyreonUI>` sets up before children that import unistyle have loaded. A vitest `setupFiles: import '@pyreon/unistyle'` hides ordering bugs; only a real boot catches them.
-  - Declare the registering entry in `sideEffects` (`["./src/index.ts","./lib/index.js"]`), or tree-shaking drops the registration.
+  - Declare the registering entry in `sideEffects` (`["./src/index.ts","./lib/index.js"]`), or tree-shaking drops the registration. Dev keeps the import and only a production build drops it, so nothing fails before the app is deployed: `import '@pyreon/runtime-dom/sanitizer'` and `import '@pyreon/code/languages-all'` did nothing in every build until `sideEffects` listed them. `check-distribution` reads every import without a name in our sources, docs and messages; `vite-plugin/src/tests/side-effect-imports.test.ts` builds and runs both.
   - The reader degrades instead of throwing when nothing registered: `getThemeEngine()` returns `FALLBACK_ENGINE` (identity enrich, no CSS vars/CPSE) and dev-warns once. A rocketstyle-only app never loads unistyle. Tests asserting real unistyle theming must `import '@pyreon/unistyle'` explicitly.
 
   Reference: `packages/ui-system/ui-core/src/theme-engine.ts`, `ui-core/src/tests/theme-engine.test.ts`.
@@ -55,7 +55,7 @@ A popstate/hashchange handler that only sets `currentPath` skips loaders (loader
 
 ### `history.replaceState(null, …)` from code that does not own the entry
 
-A replace rewrites the URL of the CURRENT entry, and its state belongs to whoever created it — `@pyreon/router` stamps `{ __pyreonIdx }` on every entry it owns (the stamp its cancelled-traversal restore needs), other libraries keep their own. Passing `null` erases it. url-state's raw-history branch did this on every replace write in any router app that never called `setUrlRouter` (a Zero island has no router to hand over), and zero-content's `<Toc>` did it on every smooth-scroll click (#4388). A URL-only replace passes `history.state`; only a `pushState` starts a new entry with fresh state. Reference: `commit()` in `packages/fundamentals/url-state/src/url.ts`; tests `url-state/src/tests/history-state-preserved.test.ts`, `zero-content/src/tests/_pr-i-widgets.test.tsx`.
+A replace rewrites the URL of the CURRENT entry, and its state belongs to whoever created it — `@pyreon/router` stamps `{ __pyreonIdx }` on every entry it owns (the stamp its cancelled-traversal restore needs), other libraries keep their own. Passing `null` erases it. url-state did this on every write of a cell without a router, and zero-content's `<Toc>` did it on every smooth-scroll click (#4388). A URL-only replace passes `history.state`; only a `pushState` starts a new entry with fresh state. Reference: `pageHost` in `packages/fundamentals/url-state/src/store.ts`; tests `url-state/src/tests/history-state-preserved.test.ts`, `zero-content/src/tests/_pr-i-widgets.test.tsx`.
   - `push()`/`replace()` resolve with `NavigationResult` (`'committed' | 'cancelled' | 'superseded'`).
 
   Any handler mirroring external state (history, storage events, reconnects) into app state must run the app's full transition pipeline. Tests: `packages/core/router/src/tests/popstate-pipeline.test.ts` (incl. "rapid double-Back").
@@ -82,7 +82,7 @@ The router's initial gate (RouterView renders nothing while it is set) was clear
 
 ### Letting page data open the initial gate before the browser's guards decide
 
-A flag in the loader-data blob ("the server approved this route") that opens the gate at hydration so the first render adopts the server's DOM. It runs the guarded route's components (setup, effects, `onMount` and their fetches) before the browser's guards decide, and tears them down only after a refusal; a redirect runs the refused page first; a guard that never settles leaves it live; a navigation that supersedes the initial one and is cancelled leaves a page its own guard would refuse. A prerendered, ISR- or CDN-cached page behind a client-only guard (`isServer ? true : check()`), or an edited blob, triggers it. Tried and cut for #5262. Contract: nothing in the page switches the gate off; a host adopts a guarded page by hydrating AFTER `router.preloadComponents(location)` (components loaded, initial guards decided), with the server's markup left untouched meanwhile, as zero's client and `@pyreon/server`'s `startClient` do. Test: `server/src/tests/guarded-route-hydration.cases.ts` (real Chromium, through both client entries, string and stream: adopted on approval; nothing of the route runs while a guard is pending, refuses, redirects, throws, never settles, is superseded and cancelled, or its lazy `validateSearch` fails; a blob with an approval flag changes nothing).
+A flag in the loader-data blob ("the server approved this route") that opens the gate at hydration so the first render adopts the server's DOM. It runs the guarded route's components (setup, effects, `onMount` and their fetches) before the browser's guards decide, and tears them down only after a refusal; a redirect runs the refused page first; a guard that never settles leaves it live; a navigation that supersedes the initial one and is cancelled leaves a page its own guard would refuse. A prerendered, ISR- or CDN-cached page behind a client-only guard (`isServer ? true : check()`), or an edited blob, triggers it. Tried and cut for #5262. Contract: nothing in the page switches the gate off; a host adopts a guarded page by hydrating AFTER `router.preloadComponents(location)` (components loaded, initial guards decided), with the server's markup left untouched meanwhile, as zero's client and `@pyreon/server`'s `startClient` do. Test: `server/src/tests/guarded-route-hydration.cases.ts` (real Chromium, through both client entries, string and stream: adopted on approval; nothing of the route runs while a guard is pending, refuses, redirects, throws, never settles, is superseded and cancelled, or its lazy `search` fails; a blob with an approval flag changes nothing).
 
 ---
 
@@ -309,7 +309,7 @@ A hand-rolled splitter must model strings, comments and `url(…)` before counti
 
 ### Assigning the CSS `transition` shorthand clobbers `transition-delay`
 
-`el.style.transition = '…'` resets every omitted longhand, including the stagger delay, in real browsers. happy-dom does not model this, so test in real Chromium. `@pyreon/kinetic` assigns through `setTransition`, which re-applies the delay from a stable `--kinetic-delay` custom property (a plain inline delay is also wiped by kinetic's `transition = ''` reset). Never assign a shorthand (`transition`, `animation`, `background`, `font`, `border`) when a longhand must survive. Kinetic's `nextFrame` batches same-burst callbacks into one double-rAF, keyed to the scheduling `requestAnimationFrame`; a callback registered after the batch's outer frame fired opens a new batch, so its "from" state still paints; cancel removes the callback from its batch, which works in every phase and needs no browser API. Reference: `packages/ui-system/kinetic/src/utils.ts`; test `__tests__/stagger-delay-preserved.browser.test.tsx`.
+`el.style.transition = '…'` resets every omitted longhand, including the stagger delay, in real browsers. happy-dom does not model this, so test in real Chromium. `@pyreon/kinetic` assigns through `setTransition`, which re-applies the delay from a stable `--pyreon-kinetic-delay` custom property (a plain inline delay is also wiped by kinetic's `transition = ''` reset). Never assign a shorthand (`transition`, `animation`, `background`, `font`, `border`) when a longhand must survive. Kinetic's `nextFrame` batches same-burst callbacks into one double-rAF, keyed to the scheduling `requestAnimationFrame`; a callback registered after the batch's outer frame fired opens a new batch, so its "from" state still paints; cancel removes the callback from its batch, which works in every phase and needs no browser API. Reference: `packages/ui-system/kinetic/src/utils.ts`; test `__tests__/stagger-delay-preserved.browser.test.tsx`.
 
 ---
 
@@ -551,9 +551,9 @@ Use the host view's document and window: `view.dom.ownerDocument.createElement(.
 
 ---
 
-### `node:*` imports reachable from a client-safe entry
+### `node:*` imports reachable from an entry a browser loads
 
-(gate: `check-client-bundle-node-imports`): any `node:*` import in the graph of a client-safe main entry (e.g. `@pyreon/zero`) breaks the browser bundle and hydration. Type-only imports are safe; dead-code elimination does not help, because static imports are evaluated for side effects. Fixes:
+(gate: `check-client-bundle-node-imports`, which walks every published entry across `@pyreon/*` imports): any `node:*` import in the graph breaks the browser bundle and hydration. An entry that holds a hook next to server code (`@pyreon/zero/session`, `./csp`) counts: the dev server sends modules whole, so a page that imports the hook loads all of it. Type-only imports are safe; dead-code elimination does not help, because static imports are evaluated for side effects. Fixes:
   1. Split the Node code into a server-only module that registers through a setter on the client-safe module (`_setActionSnapshotReader` in `packages/zero/zero/src/form.tsx`, registered by the server entry).
   2. Export server helpers from a `/server` subpath.
   3. A lazy `await import('./node-module')` still emits a client chunk (a build warning plus a dead chunk) if the import site is reachable from the client entry. Move the import site itself into a server-only module exported from a `/server` subpath (zero's `i18nRouting()` once held such an import of an `AsyncLocalStorage` locale store; the store is gone since locale negotiation moved into the shared pipeline, #5086).
@@ -582,7 +582,7 @@ Use the host view's document and window: `view.dom.ownerDocument.createElement(.
 
 ### Keying the route tree on the URL path instead of the directory path
 
-`(group)` segments are URL-invisible but must stay in the tree key. `parseFilePath` keeps group segments in `dirPath` (only `urlPath` strips them); otherwise `(app)/_layout.tsx` and the root `_layout.tsx` share a node and one silently replaces the other (same for `_error`/`_loading`/`_404` and sibling groups). `placeRoute` warns `[Pyreon] fs-router: two <slot> files resolved to the same route-tree node`, since a filesystem cannot produce that legitimately. Reference: `packages/zero/zero/src/fs-router.ts`; test `tests/fs-router-group-layouts.test.ts` (asserts resolved `route.matched` chains).
+`(group)` segments are URL-invisible but must stay in the tree key. `parseFilePath` keeps group segments in `dirPath` (only `urlPath` strips them); otherwise `(app)/_layout.tsx` and the root `_layout.tsx` share a node and one silently replaces the other (same for `_error`/`_loading`/`_404` and sibling groups). `placeRoute` warns `[Pyreon] fs-router: two <slot> files resolved to the same route-tree node`: two such files in one directory already stop the build (`assertRouteFileShapes`), so the warning means that route expansion put two directories on one node. Reference: `packages/zero/zero/src/fs-router.ts`; test `tests/fs-router-group-layouts.test.ts` (asserts resolved `route.matched` chains).
 
 ---
 
@@ -600,7 +600,7 @@ The URL parser treats `\` as `/` in the authority position, so `\\evil.com`, `/\
 
 ### Writing URLs from `location.search` beside a hash-mode router
 
-In `@pyreon/router`'s default `mode: 'hash'`, the route and its query live in the fragment and `location.pathname` already contains `base`. `useUrlState` asks the registered router for mode and base (`routeOwnsHash`/`splitHashRoute`/`stripRouterBase` in `packages/fundamentals/url-state/src/url.ts`), preserves the fragment, and owns `location.search` only when no router is registered. `Router` exposes `mode` publicly. A hand-written router shim only confirms your own model; wire the real router. Tests: `router-url-ownership.test.ts`, `real-router-hash-mode.test.ts`.
+In `@pyreon/router`'s default `mode: 'hash'`, the route and its query live in the fragment and `location.pathname` already contains `base`. A `useUrlState` cell asks the router above its component for the address (a cell made in a module asks the active router), so in hash mode it reads and writes the query in the fragment. In history mode it keeps the fragment. It uses the address of the page only when there is no router (`connect` and `storeOf` in `packages/fundamentals/url-state/src/store.ts`). `Router` exposes `mode` publicly. A hand-written router shim only confirms your own model; wire the real router. Test: `router.test.ts`.
 
 ---
 

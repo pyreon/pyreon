@@ -37,8 +37,8 @@
  *   - url-state INFERS the serializer from the default value's type (one call at
  *     hook creation); nuqs picks a parser object explicitly. The measured op is
  *     the coercion both perform on the same input.
- *   - url-state's DOM-sync layer (history writes, popstate, cross-hook sync,
- *     `batchUrlUpdates`) has NO nuqs pure-function analogue without a React
+ *   - url-state's address layer (history writes, popstate, cells of one
+ *     parameter, one navigation per tick) has NO nuqs pure-function analogue without a React
  *     render tree + adapter, so it is OUT of scope here (covered by url-state's
  *     happy-dom + real-Chromium e2e tests instead). This bench is CPU-objective
  *     on the coercion core, not a full-stack URL-state race.
@@ -81,7 +81,7 @@ function benchRuntimeBanner(): string {
 const pyrNum = inferSerializer(0)
 const pyrBool = inferSerializer(false)
 const pyrStr = inferSerializer('')
-const pyrArr = inferSerializer([] as string[], 'comma')
+const pyrArr = inferSerializer([] as string[])
 
 // ─── nuqs parsers (React-free) ────────────────────────────────────────────────
 const nqInt = parseAsInteger

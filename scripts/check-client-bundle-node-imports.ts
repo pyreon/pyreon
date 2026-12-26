@@ -1,319 +1,281 @@
 #!/usr/bin/env bun
 /**
- * check-client-bundle-node-imports — guard against Node-only modules
- * leaking into client-safe published packages.
+ * check-client-bundle-node-imports — a published entry that a browser may load
+ * must not reach a `node:` module.
  *
- * ## The bug class
+ * A static `node:` import anywhere in an entry's module graph stops the page:
+ * the dev server serves modules whole, so tree shaking does not help, and one
+ * module that fails to load takes every importer with it.
  *
- * `@pyreon/zero`'s main entry is documented as "browser-safe — no
- * node:fs, node:path, or other server-only imports" (see
- * `packages/zero/zero/src/index.ts:1-12`). Server-only code lives at
- * subpath imports (`@pyreon/zero/server`, `@pyreon/zero/favicon`,
- * etc.).
+ * ## What it checks
  *
- * PR #1125 first cut shipped a regression: `i18n-routing.ts` (which
- * is exported from the main entry via `useLocale`/`setLocale`/...) added
- * `import { AsyncLocalStorage } from 'node:async_hooks'` at module
- * scope. This pulled `node:async_hooks` into the BROWSER bundle. The
- * browser couldn't resolve it, hydration broke, ssr-showcase e2e
- * failed on `counter doesn't increment` + the `theme toggle silent`.
+ * Every entry (`exports`) of every published package, as a browser resolves
+ * it: the `browser` condition, else the source. The walk follows relative
+ * imports AND imports of other `@pyreon/*` packages, because the entry that
+ * breaks is usually clean itself (`@pyreon/zero/session` → `@pyreon/server` →
+ * `@pyreon/runtime-server` → `node:async_hooks`). Type imports are erased and
+ * not followed; neither are dynamic imports (they run only when called) and
+ * packages from outside the workspace.
  *
- * The root cause is structural: any client-safe published package
- * that statically imports `node:*` is broken in the browser. This
- * gate catches the regression at CI time so it never ships.
- *
- * ## How it works
- *
- * For each package in `CLIENT_SAFE_PACKAGES`:
- *
- *  1. Read its main-entry build target (the file pointed at by
- *     `package.json#exports['.'].import`).
- *  2. Walk the file's `import` / `export from` statements
- *     transitively, following relative paths within the package.
- *  3. Collect every bare specifier starting with `node:`.
- *  4. Fail if any are found.
- *
- * The check operates on TypeScript source files (not bundled output)
- * because static `import 'node:fs'` at module scope leaks regardless
- * of whether Vite tree-shakes it — the bundler emits the import,
- * the browser fails to resolve it. The TS-level walk is faster than
- * a full Vite bundle pass and catches the bug at the same precision.
- *
- * ## Scope
- *
- * Only packages explicitly declared `client-safe` are checked.
- * Server-only packages (`@pyreon/server`, `@pyreon/runtime-server`,
- * `@pyreon/vite-plugin`, etc.) legitimately use `node:*` modules.
- * The list is the authoritative source — add a package only when
- * its main entry is documented as client-safe.
+ * An entry that reaches a `node:` module fails unless `NOT_FOR_BROWSERS` names
+ * it. A new entry is therefore checked without being listed anywhere, and an
+ * entry in the list that no longer reaches one fails too, so the list stays
+ * true.
  *
  * Run:
  *   bun run check-client-bundle-node-imports         # exit non-zero on violations
  *   bun run check-client-bundle-node-imports --json  # machine-readable
  */
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { isBuiltin } from 'node:module'
+import { dirname, join, relative, resolve } from 'node:path'
+import { parseSync } from 'oxc-parser'
 
-import { existsSync, readFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
-
-const REPO_ROOT = resolve(import.meta.dir, '..')
-const JSON_MODE = process.argv.includes('--json')
+const REPO_ROOT = resolve(import.meta.dirname, '..')
 
 /**
- * Packages whose main `import` entry must be browser-safe.
- *
- * Add a package here only when its `package.json#exports['.'].import`
- * is documented as client-safe. Server-only packages (entire
- * `runtime-server`, `server`, `vite-plugin` etc.) and packages with
- * a separate `/server` subpath split must NOT be added — their
- * main entry legitimately uses `node:*`.
- *
- * The list is the authoritative source. A package added here gets
- * its main-entry source walked transitively; any `node:*` import in
- * the reachable file set fails the gate.
+ * Entries that only a server, a build or a command line loads, with what they
+ * are for. An entry with a hook or a component does not belong here: give its
+ * module imports that do not reach `node:` (`@pyreon/server/internal-shared`).
  */
-const CLIENT_SAFE_PACKAGES: ReadonlyArray<{
-  pkg: string
+export const NOT_FOR_BROWSERS: Readonly<Record<string, string>> = {
+  '@pyreon/atlas': 'the workbench server and its plugins',
+  '@pyreon/atlas/auto': 'reads component files',
+  '@pyreon/atlas/cli': 'command line',
+  '@pyreon/atlas/dev': 'the workbench server',
+  '@pyreon/atlas/discover': 'reads the workspace',
+  '@pyreon/atlas/plugins': 'run by the workbench server',
+  '@pyreon/charts/native-plugin': 'native build',
+  '@pyreon/cli': 'command line',
+  '@pyreon/code/native-plugin': 'native build',
+  '@pyreon/compiler': 'runs in a build',
+  '@pyreon/compiler/analyze': 'runs in a build',
+  '@pyreon/compiler/audits': 'reads project files',
+  '@pyreon/compiler/build-output': 'reads the package.json of a folder, for tools that walk a project',
+  '@pyreon/head/ssr': 'renders the head on the server',
+  '@pyreon/http/server': 'the request of the active server render',
+  '@pyreon/lathe/cli': 'command line',
+  '@pyreon/lathe/vite': 'Vite plugin',
+  '@pyreon/lint': 'reads project files',
+  '@pyreon/lint/cli': 'command line',
+  '@pyreon/lint/internal': 'reads project files',
+  '@pyreon/lint/lint-worker': 'worker thread of the command line',
+  '@pyreon/loom': 'reads the workspace',
+  '@pyreon/loom/cli': 'command line',
+  '@pyreon/loom/core': 'reads the workspace',
+  '@pyreon/loom/dev': 'the observatory server',
+  '@pyreon/mcp': 'MCP server',
+  '@pyreon/native-cli': 'command line',
+  '@pyreon/native-compiler': 'native build',
+  '@pyreon/native-compiler/audit': 'native build',
+  '@pyreon/native-compiler/testing': 'native build',
+  '@pyreon/native-compiler/validators': 'runs swiftc and kotlinc on a native build',
+  '@pyreon/rich-text/native-plugin': 'native build',
+  '@pyreon/runtime-server': 'renders on the server',
+  '@pyreon/runtime-server/internal': 'renders on the server',
+  '@pyreon/server': 'request handler and prerender',
+  '@pyreon/server/internal': 'request handler',
+  '@pyreon/storybook/internal': 'Storybook preset',
+  '@pyreon/storybook/preset': 'Storybook preset',
+  '@pyreon/vite-plugin': 'Vite plugin',
+  '@pyreon/vite-plugin/internal': 'Vite plugin',
+  '@pyreon/zero-content/internal-server': 'reads content files',
+  '@pyreon/zero-content/plugin': 'Vite plugin',
+  '@pyreon/zero/ai': 'build plugin and server middleware',
+  '@pyreon/zero/api-routes': 'server middleware',
+  '@pyreon/zero/cache': 'server middleware',
+  '@pyreon/zero/compression': 'server middleware',
+  '@pyreon/zero/config': 'read by the Vite config and the server',
+  '@pyreon/zero/cors': 'server middleware',
+  '@pyreon/zero/edge': 'request handler',
+  '@pyreon/zero/favicon': 'Vite plugin',
+  '@pyreon/zero/font': 'Vite plugin',
+  '@pyreon/zero/font-import-plugin': 'Vite plugin',
+  '@pyreon/zero/image-plugin': 'Vite plugin',
+  '@pyreon/zero/internal-server': 'test resets of server code',
+  '@pyreon/zero/logger': 'server middleware',
+  '@pyreon/zero/middleware': 'server middleware',
+  '@pyreon/zero/og-image': 'Vite plugin',
+  '@pyreon/zero/pipeline': 'request handler',
+  '@pyreon/zero/rate-limit': 'server middleware',
+  '@pyreon/zero/seo': 'Vite plugin and server middleware',
+  '@pyreon/zero/server': 'request handler',
+  '@pyreon/zero/testing': 'tests of server middleware',
+}
+
+export interface WorkspacePackage {
+  name: string
   dir: string
-  /** Exports subpath to walk (default `.`). */
-  subpath?: string
-}> = [
-  // @pyreon/zero — main entry is docstring-marked client-safe; server
-  // code at `@pyreon/zero/server`. The PR-S7 regression was here.
-  { pkg: '@pyreon/zero', dir: 'packages/zero/zero' },
-  // @pyreon/server/client — the CLIENT-safe subentry (startClient,
-  // hydrateIslands*, AND `island()` as of the islands-in-zero fix). The
-  // `@pyreon/server` MAIN barrel is server-only (createHandler/prerender
-  // pull node:), so islands declared in client/route code MUST import from
-  // here. This lock guarantees `/client` never transitively pulls a node:
-  // import — re-introducing it would resurrect the server-barrel leak that
-  // crashed islands inside zero routes (dual @pyreon/* instance + node: in
-  // the browser bundle).
-  { pkg: '@pyreon/server/client', dir: 'packages/core/server', subpath: './client' },
-  // @pyreon/zero's two browser entries: `startClient` and `startClientLazy`
-  // (#4371), which dynamically imports the first. Both run in the browser.
-  { pkg: '@pyreon/zero/client', dir: 'packages/zero/zero', subpath: './client' },
-  { pkg: '@pyreon/zero/client-lazy', dir: 'packages/zero/zero', subpath: './client-lazy' },
-  // The `./internal` entries are imported by PLUGIN-GENERATED code that runs
-  // in the browser (the `defineAction` client stub, the routes module's i18n
-  // registration, zero-content's collections registry). Their Node-only
-  // siblings live on `./internal-server`.
-  { pkg: '@pyreon/zero/internal', dir: 'packages/zero/zero', subpath: './internal' },
-  { pkg: '@pyreon/zero-content/internal', dir: 'packages/zero/zero-content', subpath: './internal' },
-]
-
-interface Finding {
-  package: string
-  file: string
-  importedFrom: string
-  nodeSpecifier: string
+  private: boolean
+  exports: Record<string, unknown>
 }
 
-function readPackageJson(dir: string): Record<string, unknown> {
-  const path = join(dir, 'package.json')
-  return JSON.parse(readFileSync(path, 'utf-8'))
-}
-
-/**
- * Resolve the main entry source file from package.json exports.
- *
- * Prefers the `bun` condition (Pyreon's workspace convention — points
- * at `src/index.ts`), falls back to `import` (points at `lib/index.js`
- * but TS source is colocated at `src/index.ts`).
- */
-function resolveMainEntrySource(pkgDir: string, exportKey = '.'): string | null {
-  const pkg = readPackageJson(pkgDir)
-  const exports = pkg.exports as Record<string, unknown> | undefined
-  if (!exports) return null
-  const rootExport = exports[exportKey]
-  if (typeof rootExport !== 'object' || rootExport === null) return null
-  const conds = rootExport as Record<string, unknown>
-  const bunPath = typeof conds.bun === 'string' ? conds.bun : null
-  if (bunPath) {
-    const full = join(pkgDir, bunPath)
-    if (existsSync(full)) return full
-  }
-  // Fall back to deriving src/index.ts from any of the .js paths
-  const candidates = ['src/index.ts', 'src/index.tsx']
-  for (const c of candidates) {
-    const full = join(pkgDir, c)
-    if (existsSync(full)) return full
-  }
-  return null
-}
-
-/**
- * Extract every static import / export-from specifier from a TS source
- * string. Returns the raw specifier text (`./foo`, `node:async_hooks`,
- * `@pyreon/core`, etc.).
- *
- * Uses a deliberate regex — full AST parsing would be more correct but
- * is expensive and TS comments-in-strings shapes that fool the regex are
- * rare in practice. For false-positive defense, lines starting with `//`
- * or inside `/* ... *​/` are stripped first.
- */
-function extractSpecifiers(source: string): string[] {
-  // Strip block comments first (multi-line). Then strip line comments.
-  const stripped = source
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/^\s*\/\/.*$/gm, '')
-
-  const specs: string[] = []
-  // Match: `import ... from '...'` / `export ... from '...'`.
-  // Captures both the `type` keyword (group 1) and the quoted
-  // specifier (group 2). `import type` / `export type` statements
-  // are TypeScript-erased — they never reach the runtime graph and
-  // therefore can't pull a module into the browser bundle.
-  const importRe =
-    /(?:^|[\s;}])(?:import|export)\s+(type\s+)?(?:[^'"`]*?\s+from\s+)?['"]([^'"]+)['"]/g
-  let m: RegExpExecArray | null
-  while ((m = importRe.exec(stripped)) !== null) {
-    // Skip type-only imports/exports — they're erased by tsc/esbuild
-    // before the bundler ever sees them, so a `node:*` type-import
-    // (rare but legitimate — pulls a type from a Node lib) doesn't
-    // leak into the client bundle.
-    if (m[1] /* "type " */) continue
-    if (m[2]) specs.push(m[2])
-  }
-  // Also catch dynamic imports `import('x')` — these DO bundle (Vite
-  // chunks them) but a `node:*` dynamic import is still broken in the
-  // browser at runtime. Worth flagging.
-  //
-  // Exception: when the dynamic import is awaited inside a function
-  // body that's only invoked from server-side hooks (e.g. Vite's
-  // `configureServer`), the chunk is server-only and safe. We can't
-  // reliably distinguish "called from server hook" at the static
-  // level — so we skip dynamic imports entirely. The bug class this
-  // gate exists to catch is STATIC `import 'node:X'` at module
-  // scope (the PR-S7 first-cut shape).
-  return specs
-}
-
-/**
- * Walk reachable files from the entry, transitively following relative
- * imports within the same package. Returns the set of `node:*`
- * specifiers found along with the source file each came from.
- */
-function walkPackage(
-  pkgName: string,
-  entryPath: string,
-  pkgDir: string,
-): Finding[] {
-  const findings: Finding[] = []
-  const visited = new Set<string>()
-  const queue: string[] = [entryPath]
-
-  while (queue.length > 0) {
-    const file = queue.shift()!
-    if (visited.has(file)) continue
-    visited.add(file)
-
-    let source: string
-    try {
-      source = readFileSync(file, 'utf-8')
-    } catch {
-      continue
+/** Every package under `<root>/packages/<group>/<name>`. */
+export function workspacePackages(root: string): Map<string, WorkspacePackage> {
+  const packages = new Map<string, WorkspacePackage>()
+  const base = join(root, 'packages')
+  for (const group of readdirSync(base, { withFileTypes: true })) {
+    if (!group.isDirectory()) continue
+    for (const name of readdirSync(join(base, group.name))) {
+      const dir = join(base, group.name, name)
+      const file = join(dir, 'package.json')
+      if (!existsSync(file)) continue
+      const pkg = JSON.parse(readFileSync(file, 'utf8'))
+      if (pkg.name) packages.set(pkg.name, { name: pkg.name, dir, private: pkg.private === true, exports: pkg.exports ?? {} })
     }
+  }
 
-    const specs = extractSpecifiers(source)
-    for (const spec of specs) {
-      if (spec.startsWith('node:')) {
-        findings.push({
-          package: pkgName,
-          file: file.slice(pkgDir.length + 1),
-          importedFrom: file.slice(pkgDir.length + 1),
-          nodeSpecifier: spec,
-        })
-        continue
+  return packages
+}
+
+/** The file an entry gives a browser: its `browser` condition first, then the source, then the build. */
+function browserTarget(value: unknown): string | undefined {
+  if (typeof value === 'string') return value
+  if (value === null || typeof value !== 'object') return undefined
+  const conditions = value as Record<string, unknown>
+  for (const key of ['browser', 'bun', 'import']) {
+    const target = browserTarget(conditions[key])
+    if (target !== undefined) return target
+  }
+
+  return undefined
+}
+
+const SOURCE_EXTENSIONS = ['', '.ts', '.tsx', '/index.ts', '/index.tsx']
+
+const sourceFile = (base: string): string | undefined =>
+  SOURCE_EXTENSIONS.map((ext) => base + ext).find((file) => /\.[cm]?[jt]sx?$/.test(file) && existsSync(file))
+
+/**
+ * The source of `pkg`'s entry `subpath`; `undefined` when the entry is not a
+ * module (CSS, JSON, Swift). A `lib/` target is read from the source it is
+ * built from, so the check needs no build.
+ */
+function entrySource(pkg: WorkspacePackage, subpath: string): string | undefined {
+  const target = browserTarget(pkg.exports[subpath])
+  if (target === undefined || !/\.[cm]?[jt]sx?$/.test(target)) return undefined
+  const source = target.replace(/^\.\/lib\//, './src/').replace(/\.[cm]?js$/, '')
+  const file = sourceFile(join(pkg.dir, source)) ?? sourceFile(join(pkg.dir, target))
+  if (file === undefined) throw new Error(`${pkg.name}${subpath.slice(1)}: no source found for ${target}.`)
+
+  return file
+}
+
+/** One run reads a file once, however many entries reach it. */
+const importsOfFile = new Map<string, string[]>()
+
+/** The modules `file` loads when it is loaded: its static imports and re-exports that are not types. */
+export function staticImports(file: string): string[] {
+  const known = importsOfFile.get(file)
+  if (known) return known
+  const { module } = parseSync(file, readFileSync(file, 'utf8'))
+  const imported = module.staticImports
+    .filter((statement) => statement.entries.length === 0 || statement.entries.some((entry) => !entry.isType))
+    .map((statement) => statement.moduleRequest.value)
+  const reexported = module.staticExports
+    .flatMap((statement) => statement.entries)
+    .flatMap((entry) => (entry.isType || !entry.moduleRequest ? [] : entry.moduleRequest.value))
+
+  const imports = [...new Set([...imported, ...reexported])]
+  importsOfFile.set(file, imports)
+
+  return imports
+}
+
+/** `node:fs`, and `fs` as well. Bun also calls the npm packages `ws` and `undici` builtins. */
+const isNodeModule = (spec: string): boolean => isBuiltin(spec) && spec !== 'ws' && spec !== 'undici'
+
+/** The way from `entry` to the first Node module it reaches, file by file, or `undefined`. */
+export function pathToNode(entry: string, packages: ReadonlyMap<string, WorkspacePackage>): string[] | undefined {
+  const from = new Map<string, string | undefined>([[entry, undefined]])
+  const queue = [entry]
+  for (let file = queue.shift(); file !== undefined; file = queue.shift()) {
+    for (const spec of staticImports(file)) {
+      if (isNodeModule(spec)) {
+        const way = [spec]
+        for (let at: string | undefined = file; at !== undefined; at = from.get(at)) way.unshift(at)
+
+        return way
       }
-      // Follow relative imports (stay within the package source).
-      if (spec.startsWith('.')) {
-        const baseDir = dirname(file)
-        // Try resolving with common TS extensions
-        for (const ext of ['', '.ts', '.tsx', '/index.ts', '/index.tsx']) {
-          const candidate = resolve(baseDir, `${spec}${ext}`)
-          if (existsSync(candidate)) {
-            queue.push(candidate)
-            break
-          }
-        }
+      const next = resolveImport(file, spec, packages)
+      if (next === undefined || from.has(next)) continue
+      from.set(next, file)
+      queue.push(next)
+    }
+  }
+
+  return undefined
+}
+
+function resolveImport(
+  file: string,
+  spec: string,
+  packages: ReadonlyMap<string, WorkspacePackage>,
+): string | undefined {
+  if (spec.startsWith('.')) return sourceFile(resolve(dirname(file), spec.replace(/\.js$/, '')))
+  const [, name, subpath] = /^(@[^/]+\/[^/]+|[^@/][^/]*)(\/.*)?$/.exec(spec) ?? []
+  const pkg = packages.get(name ?? '')
+
+  return pkg && entrySource(pkg, `.${subpath ?? ''}`)
+}
+
+export interface CheckResult {
+  /** Entries walked to the end without a Node module. */
+  clean: string[]
+  /** Entries that reach one and are not in the list, with the way to it. */
+  reaches: { entry: string; way: string[] }[]
+  /** Entries in the list that reach none, or that do not exist. */
+  stale: string[]
+}
+
+export function checkEntries(root: string, notForBrowsers: Readonly<Record<string, string>>): CheckResult {
+  const packages = workspacePackages(root)
+  const result: CheckResult = { clean: [], reaches: [], stale: [] }
+  const reaching = new Set<string>()
+  for (const pkg of packages.values()) {
+    if (pkg.private) continue
+    for (const subpath of Object.keys(pkg.exports)) {
+      const file = entrySource(pkg, subpath)
+      if (file === undefined) continue
+      const entry = `${pkg.name}${subpath.slice(1)}`
+      const way = pathToNode(file, packages)
+      if (way === undefined) result.clean.push(entry)
+      else {
+        reaching.add(entry)
+        if (!(entry in notForBrowsers)) result.reaches.push({ entry, way: way.map((at) => (at.startsWith('/') ? relative(root, at) : at)) })
       }
     }
   }
-  return findings
+  result.stale = Object.keys(notForBrowsers).filter((entry) => !reaching.has(entry))
+
+  return result
 }
 
-// ─── Run ────────────────────────────────────────────────────────────────────
-
-const allFindings: Finding[] = []
-const skipped: string[] = []
-// What was actually WALKED, not what was declared — see the success line below.
-const walked: string[] = []
-
-for (const { pkg, dir, subpath } of CLIENT_SAFE_PACKAGES) {
-  const pkgDir = join(REPO_ROOT, dir)
-  if (!existsSync(pkgDir)) {
-    skipped.push(`${pkg} (directory not found at ${dir})`)
-    continue
+if (import.meta.main) {
+  const { clean, reaches, stale } = checkEntries(REPO_ROOT, NOT_FOR_BROWSERS)
+  const failed = reaches.length > 0 || stale.length > 0 || clean.length === 0
+  if (process.argv.includes('--json')) {
+    console.log(JSON.stringify({ clean, reaches, stale }, null, 2))
+    process.exit(failed ? 1 : 0)
   }
-  const entry = resolveMainEntrySource(pkgDir, subpath ?? '.')
-  if (!entry) {
-    skipped.push(`${pkg} (could not resolve main entry source)`)
-    continue
+  const tag = '[check-client-bundle-node-imports]'
+  if (clean.length === 0) console.error(`${tag} FAILED: no entry was walked, so nothing was checked.`)
+  for (const { entry, way } of reaches) {
+    console.error(`${tag} ${entry} reaches ${way.at(-1)}, which no browser has:`)
+    for (const file of way.slice(0, -1)) console.error(`    ${file}`)
   }
-  const findings = walkPackage(pkg, entry, pkgDir)
-  walked.push(pkg)
-  allFindings.push(...findings)
-}
-
-if (JSON_MODE) {
-  console.log(JSON.stringify({ findings: allFindings, skipped }, null, 2))
-  process.exit(allFindings.length > 0 ? 1 : 0)
-}
-
-if (skipped.length > 0) {
-  for (const s of skipped) {
-    console.warn(`[check-client-bundle-node-imports] WARN: skipped ${s}`)
-  }
-}
-
-if (allFindings.length === 0) {
-  // Report what was WALKED. This used to print `CLIENT_SAFE_PACKAGES.length`,
-  // so a run that skipped every entry still said "2 client-safe package(s)
-  // checked" — byte-identical to a real pass, with the reason only in a
-  // `console.warn` that is invisible in a green job. Renaming the `./client`
-  // export key or a package directory would silently turn the gate off while
-  // it asserted it had run.
-  if (walked.length === 0) {
+  if (reaches.length > 0) {
     console.error(
-      `[check-client-bundle-node-imports] REFUSING to pass: ${skipped.length} package(s) were skipped and NONE was walked, so this gate verified nothing.`,
+      '\nImport what the entry needs from a module that does not reach `node:`, or move the server code to an entry of\n' +
+        'its own. If only a server, a build or a command line loads the entry, name it in NOT_FOR_BROWSERS.\n',
     )
-    process.exit(1)
   }
+  for (const entry of stale) {
+    console.error(`${tag} ${entry} is in NOT_FOR_BROWSERS but reaches no Node module: take it out of the list.`)
+  }
+  if (failed) process.exit(1)
   console.log(
-    `[check-client-bundle-node-imports] OK — ${walked.length} of ${CLIENT_SAFE_PACKAGES.length} client-safe package(s) walked (${walked.join(', ')}), no node:* imports found in any reachable source.`,
-  )
-  process.exit(skipped.length > 0 ? 1 : 0)
-}
-
-console.error(
-  `[check-client-bundle-node-imports] FAILED — ${allFindings.length} node:* import(s) found in client-safe package source:`,
-)
-console.error('')
-for (const f of allFindings) {
-  console.error(
-    `  ${f.package} → ${f.file} imports "${f.nodeSpecifier}" (NODE-ONLY MODULE)`,
+    `${tag} OK: ${clean.length} entries of published packages reach no Node module; ` +
+      `${Object.keys(NOT_FOR_BROWSERS).length} are not for browsers.`,
   )
 }
-console.error('')
-console.error(
-  'Client-safe packages must not statically import node:* modules — the browser cannot resolve them.',
-)
-console.error('Fix options:')
-console.error('  1. Move the Node-using code to a server-only file and import it lazily from a Vite plugin hook.')
-console.error('     (See `packages/zero/zero/src/i18n-routing-als.ts` for the setter-pattern bridge.)')
-console.error('  2. Re-export the affected helpers from a `@pyreon/<pkg>/server` subpath instead of the main entry.')
-console.error('')
-console.error(
-  'Reference precedent: PR #1125 first cut broke ssr-showcase e2e by adding `import "node:async_hooks"` to a client-safe file.',
-)
-process.exit(1)

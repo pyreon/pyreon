@@ -59,7 +59,7 @@ export {
 // ─── Pyreon adapter ─────────────────────────────────────────────────────────────
 
 export type { QueryClientProviderProps } from './query-client'
-export { QueryClientContext, QueryClientProvider, useQueryClient } from './query-client'
+export { provideQueryClient, QueryClientContext, QueryClientProvider, useQueryClient } from './query-client'
 export type { QueryClientConfig } from './client'
 export { defineQueryClient, dehydrate, MutationCache, QueryCache, QueryClient } from './client'
 export type { HydrationBoundaryProps } from './hydration-boundary'
@@ -68,6 +68,7 @@ export type { IsRestoringProviderProps } from './is-restoring'
 export { IsRestoringProvider, useIsRestoring } from './is-restoring'
 export type { UseInfiniteQueryOptions, UseInfiniteQueryResult } from './use-infinite-query'
 export { useInfiniteQuery } from './use-infinite-query'
+export type { TransferOption } from './transfer-option'
 export { useIsFetching, useIsMutating } from './use-is-fetching'
 export { defineQueries } from './define-queries'
 export { infiniteQueryOptions, mutationOptions, queryOptions } from './query-options'
@@ -76,10 +77,12 @@ export { useMutation } from './use-mutation'
 export type { UseMutationStateOptions } from './use-mutation-state'
 export { useMutationState } from './use-mutation-state'
 export type {
+  QueriesData,
   QueriesEntryData,
   QueriesResults,
   UseQueriesInput,
   UseQueriesOptions,
+  UseQueriesResult,
 } from './use-queries'
 export { useQueries } from './use-queries'
 export { usePrefetchInfiniteQuery, usePrefetchQuery } from './use-prefetch'
@@ -107,15 +110,3 @@ export type {
   UseSubscriptionResult,
 } from './use-subscription'
 export { useSubscription } from './use-subscription'
-export type {
-  QuerySuspenseProps,
-  UseSuspenseInfiniteQueryResult,
-  UseSuspenseQueriesResult,
-  UseSuspenseQueryResult,
-} from './use-suspense-query'
-export {
-  QuerySuspense,
-  useSuspenseInfiniteQuery,
-  useSuspenseQueries,
-  useSuspenseQuery,
-} from './use-suspense-query'

@@ -1,9 +1,8 @@
 // A navigation that resolves to the SAME matched records with the SAME params
 // (only the query or the hash changed) keeps the mounted route component and
 // updates the route reactively (#4814). Remounting there tore down a search box
-// on every `useUrlState().set()` once url-state was wired to the router with
-// `setUrlRouter(router)`: the input lost focus, local state reset, data loaded
-// twice.
+// on every write of a URL cell: the input lost focus, local state reset, data
+// loaded twice.
 //
 // Structure is decided by matched-record identity + params, never by the full
 // URL, for every way a navigation arrives: push, replace, Back/Forward
@@ -14,13 +13,14 @@ import { effect, signal } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
-  RouterLink,
+  defineSearch,
+  Link,
   RouterProvider,
-  RouterView,
   routerTabs,
+  RouterView,
   useLoaderData,
   useRoute,
-  useSearchParams,
+  useSearch,
 } from '../index'
 import { createRouter, setActiveRouter } from '../router'
 import type { RouteRecord, Router } from '../types'
@@ -133,23 +133,24 @@ describe('same matched route + params: no remount (#4814)', () => {
     expect(counts).toEqual({ mounts: 1, unmounts: 0 })
   })
 
-  it('useSearchParams().set() (a router.replace under the hood) keeps the component', async () => {
+  it('a change of the checked search keeps the component, and useSearch() follows', async () => {
     const counts = { mounts: 0, unmounts: 0 }
-    let setter: ((u: Record<string, string>) => Promise<void>) | undefined
-    let readQ: (() => string | undefined) | undefined
+    let readQ: (() => string) | undefined
     const Page = () => {
-      const [get, set] = useSearchParams<{ q: string }>()
-      setter = set as never
-      readQ = () => get().q
+      const search = useSearch<{ q: string }>()
+      readQ = () => search().q
 
       return counted('search', counts)({})
     }
     window.history.replaceState(null, '', '/search')
-    router = createRouter({ mode: 'history', routes: [{ path: '/search', component: Page }] })
+    router = createRouter({
+      mode: 'history',
+      routes: [{ path: '/search', component: Page, search: defineSearch((raw) => ({ q: raw.q ?? '' })) }],
+    })
     mountRouter(router)
     await settle()
 
-    await setter!({ q: 'pyreon' })
+    await router.replace('/search?q=pyreon')
     await settle()
     expect(readQ!()).toBe('pyreon')
     expect(counts).toEqual({ mounts: 1, unmounts: 0 })
@@ -556,9 +557,8 @@ describe('per-navigation scroll / viewTransition options (#4814)', () => {
     }
   })
 
-  it('a useSearchParams() write does not scroll, even when the hash differs', async () => {
+  it('a navigation with scroll: false does not scroll, even when the hash differs', async () => {
     const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
-    let setter: ((u: Record<string, string>) => Promise<unknown>) | undefined
     try {
       window.history.replaceState(null, '', '/s')
       router = createRouter({
@@ -566,18 +566,14 @@ describe('per-navigation scroll / viewTransition options (#4814)', () => {
         routes: [
           {
             path: '/s',
-            component: () => {
-              setter = useSearchParams()[1] as never
-
-              return h('p', null, 's')
-            },
+            component: () => h('p', null, 's'),
           },
         ],
       })
       mountRouter(router)
       await settle()
       scrollTo.mockClear()
-      await setter!({ q: 'x' })
+      await router.replace('/s?q=x#top', { scroll: false })
       await settle()
       expect(scrollTo).not.toHaveBeenCalled()
     } finally {
@@ -750,7 +746,7 @@ describe('round-2 review: the loader accessor (#4814)', () => {
     expect(el.querySelector('input')).toBe(input)
   })
 
-  it('RouterLink forwards scroll / viewTransition and keeps them off the anchor', async () => {
+  it('Link forwards scroll / viewTransition and keeps them off the anchor', async () => {
     const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
     try {
       window.history.replaceState(null, '', '/list')
@@ -760,7 +756,7 @@ describe('round-2 review: the loader accessor (#4814)', () => {
           {
             path: '/list',
             component: () =>
-              h(RouterLink, { to: '/list?page=2', scroll: false, viewTransition: false, id: 'next' }, 'next'),
+              h(Link, { to: '/list?page=2', scroll: false, viewTransition: false, id: 'next' }, 'next'),
           },
         ],
       })

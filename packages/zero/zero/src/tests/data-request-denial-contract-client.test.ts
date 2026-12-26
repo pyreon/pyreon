@@ -76,7 +76,7 @@ async function navigate(to: string, guard: NavigationGuard) {
   cleanups.push(() => assign.mockRestore(), () => router.destroy())
   const outcome = await router.push(to)
 
-  return { outcome, path: router.currentRoute().path, documentLoads, loaders: ran.loaders, loading: router.loading() }
+  return { outcome, path: router.currentRoute().path, documentLoads, loaders: ran.loaders, loading: router.pending() }
 }
 
 describe('a 403 data answer: a middleware page loads as a document, a guard refusal cancels', () => {

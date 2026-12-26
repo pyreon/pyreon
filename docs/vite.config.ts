@@ -11,6 +11,7 @@ import atlasDemo from './vite-plugins/atlas-demo'
 import openStats from './vite-plugins/open-stats'
 import blogCopy from './src/site/content/pages/channels/blog.json'
 import docsHomeContent from './vite-plugins/docs-home-content'
+import exampleCode from './vite-plugins/example-code'
 import productContent from './vite-plugins/product-content'
 import sitePagesContent from './vite-plugins/site-pages-content'
 import siteReleases from './vite-plugins/site-releases'
@@ -18,6 +19,8 @@ import publishLlmsTxt from './vite-plugins/publish-llms-txt'
 import { blogBench, blogPlanned } from './vite-plugins/blog'
 import channelGate from './vite-plugins/channel-gate'
 import derivedCounts from './vite-plugins/derived-counts'
+import pageMarkdown, { ROBOTS } from './vite-plugins/page-markdown'
+import releasedVersion from './vite-plugins/released-version'
 
 // Pyreon-native docs site, powered by @pyreon/zero + @pyreon/zero-content.
 //
@@ -57,6 +60,8 @@ export default defineConfig({
     sitePagesContent(),
     // The docs home's code (`_docs-home.json`) → Shiki at build time.
     docsHomeContent(),
+    // `examples/…tsx?code` → the highlighted source of a live example, for its "Show code" button.
+    exampleCode(),
     // The custom pyreon-syntax Shiki themes mirror the brand handoff §3/§6.7
     // tokens (`--syn-*` in tokens.css). VitePress applied them via its
     // `markdown.theme: { light, dark }` config — same surface here, only
@@ -66,6 +71,8 @@ export default defineConfig({
     blogBench({ moreLabel: blogCopy.bench.more }),
     // virtual:pyreon-blog-planned — the scheduled posts "Up next" lists.
     blogPlanned({ benchMoreLabel: blogCopy.bench.more }),
+    // `{{@version}}` in a docs page → the released version, before content() compiles it.
+    releasedVersion(),
     content({
       highlighter: {
         themes: { light: pyreonSyntaxLight, dark: pyreonSyntaxDark },
@@ -103,6 +110,8 @@ export default defineConfig({
     // short-cached CSS from the critical path.
     zero({
       mode: 'ssg',
+      // /products/atlas shows this page in an iframe (src/site/demos/DemoAtlas.tsx).
+      routeRules: { '/demos/atlas/**': { frame: 'same-origin' } },
       font: {
         google: [
           'Space Grotesk:wght@400;500;600;700',
@@ -129,6 +138,8 @@ export default defineConfig({
     // /llms.txt + /llms-full.txt — the repo-root files `bun run gen-docs`
     // generates from the package manifests (see the plugin).
     publishLlmsTxt(),
+    // /docs/<page>.md — the Markdown behind "Copy as Markdown" and "Ask your AI".
+    pageMarkdown(),
     // /demos/atlas/ — the Atlas workbench the /products/atlas demo embeds,
     // built from examples/atlas-workshop (about 2 s), never committed.
     atlasDemo(),
@@ -150,8 +161,8 @@ export default defineConfig({
           /^\/compare$/,
         ],
       },
-      // Everything is crawlable; the sitemap is the list above.
-      robots: { rules: [{ userAgent: '*', allow: ['/'] }], sitemap: 'https://pyreon.dev/sitemap.xml' },
+      // The sitemap is the list above.
+      robots: { rules: ROBOTS, sitemap: 'https://pyreon.dev/sitemap.xml' },
     }),
     // Must come AFTER zero() so its closeBundle runs on the final SSG
     // HTML — folds the render-blocking app stylesheet into each page's

@@ -5,28 +5,28 @@
   "package": "@pyreon/preact-compat",
   "hook": {
     "title": "Preact code, hooks and signals included.",
-    "lede": "`@pyreon/preact-compat` mirrors Preact's module layout (the root, `/hooks` and `/signals`), so imports from `preact`, `preact/hooks` and `@preact/signals` resolve to it with no edits. Hooks keep Preact's value-and-re-render model; signals keep `.value`."
+    "lede": "`@pyreon/preact-compat` mirrors Preact's module layout (the root, `/hooks`, `/compat` and `/signals`), so imports from `preact`, `preact/hooks`, `preact/compat` and `@preact/signals` resolve to it with no edits. Hooks keep Preact's value-and-re-render model; signals keep `.value`."
   },
   "covers": [
     "Core: `h` / `createElement`, `Fragment`, `render`, `hydrate`, `Component`, `PureComponent`, `createContext`, `createRef`, `cloneElement`, `toChildArray`, `isValidElement`, `createPortal`, `lazy`, `Suspense`, `ErrorBoundary`, `options`.",
-    "`/hooks`: `useState`, `useReducer`, `useEffect`, `useLayoutEffect`, `useMemo`, `useCallback`, `useRef`, `useId`, `memo`, `forwardRef`, `useImperativeHandle`, `useDebugValue`, `useTransition`, `useDeferredValue`, `useErrorBoundary`.",
-    "`/signals`: `signal`, `computed`, `effect`, `batch`, with the `.value` getter and setter.",
-    "Class lifecycle: `componentDidMount`, `componentDidUpdate`, `componentWillUnmount` and `shouldComponentUpdate` fire."
+    "`/hooks`: `useState`, `useReducer`, `useEffect`, `useLayoutEffect`, `useInsertionEffect`, `useMemo`, `useCallback`, `useRef`, `useId`, `useContext`, `useSyncExternalStore`, `memo`, `forwardRef`, `useImperativeHandle`, `useDebugValue`, `useTransition`, `useDeferredValue`, `useErrorBoundary`.",
+    "`/signals`: `signal`, `computed`, `effect`, `batch`, `untracked`, `useSignal`, `useComputed`, `useSignalEffect`, with the `.value` getter and setter. A signal in JSX shows its value and changes only that text.",
+    "Class components with their whole lifecycle, `contextType` and error boundaries (`getDerivedStateFromError`, `componentDidCatch`).",
+    "What a re-render keeps: a component at the same place with the same `key` keeps its state, its effects, its DOM nodes and the focus when its parent renders again."
   ],
   "doesNotCover": [
-    "`componentDidCatch`, `getDerivedStateFromError`, `getDerivedStateFromProps`, `getSnapshotBeforeUpdate`: class-based error boundaries do not catch. Use the `ErrorBoundary` component.",
-    "Nested state across a parent re-render: the parent rebuilds its subtree, so a child's `useState`, `useReducer` and `useRef` reset and `useEffect([])` runs again. `memo` does not stop it; lift the state up.",
-    "`useLayoutEffect` runs with `useEffect`'s timing.",
-    "The plugin aliases `preact`, `preact/hooks`, `preact/jsx-runtime` and `@preact/signals`; `preact/compat` and `@preact/signals-core` are not aliased.",
-    "`version` reports `10.0.0-pyreon`.",
-    "The component hooks of `@preact/signals` (`useSignal`, `useComputed`, `useSignalEffect`) are not exported, so an import of them fails."
+    "Preact's own rules for which child is kept: the layer follows React's, by place and `key`.",
+    "State inside `Element` and `Text` of `@pyreon/elements`, or inside a component built on one of them: it starts new when the component that shows them renders again. In plain elements and `styled('div')` it stays.",
+    "Libraries that read Preact's internals, such as `preact-iso`, or that hook into `options`.",
+    "`preact/compat` has no `Children`, `createFactory`, `findDOMNode` or `unmountComponentAtNode`, and there is no `preact/compat/client`.",
+    "`version` reports `10.0.0-pyreon`."
   ],
   "install": "npm install @pyreon/preact-compat @pyreon/core @pyreon/reactivity @pyreon/runtime-dom\nnpm install -D @pyreon/vite-plugin",
   "config": [
     {
       "file": "vite.config.ts",
       "code": "// vite.config.ts\nimport { defineConfig } from 'vite'\nimport pyreon from '@pyreon/vite-plugin'\n\nexport default defineConfig({\n  plugins: [pyreon({ compat: 'preact' })],\n})",
-      "note": "Use it in place of `@preact/preset-vite`. Aliases `preact`, `preact/hooks` and `@preact/signals`."
+      "note": "Use it in place of `@preact/preset-vite`. Aliases `preact`, `preact/hooks`, `preact/compat` and `@preact/signals`."
     },
     {
       "file": "tsconfig.json",
@@ -71,8 +71,8 @@
       "path": "packages/tools/preact-compat/src/{index,hooks,signals}.ts"
     },
     {
-      "claim": "Aliases preact, preact/hooks, preact/jsx-runtime, @preact/signals only",
-      "path": "packages/tools/vite-plugin/src/index.ts lines 128–142 (compat option) and 430–462 (alias map)"
+      "claim": "Aliases preact, preact/hooks, preact/compat, preact/jsx-runtime, @preact/signals, @preact/signals-core",
+      "path": "packages/tools/vite-plugin/src/compat-aliases.ts"
     },
     {
       "claim": "Preact before-sample typechecks against preact 11.0.2",

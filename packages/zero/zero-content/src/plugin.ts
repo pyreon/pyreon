@@ -1,8 +1,8 @@
 import { createRequire } from 'node:module'
 import path from 'node:path'
-import { transform as esbuildTransform } from 'esbuild'
 import { withSilent } from '@pyreon/reactivity'
 import type { EnvironmentModuleGraph, Plugin, ResolvedConfig, ViteDevServer } from 'vite'
+import { compileJsx } from './pipeline/compile-jsx'
 import { compileMarkdown } from './pipeline/parse'
 import { slugFromPath } from './_shared/derive-slug'
 import { type HighlighterOptions, unknownLangWarning } from './pipeline/highlighter'
@@ -194,7 +194,7 @@ export interface ContentPluginOptions {
    */
   mdxDir?: string
   /**
-   * Skip the final esbuild JSX→h() pass. Tests assert on the raw
+   * Skip the final JSX→h() pass. Tests assert on the raw
    * emit-jsx output; production builds always want the JSX compiled.
    * Default: `true` (compile JSX).
    */
@@ -322,8 +322,8 @@ const RESOLVED_VIRTUAL_COLLECTIONS_ID = '\0' + VIRTUAL_COLLECTIONS_ID
 //     `content.config.ts` reaches us as a different opts shape, so the
 //     cache key shifts and the entry rebuilds).
 //
-// The cache holds the FINAL esbuild-compiled output so we skip BOTH the
-// remark pass AND the esbuild JSX→h() pass on the hit path. Storage is a
+// The cache holds the FINAL JSX-compiled output so we skip BOTH the
+// remark pass AND the JSX→h() pass on the hit path. Storage is a
 // plain `Map` with a soft cap — the per-build entry count is bounded by
 // the markdown-file count, so unbounded growth in long-lived processes
 // (e.g. dev server) is the only concern; the LRU cap addresses that.
@@ -1048,7 +1048,7 @@ export {}
 
         // Cache HIT — pre-pulled `code` for the inner SSR sub-build,
         // OR a repeated transform of an unchanged file. Skip remark +
-        // Shiki + esbuild entirely. We still need to keep the search-
+        // Shiki + the JSX pass entirely. We still need to keep the search-
         // index population path consistent for the OUTER client build,
         // but the inner SSR build's `searchEntries` map is discarded
         // (only the outer's `closeBundle` writes the index), so on the
@@ -1205,18 +1205,6 @@ export {}
           }
         }
 
-        // Compile the emitted JSX to plain JS (h() calls). Downstream
-        // tooling sees the original .md/.mdx extension and won't run
-        // its own JSX transform; we run esbuild here so the module is
-        // bundle-ready out of the box.
-        //
-        // We emit `h(...)` calls + `Fragment` markers — Pyreon's `h`
-        // takes (tag, props, ...children) just like React's
-        // `createElement`, so the esbuild-emitted call shape works
-        // unmodified. The markdown body doesn't contain user-written
-        // signal-driven JSX (just structural article wrappers around
-        // compiled prose), so the @pyreon/vite-plugin signal auto-call
-        // optimization isn't needed here.
         if (options.compileJsx === false) {
           // Cache the JSX-only output so a repeat compile (or the inner
           // SSR sub-build) re-uses it (PR-A audit C2 — the markdown
@@ -1232,17 +1220,9 @@ export {}
           })
           return { code: result.code, map: null }
         }
-        const compiled = await esbuildTransform(result.code, {
-          loader: 'tsx',
-          jsx: 'transform',
-          jsxFactory: 'h',
-          jsxFragment: 'Fragment',
-          format: 'esm',
-          target: 'esnext',
-          banner: `import { h, Fragment } from '@pyreon/core'`,
-        })
+        const compiled = await compileJsx(result.code, id)
         setCompileCacheEntry(cacheKey, {
-          code: compiled.code,
+          code: compiled,
           componentRefs: result.componentRefs,
           hoistedEsm: result.hoistedEsm,
           frontmatter: result.frontmatter,
@@ -1250,7 +1230,7 @@ export {}
           slug: indexedSlug ?? result.slug,
           source: code,
         })
-        return { code: compiled.code, map: null }
+        return { code: compiled, map: null }
       } catch (err) {
         // A schema failure already names the file and every issue.
         if (err instanceof FrontmatterSchemaError) {

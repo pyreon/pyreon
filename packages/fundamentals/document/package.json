@@ -1,6 +1,6 @@
 {
   "name": "@pyreon/document",
-  "version": "0.59.0",
+  "version": "0.60.1",
   "description": "Universal document rendering for Pyreon — one template, every output format (HTML, PDF, DOCX, email, XLSX, Markdown, and more)",
   "license": "MIT",
   "homepage": "https://github.com/pyreon/pyreon/tree/main/packages/fundamentals/document#readme",
@@ -45,7 +45,7 @@
     "lint": "oxlint ."
   },
   "peerDependencies": {
-    "@pyreon/core": "workspace:^",
+    "@pyreon/core": "workspace:*",
     "@pyreon/reactivity": "workspace:^",
     "docx": "^9.7.1",
     "exceljs": "^4.4.0",
@@ -55,6 +55,7 @@
   "devDependencies": {
     "@happy-dom/global-registrator": "21.0.4",
     "@pyreon/manifest": "workspace:*",
+    "@pyreon/test-utils": "workspace:^",
     "@pyreon/tsconfig": "workspace:*",
     "@pyreon/vitest-config": "workspace:*",
     "@types/pdfmake": "^0.3.3",

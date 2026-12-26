@@ -18,7 +18,7 @@
 // mis-lowering.
 
 import { describe, expect, it } from 'vitest'
-import { transform, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
+import { transform, transformOrRefusal, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
 import { isKotlincAvailable, isSwiftcAvailable } from '../validate'
 
 const SRC = `
@@ -86,7 +86,7 @@ describe('useQuery() emit', () => {
     expect(r.code).toContain('${pyreonOptionalText(q.error.value, "")}')
   })
 
-  it('warns + does not lower when queryKey is NOT an array', () => {
+  it('names, and does not lower, a queryKey that is NOT an array', () => {
     // A runtime-key array (`['todo', id()]`) DOES lower now (see the dynamic
     // suite); the bail is reserved for a genuinely unsupported shape — a
     // queryKey that isn't an array literal at all.
@@ -99,13 +99,14 @@ export function P({ keys }: { keys: string[] }) {
   return <Text>{q.data}</Text>
 }
 `
-    const r = transform(src, { target: 'swift' })
+    const r = transformOrRefusal(src, { target: 'swift' })
+    // Bailed, and `q` is read by the view: the compile is refused with the reason (#5162), not emitted dangling.
+    expect(r.refused).toMatch(/^\[Pyreon\] `q` is read in P/)
     expect(r.warnings.some((w) => /queryKey must be an ARRAY/.test(w))).toBe(true)
-    // Bailed → no PyreonQuery emitted.
     expect(r.code).not.toContain('PyreonQuery<')
   })
 
-  it('warns + does not lower when queryFn is not an inline fetch', () => {
+  it('names, and does not lower, a queryFn that is not an inline fetch', () => {
     const src = `
 import { Text } from '@pyreon/primitives'
 import { useQuery } from '@pyreon/query'
@@ -115,7 +116,8 @@ export function P() {
   return <Text>{q.data}</Text>
 }
 `
-    const r = transform(src, { target: 'kotlin' })
+    const r = transformOrRefusal(src, { target: 'kotlin' })
+    expect(r.refused).toMatch(/^\[Pyreon\] `q` is read in P/)
     expect(r.warnings.some((w) => /queryFn must be an inline/.test(w))).toBe(true)
     expect(r.code).not.toContain('PyreonQuery<')
   })

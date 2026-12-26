@@ -21,7 +21,7 @@ describe('jsx.ts — literal expression children (literalChildText)', () => {
   })
 
   it('does NOT bake a template literal WITH a substitution', () => {
-    const out = t('<div>{`hi ${n}`}</div>')
+    const out = t('const App = () => <div>{`hi ${n}`}</div>')
     expect(out).not.toContain('<div>hi ')
     expect(out).toContain('_setChild(__root, `hi ${n}`)')
   })
@@ -102,7 +102,7 @@ describe('jsx.ts — empty expression containers', () => {
   it('a NON-empty expression child in the same position DOES emit a child set', () => {
     // An all-static text run fuses into one `_setChild` (see `fuseTextChildren`'s
     // `allowStatic`) — still a child set, never a dropped expression.
-    const out = t('<div>a{x}b</div>')
+    const out = t('const App = () => <div>a{x}b</div>')
     expect(out).toContain('_setChild(__root, _fuse("a", x, "b"))')
     expect(out).not.toContain('<!>')
   })
@@ -122,7 +122,7 @@ describe('jsx.ts — string-literal children escape for the <template> parser', 
     // breaks the emitted double-quoted JS string.
     const out = t('<pre>{"// a\\nb"}</pre>')
     expect(out).toContain('&#10;')
-    expect(out).not.toMatch(/_tpl\("<pre>[^"]*\n/)
+    expect(out).not.toMatch(/"<pre>[^"]*\n/)
   })
 
   it('plain JSX TEXT keeps an existing entity intact (entity-aware `&`)', () => {

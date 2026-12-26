@@ -9,7 +9,7 @@ import { isServer } from '@pyreon/reactivity'
  * navigating back to a previously visited path.
  */
 // LRU cap — in SPAs with unbounded URL space (`/user/:id`, query-string
-// variations, etc.) the `_positions` Map would grow per unique path
+// variations, etc.) the `positions` Map would grow per unique path
 // forever. 100 entries covers typical back-navigation depth; beyond that,
 // scroll restoration is a nice-to-have not a correctness requirement.
 const MAX_SCROLL_POSITIONS = 100
@@ -20,7 +20,7 @@ export class ScrollManager {
   // entry to the tail. `restore` paths read positions without bumping
   // recency (a read on back-nav shouldn't make the entry "newer" than the
   // most recent save), so `lru: false` is correct.
-  private readonly _positions = new SizedMap<string, number>({
+  readonly positions = new SizedMap<string, number>({
     maxEntries: MAX_SCROLL_POSITIONS,
   })
   private readonly _behavior: RouterOptions['scrollBehavior']
@@ -38,7 +38,7 @@ export class ScrollManager {
     if (isServer) return
     // SizedMap.set handles both the recency bump (delete + re-set on
     // collision) and the cap-enforced eviction internally.
-    this._positions.set(fromPath, window.scrollY)
+    this.positions.set(fromPath, window.scrollY)
   }
 
   /** Call after navigation is committed — applies scroll behavior */
@@ -46,7 +46,7 @@ export class ScrollManager {
     const behavior = (to.meta.scrollBehavior as typeof this._behavior) ?? this._behavior ?? 'top'
 
     if (typeof behavior === 'function') {
-      const saved = this._positions.get(to.path) ?? null
+      const saved = this.positions.get(to.path) ?? null
       const result = behavior(to, from, saved)
       this._applyResult(result, to.path)
       return
@@ -83,7 +83,7 @@ export class ScrollManager {
       return
     }
     if (result === 'restore') {
-      const saved = this._positions.get(toPath) ?? 0
+      const saved = this.positions.get(toPath) ?? 0
       window.scrollTo({ top: saved, behavior: 'instant' as ScrollBehavior })
       return
     }
@@ -92,6 +92,6 @@ export class ScrollManager {
   }
 
   getSavedPosition(path: string): number | null {
-    return this._positions.get(path) ?? null
+    return this.positions.get(path) ?? null
   }
 }

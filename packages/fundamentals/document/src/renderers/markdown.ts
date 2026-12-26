@@ -6,9 +6,9 @@ import {
   sanitizeImageSrc,
 } from '../sanitize'
 import { getTextContent } from '../nodes'
-import type { DocChild, DocNode, DocumentRenderer, RenderOptions, TableColumn } from '../types'
+import type { DocChild, DocNode, DocumentRenderer, RenderOptions, DocTableColumn } from '../types'
 
-function resolveColumn(col: string | TableColumn): TableColumn {
+function resolveColumn(col: string | DocTableColumn): DocTableColumn {
   return typeof col === 'string' ? { header: col } : col
 }
 
@@ -196,7 +196,7 @@ function renderNode(node: DocNode): string {
     }
 
     case 'table': {
-      const columns = ((p.columns ?? []) as (string | TableColumn)[]).map(resolveColumn)
+      const columns = ((p.columns ?? []) as (string | DocTableColumn)[]).map(resolveColumn)
       const rows = (p.rows ?? []) as (string | number)[][]
 
       if (columns.length === 0) return ''

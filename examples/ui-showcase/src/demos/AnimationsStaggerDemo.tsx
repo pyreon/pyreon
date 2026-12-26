@@ -2,7 +2,7 @@ import { kinetic, slideUp } from '@pyreon/kinetic'
 import { state } from '@pyreon/core/plain'
 import { Button, Title, Paragraph } from '@pyreon/ui-components'
 
-const StaggerMenu = kinetic('div').preset(slideUp).stagger({ interval: 75 })
+const StaggerMenu = kinetic('div').preset(slideUp).stagger({ intervalMs: 75 })
 
 const itemStyle =
   'padding: 12px 16px; background: #f3f4f6; border-radius: 6px; font-size: 14px;'

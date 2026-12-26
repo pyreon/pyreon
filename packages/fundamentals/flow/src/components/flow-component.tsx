@@ -1,6 +1,7 @@
 import { autoPanVelocity } from '../auto-pan'
 import { flowNodeZ, orderEdges } from '../z-order'
-import { For, createUniqueId, isClient, onUnmount, provide, useProvidedColorMode, type VNodeChild, cx } from '@pyreon/core'
+import { For, createUniqueId, isClient, nativeCompat, onUnmount, provide, useProvidedColorMode, type VNodeChild, cx } from '@pyreon/core'
+import { _appComponent } from '@pyreon/core/internal'
 import { batch, computed, effect, isServer, signal } from '@pyreon/reactivity'
 import {
   getEdgePath,
@@ -296,7 +297,7 @@ type NodeTypeMap = Record<string, (props: NodeComponentProps<any>) => VNodeChild
  * state changes — including drags, selection clicks, and data
  * updates — without re-mounting the component.
  */
-function DefaultNode(props: NodeComponentProps) {
+const DefaultNode = /* @__PURE__ */ nativeCompat(function DefaultNode(props: NodeComponentProps) {
   return (
     <div
       style={() => {
@@ -307,10 +308,10 @@ function DefaultNode(props: NodeComponentProps) {
         // inherited the page text color, so on a dark page the label was
         // light-on-white → invisible.
         const borderColor = props.selected()
-          ? 'var(--pyreon-flow-node-selected, #3b82f6)'
-          : 'var(--pyreon-flow-node-border, #ddd)'
+          ? 'var(--pyreon-flow-node-selected, var(--pyreon-accent, #3b82f6))'
+          : 'var(--pyreon-flow-node-border, var(--pyreon-border, #ddd))'
         const cursor = props.dragging() ? 'grabbing' : 'grab'
-        return `padding: 8px 16px; background: var(--pyreon-flow-node-bg, #fff); color: var(--pyreon-flow-node-color, #1a192b); border: 2px solid ${borderColor}; border-radius: 6px; font-size: 13px; min-width: 80px; text-align: center; cursor: ${cursor}; user-select: none;`
+        return `padding: 8px 16px; background: var(--pyreon-flow-node-bg, var(--pyreon-bg, #fff)); color: var(--pyreon-flow-node-color, var(--pyreon-fg, #1a192b)); border: 2px solid ${borderColor}; border-radius: 6px; font-size: 13px; min-width: 80px; text-align: center; cursor: ${cursor}; user-select: none;`
       }}
     >
       {() =>
@@ -318,7 +319,7 @@ function DefaultNode(props: NodeComponentProps) {
       }
     </div>
   )
-}
+})
 
 // ─── Connection line state ───────────────────────────────────────────────────
 
@@ -499,7 +500,7 @@ function EdgeLayer(props: {
           cx={String(x)}
           cy={String(y)}
           r="6"
-          style="fill: var(--pyreon-flow-accent, #3b82f6); fill-opacity: 0.35; stroke: var(--pyreon-flow-accent, #3b82f6); stroke-width: 1.5px; pointer-events: all; cursor: crosshair;"
+          style="fill: var(--pyreon-flow-accent, var(--pyreon-accent, #3b82f6)); fill-opacity: 0.35; stroke: var(--pyreon-flow-accent, var(--pyreon-accent, #3b82f6)); stroke-width: 1.5px; pointer-events: all; cursor: crosshair;"
           onPointerDown={(e: PointerEvent) => onReconnectStart(e, liveEdge(), end, g)}
         />
       )
@@ -588,7 +589,7 @@ function EdgeLayer(props: {
           // coordinate accessor falls back to 0 in that case so
           // the CustomEdge keeps rendering with stale numbers
           // instead of throwing.
-          const CustomEdge = initialEdge.type && edgeTypes?.[initialEdge.type]
+          const CustomEdge = initialEdge.type && _appComponent(edgeTypes?.[initialEdge.type])
           if (CustomEdge) {
             return (
               <g onClick={() => edgeId && instance.selectEdge(edgeId)}>
@@ -632,7 +633,7 @@ function EdgeLayer(props: {
                   `pyreon-flow-edge-path ${liveEdge().animated ? 'pyreon-flow-edge-animated' : ''}`
                 }
                 style={() =>
-                  `stroke: ${isSelected() ? 'var(--pyreon-flow-accent, #3b82f6)' : 'var(--pyreon-flow-edge, #999)'}; stroke-width: ${isSelected() ? 2 : 1.5}px; pointer-events: stroke; cursor: pointer; ${liveEdge().style ?? ''}`
+                  `stroke: ${isSelected() ? 'var(--pyreon-flow-accent, var(--pyreon-accent, #3b82f6))' : 'var(--pyreon-flow-edge, #999)'}; stroke-width: ${isSelected() ? 2 : 1.5}px; pointer-events: stroke; cursor: pointer; ${liveEdge().style ?? ''}`
                 }
                 role="button"
                 aria-label={() => edgeName(liveEdge())}
@@ -695,7 +696,7 @@ function EdgeLayer(props: {
           ).path
         }
         if (connectionLine) {
-          const Line = connectionLine
+          const Line = _appComponent(connectionLine)
           return (
             <Line
               sourceX={() => connectionState().sourceX}
@@ -713,7 +714,7 @@ function EdgeLayer(props: {
             d={linePath}
             // stroke via `style`, not the presentation attr — `var()` is INVALID
             // in an SVG presentation attribute (value dropped → stroke:none).
-            style="fill: none; stroke: var(--pyreon-flow-accent, #3b82f6); stroke-width: 2; stroke-dasharray: 5,5;"
+            style="fill: none; stroke: var(--pyreon-flow-accent, var(--pyreon-accent, #3b82f6)); stroke-width: 2; stroke-dasharray: 5,5;"
           />
         )
       }}
@@ -891,8 +892,9 @@ function NodeLayer(props: {
         const isSelected = (): boolean => instance.isNodeSelected(id)
         const isDragging = (): boolean => draggingNodeId() === id
 
-        const NodeComponent =
-          (initialNode.type && nodeTypes[initialNode.type]) || nodeTypes.default!
+        const NodeComponent = _appComponent(
+          (initialNode.type && nodeTypes[initialNode.type]) || nodeTypes.default!,
+        )
         // A typo'd `type` renders the default node and nothing says so — the
         // same silent-fallback shape as an unknown handle id. Once per type.
         if (
@@ -2279,7 +2281,7 @@ export function Flow(props: FlowComponentProps): VNodeChild {
                 const y = Math.min(sel.startY, sel.currentY)
                 const w = Math.abs(sel.currentX - sel.startX)
                 const h = Math.abs(sel.currentY - sel.startY)
-                return `position: absolute; left: ${x}px; top: ${y}px; width: ${w}px; height: ${h}px; border: 1px dashed var(--pyreon-flow-accent, #3b82f6); background: var(--pyreon-flow-accent-bg, rgba(59, 130, 246, 0.08)); pointer-events: none; z-index: 10;`
+                return `position: absolute; left: ${x}px; top: ${y}px; width: ${w}px; height: ${h}px; border: 1px dashed var(--pyreon-flow-accent, var(--pyreon-accent, #3b82f6)); background: var(--pyreon-flow-accent-bg, rgba(59, 130, 246, 0.08)); pointer-events: none; z-index: 10;`
               }}
             />
             <svg
@@ -2299,7 +2301,7 @@ export function Flow(props: FlowComponentProps): VNodeChild {
                 style={() =>
                   helperLines().x === null
                     ? 'display: none;'
-                    : 'stroke: var(--pyreon-flow-accent, #3b82f6); stroke-width: 0.5; stroke-dasharray: 4,4;'
+                    : 'stroke: var(--pyreon-flow-accent, var(--pyreon-accent, #3b82f6)); stroke-width: 0.5; stroke-dasharray: 4,4;'
                 }
               />
               <line
@@ -2310,7 +2312,7 @@ export function Flow(props: FlowComponentProps): VNodeChild {
                 style={() =>
                   helperLines().y === null
                     ? 'display: none;'
-                    : 'stroke: var(--pyreon-flow-accent, #3b82f6); stroke-width: 0.5; stroke-dasharray: 4,4;'
+                    : 'stroke: var(--pyreon-flow-accent, var(--pyreon-accent, #3b82f6)); stroke-width: 0.5; stroke-dasharray: 4,4;'
                 }
               />
             </svg>

@@ -1,6 +1,8 @@
 import type { ComponentFn, VNodeChild } from '@pyreon/core'
 import { h as pyreonH } from '@pyreon/core'
 import { mount } from '@pyreon/runtime-dom'
+import { LAYOUT } from '@pyreon/runtime-dom/compat'
+import { createHookRunner, withHookCtx } from '@pyreon/test-utils/compat'
 import {
   forwardRef,
   memo,
@@ -30,49 +32,14 @@ import {
   useContext,
   version,
 } from '../index'
-import type { RenderContext } from '../jsx-runtime'
-import { beginRender, endRender, jsx } from '../jsx-runtime'
+import type { ForwardedRef } from '../compat'
+import { jsx } from '../jsx-runtime'
 import { batch, computed, signal, effect as signalEffect } from '../signals'
 
 function container(): HTMLElement {
   const el = document.createElement('div')
   document.body.appendChild(el)
   return el
-}
-
-/** Helper: creates a RenderContext for testing hooks outside of full render cycle */
-function withHookCtx<T>(fn: () => T): T {
-  const ctx: RenderContext = {
-    hooks: [],
-    scheduleRerender: () => {},
-    pendingEffects: [],
-    pendingLayoutEffects: [],
-    unmounted: false,
-  }
-  beginRender(ctx)
-  const result = fn()
-  endRender()
-  return result
-}
-
-/** Re-render helper: calls fn with the same ctx to simulate re-render */
-function createHookRunner() {
-  const ctx: RenderContext = {
-    hooks: [],
-    scheduleRerender: () => {},
-    pendingEffects: [],
-    pendingLayoutEffects: [],
-    unmounted: false,
-  }
-  return {
-    ctx,
-    run<T>(fn: () => T): T {
-      beginRender(ctx)
-      const result = fn()
-      endRender()
-      return result
-    },
-  }
 }
 
 // ─── Fix 1: useState setter identity stability ──────────────────────────────
@@ -141,6 +108,13 @@ describe('useReducer dispatch identity stability', () => {
     dispatch(3)
     const [val] = runner.run(() => useReducer(reducer, 0))
     expect(val).toBe(8)
+  })
+})
+
+describe('useReducer with a function as its first state', () => {
+  test('calls it, as Preact does', () => {
+    const [state] = withHookCtx(() => useReducer((n: number, by: number) => n + by, () => 3))
+    expect(state).toBe(3)
   })
 })
 
@@ -278,14 +252,14 @@ describe('memo per-instance cache', () => {
   test('memo has displayName', () => {
     const MyComp = (_props: Record<string, unknown>) => null
     const Memoized = memo(MyComp)
-    expect((Memoized as unknown as { displayName: string }).displayName).toBe('MyComp')
+    expect((Memoized as unknown as { displayName: string }).displayName).toBe('Memo(MyComp)')
   })
 
   test('memo with custom displayName', () => {
     const fn = (_props: Record<string, unknown>) => null
     ;(fn as unknown as { displayName: string }).displayName = 'Custom'
     const Memoized = memo(fn)
-    expect((Memoized as unknown as { displayName: string }).displayName).toBe('Custom')
+    expect((Memoized as unknown as { displayName: string }).displayName).toBe('Memo(Custom)')
   })
 })
 
@@ -293,10 +267,10 @@ describe('memo per-instance cache', () => {
 
 describe('forwardRef', () => {
   test('forwardRef passes ref separately from props', () => {
-    let receivedRef: { current: unknown } | null = null
-    let receivedProps: Record<string, unknown> = {}
+    let receivedRef: unknown = null
+    let receivedProps: object = {}
 
-    const Inner = forwardRef<{ name: string }>((props, ref) => {
+    const Inner = forwardRef<HTMLDivElement, { name: string }>((props, ref) => {
       receivedProps = props
       receivedRef = ref
       return pyreonH('div', null, props.name)
@@ -312,7 +286,7 @@ describe('forwardRef', () => {
   test('forwardRef with null ref', () => {
     let receivedRef: unknown = 'not-null'
 
-    const Inner = forwardRef<Record<string, unknown>>((_props, ref) => {
+    const Inner = forwardRef<HTMLDivElement>((_props, ref) => {
       receivedRef = ref
       return null
     })
@@ -322,11 +296,11 @@ describe('forwardRef', () => {
   })
 
   test('forwardRef has displayName', () => {
-    function MyInput(_props: Record<string, unknown>, _ref: { current: unknown } | null) {
+    function MyInput(_props: object, _ref: ForwardedRef<HTMLInputElement>) {
       return null
     }
-    const Forwarded = forwardRef<Record<string, unknown>>(MyInput)
-    expect((Forwarded as unknown as { displayName: string }).displayName).toBe('MyInput')
+    const Forwarded = forwardRef(MyInput)
+    expect(Forwarded.displayName).toBe('MyInput')
   })
 })
 
@@ -341,15 +315,8 @@ describe('useImperativeHandle', () => {
       useImperativeHandle(ref, () => ({ focus: () => 'focused' }))
     })
 
-    // Layout effects run synchronously in the runner helper context
-    // but useImperativeHandle uses useLayoutEffect which queues
-    const layoutEffects = runner.ctx.pendingLayoutEffects
-    // Run the pending layout effects manually
-    for (const entry of layoutEffects) {
-      if (entry.cleanup) entry.cleanup()
-      const cleanup = entry.fn()
-      entry.cleanup = typeof cleanup === 'function' ? cleanup : undefined
-    }
+    expect(runner.effects(LAYOUT)).toBe(1)
+    for (const effect of runner.ctx.effects) effect.fn()
 
     expect(ref.current).not.toBeNull()
     expect(ref.current!.focus()).toBe('focused')
@@ -409,60 +376,40 @@ describe('signals peek untracked', () => {
   })
 })
 
-// ─── Fix 6: JSX attribute mapping ───────────────────────────────────────────
+// ─── Default values ─────────────────────────────────────────────────────────
 
-describe('JSX attribute mapping', () => {
-  test('className maps to class', () => {
-    const vnode = jsx('div', { className: 'my-class', children: 'text' })
-    expect(vnode.props.class).toBe('my-class')
-    expect(vnode.props.className).toBeUndefined()
+describe('defaultValue / defaultChecked', () => {
+  test('a default value fills the field once, and leaves it to the user after that', async () => {
+    const el = container()
+    let setN!: (n: number) => void
+    const Form = () => {
+      const [n, set] = useState(0)
+      setN = set
+
+      return jsx('form', {
+        title: String(n),
+        children: [
+          jsx('input', { defaultValue: 'hello' }),
+          jsx('input', { type: 'checkbox', defaultChecked: true }),
+          jsx('textarea', { defaultValue: 'long' }),
+        ],
+      })
+    }
+    mount(jsx(Form, {}), el)
+    const [text, box] = el.querySelectorAll('input')
+    const area = el.querySelector('textarea')!
+    expect([text!.value, box!.checked, area.value]).toEqual(['hello', true, 'long'])
+
+    text!.value = 'typed'
+    box!.checked = false
+    area.value = 'more'
+    setN(1)
+    await Promise.resolve()
+    expect(el.querySelector('form')!.title).toBe('1')
+    expect(el.querySelector('input')).toBe(text)
+    expect([text!.value, box!.checked, area.value]).toEqual(['typed', false, 'more'])
   })
 
-  test('htmlFor maps to for', () => {
-    const vnode = jsx('label', { htmlFor: 'input-id', children: 'Label' })
-    expect(vnode.props.for).toBe('input-id')
-    expect(vnode.props.htmlFor).toBeUndefined()
-  })
-
-  test('onChange maps to onInput for input elements', () => {
-    const handler = () => {}
-    const vnode = jsx('input', { onChange: handler })
-    expect(vnode.props.onInput).toBe(handler)
-    expect(vnode.props.onChange).toBeUndefined()
-  })
-
-  test('onChange not mapped for non-form elements', () => {
-    const handler = () => {}
-    const vnode = jsx('div', { onChange: handler })
-    expect(vnode.props.onChange).toBe(handler)
-    expect(vnode.props.onInput).toBeUndefined()
-  })
-
-  test('onChange not mapped when onInput already present', () => {
-    const inputHandler = () => 'input'
-    const changeHandler = () => 'change'
-    const vnode = jsx('input', { onInput: inputHandler, onChange: changeHandler })
-    expect(vnode.props.onInput).toBe(inputHandler)
-    expect(vnode.props.onChange).toBeUndefined()
-  })
-
-  test('autoFocus maps to autofocus', () => {
-    const vnode = jsx('input', { autoFocus: true })
-    expect(vnode.props.autofocus).toBe(true)
-    expect(vnode.props.autoFocus).toBeUndefined()
-  })
-
-  test('defaultValue maps to value when no controlled value', () => {
-    const vnode = jsx('input', { defaultValue: 'hello' })
-    expect(vnode.props.value).toBe('hello')
-    expect(vnode.props.defaultValue).toBeUndefined()
-  })
-
-  test('defaultValue not mapped when controlled value present', () => {
-    const vnode = jsx('input', { value: 'controlled', defaultValue: 'default' })
-    expect(vnode.props.value).toBe('controlled')
-    expect(vnode.props.defaultValue).toBe('default')
-  })
 })
 
 // ─── Fix 7: PureComponent ───────────────────────────────────────────────────
@@ -512,8 +459,8 @@ describe('isValidElement', () => {
     expect(isValidElement(true)).toBe(false)
   })
 
-  test('returns true for plain objects with type/props/children', () => {
-    expect(isValidElement({ type: 'div', props: {}, children: [] })).toBe(true)
+  test('returns false for a plain object with the keys of a VNode', () => {
+    expect(isValidElement(JSON.parse(JSON.stringify(h('div', null))))).toBe(false)
   })
 })
 
@@ -650,10 +597,31 @@ describe('createContext + Provider nesting', () => {
     expect(useContext(createContext('fallback'))).toBe('fallback')
   })
 
-  test('Provider is marked as native (not compat-wrapped)', () => {
-    const Ctx = createContext('test')
-    const NATIVE = Symbol.for('pyreon:native-compat')
-    expect((Ctx.Provider as unknown as Record<symbol, boolean>)[NATIVE]).toBe(true)
+  test('a new value reaches every reader, also below a memo component', async () => {
+    const el = container()
+    const Ctx = createContext('none')
+    let setValue!: (value: string) => void
+    let between = 0
+    const Reader = () => jsx('b', { children: useContext(Ctx) })
+    const Between = memo(() => {
+      between++
+
+      return jsx(Reader, {})
+    })
+    const App = () => {
+      const [value, set] = useState('first')
+      setValue = set
+
+      return h(Ctx.Provider, { value }, h(Between, null), h(Ctx.Consumer, { children: (v) => h('i', null, v) }))
+    }
+    mount(jsx(App, {}), el)
+    expect(el.innerHTML).toContain('<b>first</b>')
+    const node = el.querySelector('b')
+
+    setValue('second')
+    await Promise.resolve()
+    expect(el.querySelector('b')).toBe(node)
+    expect([node!.textContent, el.querySelector('i')!.textContent, between]).toEqual(['second', 'second', 1])
   })
 })
 
@@ -921,7 +889,7 @@ describe('class component setState re-render', () => {
 // ─── Class component lifecycle methods ──────────────────────────────────────
 
 describe('class component lifecycle', () => {
-  test('componentDidMount fires after first render', async () => {
+  test('componentDidMount runs before the mount returns', () => {
     const el = container()
     let didMount = false
 
@@ -934,8 +902,6 @@ describe('class component lifecycle', () => {
       }
     }
     mount(jsx(Comp as unknown as ComponentFn, {}), el)
-    expect(didMount).toBe(false) // not yet — queued via microtask
-    await new Promise<void>((r) => queueMicrotask(r))
     expect(didMount).toBe(true)
   })
 
@@ -1041,7 +1007,7 @@ describe('context provider tree scoping', () => {
     }
 
     const App = () => {
-      return pyreonH(Ctx.Provider as unknown as string, { value: 'provided' }, jsx(Child, {}))
+      return h(Ctx.Provider, { value: 'provided' }, jsx(Child, {}))
     }
 
     mount(jsx(App, {}), el)
@@ -1065,11 +1031,11 @@ describe('context provider tree scoping', () => {
     }
 
     const App = () => {
-      return pyreonH(
-        Ctx.Provider as unknown as string,
+      return h(
+        Ctx.Provider,
         { value: 'outer' },
         jsx(OuterChild, {}),
-        pyreonH(Ctx.Provider as unknown as string, { value: 'inner' }, jsx(InnerChild, {})),
+        h(Ctx.Provider, { value: 'inner' }, jsx(InnerChild, {})),
       )
     }
 
@@ -1086,10 +1052,9 @@ describe('useTransition', () => {
     const [isPending, startTransition] = withHookCtx(() => useTransition())
     expect(isPending).toBe(false)
     let ran = false
-    startTransition(() => {
-      ran = true
-    })
+    expect(startTransition(() => (ran = true))).toBeUndefined()
     expect(ran).toBe(true)
+    expect(withHookCtx(() => useTransition())[1]).toBe(startTransition)
   })
 
   test('works inside a mounted component', async () => {

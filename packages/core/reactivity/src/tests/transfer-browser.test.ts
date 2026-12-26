@@ -12,7 +12,7 @@ vi.mock('../environment', async (importOriginal) => ({
   isClient: true,
 }))
 
-const { _consumeTransfer, TRANSFER_GLOBAL } = await import('../internal')
+const { _consumeTransfer, _deliverTransfer, TRANSFER_GLOBAL } = await import('../internal')
 
 const g = globalThis as Record<string, unknown>
 const queue = () => g[TRANSFER_GLOBAL] as unknown[]
@@ -23,6 +23,18 @@ afterEach(() => {
 })
 
 describe('_consumeTransfer in the browser', () => {
+  it('an applied entry keeps no payload: the queue lives as long as the page', () => {
+    const queued = { k: 'a', v: { big: 'x' } }
+    g[TRANSFER_GLOBAL] = [queued]
+    const apply = vi.fn()
+    _consumeTransfer('a', apply)
+    const pushed = { k: 'a', v: { big: 'y' } }
+    const other = { k: 'b', v: 'waiting' }
+    queue().push(pushed, other)
+    expect(apply.mock.calls).toEqual([[{ big: 'x' }], [{ big: 'y' }]])
+    expect([queued.v, pushed.v, other.v]).toEqual([undefined, undefined, 'waiting'])
+  })
+
   it('creates the queue when no script wrote one, and applies later pushes', () => {
     const apply = vi.fn()
     _consumeTransfer('a', apply)
@@ -90,5 +102,38 @@ describe('_consumeTransfer in the browser', () => {
     expect(seen).toEqual([1, 2, 3])
     expect(error).toHaveBeenCalledTimes(1)
     expect(String(error.mock.calls[0]?.[0])).toContain(`[Pyreon] Applying the server's "a" state in the browser failed:`)
+  })
+})
+
+describe('_deliverTransfer: a value that arrives outside the page', () => {
+  it('goes to its key\'s consumer alone, and is not kept', () => {
+    const a = vi.fn()
+    const b = vi.fn()
+    _consumeTransfer('a', a)
+    _consumeTransfer('b', b)
+    _deliverTransfer('a', 1)
+    _deliverTransfer('nobody', 2)
+    expect([a.mock.calls, b.mock.calls]).toEqual([[[1]], []])
+    expect(queue().length).toBe(0)
+  })
+
+  it('with no consumer loaded, or an element under the queue\'s name, it does nothing', () => {
+    _deliverTransfer('a', 1)
+    expect(queue()).toBeUndefined()
+    g[TRANSFER_GLOBAL] = { id: TRANSFER_GLOBAL }
+    _deliverTransfer('a', 1)
+    g[TRANSFER_GLOBAL] = []
+    const a = vi.fn()
+    _consumeTransfer('a', a)
+    expect(a).not.toHaveBeenCalled()
+  })
+
+  it('a consumer that throws is reported, and the caller goes on', () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    _consumeTransfer('a', () => {
+      throw new Error('broken consumer')
+    })
+    expect(() => _deliverTransfer('a', 1)).not.toThrow()
+    expect(error).toHaveBeenCalledTimes(1)
   })
 })

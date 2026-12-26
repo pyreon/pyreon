@@ -20,9 +20,11 @@
   --c-border-subtle: #1e1e22;
   --c-text: #fafafa;
   --c-text-secondary: #a1a1aa;
-  --c-text-muted: #71717a;
+  --c-text-muted: #8a8a94;
   --c-accent: #6d5cff;
-  --c-accent-hover: #7d6fff;
+  --c-accent-hover: #5d4cf0;
+  /* Links. The button colour is too dark to read on a dark page. */
+  --c-accent-text: #8d80ff;
   --c-accent-glow: rgba(109, 92, 255, 0.15);
   --c-accent-subtle: rgba(109, 92, 255, 0.08);
   --c-success: #22c55e;
@@ -59,14 +61,15 @@
   --c-border-subtle: #e4e4e7;
   --c-text: #18181b;
   --c-text-secondary: #52525b;
-  --c-text-muted: #a1a1aa;
+  --c-text-muted: #62626b;
   --c-accent: #5b4cdb;
   --c-accent-hover: #4c3fc7;
+  --c-accent-text: var(--c-accent);
   --c-accent-glow: rgba(91, 76, 219, 0.12);
   --c-accent-subtle: rgba(91, 76, 219, 0.06);
-  --c-success: #16a34a;
-  --c-warning: #ca8a04;
-  --c-danger: #dc2626;
+  --c-success: #166534;
+  --c-warning: #854d0e;
+  --c-danger: #b91c1c;
 }
 
 html {
@@ -87,13 +90,13 @@ body {
 }
 
 a {
-  color: var(--c-accent);
+  color: var(--c-accent-text);
   text-decoration: none;
   transition: color var(--duration) var(--ease);
 }
 
 a:hover {
-  color: var(--c-accent-hover);
+  color: var(--c-text);
 }
 
 code {
@@ -290,7 +293,7 @@ pre code {
   padding: 0.25rem 0.65rem;
   border-radius: var(--radius-full);
   background: var(--c-accent-subtle);
-  color: var(--c-accent);
+  color: var(--c-accent-text);
   border: 1px solid rgba(109, 92, 255, 0.2);
 }
 
@@ -411,6 +414,22 @@ pre code {
 }
 .code-block .attr {
   color: #fbbf24;
+}
+
+[data-theme='light'] .code-block .kw {
+  color: #7e22ce;
+}
+[data-theme='light'] .code-block .fn {
+  color: #1d4ed8;
+}
+[data-theme='light'] .code-block .str {
+  color: #047857;
+}
+[data-theme='light'] .code-block .tag {
+  color: #be185d;
+}
+[data-theme='light'] .code-block .attr {
+  color: #92400e;
 }
 
 /* ─── Counter demo ────────────────────────────────────────────────────────── */
@@ -540,7 +559,7 @@ pre code {
 .about-stat .stat-value {
   font-size: 2.5rem;
   font-weight: 800;
-  color: var(--c-accent);
+  color: var(--c-accent-text);
 }
 
 .about-stat .stat-label {
@@ -607,7 +626,13 @@ pre code {
 
 @media (max-width: 640px) {
   .app-header-inner {
-    padding: 0 var(--space-md);
+    flex-wrap: wrap;
+    height: auto;
+    padding: var(--space-sm) var(--space-md);
+  }
+
+  .app-nav {
+    flex-wrap: wrap;
   }
 
   .app-main {

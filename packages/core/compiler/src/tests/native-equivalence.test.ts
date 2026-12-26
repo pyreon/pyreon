@@ -280,7 +280,7 @@ describe('JS syntax and optional native parity — components', () => {
     compare('function A(props) { return <div><m.X a={props.b} /><UI.Btn a={props.b + 1} {...props} /><a.b.C>{props.x}</a.b.C></div> }'))
   test('lowercase member tag is a component', () =>
     compare('function A(props) { return <motion.div a={props.b} {...props} /> }'))
-  test('member-tag sole template child is _lc-deferred', () =>
+  test('a template as the only child of a member tag', () =>
     compare('function A(props) { return <Ctx.Provider value={1}><div class={props.c}>x</div></Ctx.Provider> }'))
   test('underscore / dollar identifiers are components', () =>
     compare('function A(props) { return <section><_Foo a={props.b}>{props.x}</_Foo><$Bar {...props} /></section> }'))
@@ -317,9 +317,12 @@ describe('JS syntax and optional native parity — template emission', () => {
   // #4473: a property-only prop (no content attribute under its own name)
   // bails the element to h() in both backends.
   test.each([
+    'children',
     'innerHTML',
     'textContent',
     'innerText',
+    'outerHTML',
+    'outerText',
     'defaultValue',
     'defaultChecked',
     'defaultSelected',
@@ -454,6 +457,57 @@ describe('JS syntax and optional native parity — props detection', () => {
   test('arrow component', () => compare('const Comp = (props) => <div>{props.x}</div>'))
   test('prop used multiple times', () =>
     compare('function Comp(props) { const x = props.a ?? "def"; return <div class={x}>{x}</div> }'))
+})
+
+// The members of a class are one statement, so only the function can end its own names.
+describe('JS syntax and optional native parity — a name ends with its function', () => {
+  const FIRST = ['m(y) { return <b>{y.q}</b> }', 'm(y) { const z = y.q; return <b>{z}</b> }', 'm = (y) => <b>{y.q}</b>;', 'static m = function (y) { return <b>{y.q}</b> };']
+  const THEN = [
+    'n() { return <p>{y.p}</p> }',
+    'get g() { return <p title={y.p}>x</p> }',
+    'f = () => <Row a={y.p} />',
+    'static { log(<p>{y.p}</p>) }',
+    'constructor() { this.a = <p {...y}>x</p> }',
+  ]
+  for (const first of FIRST) {
+    for (const then of THEN) {
+      const source = `import { y } from './y'\nexport class A { ${first} ${then} }`
+      test(`${first} ${then}`, () => {
+        compare(source)
+        compareSsrTemplate(source)
+        compareTplComponents(source)
+      })
+    }
+  }
+
+  test('a signal that two functions shadow', () => {
+    const source = `const x = signal(0); const row = () => <i/>; function C(x, row) { const f = (x, row) => <i>{x}{row()}</i>; return <b title={x}>{x}{row()}</b> }`
+    compare(source)
+    compareSsrTemplate(source)
+    compareTplComponents(source)
+  })
+})
+
+describe('JS syntax and optional native parity — a source hole that is an argument', () => {
+  const CHILDREN = ['{(a, <b/>)}', 'x {(a, <b/>)} y', '<Ok/>{(a, b, on ? <b/> : null)}', '{(a, l.map((i) => <b>{i}</b>))}', '{(a, <b>{s()}</b>) as any}', '<svg>{(a, <g/>)}</svg>', '{() => (a, <b/>)}']
+  for (const child of CHILDREN) {
+    test(child, () => {
+      const source = `const s = signal(0); export const A = () => <p>${child}</p>`
+      compare(source)
+      compareSsrTemplate(source)
+      compareTplComponents(source)
+    })
+  }
+
+  test('an async row keeps its source on the server', () => {
+    for (const row of ['async (i) => <li>{await load(i)}</li>', 'async ({ i }) => <li>{await load(i)}</li>']) {
+      for (const list of [`{l.map(${row})}`, `<For each={l} by={(i) => i}>{${row}}</For>`]) {
+        const source = `export const A = () => <ul>${list}</ul>`
+        compareSsrTemplate(source)
+        expect(transformJSX_JS(source, 'a.tsx', { ssr: true, ssrTemplate: true }).code).toContain('async (')
+      }
+    }
+  })
 })
 
 describe('JS syntax and optional native parity — transitive derivation', () => {
@@ -802,10 +856,8 @@ describeNative('Native vs JS equivalence — warnings', () => {
       false,
       null,
     )
-    expect(rs.warnings.length).toBe(js.warnings.length)
-    if (js.warnings.length > 0) {
-      expect(rs.warnings[0]!.code).toBe(js.warnings[0]!.code)
-    }
+    expect(js.warnings.map((w) => [w.code, w.line, w.column])).toEqual([['missing-key-on-for', 1, 1]])
+    expect(rs.warnings).toEqual(js.warnings)
   })
   test('<For> with by has no warning', () => {
     const js = transformJSX_JS(
@@ -1538,6 +1590,30 @@ describe('SSR compile-to-string fast path (ssrTemplate) syntax and optional nati
   test('unsafe url literal → _ssrAttrUrl (guard drops)', () => {
     compareSsrTemplate(`const N = <a href="javascript:alert(1)">x</a>`)
   })
+  test('a literal the runtime guard decides on, in every spelling, both emits', () => {
+    const values = [
+      '"javascript:void 0"', '"VBScript:x"', '" data:text/html,x"', '"data:image/png;base64,AAAA"', '"/ok?a=1&amp;b=javascript:"',
+      '"java&#115;cript:x"', '"/a&amp;b"', '"&amp;x"', '"mailto:a@a.test"', '""',
+      '"data:image/svg+xml,&lt;svg/&gt;"', '" DATA:x&amp;y"', "{'data:image/svg+xml,&lt;svg/&gt;'}", '{10n}', '{/x/}',
+      "{'javascript:void 0'}", "{'java\\tscript:x'}", '{`vbscript:x`}', '{`/ok`}', '{5}', '{true}', '{null}', '{undefined}',
+      '{(\'javascript:void 0\')}', '{c ? "/a" : "vbscript:x"}', '{`v${x}`}', '{x + "/y"}',
+    ]
+    for (const [open, close] of [
+      ['<a href=', '>x</a>'], ['<iframe src=', ' />'], ['<img src=', ' />'], ['<button formAction=', '>x</button>'],
+      ['<object data=', ' />'], ['<svg><a xlink:href=', '>x</a></svg>'], ['<a title=', '>x</a>'],
+      ['<button onclick=', '>x</button>'], ['<body ONLOAD=', '>x</body>'], ['<a once=', '>x</a>'],
+      ['<button onclic\u212A=', '>x</button>'], ['<svg><a xlin\u212A:href=', '>x</a></svg>'], ['<button onClick=', '>x</button>'],
+    ] as const) {
+      compare(`const N = ${open.slice(0, -1)}${close}`)
+      for (const value of values) {
+        const el = `${open}${value}${close}`
+        for (const source of [`const N = ${el}`, `const N = <div><p>a</p>${el}</div>`]) {
+          compare(source)
+          compareSsrTemplate(source)
+        }
+      }
+    }
+  })
   test('template-literal url with dynamic first quasi → _ssrAttrUrl', () => {
     compareSsrTemplate('const R = (r) => <a href={`${r.scheme}://x`}>y</a>')
   })
@@ -2035,7 +2111,6 @@ describe('JS syntax and optional native parity — element-conditional templatiz
 })
 
 describe('JS syntax and optional native parity — rocketstyle collapse (full variant)', () => {
-  const MODE = { name: 'useMode', source: '@pyreon/zero' }
   interface Site {
     templateHtml: string
     lightClass: string
@@ -2051,6 +2126,7 @@ describe('JS syntax and optional native parity — rocketstyle collapse (full va
     input: string,
     candidates: string[],
     entries: Array<[string, Record<string, string>, string, Site]>,
+    modeContext = { name: 'context', source: '@pyreon/ui-core' },
   ) {
     const sitesRecord: Record<string, Site> = {}
     for (const [comp, props, text, site] of entries) {
@@ -2059,9 +2135,9 @@ describe('JS syntax and optional native parity — rocketstyle collapse (full va
     const jsCfg = {
       candidates: new Set(candidates),
       sites: new Map(Object.entries(sitesRecord)),
-      mode: MODE,
+      modeContext,
     }
-    const napiCfg = { candidates, sites: sitesRecord, mode: MODE }
+    const napiCfg = { candidates, sites: sitesRecord, modeContext }
     const js = transformJSX_JS(input, 'test.tsx', {
       collapseRocketstyle: jsCfg as never,
     }).code
@@ -2092,6 +2168,14 @@ describe('JS syntax and optional native parity — rocketstyle collapse (full va
       `export const C = () => <Button state="primary">Save</Button>`,
       ['Button'],
       [['Button', { state: 'primary' }, 'Save', SITE]],
+    ))
+
+  test('the mode context of another library', () =>
+    cmp(
+      `export const C = () => <Button state="primary">Save</Button>`,
+      ['Button'],
+      [['Button', { state: 'primary' }, 'Save', SITE]],
+      { name: 'look', source: './my-look' },
     ))
 
   test('fragment-child full collapse (brace-wrapped)', () =>
@@ -2158,7 +2242,6 @@ describe('JS syntax and optional native parity — rocketstyle collapse (full va
 })
 
 describe('JS syntax and optional native parity — rocketstyle collapse (on*-handler partial)', () => {
-  const MODE = { name: 'useMode', source: '@pyreon/zero' }
   interface Site {
     templateHtml: string
     lightClass: string
@@ -2182,9 +2265,9 @@ describe('JS syntax and optional native parity — rocketstyle collapse (on*-han
     const jsCfg = {
       candidates: new Set(candidates),
       sites: new Map(Object.entries(sitesRecord)),
-      mode: MODE,
+      modeContext: { name: 'context', source: '@pyreon/ui-core' },
     }
-    const napiCfg = { candidates, sites: sitesRecord, mode: MODE }
+    const napiCfg = { candidates, sites: sitesRecord, modeContext: { name: 'context', source: '@pyreon/ui-core' } }
     const js = transformJSX_JS(input, 'test.tsx', {
       collapseRocketstyle: jsCfg as never,
     }).code
@@ -2267,7 +2350,6 @@ describe('JS syntax and optional native parity — rocketstyle collapse (on*-han
 })
 
 describe('JS syntax and optional native parity — rocketstyle collapse (dynamic variant)', () => {
-  const MODE = { name: 'useMode', source: '@pyreon/zero' }
   interface Site {
     templateHtml: string
     lightClass: string
@@ -2291,9 +2373,9 @@ describe('JS syntax and optional native parity — rocketstyle collapse (dynamic
     const jsCfg = {
       candidates: new Set(candidates),
       sites: new Map(Object.entries(sitesRecord)),
-      mode: MODE,
+      modeContext: { name: 'context', source: '@pyreon/ui-core' },
     }
-    const napiCfg = { candidates, sites: sitesRecord, mode: MODE }
+    const napiCfg = { candidates, sites: sitesRecord, modeContext: { name: 'context', source: '@pyreon/ui-core' } }
     const js = transformJSX_JS(input, 'test.tsx', {
       collapseRocketstyle: jsCfg as never,
     }).code
@@ -2336,6 +2418,13 @@ describe('JS syntax and optional native parity — rocketstyle collapse (dynamic
     ['Button', { ...extra, state: 'primary' }, 'Save', PRIMARY],
     ['Button', { ...extra, state: 'secondary' }, 'Save', SECONDARY],
   ]
+
+  test('a plain condition that is written again is taken where the JSX stands', () => {
+    for (const el of [`<Button state={n > 1 ? 'primary' : 'secondary'}>Save</Button>`, `<Button state={n > 1 ? 'primary' : 'secondary'} onClick={go}>Save</Button>`]) {
+      cmpD(`export const C = () => { let n = 1; const el = ${el}; n = 2; return <div>{el}</div> }`, ['Button'], both())
+      cmpD(`export const C = () => { let n = 1; n = 2; return ${el} }`, ['Button'], both())
+    }
+  })
 
   test('no-handler ternary → __rsCollapseDyn (stride-2 classes)', () =>
     cmpD(
@@ -2419,7 +2508,6 @@ describe('JS syntax and optional native parity — rocketstyle collapse (dynamic
 })
 
 describe('JS syntax and optional native parity — rocketstyle collapse (element-child variant)', () => {
-  const MODE = { name: 'useMode', source: '@pyreon/zero' }
   interface Site {
     templateHtml: string
     lightClass: string
@@ -2448,9 +2536,9 @@ describe('JS syntax and optional native parity — rocketstyle collapse (element
     const jsCfg = {
       candidates: new Set(candidates),
       sites: new Map(Object.entries(sitesRecord)),
-      mode: MODE,
+      modeContext: { name: 'context', source: '@pyreon/ui-core' },
     }
-    const napiCfg = { candidates, sites: sitesRecord, mode: MODE }
+    const napiCfg = { candidates, sites: sitesRecord, modeContext: { name: 'context', source: '@pyreon/ui-core' } }
     const js = transformJSX_JS(input, 'test.tsx', {
       collapseRocketstyle: jsCfg as never,
     }).code
@@ -2680,32 +2768,27 @@ describe('ssrTemplate — a JSX-bearing prop-derived const is not inlined (parit
     ))
 })
 
-describe('lazy component children (_lc) — syntax and optional native parity', () => {
-  // A compiled template that is a component's SOLE child is emitted as
-  // `{_lc(() => _tpl(…))}` so it is built when the component READS
-  // `props.children`, not when the `jsx(Comp, …)` argument is evaluated. The
-  // TRIGGER — component parent, sole child after JSX whitespace elision — is
-  // exactly the kind of walk-state predicate the two backends compute
-  // independently (JS via `findParent`, Rust via a descent flag), so every
-  // boundary of it needs a parity case or the backends can silently disagree
-  // about which shapes defer.
-  test('sole element child of a component is lazy', () =>
+describe('templates as component children — syntax and optional native parity', () => {
+  // Whether an element is a value or mounted at once, and which position it is
+  // in, are walk-state predicates the two backends compute independently (JS via
+  // `findParent`, Rust via descent flags), so every boundary needs a parity case.
+  test('sole element child of a component', () =>
     compare(
       'const A = () => <Provider theme={t}><div class="x"><span>{v()}</span></div></Provider>',
     ))
-  test('indented sole child (whitespace elided) is lazy', () =>
+  test('indented sole child (whitespace elided)', () =>
     compare('const A = () => (\n  <Provider>\n    <div><b>x</b></div>\n  </Provider>\n)'))
   test('nested inside an element parent', () =>
     compare('const A = () => <div><Provider><section><h1>t</h1></section></Provider></div>'))
-  test('MULTIPLE children stay eager', () =>
+  test('MULTIPLE children', () =>
     compare('const A = () => <Provider><div>{a()}</div><div>{b()}</div></Provider>'))
-  test('a meaningful TEXT sibling keeps it eager', () =>
+  test('a meaningful TEXT sibling', () =>
     compare('const A = () => <Provider> text <div><b>x</b></div></Provider>'))
-  test('a FRAGMENT between component and template keeps it eager', () =>
+  test('a FRAGMENT between component and template', () =>
     compare('const A = () => <Provider><><div><b>x</b></div></></Provider>'))
   test('a member-expression tag is not treated as a component (pre-existing boundary)', () =>
     compare('const A = () => <Provider.Sub><div><b>x</b></div></Provider.Sub>'))
-  test('a DOM-element parent never defers', () =>
+  test('a DOM-element parent', () =>
     compare('const A = () => <section><div><b>x</b></div></section>'))
   test('a render-prop child is never a template call', () =>
     compare(
@@ -2723,6 +2806,31 @@ describe('lazy component children (_lc) — syntax and optional native parity', 
     compareSsrTemplate('const A = () => <Provider><div class="k"><Consumer /></div></Provider>'))
   test('ssrTemplate — multiple children stay eager', () =>
     compareSsrTemplate('const A = () => <Provider><div>{a()}</div><div>{b()}</div></Provider>'))
+
+  // Whether something stands in front of an element in the fragment that is the root.
+  const LABEL = '<b>{() => name()}<u /></b>'
+  test.each([
+    ['nothing', LABEL],
+    ['a component', `<Tag />${LABEL}`],
+    ['an element', `${LABEL}${LABEL}`],
+    ['text', `text${LABEL}`],
+    ['a space that is written', `{' '}${LABEL}`],
+    ['a line break', `\n  ${LABEL}\n`],
+    ['a comment', `{/* first */}${LABEL}<Tag />`],
+    ['a value', `{props.x}${LABEL}`],
+    ['a condition', `{props.x && ${LABEL}}${LABEL}`],
+    ['the other arm of a condition', `{props.x ? ${LABEL} : <Tag />}`],
+    ['a component, and it is in a condition', `<Tag />{props.x ? ${LABEL} : null}`],
+    ['a component, and it is in a fragment', `<Tag /><>${LABEL}</>`],
+    ['a component in a fragment', `<><Tag /></>${LABEL}`],
+    ['nothing in its own fragment, a component in the outer one', `<Tag /><><>${LABEL}</></>`],
+    ['an SVG element', `<path d="M0" /><circle r={props.r} />`],
+  ])('in front of an element of a root fragment: %s', (_what, parts) => {
+    compareTplComponents(`const A = (props) => <>${parts}</>`)
+    compareTplComponents(`function A(props) { if (props.y) return <>${parts}</>\n return <Tag /> }`)
+    compareTplComponents(`const A = (props) => <For each={xs} by={(x) => x}>{() => <>${parts}</>}</For>`)
+    compareTplComponents(`const A = both((props) => <>${parts}</>)`)
+  })
 })
 
 // ─── `templatizeComponentChildren` parity ────────────────────────────────────
@@ -2786,39 +2894,39 @@ describe('templatizeComponentChildren syntax and optional native parity', () => 
     ))
   test('preserved hole keeps the signal auto-call', () =>
     compareTplComponentsWithSignals('const A = () => <div class="b"><Leaf n={s} /></div>', ['s']))
-  test('preserved hole keeps a NESTED _tpl (and its own _lc)', () =>
+  test('preserved hole keeps a NESTED _tpl', () =>
     compareTplComponents('const A = () => <div class="b"><Card><div><b>x</b></div></Card></div>'))
 
-  // ── The ordering gate: every eager-argument position BAILS ──
-  test('gate — a component parent with MULTIPLE children stays eager', () =>
+  // ── Every position of an element that mounts components ──
+  test('position — one of several children of a component', () =>
     compareTplComponents(
       'const A = () => <Provider><div class="k"><Leaf /></div><p>x</p></Provider>',
     ))
-  test('gate — a component parent with a SOLE child is exempt (_lc)', () =>
+  test('position — the only child of a component', () =>
     compareTplComponents('const A = () => <Provider><div class="k"><Leaf /></div></Provider>'))
-  test('gate — a MEMBER-tag parent is always eager', () =>
+  test('position — a member-tag parent', () =>
     compareTplComponents(
       'const A = () => <Ctx.Provider><div class="k"><Leaf /></div></Ctx.Provider>',
     ))
-  test('gate — a FRAGMENT parent is always eager', () =>
+  test('position — a fragment parent', () =>
     compareTplComponents('const A = () => <><div class="k"><Leaf /></div></>'))
-  test('gate — a DOM parent never defers', () =>
+  test('position — a DOM parent', () =>
     compareTplComponents('const A = () => <main><div class="k"><Leaf /></div></main>'))
-  test('gate — an expression-container parent is eager', () =>
+  test('position — an expression container', () =>
     compareTplComponents('const A = () => <Comp>{<div class="k"><Leaf /></div>}</Comp>'))
-  test('gate — an attribute-value JSX parent is eager', () =>
+  test('position — an attribute value', () =>
     compareTplComponents('const A = () => <Comp slot={<div class="k"><Leaf /></div>} />'))
-  test('gate — a map callback is NOT eager', () =>
+  test('position — a map callback', () =>
     compareTplComponents(
       'const A = () => <Comp>{xs.map(x => <div class="k"><Leaf /></div>)}</Comp>',
     ))
-  test('gate — a ternary branch is NOT eager', () =>
+  test('position — a ternary branch', () =>
     compareTplComponents('const A = () => <Comp>{c ? <div class="k"><Leaf /></div> : null}</Comp>'))
-  test('gate — absorbing through NESTED fragments still bails under a component', () =>
+  test('position — a component inside nested fragments', () =>
     compareTplComponents(
       'const A = () => <Provider><div><><><Leaf /></></></div><p>x</p></Provider>',
     ))
-  test('gate — a purely STATIC template under an eager parent still emits', () =>
+  test('position — a static template next to another child', () =>
     compareTplComponents(
       'const A = () => <Provider><div class="k"><b>x</b></div><p>y</p></Provider>',
     ))
@@ -3016,7 +3124,8 @@ describe('namespaced attribute names — both backends emit identically', () => 
 
   test('the element KEEPS its template and carries the QUALIFIED name', () => {
     for (const [src, expected] of [
-      ['<div><use xlink:href={u} /></div>', '_setAttrStatic(__e0, "xlink:href", u)'],
+      // The value is read where the JSX stands and handed to the build as `__v0`.
+      ['<div><use xlink:href={u} /></div>', '_setAttrStatic(__e0, "xlink:href", __v0)'],
       ['<div><use xlink:href="/static" /></div>', 'xlink:href=\\"/static\\"'],
     ] as const) {
       for (const [name, code] of [
@@ -3034,15 +3143,15 @@ describe('namespaced attribute names — both backends emit identically', () => 
     }
   })
 
-  test('an ordinary attribute on the same tag is byte-identical to before', () => {
+  test('an ordinary attribute on the same tag keeps its plain name', () => {
     for (const code of [
       transformJSX_JS('<div><use href={u} /></div>', 'test.tsx').code,
       ...(nativeTransform
         ? [nativeTransform('<div><use href={u} /></div>', 'test.tsx', false, null).code]
         : []),
     ]) {
-      expect(code).toContain('_tpl(')
-      expect(code).toContain('_setAttrStatic(__e0, "href", u)')
+      expect(code).toContain('_setAttrStatic(__e0, "href", __v0)')
+      expect(code).toContain('}))(u)')
     }
   })
 })
@@ -3641,4 +3750,51 @@ describe('#5244 review: JS whitespace and comments in the global scan agree acro
       expect(transformJSX_JS(src, 'test.tsx').code, name).toMatch(/^\s*_setAttr\(__e0, "title", parseInt\('42'\)\);?$/m)
     }
   })
+})
+
+describe('JS syntax and optional native parity — a plain value next to a live one in the text of a late element (#5500)', () => {
+  const late = (jsx: string) => `const x = signal(1)\nexport const A = (p) => { let n = 5; const o = { n }; const el = ${jsx}; n = 6; return <div>{el}</div> }`
+  const SOURCES: Record<string, string> = {
+    'one plain part': late('<p>{n} {x()}</p>'),
+    'two plain parts and an attribute': late('<p title={n}>{n}-{o.n} {x()}</p>'),
+    'the live part first': late('<p>{x()} of {n}</p>'),
+    'a type layer': late('<p>{n as number} {x()!}</p>'),
+    'one expression that mixes both': late('<p>{`${n} ${x()}`} {n}</p>'),
+    'a value that never changes': 'const x = signal(1)\nexport const A = () => { const n = 5; const el = <p>{n} {x()}</p>; return <div>{el}</div> }',
+    'an element without a template': late('<p {...p.rest} a:b="c">{n} {x()} {o.n}</p>'),
+    'a child of an element without a template': late('<p {...p.rest} a:b="c"><i>{n} {x()}</i></p>'),
+    'an object as the only value': late('<Card style={n}><p style={{ order: n }}>a</p></Card>'),
+    'a value that content guards': 'const x = signal(1)\nexport const A = (p) => { const u = load(); return <Show when={() => !!u}><p title={u.name}>{u.name} {x()}</p></Show> }',
+    'a keyed row': 'const x = signal(1)\nexport const A = () => { let n = 0; return <ul>{[1].map((k) => { n++; return <li key={k}>{n}. {x()}</li> })}</ul> }',
+    'a child of a component': late('<Card><p>{n} {x()}</p><b>{n}</b></Card>'),
+    'a root and a <For> row': 'const x = signal(1)\nexport const A = (p) => { let n = 0; return <ul title={n}>{n} {x()}</ul> }\nexport const B = (p) => <For each={p.rows} by={(r) => r.id}>{(r) => <li>{r.t} {x()}</li>}</For>',
+  }
+  for (const [name, src] of Object.entries(SOURCES)) {
+    test(`${name} — client`, () => compare(src))
+    test(`${name} — ssr`, () => compareSsr(src))
+    test(`${name} — ssrTemplate`, () => compareSsrTemplate(src))
+    test(`${name} — templatizeComponentChildren`, () => compareTplComponents(src))
+  }
+
+  test('the binding of a component root and of a <For> row reads the plain part itself', () => {
+    const code = transformJSX_JS(SOURCES['a root and a <For> row']!, 'test.tsx').code
+    expect(code).toContain('_fuse(n, " ", x())')
+    expect(code).toContain('_fuse(r.t, " ", x())')
+    expect(code).not.toContain('__v0')
+  })
+})
+
+describe('JS syntax and optional native parity — what the walks look into', () => {
+  const SOURCES: Record<string, string> = {
+'a signal that a parameter property assigns': "import { signal } from '@pyreon/reactivity'\nconst A = () => { let s = signal(1); class Row { constructor(public a = (s = signal(2), 1)) {} } const el = <li>{s()}</li>; return <ul>{el}</ul> }",
+    'an element in a parameter property': 'const A = () => { const el = <li>{format(1)}</li>; class Row { constructor(public cell = <ul title={format(2)}>{el}</ul>) {} } return new Row().cell }',
+    'a value in brackets': "const A = () => <Card>{<b title={('t')}>x</b>}</Card>",
+    'a value with a type': "const A = () => <Card>{<b title={'t' as string}>x</b>}{<img alt={('t')!} />}</Card>",
+    'a text with a type': 'const A = () => <Card>{<b>{1 as number}</b>}</Card>',
+  }
+  for (const [name, src] of Object.entries(SOURCES)) {
+    test(`${name} — client`, () => compare(src))
+    test(`${name} — ssrTemplate`, () => compareSsrTemplate(src))
+    test(`${name} — templatizeComponentChildren`, () => compareTplComponents(src))
+  }
 })

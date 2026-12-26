@@ -87,7 +87,7 @@ export default defineNodeConfig({
     'src/manifest.ts',
     // Chromium-driving runner — proven by the atlas-verify-browser e2e suite
     // (subprocess against the workshop); its pure logic (verdict merge, pixel
-    // ratio) IS unit-tested in src/verify-browser/tests/.
+    // limit) IS unit-tested in src/verify-browser/tests/.
     'src/verify-browser/runner.ts',
     'src/ui/Workbench.tsx',
     'src/ui/bases.tsx',

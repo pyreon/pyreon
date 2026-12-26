@@ -20,20 +20,20 @@
 // three targets:
 //
 //   status            .signedOut/.signingIn/.signedIn/.error
-//                       -> 'signedOut' | 'signingIn' | 'signedIn' | 'error'
-//   user              User?      -> User | null
-//   error             Error?     -> string | null  (rendered, so a string —
+//                       -> () => 'signedOut' | 'signingIn' | 'signedIn' | 'error'
+//   user              User?      -> () => User | null
+//   error             Error?     -> () => string | undefined  (rendered, so a string —
 //                       the compiler's SERVICE_OPTIONAL_FIELDS types
 //                       `auth.error` as `string`; see #2620's fix notes)
-//   isAuthenticated   Bool       -> boolean
-//   isSigningIn       Bool       -> boolean
+//   isAuthenticated   Bool       -> () => boolean
+//   pending           Bool (native `isSigningIn`) -> () => boolean
 //   beginSignIn / signInSucceeded(user) / signInFailed(failure) / signOut
 //
 // The STATUS STRINGS are the cross-target render contract: Swift renders the
 // enum cases camelCase, and Kotlin's `PyreonAuthStatus` carries an explicit
 // `toString()` override to the same spellings (the SCREAMING_SNAKE default
 // was one of the five parity breaks the real-app method surfaced), so
-// `<Text>{auth.status}</Text>` shows `signedOut` on all three targets.
+// `<Text>{auth.status()}</Text>` shows `signedOut` on all three targets.
 //
 // PURE STATE MACHINE — no platform edge, mirroring the native design note:
 // the sign-in MECHANISM (an OAuth redirect, a POST, a biometric unlock)
@@ -44,20 +44,21 @@
 // Because there is no I/O here, the hook is SSR-safe with no environment
 // guard: it is signals all the way down.
 //
-// Getters over signals, not plain values: a component body runs ONCE, so
-// returning `{ status: status() }` would freeze at the mount value. The
-// getters re-read the signal at each access, which is how the native
-// `@Observable` / `mutableStateOf` fields behave.
+// Every field is an accessor: a component body runs ONCE, so a plain value
+// would freeze at the mount value. `auth.status()` reads the signal, also after
+// `const { status } = auth`; the compiler drops the call where the native
+// `@Observable` / `mutableStateOf` field is read.
 //
 // TRANSITION DETAILS THAT ARE EASY TO GET WRONG (each mirrors the Swift
 // container line-for-line, and each has a test):
 //   - `beginSignIn` keeps `user` — a token REFRESH while signed in must not
 //     blank the UI.
 //   - `signInFailed` keeps `user` — a failed refresh keeps the prior session
-//     visible; a failed initial sign-in has `user === null` already.
+//     visible; a failed initial sign-in has `user() === null` already.
 //   - `signInSucceeded` / `beginSignIn` / `signOut` all clear `error`.
 
 import { batch, signal } from '@pyreon/reactivity'
+import { _lasting } from '@pyreon/reactivity/internal'
 
 /**
  * The four auth states, as their cross-target RENDERED spellings — Swift
@@ -72,19 +73,19 @@ export type UseAuthStatus = 'signedOut' | 'signingIn' | 'signedIn' | 'error'
  */
 export interface UseAuthResult<User> {
   /** Current auth state. Read to drive routing (app vs login screen). */
-  readonly status: UseAuthStatus
+  status: () => UseAuthStatus
   /** The signed-in user, or `null` when not signed in. */
-  readonly user: User | null
+  user: () => User | null
   /**
-   * The last sign-in failure, or `null`. A string because that is what every
+   * The last sign-in failure, or `undefined`. A string because that is what every
    * target can RENDER — the native containers hold `Error?`/`Throwable?`,
    * and the shared-source type contract narrows to `string`.
    */
-  readonly error: string | null
-  /** Convenience: `status === 'signedIn'`. */
-  readonly isAuthenticated: boolean
+  error: () => string | undefined
+  /** Convenience: `status() === 'signedIn'`. */
+  isAuthenticated: () => boolean
   /** True while a sign-in is in flight. */
-  readonly isSigningIn: boolean
+  pending: () => boolean
   /**
    * Enter the in-flight state. Clears `error`; keeps any existing `user`
    * (a token refresh while signed in shouldn't blank the UI).
@@ -112,36 +113,30 @@ export interface UseAuthResult<User> {
  * `useAuth` story. See the header for the exact native mirror contract.
  */
 export function useAuth<User = unknown>(): UseAuthResult<User> {
+  return _lasting(useAuth, null, () => makeAuth<User>())
+}
+
+function makeAuth<User>(): UseAuthResult<User> {
   const status = signal<UseAuthStatus>('signedOut')
   const user = signal<User | null>(null)
-  const error = signal<string | null>(null)
+  const error = signal<string | undefined>(undefined)
 
   return {
-    get status() {
-      return status()
-    },
-    get user() {
-      return user()
-    },
-    get error() {
-      return error()
-    },
-    get isAuthenticated() {
-      return status() === 'signedIn'
-    },
-    get isSigningIn() {
-      return status() === 'signingIn'
-    },
+    status,
+    user,
+    error,
+    isAuthenticated: () => status() === 'signedIn',
+    pending: () => status() === 'signingIn',
     beginSignIn() {
       batch(() => {
         status.set('signingIn')
-        error.set(null)
+        error.set(undefined)
       })
     },
     signInSucceeded(nextUser: User) {
       batch(() => {
         user.set(nextUser)
-        error.set(null)
+        error.set(undefined)
         status.set('signedIn')
       })
     },
@@ -154,7 +149,7 @@ export function useAuth<User = unknown>(): UseAuthResult<User> {
     signOut() {
       batch(() => {
         user.set(null)
-        error.set(null)
+        error.set(undefined)
         status.set('signedOut')
       })
     },

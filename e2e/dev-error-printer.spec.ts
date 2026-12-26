@@ -54,6 +54,6 @@ test.describe('dev error printer', () => {
     const printed = logs.join('\n')
     expect(printed).toContain('[Pyreon]')
     expect(printed).toContain('count()') // the cause names the mis-call
-    expect(printed).toContain('signal.set') // the fix
+    expect(printed).toContain('count.set(value)') // the fix
   })
 })

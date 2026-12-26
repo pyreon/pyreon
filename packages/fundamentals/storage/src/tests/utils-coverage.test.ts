@@ -6,9 +6,9 @@ describe('serialize', () => {
     expect(serialize({ a: 1 })).toBe('{"a":1}')
   })
 
-  it('uses custom serializer when provided', () => {
+  it('uses custom serialize when provided', () => {
     const custom = (v: number) => `NUM:${v}`
-    expect(serialize(42, { serializer: custom })).toBe('NUM:42')
+    expect(serialize(42, { serialize: custom })).toBe('NUM:42')
   })
 })
 
@@ -17,9 +17,9 @@ describe('deserialize', () => {
     expect(deserialize('"hello"', 'default')).toBe('hello')
   })
 
-  it('uses custom deserializer when provided', () => {
+  it('uses custom deserialize when provided', () => {
     const custom = (s: string) => s.toUpperCase()
-    expect(deserialize('hello', 'default', { deserializer: custom })).toBe('HELLO')
+    expect(deserialize('hello', 'default', { deserialize: custom })).toBe('HELLO')
   })
 
   it('returns default value on parse error', () => {

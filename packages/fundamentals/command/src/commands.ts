@@ -1,6 +1,7 @@
 import { batch, computed, getCurrentScope, isServer, runUntracked } from '@pyreon/reactivity'
+import { _holdsInstance, type Holder } from '@pyreon/reactivity/internal'
 import type { Entry } from './entry'
-import { createRecents } from './recents'
+import { createRecents, type Recents } from './recents'
 import { createRunner } from './run'
 import { createSearch } from './search'
 import { bindShortcuts } from './shortcut-binding'
@@ -18,6 +19,7 @@ export function createCommands(options?: CreateCommandsOptions): Commands {
   const warnedConflicts = new Set<string>()
   const find = (id: string): Command | undefined => findCommand(store, id)
   const searcher = createSearch({ version: () => store.version(), topList: () => topList(store), find, groups: () => store.groups(), epoch: () => textsEpoch(store) }, recents)
+  const personal: Personal = { searcher, recents, perUser: options?.recents?.perUser }
   const runner = createRunner(find, recents, () => api, options?.onError)
   const topCommands = computed<readonly Command[]>(() => {
     store.version()
@@ -76,8 +78,8 @@ export function createCommands(options?: CreateCommandsOptions): Commands {
     get: (id) => (isServer ? undefined : find(id)),
     run: (target, runOptions) => runner.execute(target, runOptions),
     search: (query, searchOptions) => searcher.search(query, searchOptions),
-    recents: () => recents.ids(),
-    clearRecents: () => recents.clear(),
+    recents: () => personal.recents.ids(),
+    clearRecents: () => personal.recents.clear(),
     dispose() {
       if (store.disposed) return
       removeEntries(store, [...store.entries])
@@ -88,6 +90,21 @@ export function createCommands(options?: CreateCommandsOptions): Commands {
       store.groups.set([])
     },
   }
+  _holdsInstance(personal, forgetPersonal)
 
   return api
+}
+
+/** What the user ran is about the user; the commands are the app's. Every function of `createCommands` closes over it. */
+interface Personal {
+  readonly searcher: ReturnType<typeof createSearch>
+  readonly recents: Recents
+  readonly perUser: boolean | undefined
+}
+
+const forgetPersonal: Holder<Personal> = (kit, personal) => {
+  personal.searcher.clear()
+  if (kit.keeps(personal)) return
+  personal.recents.user++
+  personal.recents.clear()
 }

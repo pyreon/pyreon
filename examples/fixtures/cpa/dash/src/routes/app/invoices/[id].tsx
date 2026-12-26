@@ -1,4 +1,4 @@
-import { cx, For, onMount } from '@pyreon/core'
+import { cx, For } from '@pyreon/core'
 import {
   DocDocument,
   DocPage,
@@ -11,13 +11,12 @@ import {
   extractDocNode,
 } from '@pyreon/document-primitives'
 import { useHead } from '@pyreon/head'
-import { signal } from '@pyreon/reactivity'
-import { useRoute } from '@pyreon/router'
+import { useLoaderData } from '@pyreon/router'
 import { Link } from '@pyreon/zero/link'
 import type { GetStaticPaths } from '@pyreon/zero/server'
 
-import { type Invoice, type InvoiceItem, invoiceById, invoiceTotal } from '../../../lib/db'
 import { formatDate, formatMoney } from '../../../lib/format'
+import { type Invoice, type InvoiceItem, invoiceTotal } from '../../../lib/models'
 
 export const meta = { title: 'Invoice' }
 
@@ -91,23 +90,13 @@ function InvoiceTemplate(inv: Invoice) {
 }
 
 export default function InvoiceDetail() {
-  const route = useRoute()
-  const inv = signal<Invoice | null>(null)
-  const notFound = signal(false)
-
-  onMount(() => {
-    const id = route().params.id
-    const lookup = id === undefined ? Promise.resolve(null) : invoiceById(id)
-    void lookup.then((found) => {
-      if (!found) notFound.set(true)
-      else inv.set(found)
-    })
-  })
+  // Loaded on the server by `[id].server.ts`; `null` when there is no such invoice.
+  const data = useLoaderData<{ invoice: Invoice | null }>()
 
   useHead({ title: meta.title })
 
   async function exportPdf() {
-    const found = inv()
+    const found = data().invoice
     if (!found) return
     // Loaded on click: the renderer is only needed when someone exports.
     const { render } = await import('@pyreon/document')
@@ -125,35 +114,25 @@ export default function InvoiceDetail() {
 
   function sendEmail() {
     // Real impl: POST the rendered email HTML to /api/email and let
-    // the email scaffold (lib/email.ts + emails/welcome.tsx) handle the
+    // the email scaffold (lib/email.server.ts + emails/welcome.tsx) handle the
     // SMTP transport via Resend. The point of the demo is that the SAME
     // `InvoiceTemplate` renders both the PDF above and the email body —
     // no re-authoring per channel.
     alert(
-      'Email send is wired up via Resend (lib/email.ts). The same template renders to email HTML — try the PDF export above to see the document-primitives output.',
+      'Email send is wired up via Resend (lib/email.server.ts). The same template renders to email HTML — try the PDF export above to see the document-primitives output.',
     )
   }
 
   return () => {
-    if (notFound()) {
-      return (
-        <>
-          <h1>Invoice not found</h1>
-          <p>
-            <Link href="/app/invoices">← Back to invoices</Link>
-          </p>
-        </>
-      )
-    }
-
-    const found = inv()
+    const found = data().invoice
 
     if (!found) {
       return (
         <>
-          <div class="app-page-header">
-            <h1>Loading…</h1>
-          </div>
+          <h1>Invoice not found</h1>
+          <p>
+            <Link to="/app/invoices">← Back to invoices</Link>
+          </p>
         </>
       )
     }

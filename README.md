@@ -16,70 +16,37 @@ A signal-based UI framework with fine-grained reactivity. No virtual DOM, no com
 
 - **Components run once.** State changes update individual DOM nodes, not entire component subtrees.
 - **No dependency arrays.** Signals track their own subscribers automatically.
-- **~6 kB gzip** for core + runtime-dom. Tree-shakeable — only what you use ships to the client.
+- **Tree-shakeable.** Only what you import ships to the browser. A whole keyed-table app is 21.7 KB gzipped.
 - **Full-stack.** SSR streaming, static site generation, island architecture, and client-side SPA — all from one framework.
-- **Fast, measured honestly — including our losses.** On a synthetic row-list benchmark against nine other implementations (Vue 3.6 Vapor RC, Octane, Vue 3, Solid 1.9, Solid 2.0, Svelte 5, React 19, Preact, hand-written Vanilla), Pyreon is **statistically tied with the fastest** on create, replace, partial update, remove and append, and wins a batch-timed select (1.78–1.85× over Octane); clear rows, swap and create 10,000 split between runs, and a batch-timed clear cycle lost 1.02× to Octane in one of three sessions. It is ~2.7× faster than React and ~3.9× than Preact at 10,000 rows. It **loses** on memory per component (a mounted 2,047-component tree retains 1.72× Solid 1.9's heap; on the row suite its heap is level with Preact's, not lighter), on create and replace of a keyed list with conditional cells (1.02–1.08×, with `<For>` and with a plain `.map()`), and on bundle size: 18.5 KB for the same app against Solid (7.7 KB), Preact (10.1 KB) and Svelte (16.1 KB). The benchmark record publishes results that got worse, withdraws its own claims when a harness bug is found or a result stops reproducing, and holds back wins from a session whose baseline moved — most recently partial update, clear rows and append. Every figure, its confidence interval and every withdrawal are in [BENCHMARKS.md](BENCHMARKS.md) (Apple M3 Max, Chromium only, author-written and author-run, synthetic; see also [benchmarks](https://pyreon.dev/docs/benchmarks)).
+- **Fast, measured honestly — including our losses.** On a synthetic row-list benchmark against nine other implementations (Vue 3.6 Vapor RC, Octane, Vue 3, Solid 1.9, Solid 2.0, Svelte 5, React 19, Preact, hand-written Vanilla), Pyreon is **statistically tied with the fastest** on create, replace, partial update, remove and append, and wins a batch-timed select (1.78–1.85× over Octane); clear rows, swap and create 10,000 split between runs, and a batch-timed clear cycle lost 1.02× to Octane in one of three sessions. It is ~2.7× faster than React and ~3.9× than Preact at 10,000 rows. It **loses** on memory per component (a mounted 2,047-component tree retains 1.72× Solid 1.9's heap; on the row suite its heap is level with Preact's, not lighter), on create and replace of a keyed list with conditional cells (1.02–1.08×, with `<For>` and with a plain `.map()`), and on bundle size: 21.7 KB for the same app against Solid (7.7 KB), Preact (10.1 KB) and Svelte (18.4 KB). The benchmark record publishes results that got worse, withdraws its own claims when a harness bug is found or a result stops reproducing, and holds back wins from a session whose baseline moved — most recently partial update, clear rows and append. Every figure, its confidence interval and every withdrawal are in [BENCHMARKS.md](BENCHMARKS.md) (Apple M3 Max, Chromium only, author-written and author-run, synthetic; see also [benchmarks](https://pyreon.dev/docs/benchmarks)).
 - **86 packages.** Forms, routing, state management, charts, drag & drop, i18n, multiplatform (SwiftUI + Compose), and more.
 - **Migration paths.** Compat layers for React, Preact, Vue, Solid, and Svelte, at near-full public-API parity.
 
 ## Quick Start
 
 ```bash
-bun add @pyreon/core @pyreon/reactivity @pyreon/runtime-dom
-bun add @pyreon/vite-plugin --dev
+npm create @pyreon/zero@latest my-app -- --yes
+cd my-app
+npm install
+npm run dev
 ```
 
-**vite.config.ts**
-
-```ts
-import { defineConfig } from 'vite'
-import pyreon from '@pyreon/vite-plugin'
-
-export default defineConfig({
-  plugins: [pyreon()],
-})
-```
-
-**tsconfig.json**
-
-```json
-{
-  "compilerOptions": {
-    "jsx": "preserve",
-    "jsxImportSource": "@pyreon/core"
-  }
-}
-```
-
-**src/App.tsx**
+Open http://localhost:3000. The app has routing, server rendering and TypeScript set up, and every file in `src/routes` is a page:
 
 ```tsx
+// src/routes/clicks.tsx
 import { signal } from '@pyreon/reactivity'
 
-function Counter() {
+export default function Clicks() {
   const count = signal(0)
-  return (
-    <div>
-      <button onClick={() => count.update((n) => n - 1)}>-</button>
-      <span>{count()}</span>
-      <button onClick={() => count.update((n) => n + 1)}>+</button>
-    </div>
-  )
+
+  return <button onClick={() => count.update((n) => n + 1)}>Clicked {count()} times</button>
 }
-
-export default Counter
 ```
 
-**src/main.tsx**
+`Clicks` runs once. When `count` changes, Pyreon updates the number in the button and nothing else.
 
-```tsx
-import { mount } from '@pyreon/runtime-dom'
-import Counter from './App'
-
-mount(<Counter />, document.getElementById('app')!)
-```
-
-The `count()` call inside JSX is a reactive getter. Pyreon wraps it in an effect automatically, so only that text node updates when `count` changes. The `Counter` function itself runs exactly once.
+The [Quickstart](https://pyreon.dev/docs/quickstart) continues from here: a page with a list, data from the server and a production build. To use Pyreon in a Vite project you already have, see [Add Pyreon to an existing project](https://pyreon.dev/docs/getting-started).
 
 ## Packages
 
@@ -107,7 +74,7 @@ The `count()` call inside JSX is a reactive getter. Pyreon wraps it in an effect
 | [`@pyreon/form`](packages/fundamentals/form/) | Signal-based forms — fields, validation, submission, arrays, context, dynamic + file fields, focus-on-error, raw Standard Schema |
 | [`@pyreon/validation`](packages/fundamentals/validation/) | Universal validation gate — owns the validation contract + Standard Schema bridge (`standardSchemaToValidator`, `InferSchema`); adapters for Zod / Valibot / ArkType; zero pyreon deps |
 | [`@pyreon/validate`](packages/fundamentals/validate/) | DX layer over Standard Schema — `withField` metadata, reactive parse, i18n-aware error formatting, plus its own `s` validator runtime |
-| [`@pyreon/query`](packages/fundamentals/query/) | TanStack Query adapter with Suspense, SSE, WebSocket subscriptions |
+| [`@pyreon/query`](packages/fundamentals/query/) | TanStack Query adapter with infinite and parallel queries, SSE, WebSocket subscriptions |
 | [`@pyreon/http`](packages/fundamentals/http/) | HTTP client under `@pyreon/query` — onion middleware, immutable clients, typed errors, optional schema-validated responses |
 | [`@pyreon/table`](packages/fundamentals/table/) | TanStack Table adapter with reactive state sync |
 | [`@pyreon/virtual`](packages/fundamentals/virtual/) | TanStack Virtual adapter — element and window virtualizers |
@@ -152,7 +119,7 @@ The `count()` call inside JSX is a reactive getter. Pyreon wraps it in an effect
 | Package | Description |
 |---|---|
 | [`@pyreon/vite-plugin`](packages/tools/vite-plugin/) | JSX transform, signal-preserving HMR, SSR middleware, compat aliases |
-| [`@pyreon/lint`](packages/tools/lint/) | 145 Pyreon-specific lint rules across 26 categories — reactivity, JSX, SSR, performance, and a readable style preset |
+| [`@pyreon/lint`](packages/tools/lint/) | 146 Pyreon-specific lint rules across 26 categories — reactivity, JSX, SSR, performance, and a readable style preset |
 | [`@pyreon/storybook`](packages/tools/storybook/) | Storybook renderer for Pyreon components |
 | [`@pyreon/typescript`](packages/tools/typescript/) | TypeScript config presets |
 | [`@pyreon/react-compat`](packages/tools/react-compat/) | React compatibility layer (near-full public-API parity) |
@@ -175,7 +142,7 @@ The `count()` call inside JSX is a reactive getter. Pyreon wraps it in an effect
 | [`@pyreon/zero`](packages/zero/zero/) | Zero-config full-stack framework — SSR / SSG / ISR / SPA, fs-router, islands, per-route render modes, deploy adapters (Vercel / Cloudflare / Netlify / Node / Bun) |
 | [`@pyreon/zero-content`](packages/zero/zero-content/) | Content layer — compile-time `.md` / `.mdx` → Pyreon JSX, typed collections (zod), convention-scanned MDX components |
 | [`@pyreon/zero-cli`](packages/zero/cli/) | `zero` CLI — dev, build, preview |
-| [`@pyreon/create-zero`](packages/zero/create-zero/) | Scaffold a new Pyreon app (`create-pyreon-app`) |
+| [`@pyreon/create-zero`](packages/zero/create-zero/) | Scaffold a new Pyreon app (`npm create @pyreon/zero@latest`) |
 | [`@pyreon/create-multiplatform`](packages/zero/create-multiplatform/) | Scaffold a web + iOS (SwiftUI) + Android (Compose) app from one source |
 | [`@pyreon/meta`](packages/zero/meta/) | Barrel package re-exporting the full Pyreon fundamentals ecosystem |
 
@@ -220,8 +187,10 @@ signal.set() -> re-run 1 effect -> update 1 DOM node
 | Component re-runs | Every state change | Every state change | Never | Never |
 | SSR streaming | Yes | Yes | Yes | Yes |
 | Island architecture | No | No | Partial | Yes |
-| Bundle (core) | ~42 kB | ~34 kB | ~7 kB | ~6 kB |
+| Bundle, the same keyed-table app (gzip) | 69.6 KB | 27.7 KB | 7.7 KB | 21.7 KB |
 | Migration support | -- | -- | -- | React, Preact, Vue, Solid, Svelte |
+
+The bundle sizes are our own measurement (2026-12-24, minified, gzip -9). The method and all other results are in [BENCHMARKS.md](BENCHMARKS.md).
 
 ## Documentation
 

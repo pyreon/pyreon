@@ -1,6 +1,6 @@
 {
   "name": "@pyreon/storybook",
-  "version": "0.59.0",
+  "version": "0.60.1",
   "description": "Storybook renderer for Pyreon \u2014 mount, render, and interact with Pyreon components in Storybook",
   "license": "MIT",
   "homepage": "https://github.com/pyreon/pyreon/tree/main/packages/tools/storybook#readme",
@@ -62,7 +62,7 @@
     "storybook": ">=8.0.0"
   },
   "dependencies": {
-    "@pyreon/core": "workspace:^",
+    "@pyreon/core": "workspace:*",
     "@pyreon/reactivity": "workspace:^",
     "@pyreon/runtime-dom": "workspace:^"
   },

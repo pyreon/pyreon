@@ -1,4 +1,5 @@
 import { isClient } from '@pyreon/reactivity'
+import { _held } from '@pyreon/reactivity/internal'
 import { onHookCleanup } from './lifecycle'
 
 /**
@@ -12,7 +13,17 @@ import { onHookCleanup } from './lifecycle'
 const PICKED_FILE_LIMIT = 32
 const pickedFiles = new Map<string, File>()
 
+/**
+ * Every URL handed out. The browser keeps a file until its URL is revoked, and
+ * only a sign-out does that: until then the app may show it.
+ */
+const handedOut = /* @__PURE__ */ _held(new Set<string>(), (kit, uris) => {
+  uris.forEach((uri) => URL.revokeObjectURL(uri))
+  kit.clear(uris, pickedFiles)
+})
+
 function rememberPickedFile(uri: string, file: File): void {
+  handedOut.add(uri)
   pickedFiles.set(uri, file)
   if (pickedFiles.size > PICKED_FILE_LIMIT) {
     const oldest = pickedFiles.keys().next().value

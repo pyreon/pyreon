@@ -1,14 +1,16 @@
-# Pyreon Benchmark Results — 2026-11-05, refreshed 2026-11-24, 2026-11-25 and 2026-11-26
+# Pyreon Benchmark Results — 2026-11-05, refreshed 2026-11-24, 2026-11-25 and 2026-11-26 (bundle size, and server rendering of 0.60.0 against 0.59.1: 2026-12-24)
 
 **Machine:** Apple M3 Max · 14 logical cores · 96 GB · darwin 25.6.0 · bun 1.4.0 (JavaScriptCore) · node v26.1.0 (V8). Browser: **Chromium 159.0.8154.6 (Playwright 1.65.1)** for the 2026-11-24 refresh and the 2026-11-25 and 2026-11-26 re-measurements; Chromium 156.0.8078.4 (Playwright 1.64.1) for the two 2026-11-05 runs.
 
-This record combines five runs made on the same machine. Every section says which one its figures come from. A section a later run did not re-measure keeps the figures and the label of the run that last measured it; nothing is relabelled.
+This record combines seven runs made on the same machine. Every section says which one its figures come from. A section a later run did not re-measure keeps the figures and the label of the run that last measured it; nothing is relabelled.
 
 | run | code | time (CET) | load (1-min) | what it measured |
 | --- | --- | --- | --- | --- |
+| **0.60.0 measurement** | release 0.60.0 against release 0.59.1 (`2f3901e25`) | 2026-12-24 04:20–04:25 (server rendering); the size build the same night | 3.9 falling to 1.9 (server rendering) | bundle (§7); server rendering of 0.60.0 against 0.59.1 (§5). Pyreon only, no rival |
+| **Bundle re-measurement** | release 0.59.1, `2f3901e25` | 2026-12-24 01:40 | does not matter for a size build | bundle of 0.59.1, the earlier releases and the rivals (§7) |
 | **Fair-fixture re-measurement** | `main` at `28d24b6ed` (includes #4862: equal-DOM fixtures and the cross-arm DOM-shape gate; clean worktree, fresh `bun install`) | 2026-11-25 23:10 – 2026-11-26 00:47 (counted passes) | below 4 in every counted pass (peak 3.79) | row board and its heap (§1); deep tree and context, effect list, memo wall, keyed `.map()` list, retained heap of one deep tree (§2). The row board's small ops ran on a shifted baseline (§1), so four row-board verdict flips and one `maplist` flip from this session are held back |
 | **Re-measurement** | `main` at `dfbdecfc7` (clean worktree, fresh `bun install`) | 2026-11-25 04:59–06:49 (kept passes) | below 4 in every kept pass (peak 3.77) | the same suites, on the fixtures before #4862. Superseded by the fair-fixture re-measurement, except that its verdicts stand for the rows the 2026-11-26 session alone would have flipped in Pyreon's favour (§0) |
-| **Refresh** | `main` at `a48a7cba1` plus the benchmark-app changes of #4776 (Solid 2.0 stable arms), committed unchanged as `fcccee261` | 2026-11-24 01:29–03:00 (kept passes) | below 4 in every kept pass (peak 3.69) | bundle (§7, a size build of the same commit at 04:25). Its row board, core scenarios, keyed list and tree heap are superseded by the re-measurements; what moved is in §0 |
+| **Refresh** | `main` at `a48a7cba1` plus the benchmark-app changes of #4776 (Solid 2.0 stable arms), committed unchanged as `fcccee261` | 2026-11-24 01:29–03:00 (kept passes) | below 4 in every kept pass (peak 3.69) | bundle (a size build of the same commit at 04:25; superseded by the bundle re-measurement, §7). Its row board, core scenarios, keyed list and tree heap are superseded by the re-measurements; what moved is in §0 |
 | **Final pass** | `main` at `779a82f01` (includes #4114–#4128) | 2026-11-05 12:07–13:20 | 1.7–3.8 | dbmon, flow, table, virtual, charts, charts-libs (§2), crossover (§3), hydration and app page (§4), reactivity on V8 and JSC, router, validate (both benches), store, http, rx, table (happy-dom), charts engine |
 | **Overnight run** | `main` at `d47fa5a2f` | 2026-11-05 02:37–04:15 | 1.2–3.9 | everything else: SSR, `renderToString`, TodoMVC, form-bench, charts and code bundles, head, styler, compiler, the other fundamentals packages, Pyreon-only throughput |
 
@@ -37,6 +39,19 @@ This record **supersedes** the 2026-11-24 and 2026-11-25 figures of every sectio
 ---
 
 ## 0. What changed, and what is withdrawn
+
+### Changed by 0.60.0 (vs 0.59.1)
+
+| 0.59.1 | 0.60.0 | why |
+| --- | --- | --- |
+| bundle: 19.7 KB (2.58× Solid 7.7 KB; React's build 3.5× ours) | **21.7 KB** (2.84× Solid 7.7 KB; React's build 3.2× ours) | 0.60.0 is larger, by 2,031 bytes (10.1 %) for the same app (§7). |
+| server rendering: the base | up to about 7 % slower on the test pages; one layout page over 20 % faster | §5. Not a comparison with other frameworks; those tables are of 2026-11-05 and were not repeated. |
+
+### Changed by the 2026-12-24 bundle re-measurement (0.59.1, vs the 2026-11-24 refresh)
+
+| previously published | now | why |
+| --- | --- | --- |
+| bundle: Pyreon 18.5 KB (2.41× Solid 7.7 KB; React's build 3.8× ours) | **19.7 KB** (2.58× Solid 7.7 KB; React's build 3.5× ours) | Pyreon 0.59.1 is larger. The 18.5 KB was right for its commit: the same tool chain builds that commit to 18.5 KB today (§7). |
 
 ### Changed by the 2026-11-25 and 2026-11-26 re-measurements (vs the 2026-11-24 refresh)
 
@@ -366,6 +381,28 @@ Pyreon leads at every size; at 1,000 rows the CIs are disjoint (one run). Vue's 
 | list-1000 | **11.3K/s** | 6.6K (1.72×) | 1.9K | 1.3K | 1.6K |
 | layout (component children) | **194K/s** | 111K (1.74×) | 35.6K | 25.9K | 25.9K |
 
+### 0.60.0 against 0.59.1
+
+*0.60.0 measurement · 2026-12-24 04:20–04:25 · node v26.1.0 (V8) · 1-minute load 3.9 falling to 1.9 · three runs.*
+
+Time to render one page, 0.60.0 divided by 0.59.1 (`2f3901e25`). **Above 1.00, 0.60.0 is slower.** Each cell has the ratio of every run, then the lowest and the highest end of the three 95% intervals.
+
+| page | `renderToString` | `renderToStream` |
+| --- | ---: | ---: |
+| table, 1,000 rows of components | 1.07 / 1.07 / 1.05 [0.97–1.14] | 1.04 / 1.03 / 1.05 [1.02–1.06] |
+| app page: provider, 60 sections, `<Show>`, lists | 1.04 / 1.03 / 1.03 [1.02–1.04] | 1.07 / 1.06 / 1.06 [1.05–1.07] |
+| table, 1,000 rows of text | 1.03 / 1.02 / 1.07 [1.01–1.11] | 1.03 / 1.03 / 1.05 [1.02–1.11] |
+| 200 layouts, two children, a component in the first | 0.99 / 0.99 / 1.01 [0.95–1.06] | 0.98 / 0.97 / 0.98 [0.95–1.04] |
+| 200 layouts, two children, no component in them | 1.03 / 1.02 / 1.05 [1.00–1.07] | 1.03 / 1.04 / 1.05 [0.98–1.08] |
+| 200 layouts, one child with a component in it | 0.77 / 0.79 / 0.78 [0.74–0.80] | 0.78 / 0.79 / 0.79 [0.77–0.81] |
+| one layout, 200 rows inside | 1.01 / 1.02 / 1.02 [0.98–1.03] | 1.01 / 1.01 / 1.02 [0.99–1.03] |
+
+- **Slower in every run, intervals above 1.00:** the app page (3–4 % as a string, 6–7 % as a stream), the text table (2–7 % and 3–5 %), and the table of components as a stream (3–5 %). The table of components as a string is 5–7 % slower, but two of its three intervals reach below 1.00.
+- **Faster in every run:** the layout whose only child is an element with a component in it, by 21–23 %.
+- **The limit was 10 % for a string and 15 % for a stream.** Every ratio is inside it. Three intervals of string pages end above 10 %: the table of components in run 1 (1.14) and run 3 (1.11), and the text table in run 3 (1.11). For those two pages slightly more than 10 % is not ruled out.
+- **Method:** both releases are built from source, each with its own compiler, and render in the same Node process in alternating blocks, in fresh processes with the order swapped (8 processes in runs 1 and 2, 14 in run 3). The figure is the CPU time of the main thread, the ratio is the median over the processes, and the interval is over the processes. Every page has the same content on both sides, and ends as bytes, as a server sends it. Run 3 was added after runs 1 and 2, because the interval of the table of components was wide.
+- **Not measured:** the request handler of `@pyreon/server` and `@pyreon/zero` (the renderer is called directly), pages that wait for data, and other frameworks. The rival tables above were measured on older Pyreon code (`d47fa5a2f`) and were not repeated.
+
 ## 6. Real-app shapes
 
 *Overnight run · 2026-11-05 · `d47fa5a2f` · Apple M3 Max · one run each. Not re-measured by the final pass.*
@@ -393,11 +430,28 @@ Retained heap: **Solid modular-forms 2.33 MB** · Pyreon 2.42 · Vue 2.99 · Sve
 
 ## 7. Bundle size — the same keyed-table app per framework (gzip -9)
 
-*Refresh · 2026-11-24 · `fcccee261` (the refresh's measured tree; a size build, run 04:25, sizes are deterministic) · one run.*
+*0.60.0 measurement · 2026-12-24 · release 0.60.0 · Vite 8.4.0 · one run (a size build; sizes are deterministic).*
 
-Vanilla 3.6 KB · **Solid 7.7 KB 🥇** · Preact 10.1 (1.32×) · Svelte 16.1 (2.10×) · **Pyreon 18.5 (2.41×)** · Vue 27.7 (3.62×) · Octane 33.9 (4.43×) · React 69.6 (9.10×). Every entry includes the same shared runner module. A **loss** to Solid, Preact and Svelte; React's build is 3.8× Pyreon's and Vue's 1.5×.
+Vanilla 3.6 KB · **Solid 7.7 KB 🥇** · Preact 10.1 (1.32×) · Svelte 18.4 (2.41×) · **Pyreon 21.7 (2.84×)** · Vue 27.7 (3.62×) · Octane 33.9 (4.43×) · React 69.6 (9.10×). Every entry includes the same shared runner module. A **loss** to Solid, Preact and Svelte; React's build is 3.2× Pyreon's and Vue's 1.3×.
 
-Pyreon was 16.6 KB on 2026-10-20, 17.1 KB in the 2026-11-05 overnight run and 17.2 KB in the 2026-11-05 final pass. The growth to 18.5 KB since 2026-11-05 is not attributed to specific PRs. Rival sizes moved with their versions (Solid 1.9.17 → 1.9.19: 7.5 → 7.7 KB; Vue 3.5.44 → 3.5.45: 27.4 → 27.7 KB; Octane 0.16 → 0.19.2: 43.1 → 33.9 KB).
+Pyreon is built from the release's source, as in every run of this section, not from the npm packages. The other entries were built the same night from a tree with the same benchmark app and the same locked versions of those frameworks.
+
+**Pyreon has grown.** The same app, each release built with the same tool chain (Vite 8.4.0, Bun 1.4.5):
+
+| commit or release | gzip bytes | KB |
+| --- | ---: | ---: |
+| 2026-11-24 refresh (`fcccee261`) | 18,915 | 18.5 |
+| 0.55.0 | 19,350 | 18.9 |
+| 0.56.0 | 19,391 | 18.9 |
+| 0.57.0 | 19,454 | 19.0 |
+| 0.58.0 | 19,455 | 19.0 |
+| 0.59.0 | 19,729 | 19.3 |
+| 0.59.1 | 20,199 | 19.7 |
+| 0.60.0 | 22,230 | 21.7 |
+
+That is 3,315 bytes (17.5 %) since the refresh, 2,031 of them (10.1 % on top of 0.59.1) in 0.60.0. All of it is in Pyreon's own packages: the shared runner adds nothing to the bundle in that time. It is not attributed to specific PRs. Before that, Pyreon was 16.6 KB on 2026-10-20, 17.1 KB in the 2026-11-05 overnight run and 17.2 KB in the 2026-11-05 final pass, each with the tool chain of its day.
+
+Rival sizes move with their versions. Since the refresh: Svelte 5.57.3 → 5.60.2, 16.1 → 18.4 KB; Preact 11.2.0 → 11.3.0, 10.1 KB both times; Solid 1.9.19, Vue 3.5.45, Octane 0.19.2 and React 19.3.1 are unchanged. Up to the refresh: Solid 1.9.17 → 1.9.19, 7.5 → 7.7 KB; Vue 3.5.44 → 3.5.45, 27.4 → 27.7 KB; Octane 0.16 → 0.19.2, 43.1 → 33.9 KB.
 
 *Overnight run (`d47fa5a2f`), not re-measured:*
 
@@ -585,7 +639,7 @@ The `run` column says which run each row comes from. Final-pass rows are one run
 | form-bench (4 ops) | O ×1 | ahead all four; one run, not a verdict | Solid modular-forms |
 | form-bench heap | O ×1 | **loss** (2.42 vs 2.33 MB) | Solid modular-forms |
 | row-board heap | N ×2 | level (Pyreon 3.16 vs Preact 3.15 MB, 0.01 MB resolution, no CI) | Preact |
-| bundle (same app) | R | **loss** 2.41× | Solid |
+| bundle (same app) | 0.60.0, 2026-12-24, one size build | **loss** 2.84× | Solid |
 | reactivity V8: diamond / effect / batch | F ×2 | **win** 1.30× / 2.04–2.13× / 1.94–1.95× | Preact |
 | reactivity V8: create / chain / fan-out | F ×2 | **loss** 4.8× / 1.42–1.43× / 1.03–1.04× | Preact |
 | reactivity JSC: diamond / effect / batch / fan-out | F ×2 | **win** 1.07–1.08× / 2.5–2.7× / 2.3× / 1.33–1.38× | Preact |
@@ -599,7 +653,7 @@ The `run` column says which run each row comes from. Final-pass rows are one run
 
 ## 13. Where Pyreon is not outright fastest (collected)
 
-Items 1–4 are from the 2026-11-26 fair-fixture re-measurement (with the 2026-11-25 verdicts that stand for the held-back row-board rows, §0) and the bundle from the 2026-11-24 refresh; the rest are 2026-11-05 figures (run named in each section).
+Items 1–4 are from the 2026-11-26 fair-fixture re-measurement (with the 2026-11-25 verdicts that stand for the held-back row-board rows, §0) and the bundle from the 2026-12-24 size build of 0.60.0; the rest are 2026-11-05 figures (run named in each section).
 
 1. **Memory per component** — one mounted 2,047-component tree retains 355.7 KB in Pyreon against Solid 1.9's 207.2 / 206.8 KB (1.72×), both runs, no CI (§2b); Pyreon is below Solid 2.0 (409.8 KB). On the row board Pyreon and Preact are level (3.16 vs 3.15 MB, no CI; §1): neither is called the lightest.
 2. **Row board** — create 1,000, replace, remove, partial update and append are statistical ties with Vue 3.6 Vapor (release candidate), Octane 0.19 and Vue 3 (partial update and append as published on 2026-11-25; the 2026-11-26 session measured wins on both and on clear rows, held back until a second session agrees); create 10,000 splits; clear rows and swap split between runs (swap was a 1.07× loss to Vapor in run 1 on 2026-11-25 and a 1.11× loss in run 2 on 2026-11-24); the batch-timed clear-rows cycle lost 1.02× to Octane in both runs on 2026-11-25 and tied on 2026-11-24 and 2026-11-26. The batch-timed select (1.78–1.85× vs Octane) is the only published outright row-board win.
@@ -609,7 +663,7 @@ Items 1–4 are from the 2026-11-26 fair-fixture re-measurement (with the 2026-1
 6. **Charts line mounts** — the default row-object input loses 10k (1.17–1.20× vs uPlot) and 1M (1.16–1.20× vs Chart.js); the columnar input ties except a 1.18× loss to uPlot at 10k in run 1.
 7. **Hydration of a keyed table** — tied with Vue on the walk; on the total, tied in run 1 and Vue 1.01× ahead in run 2.
 8. **Signal creation** (about 5× vs Preact, both engines); deep unobserved chains (1.42–1.43× V8, 1.15–1.21× JSC); wide fan-out on V8 (1.03–1.04×).
-9. **Bundle size** — 18.5 KB vs Solid 7.7 KB, Preact 10.1 KB, Svelte 16.1 KB (2026-11-24).
+9. **Bundle size** — 21.7 KB vs Solid 7.7 KB, Preact 10.1 KB, Svelte 18.4 KB (0.60.0, 2026-12-24).
 10. **Router at 10 routes** (Hono 1.91×) and per-row static, nested-static, dynamic, nested-dynamic and splat matches at every size; **validate protocol**: six cells (zod-c, arktype, typia). **Validate megamorphic** (2026-12-09, two runs): arktype has the lower median on both array-of-20 cells (a tie in three of the four measurements, 1.15× ahead on invalid input in run 2).
 11. **Store setup** (28.9× vs Zustand) and **store read** (1.7×, single-digit ns), **storage read** (1.5×, single-digit ns), **url-state integer parse** (1.1×), **form-bench heap** (Solid lighter), **table under happy-dom** (mount at 1,000 rows, single-cell update vs memoized rows at 1,000, sort vs memoized rows at 100), **virtual mount under happy-dom**.
 12. **Other ties and splits that are not wins:** table mount and single-cell update in Chromium (a win in one run each), dbmon, router at 50/200 routes, http client creation, store patch with a subscriber, rx `pipe` / `sortBy` (no CI).

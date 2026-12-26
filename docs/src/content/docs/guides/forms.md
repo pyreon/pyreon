@@ -66,28 +66,32 @@ Disabled and read-only fields:
 
 ```tsx
 import { useForm } from '@pyreon/form'
-import { zodSchema } from '@pyreon/validation'
 import { z } from 'zod'
 
-const form = useForm({
-  initialValues: { email: '', age: 0 },
-  schema: zodSchema(z.object({ email: z.string().email(), age: z.number().min(18) })),
-  onSubmit: (v) => {},
-})
+const person = z.object({ email: z.string().email(), age: z.number().min(18) })
+
+function PersonForm() {
+  const form = useForm({
+    initialValues: { email: '', age: 0 },
+    schema: person,
+    onSubmit: (values) => savePerson(values),
+  })
+
+  // …
+}
 ```
 
-Standard-Schema validators (Zod 3.24+, Valibot 1.0+, ArkType 2.0+) work through the same adapter. For metadata-driven fields and reactive parsing, see `@pyreon/validate` (`withField`, `parseReactive`, `formatErrors`).
+Zod 3.24+, Valibot 1.0+, ArkType 2.0+ and other Standard Schema libraries work the same way. The schema checks the values and does not change them: call `person.parse(values)` in `onSubmit` if it trims or converts something. For metadata-driven fields and reactive parsing, see `@pyreon/validate` (`withField`, `parseReactive`, `formatErrors`).
 
 ## Arrays, watching, server errors
 
 - **Arrays** — `useFieldArray()` gives `append` / `prepend` / `insert` / `remove` / `update` / `move` / `swap` / `replace`. Always render with `<For each={items()} by={(i) => i.key}>` — `.key` is a stable monotonic number, not the index.
-- **Watching** — `useWatch(form, 'name')` for one field; `useFormState(form, selector?)` for `isValid` / `isDirty` / `isSubmitting` / `errors`, narrowed by a selector so a submit button doesn't re-render on unrelated changes.
+- **Watching** — `useWatch(form, 'name')` for one field; `useFormState(form, selector?)` for `isValid` / `isDirty` / `pending` / `errors`, narrowed by a selector so a submit button doesn't re-render on unrelated changes.
 - **Server errors** — `form.setFieldError(name, msg)` / `form.setErrors({...})` display immediately (they don't touch `touched`).
 
 ## Common pitfalls
 
 - **A signal read in `initialValues`.** `initialValues: { name: user() }` snapshots the signal once and never updates. Pass the plain value, or set it later with `form.setFieldValue`. (`@pyreon/lint`'s `no-signal-in-form-initial-values` flags this.)
-- **Ternary short-circuit hiding error tracking.** `{() => touched() ? error() ?? '' : ''}` only subscribes to `error` once `touched` is true — a later `error.set()` in the same batch is missed. Read both into consts first: `{() => { const t = touched(); const e = error(); return t ? e ?? '' : '' }}`.
 - **`onChange` instead of `onInput`.** Use `onInput` for keystroke-by-keystroke updates (native DOM event).
 
 ## Related

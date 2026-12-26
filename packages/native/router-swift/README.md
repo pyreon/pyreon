@@ -22,7 +22,7 @@ Seven source files under `Sources/PyreonRouter/`:
 
 | File | What it is |
 |---|---|
-| `PyreonRouter.swift` | The router model — `@Observable`, `path: [String]` stack of ROUTE paths (no query or fragment — each element is the pushed screen's identity, so a query-only navigation keeps the screen; each entry's query is kept beside it and `currentPath` reassembles the URL, `routePath` is the route alone), `push`/`replace`/`back`/`forward`/`reset`, `redirect`, `params`/`query`, `setQueryParam`, a `routes: [RouteRecord]` table, `beforeEachGuards`/`afterEachHooks`, `loaderData`, and `resolveCurrentChain()` — the nested-route resolver `RouterView` renders against. |
+| `PyreonRouter.swift` | The router model — `@Observable`, `path: [String]` stack of ROUTE paths (no query or fragment — each element is the pushed screen's identity, so a query-only navigation keeps the screen; each entry's query is kept beside it and `currentPath` reassembles the URL, `routePath` is the route alone), `push`/`replace`/`back`/`forward`/`reset`, `redirect`, `params`/`query`, `setQueryParam`, a `routes: [RouteRecord]` table, `beforeEach`/`afterEach` guards and hooks in the initializer (the guards cover the page the app opens on: `rootRefused`, `canGoBack`) with `beforeEachGuards`/`afterEachHooks` for later additions, `loaderData`, and `resolveCurrentChain()` — the nested-route resolver `RouterView` renders against. |
 | `RouteRecord` (in `PyreonRouter.swift`) | One route definition: a `path` pattern (literal segments, `:name`, `:name?`, `:name*` splat), a `component` factory, optional `children` for nested layouts, and an optional `beforeEnter` guard. |
 | `RouterProvider.swift` | Top-level container — wraps `NavigationStack(path:)`, exposes the router via `@Environment(\.pyreonRouter)`. |
 | `RouterView.swift` | Renders the matched route at the current nesting depth (`@Environment(\.routerDepth)`), with a `notFoundComponent` wildcard fallback and a no-routes-configured fallback for apps that wire their own `.navigationDestination(for:)`. |
@@ -104,13 +104,16 @@ struct DashboardLink: View {
 The PMTC compiler's canonical-primitive emit table targets this package's symbols — the intent is that the same `.tsx` compiles to this runtime on iOS and to [`@pyreon/native-router-kotlin`](../router-kotlin/) on Android:
 
 ```tsx
-import { createRouter, RouterProvider, RouterView, RouterLink, useNavigate } from '@pyreon/router'
+import { createRouter, RouterProvider, RouterView, Link, useNavigate } from '@pyreon/router'
 
 function App() {
-  const router = createRouter()
+  const router = createRouter({
+    routes: [{ path: '/users/:id', component: UserPage }],
+  })
+
   return (
     <RouterProvider router={router}>
-      <RouterLink to="/users/123">View Profile</RouterLink>
+      <Link to="/users/123">View Profile</Link>
       <RouterView />
     </RouterProvider>
   )

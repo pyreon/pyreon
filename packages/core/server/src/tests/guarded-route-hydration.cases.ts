@@ -236,7 +236,7 @@ export function guardedHydrationSuite(entry: string, start: Start): void {
     })
   }
 
-  describe(`${entry}: a lazy validateSearch that fails to load in the browser (real Chromium)`, () => {
+  describe(`${entry}: a lazy search that fails to load in the browser (real Chromium)`, () => {
     it('nothing of the page runs; the markup stays until the retries give up, then the failure is reported', async () => {
       const r = land('/validate-fails', 'string')
       await wait(100)

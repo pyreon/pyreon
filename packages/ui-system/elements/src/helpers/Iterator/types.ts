@@ -45,7 +45,7 @@ export type SimpleProps<T extends SimpleValue> = {
   /** Optional wrapper around each item. */
   wrapComponent?: ElementType
   /** Stable key per item (defaults to index). */
-  itemKey?: (item: T, index: number) => SimpleValue
+  by?: (item: T, index: number) => SimpleValue
   /** Extra props merged onto the rendered component, optionally per-item. */
   itemProps?: TObj | ((item: { [k: string]: T }, ext: ExtendedProps) => TObj)
   /** Extra props merged onto the wrapper, optionally per-item. */
@@ -67,7 +67,7 @@ export type ObjectProps<T extends ObjectValue> = {
   /** Optional wrapper around each item. */
   wrapComponent?: ElementType
   /** Stable key per item — pick a key from the item, or compute it. */
-  itemKey?: keyof T | ((item: T, index: number) => SimpleValue)
+  by?: keyof T | ((item: T, index: number) => SimpleValue)
   /** Extra props merged onto the rendered component, optionally per-item. */
   itemProps?: TObj | ((item: T, ext: ExtendedProps) => TObj)
   /** Extra props merged onto the wrapper, optionally per-item. */
@@ -84,7 +84,7 @@ export type ChildrenProps = {
   data?: never
   component?: never
   valueName?: never
-  itemKey?: never
+  by?: never
   wrapComponent?: ElementType
   itemProps?: TObj | ((_: Record<string, never>, ext: ExtendedProps) => TObj)
   wrapProps?: TObj | ((_: Record<string, never>, ext: ExtendedProps) => TObj)
@@ -112,7 +112,7 @@ export type LooseProps = Partial<{
   wrapComponent: ElementType
   itemProps: PropsCallback
   wrapProps: PropsCallback
-  itemKey:
+  by:
     | keyof ObjectValue
     | ((item: SimpleValue | Omit<ObjectValue, 'component'>, index: number) => SimpleValue)
 }>

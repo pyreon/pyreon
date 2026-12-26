@@ -77,13 +77,13 @@ export const ModalBase: ComponentFn<ModalBaseProps> = (props) => {
   }
 
   // Trap Tab / Shift+Tab + contain focusin within the dialog while it's open.
-  // `active` is tied to `open` (not the hook's default lifetime-armed mode) so
+  // `enabled` is tied to `open` (not the hook's default lifetime-armed mode) so
   // STACKED modals push onto useFocusTrap's scope stack in OPEN order — the
   // most recently opened modal owns focus, and closing it reactivates the one
   // beneath. The canonical multiplatform `<Modal>` (@pyreon/primitives) gets
   // this from a native `<dialog>`; this headless base hand-wires the
   // equivalent.
-  useFocusTrap(() => dialogEl(), { active: () => own.open === true })
+  useFocusTrap(() => dialogEl(), { enabled: () => own.open === true })
 
   // Make the background ACTUALLY inert. `aria-modal="true"` (below) only
   // TELLS assistive tech the rest of the page is inert — it does not stop a

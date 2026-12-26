@@ -1,6 +1,6 @@
 {
   "name": "@pyreon/charts",
-  "version": "0.59.0",
+  "version": "0.60.1",
   "description": "Charts for Pyreon on the web, iOS and Android: <Chart> with mark children over a first-party engine (21 chart families, one flat draw list), canvas and SVG, tree-shakeable marks",
   "license": "MIT",
   "homepage": "https://github.com/pyreon/pyreon/tree/main/packages/fundamentals/charts#readme",
@@ -60,8 +60,8 @@
     "bench:geo": "NODE_ENV=production bun bench/geo-rivals.ts"
   },
   "peerDependencies": {
-    "@pyreon/core": "workspace:^",
-    "@pyreon/reactivity": "workspace:^",
+    "@pyreon/core": "workspace:*",
+    "@pyreon/reactivity": "workspace:*",
     "@pyreon/native-compiler": "workspace:^"
   },
   "devDependencies": {

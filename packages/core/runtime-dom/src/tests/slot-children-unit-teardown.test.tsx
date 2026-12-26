@@ -14,7 +14,7 @@
  * range must be replaceable), which the last spec pins.
  */
 import { transformJSX } from '@pyreon/compiler'
-import { _lc, _rp, _rpd, _wrapSpread, For, Fragment, h, Show } from '@pyreon/core'
+import { _rp, _rpd, _wrapSpread, For, Fragment, h, Show } from '@pyreon/core'
 import { _bind, effect, signal } from '@pyreon/reactivity'
 import { transformSync } from 'esbuild'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -31,7 +31,7 @@ afterEach(() => {
 
 const RUNTIME_DEPS = {
   _tpl, _bind, _bindText, _bindProp, _bindDirect, _applyProps, _setStyle, _setStyleOnce, _setAttr, _setClass, _mountSlot, _textSlot,
-  _setChild, _setChildAt, _mountChild, _setHtml, bindPolymorphicText, h, Fragment, For, Show, _lc, _rp, _rpd,
+  _setChild, _setChildAt, _mountChild, _setHtml, bindPolymorphicText, h, Fragment, For, Show, _rp, _rpd,
   _wrapSpread, signal, effect,
 }
 const DEP_NAMES = Object.keys(RUNTIME_DEPS)

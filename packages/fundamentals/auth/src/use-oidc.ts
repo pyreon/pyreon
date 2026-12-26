@@ -74,6 +74,8 @@ export interface UseOidcOptions {
 export interface UseOidcResult {
   /** `signedOut` | `signingIn` | `signedIn` | `error`. */
   status(): AuthStatus
+  /** A sign-in is on its way: `status()` is `signingIn`. On the web only; shared source compares `status()`. */
+  pending(): boolean
   isAuthenticated(): boolean
   /** The verified `sub` claim, or null. */
   subject(): string | null
@@ -83,8 +85,8 @@ export interface UseOidcResult {
   accessToken(): string | null
   /** When the access token expires (epoch milliseconds), or null. */
   expiresAt(): number | null
-  /** The last failure's code (`bad_nonce`, `provider_error`, `cancelled`, …), or null. */
-  error(): string | null
+  /** The last failure's code (`bad_nonce`, `provider_error`, `cancelled`, …), or `undefined`. */
+  error(): string | undefined
   /** Start sign-in: the web navigates to the provider; native opens the system browser. */
   signIn(): Promise<void>
   /** Exchange the refresh token for fresh tokens. */
@@ -150,7 +152,8 @@ function storageFlowStore(storage: Storage): FlowStore {
     tabScoped: true,
     save(key, flow) {
       let entries = pending()
-      for (const e of entries) if (flow.createdAt - e.createdAt > FLOW_TTL_MS) storage.removeItem(e.key)
+      const now = Date.now() // Not the time of the flow, which is later than the clock when that went back.
+      for (const e of entries) if (now - e.createdAt > FLOW_TTL_MS) storage.removeItem(e.key)
       entries = pending()
       while (entries.length >= MAX_SESSION_FLOWS) storage.removeItem(entries.shift()!.key)
       storage.setItem(FLOW_PREFIX + key, JSON.stringify(flow))
@@ -253,7 +256,7 @@ export function useOidc(opts: UseOidcOptions): UseOidcResult {
   })
   // Release the redirect-URI claim with the component (a remount, a realm switch, HMR).
   if (getCurrentScope()) onScopeDispose(() => auth.dispose())
-  const errorCode = computed(() => auth.error()?.code ?? null)
+  const errorCode = computed(() => auth.error()?.code)
 
   if (isBrowser() && isRedirectFor(location.href, opts.redirectUri)) {
     const href = location.href
@@ -267,6 +270,7 @@ export function useOidc(opts: UseOidcOptions): UseOidcResult {
 
   return {
     status: () => auth.status(),
+    pending: () => auth.pending(),
     isAuthenticated: () => auth.status() === 'signedIn',
     subject: () => auth.claims()?.sub ?? null,
     claim: (name) => {

@@ -8,7 +8,7 @@
 //   3. an unsupported shape is a NAMED warning that drops the hook, never a verbatim call the native build chokes on.
 
 import { describe, expect, it } from 'vitest'
-import { transform, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
+import { transform, transformOrRefusal, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
 import { isKotlincAvailable, isSwiftcAvailable } from '../validate'
 
 const PREVIOUS = `
@@ -70,7 +70,8 @@ describe('usePrevious native emit', () => {
   it('declines a block-bodied source with a named warning instead of emitting a verbatim call', () => {
     const src = PREVIOUS.replace('usePrevious(() => count())', 'usePrevious(() => { return count() })')
     for (const target of ['swift', 'kotlin'] as const) {
-      const r = transform(src, { target })
+      const r = transformOrRefusal(src, { target })
+      expect(r.refused).toMatch(/`prev` is read in Counter, but its declaration/)
       expect(r.warnings.join('\n')).toContain('usePrevious()')
       expect(r.warnings.join('\n')).toContain('expression-body getter')
     }

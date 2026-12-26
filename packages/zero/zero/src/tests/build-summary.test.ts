@@ -9,6 +9,7 @@ import {
   formatKB,
 } from '../build-summary'
 import { formatRouteModeTable } from '../route-modes'
+import { recordSsgOutcome, resetSsgOutcome } from '../ssg-outcome'
 
 // ─── formatKB ────────────────────────────────────────────────────────────────
 
@@ -23,6 +24,15 @@ describe('formatKB', () => {
 // ─── collectBuildStats (fixture dist tree) ───────────────────────────────────
 
 const dist = mkdtempSync(join(tmpdir(), 'pyreon-build-summary-'))
+
+/** The stats of `dist` after a prerender pass that wrote two pages. */
+function statsWithTwoPages(): ReturnType<typeof collectBuildStats> {
+  recordSsgOutcome({ rendered: 2, bytes: 1500, failed: 0, failedRoutes: [] })
+  const stats = collectBuildStats(dist)
+  resetSsgOutcome()
+
+  return stats
+}
 
 afterAll(() => {
   rmSync(dist, { recursive: true, force: true })
@@ -46,7 +56,7 @@ describe('collectBuildStats', () => {
   writeFileSync(join(dist, 'server', 'entry-server.js'), 'export default 1\n')
   writeFileSync(join(dist, 'server', 'template.html'), '<html></html>')
 
-  const stats = collectBuildStats(dist)
+  const stats = statsWithTwoPages()
 
   it('classifies kinds and computes gzip for compressible assets only', () => {
     const js = stats.clientAssets.filter((a) => a.kind === 'js')
@@ -69,9 +79,9 @@ describe('collectBuildStats', () => {
     expect(entryNames).not.toContain('assets/chunk-Ef56Gh78.js')
   })
 
-  it('counts prerendered html EXCLUDING dist/server (template.html is not a page)', () => {
-    expect(stats.prerendered.count).toBe(2) // index.html + about/index.html
-    expect(stats.prerendered.bytes).toBeGreaterThan(0)
+  it('takes the prerendered pages from the prerender pass, not from the html files', () => {
+    expect(stats.prerendered).toEqual({ count: 2, bytes: 1500 })
+    expect(collectBuildStats(dist).prerendered.count).toBe(0)
   })
 
   it('lists the server bundle files', () => {
@@ -88,7 +98,7 @@ describe('collectBuildStats', () => {
       const s = collectBuildStats(bare)
       expect(s.clientAssets).toEqual([])
       expect(s.server).toEqual([])
-      expect(s.prerendered.count).toBe(1)
+      expect(s.prerendered.count).toBe(0)
     } finally {
       rmSync(bare, { recursive: true, force: true })
     }
@@ -98,7 +108,7 @@ describe('collectBuildStats', () => {
 // ─── formatBuildSummary ──────────────────────────────────────────────────────
 
 describe('formatBuildSummary', () => {
-  const stats = collectBuildStats(dist)
+  const stats = statsWithTwoPages()
 
   it('plain (color 0) output carries the header, entries, totals, server + pages + time', () => {
     const text = formatBuildSummary(stats, { color: 0, elapsedMs: 965, context: 'ssr · adapter: node' }).join('\n')

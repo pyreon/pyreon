@@ -19,7 +19,7 @@
 import { transformSync } from 'esbuild'
 import { transformJSX } from '@pyreon/compiler'
 import type { ComponentFn } from '@pyreon/core'
-import { Fragment, Suspense, _fuse, _lc, h, lazy } from '@pyreon/core'
+import { Fragment, Suspense, _fuse, h, lazy } from '@pyreon/core'
 import { _bind, signal, renderEffect } from '@pyreon/reactivity'
 import { renderToString } from '@pyreon/runtime-server'
 import {
@@ -63,7 +63,6 @@ function build(
     _setClass,
     _mountSlot,
     _mountChild,
-    _lc,
     _fuse,
     bindPolymorphicText,
     h,

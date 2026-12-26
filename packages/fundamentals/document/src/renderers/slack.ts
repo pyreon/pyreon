@@ -1,5 +1,5 @@
 import { breakCodeFences, sanitizeCodeLanguage, sanitizeHref, sanitizeImageSrc } from '../sanitize'
-import type { DocNode, DocumentRenderer, RenderOptions, TableColumn } from '../types'
+import type { DocNode, DocumentRenderer, RenderOptions, DocTableColumn } from '../types'
 import { getInlineRuns, getTextContent, hasLinkRun, imagePlaceholderText, warnUnknownNodeType } from '../nodes'
 
 /**
@@ -7,7 +7,7 @@ import { getInlineRuns, getTextContent, hasLinkRun, imagePlaceholderText, warnUn
  * Maps document nodes to Slack blocks (section, header, divider, image, etc.).
  */
 
-function resolveColumn(col: string | TableColumn): TableColumn {
+function resolveColumn(col: string | DocTableColumn): DocTableColumn {
   return typeof col === 'string' ? { header: col } : col
 }
 
@@ -139,7 +139,7 @@ function nodeToBlocks(node: DocNode): SlackBlock[] {
     }
 
     case 'table': {
-      const columns = ((p.columns ?? []) as (string | TableColumn)[]).map(resolveColumn)
+      const columns = ((p.columns ?? []) as (string | DocTableColumn)[]).map(resolveColumn)
       const rows = (p.rows ?? []) as (string | number)[][]
 
       // Slack doesn't have native tables — render as formatted text.

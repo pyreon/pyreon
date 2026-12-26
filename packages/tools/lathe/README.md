@@ -7,7 +7,7 @@ document; emits `@pyreon/validate` schemas, `@pyreon/http` endpoints,
 `@pyreon/query` hooks, mock fixtures and `@pyreon/atlas` scenarios.
 
 ```bash
-bun add -d @pyreon/lathe        # or: pyreon add @pyreon/lathe
+bun add -D @pyreon/lathe        # or: pyreon add @pyreon/lathe
 npx @pyreon/lathe init                  # set up pyreon.config.ts, scripts, first generate
 ```
 
@@ -474,7 +474,7 @@ fired with a placeholder.
 
 Every read hook takes the args accessor first, including one for an operation
 with no parameters, where it is optional. It is how per-call request options
-reach the request — `meta` for a middleware, `headers`, `timeout`:
+reach the request — `meta` for a middleware, `headers`, `timeoutMs`:
 
 ```ts
 const things = useListThings(() => ({ meta: { tenant: tenant() }, headers: { 'x-tenant': tenant() } }))
@@ -624,11 +624,22 @@ credential from `configureApi({ use: [auth.<scheme>(…)] })`.
 
 ### Mocks for tests
 
-Every fixture satisfies its own generated schema — values are chosen
+A fixture satisfies its own generated schema — values are chosen
 constraints-first (enum, pattern, length, range) and a spec `example` is used
-only when it conforms. Routes are anchored at the client's base URL and matched
-most-specific first, so `GET /pets?limit=5` is intercepted and `GET /users/me`
-is not answered by `/users/{id}`.
+only when it conforms. A fixture goes as deep as the schema does; where a model
+comes back inside itself, the optional field is left out, the list is empty, or
+the value is `null` or the next member of the union. Where a fixture would grow
+past 2000 values, its innermost lists are emptied.
+
+Two kinds of schema get a fixture the client rejects. A model that requires
+itself has no finite value, and `generate` reports it (`no-finite-value`). A
+`uniqueItems` list with a `minItems` of 2 or more can come out too short when
+its items cannot be told apart: objects with only a boolean or an enum, lists of
+lists, unions, or strings with a pattern or a format. Use `mockOperation` there.
+
+Routes are anchored at the client's base URL and matched most-specific first, so
+`GET /pets?limit=5` is intercepted and `GET /users/me` is not answered by
+`/users/{id}`.
 
 ```ts
 import { installMocks, mockCalls, mockOperation, resetMocks } from './gen/dev'
@@ -641,7 +652,7 @@ it('shows the empty state', async () => {
   // …
 })
 it('shows the error state', async () => {
-  mockOperation('getPetById', { status: 500, json: { message: 'down' }, delay: 50 })
+  mockOperation('getPetById', { status: 500, json: { message: 'down' }, delayMs: 50 })
 })
 ```
 

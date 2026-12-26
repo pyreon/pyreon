@@ -2,7 +2,7 @@
 
 > **Status: Stable.** Covered by the [semver policy](https://pyreon.dev/docs/stability-and-direction).
 
-Pyreon-specific linter — 145 rules across 26 categories, CLI + LSP + programmatic API.
+Pyreon-specific linter — 146 rules across 26 categories, CLI + LSP + programmatic API.
 
 `@pyreon/lint` is a custom linter focused on Pyreon-specific correctness (signals, JSX-as-reactivity, SSR safety, lifecycle, architecture) — complementary to oxlint, not a replacement. Powered by `oxc-parser` for fast AST traversal with an FNV-1a-hashed AST cache for repeat runs. Ships a `pyreon-lint` CLI, a `lint()` programmatic API, a `--lsp` LSP server for IDE inlay hints + diagnostics, and `.pyreonlintrc.json` config files with per-rule options. Opt-in best-practice rules (frontend a11y/CLS, library-scoped query/rx/i18n/storage/form/router) auto-gate on the project's `package.json` deps — a project that doesn't use `@pyreon/query` never sees query rules.
 
@@ -71,6 +71,10 @@ Omitting the rule id suppresses every rule on the next line.
 ```
 
 ESLint-style tuple form: `[severity, options]`. Rules declare their option shape in `meta.schema`; invalid options disable the rule and emit a `LintResult.configDiagnostics` error.
+
+## Skipped folders
+
+The linter skips `node_modules`, folders that start with a dot, what `.gitignore` and `.pyreonlintignore` in the working directory name, and build output: a `lib` or `dist` folder beside a `src` folder or the `package.json` of a package. Any other `lib` or `dist` folder, like `src/lib/`, is linted. A `package.json` that only sets how Node loads a folder, like `{ "type": "module" }` in `src/`, is not one of a package. When a skipped `lib` or `dist` folder has code in it and git does not ignore it, the run names it: if it is your own code, pass the folder as a path, `pyreon-lint . lib`.
 
 ## Rule categories (19)
 
@@ -142,12 +146,8 @@ Watch mode:
 ```ts
 import { watchAndLint } from '@pyreon/lint'
 
-const stop = watchAndLint({
-  paths: ['src/'],
-  preset: 'recommended',
-  onResult: (r) => console.log(`${r.totalErrors} errors`),
-})
-// later: stop()
+// Prints the results and prints them again after each change, until the process ends.
+watchAndLint({ paths: ['src/'], preset: 'recommended', format: 'text' })
 ```
 
 LSP (also reachable via `pyreon-lint --lsp`):
@@ -161,11 +161,7 @@ Each document is linted with its nearest `.pyreonlintrc.json`. A document with n
 
 ## CLI subpath
 
-```ts
-import { /* internal cli entry */ } from '@pyreon/lint/cli'
-```
-
-The `./cli` export wires `process.argv` to `lint()` + a `formatText` / `formatJSON` / `formatCompact` reporter; the `pyreon-lint` bin file is a thin shim that imports it.
+`@pyreon/lint/cli` is the entry of the `pyreon-lint` command. It is internal and has no type declarations. In your own scripts, call `lint()` and one of the reporters: `formatText`, `formatJSON` or `formatCompact`.
 
 ## CLI colors
 

@@ -14,7 +14,7 @@ import manifest from '../manifest'
 describe('gen-docs — validate snapshot', () => {
   it('renders to llms.txt bullet', () => {
     expect(renderLlmsTxtLine(manifest)).toMatchInlineSnapshot(
-      `"- [@pyreon/validate](https://pyreon.dev/docs/reference/validate): Pyreon's own validation library — chainable + function-comp hybrid API, Standard Schema-native, with built-in field metadata, reactive parse, and i18n-aware error formatting. The protocol deliberately omits a metadata channel — that's the gap \`withField\` fills. The protocol also doesn't carry i18n keys — \`formatErrors\` adds that layer."`,
+      `"- [@pyreon/validate](https://pyreon.dev/docs/reference/validate): Pyreon's own validation library — chainable + function-comp hybrid API, Standard Schema-native, with built-in field metadata, reactive parse, and i18n-aware error formatting. \`fieldIssuesOf(err)\` (\`@pyreon/validation/issues\`) answers \`undefined\` for a \`parseOrThrow\` failure on purpose: a schema that failed on RESPONSE data must not land on a form's fields. Convert a parse failure you want on fields with \`toFieldIssues(err.issues)\`. A server action (zero) sends an issue's \`params\` only when the schema declared them (\`min\`, \`max\`, …); \`.refine(fn, { params, publicParams: true })\` / \`.serverCheck(key, { params, publicParams: true })\` lets it send a custom check's params — mark only params that hold no submitted data."`,
     )
   })
 

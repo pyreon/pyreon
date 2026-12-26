@@ -54,7 +54,7 @@ function connect(url: WebSocketTransportUrl, options: WebSocketTransportOptions 
   })
   cleanups.push(() => {
     transport.disconnect()
-    doc.destroy()
+    doc.dispose()
   })
 
   return transport
@@ -203,7 +203,7 @@ it('a one-time token opens the room on every connection', { timeout: TEST_TIMEOU
     expect(issued).toBe(2)
   } finally {
     transport.disconnect()
-    doc.destroy()
+    doc.dispose()
     await server.close()
   }
 })

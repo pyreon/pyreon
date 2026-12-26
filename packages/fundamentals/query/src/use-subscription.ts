@@ -1,6 +1,7 @@
 import { onUnmount } from '@pyreon/core'
 import type { Signal } from '@pyreon/reactivity'
-import { batch, effect, isClient, signal } from '@pyreon/reactivity'
+import { batch, effect, isClient, isServer, runUntracked, signal } from '@pyreon/reactivity'
+import { _holdsUntil, _lasting } from '@pyreon/reactivity/internal'
 import type { QueryClient } from '@tanstack/query-core'
 import { useQueryClient } from './query-client'
 import { computeReconnectDelay, DEFAULT_MAX_RECONNECT_DELAY } from './reconnect'
@@ -25,9 +26,9 @@ export interface UseSubscriptionOptions {
   /** Whether to automatically reconnect — default: true */
   reconnect?: boolean | undefined
   /** Initial reconnect delay in ms — doubles on each retry (jittered), default: 1000 */
-  reconnectDelay?: number | undefined
+  reconnectDelayMs?: number | undefined
   /** Ceiling for the reconnect delay in ms — default: 30000 */
-  maxReconnectDelay?: number | undefined
+  maxReconnectDelayMs?: number | undefined
   /**
    * Maximum reconnect attempts — default: 10, 0 = unlimited. When they run
    * out, `status()` becomes `'failed'`; a browser `online` event (or
@@ -74,6 +75,11 @@ export interface UseSubscriptionResult {
  * ```
  */
 export function useSubscription(options: UseSubscriptionOptions): UseSubscriptionResult {
+  return _lasting(useSubscription, options, makeSubscription)
+}
+
+function makeSubscription(now: () => UseSubscriptionOptions): UseSubscriptionResult {
+  const options = runUntracked(now)
   const queryClient = useQueryClient()
   const status = signal<SubscriptionStatus>('disconnected')
 
@@ -83,17 +89,20 @@ export function useSubscription(options: UseSubscriptionOptions): UseSubscriptio
   let intentionalClose = false
 
   const reconnectEnabled = options.reconnect !== false
-  const baseDelay = options.reconnectDelay ?? 1000
+  const baseDelay = options.reconnectDelayMs ?? 1000
   const maxAttempts = options.maxReconnectAttempts ?? 10
-  const maxDelay = options.maxReconnectDelay ?? DEFAULT_MAX_RECONNECT_DELAY
+  const maxDelay = options.maxReconnectDelayMs ?? DEFAULT_MAX_RECONNECT_DELAY
 
   function getUrl(): string {
-    return typeof options.url === 'function' ? options.url() : options.url
+    const { url } = now()
+
+    return typeof url === 'function' ? url() : url
   }
 
   function isEnabled(): boolean {
-    if (options.enabled === undefined) return true
-    return typeof options.enabled === 'function' ? options.enabled() : options.enabled
+    const { enabled = true } = now()
+
+    return typeof enabled === 'function' ? enabled() : enabled
   }
 
   // Cancel any pending reconnect timer. Called before (re)connecting and
@@ -108,6 +117,11 @@ export function useSubscription(options: UseSubscriptionOptions): UseSubscriptio
   }
 
   function connect(): void {
+    // The browser connects. The server only says what the browser starts with.
+    if (isServer) {
+      status.set(isEnabled() ? 'connecting' : 'disconnected')
+      return
+    }
     if (typeof WebSocket === 'undefined') return
     // A connect supersedes any pending reconnect — drop the orphan timer.
     clearReconnect()
@@ -134,7 +148,7 @@ export function useSubscription(options: UseSubscriptionOptions): UseSubscriptio
     status.set('connecting')
 
     try {
-      ws = options.protocols ? new WebSocket(getUrl(), options.protocols) : new WebSocket(getUrl())
+      ws = now().protocols ? new WebSocket(getUrl(), now().protocols) : new WebSocket(getUrl())
     } catch {
       status.set('error')
       scheduleReconnect()
@@ -146,12 +160,12 @@ export function useSubscription(options: UseSubscriptionOptions): UseSubscriptio
         status.set('connected')
         reconnectAttempts = 0
       })
-      options.onOpen?.(event)
+      now().onOpen?.(event)
     }
 
     ws.onmessage = (event) => {
       try {
-        options.onMessage(event, queryClient)
+        now().onMessage(event, queryClient)
       } catch (err) {
         // A throwing handler must not take the socket down — but swallowing it
         // silently hides real bugs (a JSON.parse on a malformed frame, a bad
@@ -165,7 +179,7 @@ export function useSubscription(options: UseSubscriptionOptions): UseSubscriptio
 
     ws.onclose = (event) => {
       status.set('disconnected')
-      options.onClose?.(event)
+      now().onClose?.(event)
 
       if (!intentionalClose && reconnectEnabled) {
         scheduleReconnect()
@@ -174,7 +188,7 @@ export function useSubscription(options: UseSubscriptionOptions): UseSubscriptio
 
     ws.onerror = (event) => {
       status.set('error')
-      options.onError?.(event)
+      now().onError?.(event)
     }
   }
 
@@ -235,11 +249,16 @@ export function useSubscription(options: UseSubscriptionOptions): UseSubscriptio
   // Track reactive URL and enabled state — reconnect when either changes.
   // Respect intentionalClose: if user explicitly called close(), don't
   // auto-reconnect just because a dependency signal changed.
+  let last = options
+  let url: string | undefined
+  let enabled: boolean | undefined
   effect(() => {
-    if (typeof options.url === 'function') options.url()
-    if (typeof options.enabled === 'function') options.enabled()
-
-    if (intentionalClose) return
+    const next = { options: now(), url: getUrl(), enabled: isEnabled() }
+    // The next run of a React component brings other options, often for the same connection.
+    const same = next.options !== last && next.url === url && next.enabled === enabled
+    last = next.options
+    ;({ url, enabled } = next)
+    if (same || intentionalClose) return
     reconnectAttempts = 0
     connect()
   })
@@ -256,9 +275,19 @@ export function useSubscription(options: UseSubscriptionOptions): UseSubscriptio
   }
   if (isClient) window.addEventListener('online', onOnline)
 
+  // The socket was opened as the signed-in user: `resetScope()` closes it, and
+  // where the component stays on the page it opens again for the next one.
+  const forget = _holdsUntil(() => {
+    if (intentionalClose) return () => {}
+    close()
+
+    return manualReconnect
+  }, 'page')
+
   // Cleanup on unmount
   onUnmount(() => {
     if (isClient) window.removeEventListener('online', onOnline)
+    forget()
     close()
   })
 

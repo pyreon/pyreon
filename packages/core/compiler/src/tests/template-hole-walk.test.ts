@@ -128,6 +128,7 @@ describe('template holes are walked', () => {
     const out = client('const A = (p) => <ul>{p.xs.map((x) => <li key={x.id}><b>{x.n}</b></li>)}</ul>')
     expect(domJsxLeft(out)).toEqual([])
     expect(out).toContain('_tpl("<li><b></b></li>"')
+    expect(out).toContain('_setChild(__e0, x.n)')
     expect(out).toContain('}, 1, x.id)')
   })
 
@@ -215,6 +216,7 @@ describe.runIf(nativeTransform !== null)('template holes: the native backend is 
   it('an optional-chained map item param is not wrapped as a props read', () => {
     const templated = nativeTransform!(EXTRA[0]![1], 'hole.tsx', false, null, false, undefined, false, true).code
     expect(templated).toContain('_setChild(__root, r.label)')
+    expect(templated).toContain('}, 1, r.id)')
     expect(templated).not.toContain('() => r.label')
     const hPath = nativeTransform!(EXTRA[1]![1], 'hole.tsx', false, null, false, undefined, false, true).code
     expect(hPath).toContain('{r.label}')
@@ -251,7 +253,13 @@ describe('template-bail census over examples/', () => {
     // `examples/stacks-bench/apps`), which had been compiled here as if it were Pyreon.
     // 74 → 52: keyed roots are templated (the key rides on the `_tpl` item), so
     // the keyed `.map` item roots and their children left this bucket.
-    expect(r.buckets['in-template'] ?? 0).toBeLessThanOrEqual(52)
+    // 52 → 53: the `<input>` of the sign-in form in the e2e fixture
+    // `examples/fixtures/sign-out/src/routes/login.tsx`, a self-closing root below `<Form>`.
+    // 53 → 55: new example code. The `<input>` in
+    // `examples/fixtures/ssr-showcase/src/routes/action-invalidate.tsx` is a self-closing root below `<Form>`;
+    // the `<div>` that `<Async error={(e) => …}>` returns in `examples/hn-clone/src/routes/user/[id].tsx`
+    // is in a function of a component's prop.
+    expect(r.buckets['in-template'] ?? 0).toBeLessThanOrEqual(55)
   })
 
   it('element jsx() calls in total stay at or below the walked level', () => {
@@ -263,6 +271,14 @@ describe('template-bail census over examples/', () => {
     // real-bench catalogue app's Pyreon arm (`examples/real-bench/app/arms/pyreon`), all
     // `child-of-h`: idiomatic arm code, not reshaped for the compiler (its contract forbids it).
     // 331 → 309: keyed roots are templated (see the in-template ceiling above).
-    expect(r.total).toBeLessThanOrEqual(309)
+    // 309 → 315: a call in a spread (`<label {...form.labelProps('title')}>`) is no longer a
+    // template of its own; every element with one is handed to `_liveSpread` (#5405), so names
+    // can come and go. All six are in `examples/hn-clone/src/routes/submit.tsx`.
+    // 315 → 317: new example code, six elements for the reasons above, four of them within the
+    // former level. A `<p>` with components in its text (`ReactLibraryDemo.tsx` of the Preact
+    // examples, `LibrariesDemo.tsx` of the React ones), a form whose field takes a spread call
+    // (two, `LibrariesDemo.tsx`), the element handed to `createPortal()` (`DefaultImportDemo.tsx`),
+    // and the `<section>` with component children in the showcase's `portal-probe.tsx`.
+    expect(r.total).toBeLessThanOrEqual(317)
   })
 })

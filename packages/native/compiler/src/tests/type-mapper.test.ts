@@ -274,7 +274,7 @@ describe('parseTypeAnnotation → function-type round-trip', () => {
     expect(t).toEqual({
       kind: 'function',
       params: [],
-      returnType: { kind: 'unknown' },
+      returnType: { kind: 'unknown', isVoid: true },
     })
   })
   it('parses TSFunctionType (one param, boolean return)', () => {

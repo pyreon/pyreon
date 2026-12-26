@@ -120,7 +120,7 @@ describe('C2 — batch() nests, flushes at the outermost end, each effect at mos
   })
 })
 
-describe('C9 — an effect that writes a signal it reads re-runs in a later pass; >32 passes drops the queue', () => {
+describe('C9 — an effect that writes a signal it reads re-runs in a later pass; >64 passes drops the queue', () => {
   test('C9: a converging self-write re-runs the effect until it settles, within the same set()', () => {
     const s = signal(0)
     const seen: number[] = []
@@ -193,7 +193,7 @@ describe('C9 — an effect that writes a signal it reads re-runs in a later pass
     expect(rendered.at(-1)).toBe('fallback:again')
   })
 
-  test('C9: an unconditional self-refire is cut off after 32 passes with a console message, and the next write works', () => {
+  test('C9: an unconditional self-refire is cut off after 64 passes with a console message, and the next write works', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
     try {
@@ -210,9 +210,9 @@ describe('C9 — an effect that writes a signal it reads re-runs in a later pass
       s.set(1) // run → write → re-queue … forever, unless capped
       const messages = [...warn.mock.calls, ...error.mock.calls].map((c) => String(c[0]))
       expect(messages.some((m) => m.includes('MAX_PASSES'))).toBe(true)
-      // Bounded: one pass per run, cap at 32 passes.
-      expect(runs).toBeGreaterThanOrEqual(32)
-      expect(runs).toBeLessThanOrEqual(34)
+      // Bounded: one pass per run, cap at 64 passes.
+      expect(runs).toBeGreaterThanOrEqual(64)
+      expect(runs).toBeLessThanOrEqual(66)
 
       // The dropped queue does not leak into the next, unrelated write.
       armed = false

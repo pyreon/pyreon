@@ -315,7 +315,7 @@ Foundation work — the editor extension (VS Code / Neovim) that auto-bridges de
 
 `@pyreon/vite-plugin` does **build-time location injection** for all three reactive primitives — `signal()`, `computed()`, and `effect()`. The plugin rewrites these calls at transform time to embed `{ name?, __sourceLocation: { file, line, col } }`, so the runtime never pays the `new Error().stack` capture cost (~2.2 µs/creation) when devtools is active. Three forms covered:
 
-```ts
+```text
 // before (your source)               // after (vite-plugin transform)
 const count = signal(0)               → signal(0, { name: "count", __sourceLocation: {...} })
 const doubled = computed(() => …)     → computed(…, { name: "doubled", __sourceLocation: {...} })

@@ -10,9 +10,9 @@ const B = 'b'.repeat(32)
 
 describe('session', () => {
   it('round-trips and expires', async () => {
-    const v = await signSession({ sub: 'u1', role: 'admin' }, { secrets: [A], maxAge: 10 }, 0)
-    expect(await verifySession(v, { secrets: [A] }, 5000)).toMatchObject({ sub: 'u1', role: 'admin' })
-    expect(await verifySession(v, { secrets: [A] }, 11_000)).toBeNull()
+    const v = await signSession({ sub: 'u1', role: 'admin' }, { secrets: [A], maxAge: 10, now: 0 })
+    expect(await verifySession(v, { secrets: [A], now: 5000 })).toMatchObject({ sub: 'u1', role: 'admin' })
+    expect(await verifySession(v, { secrets: [A], now: 11_000 })).toBeNull()
   })
   it('rejects tampering, wrong secret, garbage', async () => {
     const v = await signSession({ sub: 'u1' }, { secrets: [A] })

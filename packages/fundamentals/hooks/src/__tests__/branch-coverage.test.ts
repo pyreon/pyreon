@@ -50,7 +50,7 @@ describe('useInfiniteScroll — loading and hasMore guards', () => {
     const onLoadMore = vi.fn()
     const loading = signal(true)
     const { ref, triggered } = useInfiniteScroll(onLoadMore, {
-      loading,
+      pending: loading,
       threshold: 0,
     })
 
@@ -154,7 +154,7 @@ describe('useTimeAgo — branches', () => {
   })
 
   it('uses custom interval override', () => {
-    const result = useTimeAgo(Date.now() - 30_000, { interval: 500 })
+    const result = useTimeAgo(Date.now() - 30_000, { intervalMs: 500 })
     vi.advanceTimersByTime(0)
 
     expect(result()).toMatch(/30 seconds? ago/)

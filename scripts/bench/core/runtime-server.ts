@@ -5,7 +5,7 @@
  * Scenarios (mirror TanStack's methodology):
  *   - empty:              minimal component (framework overhead baseline)
  *   - simple:             5 routes, nav with 5 links, simple page
- *   - links-100:          100 RouterLinks to stress link rendering
+ *   - links-100:          100 Links to stress link rendering
  *   - layouts-26-params:  26 nested layouts with params
  *
  * ─── OBJECTIVITY CONTRACT (author-judge disclosed) ───────────────────────────
@@ -73,9 +73,10 @@ import type { ComponentFn, VNode } from '../../../packages/core/core/src/index'
 import type { RouteRecord } from '../../../packages/core/router/src/types'
 
 const { h } = await import('../../../packages/core/core/src/index')
-const { RouterLink, RouterProvider, RouterView } = await import(
+const { RouterProvider, RouterView } = await import(
   '../../../packages/core/router/src/components'
 )
+const { Link } = await import('../../../packages/core/router/src/link')
 const { createRouter } = await import('../../../packages/core/router/src/router')
 const { renderToString } = await import('../../../packages/core/runtime-server/src/index')
 
@@ -122,7 +123,7 @@ const _simpleRoutes: RouteRecord[] = [
 ]
 function buildSimple(): Scenario {
   const paths = _simpleRoutes.map((r) => r.path)
-  const Nav: ComponentFn = () => h('nav', null, ...paths.map((p) => h(RouterLink, { to: p }, p)))
+  const Nav: ComponentFn = () => h('nav', null, ...paths.map((p) => h(Link, { to: p }, p)))
   const Layout: ComponentFn = (props) => h('div', null, h(Nav, null), props.children as VNode)
   return {
     label: 'simple (5 routes)',
@@ -149,11 +150,11 @@ function buildLinks100(): Scenario {
     label: 'links-100',
     expect: '/page/99',
     makeApp: () => {
-      // Vnodes (incl. the 100 RouterLinks) are created fresh per render —
+      // Vnodes (incl. the 100 Links) are created fresh per render —
       // JSX runs per request in real apps. Only the routes table is shared.
       const links: VNode[] = []
       for (let i = 0; i < 100; i++) {
-        links.push(h(RouterLink, { to: `/page/${i}` }, `Page ${i}`))
+        links.push(h(Link, { to: `/page/${i}` }, `Page ${i}`))
       }
       const Nav: ComponentFn = () => h('nav', null, ...links)
       const Layout: ComponentFn = (props) => h('div', null, h(Nav, null), props.children as VNode)

@@ -5,7 +5,7 @@
 // web's semantics (`packages/native/runtime-{swift,kotlin}` PyreonHttp). What lowers:
 //
 //   bearer(() => token, { crossOrigin })   the token body is lowered at each CALL site, so it is evaluated per request
-//   retry({ limit, methods, statuses, network, respectRetryAfter, maxDelay })   literal options only
+//   retry({ limit, methods, statuses, network, respectRetryAfter, maxDelayMs })   literal options only
 //   logger({ production })                 debug builds only, unless `production: true`
 //   forwardHeaders(names, …)               a NO-OP, exactly as in a browser: there is no inbound request to forward from
 //
@@ -66,6 +66,13 @@ interface ScannedEntry {
   readonly entry: MiddlewareEntry
   /** The token function's returned expression (bearer only). */
   readonly tokenNode?: AnyNode
+  /**
+   * Each name the token reads from outside itself, with the declaration it is bound to in the DECLARING file: an import
+   * of an app module, resolved to the module that declares it (`ImportedBinding.path` / `.name`), or `undefined` for any
+   * other binding (a declaration of that file, a package import, a global). A file that IMPORTS the client lowers the
+   * token only where each name reads the same declaration there (see {@link crossFileTokenProblem}).
+   */
+  readonly tokenNames?: ReadonlyMap<string, { readonly path: string; readonly name: string } | undefined>
 }
 
 /** What a client's `use` array scanned into. */
@@ -98,6 +105,7 @@ function moduleReactiveNames(body: readonly AnyNode[]): Set<string> {
       }
     }
   }
+
   return out
 }
 
@@ -118,7 +126,98 @@ function referencedNames(node: AnyNode, out: Set<string> = new Set()): Set<strin
     if (node.type === 'Property' && key === 'key' && !node.computed) continue
     referencedNames(node[key], out)
   }
+
   return out
+}
+
+/** The names `node` reads from outside it: {@link referencedNames}, minus those a function inside it binds as parameters. */
+function freeNames(node: AnyNode): Set<string> {
+  const out = referencedNames(node)
+  const visit = (n: AnyNode): void => {
+    if (n === null || typeof n !== 'object') return
+    if (Array.isArray(n)) {
+      for (const c of n) visit(c)
+      return
+    }
+    if (n.type === 'ArrowFunctionExpression' || n.type === 'FunctionExpression') {
+      for (const name of referencedNames(n.params)) out.delete(name)
+    }
+    for (const key of Object.keys(n)) if (key !== 'type' && key !== 'start' && key !== 'end') visit(n[key])
+  }
+  visit(node)
+
+  return out
+}
+
+/** Where each free name of a bearer token is bound in the file that declares the client (see {@link ScannedEntry.tokenNames}). */
+function tokenBindings(token: AnyNode, scan: ModuleScan): NonNullable<ScannedEntry['tokenNames']> {
+  const out = new Map<string, { path: string; name: string } | undefined>()
+  for (const local of freeNames(token)) {
+    const binding = scan.importedBindings.find((b) => b.local === local)
+    out.set(local, binding === undefined ? undefined : { path: binding.path, name: binding.name })
+  }
+
+  return out
+}
+
+/**
+ * Why a client's bearer token, read in `file` where the client is declared, cannot lower in a file that imports the client,
+ * or `undefined` when it can. The token is built into each request where the request is SENT, so it lowers there only when
+ * every name it reads is the same declaration in that file: an app module's value (a store is one app-wide singleton
+ * natively) that this file imports from the same place, or that the compiler carried here because this file names nothing
+ * else by it (`ModuleScan.importedItems`). A declaration of the declaring file itself (a local token function), a package
+ * import and a global are not reachable from another file.
+ */
+export function crossFileTokenProblem(mw: ClientMiddleware, file: string, scan: ModuleScan): string | undefined {
+  const carried = new Set(scan.importedItems.map((item) => item.name))
+  for (const e of mw.entries) {
+    for (const [local, bound] of e.tokenNames ?? []) {
+      if (bound === undefined) {
+        return `its \`bearer\` token reads \`${local}\`, which ${file} (where the client is declared) does not import from an app module, and a native request built in another file cannot reach a binding of ${file} — read the token from a store (\`defineStore\` in a \`.tsx\` module) the client's file imports, or declare the client in this file`
+      }
+      // Natively a declaration has ONE name across the app's files: the one it is declared under.
+      const here = scan.importedBindings.find((b) => b.local === bound.name)
+      const other = here !== undefined && (here.path !== bound.path || here.name !== bound.name)
+      const aliased = scan.importedBindings.find((b) => b.path === bound.path && b.name === bound.name && b.local !== bound.name)
+      if (aliased !== undefined) {
+        return `its \`bearer\` token reads \`${bound.name}\`, which this file imports as \`${aliased.local}\`; natively a declaration has ONE name across the app's files, so the token cannot reach it here — import it as \`${bound.name}\``
+      }
+      if (other || !carried.has(bound.name)) {
+        return `its \`bearer\` token reads \`${bound.name}\` of ${bound.path.split(/[\\/]/).pop() ?? bound.path}, which does not lower in this file: ${other ? `this file imports another \`${bound.name}\`` : `no compiled \`.tsx\` module declares it as a store, or this file binds the name \`${bound.name}\` itself`} — import it here from the same module, or rename the binding that takes its name`
+      }
+    }
+  }
+
+  return undefined
+}
+
+/**
+ * `mw` with each bearer token spelled as the file that imports the client reads it: every name the token reads is the
+ * declaration's own name (the declaring file's parse may spell an import otherwise, e.g. a store named like a framework
+ * hook is renamed there because nothing told that parse it is a store). Call after {@link crossFileTokenProblem} passed.
+ */
+export function respelledTokens(mw: ClientMiddleware): ClientMiddleware {
+  const entries = mw.entries.map((e) => {
+    if (e.tokenNode === undefined || e.tokenNames === undefined) return e
+    const to = new Map([...e.tokenNames].flatMap(([local, bound]) => (bound === undefined || bound.name === local ? [] : [[local, bound.name] as const])))
+    if (to.size === 0) return e
+    const tokenNode = structuredClone(e.tokenNode) as AnyNode
+    const visit = (n: AnyNode, parent: AnyNode | undefined, key: string): void => {
+      if (n === null || typeof n !== 'object') return
+      if (Array.isArray(n)) {
+        for (const c of n) visit(c, parent, key)
+        return
+      }
+      const property = (parent?.type === 'MemberExpression' && key === 'property' && parent.computed !== true) || (parent?.type === 'Property' && key === 'key' && parent.computed !== true)
+      if (n.type === 'Identifier' && !property && to.has(n.name as string)) n.name = to.get(n.name as string)
+      for (const k of Object.keys(n)) if (k !== 'type' && k !== 'start' && k !== 'end') visit(n[k], n, k)
+    }
+    visit(tokenNode, undefined, '')
+
+    return { ...e, tokenNode }
+  })
+
+  return { entries, unlowerable: mw.unlowerable }
 }
 
 /** The single expression a zero-parameter `() => expr` / `() => { return expr }` / `function () { return expr }` returns. */
@@ -129,7 +228,8 @@ function returnedExpression(fn: AnyNode | undefined): AnyNode | undefined {
   if (f.body?.type !== 'BlockStatement') return f.body as AnyNode
   const stmts = f.body.body as AnyNode[]
   if (stmts.length === 1 && stmts[0]?.type === 'ReturnStatement' && stmts[0].argument)
-    return stmts[0].argument
+    {return stmts[0].argument}
+
   return undefined
 }
 
@@ -156,6 +256,7 @@ function literalArray<T extends string | number>(
     if (typeof x !== kind) return undefined
     out.push(x as T)
   }
+
   return out
 }
 
@@ -165,13 +266,14 @@ function readOptions(arg: AnyNode | undefined, what: string): Map<string, AnyNod
   const obj = unwrapTypeLayers(arg) as AnyNode | undefined
   if (obj === undefined) return out
   if (obj.type !== 'ObjectExpression')
-    return `${what}'s options are not an object literal, so they cannot be read at build time`
+    {return `${what}'s options are not an object literal, so they cannot be read at build time`}
   for (const prop of (obj.properties as AnyNode[] | undefined) ?? []) {
     const key = prop.type === 'Property' ? propName(prop) : undefined
     if (key === undefined)
-      return `${what}'s options contain a spread or computed key, which cannot be read at build time`
+      {return `${what}'s options contain a spread or computed key, which cannot be read at build time`}
     out.set(key, prop.value as AnyNode)
   }
+
   return out
 }
 
@@ -182,10 +284,12 @@ function scanRetry(arg: AnyNode | undefined): RetryEntry | string {
   for (const [key, value] of opts) {
     switch (key) {
       case 'limit':
-      case 'maxDelay': {
+      case 'maxDelayMs': {
         const n = literalInt(value)
         if (n === undefined) return `retry({ ${key} }) must be a non-negative integer literal`
-        if (n !== RETRY_DEFAULTS[key]) entry[key] = n
+        // The entry has the names of the native policy.
+        const field = key === 'limit' ? 'limit' : 'maxDelay'
+        if (n !== RETRY_DEFAULTS[field]) entry[field] = n
         break
       }
       case 'network':
@@ -214,6 +318,7 @@ function scanRetry(arg: AnyNode | undefined): RetryEntry | string {
         return `retry({ ${key} }) is not a retry option the native runtime knows`
     }
   }
+
   return entry
 }
 
@@ -239,9 +344,7 @@ function scanEntry(
   if (imported('bearer')) {
     scan.lowered(MIDDLEWARE_MODULE, 'bearer')
     const token = returnedExpression(args[0])
-    if (token === undefined) {
-      return 'bearer(…) needs an inline token function with no parameters that returns one expression — `bearer(() => useAuth().store.token())` — so the token can be compiled into the request'
-    }
+    if (token === undefined) return bearerTokenProblem(args[0])
     const stale = [...referencedNames(token)].filter((n) => reactive.has(n))
     if (stale.length > 0) {
       return `bearer(…)'s token reads the module-scope signal \`${stale[0]}\`, which does not exist on iOS or Android (a file-scope \`signal()\` is skipped) — keep the token in a store (\`defineStore\`) and read it with \`useX().store.token()\``
@@ -251,12 +354,13 @@ function scanEntry(
     let crossOrigin = false
     for (const [key, value] of opts) {
       if (key !== 'crossOrigin')
-        return `bearer({ ${key} }) is not a bearer option the native runtime knows`
+        {return `bearer({ ${key} }) is not a bearer option the native runtime knows`}
       const b = literalBool(value)
       if (b === undefined) return 'bearer({ crossOrigin }) must be a boolean literal'
       crossOrigin = b
     }
-    return { entry: { kind: 'bearer', crossOrigin }, tokenNode: token }
+
+    return { entry: { kind: 'bearer', crossOrigin }, tokenNode: token, tokenNames: tokenBindings(token, scan) }
   }
   if (imported('retry')) {
     scan.lowered(MIDDLEWARE_MODULE, 'retry')
@@ -270,13 +374,14 @@ function scanEntry(
     let production = false
     for (const [key, value] of opts) {
       if (key === 'log')
-        return 'logger({ log }) is a JavaScript function, which cannot be compiled — drop it to log to the platform console, which lowers'
+        {return 'logger({ log }) is a JavaScript function, which cannot be compiled — drop it to log to the platform console, which lowers'}
       if (key !== 'production')
-        return `logger({ ${key} }) is not a logger option the native runtime knows`
+        {return `logger({ ${key} }) is not a logger option the native runtime knows`}
       const b = literalBool(value)
       if (b === undefined) return 'logger({ production }) must be a boolean literal'
       production = b
     }
+
     return { entry: { kind: 'logger', production } }
   }
   if (imported('forwardHeaders')) {
@@ -292,11 +397,42 @@ function scanEntry(
     }
   }
   if (callee?.type === 'Identifier')
-    return `\`${callee.name}(…)\` is not a middleware the native runtime knows, and a custom middleware function cannot be compiled`
-  if (node?.type === 'Identifier')
-    return `\`${node.name}\` is a custom middleware function, which cannot be compiled`
-  return 'a computed middleware entry cannot be read at build time'
+    {return `\`${callee.name}(…)\` is not a middleware the native runtime knows, and a custom middleware function cannot be compiled`}
+  if (node?.type === 'Identifier') return referencedEntryProblem(node.name as string, scan)
+  if (node?.type === 'ArrowFunctionExpression' || node?.type === 'FunctionExpression')
+    {return 'an inline middleware function (`(req, next) => …`) runs JavaScript around every request, which cannot be compiled — use `bearer`, `retry` or `logger`, which lower'}
+
+  return 'a middleware entry built at run time cannot be read at build time — write `bearer(…)`, `retry(…)` or `logger(…)` in `use: [...]`'
 }
+
+/** Why `bearer(arg)`'s token function does not lower, naming what is wrong with THIS one. */
+function bearerTokenProblem(arg: AnyNode | undefined): string {
+  const f = unwrapTypeLayers(arg) as AnyNode | undefined
+  const shape = 'an inline function with no parameters that returns one expression — `bearer(() => useAuth().store.token())`'
+  if (f?.type !== 'ArrowFunctionExpression' && f?.type !== 'FunctionExpression')
+    {return `bearer(…)'s token is ${f?.type === 'Identifier' ? `\`${f.name as string}\`, a reference` : 'not a function written inline'}; the token is compiled into the request, so it must be ${shape}`}
+  if (f.async === true || f.generator === true)
+    {return `bearer(…)'s token function is ${f.async === true ? '`async`' : 'a generator'}; native code reads the token when the request is sent, without awaiting — return it directly: ${shape}`}
+  if ((f.params as AnyNode[] | undefined)?.length)
+    {return `bearer(…)'s token function takes a parameter, which the request never passes; it must be ${shape}`}
+
+  return `bearer(…)'s token function has statements before its return; the token is compiled into the request, so it must be ${shape}`
+}
+
+/** Why a middleware passed by name (`use: [auth]`) does not lower, saying what the name holds. */
+function referencedEntryProblem(name: string, scan: ModuleScan): string {
+  for (const stmt of scan.body as AnyNode[]) {
+    const decl = (stmt.type === 'ExportNamedDeclaration' ? stmt.declaration : stmt) as AnyNode | undefined
+    if (decl?.type !== 'VariableDeclaration') continue
+    const init = (decl.declarations as AnyNode[]).find((d) => d.id?.type === 'Identifier' && d.id.name === name)?.init as AnyNode | undefined
+    const called = (unwrapTypeLayers(init) as AnyNode | undefined)?.callee as AnyNode | undefined
+    if (called?.type === 'Identifier' && ['bearer', 'retry', 'logger'].some((m) => scan.isImportedReference(called, MIDDLEWARE_MODULE, m)))
+      {return `\`${name}\` holds \`${called.name as string}(…)\`, and the native build reads a middleware only where \`use: [...]\` writes it — write \`${called.name as string}(…)\` there instead of \`${name}\``}
+  }
+
+  return `\`${name}\` is a custom middleware function, which cannot be compiled`
+}
+
 
 /** Read a `createHttp` config's `use` property. */
 export function scanClientMiddleware(cfg: AnyNode | undefined, scan: ModuleScan): ClientMiddleware {
@@ -325,6 +461,7 @@ export function scanClientMiddleware(cfg: AnyNode | undefined, scan: ModuleScan)
     if (typeof r === 'string') unlowerable.push(r)
     else entries.push(r)
   }
+
   return { entries, unlowerable }
 }
 
@@ -342,6 +479,7 @@ export function middlewareExpr(
   // The web client checks the status AFTER its `use` chain returns (`throwHttpErrors`, the default), and rejects with
   // `HttpError` naming the request as sent — so the native check is the OUTERMOST layer, around every `use` entry.
   const payload: MiddlewarePayload = { baseUrl, entries: [{ kind: 'throwHttpErrors' }, ...mw.entries.map((e) => e.entry)] }
+
   return {
     kind: 'ext-expr',
     plugin: HTTP_PLUGIN_NAME,
@@ -372,6 +510,7 @@ function retryFields(
   if (r.network !== undefined) out.push(`network${sep}${r.network}`)
   if (r.respectRetryAfter !== undefined) out.push(`respectRetryAfter${sep}${r.respectRetryAfter}`)
   if (r.maxDelay !== undefined) out.push(`maxDelay${sep}${r.maxDelay}.0`)
+
   return out
 }
 
@@ -393,6 +532,7 @@ export const middlewareExprEmitter: ExprEmitter = {
             (s) => ctx.stringLiteral(s),
             ': ',
           )
+
           return `.retry(PyreonRetryPolicy(${fields.join(', ')}))`
         }
         case 'logger':
@@ -401,6 +541,7 @@ export const middlewareExprEmitter: ExprEmitter = {
           return '.throwHttpErrors'
       }
     })
+
     return `[${items.join(', ')}] as [PyreonHttpMiddleware]`
   },
   kotlin: (e, ctx) => {
@@ -419,6 +560,7 @@ export const middlewareExprEmitter: ExprEmitter = {
             (s) => ctx.stringLiteral(s),
             ' = ',
           )
+
           return `PyreonHttpMiddleware.Retry(PyreonRetryPolicy(${fields.join(', ')}))`
         }
         case 'logger':
@@ -427,6 +569,7 @@ export const middlewareExprEmitter: ExprEmitter = {
           return 'PyreonHttpMiddleware.ThrowHttpErrors'
       }
     })
+
     return `listOf<PyreonHttpMiddleware>(${items.join(', ')})`
   },
 }

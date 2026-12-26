@@ -86,6 +86,7 @@ export function recognizeStore(
   const signalDecls: { name: string; type: TypeIR; initial: ExprIR }[] = []
   const computedDecls: StoreComputed[] = []
   const methodDecls: Extract<DeclIR, { kind: 'function' }>[] = []
+  const leftOut: string[] = []
 
   if (body?.type === 'BlockStatement') {
     const stmts = (body.body as AnyNode[]) ?? []
@@ -98,15 +99,17 @@ export function recognizeStore(
         // loudly (the v1 silent-ish fallback emitted UNCOMPILABLE
         // passthrough — `private let useApp = defineStore(...)`).
         for (const d of (stmt.declarations as AnyNode[]) ?? []) {
-          if (d.id?.type !== 'Identifier') continue
+          if (d.id?.type !== 'Identifier') {
+            leftOut.push(...namesOf(d.id))
+            continue
+          }
           const name = d.id.name as string
           const declInit = d.init as AnyNode | undefined
           if (declInit?.type === 'ArrowFunctionExpression') {
             methodDecls.push(ctx.functionDeclaration(name, declInit))
             continue
           }
-          if (declInit?.type !== 'CallExpression') continue
-          const calleeName = declInit.callee?.name as string | undefined
+          const calleeName = declInit?.type === 'CallExpression' ? (declInit.callee?.name as string | undefined) : undefined
           if (calleeName === 'computed') {
             const arg = (declInit.arguments as AnyNode[] | undefined)?.[0]
             if (arg?.type !== 'ArrowFunctionExpression' && arg?.type !== 'FunctionExpression') {
@@ -148,7 +151,10 @@ export function recognizeStore(
             computedDecls.push(type === undefined ? { name, expr } : { name, expr, type })
             continue
           }
-          if (calleeName !== 'signal') continue
+          if (calleeName !== 'signal') {
+            leftOut.push(name)
+            continue
+          }
           // Pull the initial value + type generic if present.
           const sigArgs = (declInit.arguments as AnyNode[]) ?? []
           const initialNode = sigArgs[0]
@@ -237,8 +243,25 @@ export function recognizeStore(
   const result: StoreIR = { hookName, storeId, fields: signalDecls }
   if (computedDecls.length > 0) result.computeds = computedDecls
   if (methodDecls.length > 0) result.methods = methodDecls
+  if (leftOut.length > 0) {
+    result.leftOut = leftOut
+    ctx.report(leftOutWarning(hookName, leftOut))
+  }
   return result
 }
+
+/** The names a pattern binds: `const { store } = useOther()`. */
+function namesOf(pattern: AnyNode): string[] {
+  if (pattern?.type === 'Identifier') return [pattern.name as string]
+  if (pattern?.type === 'AssignmentPattern') return namesOf(pattern.left)
+  if (pattern?.type === 'RestElement') return namesOf(pattern.argument)
+  if (pattern?.type === 'ArrayPattern') return (pattern.elements as AnyNode[]).flatMap(namesOf)
+
+  return ((pattern?.properties as AnyNode[] | undefined) ?? []).flatMap((p) => namesOf(p.type === 'RestElement' ? p : p.value))
+}
+
+const leftOutWarning = (hookName: string, names: readonly string[]): string =>
+  `defineStore \`${hookName}\`: the native store leaves out ${names.map((name) => `\`${name}\``).join(', ')}, so what reads it does not build, or reads what the file has under that name. The setup of a native store declares \`signal(…)\`, \`computed(() => …)\` and arrow functions. Move a constant to the top of the file, and call the hook of another store inside the action that uses it.`
 
 /** Whether a statement (or a statement list nested in it — `if` branches, loop bodies) is a `return <value>`. */
 function returnsValue(stmt: StatementIR): boolean {

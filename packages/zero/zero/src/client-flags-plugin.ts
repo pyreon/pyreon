@@ -1,8 +1,8 @@
-import { type Dirent, readFileSync, readdirSync, realpathSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { type Dirent, readFileSync, readdirSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import type { Plugin } from 'vite'
-import { detectRouteExports, everyPageIslandsOnly, scanRouteFilesWithExports } from './fs-router'
-import type { ZeroConfig } from './types'
+import { collectFileRouteModes, detectRouteExports, everyPageIslandsOnly, scanRouteFilesWithExports } from './fs-router'
+import type { RenderMode, ZeroConfig } from './types'
 
 /**
  * Build-time flags for zero's CLIENT entry.
@@ -21,13 +21,33 @@ import type { ZeroConfig } from './types'
  * file exports `hydrate` and no `routeRules` entry declares it (so no page
  * can be marked), `true` otherwise.
  *
+ * `__ZERO_STORED_PAGES__` — `false` compiles the hydration of a stored page
+ * out of `startClient`: such a page is answered for more addresses than the one
+ * it was rendered for, and hydrates at the query it states. Defined `false`
+ * only when nothing in the app stores one (`mayStorePages`). A page cache the
+ * build cannot see stays correct: the client reads what the page states and
+ * renders it afresh.
+ *
  * `__ZERO_APP_PAGES__` — `false` when EVERY page is islands-only
  * (`everyPageIslandsOnly`): no page ever starts the app, so
  * `startClientLazy` compiles its app path (the dynamic import of zero's app
  * client, and with it the router) out of the client build. Kept, the router
  * stayed alive in the build, and an island that imports anything from
- * `@pyreon/router` (a `<RouterLink>` in a kit component) shared a chunk with
+ * `@pyreon/router` (a `<Link>` in a kit component) shared a chunk with
  * all of it. `true` on any doubt.
+ *
+ * `__ZERO_SESSION__` — `false` when nothing in the project imports
+ * `@pyreon/zero/session`: `startClient`, `<Form>` and an action call then
+ * carry no code that clears the page when an answer ends the session
+ * (`signed-out.ts`). `true` on any doubt.
+ *
+ * `__ZERO_USERS__` — `false` when nothing in the app signs a user out. The
+ * client then does not follow a sign-out in another tab, and the `layout`
+ * option is rendered without a `<UserScope>` around it. The answer is the one
+ * of `@pyreon/vite-plugin` (`globalThis.__PYREON_USERS__`, `users-flag.ts`
+ * there), which searches the sources and checks the finished files; zero adds
+ * what it knows itself: `zero({ users: true })` and the sessions. The server
+ * build after it gets the same (`buildSsrBundle`).
  */
 /** Any module under `@pyreon/server`'s `src/` or `lib/`, in a workspace or in `node_modules`. */
 const SERVER_CLIENT_DIR = /[\\/](?:core|@pyreon)[\\/]server[\\/](?:src|lib)[\\/]/
@@ -91,7 +111,15 @@ const SERVER_ISLAND_MODULE =
 const ISLAND_DECLARATION_MODULE =
   /[\\/](?:core|@pyreon)[\\/]server[\\/](?:src[\\/]island(?:-codec)?\.[cm]?[jt]s|lib[\\/]_chunks[\\/]island-[\w-]+\.js)$/
 
+/**
+ * The search in the sources of the app and its dependencies. Loaded when a
+ * build asks: `@pyreon/zero/server` reaches this file, and must not load Vite.
+ */
+const search = () => import('@pyreon/vite-plugin/internal')
+
 export function clientFlagsPlugin(userConfig: ZeroConfig, appMode: string): Plugin {
+  let usersFlag = ''
+
   return {
     name: 'pyreon-zero:client-flags',
     async config(viteConfig, env) {
@@ -100,6 +128,8 @@ export function clientFlagsPlugin(userConfig: ZeroConfig, appMode: string): Plug
       const routesDir = join(root, 'src', 'routes')
       const hydrate = !isSpaEverywhere(userConfig, appMode, routesDir)
       const islandsOnly = rulesDeclareHydrate(userConfig) || mayDeclareIslandsOnly(routesDir)
+      const sessions = await mayUseSessions(root)
+      usersFlag = (await search()).USERS_FLAG
       const appPages = !(islandsOnly && (await allPagesIslandsOnly(userConfig, appMode, routesDir)))
 
       return {
@@ -107,10 +137,19 @@ export function clientFlagsPlugin(userConfig: ZeroConfig, appMode: string): Plug
         define: {
           __ZERO_HYDRATE__: JSON.stringify(hydrate),
           __ZERO_ISLANDS_ONLY__: JSON.stringify(islandsOnly),
+          __ZERO_STORED_PAGES__: JSON.stringify(await mayStorePages(userConfig, appMode, root)),
           __ZERO_APP_PAGES__: JSON.stringify(appPages),
-          __ZERO_SERVER_ISLANDS__: JSON.stringify(userConfig.serverIslands === true || mayDeclareServerIslands(root)),
+          __ZERO_SERVER_ISLANDS__: JSON.stringify(userConfig.serverIslands === true || (await mayDeclareServerIslands(root))),
+          __ZERO_SESSION__: JSON.stringify(sessions),
+          __ZERO_USERS__: 'true',
+          // Said here, `pyreon` does not have to find it out.
+          ...(userConfig.users === true || sessions ? { [usersFlag]: 'true' } : {}),
         },
       }
+    },
+    configResolved({ environments }) {
+      // `pyreon` comes before zero and has written its answer.
+      for (const { define } of Object.values(environments)) if (define?.__ZERO_USERS__) define.__ZERO_USERS__ = String(String(define[usersFlag]) !== 'false')
     },
   }
 }
@@ -159,6 +198,27 @@ export function isSpaEverywhere(userConfig: ZeroConfig, appMode: string, routesD
   }
 
   return true
+}
+
+/**
+ * False only when the app stores no page: none is `isr` or `ssg` by the
+ * resolver every build step asks (page, layout, rule, `mode: 'auto'`, app
+ * mode), no rule names one for a single path, and nothing in `src/` wraps the
+ * server in `createISRHandler`. Every doubt answers `true`, which costs only
+ * bytes.
+ */
+export async function mayStorePages(userConfig: ZeroConfig, appMode: string, root: string): Promise<boolean> {
+  const stores = (mode: RenderMode | undefined): boolean => mode === 'isr' || mode === 'ssg'
+  if (Object.values(userConfig.routeRules ?? {}).some((rule) => stores(rule?.renderMode))) return true
+  try {
+    const mode = userConfig._autoMode ? 'auto' : (appMode as RenderMode)
+    const pages = await collectFileRouteModes(join(root, 'src', 'routes'), mode, userConfig.routeRules)
+    if (pages.some((page) => page.source === 'computed' || stores(page.mode))) return true
+  } catch {
+    return true
+  }
+
+  return (await search()).treeMatches(join(root, 'src'), /\bcreateISRHandler\b/)
 }
 
 /** True when a `routeRules` entry declares `hydrate` (#4371): it can mark pages too. */
@@ -213,73 +273,8 @@ const SERVER_ISLAND_IMPORT =
 /** The packages that define `serverIsland`; a package can only declare one through them. */
 const SERVER_ISLAND_PROVIDERS = ['@pyreon/server', '@pyreon/zero']
 
-/** True when a source file under `dir` imports `serverIsland`. Every doubt answers `true`. */
-function treeImportsServerIsland(dir: string): boolean {
-  const stack = [dir]
-  try {
-    while (stack.length > 0) {
-      const current = stack.pop()!
-      let entries: Dirent[]
-      try {
-        entries = readdirSync(current, { withFileTypes: true })
-      } catch (err) {
-        if (current === dir && (err as NodeJS.ErrnoException).code === 'ENOENT') return false
-        throw err
-      }
-      for (const entry of entries) {
-        const full = join(current, entry.name)
-        if (entry.isDirectory()) {
-          if (entry.name !== 'node_modules' && !entry.name.startsWith('.')) stack.push(full)
-        } else if (entry.isSymbolicLink()) return true
-        else if (/\.[mc]?[jt]sx?$/.test(entry.name) && SERVER_ISLAND_IMPORT.test(readFileSync(full, 'utf-8'))) return true
-      }
-    }
-  } catch {
-    return true
-  }
-
-  return false
-}
-
-interface PackageJson {
-  dependencies?: Record<string, string>
-  devDependencies?: Record<string, string>
-  peerDependencies?: Record<string, string>
-  optionalDependencies?: Record<string, string>
-}
-
-function readPackageJson(dir: string): PackageJson | null {
-  try {
-    return JSON.parse(readFileSync(join(dir, 'package.json'), 'utf-8')) as PackageJson
-  } catch {
-    return null
-  }
-}
-
-function dependencyNames(pkg: PackageJson): string[] {
-  return [
-    ...Object.keys(pkg.dependencies ?? {}),
-    ...Object.keys(pkg.devDependencies ?? {}),
-    ...Object.keys(pkg.peerDependencies ?? {}),
-    ...Object.keys(pkg.optionalDependencies ?? {}),
-  ]
-}
-
-/** The installed directory of `name` as seen from `fromDir` (node resolution), or null. */
-function packageDir(name: string, fromDir: string): string | null {
-  let dir = fromDir
-  for (;;) {
-    const candidate = join(dir, 'node_modules', name)
-    try {
-      return realpathSync(candidate)
-    } catch {
-      // not installed here: try the parent
-    }
-    const parent = dirname(dir)
-    if (parent === dir) return null
-    dir = parent
-  }
-}
+/** `@pyreon/zero/session` as a module name: a static, a dynamic or a re-export import. */
+const SESSION_IMPORT = /['"`]@pyreon\/zero\/session['"`]/
 
 /**
  * Whether the build can contain a server island (`__ZERO_SERVER_ISLANDS__`;
@@ -292,27 +287,23 @@ function packageDir(name: string, fromDir: string): string | null {
  * server render throws when a marker is rendered in a build that compiled
  * the support out (`server-island.ts`).
  */
-export function mayDeclareServerIslands(root: string): boolean {
-  if (treeImportsServerIsland(join(root, 'src'))) return true
-  const rootPkg = readPackageJson(root)
-  if (!rootPkg) return false
-  const seen = new Set<string>()
-  const queue = dependencyNames(rootPkg).map((name) => ({ name, from: root }))
-  while (queue.length > 0) {
-    const { name, from } = queue.pop()!
-    if (SERVER_ISLAND_PROVIDERS.includes(name)) continue
-    const dir = packageDir(name, from)
-    if (dir === null || seen.has(dir)) continue
-    seen.add(dir)
-    const pkg = readPackageJson(dir)
-    if (!pkg) continue
-    const deps = dependencyNames(pkg)
-    if (!deps.some((d) => SERVER_ISLAND_PROVIDERS.includes(d))) continue
-    if (treeImportsServerIsland(dir)) return true
-    for (const dep of deps) queue.push({ name: dep, from: dir })
-  }
+export async function mayDeclareServerIslands(root: string): Promise<boolean> {
+  const { dependencyMatches, treeMatches } = await search()
 
-  return false
+  return treeMatches(join(root, 'src'), SERVER_ISLAND_IMPORT) || dependencyMatches(root, SERVER_ISLAND_PROVIDERS, SERVER_ISLAND_IMPORT)
+}
+
+/**
+ * Whether the build can contain `sessionMiddleware` (`__ZERO_SESSION__`).
+ * `true` when any source of the project (not only `src/`: middleware may live
+ * beside it) names `@pyreon/zero/session`, or a dependency that depends on
+ * `@pyreon/zero` does. What this cannot see fails loudly instead:
+ * `sessionMiddleware()` throws in a build that compiled the client half out.
+ */
+export async function mayUseSessions(root: string): Promise<boolean> {
+  const { dependencyMatches, treeMatches } = await search()
+
+  return treeMatches(root, SESSION_IMPORT) || dependencyMatches(root, ['@pyreon/zero'], SESSION_IMPORT)
 }
 
 /**

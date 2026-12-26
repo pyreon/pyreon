@@ -1,6 +1,12 @@
-import type { NativeItem, Props, VNode, VNodeChild } from '@pyreon/core'
-import { createRef, Fragment, h, nativeCompat, onMount, onUnmount } from '@pyreon/core'
+import type { NativeItem, VNode, VNodeChild } from '@pyreon/core'
+import { Fragment, h, nativeCompat, onMount, onUnmount } from '@pyreon/core'
+import { _createVNode, _isVNode } from '@pyreon/core/internal'
 import { effect, runUntracked, signal } from '@pyreon/reactivity'
+import { _b } from '@pyreon/reactivity/internal'
+import { runCssPhase, tell } from './css-phase'
+import { keepsItself } from './live-fragment'
+import { joinRefs } from './teardown'
+import { _isHydrationActive } from './template'
 
 // Dev-mode gates in this file use the bare bundler-agnostic
 // `process.env.NODE_ENV !== 'production'` form — every modern bundler replaces it
@@ -77,181 +83,85 @@ function Transition(props: TransitionProps): VNodeChild {
     lt: props.leaveTo ?? `${n}-leave-to`,
   }
 
-  // Ref injected into the child element so we can apply/remove classes
-  const ref = createRef<HTMLElement>()
   const readShow = (): boolean => {
     const show = props.show
     return typeof show === 'function' ? show() : show
   }
+  const before = _b.u
   const isMounted = signal(runUntracked<boolean>(readShow))
+  const reads = _b.u - before
 
-  // Cancel in-progress enter / leave when the component unmounts or when a
-  // new transition supersedes the current one. Both are set inside their
-  // respective applyX(). Calling the cancel removes event listeners, clears
-  // the safety timer, and strips active-state classes — WITHOUT firing the
-  // onAfterX callback (which would run on a detached element after unmount).
-  let pendingEnterCancel: (() => void) | null = null
-  let pendingLeaveCancel: (() => void) | null = null
-  let initialized = false
-  // Set on unmount: an enter queued in a microtask must not start afterwards.
-  let unmounted = false
+  // Stops the running enter or leave, from its first class on, WITHOUT firing
+  // onAfterEnter / onAfterLeave: when the direction changes and on unmount.
+  let cancelTransition: (() => void) | null = null
+
+  let element: HTMLElement | null = null
+  // The next element that mounts enters, rather than just being there.
+  let enterOnMount = false
+  let gone = false
 
   const applyEnter = (el: HTMLElement) => {
-    pendingLeaveCancel?.()
-    pendingLeaveCancel = null
-    pendingEnterCancel?.()
-    pendingEnterCancel = null
-    props.onBeforeEnter?.(el)
-    el.classList.remove(cls.lf, cls.la, cls.lt)
-    el.classList.add(cls.ef, cls.ea)
-    // The pending FRAME is cancellable too: an unmount (or a superseding
-    // transition) before it runs must not let it attach listeners and arm the
-    // safety timer on a detached element, which fired onAfterEnter after unmount.
-    // Installed BEFORE the request, so the frame's own cancel replaces it.
-    let frame = 0
-    pendingEnterCancel = () => {
-      cancelAnimationFrame(frame)
-      el.classList.remove(cls.ef, cls.ea)
-    }
-    frame = requestAnimationFrame(() => {
-      el.classList.remove(cls.ef)
-      el.classList.add(cls.et)
-      let safetyTimer: ReturnType<typeof setTimeout> | null = null
-      const done = () => {
-        // Remove both listeners — only one fires, so clean up the other
-        el.removeEventListener('transitionend', done)
-        el.removeEventListener('animationend', done)
-        // Clear the safety timeout — without this, when transitionend fires
-        // normally the 5s timer would still fire later and re-invoke done(),
-        // leaking timer refs and re-firing onAfterEnter.
-        if (safetyTimer !== null) {
-          clearTimeout(safetyTimer)
-          safetyTimer = null
-        }
-        pendingEnterCancel = null
-        el.classList.remove(cls.ea, cls.et)
-        props.onAfterEnter?.(el)
-      }
-      // Cancel path (called from onUnmount or a superseding transition): tears
-      // down without firing onAfterEnter on a detached element.
-      pendingEnterCancel = () => {
-        el.removeEventListener('transitionend', done)
-        el.removeEventListener('animationend', done)
-        if (safetyTimer !== null) {
-          clearTimeout(safetyTimer)
-          safetyTimer = null
-        }
-        el.classList.remove(cls.ef, cls.ea, cls.et)
-      }
-      el.addEventListener('transitionend', done, { once: true })
-      el.addEventListener('animationend', done, { once: true })
-      // Safety timeout: if CSS animation never fires (bad CSS, off-screen), force cleanup
-      safetyTimer = setTimeout(done, 5000)
+    cancelTransition?.()
+    cancelTransition = runCssPhase(el, [cls.ef, cls.ea, cls.et], () => {
+      cancelTransition = null
+      tell(props, 'onAfterEnter', el)
     })
+    // After the classes: a callback that measures makes the browser compute the
+    // style, and without them there would be nothing left to fade in from.
+    tell(props, 'onBeforeEnter', el)
   }
 
   const applyLeave = (el: HTMLElement) => {
-    pendingEnterCancel?.()
-    pendingEnterCancel = null
-    props.onBeforeLeave?.(el)
-    el.classList.remove(cls.ef, cls.ea, cls.et)
-    el.classList.add(cls.lf, cls.la)
-    // Cancellable before it runs — see applyEnter.
-    let frame = 0
-    pendingLeaveCancel = () => {
-      cancelAnimationFrame(frame)
-      el.classList.remove(cls.lf, cls.la)
-    }
-    frame = requestAnimationFrame(() => {
-      el.classList.remove(cls.lf)
-      el.classList.add(cls.lt)
-      let safetyTimer: ReturnType<typeof setTimeout> | null = null
-      const done = () => {
-        // Remove both listeners — only one fires, so clean up the other
-        el.removeEventListener('transitionend', done)
-        el.removeEventListener('animationend', done)
-        // Clear the safety timeout (see applyEnter for rationale).
-        if (safetyTimer !== null) {
-          clearTimeout(safetyTimer)
-          safetyTimer = null
-        }
-        el.classList.remove(cls.la, cls.lt)
-        pendingLeaveCancel = null
-        isMounted.set(false)
-        props.onAfterLeave?.(el)
-      }
-      pendingLeaveCancel = () => {
-        el.removeEventListener('transitionend', done)
-        el.removeEventListener('animationend', done)
-        if (safetyTimer !== null) {
-          clearTimeout(safetyTimer)
-          safetyTimer = null
-        }
-        el.classList.remove(cls.lf, cls.la, cls.lt)
-      }
-      el.addEventListener('transitionend', done, { once: true })
-      el.addEventListener('animationend', done, { once: true })
-      // Safety timeout: if CSS animation never fires, force cleanup
-      safetyTimer = setTimeout(done, 5000)
+    cancelTransition?.()
+    tell(props, 'onBeforeLeave', el)
+    // The callback unmounted it: nothing is left to leave.
+    if (gone) return
+    cancelTransition = runCssPhase(el, [cls.lf, cls.la, cls.lt], () => {
+      cancelTransition = null
+      isMounted.set(false)
+      tell(props, 'onAfterLeave', el)
     })
   }
 
-  // Defer applyEnter until the ref is actually populated. The mount pipeline
-  // assigns it when the child element commits; with plain DOM children that is
-  // one microtask, but nested inside `<Portal>` / `<Show>` the commit can be
-  // several behind. Retrying for a few microtasks covers both without timing
-  // assumptions — passing null to applyEnter would crash on `.classList`.
-  const MAX_REF_RETRIES = 16
-  const safeApplyEnter = (retries = MAX_REF_RETRIES) => {
-    if (unmounted) return
-    const el = ref.current
-    if (el) {
-      applyEnter(el)
-      return
-    }
-    if (retries <= 0) return // give up silently — element never mounted
-    queueMicrotask(() => safeApplyEnter(retries - 1))
+  /**
+   * The child's ref. It runs right after the element is inserted, before any
+   * other code can make the browser compute its style, so an entering element
+   * is never on the page without its start classes. Hydration adopts an element
+   * the visitor already sees: that one does not enter.
+   */
+  const setElement = (el: HTMLElement | null) => {
+    element = el
+    if (!el || !enterOnMount) return
+    enterOnMount = false
+    if (!_isHydrationActive()) applyEnter(el)
   }
 
-  const handleVisibilityChange = (visible: boolean) => {
-    if (visible) {
-      if (!isMounted.peek()) isMounted.set(true)
-      queueMicrotask(() => safeApplyEnter())
-      return
-    }
-    if (!isMounted.peek()) return
-    const el = ref.current
-    if (!el) {
-      isMounted.set(false)
-      return
-    }
-    applyLeave(el)
-  }
-
-  // queueMicrotask defers the appear-animation until after the DOM has committed
-  // the initial mount — that scheduling IS this subscription's job, not setup work.
+  let shown: boolean | undefined
+  // Owned by this component; the first run only notes the start value.
   // pyreon-lint-disable-next-line pyreon/no-imperative-effect-on-create
   effect(() => {
-    const visible = readShow()
-    if (!initialized) {
-      initialized = true
-      if (visible && props.appear) {
-        queueMicrotask(() => safeApplyEnter())
-      }
-
-      return
+    const visible = Boolean(readShow())
+    // `show` may read more than one signal: only a change of its value counts.
+    if (visible === shown) return
+    const first = shown === undefined
+    shown = visible
+    if (first) {
+      enterOnMount = visible && props.appear === true
+    } else if (!visible) {
+      if (element) applyLeave(element)
+      else isMounted.set(false)
+    } else if (element) {
+      applyEnter(element)
+    } else {
+      enterOnMount = true
+      isMounted.set(true)
     }
-    handleVisibilityChange(visible)
   })
 
   onUnmount(() => {
-    unmounted = true
-    // Cancel both pending transitions (a frame not yet run, or listeners and
-    // the safety timer) so neither fires its onAfterX on a detached element.
-    pendingEnterCancel?.()
-    pendingEnterCancel = null
-    pendingLeaveCancel?.()
-    pendingLeaveCancel = null
+    gone = true
+    cancelTransition?.()
+    cancelTransition = null
   })
 
   // Return a reactive getter. Each call clones the child VNode with our injected ref
@@ -263,18 +173,18 @@ function Transition(props: TransitionProps): VNodeChild {
   const emptyFragment = h(Fragment, null)
 
   return (() => {
+    // What `show` read at setup counts as read by this content (see `primeAccessor`).
+    _b.u += reads
     if (!isMounted()) return emptyFragment
-    if (!rawChild || typeof rawChild !== 'object' || Array.isArray(rawChild)) {
-      return rawChild ?? null
-    }
     // A COMPILED element child (`<Transition><div>…</div></Transition>` lowers
     // the div to a `_tpl` item): it has an element, not props, so the ref is
     // set from that element when it mounts (#4382). It used to fall into the
     // component branch below, warn "child is a component" and never animate.
-    if ((rawChild as { __isNative?: boolean }).__isNative === true) {
-      return h(NativeTransitionChild, { item: rawChild as unknown as NativeItem, target: ref })
-    }
-    const vnode = rawChild as VNode
+    // A child position of a compat layer brings its element in the same way.
+    if (keepsItself(rawChild)) return h(NativeTransitionChild, { item: rawChild as unknown as NativeItem, onElement: setElement })
+    // Text, an accessor, an array: nothing to attach a ref to.
+    if (!_isVNode(rawChild)) return rawChild ?? null
+    const vnode = rawChild
     // Only inject ref into DOM element children — component children need ref forwarding
     if (typeof vnode.type !== 'string') {
       if (process.env.NODE_ENV !== 'production') {
@@ -286,22 +196,19 @@ function Transition(props: TransitionProps): VNodeChild {
       return vnode
     }
 
-    return { ...vnode, props: { ...vnode.props, ref } as Props }
+    return _createVNode(vnode.type, { ...vnode.props, ref: joinRefs(vnode.props.ref, setElement) }, vnode.children, vnode.key)
   }) as unknown as VNode
 }
 
 /**
- * Hands a compiled child's element to the transition's ref. Read at MOUNT, not
+ * Hands a compiled child's element to the transition. Read at MOUNT, not
  * captured: a re-shown `_tpl` item that was unmounted is rebuilt with a fresh
  * element, so each mount reports the element it actually inserted.
  */
-function NativeTransitionChild(props: { item: NativeItem; target: { current: HTMLElement | null } }): VNodeChild {
+function NativeTransitionChild(props: { item: NativeItem; onElement: (el: HTMLElement | null) => void }): VNodeChild {
   onMount(() => {
-    const el = props.item.el as HTMLElement
-    props.target.current = el
-    return () => {
-      if (props.target.current === el) props.target.current = null
-    }
+    props.onElement(props.item.el as HTMLElement)
+    return () => props.onElement(null)
   })
 
   return props.item as unknown as VNodeChild

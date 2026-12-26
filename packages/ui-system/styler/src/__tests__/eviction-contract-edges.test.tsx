@@ -7,6 +7,7 @@
 import type { VNode } from '@pyreon/core'
 import { h } from '@pyreon/core'
 import { mount } from '@pyreon/runtime-dom'
+import { query } from '@pyreon/test-utils'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createSheet, sheet } from '../sheet'
 import { setStyleExtraction } from '../cpse-state'
@@ -35,6 +36,31 @@ describe('StyleSheet eviction contract', () => {
     expect(s.isLive(first)).toBe(false)
     expect(s.isLive('pyr-never-inserted')).toBe(false)
     expect(s.isLive('')).toBe(true) // the empty class needs no rule
+  })
+
+  it('rules of the server that no component asked for go when no element has their class', async () => {
+    const levels = [['top: 1px;'], ['top: 2px;']] as const
+    const [base, outer] = sheet.insertLevels(levels).split(' ') as [string, string]
+    const fillers = Array.from({ length: 5 }, (_, i) => `.pyr-server${i}{top: ${i}px;}`).join('')
+    document.head.insertAdjacentHTML(
+      'afterbegin',
+      `<style data-pyreon-styler>.${base}{top: 1px;}${fillers}.${outer}{top: 2px;}</style>`,
+    )
+    const used = document.body.appendChild(document.createElement('i'))
+    used.className = 'pyr-server4'
+    const s = createSheet({ maxCacheSize: 10 })
+    expect([base, outer].map((name) => s.has(name))).toEqual([true, true])
+    for (let i = 0; i < 5; i++) s.insert(`--fill-${i}: 1;`)
+    await Promise.resolve()
+    expect([base, outer, 'pyr-server4'].map((name) => s.has(name))).toEqual([false, false, true])
+
+    // So the outer one can not stand in front of a `Base` that is written again.
+    s.insertLevels(levels)
+    const tag = query<HTMLStyleElement>(document, 'style[data-pyreon-styler]')
+    const written = Array.from(tag.sheet?.cssRules ?? [], (rule) => (rule as CSSStyleRule).selectorText)
+    expect(written.slice(-2)).toEqual([`.${base}`, `.${outer}`])
+    tag.remove()
+    used.remove()
   })
 
   it('retain is refcounted, and its release is idempotent', async () => {

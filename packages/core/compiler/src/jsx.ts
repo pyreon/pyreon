@@ -10,7 +10,8 @@
  *  - `<div>{"literal"}</div>`     → unchanged                   (static)
  *
  * Static VNode hoisting:
- *  - Fully static JSX in expression containers is hoisted to module scope:
+ *  - Fully static DOM JSX in expression containers is hoisted to module scope
+ *    (never a component: its name is bound where the element is written):
  *    `{<span>Hello</span>}` → `const _$h0 = <span>Hello</span>` + `{_$h0}`
  *  - Hoisted nodes are created ONCE at module initialisation, not per-instance.
  *  - A JSX node is static if: all props are string literals / booleans / static
@@ -29,10 +30,25 @@
  */
 
 import MagicString, { SourceMap } from 'magic-string'
+import {
+  collectPatternNames,
+  eachPatternIdentifier,
+  FUNCTION_NODE_TYPES,
+  isComponentElement,
+  isComponentTag,
+  isLowerCase,
+  TYPE_LAYERS,
+  unwrapTypeLayers,
+} from './ast'
+import { BuiltHere } from './built-here'
+import { BuiltInCalls } from './built-in-calls'
 import { detectPlain, SIGNAL_OF_MARK, transformPlain, type PlainTransformResult } from './plain'
 import { parseSync } from 'oxc-parser'
 import { REACT_EVENT_REMAP } from './event-names'
 import { loadNativeBinding } from './load-native'
+import { findReadOnce, type ReadOnce, readOnceMessage } from './read-once'
+import { ShownInHtml } from './shown-in-html'
+import { parts, type TakeAs, TakenValues } from './taken-values'
 import { composeMappings } from './source-map-compose'
 
 /**
@@ -74,7 +90,7 @@ interface NativeCollapseSite {
 interface NativeCollapseConfig {
   candidates: string[]
   sites: Record<string, NativeCollapseSite>
-  mode: { name: string; source: string }
+  modeContext: { name: string; source: string }
   runtimeDomSource?: string
   stylerSource?: string
 }
@@ -129,6 +145,8 @@ export interface CompilerWarning {
     | 'circular-prop-derived'
     | 'duplicate-jsx-attr'
     | 'plain-mode'
+    | 'variable-read-once'
+    | 'variable-read-late'
 }
 
 /**
@@ -305,10 +323,9 @@ export interface TransformOptions {
    * `ssrTemplate` uses: the emit injects an `import { _mountChild }`, so a bare
    * compiler consumer opts in.
    *
-   * Ordering is safe by construction: the emit BAILS on any element whose
-   * template call would be an eagerly-evaluated component argument (see
-   * `templateMountIsEagerlyOrdered`), because a bind that mounts components
-   * must not run before the enclosing component's `provide()`.
+   * The order is right in every position: an element that is a value is built
+   * where it is mounted (`isMountedAtOnce`), so its components mount after the
+   * component around it has run its setup and its `provide()`.
    */
   templatizeComponentChildren?: boolean
 
@@ -368,8 +385,11 @@ export interface TransformOptions {
         ruleKey: string
       }
     >
-    /** Live mode accessor to thread for dual-emit (RFC decision 1). */
-    mode: { name: string; source: string }
+    /**
+     * The context whose `mode` a collapsed site follows, as an import. The
+     * caller names it: the compiler knows no library.
+     */
+    modeContext: { name: string; source: string }
     /** Module specifier for `_rsCollapse`. Default `@pyreon/runtime-dom`. */
     runtimeDomSource?: string
     /** Module specifier for the styler `sheet`. Default `@pyreon/styler`. */
@@ -419,6 +439,9 @@ const TYPE_ONLY_CHILD_KEYS = new Set([
   'implements',
   'predicate',
 ])
+
+/** Declarations that hold types only. */
+const TYPE_DECLARATIONS = new Set(['TSInterfaceDeclaration', 'TSTypeAliasDeclaration'])
 
 /**
  * The block-comment closes and line terminators of a source, found once (each
@@ -594,6 +617,9 @@ function forEachChild(node: N, cb: (child: N) => void): void {
  * diff tooling).
  */
 const HOLE_SENTINEL = String.fromCharCode(0)
+/** Marks a value a late template may take early (`takeEarly`), as `HOLE_SENTINEL` marks a hole. */
+const VALUE_SENTINEL = String.fromCharCode(1)
+const VALUE_TOKEN = new RegExp(`${VALUE_SENTINEL}(\\d+)${VALUE_SENTINEL}`, 'g')
 
 function jsxTagName(node: N): string {
   const opening = node.openingElement
@@ -601,40 +627,6 @@ function jsxTagName(node: N): string {
   const name = opening.name
 
   return name?.type === 'JSXIdentifier' ? name.name : ''
-}
-
-/**
- * The ONE tag rule, shared by every "is this a component?" decision (#4368).
- * An identifier tag names a DOM element when its first character is an ASCII
- * lowercase letter (`div`, `my-el`) — the rule the downstream JSX transforms
- * (TypeScript, esbuild, oxc, Babel) use to choose a string tag over a value —
- * and a component otherwise (`Comp`, `_Comp`, `$Comp`). Mirrors
- * `is_lower_case` / `is_component_tag` in `native/src/lib.rs`.
- */
-function isLowerCase(s: string): boolean {
-  const c = s.charCodeAt(0)
-  return c >= 97 && c <= 122
-}
-
-/** Identifier tag that names a component (see `isLowerCase`). */
-function isComponentTag(tag: string): boolean {
-  return tag.length > 0 && !isLowerCase(tag)
-}
-
-/**
- * Is this JSX element a COMPONENT? A member tag (`<m.X>`, `<UI.Button>`,
- * `<Ctx.Provider>`, `<motion.div>`, `<this.X>`) always is — it names a value,
- * as in every JSX dialect — and an identifier tag is by `isComponentTag`. A
- * namespaced tag (`<svg:a>`) is not. Every component form compiles the same:
- * `_rp` / `_pp` / `_rpd` props, `_wrapSpread` spreads, accessor children,
- * `_lc` for a sole template child. Mirrors `is_component_element` (lib.rs).
- */
-function isComponentElement(node: N): boolean {
-  const name = node?.openingElement?.name
-  if (!name) return false
-  if (name.type === 'JSXMemberExpression') return true
-
-  return name.type === 'JSXIdentifier' && isComponentTag(name.name as string)
 }
 
 /**
@@ -686,6 +678,48 @@ function jsxAttrs(node: N): N[] {
 
 function jsxChildren(node: N): N[] {
   return node.children ?? []
+}
+
+/** Every `@pyreon/runtime-dom` helper the client emit can call, in import order. */
+const DOM_HELPERS = [
+  '_tpl',
+  '_liveSpread',
+  '_customSpread',
+  '_afterContent',
+  '_lateNode',
+  '_bindDirect',
+  '_bindText',
+  '_bindProp',
+  '_applyProps',
+  '_mountSlot',
+  '_cond',
+  '_textSlot',
+  '_mountChild',
+  'bindPolymorphicText',
+  '_setChild',
+  '_setChildAt',
+  '_setStyle',
+  '_setStyleOnce',
+  '_setClass',
+  '_setAttr',
+  '_setValue',
+  '_setProp',
+  '_setPropStatic',
+  '_setAttrStatic',
+  '_setClassStatic',
+  '_setHtmlStatic',
+  '_setHtml',
+  '_setText',
+  '_ref',
+  '_dispose2',
+  '_dispose3',
+  '_dispose4',
+  '_disposeN',
+]
+
+/** The children JSX keeps: text that `cleanJsxText` reduces to nothing is not one. */
+function meaningfulChildren(node: N): N[] {
+  return jsxChildren(node).filter((c) => c.type !== 'JSXText' || cleanJsxText(c.value ?? c.raw ?? ''))
 }
 
 /**
@@ -858,8 +892,7 @@ function detectCollapsibleShape(
     if (!nm) return null
     const v = attr.value
     if (!v) return null // boolean attr → bail
-    const isStr =
-      v.type === 'StringLiteral' || (v.type === 'Literal' && typeof v.value === 'string')
+    const isStr = isStringLiteral(v)
     if (!isStr) return null // `{expr}` / dynamic → bail
     props[nm] = String(v.value)
   }
@@ -923,8 +956,7 @@ export function detectStaticElementChild(node: N): StaticChildNode | null {
     if (EVENT_RE.test(nm)) return null
     const v = attr.value
     if (!v) return null // boolean attr → bail
-    const isStr =
-      v.type === 'StringLiteral' || (v.type === 'Literal' && typeof v.value === 'string')
+    const isStr = isStringLiteral(v)
     if (!isStr) return null // `{expr}` / dynamic → bail
     props[nm] = String(v.value)
   }
@@ -1025,8 +1057,7 @@ export function detectElementChildCollapsibleShape(
     if (!nm) return null
     const v = attr.value
     if (!v) return null // boolean attr → bail
-    const isStr =
-      v.type === 'StringLiteral' || (v.type === 'Literal' && typeof v.value === 'string')
+    const isStr = isStringLiteral(v)
     if (!isStr) return null // `{expr}` / handler / dynamic → bail
     props[nm] = String(v.value)
   }
@@ -1091,8 +1122,7 @@ export function detectPartialCollapsibleShape(
     if (!nm) return null
     const v = attr.value
     if (!v) return null // boolean attr → bail
-    const isStr =
-      v.type === 'StringLiteral' || (v.type === 'Literal' && typeof v.value === 'string')
+    const isStr = isStringLiteral(v)
     if (isStr) {
       props[nm] = String(v.value)
       continue
@@ -1212,8 +1242,7 @@ export function detectDynamicCollapsibleShape(
     if (!nm) return null
     const v = attr.value
     if (!v) return null // boolean attr → bail
-    const isStr =
-      v.type === 'StringLiteral' || (v.type === 'Literal' && typeof v.value === 'string')
+    const isStr = isStringLiteral(v)
     if (isStr) {
       props[nm] = String(v.value)
       continue
@@ -1245,13 +1274,7 @@ export function detectDynamicCollapsibleShape(
         // Both branches must be StringLiteral. We deliberately do NOT
         // accept TemplateLiteral / `as`-casted literals / any other
         // shape — keep the static-resolvable set narrow + provable.
-        const isLitStr = (n: unknown): n is { type: 'StringLiteral'; value: string } => {
-          const x = n as { type?: string; value?: unknown }
-          return (
-            x?.type === 'StringLiteral' || (x?.type === 'Literal' && typeof x.value === 'string')
-          )
-        }
-        if (isLitStr(expr.consequent) && isLitStr(expr.alternate)) {
+        if (isStringLiteral(expr.consequent) && isStringLiteral(expr.alternate)) {
           dynamicProps.push({
             name: nm,
             condStart: expr.test.start,
@@ -1291,6 +1314,7 @@ export function transformJSX(
   filename = 'input.tsx',
   options: TransformOptions = {},
 ): TransformResult {
+  assertModeContext(options.collapseRocketstyle)
   // ── Plain Mode pre-pass ───────────────────────────────────────────────────
   // A module carrying the `'use plain'` directive (or importing from
   // `@pyreon/core/plain`) is rewritten to classic Pyreon code FIRST, so both
@@ -1377,6 +1401,14 @@ export function transformJSX(
   return mergePlain(transformJSX_JS(code, filename, options))
 }
 
+/** Checked before either backend runs: the native one refuses it without a reason, and the fallback would import `undefined`. */
+function assertModeContext(collapse: TransformOptions['collapseRocketstyle']): void {
+  if (!collapse || (collapse.modeContext?.name && collapse.modeContext.source)) return
+  throw new Error(
+    '[Pyreon] `collapseRocketstyle` needs `modeContext: { name, source }`: the context to read the color mode from, and the module that exports it.',
+  )
+}
+
 /**
  * Lay a pre-pass (Plain Mode) under a JSX transform result: its warnings go
  * first, and its map is composed under the JSX map so the result maps to the
@@ -1454,7 +1486,7 @@ function toNativeCollapse(
   const out: NativeCollapseConfig = {
     candidates: [...c.candidates],
     sites: Object.fromEntries(c.sites),
-    mode: c.mode,
+    modeContext: c.modeContext,
   }
   if (c.runtimeDomSource !== undefined) out.runtimeDomSource = c.runtimeDomSource
   if (c.stylerSource !== undefined) out.stylerSource = c.stylerSource
@@ -1466,7 +1498,7 @@ function toNativeCollapse(
 /**
  * `<select … value=…>` or `<select {...spread}>` (a plain `select` tag with a
  * `value` attribute, or a spread that may carry one — the compiler cannot see
- * inside it). Mirrors Rust `has_select_value`.
+ * inside it). Mirrors Rust `is_select_with_value`.
  */
 function isSelectWithValue(opening: N): boolean {
   if (opening.name?.type !== 'JSXIdentifier' || opening.name.name !== 'select') return false
@@ -1476,6 +1508,65 @@ function isSelectWithValue(opening: N): boolean {
   }
 
   return false
+}
+
+/**
+ * The text of a string literal, `''` for a number, `null` for anything that can
+ * change. Mirrors Rust `literal_input_text`.
+ */
+function literalInputText(attr: N): string | null {
+  if (!attr.value) return ''
+  if (attr.value.type !== 'JSXExpressionContainer') return typeof attr.value.value === 'string' ? attr.value.value : null
+  const expr = unwrapTypeLayers(attr.value.expression)
+  if (typeof expr.value === 'string') return expr.value
+  if (expr.type === 'TemplateLiteral' && expr.expressions.length === 0) return expr.quasis[0].value.cooked ?? ''
+  const number = expr.type === 'UnaryExpression' ? unwrapTypeLayers(expr.argument) : expr
+
+  return typeof number.value === 'number' ? '' : null
+}
+
+/** `visible() ? 'text' : 'password'`: both take any text. Mirrors Rust `is_password_toggle`. */
+function isPasswordToggle(attr: N): boolean {
+  if (attr.value?.type !== 'JSXExpressionContainer') return false
+  const expr = unwrapTypeLayers(attr.value.expression)
+  const takesAnyText = (side: N) => /^(text|password)$/.test(unwrapTypeLayers(side).value)
+
+  return expr.type === 'ConditionalExpression' && takesAnyText(expr.consequent) && takesAnyText(expr.alternate)
+}
+
+/** The attributes of an `<input>` by which the browser changes its value. */
+const INPUT_LIMITS = new Set(['type', 'min', 'max', 'step'])
+
+/**
+ * An `<input>` whose value the browser may change when another attribute is
+ * written: its `type` is an expression, or it is a range with a limit that is an
+ * expression or stands behind the value. A spread may carry the value and the
+ * limits. It does not count as a `type`: `{...form.register('email')}` is how
+ * most fields are written, so every app with a form would pay for a range.
+ * Mirrors Rust `is_input_with_limits`.
+ */
+function isInputWithLimits(opening: N): boolean {
+  if (opening.name?.type !== 'JSXIdentifier' || opening.name.name !== 'input') return false
+  let hasValue = false
+  let isRange = false
+  let isTypeOpen = false
+  let isLimitOpen = false
+  for (const a of opening.attributes ?? []) {
+    if (a.type === 'JSXSpreadAttribute') {
+      hasValue = isLimitOpen = true
+      continue
+    }
+    const { name } = a.name
+    if (name === 'value' || name === 'defaultValue') hasValue = true
+    if (!INPUT_LIMITS.has(name)) continue
+    const text = literalInputText(a)
+    if (text === null || hasValue) isLimitOpen = true
+    if (name !== 'type') continue
+    isRange = text?.toLowerCase() === 'range'
+    isTypeOpen = text === null && !isPasswordToggle(a)
+  }
+
+  return hasValue && (isTypeOpen || (isRange && isLimitOpen))
 }
 
 /** `<input>`, `<textarea>`, `<select>`: their `value` goes through the runtime `_setValue`. Mirrors Rust `is_value_control_tag`. */
@@ -1557,6 +1648,8 @@ export function transformJSX_JS(
    * inside one can consult it.
    */
   const argPositionNodes = new Set<N>()
+  /** Arms of a `_cond`, which the runtime builds at the mount. */
+  const condArms = new Set<N>()
   /** Braces are for a JSX child slot; a relocated hole is not in one. */
   const bracesForParent = (node: N, parent: N | null | undefined): boolean =>
     !argPositionNodes.has(node) &&
@@ -1593,13 +1686,18 @@ export function transformJSX_JS(
   const childrenMap = new WeakMap<object, N[]>()
 
   // A `<select value>` (or `<select {...spread}>`) anywhere in the module: the client emit turns on the
-  // runtime's late-option handling (`_selectWait()`, #4820), so apps without
-  // one never ship it. Mirrors Rust `has_select_value`.
+  // runtime's late-option handling (`trackSelectOptions()`, #4820), so apps without
+  // one never ship it. The same for an `<input>` whose limits can change its
+  // value (`trackInputLimits()`). Mirrors Rust `find_controls`.
   let hasSelectValue = false
+  let hasInputLimits = false
 
   /** Build parent pointers + cached children arrays for the entire AST. */
   function buildMaps(node: N): void {
-    if (node.type === 'JSXOpeningElement' && !hasSelectValue && isSelectWithValue(node)) hasSelectValue = true
+    if (node.type === 'JSXOpeningElement') {
+      hasSelectValue ||= isSelectWithValue(node)
+      hasInputLimits ||= isInputWithLimits(node)
+    }
     const kids: N[] = []
     const keys = Object.keys(node)
     for (let i = 0; i < keys.length; i++) {
@@ -1628,6 +1726,13 @@ export function transformJSX_JS(
     return parentMap.get(node)
   }
 
+  /** A `var` belongs to the whole body of its function or static block. */
+  function collectBodyVars(node: N, out: string[]): void {
+    if (propDerivedVars.size > 0 && (node.type === 'StaticBlock' || FUNCTION_NODE_TYPES.has(findParent(node)?.type))) {
+      collectHoistedVarNames(node, out)
+    }
+  }
+
   /** Fast child iteration using pre-computed children array. */
   function forEachChildFast(node: N, cb: (child: N) => void): void {
     const kids = childrenMap.get(node)
@@ -1639,47 +1744,20 @@ export function transformJSX_JS(
   type Hoist = { name: string; text: string }
   const hoists: Hoist[] = []
   let hoistIdx = 0
-  let needsTplImport = false
+  // Runtime helpers (`DOM_HELPERS`) this module's output calls.
+  const domHelpers = new Set<string>()
   let needsRpImport = false
   let needsRpdImport = false
   let needsPkImport = false
   let needsPpImport = false
-  let needsLcImport = false
   let needsFuseImport = false
   // `_slot` (`@pyreon/core`): the SSR emit's range for a fixed child the client
   // lowers to a `<!>` placeholder (see `ssrEnterElement`).
   let needsSlotImport = false
   let needsWrapSpreadImport = false
-  let needsBindTextImportGlobal = false
-  let needsBindPropImportGlobal = false
-  let needsBindDirectImportGlobal = false
   let needsBindImportGlobal = false
   let needsRenderEffectImportGlobal = false
-  let needsBindPolyImportGlobal = false
-  let needsSetChildImportGlobal = false
-  let needsSetChildAtImportGlobal = false
-  let needsApplyPropsImportGlobal = false
-  let needsBindSpreadImportGlobal = false
-  let needsMountSlotImportGlobal = false
-  let needsCondImportGlobal = false
-  let needsTextSlotImportGlobal = false
-  let needsMountComponentImportGlobal = false
   let needsCxImportGlobal = false
-  let needsSetStyleImportGlobal = false
-  let needsSetStyleOnceImportGlobal = false
-  let needsSetClassImportGlobal = false
-  let needsSetAttrImportGlobal = false
-  let needsSetValueImportGlobal = false
-  let needsSetPropImportGlobal = false
-  let needsSetPropStaticImportGlobal = false
-  let needsSetAttrStaticImportGlobal = false
-  let needsSetClassStaticImportGlobal = false
-  let needsSetHtmlStaticImportGlobal = false
-  let needsSetHtmlImportGlobal = false
-  let needsSetTextImportGlobal = false
-  let needsRefImportGlobal = false
-  // Template cleanup helper names (`_dispose2/3/4/N`) used anywhere in the file.
-  const disposeHelpersGlobal = new Set<string>()
   // Compile-to-string SSR fast path (`options.ssrTemplate`): which
   // `@pyreon/runtime-server` helpers this module used.
   let needsSsrImport = false
@@ -1696,6 +1774,9 @@ export function transformJSX_JS(
   /**
    * The baked namespace-changing ancestors of the element being serialized
    * (`s` = `<svg>`, `m` = `<math>`, `f` = `<foreignObject>`), outermost first.
+   * `i` is an element of MathML whose content is HTML (`<mtext>`), `d` a `<desc>`.
+   * A `t` is a `<title>` or a `<textarea>` (`TEXT_ONLY_ELEMENTS`): the runtime
+   * leaves the comments out of what a hole in there renders.
    *
    * A baked `<svg>` is static TEXT, so the runtime renderer never sees it: a
    * child hole under it (`<svg>{p.child}</svg>` → `_escSole(p.child)`) renders
@@ -1760,7 +1841,7 @@ export function transformJSX_JS(
     const call =
       `__rsCollapse(${JSON.stringify(site.templateHtml)}, ` +
       `${JSON.stringify(site.lightClass)}, ${JSON.stringify(site.darkClass)}, ` +
-      `() => __pyrMode() === "dark")`
+      `() => __pyrCtx(__pyrUi)().mode === "dark"${collapseFlag(site.templateHtml)})`
     const start = node.start as number
     const end = node.end as number
     const parent = findParent(node)
@@ -1816,6 +1897,21 @@ export function transformJSX_JS(
     return code.slice(start, end)
   }
 
+  /**
+   * `valueIndex` of a `__rsCollapseDyn` call. The element is built where it is
+   * mounted, so a plain condition is taken where the JSX stands, like the plain
+   * values of every other late element.
+   */
+  function collapseIndex(node: N, start: number, end: number): string {
+    const text = collapseAttrExprText(node, start, end)
+    const test = jsxAttrs(node)
+      .map((attr) => attr.value?.expression?.test)
+      .find((t) => t?.start === start && t.end === end)
+    if (!test || isDynamic(test) || !canChange(test) || isMountedAtOnce(node)) return `() => (${text}) ? 0 : 1`
+
+    return handOver('() => __v0 ? 0 : 1', [text])
+  }
+
   function tryPartialCollapse(node: N, tag: string): boolean {
     const cfg = options.collapseRocketstyle
     if (!cfg) return false
@@ -1834,7 +1930,7 @@ export function transformJSX_JS(
     const call =
       `__rsCollapseH(${JSON.stringify(site.templateHtml)}, ` +
       `${JSON.stringify(site.lightClass)}, ${JSON.stringify(site.darkClass)}, ` +
-      `() => __pyrMode() === "dark", ${handlerObj})`
+      `() => __pyrCtx(__pyrUi)().mode === "dark", ${handlerObj}${collapseFlag(site.templateHtml)})`
     const start = node.start as number
     const end = node.end as number
     const parent = findParent(node)
@@ -1862,7 +1958,7 @@ export function transformJSX_JS(
    * resolver pre-renders both via the existing SSR pipeline; if both
    * lookups succeed AND the structural template is byte-identical
    * across values, emit `__rsCollapseDyn(html, [classes...], () =>
-   * cond ? 0 : 1, () => __pyrMode() === "dark")` — the runtime helper
+   * cond ? 0 : 1, () => __pyrCtx(__pyrUi)().mode === "dark")` — the runtime helper
    * dispatches across `(value × mode)` with a stride-2
    * value-major class layout.
    *
@@ -1924,7 +2020,7 @@ export function transformJSX_JS(
       falsySite.lightClass,
       falsySite.darkClass,
     ]
-    const condSrc = collapseAttrExprText(node, dynamicProp.condStart, dynamicProp.condEnd)
+    const index = collapseIndex(node, dynamicProp.condStart, dynamicProp.condEnd)
 
     // Handler-combined sites route to `__rsCollapseDynH(...)` (PR A
     // runtime helper) — handlers re-attached after the class dispatcher
@@ -1940,16 +2036,16 @@ export function transformJSX_JS(
       call =
         `__rsCollapseDynH(${JSON.stringify(truthySite.templateHtml)}, ` +
         `${JSON.stringify(classes)}, ` +
-        `() => (${condSrc}) ? 0 : 1, ` +
-        `() => __pyrMode() === "dark", ` +
-        `${handlerObj})`
+        `${index}, ` +
+        `() => __pyrCtx(__pyrUi)().mode === "dark", ` +
+        `${handlerObj}${collapseFlag(truthySite.templateHtml)})`
       needsCollapseDynH = true
     } else {
       call =
         `__rsCollapseDyn(${JSON.stringify(truthySite.templateHtml)}, ` +
         `${JSON.stringify(classes)}, ` +
-        `() => (${condSrc}) ? 0 : 1, ` +
-        `() => __pyrMode() === "dark")`
+        `${index}, ` +
+        `() => __pyrCtx(__pyrUi)().mode === "dark"${collapseFlag(truthySite.templateHtml)})`
       needsCollapseDyn = true
     }
     const start = node.start as number
@@ -1992,7 +2088,7 @@ export function transformJSX_JS(
     const call =
       `__rsCollapse(${JSON.stringify(site.templateHtml)}, ` +
       `${JSON.stringify(site.lightClass)}, ${JSON.stringify(site.darkClass)}, ` +
-      `() => __pyrMode() === "dark")`
+      `() => __pyrCtx(__pyrUi)().mode === "dark"${collapseFlag(site.templateHtml)})`
     const start = node.start as number
     const end = node.end as number
     const parent = findParent(node)
@@ -2097,141 +2193,438 @@ export function transformJSX_JS(
     )
   }
 
-  // ── Lazy component children ───────────────────────────────────────────────
+  // ── Late templates ────────────────────────────────────────────────────────
 
   /**
-   * Is `node` the SOLE meaningful JSX child of a COMPONENT parent?
+   * Is this element mounted as soon as it is made, with nothing in between? Two
+   * places are: the root a component returns, also inside a fragment, and a `<For>`
+   * row. Everywhere else the element is a value (a `const`, a prop, an entry of an
+   * array, what a helper returns), so its template is LATE: it is built where it is
+   * mounted, and again if it is mounted again (`TPL_LATE` in runtime-dom). An arm
+   * of `_cond` is a function the runtime calls at the mount.
    *
-   * A compiled template call — `_tpl(html, bind)` on the client, `_ssr([…], …)`
-   * on the server — is an ARGUMENT of the `jsx(Comp, { children: … })` call that
-   * receives it, so it runs BEFORE the component's own body. That is fine while a
-   * template only CONSTRUCTS DOM, and wrong the moment it does anything ordered
-   * against the component's setup: the bindings it creates snapshot the active
-   * context owner at construction, so `<Provider><div>{useCtx()}</div></Provider>`
-   * read the DEFAULT value instead of the provided one, on the client AND under
-   * `ssrTemplate` (plain SSR, which never templatizes, was correct — so the two
-   * also disagreed). Deferring the call to the moment the component READS
-   * `props.children` puts it after `provide()`, where it belongs.
+   * Those are not late ON PURPOSE. Late would show the same values, because no code
+   * of the user runs in between. But a hook in the JSX (`href={useHref()}`) would
+   * leave the setup of its component, and its `onMount()` would never run.
    *
-   * SOLE meaningful child only, deliberately. With one child, `props.children` is
-   * one value and `_lc`'s getter hands back exactly that value — every structural
-   * consumer is untouched. With several, `props.children` is an ARRAY, and making
-   * it lazy means either an array of thunks (which every structural consumer would
-   * then have to unwrap — the documented breakage class) or a new runtime branch
-   * that resolves such arrays. That is a genuine contract change, not a shape, so
-   * it is left out and recorded rather than half-done. Multi-child parents keep
-   * today's eager BUILD ORDER exactly. Their items are still marked re-mountable
-   * (see `braceTemplateChild`), which is what makes a multi-child `<Show>` safe to
-   * hide and re-show even though it cannot be built lazily.
-   *
-   * "Meaningful" uses the same JSX whitespace elision the `<For>` holder check
-   * uses: a JSXText child that `cleanJsxText` reduces to nothing is not a child.
+   * In a fragment it waits behind something that runs code at its mount, as in 0.59:
+   * `<><Load /><p>{format(store.user)}</p></>`.
    */
-  function isSoleComponentChild(node: N): boolean {
-    const parent = findParent(node)
-    if (!parent || parent.type !== 'JSXElement') return false
-    if (!isComponentElement(parent)) return false
-    const kids = jsxChildren(parent).filter(
-      (c: N) => !(c.type === 'JSXText' && !cleanJsxText(c.value ?? c.raw ?? '')),
+  function isMountedAtOnce(node: N): boolean {
+    return condArms.has(node) || (isRootPart(node) && !partsInFront(node).some(runsAtItsMount))
+  }
+
+  /** The root of a component or a `<For>` row, or a part of the fragment that is the root. */
+  function isRootPart(node: N): boolean {
+    const fn = functionReturning(withFragments(node))
+    if (!fn || fn.async || fn.generator) return false
+    const holder = findParent(fn)
+    if (isCapitalizedComponent(fn, holder)) return true
+    const row = holder?.type === 'JSXExpressionContainer' ? findParent(holder) : undefined
+
+    return row?.type === 'JSXElement' && jsxTagName(row) === 'For'
+  }
+
+  /** What stands in front of this part of a fragment, and of the fragments around that. */
+  function partsInFront(node: N): N[] {
+    const whole = wholeValue(node)
+    const p = findParent(whole)
+    const isInBraces = p?.type === 'JSXExpressionContainer'
+    const fragment = isInBraces ? findParent(p) : p
+    if (fragment?.type !== 'JSXFragment') return []
+    const parts = jsxChildren(fragment)
+
+    return [...partsInFront(fragment), ...parts.slice(0, parts.indexOf(isInBraces ? p : whole))]
+  }
+
+  /**
+   * Does this child of a fragment run code when it is mounted? A template has run by then. An
+   * element with a spread may be none (`isLiveSpread`), so it counts as one that runs, as in 0.59,
+   * and so does one with a mix in a `<title>` or a `<textarea>`: whether it fuses is asked later.
+   * Mirrors `runs_at_its_mount` in lib.rs.
+   */
+  function runsAtItsMount(child: N): boolean {
+    if (child.type === 'JSXFragment') return jsxChildren(child).some(runsAtItsMount)
+    if (child.type === 'JSXExpressionContainer') return child.expression.type !== 'JSXEmptyExpression' && child.expression.type !== 'Literal'
+    if (child.type !== 'JSXElement') return child.type !== 'JSXText'
+    if (jsxAttrs(child).some((a) => a.type === 'JSXSpreadAttribute')) return true
+    if (!isSelfClosing(child)) return templateElementCount(child, true, clientTplComponents, false, false) < 1
+
+    return isComponentElement(child) || jsxAttrs(child).some((a) => a.value && a.value.type !== 'Literal')
+  }
+
+  /** Can this child of a fragment be a node of the page? Not a blank text, and no comment. */
+  function showsSomething(child: N): boolean {
+    if (child.type === 'JSXText') return /[^ \t\r\n]/.test(child.value)
+
+    return child.type !== 'JSXExpressionContainer' || child.expression.type !== 'JSXEmptyExpression'
+  }
+
+  /** The function that returns `value`: by a `return`, or as the body of an arrow. */
+  function functionReturning(value: N): N | undefined {
+    let p = findParent(value)
+    if (p?.type === 'ArrowFunctionExpression') return p.body === value ? p : undefined
+    if (p?.type !== 'ReturnStatement') return undefined
+    while (p && !FUNCTION_NODE_TYPES.has(p.type)) p = findParent(p)
+
+    return p
+  }
+
+  /** `wholeValue`, and out of every fragment around it: `<>{x && node}</>`. */
+  function withFragments(node: N): N {
+    const whole = wholeValue(node)
+    const p = findParent(whole)
+    const fragment = p?.type === 'JSXExpressionContainer' ? findParent(p) : p
+
+    return fragment?.type === 'JSXFragment' ? withFragments(fragment) : whole
+  }
+
+  /** The largest expression that `node` can be the value of: `x as T`, `a && x`, `t ? x : y`. */
+  function wholeValue(node: N): N {
+    let whole = node
+    for (let p = findParent(node); p; p = findParent(p)) {
+      if (!TYPE_LAYERS.has(p.type) && p.type !== 'LogicalExpression' && (p.type !== 'ConditionalExpression' || p.test === whole)) break
+      whole = p
+    }
+
+    return whole
+  }
+
+  /**
+   * Names the file declares, and names that can get another value: written
+   * somewhere, or a `var`, which can be declared again. By name, for the whole
+   * file: a shared name only takes a value early that did not have to be.
+   */
+  let bindingNames: { declared: Set<string>; written: Set<string> } | null = null
+  function allBindingNames(): { declared: Set<string>; written: Set<string> } {
+    if (bindingNames !== null) return bindingNames
+    const declared = new Set<string>()
+    const written = new Set<string>()
+    forEachBindingAndWrite(
+      program,
+      forEachChildFast,
+      (name, isVar) => (isVar ? written : declared).add(name),
+      (name) => written.add(name),
     )
+    bindingNames = { declared, written }
 
-    return kids.length === 1 && kids[0] === node
+    return bindingNames
   }
 
   /**
-   * Brace a compiled-template call for its JSX-child position, making it LAZY
-   * when it is a component's sole child. Shared by the client `_tpl` emit and
-   * the SSR `_ssr` emit so the two can never disagree about which shapes defer.
+   * Can this expression have another value at the mount than where the JSX
+   * stands? A literal, a function and a name that is never written again cannot.
+   * A property can, and so can a name written elsewhere or not declared here. A
+   * live expression inside nested JSX (a call, a prop, a signal) is a binding,
+   * which reads at the mount by design.
    */
-  function braceTemplateChild(call: string, node: N, needsBraces: boolean): string {
-    if (!needsBraces) return call
-    if (!isSoleComponentChild(node)) return `{${call}}`
-    needsLcImport = true
-
-    return `{_lc(() => ${call})}`
-  }
-
-  // ── Template emit ─────────────────────────────────────────────────────────
-
-  /**
-   * Would this template call be evaluated as an EAGER argument of a component
-   * call — i.e. before that component's own body has run?
-   *
-   * `_tpl(html, bind)` runs `bind` when the CALL EXPRESSION evaluates. While a
-   * bind only CONSTRUCTS DOM that is harmless wherever it sits. Once it MOUNTS
-   * components (`templatizeComponentChildren`) it becomes ordered against the
-   * enclosing component's setup: in `<Provider>{_tpl(…)}</Provider>` the
-   * argument runs before `Provider`'s `provide()`, so every binding the bind
-   * creates snapshots the pre-provide context owner and reads defaults. That is
-   * the shape that took `ui-showcase-regression` to 4/26 in #2914.
-   *
-   * A component's SOLE meaningful child is exempt because #2916 wraps it in
-   * `_lc(() => …)`, a memoized untracked thunk the component's own
-   * `props.children` read forces — after `provide()`. Everything else BAILS to
-   * `h()`, which is today's (correct) behaviour.
-   */
-  function templateMountIsEagerlyOrdered(node: N): boolean {
-    const parent = findParent(node)
-    if (!parent) return false
-    if (parent.type === 'JSXFragment') return true
-    if (parent.type === 'JSXExpressionContainer') return true
-    if (parent.type !== 'JSXElement') return false
-    // A component parent — identifier or member tag (`<Ctx.Provider>`), one
-    // rule (`isComponentElement`) — is eager unless this is its `_lc`-deferred
-    // sole child. A namespaced tag (`<svg:a>`, `jsxTagName` == '') stays eager.
-    if (isComponentElement(parent)) return !isSoleComponentChild(node)
-
-    return jsxTagName(parent) === ''
-  }
-
-  /** Does this element tree absorb any COMPONENT child into its template? */
-  function templateAbsorbsComponent(node: N): boolean {
-    if (node.type === 'JSXElement' && isSelfClosing(node)) return false
-    // Mirrors `flattenChildren`'s recursion EXACTLY, fragments included and at
-    // any depth. A one-level fragment scan would report "absorbs nothing" for
-    // `<div><><><Comp/></></></div>` while the emit happily absorbed it — the
-    // gate would then be skipped for a shape that needs it.
-    for (const child of jsxChildren(node)) {
-      if (child.type === 'JSXElement') {
-        if (isAbsorbableComponentChild(child)) return true
-        if (templateAbsorbsComponent(child)) return true
-      } else if (child.type === 'JSXFragment' && templateAbsorbsComponent(child)) {
-        return true
+  function canChange(raw: N): boolean {
+    const node = unwrapTypeLayers(raw)
+    switch (node.type) {
+      case 'Identifier': {
+        const { declared, written } = allBindingNames()
+        return node.name !== 'undefined' && (written.has(node.name) || !declared.has(node.name))
       }
+      // Reads or does something that can be different, or not done yet, later.
+      case 'MemberExpression':
+      case 'ThisExpression':
+      case 'SpreadElement':
+      case 'NewExpression':
+      case 'TaggedTemplateExpression':
+      case 'AssignmentExpression':
+      case 'UpdateExpression':
+      case 'AwaitExpression':
+      case 'YieldExpression':
+      case 'ImportExpression':
+        return true
+      case 'ArrowFunctionExpression':
+      case 'FunctionExpression':
+      case 'ClassExpression':
+        return false
+      case 'CallExpression':
+        return isGlobalPureStaticCall(node) ? false : !isPureCoercionCall(node) || (node.arguments ?? []).some(canChange)
+      case 'Property':
+      case 'ObjectProperty':
+        return (node.computed && canChange(node.key)) || canChange(node.value)
+      case 'JSXElement': {
+        const tag = jsxTagName(node)
+        const name = node.openingElement.name
+        if (name.type === 'JSXMemberExpression' || (isComponentTag(tag) && allBindingNames().written.has(tag))) return true
+        return [...jsxAttrs(node), ...jsxChildren(node)].some(canChange)
+      }
+      case 'JSXAttribute':
+        return !!node.value && canChange(node.value)
+      case 'JSXSpreadAttribute':
+        return !isDynamic(node.argument) && canChange(node.argument)
+      case 'JSXExpressionContainer':
+        return node.expression.type !== 'JSXEmptyExpression' && !isDynamic(node.expression) && canChange(node.expression)
+      default: {
+        let found = false
+        forEachChildFast(node, (c) => {
+          found ||= canChange(c)
+        })
+
+        return found
+      }
+    }
+  }
+
+  let takenValues: TakenValues | null = null
+
+  /** The variables of the file, found once. */
+  function variables(): TakenValues {
+    return (takenValues ??= new TakenValues(program, forEachChildFast, isDynamic))
+  }
+
+  /**
+   * How `expr`, a plain value of the late element `node`, gets to it (see
+   * `taken-values.ts`): `[]` where the JSX stands, `null` with the element.
+   *
+   * A child of another element waits like one that calls something: a component in front of
+   * it may set what it shows, `<main><Load /><p>{store.user}</p></main>`, and the server
+   * reads it behind that component too. In braces, `{open && <p>{store.user}</p>}`, it is a
+   * value like any other.
+   */
+  function takeAs(expr: N, node: N, isKeyed = rootKeyArg(node) !== ''): TakeAs {
+    if (!canChange(expr)) return null
+    if (!isKeyed && !isGivenAsChild(node)) {
+      return findParent(node)?.type === 'JSXElement' || expr.end > (fileDoings().firstCall(node) ?? Infinity) ? null : []
+    }
+
+    return variables().takeAs(expr, node, isKeyed)
+  }
+
+  let builtHere: BuiltHere | null = null
+
+  /** Is a template with this root built where the JSX stands, though it is a value? See `built-here.ts`. */
+  function isBuiltHere(node: N): boolean {
+    return !waitsForMount(node) && !fileDoings().isKnown(node)
+  }
+
+  let shownInHtml: ShownInHtml | null = null
+
+  /** Is it in a variable that is shown in HTML only, as in a `<foreignObject>`? See `shown-in-html.ts`. */
+  function isShownInHtml(node: N): boolean {
+    shownInHtml ??= new ShownInHtml(program, forEachChildFast, variables(), (el, isForeign) => {
+      const tag = jsxTagName(el)
+      // A `<div>` is HTML wherever it stands. A `<font>` goes with its place.
+      const isHtml = BREAKOUT_TAGS.has(tag) && !SHARED_TAGS.has(tag)
+
+      return childrenForeign(el, tag, isForeign && !isHtml)
+    })
+
+    return shownInHtml.has(node)
+  }
+
+  /** The same for the warning in `read-once.ts`, which asks about an element that reads a variable. */
+  function templateBuiltAt(node: N): 'jsx' | 'mount' | null {
+    if (!clientTemplatesRoot(node)) return null
+
+    return waitsForMount(node) ? 'mount' : 'jsx'
+  }
+
+  /** As in 0.59: an element with a key, and a child of an element, a fragment or a component. */
+  function waitsForMount(node: N): boolean {
+    const place = findParent(node)?.type
+    if (rootKeyArg(node) !== '' || place === 'JSXElement' || place === 'JSXFragment') return true
+
+    return place === 'JSXExpressionContainer' && hasComponent(node)
+  }
+
+  /**
+   * A child of a component, or of a fragment or an element in its children or props. A
+   * component can hide them until there is something to read:
+   * `<Show when={user}><div><Icon /><p>{format(user.name)}</p></div></Show>`.
+   */
+  function isContentOfComponent(node: N): boolean {
+    let p = findParent(node)
+    if (p?.type !== 'JSXElement' && p?.type !== 'JSXFragment') return false
+    while (p && !FUNCTION_NODE_TYPES.has(p.type)) {
+      if (p.type === 'JSXElement' && isComponentElement(p)) return true
+      p = findParent(p)
     }
 
     return false
   }
 
+  function fileDoings(): BuiltHere {
+    return (builtHere ??= new BuiltHere(program, forEachChildFast, variables(), { isDynamic, isPlainCall }))
+  }
+
+  function hasComponent(n: N): boolean {
+    if (n.type === 'JSXElement' && isComponentElement(n)) return true
+    let found = false
+    forEachChildFast(n, (child) => {
+      found ||= hasComponent(child)
+    })
+
+    return found
+  }
+
+  /** Is `node` the only child of `parent`, a component? */
+  function isOnlyContent(node: N, parent: N): boolean {
+    const shows = (child: N): boolean => child.type !== 'JSXText' || cleanJsxText(child.value ?? child.raw ?? '') !== ''
+
+    return isComponentElement(parent) && jsxChildren(parent).filter(shows).length === 1
+  }
+
+  /** Is it a child of a fragment, or the content of a component? */
+  function isGivenAsChild(node: N): boolean {
+    return findParent(node)?.type === 'JSXFragment' || isContentOfComponent(node)
+  }
+
+  /** Does this element read its plain values when it is built? */
+  function isReadWhenBuilt(node: N): boolean {
+    if (isLateNode(node)) return true
+
+    return (
+      clientTemplatesRoot(node) &&
+      (isGivenAsChild(node) || rootKeyArg(node) !== '') &&
+      !isMountedAtOnce(node)
+    )
+  }
+
+  /**
+   * An element with a spread that has no template now and had one in 0.59, as the content of a
+   * component: it is still made at its mount (`_lateNode`).
+   */
+  function isLateNode(node: N): boolean {
+    return jsxAttrs(node).some((attr) => attr.type === 'JSXSpreadAttribute') && isContentOfComponent(node) && wasLateIn059(node)
+  }
+
+  /**
+   * Did 0.59 make this element, which has a spread and is a child in JSX, at its mount? It
+   * did for a template; everything else was read where the JSX stands. Pages count on both:
+   * `<Show when={user}><p {...attrsOf(user())}>x</p></Show>` has no user before the mount, and
+   * the hook in `<Card><input {...useField()} /></Card>` needs the setup around it. What a
+   * call, a getter or a prop does is not known here, so nothing is guessed.
+   *
+   * These are the conditions 0.59 had, written out. They are not those of today's templates
+   * (`hasBailAttr`) and must not follow them: what gets a template may change, when a
+   * spread is read may not. `spread-timing.test.ts` holds the table.
+   */
+  function wasLateIn059(node: N): boolean {
+    if (isSelfClosing(node) || elementContainsSuspension(node, true)) return false
+    const attrs = jsxAttrs(node)
+    const first = attrs.findIndex((attr) => attr.type === 'JSXSpreadAttribute')
+
+    return (
+      attrs.slice(first).every((attr) => attr.type === 'JSXSpreadAttribute' && !containsJsx(attr.argument)) &&
+      !attrs.some((attr) => jsxAttrName(attr) === 'key') &&
+      wasTemplateIn059(node, attrs.slice(0, first), tplComponentChildren && couldHoldComponentIn059(node))
+    )
+  }
+
+  /** A template with a component in it: only as the child of an element or the only child of a component. */
+  function couldHoldComponentIn059(node: N): boolean {
+    const parent = findParent(node)
+    if (parent?.type !== 'JSXElement') return false
+
+    return isComponentElement(parent) ? meaningfulChildren(parent).length === 1 : jsxTagName(parent) !== ''
+  }
+
+  /**
+   * Is it the content of a component and holds a component that 0.59 did not put in a
+   * template? A component can read its children (`extractDocumentTree` does), and does not see
+   * one in a template: `<Doc><Txt>a</Txt><div><Txt>b</Txt></div></Doc>`.
+   */
+  function holdsSeenComponent(node: N): boolean {
+    return holdsComponent(node) && isContentOfComponent(node) && !couldHoldComponentIn059(node)
+  }
+
+  function holdsComponent(node: N): boolean {
+    return jsxChildren(node).some(
+      (child) =>
+        (child.type === 'JSXElement' && (isAbsorbableComponentChild(child) || holdsComponent(child))) ||
+        (child.type === 'JSXFragment' && holdsComponent(child)),
+    )
+  }
+
+  /** Without a spread: the element and what is in it. `canHold`: components too. */
+  function wasTemplateIn059(node: N, attrs: N[], canHold: boolean): boolean {
+    const tag = jsxTagName(node)
+    const kids = jsxChildren(node)
+    if (!tag || !isLowerCase(tag) || !attrs.every(wasAttrIn059)) return false
+    if (isSelfClosing(node)) return true
+    if ((RAW_TEXT_ELEMENTS.has(tag) || VOID_ELEMENTS.has(tag)) && kids.length > 0) return false
+    // 0.59 looked at the tag alone: `<svg><a><span>` was a template (`false`: not in SVG as far as it knew).
+    if (foreignChildrenBreakOut(node, tag, childrenForeign(node, tag, false))) return false
+
+    return wereChildrenIn059(kids, canHold && absorbsComponentChildren(kids), canHold)
+  }
+
+  function wasAttrIn059(attr: N): boolean {
+    if (attr.type !== 'JSXAttribute') return false
+    const name = jsxAttrName(attr)
+
+    return name === 'key' || !(TPL_PROPERTY_ONLY_ATTRS.has(name) || runtimeOnlyAttr(attr, name) || buildsDeclarativeJsx(attr, name))
+  }
+
+  function wereChildrenIn059(children: N[], absorb: boolean, canHold: boolean): boolean {
+    return children.every((child) => {
+      switch (child.type) {
+        case 'JSXText':
+          return true
+        case 'JSXElement':
+          return (absorb && isAbsorbableComponentChild(child)) || wasTemplateIn059(child, jsxAttrs(child), canHold)
+        case 'JSXExpressionContainer':
+          return child.expression.type !== 'JSXElement' && child.expression.type !== 'JSXFragment'
+        case 'JSXFragment':
+          return wereChildrenIn059(jsxChildren(child), absorb, canHold)
+        default:
+          return false
+      }
+    })
+  }
+
+  /** What a late element without a template takes where the JSX stands, `null` for one that is made there. */
+  function lateNodeTakes(node: N): string[] | null {
+    if (ssr || !isLateNode(node)) return null
+    // As with a key: a counter that cannot be handed over alone keeps the element where it stands.
+    const names = variables().takeAs(node, node, true)
+
+    return names?.length === 0 ? null : (names ?? [])
+  }
+
+  /** One value that is handed over: the argument, and what the element has in its place. */
+  interface Handed {
+    arg: string
+    use: string
+  }
+
+  /** `as`: see `takeAs`. `i`: its number among the values. */
+  function handed(text: string, as: TakeAs, i: number): Handed {
+    if (as?.length === 0) return { arg: text, use: `__v${i}` }
+    // Read when the element is built, by a function: only `as`, if there are any, are taken.
+    const read = `() => (${text})`
+
+    return { arg: as === null ? read : `((${as.join(', ')}) => ${read})(${as.join(', ')})`, use: `__v${i}()` }
+  }
+
+  /**
+   * `inner`, a function that is called later, gets values from the place where the JSX
+   * stands: `((__v0, __v1) => () => …)(n, sum.hours)`.
+   */
+  function handOver(inner: string, args: string[]): string {
+    return `((${args.map((_, i) => `__v${i}`).join(', ')}) => ${inner})(${args.join(', ')})`
+  }
+
+  // ── Template emit ─────────────────────────────────────────────────────────
+
   function tryTemplateEmit(node: N): boolean {
     if (ssr || wrappedJsxDepth > 0) return false
-    if (isSelfClosing(node)) return false
-    // Ordering gate — see `templateMountIsEagerlyOrdered`. Only templates that
-    // MOUNT something are ordered against a component's setup, so a purely
-    // static template is unaffected and keeps emitting everywhere it did.
-    if (
-      tplComponentChildren &&
-      templateAbsorbsComponent(node) &&
-      templateMountIsEagerlyOrdered(node)
-    )
-      return false
+    if (isSelfClosing(node) || holdsSeenComponent(node)) return false
     const elemCount = templateElementCount(node, true)
     if (elemCount < 1) return false
     const holes: N[] = []
     const parent = findParent(node)
     const needsBraces = parent && (parent.type === 'JSXElement' || parent.type === 'JSXFragment')
-    // A template in a CHILD position is built once, at the call site, and handed
-    // to a reactive boundary that may tear it down and mount the SAME object
-    // again (`<Show>` re-showing, a `when` that re-runs). `_tpl`'s third argument
-    // marks it re-mountable so the second mount rebuilds instead of re-inserting
-    // dead DOM. Passed INTO the builder so the flag is part of the call as it is
-    // first written, not spliced onto finished code. SSR (`_ssr`) has no such notion.
-    const tplCall = buildTemplateCall(node, holes, !!needsBraces)
+    const tplCall = buildTemplateCall(node, holes, !isMountedAtOnce(node))
     if (!tplCall) return false
     const start = node.start as number
     const end = node.end as number
-    const braced = braceTemplateChild(tplCall, node, !!needsBraces)
-    needsTplImport = true
+    const braced = needsBraces ? `{${tplCall}}` : tplCall
+    domHelpers.add('_tpl')
 
     if (holes.length === 0) {
       replacements.push({ start, end, text: braced })
@@ -2240,8 +2633,8 @@ export function transformJSX_JS(
 
     // BRACKETED emission — the same preserved-hole shape the `_ssrDeferred`
     // path uses. An absorbed COMPONENT child keeps its OWN source range, so the
-    // walk still transforms it in place: `_rp` on its props, `_lc` on its own
-    // sole child, nested `_tpl`. Emitting sliced text instead silently froze
+    // walk still transforms it in place: `_rp` on its props, nested
+    // `_tpl`. Emitting sliced text instead silently froze
     // every signal-driven prop under a templatized skeleton (6/26 on
     // `ui-showcase-regression`), because a slice is taken before those
     // transformations exist and the walk never revisits the subtree.
@@ -2308,6 +2701,20 @@ export function transformJSX_JS(
   // alloc (the fused loop appends the string directly; bytes identical).
   type SsrMode = 'recursed' | 'mapitem' | 'foritem'
 
+  interface SsrSourceHole {
+    start: number
+    end: number
+    node: N
+    open: string
+    close: string
+    ns: string
+    /** `ssrClient` for the later walk of the preserved range. */
+    client: number
+  }
+
+  /** Text of an emitted call, or a source range that stays where it is. */
+  type SsrPiece = string | SsrSourceHole
+
   interface SsrBuf {
     statics: string[]
     holes: string[]
@@ -2329,19 +2736,7 @@ export function transformJSX_JS(
      * is" — see `ssrEmitSourceHole`. The emitter then brackets the range with
      * replacements instead of replacing across it.
      */
-    holeSrc: (
-      | {
-          start: number
-          end: number
-          node: N
-          open: string
-          close: string
-          ns: string
-          /** `ssrClient` for the later walk of the preserved range. */
-          client: number
-        }
-      | null
-    )[]
+    holeSrc: (SsrSourceHole | null)[]
     /**
      * A GENERATED hole's text contains JSX — a VNode built and rendered by
      * `_esc`/`_escSole` the moment the `_ssr(...)` arguments evaluate. Like a
@@ -2361,6 +2756,7 @@ export function transformJSX_JS(
     buf.holeSrc.push(null)
     buf.statics.push('')
   }
+
   /**
    * A hole whose text is the child's OWN source range, left in place.
    *
@@ -2490,13 +2886,7 @@ export function transformJSX_JS(
   /** The expression provably evaluates to a STRING (never null/bool). */
   function ssrProvablyString(node: N): boolean {
     node = unwrapTypeLayers(node)
-    if (
-      node.type === 'StringLiteral' ||
-      (node.type === 'Literal' && typeof node.value === 'string') ||
-      node.type === 'TemplateLiteral'
-    ) {
-      return true
-    }
+    if (isStringLiteral(node) || node.type === 'TemplateLiteral') return true
     if (node.type === 'CallExpression') {
       const callee = node.callee
       // `String(x)` global coercion → always a string — when `String` IS the
@@ -2551,28 +2941,16 @@ export function transformJSX_JS(
     return false
   }
 
-  /** A URL char-code that `isUnsafeUrl`'s fast path proves SAFE (no leading ws,
-   * not the start of `javascript:`/`data:`): printable ASCII 33–126, ≠ j/J/d/D. */
-  function ssrUrlCharSafe(c: number): boolean {
-    return c > 32 && c < 127 && (c | 32) !== 106 && (c | 32) !== 100
-  }
-
   /** The URL value provably starts with a safe char (so `isUnsafeUrl` is always
    * false → the guard branch of `renderProp`/`_ssrAttrUrl` is dead). */
   function ssrProvablySafeUrl(node: N): boolean {
     node = unwrapTypeLayers(node)
-    if (
-      (node.type === 'StringLiteral' || node.type === 'Literal') &&
-      typeof node.value === 'string'
-    ) {
-      const s = node.value as string
-      return s.length > 0 && ssrUrlCharSafe(s.charCodeAt(0))
-    }
+    if (isStringLiteral(node)) return SSR_SAFE_URL_START_RE.test(node.value)
     // Template literal: the first quasi's first char determines the start.
     if (node.type === 'TemplateLiteral') {
       const first = node.quasis?.[0]
       const raw = (first?.value?.cooked ?? first?.value?.raw ?? '') as string
-      return raw.length > 0 && ssrUrlCharSafe(raw.charCodeAt(0))
+      return SSR_SAFE_URL_START_RE.test(raw)
     }
     // `left + right`: the start is `left`'s start.
     if (node.type === 'BinaryExpression' && node.operator === '+') {
@@ -2636,16 +3014,17 @@ export function transformJSX_JS(
     if (name === 'key' || name === 'ref') return true
     if (EVENT_RE.test(name)) return true
     // LOWERCASE handler names (`onclick`) are skipped by `renderPropSkipped`
-    // too — by the SAME name set the runtime uses (`EVENT_HANDLER_ATTRS`,
+    // too — by the SAME rule the runtime uses (core's `isEventHandlerAttr`,
     // identity-locked). The fast path skipped only the camelCase spelling, so
     // `onclick={handler}` reached `_ssrAttrGen`, which INVOKED the handler
     // during render and wrote its return into the HTML — a server-side call of
     // a client handler plus a divergence from the h() path (and, for a string
     // value, a live inline handler the h() path refuses to emit).
-    if (SSR_EVENT_HANDLER_ATTRS.has(name)) return true
-    // innerHTML / dangerouslySetInnerHTML / textContent / innerText are INNER
-    // CONTENT, not attrs → bail (the h() path renders the content).
+    if (SSR_HANDLER_NAME_RE.test(name)) return true
+    // children / innerHTML / dangerouslySetInnerHTML / textContent / innerText are
+    // INNER CONTENT, not attrs → bail (the h() path renders the content).
     if (
+      name === 'children' ||
       name === 'innerHTML' ||
       name === 'dangerouslySetInnerHTML' ||
       name === 'textContent' ||
@@ -2673,7 +3052,7 @@ export function transformJSX_JS(
     // otherwise be BAKED here as an attribute no browser reads; the camelCase
     // ones already reach `_ssrAttr`, i.e. `renderProp`.
     if (name === 'indeterminate' || name === 'volume') return true
-    const isAria = name.charCodeAt(0) === 97 /* a */ && name.startsWith('aria-')
+    const isWord = isWordAttr(name)
     // `toAttrName` maps camelCase/SVG/renamed names via a runtime table we don't
     // replicate at BAKE time — so an uppercase-named attr can only go through
     // `_ssrAttr` (renderProp does the mapping), never a compile-time bake.
@@ -2685,17 +3064,14 @@ export function transformJSX_JS(
         emitSsrAttr(buf, tag, name, 'true')
         return true
       }
-      ssrEmitStatic(buf, isAria ? ` ${name}="true"` : ` ${name}`)
+      ssrEmitStatic(buf, isWord ? ` ${name}="true"` : ` ${name}`)
       return true
     }
     // Raw JSX string-literal value (`title="…"`). Entity-safety bail: oxc keeps
     // `&amp;` LITERAL here but the h() path (esbuild) may decode it — a raw JSX
     // string carrying `&` can't be reproduced from the compiler → bail. (A JS
     // string, `title={'a & b'}`, is unaffected — JS literals never HTML-decode.)
-    if (
-      attr.value.type === 'StringLiteral' ||
-      (attr.value.type === 'Literal' && typeof attr.value.value === 'string')
-    ) {
+    if (isStringLiteral(attr.value)) {
       const v = attr.value.value as string
       if (v.includes('&')) return false
       // Bake the lowercase-safe case; URL-unsafe / uppercase → _ssrAttr (which
@@ -2710,16 +3086,16 @@ export function transformJSX_JS(
       const raw = attr.value.expression
       if (!raw || raw.type === 'JSXEmptyExpression') return false
       const expr = unwrapTypeLayers(raw)
-      // A boolean ARIA attribute is a STRING enum: `renderPropValue` emits
-      // `aria-x="false"` for a literal `false` (the `true` arm below mirrors
-      // it) — omitting it here dropped the attribute the h() path renders.
+      // `false` is a word on `aria-*`, `draggable`, … (`booleanAttr` in core),
+      // not the absence of the attribute; the `true` arm below mirrors it.
       if (
-        isAria &&
-        !hasUpper &&
+        isWord &&
         (expr.type === 'BooleanLiteral' || expr.type === 'Literal') &&
         expr.value === false
       ) {
-        ssrEmitStatic(buf, ` ${name}="false"`)
+        if (hasUpper) emitSsrAttr(buf, tag, name, 'false')
+        else ssrEmitStatic(buf, ` ${name}="false"`)
+
         return true
       }
       // false / null / undefined → omit (compile-time; renderProp would too).
@@ -2733,10 +3109,7 @@ export function transformJSX_JS(
       }
       // Provable static literals bake (lowercase-safe); else fall to _ssrAttr.
       if (!hasUpper) {
-        if (
-          (expr.type === 'StringLiteral' || expr.type === 'Literal') &&
-          typeof expr.value === 'string'
-        ) {
+        if (isStringLiteral(expr)) {
           if (ssrBakeStringAttr(buf, name, expr.value)) return true
         } else if (
           (expr.type === 'NumericLiteral' || expr.type === 'Literal') &&
@@ -2747,7 +3120,7 @@ export function transformJSX_JS(
             return true
           }
         } else if ((expr.type === 'BooleanLiteral' || expr.type === 'Literal') && expr.value === true) {
-          ssrEmitStatic(buf, isAria ? ` ${name}="true"` : ` ${name}`)
+          ssrEmitStatic(buf, isWord ? ` ${name}="true"` : ` ${name}`)
           return true
         }
       }
@@ -2763,7 +3136,8 @@ export function transformJSX_JS(
           const ta = ssrBakeStringAttrText(name, a)
           const tb = ssrBakeStringAttrText(name, b)
           if (ta !== null && tb !== null) {
-            ssrEmitHole(buf, `(${sliceExpr(expr.test)} ? ${JSON.stringify(ta)} : ${JSON.stringify(tb)})`, true)
+            const test = sliceExpr(expr.test)
+            ssrEmitHole(buf, `(${test} ? ${JSON.stringify(ta)} : ${JSON.stringify(tb)})`, true)
             return true
           }
         }
@@ -2786,8 +3160,7 @@ export function transformJSX_JS(
   /** The value of a string literal (through type layers), else `null`. */
   function ssrStaticStringValue(node: N): string | null {
     const n = unwrapTypeLayers(node)
-    if ((n.type === 'StringLiteral' || n.type === 'Literal') && typeof n.value === 'string') return n.value
-    return null
+    return isStringLiteral(n) ? n.value : null
   }
 
   /** Bake a static string-valued attribute, mirroring `renderPropValue`. */
@@ -2814,20 +3187,7 @@ export function transformJSX_JS(
       if (value === '') return ''
       return ` style="${escapeHtmlSsr(value)}"`
     }
-    if (SSR_URL_ATTRS.has(name)) {
-      // Unsafe (`javascript:`/`data:`) → renderProp drops it (or keeps it only
-      // for safe image data URIs) — too subtle to bake; bail to h().
-      // Normalized as well as raw: the browser strips ASCII controls and
-      // spaces from ANYWHERE in a URL before resolving its scheme, so
-      // `java\tscript:alert(1)` is live and the bare regex reads it as safe.
-      // Mirrors `@pyreon/core`'s `isUnsafeUrl`; see its comment for why the
-      // static lint rule was stronger than the runtime guard. Reachable with a
-      // static literal because `@pyreon/lathe` generates JSX from OpenAPI specs.
-      if (SSR_UNSAFE_URL_RE.test(value) || SSR_UNSAFE_URL_RE.test(stripUrlSchemeNoise(value)))
-        return null
-
-      return ` ${name}="${escapeHtmlSsr(value)}"`
-    }
+    if (literalNeedsGuard(name, value)) return null
 
     return ` ${name}="${escapeHtmlSsr(value)}"`
   }
@@ -2847,7 +3207,8 @@ export function transformJSX_JS(
     const args = expr.arguments ?? []
     if (args.length !== 1) return false
     const cb = args[0]
-    if (!cb || cb.type !== 'ArrowFunctionExpression') return false
+    // The row is written again without its head: an `async` callback keeps its source.
+    if (!cb || cb.type !== 'ArrowFunctionExpression' || cb.async) return false
     if (cb.body?.type === 'BlockStatement') return false // only concise arrows
     const body = unwrapTypeLayers(cb.body)
     if (body.type !== 'JSXElement') return false
@@ -2911,8 +3272,7 @@ export function transformJSX_JS(
 
   /** The `ssrNsPath` code for a namespace-changing tag (ASCII case-insensitive, as the tokenizer is). */
   function ssrNsCode(tag: string): string {
-    const t = tag.toLowerCase()
-    return t === 'svg' ? 's' : t === 'math' ? 'm' : t === 'foreignobject' ? 'f' : ''
+    return SSR_NS_CODES.get(tag.toLowerCase()) ?? ''
   }
 
   /** Emit a SOLE expression child as `_escSole(expr)` — `_esc` minus the
@@ -2988,11 +3348,20 @@ export function transformJSX_JS(
    * the virtual-list `jump` (23 rows remounted): 1.14–1.39× behind react-virtual
    * → tie / 1.21× ahead. The SSR and h() emits are unchanged: a static mix
    * already serializes to one marker-free text run there.
+   *
+   * `take` gets each PLAIN part: the accessor of a late element runs after the code
+   * that follows the JSX, so a plain value is handed to it, like one that is a child
+   * of its own. A live part, also one that mixes both, is read in the accessor.
    */
-  function fuseTextChildren(el: N, allowStatic = false, probe = false): string | null {
+  function fuseTextChildren(
+    el: N,
+    allowStatic = false,
+    probe = false,
+    take: (text: string, expr: N) => string = (text) => text,
+  ): string | null {
     const kids = jsxChildren(el)
     if (kids.length < 2) return null
-    type Part = { lit: string } | { expr: string }
+    type Part = { lit: string } | { expr: string; plain: N | null }
     const parts: Part[] = []
     const pushLit = (t: string): void => {
       if (t === '') return
@@ -3058,7 +3427,7 @@ export function transformJSX_JS(
       if (!reactive && IDENT_RE.test(text) && elementVars.has(text)) return null
       if (isJsxHelperCall(u)) return null
       if (containsJSXInExpr(u)) return null
-      parts.push({ expr: text })
+      parts.push({ expr: text, plain: reactive ? null : u })
       spans.push({ start: u.start as number, end: u.end as number, reactive })
       if (reactive) anyReactive = true
     }
@@ -3074,7 +3443,9 @@ export function transformJSX_JS(
     }
     needsFuseImport = true
 
-    return `_fuse(${parts.map((p) => ('lit' in p ? ssrStaticLit(p.lit) : p.expr)).join(', ')})`
+    const text = (p: Part) => ('lit' in p ? ssrStaticLit(p.lit) : p.plain === null ? p.expr : take(p.expr, p.plain))
+
+    return `_fuse(${parts.map(text).join(', ')})`
   }
 
   /** Serialize one expression child. Returns false to bail the element. */
@@ -3350,16 +3721,14 @@ export function transformJSX_JS(
       else return false
     }
     if (!eachExpr || !byExpr) return false
-    const kids = jsxChildren(el).filter(
-      (c: N) => !(c.type === 'JSXText' && !cleanJsxText(c.value ?? c.raw ?? '')),
-    )
+    const kids = meaningfulChildren(el)
     if (kids.length !== 1) return false
     const holder = kids[0]!
     if (holder.type !== 'JSXExpressionContainer') return false
     const rawCb = holder.expression
     if (!rawCb || rawCb.type === 'JSXEmptyExpression') return false
     const cb = unwrapTypeLayers(rawCb)
-    if (cb.type !== 'ArrowFunctionExpression') return false
+    if (cb.type !== 'ArrowFunctionExpression' || cb.async) return false // as in a `.map`
     if (cb.body?.type === 'BlockStatement') return false
     const body = unwrapTypeLayers(cb.body)
     if (body.type !== 'JSXElement') return false
@@ -3467,7 +3836,7 @@ export function transformJSX_JS(
     if (tag === 'select' || tag === 'option') return false // PZ-09 complexity → bail
     // Raw-text content (`<style>`/`<script>`) is serialized by the runtime with
     // a raw-text-safe escape, not `escapeHtml` — bail so the bake can't drift.
-    if (RAW_TEXT_ELEMENTS.has(tag) && !selfClosing) return false
+    if (!selfClosing && contentNeedsH(tag, el)) return false
     // Duplicate plain attrs (JSX last-wins) — baking both is parser-first-wins.
     // Rare; bail to let the h() path dedupe.
     const seen = new Set<string>()
@@ -3569,7 +3938,7 @@ export function transformJSX_JS(
 
   function ssrCallText(buf: SsrBuf, mode: SsrMode): string {
     const staticsArr = buf.statics.map(ssrStaticLit).join(', ')
-    const holesArr = buf.holes.length > 0 ? `, ${buf.holes.join(', ')}` : ''
+    const holesArr = buf.holes.map((h) => `, ${h}`).join('')
     const fn = mode === 'recursed' ? '_ssr' : '_ssrItem'
     if (fn === '_ssrItem') needsSsrItemImport = true
 
@@ -3636,6 +4005,10 @@ export function transformJSX_JS(
     return `{ const ${temps}; return ${body} }`
   }
 
+  function isInJsx(parent: N | null): boolean {
+    return parent?.type === 'JSXElement' || parent?.type === 'JSXFragment'
+  }
+
   function trySsrTemplateEmit(node: N): boolean {
     if (wrappedJsxDepth > 0) return false
     // A KEYED root stays a JSX element, as the client compile keeps it on the
@@ -3663,108 +4036,73 @@ export function transformJSX_JS(
       ssrNsPath = outerNs
     }
     if (buf === null) return false
-    const start = node.start as number
-    const end = node.end as number
     const parent = findParent(node)
-    const needsBraces = parent && (parent.type === 'JSXElement' || parent.type === 'JSXFragment')
+    const needsBraces = isInJsx(parent)
 
-    const preserved = buf.holeSrc.filter((h): h is NonNullable<(typeof buf.holeSrc)[number]> => h !== null)
-    if (preserved.length === 0) {
-      let call = ssrCallText(buf, 'recursed')
-      if (buf.deferJsx) {
-        call = `_ssrDeferred(() => ${call})`
-        needsSsrDeferredImport = true
-      }
-      replacements.push({ start, end, text: braceTemplateChild(call, node, !!needsBraces) })
-      needsSsrImport = true
+    // As in 0.59: an element that holds a component is rendered where it is placed, and the
+    // only child of a component when that component shows it. Everything else is read where
+    // the JSX stands.
+    const preserved = buf.holeSrc.filter((h): h is SsrSourceHole => h !== null)
+    const isWhole = !buf.deferJsx && preserved.length === 0
+    const deferred = !isWhole || (needsBraces && buf.holes.length > 0 && isOnlyContent(node, parent!))
+    if (deferred) needsSsrDeferredImport = true
+    needsSsrImport = true
 
-      return true
-    }
+    // The call as pieces of text and the preserved ranges between them. All of it
+    // is one `_ssrDeferred(() => …)`: a hole is an argument, so it is evaluated
+    // where the call stands, which is too soon for one that renders a component
+    // (rendering pushes context). Deferring the CALL, not the hole, composes: a
+    // nested `_ssr` collapses into this one, so one function covers the subtree.
+    // See `DeferredHtml` in runtime-server.
+    let pieces: SsrPiece[] = [`_ssr([${buf.statics.map(ssrStaticLit).join(', ')}]`]
+    buf.holes.forEach((hole, i) => {
+      const src = buf.holeSrc[i]
+      if (src) pieces.push(`, ${src.open}`, src, ssrNsArg(src.ns) + src.close)
+      else pieces.push(`, ${hole}`)
+    })
+    pieces.push(')')
+    if (deferred) pieces = ['_ssrDeferred(() => ', ...pieces, ')']
+    if (needsBraces) pieces = ['{', ...pieces, '}']
 
-    // ── Bracketing emission (component children are PRESERVED source) ────────
-    //
-    // One replacement spanning the element would sit ON TOP of the child's own
-    // range, and replacements must be DISJOINT (MagicString's `update` throws
-    // on overlap). So emit the surrounding text as separate edits and leave
-    // each child's range alone; `walkNode` below then transforms it in place
-    // exactly as it would have on the h() path.
-    //
-    // Holes appear in document order, so `preserved` is ascending by `start`
-    // and the segments below tile the element left-to-right without overlap.
-    //
-    // The whole call is wrapped in `_ssrDeferred(() => …)`. A hole is an
-    // ordinary argument, so it is evaluated at the CALL SITE — fine for a hole
-    // that reads a value (h() reads it there too), fatal for one that RENDERS a
-    // component, because rendering pushes context and h() defers it. Wrapping
-    // the CALL rather than the hole is what makes it composable: a nested
-    // `_ssr` collapses into this same call, so one thunk covers the subtree and
-    // nothing has to propagate laziness through the runtime's concat helpers.
-    // See `DeferredHtml` in runtime-server for the 26-spec failure this avoids.
-    const staticsArr = buf.statics.map(ssrStaticLit).join(', ')
-    let hole = 0
-    /** Emit `, <generated hole>` for every hole up to (not including) `stop`. */
-    const generatedUpTo = (stop: number): string => {
-      let out = ''
-      for (; hole < stop; hole++) {
-        if (buf.holeSrc[hole] === null) out += `, ${buf.holes[hole]}`
-      }
-
-      return out
-    }
-    const indexOfHole = (h: (typeof preserved)[number]): number => buf.holeSrc.indexOf(h)
-
-    const firstIdx = indexOfHole(preserved[0]!)
-    needsSsrDeferredImport = true
-    let prefix = `_ssrDeferred(() => _ssr([${staticsArr}]${generatedUpTo(firstIdx)}, ${preserved[0]!.open}`
-    // Bracketed emission: the closing edit adds the matching `)}`/`}` — so the
-    // lazy wrap has to be spelled out here rather than routed through
-    // `braceTemplateChild`, which owns a whole self-contained call.
-    if (needsBraces) {
-      if (isSoleComponentChild(node)) {
-        needsLcImport = true
-        prefix = `{_lc(() => ${prefix}`
-      } else {
-        prefix = `{${prefix}`
+    // One replacement over the element would lie ON TOP of a preserved range, and
+    // replacements must be disjoint (MagicString's `update` throws on overlap). So
+    // the text goes around each range.
+    let text = ''
+    let from = node.start as number
+    for (const piece of pieces) {
+      if (typeof piece === 'string') text += piece
+      else {
+        // The range is an argument, so a comma expression gets its brackets back (see `sliceExpr`).
+        const [open, close] = piece.node.type === 'SequenceExpression' ? ['(', ')'] : ['', '']
+        replacements.push({ start: from, end: piece.start, text: text + open })
+        text = close
+        from = piece.end
       }
     }
-    replacements.push({ start, end: preserved[0]!.start, text: prefix })
-    hole = firstIdx + 1
+    replacements.push({ start: from, end: node.end as number, text })
 
-    for (let k = 1; k < preserved.length; k++) {
-      const idx = indexOfHole(preserved[k]!)
-      replacements.push({
-        start: preserved[k - 1]!.end,
-        end: preserved[k]!.start,
-        text: `${ssrNsArg(preserved[k - 1]!.ns)}${preserved[k - 1]!.close}${generatedUpTo(idx)}, ${preserved[k]!.open}`,
-      })
-      hole = idx + 1
-    }
+    walkPreservedHoles(preserved)
 
-    // Two closers for the call + one for the `_ssrDeferred(() => …)` wrap.
-    const last = preserved[preserved.length - 1]!
-    let suffix = `${ssrNsArg(last.ns)}${last.close}${generatedUpTo(buf.holes.length)}))`
-    if (needsBraces) suffix = isSoleComponentChild(node) ? `${suffix})}` : `${suffix}}`
-    replacements.push({ start: preserved[preserved.length - 1]!.end, end, text: suffix })
+    return true
+  }
 
-    // The preserved subtrees are NOT covered by any replacement above, so they
-    // still need their normal visit — reactive props, nested templates, signal
-    // auto-call. This is the whole point of preserving rather than re-emitting.
-    for (const p of preserved) {
+  /**
+   * The preserved subtrees still need their normal visit: reactive props, nested
+   * templates, signal auto-call. That is the point of preserving the source.
+   */
+  function walkPreservedHoles(preserved: SsrSourceHole[]): void {
+    for (const src of preserved) {
       const prevClient = ssrClient
       const prevOwner = ssrOwner
-      ssrClient = p.client
+      ssrClient = src.client
       ssrOwner = null
       try {
-        walkUnslicedExpr(p.node)
+        walkUnslicedExpr(src.node)
       } finally {
         ssrClient = prevClient
         ssrOwner = prevOwner
       }
     }
-
-    needsSsrImport = true
-
-    return true
   }
 
   function checkForWarnings(node: N): void {
@@ -3784,8 +4122,22 @@ export function transformJSX_JS(
   }
 
   /**
-   * Wrap component-JSX spread arguments with `_wrapSpread(...)` so
-   * getter-shaped reactive props survive esbuild's JS-level spread emit.
+   * A spread whose ARGUMENT reads something live (`{...getInputProps()}`): the
+   * object it yields can change its names, not only its values.
+   */
+  function isLiveSpread(attr: N): boolean {
+    return attr.type === 'JSXSpreadAttribute' && !!attr.argument && !isWrapped(attr.argument) && isDynamic(attr.argument)
+  }
+
+  /** Is a spread argument the output of an earlier compile already? */
+  function isWrapped(arg: N): boolean {
+    return arg.type === 'CallExpression' && arg.callee?.type === 'Identifier' && arg.callee.name === '_wrapSpread'
+  }
+
+  /**
+   * Wrap a spread argument with `_wrapSpread(...)` so getter-shaped reactive
+   * props survive esbuild's JS-level spread emit, on a component and on an
+   * element that keeps the h() path alike.
    *
    * esbuild compiles `<Comp {...source}>` to `jsx(Comp, { ...source })`.
    * The JS spread fires every getter on `source` and stores the resolved
@@ -3798,57 +4150,37 @@ export function transformJSX_JS(
    * `makeReactiveProps` step converts them back to getters on the
    * component's props object — preserving the live signal subscription.
    *
-   * Lowercase tags (DOM elements) go through the template path's
-   * `_applyProps` which already handles spread reactively — no need to
-   * wrap there.
+   * An element takes plain accessors instead of branded ones, so its spread
+   * passes `1` (see `_wrapSpread`): an attribute that reaches it through a
+   * spread is live exactly as the same attribute written by name. A template
+   * root's spread does not come here (`_applyProps` reads the getters).
    */
-  function handleJsxSpreadAttribute(attr: N, parentElement: N): void {
+  function handleJsxSpreadAttribute(attr: N, parentElement: N, live: number): void {
     const arg = attr.argument
     if (!arg) return
-    const isComponent = isComponentElement(parentElement)
+    // Skip already-wrapped sources (idempotent compilation guard).
+    const wrap = !isWrapped(arg)
+    if (wrap && live < 0) needsWrapSpreadImport = true
+    const start = (live < 0 ? arg : attr).start as number
+    const end = (live < 0 ? arg : attr).end as number
+    const open = live < 0 ? '_wrapSpread(' : `_spread${live}={() => (`
+    const wrapEnd = isComponentElement(parentElement) ? ')' : ', 1)'
+    const close = live < 0 ? wrapEnd : ')}'
     // A spread argument that BUILDS JSX (`{...{ render: () => <For each={items}
     // />}}`) gets the attribute rules per property (`walkSpreadArg`) instead
     // of one slice, on a component and a DOM element alike (#4797).
     if (containsJsx(arg)) {
-      const wrapped =
-        isComponent &&
-        !(arg.type === 'CallExpression' && arg.callee?.type === 'Identifier' && arg.callee.name === '_wrapSpread')
-      if (wrapped) {
-        replacements.push({ start: arg.start as number, end: arg.start as number, text: '_wrapSpread(' })
-        needsWrapSpreadImport = true
-      }
+      if (wrap) replacements.push({ start, end: arg.start as number, text: open })
       walkSpreadArg(arg)
-      if (wrapped) replacements.push({ start: arg.end as number, end: arg.end as number, text: ')' })
-
-      return
+      if (wrap) replacements.push({ start: arg.end as number, end, text: close })
+    } else if (wrap) {
+      // Sliced as the template path slices it (`_applyProps(el, sliceExpr(arg))`):
+      // signals auto-called (a bare signal property of an element's spread stays
+      // bare, `isBareDomSpreadValue`), prop-derived consts inlined. Left
+      // verbatim, a handler in it set the signal to its own source text
+      // (`count.set(count + 1)`) and a prop-derived const read its setup value.
+      replacements.push({ start, end, text: open + sliceExpr(arg) + close })
     }
-    if (!isComponent) {
-      // A DOM element's spread on the h() path is sliced exactly as the
-      // template path slices it (`_applyProps(el, sliceExpr(arg))`): signals
-      // auto-called (a bare signal property stays bare, `isBareDomSpreadValue`),
-      // prop-derived consts inlined. Left verbatim, a handler in it set the
-      // signal to its own source text (`count.set(count + 1)`) and a
-      // prop-derived const read its setup value. (A spread that builds JSX is
-      // walked above.)
-      const sliced = sliceExpr(arg)
-      if (sliced !== code.slice(arg.start as number, arg.end as number)) {
-        replacements.push({ start: arg.start as number, end: arg.end as number, text: sliced })
-      }
-
-      return
-    }
-    // Skip already-wrapped sources (idempotent compilation guard).
-    if (
-      arg.type === 'CallExpression' &&
-      arg.callee?.type === 'Identifier' &&
-      arg.callee.name === '_wrapSpread'
-    )
-      return
-    const start = arg.start as number
-    const end = arg.end as number
-    const sliced = sliceExpr(arg)
-    replacements.push({ start, end, text: `_wrapSpread(${sliced})` })
-    needsWrapSpreadImport = true
   }
 
   /**
@@ -4051,11 +4383,7 @@ export function transformJSX_JS(
 
   /** Would the client's `tryTemplateEmit` lower this element to a template root? */
   function clientTemplatesRoot(el: N): boolean {
-    if (isSelfClosing(el) || wrappedJsxDepth > 0) return false
-    if (clientTplComponents && templateAbsorbsComponent(el) && templateMountIsEagerlyOrdered(el)) {
-      return false
-    }
-
+    if (isSelfClosing(el) || wrappedJsxDepth > 0 || holdsSeenComponent(el)) return false
     return templateElementCount(el, true, clientTplComponents) >= 1
   }
 
@@ -4137,6 +4465,21 @@ export function transformJSX_JS(
   }
 
   /**
+   * The namespace bits of a template rooted at `node`. A tag HTML shares with
+   * SVG gets its namespace from the parent it is inserted into, which the
+   * compiler does not guess: the template is placed (`TPL_PLACED`). Content the
+   * parser moves out of SVG (`<a><span>`) makes it HTML: the count, taken as if
+   * the root were in SVG content, refuses exactly that. Mirrors `root_flag` in
+   * lib.rs.
+   */
+  function rootFlag(node: N): number {
+    const tag = jsxTagName(node)
+    if (!SHARED_TAGS.has(tag)) return foreignRootFlag(tag)
+
+    return templateElementCount(node, true, tplComponentChildren, true) < 0 ? 0 : TPL_PLACED
+  }
+
+  /**
    * Is `el` (the element or fragment holding a hole) inside SVG or MathML
    * content, as far as its JSX ancestry shows? A walked hole turns each element
    * it builds into a template ROOT, which `_tpl` parses standalone and
@@ -4148,7 +4491,7 @@ export function transformJSX_JS(
    * `MATHML_ROOT_TAGS`) enter foreign content. The chain runs through elements
    * (components included) and fragments up to the first non-JSX parent;
    * `foreignObject` returns to HTML. Mirrored by
-   * `collect_foreign_holes` in the Rust backend.
+   * `collect_foreign_content` in the Rust backend.
    */
   function inForeignContent(el: N | undefined): boolean {
     for (let n = el; n; n = findParent(n)) {
@@ -4453,21 +4796,6 @@ export function transformJSX_JS(
     return isNeverFunctionNode(n)
   }
 
-  function unwrapTypeLayers(expr: N): N {
-    let cur: N = expr
-    while (
-      cur.type === 'TSAsExpression' ||
-      cur.type === 'TSSatisfiesExpression' ||
-      cur.type === 'TSNonNullExpression' ||
-      cur.type === 'TSTypeAssertion' ||
-      cur.type === 'ParenthesizedExpression'
-    ) {
-      cur = cur.expression
-    }
-
-    return cur
-  }
-
   // ── Prop-derived variable tracking (collected during the single walk) ─────
   const propsNames = new Set<string>()
   const propDerivedVars = new Map<string, { start: number; end: number }>()
@@ -4696,7 +5024,7 @@ export function transformJSX_JS(
   function findShadowingJsxFnNames(node: N): string[] {
     const shadows: string[] = []
     for (const { name, init } of collectFunctionBindings(node)) {
-      if (jsxFnVars.has(name) && !(init && isJsxFnInit(init))) shadows.push(name)
+      if (isActiveJsxFn(name) && !(init && isJsxFnInit(init))) shadows.push(name)
     }
 
     return shadows
@@ -4786,12 +5114,13 @@ export function transformJSX_JS(
   /**
    * Find variable declarations and parameters in a function that shadow
    * signal names. A same-named re-declaration that is ITSELF `signal(...)`
-   * is not a shadow.
+   * is not a shadow, nor is a name that an outer function shadows already:
+   * the caller un-shadows what it gets here, and that one is still in its scope.
    */
   function findShadowingNames(node: N): string[] {
     const shadows: string[] = []
     for (const { name, init } of collectFunctionBindings(node)) {
-      if (signalVars.has(name) && !(init && isSignalCall(init))) shadows.push(name)
+      if (isActiveSignal(name) && !(init && isSignalCall(init))) shadows.push(name)
     }
 
     return shadows
@@ -4906,7 +5235,7 @@ export function transformJSX_JS(
       } else if (mintsStateHere(node)) {
         return true
       }
-      const kidsInvocable = TYPE_LAYER_NODE_TYPES.has(t) ? invocable : t === 'CallExpression'
+      const kidsInvocable = TYPE_LAYERS.has(t) ? invocable : t === 'CallExpression'
       for (const kid of childrenMap.get(node) ?? []) {
         if (visit(kid, kidsInvocable)) return true
       }
@@ -5312,44 +5641,16 @@ export function transformJSX_JS(
       const t = node.type
       const out: string[] = []
       if (t === 'ArrowFunctionExpression' || t === 'FunctionExpression' || t === 'FunctionDeclaration') {
-        for (const p of node.params ?? []) patternBindingNames(p, out)
+        for (const p of node.params ?? []) collectPatternNames(p, out)
         if (node.id?.type === 'Identifier') out.push(node.id.name)
       } else if (t === 'ClassExpression' || t === 'ClassDeclaration') {
         if (node.id?.type === 'Identifier') out.push(node.id.name)
       } else if (t === 'VariableDeclarator') {
-        patternBindingNames(node.id, out)
+        collectPatternNames(node.id, out)
       } else if (t === 'CatchClause') {
-        patternBindingNames(node.param, out)
+        collectPatternNames(node.param, out)
       }
       for (const n of out) spanBound.add(n)
-    }
-
-    /** Collect identifier names bound by a pattern (params / declarators). */
-    function patternBindingNames(p: N, out: string[]): void {
-      if (!p) return
-      switch (p.type) {
-        case 'Identifier':
-          out.push(p.name)
-          break
-        case 'ObjectPattern':
-          for (const pr of p.properties ?? []) {
-            if (pr.type === 'RestElement') patternBindingNames(pr.argument, out)
-            else patternBindingNames(pr.value ?? pr.key, out)
-          }
-          break
-        case 'ArrayPattern':
-          for (const el of p.elements ?? []) patternBindingNames(el, out)
-          break
-        case 'AssignmentPattern':
-          patternBindingNames(p.left, out)
-          break
-        case 'RestElement':
-          patternBindingNames(p.argument, out)
-          break
-        case 'TSParameterProperty':
-          patternBindingNames(p.parameter, out)
-          break
-      }
     }
 
     /**
@@ -5368,23 +5669,21 @@ export function transformJSX_JS(
             const span = propDerivedVars.get(d.id.name)!
             if (d.init && (d.init.start as number) === span.start) continue
           }
-          patternBindingNames(d.id, out)
+          collectPatternNames(d.id, out)
         }
       }
-      if (
-        t === 'ArrowFunctionExpression' ||
-        t === 'FunctionExpression' ||
-        t === 'FunctionDeclaration'
-      ) {
-        for (const p of node.params ?? []) patternBindingNames(p, out)
+      if (FUNCTION_NODE_TYPES.has(t) || t === 'ClassExpression') {
+        collectOwnNames(node, out)
       } else if (t === 'CatchClause') {
-        patternBindingNames(node.param, out)
+        collectPatternNames(node.param, out)
       } else if (t === 'ForStatement') {
         if (node.init?.type === 'VariableDeclaration') declNames(node.init)
       } else if (t === 'ForInStatement' || t === 'ForOfStatement') {
         if (node.left?.type === 'VariableDeclaration') declNames(node.left)
-      } else if (t === 'BlockStatement' || t === 'Program' || t === 'StaticBlock') {
-        const stmts = node.body ?? node.statements
+      } else if (t === 'BlockStatement' || t === 'Program' || t === 'StaticBlock' || t === 'SwitchStatement') {
+        collectBodyVars(node, out)
+        // All cases of a `switch` are one scope.
+        const stmts = t === 'SwitchStatement' ? node.cases.flatMap((c: N) => c.consequent) : (node.body ?? node.statements)
         if (Array.isArray(stmts)) {
           for (const s of stmts) {
             if (s.type === 'VariableDeclaration') declNames(s)
@@ -5406,19 +5705,15 @@ export function transformJSX_JS(
     function findIdents(node: N, parent: N | null): void {
       const nodeStart = node.start as number
       const nodeEnd = node.end as number
-      if (nodeStart >= endOffset || nodeEnd <= baseOffset) return
+      if (nodeStart >= endOffset || nodeEnd <= baseOffset || TYPE_DECLARATIONS.has(node.type)) return
       if (
         node.type === 'Identifier' &&
         propDerivedVars.has(node.name) &&
         !shadowed.has(node.name)
       ) {
         if (parent) {
-          if (parent.type === 'MemberExpression' && parent.property === node && !parent.computed) {
-            /* skip */
-          } else if (parent.type === 'VariableDeclarator' && parent.id === node) {
-            /* skip */
-          } else if (parent.type === 'Property' && parent.key === node && !parent.computed) {
-            /* skip */
+          if (parent.id === node || parent.label === node || (!parent.computed && (parent.property === node || parent.key === node))) {
+            /* A name only: a declaration, a label, a property, a key. */
           } else if (parent.type === 'Property' && parent.shorthand) {
             // Shorthand object property `{ color }` whose value is a
             // prop-derived const. The identifier is BOTH key and value, so a
@@ -5452,9 +5747,14 @@ export function transformJSX_JS(
       // component's own alias (#3815).
       const inSpan = nodeStart >= baseOffset && nodeEnd <= endOffset
       if (inSpan) collectSpanBindings(node)
+      // The value a `switch` compares is read outside of the scope of its cases.
+      const outside = node.type === 'SwitchStatement' ? node.discriminant : null
+      if (outside) findIdents(outside, node)
       const introduced = inSpan ? scopeBoundPropDerived(node).filter((n) => !shadowed.has(n)) : []
       for (const n of introduced) shadowed.add(n)
-      forEachChildFast(node, (child) => findIdents(child, node))
+      forEachChildFast(node, (child) => {
+        if (child !== outside) findIdents(child, node)
+      })
       for (const n of introduced) shadowed.delete(n)
     }
     findIdents(program, null)
@@ -5527,8 +5827,8 @@ export function transformJSX_JS(
    * builds (`_rp(() => …)`, `() => …` children and attributes, `_tpl` bind
    * callbacks, `_fuse`, `_ssrDeferred`), because a non-async arrow cannot hold
    * an `await` and re-running it would repeat the side effect. `isDynamic` says
-   * "not reactive" for it, and the template / text-fusion / SSR-template paths
-   * bail on it (#5006). Signal reads inside it are read once. Mirrors
+   * "not reactive" for it, and the template / text-fusion / SSR-template /
+   * `_liveSpread` paths bail on it (#5006). Signal reads inside it are read once. Mirrors
    * `contains_suspension` in native/src/lib.rs.
    */
   function containsSuspension(node: N): boolean {
@@ -5595,6 +5895,41 @@ export function transformJSX_JS(
     return false
   }
 
+  let builtInCalls: BuiltInCalls | null = null
+
+  /**
+   * `trail.join('/')` on an array of the file, in an attribute or a child of a DOM
+   * element: a plain value (see `built-in-calls.ts`). A prop or a child of a
+   * component stays an accessor, which the component may read later. On the server a call is
+   * read when the page is rendered, so one that is read earlier would miss what a function
+   * in front of it changes: `{add()} {names.join()}`.
+   */
+  function isPlainMethodCall(node: N): boolean {
+    let p = findParent(node)
+    while (p && p.type !== 'JSXExpressionContainer') {
+      if (FUNCTION_NODE_TYPES.has(p.type) || p.type === 'JSXSpreadAttribute') return false
+      p = findParent(p)
+    }
+    let holder = p && findParent(p)
+    if (holder?.type === 'JSXAttribute') holder = findParent(findParent(holder)!)
+    const name = holder?.type === 'JSXElement' ? holder.openingElement.name : null
+    if (name?.type !== 'JSXIdentifier' || isComponentTag(name.name)) return false
+
+    if (!(builtInCalls ??= new BuiltInCalls(program, forEachChildFast)).has(node)) return false
+
+    return !ssr || !variables().isChangedElsewhere(node)
+  }
+
+  /** A call that makes no binding, whatever is around it. */
+  function isPlainCall(node: N): boolean {
+    return isGlobalPureStaticCall(node) || (isPureCoercionCall(node) && globalIntact(node.callee.name)) || isPlainMethodCall(node)
+  }
+
+  /** Is there a call in `n` that was a live one in 0.59, `title={names.join()}`? */
+  function callsPlainMethod(n: N): boolean {
+    return (n.type === 'CallExpression' && isPlainMethodCall(n)) || parts(n, forEachChildFast).some(callsPlainMethod)
+  }
+
   function _isDynamicImpl(node: N): boolean {
     // An update (`x++`) is always dynamic, and a class expression runs user
     // code where it is written (static blocks, initializers, computed keys):
@@ -5613,7 +5948,7 @@ export function transformJSX_JS(
         //   String(count())       → arg contains a signal call → dynamic
         //   String(props.x)       → arg accesses props → dynamic
         // No early `return true` here.
-      } else {
+      } else if (!isPlainMethodCall(node)) {
         return true
       }
     }
@@ -5847,13 +6182,17 @@ export function transformJSX_JS(
       case 'FunctionDeclaration':
       case 'FunctionExpression':
       case 'ArrowFunctionExpression':
-        for (const p of node.params ?? []) collectPatternNames(p, names)
+      case 'ClassExpression':
+        collectOwnNames(node, names)
         break
       case 'CatchClause':
         collectPatternNames(node.param, names)
         break
       case 'BlockStatement':
       case 'StaticBlock':
+        collectBodyVars(node, names)
+        stmtNames(node.body)
+        break
       // A `namespace` / `module` body is a lexical scope: a `const s =
       // signal()` declared in it is not in scope after it (Rust: the
       // `visit_ts_module_block` override).
@@ -6034,6 +6373,32 @@ export function transformJSX_JS(
     if (scopeJsxFnShadows) for (const name of scopeJsxFnShadows) shadowedJsxFns.delete(name)
   }
 
+  /** Hand the element to what makes it: `_lateNode` at its mount, `_liveSpread` with its live spreads. */
+  function wrapMade(node: N, live: boolean): void {
+    const takes = lateNodeTakes(node)
+    if (!live && !takes) return
+
+    const braces = bracesForParent(node, findParent(node))
+    let open = braces ? '{' : ''
+    let close = ''
+    if (takes) {
+      domHelpers.add('_lateNode')
+      const names = takes.join(', ')
+      open += `${names && `((${names}) => `}_lateNode(() => `
+      close = `)${names && `)(${names})`}`
+    }
+    if (live) {
+      const helper = jsxTagName(node).includes('-') ? '_customSpread' : '_liveSpread'
+      domHelpers.add(helper)
+      open += `${helper}(`
+      close = `)${close}`
+    }
+    const start = node.start as number
+    const end = node.end as number
+    replacements.push({ start, end: start, text: open })
+    replacements.push({ start: end, end, text: braces ? `${close}}` : close })
+  }
+
   function walkJsxElement(node: N): void {
     if (tryRocketstyleCollapse(node)) {
       // Collapsed to _rsCollapse — children are baked into the SSR-
@@ -6051,15 +6416,31 @@ export function transformJSX_JS(
       return
     }
     checkForWarnings(node)
+    // An element with a live spread is handed to `_liveSpread`, which reads
+    // every spread again when a source changes. A spread keeps its place among
+    // the attributes under the name `_spreadN`, so the last write of a name
+    // still decides; of a name written twice only the last is kept. The server
+    // renders once and wraps the object it gets. So does an element that holds an
+    // `await` or `yield`: `_liveSpread` reads the spreads when the element is
+    // made, which is after it, and a hook in them (`{...useField()}`) would have
+    // lost its component.
+    const attrs = jsxAttrs(node)
+    const live =
+      !ssr && !isComponentElement(node) && attrs.some(isLiveSpread) && !elementContainsSuspension(node, false)
+    wrapMade(node, live)
     // A templated element's attributes are sliced into the client bind as
     // raw source: nothing inside them is a client template.
     const attrClient = ssrClient
     if (ssrClient === SSR_CLIENT_IN) ssrClient = SSR_CLIENT_RAW
     try {
-      for (const attr of jsxAttrs(node)) {
-        if (attr.type === 'JSXAttribute') handleJsxAttribute(attr, node)
-        else if (attr.type === 'JSXSpreadAttribute') handleJsxSpreadAttribute(attr, node)
-      }
+      attrs.forEach((attr, i) => {
+        if (attr.type === 'JSXSpreadAttribute') handleJsxSpreadAttribute(attr, node, live ? i : -1)
+        else if (
+          live && attrs.some((later, j) => j > i && later.name && jsxAttrName(later) === jsxAttrName(attr))
+        )
+          replacements.push({ start: attr.start as number, end: attr.end as number, text: '' })
+        else handleJsxAttribute(attr, node)
+      })
     } finally {
       ssrClient = attrClient
     }
@@ -6068,12 +6449,24 @@ export function transformJSX_JS(
     // (byte-identical to the `_ssr` emit) and hydration adopts the one text.
     // DOM elements only — a component's children are its props.
     const hTag = jsxTagName(node)
-    const fusedH = hTag !== '' && isLowerCase(hTag) && !isSelfClosing(node) ? fuseTextChildren(node) : null
+    // In the browser, plain parts can be taken where the JSX stands. The server reads all of
+    // them when it renders the element.
+    const args: string[] = []
+    const take = (text: string, expr: N): string => {
+      const as = ssr || isMountedAtOnce(node) ? null : takeAs(expr, node)
+      if (as === null) return text
+      const { arg, use } = handed(text, as, args.length)
+      args.push(arg)
+
+      return use
+    }
+    const fusedH =
+      hTag !== '' && isLowerCase(hTag) && !isSelfClosing(node) ? fuseTextChildren(node, false, false, take) : null
     if (fusedH !== null) {
       replacements.push({
         start: node.openingElement.end as number,
         end: node.closingElement.start as number,
-        text: `{() => ${fusedH}}`,
+        text: `{${args.length === 0 ? `() => ${fusedH}` : handOver(`() => ${fusedH}`, args)}}`,
       })
 
       return
@@ -6087,8 +6480,23 @@ export function transformJSX_JS(
 
   walkNode(program)
 
-  const needsSelectWait = hasSelectValue && !ssr
-  if (replacements.length === 0 && hoists.length === 0 && !needsSelectWait) {
+  // After the walk: it asks what is live, and before the walk no props or signals are
+  // known. `isDynamic` would keep that wrong answer for the walk.
+  if (/\b(?:let|var|const)\s/.test(code)) {
+    const found: ReadOnce[] = []
+    const search = (node: N): void => {
+      if (FUNCTION_NODE_TYPES.has(node.type) && isCapitalizedComponent(node, findParent(node) ?? undefined)) {
+        found.push(...findReadOnce(node, forEachChildFast, isPlainCall, isReadWhenBuilt, templateBuiltAt))
+      }
+      forEachChildFast(node, search)
+    }
+    search(program)
+    found.sort((a, b) => (a.read.start as number) - (b.read.start as number))
+    for (const it of found) warn(it.read, readOnceMessage(it, locate(it.write).line), it.code)
+  }
+
+  const controlHooks = ssr ? [] : [...(hasSelectValue ? ['trackSelectOptions'] : []), ...(hasInputLimits ? ['trackInputLimits'] : [])]
+  if (replacements.length === 0 && hoists.length === 0 && controlHooks.length === 0) {
     return collectLens ? { code, warnings, reactivityLens } : { code, warnings }
   }
 
@@ -6119,39 +6527,12 @@ export function transformJSX_JS(
     preamble = hoists.map((h) => `const ${h.name} = /*@__PURE__*/ ${h.text};\n`).join('') + preamble
   }
 
-  if (needsSelectWait) {
-    preamble = `import { _selectWait } from "@pyreon/runtime-dom";\n_selectWait();\n` + preamble
+  // Under a name of their own: an app may import the public one itself.
+  for (const hook of controlHooks) {
+    preamble = `import { ${hook} as _$${hook} } from "@pyreon/runtime-dom";\n_$${hook}();\n` + preamble
   }
 
-  if (needsTplImport) {
-    const runtimeDomImports = ['_tpl']
-    if (needsBindDirectImportGlobal) runtimeDomImports.push('_bindDirect')
-    if (needsBindTextImportGlobal) runtimeDomImports.push('_bindText')
-    if (needsBindPropImportGlobal) runtimeDomImports.push('_bindProp')
-    if (needsApplyPropsImportGlobal) runtimeDomImports.push('_applyProps')
-    if (needsBindSpreadImportGlobal) runtimeDomImports.push('_bindSpread')
-    if (needsMountSlotImportGlobal) runtimeDomImports.push('_mountSlot')
-    if (needsCondImportGlobal) runtimeDomImports.push('_cond')
-    if (needsTextSlotImportGlobal) runtimeDomImports.push('_textSlot')
-    if (needsMountComponentImportGlobal) runtimeDomImports.push('_mountChild')
-    if (needsBindPolyImportGlobal) runtimeDomImports.push('bindPolymorphicText')
-    if (needsSetChildImportGlobal) runtimeDomImports.push('_setChild')
-    if (needsSetChildAtImportGlobal) runtimeDomImports.push('_setChildAt')
-    if (needsSetStyleImportGlobal) runtimeDomImports.push('_setStyle')
-    if (needsSetStyleOnceImportGlobal) runtimeDomImports.push('_setStyleOnce')
-    if (needsSetClassImportGlobal) runtimeDomImports.push('_setClass')
-    if (needsSetAttrImportGlobal) runtimeDomImports.push('_setAttr')
-    if (needsSetValueImportGlobal) runtimeDomImports.push('_setValue')
-    if (needsSetPropImportGlobal) runtimeDomImports.push('_setProp')
-    if (needsSetPropStaticImportGlobal) runtimeDomImports.push('_setPropStatic')
-    if (needsSetAttrStaticImportGlobal) runtimeDomImports.push('_setAttrStatic')
-    if (needsSetClassStaticImportGlobal) runtimeDomImports.push('_setClassStatic')
-    if (needsSetHtmlStaticImportGlobal) runtimeDomImports.push('_setHtmlStatic')
-    if (needsSetHtmlImportGlobal) runtimeDomImports.push('_setHtml')
-    if (needsSetTextImportGlobal) runtimeDomImports.push('_setText')
-    if (needsRefImportGlobal) runtimeDomImports.push('_ref')
-    for (const name of ['_dispose2', '_dispose3', '_dispose4', '_disposeN'])
-      if (disposeHelpersGlobal.has(name)) runtimeDomImports.push(name)
+  if (domHelpers.size > 0) {
     const reactivitySpecs = [
       ...(needsBindImportGlobal ? ['_bind'] : []),
       ...(needsRenderEffectImportGlobal ? ['renderEffect'] : []),
@@ -6161,7 +6542,7 @@ export function transformJSX_JS(
         ? `\nimport { ${reactivitySpecs.join(', ')} } from "@pyreon/reactivity";`
         : ''
     preamble =
-      `import { ${runtimeDomImports.join(', ')} } from "@pyreon/runtime-dom";${reactivityImports}\n` +
+      `import { ${DOM_HELPERS.filter((name) => domHelpers.has(name)).join(', ')} } from "@pyreon/runtime-dom";${reactivityImports}\n` +
       preamble
   }
 
@@ -6182,14 +6563,13 @@ export function transformJSX_JS(
     preamble = `import { ${ssrImports.join(', ')} } from "@pyreon/runtime-server";\n` + preamble
   }
 
-  if (needsRpImport || needsRpdImport || needsPkImport || needsPpImport || needsLcImport || needsFuseImport || needsSlotImport || needsWrapSpreadImport || needsCxImportGlobal) {
+  if (needsRpImport || needsRpdImport || needsPkImport || needsPpImport || needsFuseImport || needsSlotImport || needsWrapSpreadImport || needsCxImportGlobal) {
     const coreImports: string[] = []
     // Alias to an internal name — `cx` is a PUBLIC export users import
     // directly (e.g. a hand-written component that also uses `class={…}`),
     // so injecting a bare `cx` import would collide ("already declared").
     if (needsCxImportGlobal) coreImports.push('cx as _cx')
     if (needsFuseImport) coreImports.push('_fuse')
-    if (needsLcImport) coreImports.push('_lc')
     if (needsPkImport) coreImports.push('_pk')
     if (needsPpImport) coreImports.push('_pp')
     if (needsRpImport) coreImports.push('_rp')
@@ -6223,7 +6603,8 @@ export function transformJSX_JS(
     preamble =
       `import { ${rdImports.join(', ')} } from "${rd}";\n` +
       `import { sheet as __rsSheet } from "${st}";\n` +
-      `import { ${cfg.mode.name} as __pyrMode } from "${cfg.mode.source}";\n` +
+      `import { useContext as __pyrCtx } from "@pyreon/core";\n` +
+      `import { ${cfg.modeContext.name} as __pyrUi } from "${cfg.modeContext.source}";\n` +
       `${inj}\n` +
       preamble
   }
@@ -6238,8 +6619,8 @@ export function transformJSX_JS(
   }) as unknown as GeneratedSourceMap
 
   return collectLens
-    ? { code: output, usesTemplates: needsTplImport, warnings, map, reactivityLens }
-    : { code: output, usesTemplates: needsTplImport, warnings, map }
+    ? { code: output, usesTemplates: domHelpers.has('_tpl'), warnings, map, reactivityLens }
+    : { code: output, usesTemplates: domHelpers.has('_tpl'), warnings, map }
 
   // ── Template emission helpers ─────────────────────────────────────────────
 
@@ -6257,58 +6638,69 @@ export function transformJSX_JS(
     return !!e && e.type !== 'JSXEmptyExpression' && containsJsx(e)
   }
 
+  /** Does this attribute, whatever is around it, keep the element on the h() path? */
+  function isBailAttr(attr: N, isRoot: boolean): boolean {
+    // A NAMESPACED name (`xlink:href`) is NOT a bail any more: every reader in
+    // this emitter goes through `jsxAttrName`, so the qualified name reaches
+    // the static bake, the dynamic `_setAttr` call and the prescan alike. The
+    // bail that stood here shipped as the safe half of the fix; it cost the
+    // element its template AND landed on an `h()` path that was itself wrong
+    // for the dynamic case (`setAttribute('xlink:href')` writes a NULL-namespace
+    // attribute, which an SVG `<use>` ignores — measured `bbox.width === 0` in
+    // Chromium). The namespace is now resolved in the runtime, so both paths
+    // agree; see `foreignAttrNamespace` in runtime-dom's props.ts.
+    const attrName = jsxAttrName(attr)
+    // An element that an earlier compile handed to `_liveSpread`.
+    if (attrName.startsWith('_spread')) return true
+    // KEYED ELEMENTS (see `templateKeyText`). A nested element's key has no
+    // reader — its parent is a DOM element, which never reconciles its
+    // children — so it is dropped, as SSR already drops it. A root's key
+    // rides on the item (`_tpl`'s fourth argument) when it can be emitted
+    // exactly; otherwise the element keeps the h() path.
+    if (attrName === 'key') return isRoot && templateKeyText(attr) === null
+
+    return TPL_PROPERTY_ONLY_ATTRS.has(attrName) || runtimeOnlyAttr(attr, attrName) || buildsDeclarativeJsx(attr, attrName)
+  }
+
+  /**
+   * Can a spread after this attribute not simply overwrite it? A `key` too: a spread
+   * may carry its own, and the JSX runtime's precedence between the two is not
+   * something a template reproduces.
+   */
+  function mayBind(attr: N): boolean {
+    const attrName = jsxAttrName(attr)
+
+    return attr.value?.type === 'JSXExpressionContainer' || attrName === 'style' || attrName === 'key'
+  }
+
   function hasBailAttr(node: N, isRoot = false): boolean {
     let sawSpread = false
-    let sawKey = false
+    // Something before the spread that the spread cannot simply overwrite.
+    let sawBinding = false
     for (const attr of jsxAttrs(node)) {
+      // JSX object semantics: the LAST write of a name is the only one
+      // (`<a {...p} rel="noopener">` ≡ `{...p, rel}`). A template bakes plain
+      // values into the HTML, then applies the spread, and a binding re-applies
+      // on every change. So an attribute AFTER a spread lost to a
+      // caller-controlled `p.rel`, and an attribute BEFORE it won on its next
+      // change (`title={s()}`, another spread), fired as well (a handler, a
+      // `ref`) or merged (`style`). The h() path spreads into one object and is
+      // correct by construction: bail to it. Only plain values may precede a
+      // spread; an expression can hold an accessor, which binds.
+      if (sawSpread) return true
       if (attr.type === 'JSXSpreadAttribute') {
         // A spread that builds JSX is walked on the h() path (#4797).
-        if (attr.argument && containsJsx(attr.argument)) return true
-        if (isRoot) {
-          sawSpread = true
-          continue
-        }
-
-        return true
-      }
-      if (attr.type !== 'JSXAttribute') continue
-      // A plain attribute AFTER a spread must win over the spread's key (JSX
-      // object semantics: `<a {...p} rel="noopener">` ≡ `{...p, rel}`). The
-      // template path bakes the static value into the HTML and only THEN
-      // applies the spread, and a dynamic spread re-applies on every change —
-      // so source order was inverted and a caller-controlled `p.rel` silently
-      // overrode the guard written to defeat it. The h() path spreads into one
-      // object and is correct by construction: bail to it.
-      if (sawSpread) return true
-      // A NAMESPACED name (`xlink:href`) is NOT a bail any more: every reader in
-      // this emitter goes through `jsxAttrName`, so the qualified name reaches
-      // the static bake, the dynamic `_setAttr` call and the prescan alike. The
-      // bail that stood here shipped as the safe half of the fix; it cost the
-      // element its template AND landed on an `h()` path that was itself wrong
-      // for the dynamic case (`setAttribute('xlink:href')` writes a NULL-namespace
-      // attribute, which an SVG `<use>` ignores — measured `bbox.width === 0` in
-      // Chromium). The namespace is now resolved in the runtime, so both paths
-      // agree; see `foreignAttrNamespace` in runtime-dom's props.ts.
-      const attrName = jsxAttrName(attr)
-      if (attrName === 'key') {
-        // KEYED ELEMENTS (see `templateKeyText`). A nested element's key has no
-        // reader — its parent is a DOM element, which never reconciles its
-        // children — so it is dropped, as SSR already drops it. A root's key
-        // rides on the item (`_tpl`'s fourth argument) when it can be emitted
-        // exactly; otherwise the element keeps the h() path.
-        if (isRoot && templateKeyText(attr) === null) return true
-        sawKey = isRoot
+        if (!isRoot || sawBinding || isLiveSpread(attr) || (attr.argument && containsJsx(attr.argument))) return true
+        sawSpread = true
         continue
       }
-      if (TPL_PROPERTY_ONLY_ATTRS.has(attrName)) return true
-      if (buildsDeclarativeJsx(attr, attrName)) return true
+      if (attr.type !== 'JSXAttribute') continue
+      if (isBailAttr(attr, isRoot)) return true
+      if (mayBind(attr)) sawBinding = true
     }
-    // A spread may carry its own `key`, and the JSX runtime's precedence
-    // between it and the written one is not something a template reproduces:
-    // a keyed root with any spread keeps the h() path.
-    if (sawKey && sawSpread) return true
+    // A spread's own `children` fill an element written without any.
 
-    return false
+    return sawSpread && meaningfulChildren(node).length === 0
   }
 
   /**
@@ -6326,7 +6718,7 @@ export function transformJSX_JS(
   function templateKeyText(attr: N): string | null {
     const v = attr.value
     if (!v) return null
-    if (v.type === 'StringLiteral' || (v.type === 'Literal' && typeof v.value === 'string')) {
+    if (isStringLiteral(v)) {
       const s = v.value as string
       return s.includes('&') ? null : escapeJsString(s)
     }
@@ -6349,6 +6741,32 @@ export function transformJSX_JS(
     }
 
     return text === null ? '' : `, ${text}`
+  }
+
+  /**
+   * `rootKeyArg` for a late element. The content of a component can be hidden until there is
+   * something to read, `<Show when={user}><p key={user().id}>`, so its key is a function that
+   * the item calls when somebody asks for the key. A counter is taken where the JSX stands.
+   */
+  function lateKeyArg(node: N): string {
+    const text = rootKeyArg(node)
+    const attr = jsxAttrs(node).findLast((a) => a.type === 'JSXAttribute' && jsxAttrName(a) === 'key')
+    const expr = attr?.value?.type === 'JSXExpressionContainer' ? attr.value.expression : null
+    if (!expr || expr.type === 'Identifier' || expr.type === 'Literal' || !isContentOfComponent(node)) return text
+    const names = changesVariable(expr) ? [] : variables().takeAs(expr, node, true)
+
+    return names?.length === 0 ? text : `, ${handed(text.slice(2), names, 0).arg}`
+  }
+
+  /** `key={n++}` */
+  function changesVariable(n: N): boolean {
+    if (n.type === 'UpdateExpression' || n.type === 'AssignmentExpression') return true
+    let found = false
+    forEachChildFast(n, (child) => {
+      found ||= changesVariable(child)
+    })
+
+    return found
   }
 
   /**
@@ -6408,7 +6826,9 @@ export function transformJSX_JS(
   function countChildForTemplate(
     child: N,
     absorbComponents: boolean,
-    tplComp: boolean = tplComponentChildren,
+    tplComp: boolean,
+    foreign: boolean,
+    fuses: boolean,
   ): number {
     if (child.type === 'JSXText') return 0
     if (child.type === 'JSXElement') {
@@ -6418,7 +6838,7 @@ export function transformJSX_JS(
       // — absorption is a property of the whole child list (see
       // `absorbsComponentChildren`), so it cannot be decided per child.
       if (absorbComponents && isAbsorbableComponentChild(child)) return 0
-      return templateElementCount(child, false, tplComp)
+      return templateElementCount(child, false, tplComp, foreign, fuses)
     }
     if (child.type === 'JSXExpressionContainer') {
       const expr = child.expression
@@ -6436,25 +6856,57 @@ export function transformJSX_JS(
       // jsx runtime. (Previously this whole branch returned -1 → bail.)
       return 0
     }
-    if (child.type === 'JSXFragment') return templateFragmentCount(child, absorbComponents, tplComp)
+    if (child.type === 'JSXFragment') return templateFragmentCount(child, absorbComponents, tplComp, foreign, fuses)
 
     return -1
+  }
+
+  /**
+   * Whether the children of a `<title>` or a `<textarea>` need no comment to mark
+   * a place between them: the browser reads one in there as text. They are text,
+   * one expression, or a mix that fuses. Anything else keeps the h() path, which
+   * builds the nodes without the parser. Without `fuses` a mix does, too.
+   */
+  function holdsOneText(el: N, fuses = true): boolean {
+    let expressions = 0
+    let texts = 0
+    for (const child of jsxChildren(el)) {
+      if (child.type === 'JSXText') {
+        if (cleanJsxText((child.value ?? child.raw ?? '') as string)) texts++
+      } else if (child.type !== 'JSXExpressionContainer') {
+        return false
+      } else if (child.expression && child.expression.type !== 'JSXEmptyExpression') {
+        if (containsJSXInExpr(child.expression)) return false
+        expressions++
+      }
+    }
+
+    return expressions === 0 || expressions + texts === 1 || (fuses && fuseTextChildren(el, true, true) !== null)
+  }
+
+  /** Does the content of `el` need the h() path: raw text, or a `<title>` or a `<textarea>` with more than one text? */
+  function contentNeedsH(tag: string, el: N, fuses = true): boolean {
+    return RAW_TEXT_ELEMENTS.has(tag) || (TEXT_ONLY_ELEMENTS.has(tag) && !holdsOneText(el, fuses))
   }
 
   /**
    * `tplComp` is the `templatizeComponentChildren` option the count is taken
    * for: the client's own value when the client emit asks, and the CLIENT's
    * value (not `false`) when the SSR emit asks which elements the client
-   * templates (`ssrEnterElement`).
+   * templates (`ssrEnterElement`). `fuses`: see `holdsOneText`.
    */
   function templateElementCount(
     node: N,
     isRoot = false,
     tplComp: boolean = tplComponentChildren,
+    foreign = false,
+    fuses = true,
   ): number {
     const tag = jsxTagName(node)
     if (!tag || !isLowerCase(tag)) return -1
     if (hasBailAttr(node, isRoot)) return -1
+    // Below an h() SVG host, breakout content keeps the h() path too.
+    if (isRoot) foreign ||= inForeignContent(node)
     // The bind callback is a plain arrow: an `await`/`yield` anywhere in the
     // tree keeps it on the h() path, where it evaluates in the component body.
     // Checked at the root only: the root's walk covers every descendant.
@@ -6464,11 +6916,12 @@ export function transformJSX_JS(
     // a void element written with children (`<br>x</br>`) parses them as
     // SIBLINGS of the template root and silently drops them — both keep the
     // h() path (see `RAW_TEXT_ELEMENTS`).
-    if ((RAW_TEXT_ELEMENTS.has(tag) || VOID_ELEMENTS.has(tag)) && jsxChildren(node).length > 0)
+    if ((VOID_ELEMENTS.has(tag) || contentNeedsH(tag, node, fuses)) && jsxChildren(node).length > 0)
       return -1
     // A child the parser would move out of SVG/MathML content (see
     // `foreignChildrenBreakOut`) keeps the h() path, which builds it in place.
-    if (foreignChildrenBreakOut(node, tag)) return -1
+    const inner = childrenForeign(node, tag, foreign)
+    if (foreignChildrenBreakOut(node, tag, inner)) return -1
     let count = 1
     // Decided ONCE per element and threaded down, including through fragment
     // children — a fragment flattens into its enclosing element's child list,
@@ -6478,7 +6931,7 @@ export function transformJSX_JS(
     // than correctness (the repo's documented misaligned-prescan bug class).
     const absorb = tplComp && absorbsComponentChildren(jsxChildren(node))
     for (const child of jsxChildren(node)) {
-      const c = countChildForTemplate(child, absorb, tplComp)
+      const c = countChildForTemplate(child, absorb, tplComp, inner, fuses)
       if (c === -1) return -1
       count += c
     }
@@ -6489,11 +6942,13 @@ export function transformJSX_JS(
   function templateFragmentCount(
     frag: N,
     absorbComponents: boolean,
-    tplComp: boolean = tplComponentChildren,
+    tplComp: boolean,
+    foreign: boolean,
+    fuses: boolean,
   ): number {
     let count = 0
     for (const child of jsxChildren(frag)) {
-      const c = countChildForTemplate(child, absorbComponents, tplComp)
+      const c = countChildForTemplate(child, absorbComponents, tplComp, foreign, fuses)
       if (c === -1) return -1
       count += c
     }
@@ -6645,7 +7100,7 @@ export function transformJSX_JS(
    * static subtree registers nothing and sets no import flag.
    */
   function staticBranchHtml(node: N): string | null {
-    if (wrappedJsxDepth > 0 || isSelfClosing(node) || foreignRootFlag(jsxTagName(node)) !== 0 || !isStaticDomJsx(node)) return null
+    if (wrappedJsxDepth > 0 || isSelfClosing(node) || rootFlag(node) !== 0 || !isStaticDomJsx(node)) return null
     // The template emitter's OWN eligibility (`tryTemplateEmit`): raw-text
     // elements, void elements written with children and property-only
     // attributes (`defaultValue`, `textContent`, …) are refused there, so they
@@ -6658,7 +7113,7 @@ export function transformJSX_JS(
     return call.slice(5, -13)
   }
 
-  function buildTemplateCall(node: N, holesOut?: N[], remountable = false): string | null {
+  function buildTemplateCall(node: N, holesOut?: N[], late = false): string | null {
     // Two-phase emission (PZ-08 fix). `refLines` (phase 1) holds every
     // PRISTINE-CLONE node capture: element ref walks (`const __eN = …`),
     // sole-text captures (`const __tN = X.firstChild`), and hoisted
@@ -6686,43 +7141,37 @@ export function transformJSX_JS(
       holeNodes.push(node)
       return `${HOLE_SENTINEL}${holeNodes.length - 1}${HOLE_SENTINEL}`
     }
+    // What a late template could take where the JSX stands: its plain values, and
+    // every hole. `early` says that one of them has to be.
+    const values: (Handed & { text: string })[] = []
+    let early = false
+    /** `isFunction`: the text is a function already, so it runs later. */
+    function takeEarly(text: string, expr: N, isFunction = false): string {
+      if (!late) return text
+      const as = isFunction ? null : takeAs(expr, node)
+      if (as === null && !text.includes(HOLE_SENTINEL)) return text
+      early ||= as !== null
+      const isTaken = isFunction || (as === null && !canChange(expr))
+      values.push({ text, ...handed(text, isTaken ? [] : as, values.length) })
+
+      return `${VALUE_SENTINEL}${values.length - 1}${VALUE_SENTINEL}`
+    }
     let varIdx = 0
     let dispIdx = 0
     let placeholderIdx = 0
     const reactiveBindExprs: string[] = []
     // The template's REF TAIL (#4764): every ref line, in post-order (an
-    // element's after its children's), emitted after the attribute effects
-    // below, so a ref sees its element's content and computed attributes, as
+    // element's after its children's), emitted after every binding, so a ref sees its element's content and computed attributes, as
     // `mountElement` shows it.
     const refTail: string[] = []
     // The disposer the last spread attribute captured (its deferred ref).
     let spreadDisp = ''
-    // Attr expressions whose dependency set is NOT provably stable (#3782):
-    // emitted as individual `renderEffect`s (verify-mode dep re-collection).
-    const reactiveEffectExprs: string[] = []
-    let needsBindTextImport = false
-    let needsBindPropImport = false
-    let needsBindDirectImport = false
-    let needsApplyPropsImport = false
-    let needsBindSpreadImport = false
-    let needsMountSlotImport = false
-    let needsCondImport = false
-    let needsTextSlotImport = false
-    let needsMountComponentImport = false
+    /** Lines in `bindLines` that 0.59 had below the content (see `placesCallsAbove`). */
+    const attributeLines: string[] = []
+    // Helpers this template calls; they count only once the template is emitted.
+    const used = new Set<string>()
+    let needsRenderEffect = false
     let needsCxImport = false
-    let needsSetStyle = false
-    let needsSetStyleOnce = false
-    let needsSetClass = false
-    let needsSetAttr = false
-    let needsSetValue = false
-    let needsSetProp = false
-    let needsSetPropStatic = false
-    let needsSetAttrStatic = false
-    let needsSetClassStatic = false
-    let needsSetHtmlStatic = false
-    let needsSetHtml = false
-    let needsSetText = false
-    let needsRef = false
 
     function nextVar(): string {
       return `__e${varIdx++}`
@@ -6730,6 +7179,17 @@ export function transformJSX_JS(
     function nextDisp(): string {
       const name = `__d${dispIdx++}`
       disposerNames.push(name)
+      return name
+    }
+    /** Where a custom element's live attributes leave what is to run after its content. */
+    let later: string[] | null = null
+    /** `write` with `v`, held back until the element's content is in place. The value is worked out before. */
+    function nextWriter(htmlAttrName: string, varName: string, tag: string, runsLater: string[]): string {
+      const name = `__w${varIdx++}`
+      used.add('_afterContent')
+      bindLines.push(`const ${name} = _afterContent((v) => ${attrSetter(htmlAttrName, varName, 'v', tag)})`)
+      runsLater.push(`${name}.r()`)
+
       return name
     }
     function nextTextVar(): string {
@@ -6886,9 +7346,9 @@ export function transformJSX_JS(
       // `_ref` applies the ref as the h() path does and returns the disposer
       // that hands it `null` on unmount (#4390: a compiled ref was never
       // cleared). One shape for every ref value: callback, object, signal setter.
-      needsRef = true
+      used.add('_ref')
       const d = nextDisp()
-      bindLines.push(`const ${d} = _ref(${varName}, ${sliceHandlerValue(expr)})`)
+      bindLines.push(`const ${d} = _ref(${varName}, ${takeEarly(sliceHandlerValue(expr), expr)})`)
     }
 
     function emitEventListener(attr: N, attrName: string, varName: string): void {
@@ -6915,7 +7375,7 @@ export function transformJSX_JS(
       if (!attr.value || attr.value.type !== 'JSXExpressionContainer') return
       const expr = attr.value.expression
       if (!expr || expr.type === 'JSXEmptyExpression') return
-      const handler = sliceHandlerValue(expr)
+      const handler = takeEarly(sliceHandlerValue(expr), expr)
       if (DELEGATED_EVENTS.has(eventName)) {
         bindLines.push(`${varName}.__ev_${eventName} = ${handler}`)
       } else {
@@ -6941,7 +7401,7 @@ export function transformJSX_JS(
       // set instead, which `processAttrs` defers until AFTER the element's
       // children lines (the matching <option> must exist before the
       // assignment can select it). The omit-semantic arms below
-      // (false/null/undefined → '') are unchanged — they emit nothing on
+      // (null/undefined → '') are unchanged — they emit nothing on
       // the client either, so an option's own `selected` attribute isn't
       // clobbered. NOT a silent catch-all: null falls through to the
       // dynamic path; nothing is dropped.
@@ -6960,12 +7420,20 @@ export function transformJSX_JS(
       // Shape-matching directly keeps the backends byte-identical by
       // construction: recognized static shape → bake; anything else →
       // `null` → the dynamic path emits a one-time setAttribute.
-      // String literal
-      if (
-        (exprNode.type === 'Literal' || exprNode.type === 'StringLiteral') &&
-        typeof exprNode.value === 'string'
-      )
-        return isSelectValue ? null : ` ${htmlAttrName}="${escapeLiteralAttr(exprNode.value)}"`
+      // String literal, or a no-substitution template literal (`id={\`x\`}`):
+      // bake the text the runtime would see, for a template its COOKED text
+      // (`\`a\\tb\`` is a tab, not a backslash and a `t`). A quasi whose cooked
+      // value is absent carries an invalid escape — leave it to the runtime
+      // path, as `literalChildText` does.
+      const text = isStringLiteral(exprNode)
+        ? exprNode.value
+        : exprNode.type === 'TemplateLiteral' && (exprNode.expressions?.length ?? 0) === 0
+          ? exprNode.quasis?.[0]?.value?.cooked
+          : null
+      if (typeof text === 'string')
+        return isSelectValue || literalNeedsGuard(htmlAttrName, text)
+          ? null
+          : ` ${htmlAttrName}="${escapeLiteralAttr(text)}"`
       // Numeric literal
       if (
         (exprNode.type === 'Literal' || exprNode.type === 'NumericLiteral') &&
@@ -6977,19 +7445,7 @@ export function transformJSX_JS(
         (exprNode.type === 'Literal' || exprNode.type === 'BooleanLiteral') &&
         exprNode.value === true
       )
-        return isSelectValue ? null : ` ${htmlAttrName}`
-      // No-substitution template literal: `id={\`x\`}` — bake the COOKED text
-      // (the value the runtime would see: `\`a\\tb\`` is a tab, not a backslash
-      // and a `t`; the raw text used to be baked, so escapes rendered as
-      // source). A quasi whose cooked value is absent carries an invalid
-      // escape — leave it to the runtime path, as `literalChildText` does.
-      if (exprNode.type === 'TemplateLiteral' && (exprNode.expressions?.length ?? 0) === 0) {
-        if (isSelectValue) return null
-        const cooked = exprNode.quasis?.[0]?.value?.cooked
-        if (typeof cooked === 'string') return ` ${htmlAttrName}="${escapeLiteralAttr(cooked)}"`
-
-        return null
-      }
+        return isSelectValue ? null : isWordAttr(htmlAttrName) ? ` ${htmlAttrName}="true"` : ` ${htmlAttrName}`
       // Signed numeric literal: `tabIndex={-1}` — trivially foldable, bake it.
       // (The Rust backend used to DROP these; JS paid a runtime setAttribute.)
       if (
@@ -7001,6 +7457,7 @@ export function transformJSX_JS(
         return isSelectValue
           ? null
           : ` ${htmlAttrName}="${exprNode.operator === '-' ? '-' : ''}${exprNode.argument.value}"`
+      if (isWordAttr(htmlAttrName) && exprNode.value === false) return isSelectValue ? null : ` ${htmlAttrName}="false"`
       if (
         (exprNode.type === 'Literal' && (exprNode.value === false || exprNode.value === null)) ||
         exprNode.type === 'BooleanLiteral' ||
@@ -7321,7 +7778,7 @@ export function transformJSX_JS(
         // real SVGElement (read-only SVGAnimatedString) — silently breaking
         // every `<g>`/`<path>` class binding once `_tpl` gave SVG templates the
         // correct namespace (the `@pyreon/flow` edge bug). Mirrors `_setStyle`.
-        needsSetClass = true
+        used.add('_setClass')
         return `_setClass(${varName}, ${expr})`
       }
       if (htmlAttrName === 'style') {
@@ -7330,7 +7787,7 @@ export function transformJSX_JS(
         // per-property setProperty (kebab + number→px) with stale-key removal,
         // string → cssText. The previous inline `cssText = expr` set an object
         // to cssText ("[object Object]" → no styles).
-        needsSetStyle = true
+        used.add('_setStyle')
         return `_setStyle(${varName}, ${expr})`
       }
       if (htmlAttrName === 'dangerouslySetInnerHTML') {
@@ -7343,7 +7800,7 @@ export function transformJSX_JS(
         // re-parsed. The previous inline `innerHTML = _h.__html` assignment
         // re-parsed byte-identical Shiki HTML on every hydration — 9,111 of a
         // docs page's 9,511 rebuilt body nodes. Mirrors `_setClass`/`_setStyle`.
-        needsSetHtml = true
+        used.add('_setHtml')
         return `_setHtml(${varName}, ${expr})`
       }
       // `<input>`/`<textarea>`/`<select>` `value`: delegate to the runtime
@@ -7355,7 +7812,7 @@ export function transformJSX_JS(
       // Scoped by TAG: every other element that owns a `value` property
       // (`<progress>`, `<option>`, custom elements) keeps the plain assignment.
       if (htmlAttrName === 'value' && isValueControlTag(tag)) {
-        needsSetValue = true
+        used.add('_setValue')
         return `_setValue(${varName}, ${expr})`
       }
       // DOM property (`checked`, `disabled`, …): delegate to the runtime
@@ -7366,7 +7823,7 @@ export function transformJSX_JS(
       // inside a reactive binding, so the resolve is tracked.
       if (DOM_PROPS.has(htmlAttrName)) {
         if (!resolve) return `${varName}.${htmlAttrName} = ${expr}`
-        needsSetProp = true
+        used.add('_setProp')
         return `_setProp(${varName}, "${htmlAttrName}", ${expr})`
       }
       // Generic attribute — delegate to the runtime `_setAttr` (= applyAttrProp)
@@ -7377,7 +7834,7 @@ export function transformJSX_JS(
       // aria → "true"/"false", boolean → presence/absence. Mirrors `_setClass`/
       // `_setStyle`. Static string/number/bool LITERALS still bake into the
       // template HTML (staticAttrToHtml) — this fires only for dynamic values.
-      needsSetAttr = true
+      used.add('_setAttr')
 
       return `_setAttr(${varName}, "${htmlAttrName}", ${expr})`
     }
@@ -7386,17 +7843,18 @@ export function transformJSX_JS(
      *  binding, so it runs once. Split out of `emitDynamicAttr`. */
     function emitStaticAttr(
       exprNode: N,
-      expr: string,
+      text: string,
       htmlAttrName: string,
       varName: string,
       tag: string,
     ): void {
+      const expr = takeEarly(text, exprNode)
       // A style written outside any reactive binding runs exactly once, so it
       // goes through `_setStyleOnce`, which skips the skip-if-equal cache
       // (and the `cssText` readback that cache needs) — pure mount cost for
       // a write that can never re-run.
       if (htmlAttrName === 'style') {
-        needsSetStyleOnce = true
+        used.add('_setStyleOnce')
         pushStaticSetter(`_setStyleOnce(${varName}, ${expr})`, !isNeverFunctionNode(exprNode))
         return
       }
@@ -7410,7 +7868,7 @@ export function transformJSX_JS(
         (DOM_PROPS.has(htmlAttrName) || (htmlAttrName === 'value' && (tag === 'input' || tag === 'textarea'))) &&
         !isPrimitiveLiteralNode(exprNode)
       ) {
-        needsSetPropStatic = true
+        used.add('_setPropStatic')
         pushStaticSetter(`_setPropStatic(${varName}, "${htmlAttrName}", ${expr})`, !isNeverFunctionNode(exprNode))
         return
       }
@@ -7422,13 +7880,13 @@ export function transformJSX_JS(
       // that can never be a function keeps the one-shot setter.
       if (!DOM_PROPS.has(htmlAttrName) && !isNeverFunctionNode(exprNode)) {
         if (htmlAttrName === 'class') {
-          needsSetClassStatic = true
+          used.add('_setClassStatic')
           pushStaticSetter(`_setClassStatic(${varName}, ${expr})`, true)
         } else if (htmlAttrName === 'dangerouslySetInnerHTML') {
-          needsSetHtmlStatic = true
+          used.add('_setHtmlStatic')
           pushStaticSetter(`_setHtmlStatic(${varName}, ${expr})`, true)
         } else {
-          needsSetAttrStatic = true
+          used.add('_setAttrStatic')
           pushStaticSetter(`_setAttrStatic(${varName}, "${htmlAttrName}", ${expr})`, true)
         }
         return
@@ -7460,23 +7918,24 @@ export function transformJSX_JS(
       // opts in the same way.
       const directRef = tryDirectSignalRef(exprNode, true)
       if (directRef) {
-        needsBindDirectImport = true
+        used.add('_bindDirect')
         const d = nextDisp()
-        const updater =
-          htmlAttrName === 'class'
-            ? ((needsSetClass = true), `(v) => _setClass(${varName}, v)`)
+        const updater = later
+          ? nextWriter(htmlAttrName, varName, tag, later)
+          : htmlAttrName === 'class'
+            ? (used.add('_setClass'), `(v) => _setClass(${varName}, v)`)
             : htmlAttrName === 'style'
-              ? ((needsSetStyle = true), `(v) => _setStyle(${varName}, v)`)
+              ? (used.add('_setStyle'), `(v) => _setStyle(${varName}, v)`)
               : htmlAttrName === 'dangerouslySetInnerHTML'
-                ? ((needsSetHtml = true), `(v) => _setHtml(${varName}, v)`)
+                ? (used.add('_setHtml'), `(v) => _setHtml(${varName}, v)`)
                 : htmlAttrName === 'value' && isValueControlTag(tag)
-                  ? ((needsSetValue = true), `(v) => _setValue(${varName}, v)`)
+                  ? (used.add('_setValue'), `(v) => _setValue(${varName}, v)`)
                   : DOM_PROPS.has(htmlAttrName)
                     ? // The same sink the tracked path uses (`attrSetter`), so
                       // both tiers write a DOM property identically and the
                       // setter reports the element to devtools (#4446).
-                      ((needsSetProp = true), `(v) => _setProp(${varName}, "${htmlAttrName}", v)`)
-                    : ((needsSetAttr = true), `(v) => _setAttr(${varName}, "${htmlAttrName}", v)`)
+                      (used.add('_setProp'), `(v) => _setProp(${varName}, "${htmlAttrName}", v)`)
+                    : (used.add('_setAttr'), `(v) => _setAttr(${varName}, "${htmlAttrName}", v)`)
         // Receiver (depth-1 member) costs no allocation and goes in its OWN
         // 4th slot: a receiver can itself be callable (`Date.now()` passes
         // `Date`), so sharing slot 3 with the thunk would be ambiguous at
@@ -7499,21 +7958,31 @@ export function transformJSX_JS(
       const selTernary = tryDirectSelectorTernary(exprNode)
       if (selTernary) {
         const d = nextDisp()
-        const setterBody = attrSetter(
-          htmlAttrName,
-          varName,
-          `(m ? ${selTernary.consequent} : ${selTernary.alternate})`,
-          tag,
-        )
+        const picked = `(m ? ${selTernary.consequent} : ${selTernary.alternate})`
+        const setterBody = later
+          ? `${nextWriter(htmlAttrName, varName, tag, later)}${picked}`
+          : attrSetter(htmlAttrName, varName, picked, tag)
         bindLines.push(
           `const ${d} = ${selTernary.selectorRef}.subscribe(${selTernary.keyExpr}, (m) => { ${setterBody} })`,
         )
 
         return
       }
-      const line = attrSetter(htmlAttrName, varName, expr, tag)
-      if (attrHasFixedDeps(exprNode)) reactiveBindExprs.push(line)
-      else reactiveEffectExprs.push(line)
+      if (attrHasFixedDeps(exprNode)) {
+        reactiveBindExprs.push(attrSetter(htmlAttrName, varName, expr, tag))
+
+        return
+      }
+      const line = later
+        ? `${nextWriter(htmlAttrName, varName, tag, later)}(${expr})`
+        : attrSetter(htmlAttrName, varName, expr, tag)
+      // Its dependencies are NOT provably stable (#3782): an effect of its own,
+      // which collects them again on each run. It stands in document order, before
+      // the content of the element, as `mountElement` and the server run it.
+      const effect = `const ${nextDisp()} = renderEffect(() => { ${line} })`
+      needsRenderEffect = true
+      attributeLines.push(effect)
+      bindLines.push(effect)
     }
 
     function emitAttrExpression(
@@ -7541,13 +8010,15 @@ export function transformJSX_JS(
       ) {
         // Static object style (no signal reads) — apply once at mount via the
         // runtime normalizer (number→px, kebab) for parity with applyProp.
-        needsSetStyle = true
-        bindLines.push(`_setStyle(${varName}, ${sliceExpr(exprNode)})`)
+        used.add('_setStyle')
+        bindLines.push(`_setStyle(${varName}, ${takeEarly(sliceExpr(exprNode), exprNode)})`)
         return ''
       }
       // A dynamic object style (`style={{ color: theme() }}`) falls through to
       // emitDynamicAttr → the object-aware attrSetter → reactive `_bind`.
+      const from = bindLines.length
       emitDynamicAttr(sliceExpr(exprNode), exprNode, htmlAttrName, varName, tag)
+      if (!isDynamic(exprNode) && callsPlainMethod(exprNode)) attributeLines.push(...bindLines.slice(from))
 
       return ''
     }
@@ -7572,18 +8043,18 @@ export function transformJSX_JS(
       tag: string,
     ): string {
       if (!attr.value) {
-        if (tag === 'input' && htmlAttrName === 'indeterminate') {
+        if (
+          (tag === 'input' && htmlAttrName === 'indeterminate') ||
+          ((tag === 'select' || tag === 'textarea') && htmlAttrName === 'value')
+        ) {
           bindLines.push(attrSetter(htmlAttrName, varName, 'true', tag, false))
           return ''
         }
 
-        return ` ${htmlAttrName}`
+        return isWordAttr(htmlAttrName) ? ` ${htmlAttrName}="true"` : ` ${htmlAttrName}`
       }
       // JSX string attribute: class="foo"
-      if (
-        attr.value.type === 'StringLiteral' ||
-        (attr.value.type === 'Literal' && typeof attr.value.value === 'string')
-      ) {
+      if (isStringLiteral(attr.value)) {
         // `<select value="b">` (plain string form, PZ-09): never baked — the
         // value CONTENT attribute is dead on <select> (see staticAttrToHtml).
         // Emit a one-time property set instead; processAttrs defers it past
@@ -7593,8 +8064,10 @@ export function transformJSX_JS(
         // `.value` the bake path reads.
         // `<textarea value="0">` is the same dead-attribute class (its value is
         // its text content): a baked attribute mounted an EMPTY textarea.
+        // What the runtime guard may refuse is set through it, not baked.
         if (((tag === 'select' || tag === 'textarea') && htmlAttrName === 'value') ||
-          (tag === 'input' && htmlAttrName === 'indeterminate')) {
+          (tag === 'input' && htmlAttrName === 'indeterminate') ||
+          literalNeedsGuard(htmlAttrName, attr.value.value)) {
           bindLines.push(attrSetter(htmlAttrName, varName, escapeJsString(attr.value.value), tag, false))
           return ''
         }
@@ -7613,24 +8086,16 @@ export function transformJSX_JS(
     function processOneAttr(attr: N, varName: string, tag: string): string {
       if (attr.type === 'JSXSpreadAttribute') {
         const expr = sliceExpr(attr.argument)
-        // `_applyProps` / `_bindSpread` RETURN a cleanup that disposes the
+        // `_applyProps` RETURNS a cleanup that disposes the
         // spread's reactive bindings + nulls a spread `ref` — the compiled
         // path must thread it into the mount lifecycle or those leak on
         // unmount (the h()/hydrate paths already do; see anti-patterns "ref
         // inside a spread on a bare DOM element" + "spread reactive-prop
-        // cleanups"). Capture the disposer directly in both cases.
+        // cleanups"). Capture the disposer.
         const d = nextDisp()
-        if (isDynamic(attr.argument)) {
-          // Dynamic spread source (`{...make()}`) can change shape → re-apply
-          // via `_bindSpread`, which disposes each pass's cleanup before the
-          // next AND on unmount.
-          needsBindSpreadImport = true
-          bindLines.push(`const ${d} = _bindSpread(${varName}, () => (${expr}), 1)`)
-        } else {
-          // Static spread (`{...props}`) applies once — capture its disposer.
-          needsApplyPropsImport = true
-          bindLines.push(`const ${d} = _applyProps(${varName}, ${expr}, 1)`)
-        }
+        // Never a live one (`{...make()}`), see `hasBailAttr`.
+        used.add('_applyProps')
+        bindLines.push(`const ${d} = _applyProps(${varName}, ${takeEarly(expr, attr.argument)}, 1)`)
         // The spread's `ref` is applied from the ref tail (`.r()`), #4764.
         spreadDisp = d
 
@@ -7641,7 +8106,25 @@ export function transformJSX_JS(
       if (attrName === 'key') return ''
       if (tryEmitSpecialAttr(attr, attrName, varName)) return ''
 
-      return attrInitializerToHtml(attr, JSX_TO_HTML_ATTR[attrName] ?? attrName, varName, tag)
+      return attrInitializerToHtml(attr, jsxToHtmlAttr(attrName), varName, tag)
+    }
+
+    /**
+     * An attribute that is written after the element's content. With `isHeld` a live value is
+     * worked out where it stands, as on the server (`id={createUniqueId()}`), and only written
+     * later. Any other line moves as a whole, but not with JSX in it: that is a hole, and holes
+     * keep their source order.
+     */
+    function processLateAttr(a: N, varName: string, tag: string, isHeld: boolean, deferredLines: string[]): string {
+      const before = bindLines.length
+      const released: string[] = []
+      later = isHeld ? released : null
+      const html = processOneAttr(a, varName, tag)
+      later = null
+      if (released.length > 0) deferredLines.push(...released)
+      else if (!bindLines.slice(before).some((line) => line.includes(HOLE_SENTINEL))) deferredLines.push(...bindLines.splice(before))
+
+      return html
     }
 
     function processAttrs(
@@ -7675,6 +8158,8 @@ export function transformJSX_JS(
       // the `<!>` / `' '` placeholders the children lines then wrote against
       // (a client mount threw), and a static `_setChild` overwrote what the
       // ref added.
+      // Not with a spread, whose place among the attributes counts.
+      const setsLate = tag.includes('-') && attrs.every((a) => a.type === 'JSXAttribute')
       for (let i = 0; i < attrs.length; i++) {
         const a = attrs[i]!
         if (a.type === 'JSXAttribute' && jsxAttrName(a)) {
@@ -7699,14 +8184,17 @@ export function transformJSX_JS(
           // time. The general-reactive form (`reactiveBindExprs` → the
           // end-of-template combined `_bind`) is structurally last already
           // and needs no deferral.
-          if (tag === 'select' && name === 'value') {
-            const before = bindLines.length
-            htmlAttrs += processOneAttr(a, varName, tag)
-            if (bindLines.length > before) deferredLines.push(...bindLines.splice(before))
+          // A custom element may answer an attribute by adding content of its own.
+          // Set before the children lines, that addition is overwritten by a text,
+          // and taken for the server's content while the page hydrates. A listener
+          // stays in front: a child may call it while it mounts.
+          const before = bindLines.length
+          const isLateHere = setsLate && !EVENT_RE.test(name) && name !== 'ref' && !name.endsWith('nnerHTML')
+          if (isLateHere || (tag === 'select' && name === 'value')) {
+            htmlAttrs += processLateAttr(a, varName, tag, isLateHere, deferredLines)
             continue
           }
           if (name === 'ref') {
-            const before = bindLines.length
             htmlAttrs += processOneAttr(a, varName, tag)
             if (bindLines.length > before) refOut.push(...bindLines.splice(before))
             continue
@@ -7754,7 +8242,7 @@ export function transformJSX_JS(
         // replaced the OPEN MARKER and the value rendered twice. `_textSlot` is
         // the same clone-vs-marked-range discrimination `_mountSlot` already
         // does for element slots, and it ADOPTS the server's text node.
-        needsTextSlotImport = true
+        used.add('_textSlot')
         bindLines.push(`const ${tVar} = _textSlot(${parentRef}, ${pVar})`)
       } else {
         // Pristine-clone capture — phase 1 (see buildTemplateCall header).
@@ -7765,7 +8253,7 @@ export function transformJSX_JS(
       }
       const directRef = tryDirectSignalRef(exprNode, true)
       if (directRef) {
-        needsBindTextImport = true
+        used.add('_bindText')
         const d = nextDisp()
         // Receiver (depth-1 member) costs no allocation and goes in its OWN
         // 4th slot: a receiver can itself be callable (`Date.now()` passes
@@ -7785,7 +8273,7 @@ export function transformJSX_JS(
       // getter falls back to the polymorphic tracked path inside `_bindProp`.
       const propRead = propMemberRead(exprNode)
       if (propRead !== null) {
-        needsBindPropImport = true
+        used.add('_bindProp')
         const d = nextDisp()
         bindLines.push(`const ${d} = _bindProp(${propRead.obj}, ${JSON.stringify(propRead.key)}, ${tVar}, ${parentRef})`)
 
@@ -7800,7 +8288,7 @@ export function transformJSX_JS(
       const selTernary = tryDirectSelectorTernary(exprNode)
       if (selTernary) {
         const d = nextDisp()
-        needsSetText = true
+        used.add('_setText')
         bindLines.push(
           `const ${d} = ${selTernary.selectorRef}.subscribe(${selTernary.keyExpr}, (m) => _setText(${tVar}, (m ? ${selTernary.consequent} : ${selTernary.alternate})))`,
         )
@@ -7815,8 +8303,8 @@ export function transformJSX_JS(
       // pure-method safelist + bail catalog.
       const sigMethod = tryDirectSignalMethodCall(exprNode)
       if (sigMethod) {
-        needsBindDirectImport = true
-        needsSetText = true
+        used.add('_bindDirect')
+        used.add('_setText')
         const d = nextDisp()
         bindLines.push(
           `const ${d} = _bindDirect(${sigMethod.signalRef}, (v) => _setText(${tVar}, v${sigMethod.methodCall}))`,
@@ -7839,7 +8327,7 @@ export function transformJSX_JS(
       // backends stay byte-identical). `_bindDirect`'s text shape stays
       // text-only by construction (the pure-method safelist implies
       // primitive values).
-      needsBindPolyImportGlobal = true
+      domHelpers.add('bindPolymorphicText')
       const d = nextDisp()
       bindLines.push(`const ${d} = bindPolymorphicText(() => (${expr}), ${tVar}, ${parentRef})`)
 
@@ -7856,7 +8344,7 @@ export function transformJSX_JS(
       const tVar = nextTextVar()
       const canonical = canonicalWalk(canonicalBase(varName), 0, true)
       captureRef(tVar, chainFromCaptured(canonical).expr, canonical)
-      needsBindPolyImportGlobal = true
+      domHelpers.add('bindPolymorphicText')
       const d = nextDisp()
       bindLines.push(`const ${d} = bindPolymorphicText(() => (${fused}), ${tVar}, ${parentRef})`)
 
@@ -7870,22 +8358,23 @@ export function transformJSX_JS(
       childNodeIdx: number,
       needsPlaceholder: boolean,
     ): string {
+      const text = takeEarly(child.text, child.node)
       if (needsPlaceholder) {
         const pVar = hoistPlaceholderRef(parentRef, childNodeIdx)
         // Mixed-content static child — `_setChildAt` mounts a VNode/VNode[]
         // value at the placeholder position, else replaces it with a text
         // node (the historical shape). Covers `<div>a{items}b</div>` where
         // `items` is a VNode array.
-        needsSetChildAtImportGlobal = true
-        pushStaticSetter(`_setChildAt(${parentRef}, ${pVar}, ${child.text})`, !isPlainChildNode(child.node))
+        domHelpers.add('_setChildAt')
+        pushStaticSetter(`_setChildAt(${parentRef}, ${pVar}, ${text})`, !isPlainChildNode(child.node))
 
         return '<!>'
       }
       // Sole static child — `_setChild` mounts a VNode/VNode[] value into the
       // element (so `<div>{items}</div>` with a VNode[] prop/param/return
       // renders the elements), else sets `textContent` exactly as before.
-      needsSetChildImportGlobal = true
-      pushStaticSetter(`_setChild(${varName}, ${child.text})`, !isPlainChildNode(child.node))
+      domHelpers.add('_setChild')
+      pushStaticSetter(`_setChild(${varName}, ${text})`, !isPlainChildNode(child.node))
 
       return ''
     }
@@ -8017,12 +8506,11 @@ export function transformJSX_JS(
       // deferred property bind line (never baked) — the element needs a
       // phase-1 ref so the deferred line doesn't re-walk a mutated sibling
       // chain.
+      // A string the runtime guard decides on is a bind line too.
       if (
-        (tag === 'select' || tag === 'textarea') &&
-        name === 'value' &&
-        attr.value &&
-        (attr.value.type === 'StringLiteral' ||
-          (attr.value.type === 'Literal' && typeof attr.value.value === 'string'))
+        isStringLiteral(attr.value) &&
+        (((tag === 'select' || tag === 'textarea') && name === 'value') ||
+          literalNeedsGuard(name, attr.value.value))
       )
         return true
       if (!attr.value || attr.value.type !== 'JSXExpressionContainer') return false
@@ -8032,13 +8520,9 @@ export function transformJSX_JS(
       // template HTML (or semantically omits) needs NO element ref. A
       // misaligned prescan allocated vestigial `__eN` refs for shapes the
       // emitter then baked (`id={(231)}`), shifting sibling ref-chains.
-      if (staticAttrToHtml(expr, name, tag) !== null) return false
-      // `<select value={…}>` (PZ-09): every non-omitted shape — including
-      // static ones staticAttrToHtml routed to null above — emits a deferred
-      // property bind line, so the element needs a ref.
-      if ((tag === 'select' || tag === 'textarea') && name === 'value') return true
-
-      return !isStatic(expr)
+      // Every other shape is a bind line, a static one too (`<select value={…}>`
+      // (PZ-09), a literal left to the runtime guard), so the element needs one.
+      return staticAttrToHtml(expr, name, tag) === null
     }
 
     /**
@@ -8197,9 +8681,14 @@ export function transformJSX_JS(
       const direct = tryDirectSignalRef(t, true)
       const useDirect = direct !== null && (!direct.isMember || direct.receiver !== null)
       const receiver = useDirect ? direct.receiver : null
-      const armArg = (arm: string | N): string => (typeof arm === 'string' ? arm : `() => (${registerHole(arm)})`)
+      const armArg = (arm: string | N): string => {
+        if (typeof arm === 'string') return arm
+        condArms.add(arm)
+
+        return takeEarly(`() => (${registerHole(arm)})`, arm, true)
+      }
       const args = [useDirect ? direct.ref : `() => (${sliceExpr(t)})`, armArg(a), armArg(b), parentRef]
-      needsCondImport = true
+      used.add('_cond')
       args.push(hoistPlaceholderRef(parentRef, childNodeIdx))
       if (receiver) args.push(sole ? '1' : '0', receiver)
       else if (sole) args.push('1')
@@ -8236,12 +8725,11 @@ export function transformJSX_JS(
         // The component's own source range is PRESERVED as a hole rather than
         // sliced. Slicing would emit the raw text and silently drop every
         // transformation the walk applies inside it — `_rp` wrapping on its
-        // props (so a signal-driven prop freezes), `_lc` on its own sole child,
-        // and any nested `_tpl`. That cost 6 of 26 `ui-showcase-regression`
+        // props (so a signal-driven prop freezes) and any nested `_tpl`. That cost 6 of 26 `ui-showcase-regression`
         // specs when this emit sliced. The hole is walked by `tryTemplateEmit`
         // and spliced back in by the bracketed replacement.
         const d = nextDisp()
-        const vnode = registerHole(child.node)
+        const vnode = takeEarly(registerHole(child.node), child.node)
         // Always the APPEND path. A component only reaches here in the
         // `[element*][component+]` shape (`processChildren` bails every other
         // one), where nothing baked follows it — so appending in source order
@@ -8249,7 +8737,7 @@ export function transformJSX_JS(
         // The `<!>` + `_mountSlot` variant this replaces was correct but
         // unadoptable: a template containing a comment is refused by
         // `templateSignature`, so the subtree cloned and swapped.
-        needsMountComponentImport = true
+        used.add('_mountChild')
         bindLines.push(`const ${d} = _mountChild(${vnode}, ${parentRef}, null)`)
 
         return ''
@@ -8295,8 +8783,11 @@ export function transformJSX_JS(
           return registerHole(childExpr)
         const h = registerHole(childExpr)
 
-        return accessor ? `() => (${h})` : h
+        // The hole is an argument, so a comma expression keeps its brackets (see `sliceExpr`).
+        return accessor ? `() => (${h})` : childExpr.type === 'SequenceExpression' ? `(${h})` : h
       }
+      // A slot's argument: an accessor is live, anything else is a plain value.
+      const slotValue = (text: string, live: boolean): string => takeEarly(text, childExpr, live)
       // Round 9 fix: a bare `{el}` where `el` is an element-valued binding
       // (`const el = <X/>`) must be MOUNTED via _mountSlot, not text-coerced
       // via createTextNode (which stringifies the NativeItem). Same emission
@@ -8305,7 +8796,7 @@ export function transformJSX_JS(
         (childExpr.type === 'Identifier' && elementVars.has(childExpr.name)) ||
         (!isReactive && IDENT_RE.test(expr) && elementVars.has(expr))
       if ((!walk && isChildrenExpression(childExpr, expr)) || isElementValuedIdent) {
-        needsMountSlotImport = true
+        used.add('_mountSlot')
         const placeholder = hoistPlaceholderRef(parentRef, childNodeIdx)
         const d = nextDisp()
         // Wrap a DYNAMIC children expression (`props.children` — a prop read)
@@ -8323,7 +8814,7 @@ export function transformJSX_JS(
         // walks the server range for it already, and its prop-derived class
         // stays reactive through the inlined element (r15 specs).
         const slotArg =
-          isChildrenExpression(childExpr, expr) && shouldWrap(childExpr) ? `() => (${expr})` : expr
+          isChildrenExpression(childExpr, expr) && shouldWrap(childExpr) ? `() => (${expr})` : slotValue(expr, false)
         bindLines.push(`const ${d} = _mountSlot(${slotArg}, ${parentRef}, ${placeholder}${soleArg})`)
 
         return '<!>'
@@ -8339,10 +8830,10 @@ export function transformJSX_JS(
       // and a call is always dynamic. Cross-file callees are NOT routed —
       // see `jsxFnVars`.
       if (isJsxHelperCall(childExpr)) {
-        needsMountSlotImport = true
+        used.add('_mountSlot')
         const placeholder = hoistPlaceholderRef(parentRef, childNodeIdx)
         const d = nextDisp()
-        const slotArg = walk ? holeArg(true) : `() => (${expr})`
+        const slotArg = walk ? slotValue(holeArg(true), true) : `() => (${expr})`
         bindLines.push(`const ${d} = _mountSlot(${slotArg}, ${parentRef}, ${placeholder}${soleArg})`)
 
         return '<!>'
@@ -8363,10 +8854,10 @@ export function transformJSX_JS(
       const wasTypeWrapped = childExpr !== child.expression
       if (containsJSXInExpr(childExpr) && (!exprIsDirectJSX || wasTypeWrapped)) {
         if (tplWalk && isReactive && emitCondChild(condChildExpr(childExpr), parentRef, childNodeIdx, sole)) return '<!>'
-        needsMountSlotImport = true
+        used.add('_mountSlot')
         const placeholder = hoistPlaceholderRef(parentRef, childNodeIdx)
         const d = nextDisp()
-        const slotArg = walk ? holeArg(isReactive) : isReactive ? `() => (${expr})` : expr
+        const slotArg = slotValue(walk ? holeArg(isReactive) : isReactive ? `() => (${expr})` : expr, isReactive)
         bindLines.push(`const ${d} = _mountSlot(${slotArg}, ${parentRef}, ${placeholder}${soleArg})`)
 
         return '<!>'
@@ -8407,16 +8898,16 @@ export function transformJSX_JS(
       // Text fusion (see `fuseTextChildren`): ONE accessor child in the
       // sole-dynamic-text form — `' '` baked, `.firstChild` bound — the shape
       // hydration adopts without a marker in sight.
-      const fused = fuseTextChildren(el)
+      const fused = fuseTextChildren(el, false, false, takeEarly)
       if (fused !== null) {
         const html = emitFusedTextChild(fused, varName, accessor === '__root' ? '__root' : varName)
         return { html, isHole: false }
       }
       // All-static mix (see `fuseTextChildren`'s `allowStatic`): the sole static
       // child shape — empty element, one `_setChild`.
-      const fusedStatic = fuseTextChildren(el, true)
+      const fusedStatic = fuseTextChildren(el, true, false, takeEarly)
       if (fusedStatic !== null) {
-        needsSetChildImportGlobal = true
+        domHelpers.add('_setChild')
         // `_fuse` returns an accessor when a part may be a function, so the
         // `_setChild` may bind live and its disposer is template-owned.
         const mayBind = jsxChildren(el).some(
@@ -8523,29 +9014,9 @@ export function transformJSX_JS(
     const html = processElement(node, '__root')
     if (html === null) return null
 
-    if (needsBindTextImport) needsBindTextImportGlobal = true
-    if (needsBindPropImport) needsBindPropImportGlobal = true
-    if (needsBindDirectImport) needsBindDirectImportGlobal = true
-    if (needsApplyPropsImport) needsApplyPropsImportGlobal = true
-    if (needsBindSpreadImport) needsBindSpreadImportGlobal = true
-    if (needsMountSlotImport) needsMountSlotImportGlobal = true
-    if (needsCondImport) needsCondImportGlobal = true
-    if (needsTextSlotImport) needsTextSlotImportGlobal = true
-    if (needsMountComponentImport) needsMountComponentImportGlobal = true
+    for (const name of used) domHelpers.add(name)
     if (needsCxImport) needsCxImportGlobal = true
-    if (needsSetStyle) needsSetStyleImportGlobal = true
-    if (needsSetStyleOnce) needsSetStyleOnceImportGlobal = true
-    if (needsSetClass) needsSetClassImportGlobal = true
-    if (needsSetAttr) needsSetAttrImportGlobal = true
-    if (needsSetValue) needsSetValueImportGlobal = true
-    if (needsSetProp) needsSetPropImportGlobal = true
-    if (needsSetPropStatic) needsSetPropStaticImportGlobal = true
-    if (needsSetAttrStatic) needsSetAttrStaticImportGlobal = true
-    if (needsSetClassStatic) needsSetClassStaticImportGlobal = true
-    if (needsSetHtmlStatic) needsSetHtmlStaticImportGlobal = true
-    if (needsSetHtml) needsSetHtmlImportGlobal = true
-    if (needsSetText) needsSetTextImportGlobal = true
-    if (needsRef) needsRefImportGlobal = true
+    if (needsRenderEffect) needsRenderEffectImportGlobal = true
 
     const escaped = html.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
 
@@ -8555,29 +9026,36 @@ export function transformJSX_JS(
       const combinedBody = reactiveBindExprs.join('; ')
       bindLines.push(`const ${combinedName} = _bind(() => { ${combinedBody} })`)
     }
-    for (const body of reactiveEffectExprs) {
-      needsRenderEffectImportGlobal = true
-      bindLines.push(`const ${nextDisp()} = renderEffect(() => { ${body} })`)
+    // An attribute may show what a call in the content changes, when that stands above.
+    if (attributeLines.length > 0 && fileDoings().placesCallsAbove(node)) {
+      const others = bindLines.filter((line) => !attributeLines.includes(line))
+      bindLines.splice(0, bindLines.length, ...others, ...attributeLines)
     }
     if (refTail.length > 0) bindLines.push(...refTail)
 
     if (holesOut) holesOut.push(...holeNodes)
 
-    // Third `_tpl` argument, a bit set: 1 = a component child that may be
-    // re-mounted, 2 = rooted at a bare SVG element (parsed inside an `<svg>`
+    // Third `_tpl` argument, a bit set: 1 = late (built where it is mounted, see
+    // `isMountedAtOnce` and `isBuiltHere`), 2 = rooted at a bare SVG element (parsed inside an `<svg>`
     // wrapper by the runtime — see `SVG_ROOT_TAGS`), 4 = rooted at a bare
-    // MathML element (inside a `<math>` wrapper — see `MATHML_ROOT_TAGS`).
+    // MathML element (inside a `<math>` wrapper — see `MATHML_ROOT_TAGS`),
+    // 8 = something stands in front of it in the fragment that is the root,
+    // 64 = rooted at a tag HTML shares with SVG, whose namespace is that of the
+    // parent it goes into (`TPL_PLACED`, #5285), 128 = one of these that is built here
+    // for a place in HTML (`isShownInHtml`): it is HTML, and the bit is for the warning.
     //
-    // A KEYED root passes its key as the fourth argument and is always
-    // re-mountable: the item is a value handed to a reconciler (a keyed
-    // `.map()`) or to a component reading child keys, and both decide WHEN it
-    // mounts. A keyed `.map()` re-runs its callback for every row on each
-    // change and mounts only the new keys, so the item must not clone until
-    // its mount — the re-mountable item builds on first use.
+    // A KEYED root passes its key as the fourth argument and is always late: a
+    // reconciler (a keyed `.map()`) or a component reading child keys decides
+    // when it mounts. A keyed `.map()` re-runs its callback for every row on each
+    // change and mounts only the new keys.
     const keyArg = rootKeyArg(node)
-    const tplFlags =
-      (remountable || keyArg !== '' ? 1 : 0) | foreignRootFlag(jsxTagName(node))
-    const remountArg = (tplFlags !== 0 ? `, ${tplFlags}` : '') + keyArg
+    const isLate = keyArg !== '' || (late && !isBuiltHere(node))
+    // The server's first node of the component or the row is not the one of this element then.
+    const isBehind = !isLate && isRootPart(node) && partsInFront(node).some(showsSomething)
+    const nsFlag = rootFlag(node)
+    const isHtml = !isLate && nsFlag === TPL_PLACED && isShownInHtml(node)
+    const tplFlags = (isLate ? 1 : isBehind ? 8 : 0) | (isHtml ? TPL_SHOWN_IN_HTML : nsFlag)
+    const remountArg = (tplFlags !== 0 ? `, ${tplFlags}` : '') + lateKeyArg(node)
     if (refLines.length === 0 && bindLines.length === 0 && disposerNames.length === 0) {
       return `_tpl("${escaped}", () => null${remountArg})`
     }
@@ -8613,17 +9091,21 @@ export function transformJSX_JS(
       // locals alive for the template's lifetime (runtime-dom `_dispose2`).
       if (disposerNames.length <= 4) {
         const helper = `_dispose${disposerNames.length}`
-        disposeHelpersGlobal.add(helper)
+        domHelpers.add(helper)
         body += `\n  return ${helper}(${disposerNames.join(', ')})`
       } else {
-        disposeHelpersGlobal.add('_disposeN')
+        domHelpers.add('_disposeN')
         body += `\n  return _disposeN([${disposerNames.join(', ')}])`
       }
     } else {
       body += '\n  return null'
     }
 
-    return `_tpl("${escaped}", (__root) => {\n${body}\n}${remountArg})`
+    // All holes go with the values that are taken, so they stay in source order for the walk.
+    body = body.replace(VALUE_TOKEN, (_, i: string) => (early ? values[Number(i)]!.use : values[Number(i)]!.text))
+    const call = `_tpl("${escaped}", (__root) => {\n${body}\n}${remountArg})`
+
+    return early ? handOver(call, values.map((v) => v.arg)) : call
   }
 
   /**
@@ -8720,34 +9202,6 @@ export function transformJSX_JS(
 
   /** Auto-insert () after signal variable references in the expression source.
    *  Uses the AST to find exact Identifier positions — never scans raw text. */
-  // Recursively collect identifier names bound by a pattern (params /
-  // declarators). Self-contained twin of resolveIdentifiersInText's
-  // `patternBindingNames` (different closure scope; kept local to avoid a
-  // risky shared-helper hoist).
-  function sigPatternNames(p: N, out: string[]): void {
-    if (!p) return
-    switch (p.type) {
-      case 'Identifier':
-        out.push(p.name)
-        break
-      case 'ObjectPattern':
-        for (const pr of p.properties ?? []) {
-          if (pr.type === 'RestElement') sigPatternNames(pr.argument, out)
-          else sigPatternNames(pr.value ?? pr.key, out)
-        }
-        break
-      case 'ArrayPattern':
-        for (const el of p.elements ?? []) sigPatternNames(el, out)
-        break
-      case 'AssignmentPattern':
-        sigPatternNames(p.left, out)
-        break
-      case 'RestElement':
-        sigPatternNames(p.argument, out)
-        break
-    }
-  }
-
   // Signal names a scope-introducing node binds FOR ITS OWN SUBTREE
   // (block-accurate lexical scoping). Mirrors scopeBoundPropDerived but
   // against `signalVars` — a same-named inner binding (callback param,
@@ -8761,7 +9215,7 @@ export function transformJSX_JS(
         // A `const x = signal(...)` re-declaration is itself a signal, not a
         // shadow — leave it for the normal signalVars path.
         if (d.id?.type === 'Identifier' && d.init && isSignalCall(d.init)) continue
-        sigPatternNames(d.id, out)
+        collectPatternNames(d.id, out)
       }
     }
     if (
@@ -8770,11 +9224,11 @@ export function transformJSX_JS(
       t === 'FunctionDeclaration'
     ) {
       if (node.id?.type === 'Identifier') out.push(node.id.name)
-      for (const p of node.params ?? []) sigPatternNames(p, out)
+      for (const p of node.params ?? []) collectPatternNames(p, out)
     } else if (t === 'ClassExpression' || t === 'ClassDeclaration') {
       if (node.id?.type === 'Identifier') out.push(node.id.name)
     } else if (t === 'CatchClause') {
-      sigPatternNames(node.param, out)
+      collectPatternNames(node.param, out)
     } else if (t === 'ForStatement') {
       if (node.init?.type === 'VariableDeclaration') declNames(node.init)
     } else if (t === 'ForInStatement' || t === 'ForOfStatement') {
@@ -8835,14 +9289,7 @@ export function transformJSX_JS(
   function isBareDomBinding(node: N, sliceStart: number, sliceEnd: number): boolean {
     let cur: N = node
     let parent = findParent(cur)
-    while (
-      parent &&
-      (parent.type === 'ParenthesizedExpression' ||
-        parent.type === 'TSAsExpression' ||
-        parent.type === 'TSSatisfiesExpression' ||
-        parent.type === 'TSNonNullExpression' ||
-        parent.type === 'TSTypeAssertion')
-    ) {
+    while (parent && TYPE_LAYERS.has(parent.type)) {
       cur = parent
       parent = findParent(cur)
     }
@@ -8885,7 +9332,7 @@ export function transformJSX_JS(
    * DOM element (`<div {...{ title: count }} />`) stays BARE, for the same
    * reason as `isBareDomBinding`: a DOM prop treats a function as a live
    * accessor. One rule for both element paths — the template's
-   * `_applyProps` / `_bindSpread` and the h() path's spread both slice the
+   * `_applyProps` and the h() path's spread both slice the
    * argument through `sliceExpr`, and this keeps the bare property live on
    * both instead of a one-time read on h(). Mirrored by `dom_spread_obj` in
    * the Rust backend.
@@ -8947,39 +9394,7 @@ export function transformJSX_JS(
     // written, never read: auto-calling it emits `i() = 2` / `i()++`, a syntax
     // error. Member-target objects and computed keys (`a[i] = 1`) stay reads.
     const assignTargets = new Set<N>()
-    const markAssignTarget = (t: N | null | undefined): void => {
-      if (!t) return
-      switch (t.type) {
-        case 'Identifier':
-          assignTargets.add(t)
-          return
-        case 'TSAsExpression':
-        case 'TSSatisfiesExpression':
-        case 'TSNonNullExpression':
-        case 'TSTypeAssertion':
-        case 'ParenthesizedExpression':
-          markAssignTarget(t.expression)
-          return
-        case 'AssignmentPattern':
-          markAssignTarget(t.left)
-          return
-        case 'RestElement':
-          markAssignTarget(t.argument)
-          return
-        case 'ArrayPattern':
-          for (const el of t.elements ?? []) markAssignTarget(el)
-          return
-        case 'ObjectPattern':
-          for (const pr of t.properties ?? []) {
-            if (pr.type === 'RestElement') markAssignTarget(pr.argument)
-            else markAssignTarget(pr.value)
-          }
-
-          return
-        // MemberExpression targets: the object and computed key are reads and
-        // are walked by the generic recursion; nothing to mark here.
-      }
-    }
+    const markAssignTarget = (t: N | null | undefined): void => eachPatternIdentifier(t, (id) => assignTargets.add(id))
 
     function findSignalIdents(node: N): void {
       if ((node.start as number) >= end || (node.end as number) <= start) return
@@ -9073,14 +9488,7 @@ export function transformJSX_JS(
   function signalMethodRefMember(node: N): N | null {
     let outer = node
     let parent = findParent(outer)
-    while (
-      parent &&
-      (parent.type === 'ParenthesizedExpression' ||
-        parent.type === 'TSAsExpression' ||
-        parent.type === 'TSSatisfiesExpression' ||
-        parent.type === 'TSNonNullExpression' ||
-        parent.type === 'TSTypeAssertion')
-    ) {
+    while (parent && TYPE_LAYERS.has(parent.type)) {
       outer = parent
       parent = findParent(outer)
     }
@@ -9115,15 +9523,7 @@ export function transformJSX_JS(
     function outsideTypeLayers(inner: N): N {
       let outer = inner
       let parent = findParent(outer)
-      while (
-        parent &&
-        (parent.type === 'ParenthesizedExpression' ||
-          parent.type === 'TSAsExpression' ||
-          parent.type === 'TSSatisfiesExpression' ||
-          parent.type === 'TSNonNullExpression' ||
-          parent.type === 'TSTypeAssertion' ||
-          parent.type === 'ChainExpression')
-      ) {
+      while (parent && (TYPE_LAYERS.has(parent.type) || parent.type === 'ChainExpression')) {
         outer = parent
         parent = findParent(outer)
       }
@@ -9162,6 +9562,20 @@ export function transformJSX_JS(
 
 // ─── Module-scope constants and helpers ─────────────────────────────────────
 
+/** Elements that hold text and no element, in every namespace: the parser reads a comment in the HTML ones as text. */
+const TEXT_ONLY_ELEMENTS = new Set(['title', 'textarea'])
+
+/** The letters of the path a hole carries (`ssrNsPath`). */
+const SSR_NS_CODES = new Map([
+  ['svg', 's'],
+  ['math', 'm'],
+  ['foreignobject', 'f'],
+  ...['mi', 'mn', 'mo', 'ms', 'mtext'].map((tag): [string, string] => [tag, 'i']),
+  ['desc', 'd'],
+  ['title', 't'],
+  ['textarea', 't'],
+])
+
 /**
  * Elements whose content the HTML parser reads as RAW TEXT — character
  * references are NEVER decoded inside them (`<script>`/`<style>` and the
@@ -9172,17 +9586,8 @@ export function transformJSX_JS(
  * `_ssr` bake mirroring `renderNode`'s full escape would corrupt the same
  * way. Every one of them keeps the h() path, whose `textContent` / raw-text
  * serialization is correct. `<textarea>`/`<title>` are ESCAPABLE raw text
- * (entities decode) and are unaffected.
+ * (entities decode) and are unaffected: see `TEXT_ONLY_ELEMENTS`.
  */
-/** Value-transparent wrappers (parens and TS type layers). */
-const TYPE_LAYERS = new Set([
-  'ParenthesizedExpression',
-  'TSAsExpression',
-  'TSSatisfiesExpression',
-  'TSNonNullExpression',
-  'TSTypeAssertion',
-])
-
 const RAW_TEXT_ELEMENTS = new Set([
   'script',
   'style',
@@ -9213,9 +9618,10 @@ const VOID_ELEMENTS = new Set([
 /**
  * Props the h() path writes as a DOM PROPERTY that has no content attribute
  * under the prop's own (lowercased) name: inner content (`innerHTML`, which the
- * h() path sanitizes, `textContent`, `innerText`), the `default*` reset values
- * (`defaultValue` IS the `value` attribute), media state with no attribute at
- * all, and the two whose attribute is dashed. The template path can only bake a
+ * h() path sanitizes, `textContent`, `innerText`), the two that replace the
+ * element itself (`outerHTML`, `outerText`, which every renderer refuses), the
+ * `default*` reset values (`defaultValue` IS the `value` attribute), media state
+ * with no attribute at all, and the two whose attribute is dashed. The template path can only bake a
  * name or hand it to `_setAttr`, and both produce an attribute under the JSX
  * spelling: `innerHTML={html()}` wrote an `innerhtml` attribute instead of
  * (sanitized) content (#4473). An element carrying one BAILS to h(), which owns
@@ -9317,7 +9723,7 @@ function annotationEncoding(node: N): 'html' | 'foreign' | 'dynamic' {
     if (attr.type !== 'JSXAttribute' || jsxAttrName(attr) !== 'encoding') continue
     const v = attr.value
     if (!v) kind = 'foreign'
-    else if (v.type === 'StringLiteral' || (v.type === 'Literal' && typeof v.value === 'string')) {
+    else if (isStringLiteral(v)) {
       const enc = (v.value as string).toLowerCase()
       kind = enc === 'text/html' || enc === 'application/xhtml+xml' ? 'html' : 'foreign'
     } else kind = 'dynamic'
@@ -9339,30 +9745,61 @@ function childElementTags(node: N, out: string[] = []): string[] {
   return out
 }
 
-/**
- * Would parsing this element's template string put one of its children
- * somewhere else than `h()` does? Under an SVG or MathML element that is not
- * an integration point, a breakout tag (`<mrow><div>`, `<g><p>`) leaves the
- * foreign content, so the template loses it. Under an `<annotation-xml>` whose
- * `encoding` is an expression, the parser sees no encoding (HTML children
- * break out, and a MathML child's namespace cannot follow the runtime value)
- * while `h()` reads the value on mount: any child but `<svg>` keeps the h()
- * path. Mirrors `foreign_children_break_out` in lib.rs.
- */
-function foreignChildrenBreakOut(node: N, tag: string): boolean {
-  const svg = tag === 'svg' || (SVG_ROOT_TAGS.has(tag) && tag !== 'foreignObject')
-  const math = tag === 'math' || (MATHML_ROOT_TAGS.has(tag) && !MATHML_TEXT_POINTS.has(tag))
-  if (!svg && !math) return false
-  const enc = tag === 'annotation-xml' ? annotationEncoding(node) : 'foreign'
-  if (enc === 'html') return false
+/** Tags HTML shares with SVG: their namespace is the parent's (#5285). Mirrors `is_shared_tag`. */
+const SHARED_TAGS = new Set(['a', 'font', 'script', 'style', 'title'])
 
-  return childElementTags(node).some((t) => BREAKOUT_TAGS.has(t) || (enc === 'dynamic' && t !== 'svg'))
+/**
+ * Are this element's children parsed as SVG/MathML content, given its own
+ * context `foreign`? Integration points return to HTML; a shared tag keeps
+ * its parent's context. Mirrors `children_foreign` in lib.rs.
+ */
+function childrenForeign(node: N, tag: string, foreign: boolean): boolean {
+  if (tag === 'foreignObject' || MATHML_TEXT_POINTS.has(tag)) return false
+  if (tag === 'annotation-xml') return annotationEncoding(node) !== 'html'
+  if (tag === 'svg' || tag === 'math' || SVG_ROOT_TAGS.has(tag) || MATHML_ROOT_TAGS.has(tag)) return true
+
+  return foreign
+}
+
+/**
+ * Would parsing this element's template string lose a child `h()` keeps?
+ * When its children are SVG/MathML content (`foreign`, from `childrenForeign`)
+ * a breakout tag (`<g><p>`, `<svg><a><span>`) leaves it; under an
+ * `<annotation-xml>` with an expression `encoding` any child but `<svg>` may.
+ * Mirrors `foreign_children_break_out` in lib.rs.
+ */
+function foreignChildrenBreakOut(node: N, tag: string, foreign: boolean): boolean {
+  if (!foreign) return false
+  const dynamic = tag === 'annotation-xml' && annotationEncoding(node) === 'dynamic'
+
+  return childElementTags(node).some((t) => BREAKOUT_TAGS.has(t) || (dynamic && t !== 'svg'))
+}
+
+/** `_tpl` flag: a shared-tag root built in its parent's namespace (#5285). */
+const TPL_PLACED = 64
+
+/** `_tpl` flag: a shared-tag root that is HTML. Development builds warn when it goes into an `<svg>`. */
+const TPL_SHOWN_IN_HTML = 128
+
+/**
+ * The last arguments of an `__rsCollapse*` call (no binder, then the flags) when
+ * the root of the baked HTML is a shared tag, by the rule of `rootFlag`: content
+ * the parser moves out of SVG makes it HTML. Mirrors `collapse_flag` in lib.rs.
+ */
+function collapseFlag(html: string): string {
+  const [root, ...inner] = Array.from(html.matchAll(/<([a-z][a-z0-9-]*)/gi), (m) => m[1] as string)
+
+  return root !== undefined && SHARED_TAGS.has(root) && !inner.some((t) => BREAKOUT_TAGS.has(t)) ? `, null, ${TPL_PLACED}` : ''
 }
 
 const TPL_PROPERTY_ONLY_ATTRS = new Set([
+  // Content written as a prop: the JSX runtime puts it into the element.
+  'children',
   'innerHTML',
   'textContent',
   'innerText',
+  'outerHTML',
+  'outerText',
   'defaultValue',
   'defaultChecked',
   'defaultSelected',
@@ -9379,6 +9816,36 @@ const TPL_PROPERTY_ONLY_ATTRS = new Set([
 const JSX_TO_HTML_ATTR: Record<string, string> = {
   className: 'class',
   htmlFor: 'for',
+}
+
+const ARIA_PROPERTY_RE = /^aria[A-Z]/
+
+/** The attribute a prop writes: `className` is `class`, `ariaExpanded` is `aria-expanded`. */
+function jsxToHtmlAttr(name: string): string {
+  if (Object.hasOwn(JSX_TO_HTML_ATTR, name)) return JSX_TO_HTML_ATTR[name] as string
+
+  return ARIA_PROPERTY_RE.test(name) ? `aria-${name.slice(4).toLowerCase()}` : name
+}
+
+/**
+ * Attributes that take the words `true` and `false`: a boolean on them is
+ * written as its word, not as the attribute's presence. A copy of `WORD_ATTRS`
+ * in `@pyreon/core`, held equal by `attribute-table-identity.test.ts`.
+ */
+export const WORD_ATTRS: ReadonlySet<string> = new Set([
+  'contenteditable',
+  'draggable',
+  'preservealpha',
+  'spellcheck',
+  'value',
+  'writingsuggestions',
+])
+
+/** Mirrors `isWordAttr` in `@pyreon/core` and `is_word_attr` in lib.rs. */
+function isWordAttr(name: string): boolean {
+  const lower = name.toLowerCase()
+
+  return lower.startsWith('aria') || WORD_ATTRS.has(lower)
 }
 
 // DOM properties whose live value diverges from the content attribute.
@@ -9454,18 +9921,6 @@ function isValueConstructor(callee: N): boolean {
     callee.object.name === 'Intl'
   )
 }
-
-/** Function nodes: their body runs only when called. */
-const FUNCTION_NODE_TYPES = new Set(['ArrowFunctionExpression', 'FunctionExpression', 'FunctionDeclaration'])
-
-/** Layers that are transparent to evaluation: parentheses and TS wrappers. */
-const TYPE_LAYER_NODE_TYPES = new Set([
-  'ParenthesizedExpression',
-  'TSAsExpression',
-  'TSSatisfiesExpression',
-  'TSNonNullExpression',
-  'TSTypeAssertion',
-])
 
 /** Node types whose evaluation is observable on its own (see `initMintsState`). */
 const EFFECTFUL_NODE_TYPES = new Set([
@@ -9557,38 +10012,10 @@ function containsJSXInExpr(node: N): boolean {
   return found
 }
 
-/**
- * Every name a binding PATTERN introduces — nested object/array patterns,
- * defaults (`{ a = 1 }`), rest (`...r`), TS parameter properties.
- */
-function collectPatternNames(p: N | null | undefined, out: string[]): void {
-  if (!p) return
-  switch (p.type) {
-    case 'Identifier':
-      out.push(p.name)
-      return
-    case 'ObjectPattern':
-      for (const prop of p.properties ?? []) {
-        if (prop.type === 'RestElement') collectPatternNames(prop.argument, out)
-        else collectPatternNames(prop.value ?? prop.key, out)
-      }
-
-      return
-    case 'ArrayPattern':
-      for (const el of p.elements ?? []) collectPatternNames(el, out)
-      return
-    case 'AssignmentPattern':
-      collectPatternNames(p.left, out)
-      return
-    case 'RestElement':
-      collectPatternNames(p.argument, out)
-      return
-    case 'TSParameterProperty':
-      collectPatternNames(p.parameter, out)
-      return
-    default:
-      return
-  }
+/** What a function or a class expression binds for itself: its own name and its parameters. */
+function collectOwnNames(node: N, out: string[]): void {
+  collectPatternNames(node.id, out)
+  for (const p of node.params ?? []) collectPatternNames(p, out)
 }
 
 /** `var` belongs to the enclosing function even when declared in a block. */
@@ -9632,12 +10059,57 @@ interface FunctionBinding {
  * error handler itself. Both backends walk the identical statement set.
  */
 /**
- * How many times `name` is BOUND (parameter, declarator, catch parameter,
- * function or class name) or WRITTEN (assignment or update target) anywhere
- * inside `fn`, nested functions included. A component's props parameter is
- * foldable only when this is exactly 1 (the parameter itself): any other
- * binding or write could make `name` refer to a different object somewhere in
- * the body. Mirrors native `count_bindings_and_writes`.
+ * Calls `bound` for every name bound under `root` (a parameter, a declarator, a
+ * catch parameter, a function or class name) and `written` for every name an
+ * assignment, an update or the head of a `for` loop writes, nested functions
+ * included.
+ */
+function forEachBindingAndWrite(
+  root: N,
+  forEachChildFast: (node: N, cb: (child: N) => void) => void,
+  bound: (name: string, isVar: boolean) => void,
+  written: (name: string) => void,
+): void {
+  const each = (p: N | null | undefined, cb: (name: string, isVar: boolean) => void, isVar = false): void => {
+    const names: string[] = []
+    collectPatternNames(p, names)
+    for (const n of names) cb(n, isVar)
+  }
+  const visit = (n: N): void => {
+    switch (n.type) {
+      case 'FunctionDeclaration':
+      case 'FunctionExpression':
+      case 'ArrowFunctionExpression':
+      case 'ClassDeclaration':
+      case 'ClassExpression':
+        each(n.id, bound)
+        for (const p of n.params ?? []) each(p, bound)
+        break
+      case 'VariableDeclaration':
+        for (const d of n.declarations ?? []) each(d.id, bound, n.kind === 'var')
+        break
+      case 'CatchClause':
+        each(n.param, bound)
+        break
+      case 'AssignmentExpression':
+      case 'ForInStatement':
+      case 'ForOfStatement':
+        each(n.left, written)
+        break
+      case 'UpdateExpression':
+        each(n.argument, written)
+        break
+    }
+    forEachChildFast(n, visit)
+  }
+  visit(root)
+}
+
+/**
+ * How many times `name` is bound or written anywhere inside `fn`. A component's
+ * props parameter is foldable only when this is exactly 1 (the parameter itself):
+ * any other binding or write could make `name` refer to a different object
+ * somewhere in the body. Mirrors native `count_name_bindings`.
  */
 function countBindingsAndWrites(
   fn: N,
@@ -9645,44 +10117,10 @@ function countBindingsAndWrites(
   forEachChildFast: (node: N, cb: (child: N) => void) => void,
 ): number {
   let count = 0
-  const pat = (p: N | null | undefined): void => {
-    if (!p) return
-    const names: string[] = []
-    collectPatternNames(p, names)
-    for (const n of names) if (n === name) count++
+  const hit = (n: string): void => {
+    if (n === name) count++
   }
-  const visit = (n: N): void => {
-    switch (n.type) {
-      case 'FunctionDeclaration':
-      case 'FunctionExpression':
-      case 'ArrowFunctionExpression':
-        if (n.id?.name === name) count++
-        for (const p of n.params ?? []) pat(p)
-        break
-      case 'ClassDeclaration':
-      case 'ClassExpression':
-        if (n.id?.name === name) count++
-        break
-      case 'VariableDeclarator':
-        pat(n.id)
-        break
-      case 'CatchClause':
-        pat(n.param)
-        break
-      case 'AssignmentExpression':
-        pat(n.left)
-        break
-      case 'ForInStatement':
-      case 'ForOfStatement':
-        if (n.left?.type !== 'VariableDeclaration') pat(n.left)
-        break
-      case 'UpdateExpression':
-        if (n.argument?.type === 'Identifier' && n.argument.name === name) count++
-        break
-    }
-    forEachChildFast(n, visit)
-  }
-  visit(fn)
+  forEachBindingAndWrite(fn, forEachChildFast, hit, hit)
 
   return count
 }
@@ -9948,45 +10386,12 @@ const SSR_VOID_TAGS = new Set([
 // compiled SSR path emitted a `javascript:` URL that all three other paths
 // blocked. Mirrored in `native/src/lib.rs:ssr_is_url_attr`.
 /**
- * The LOWERCASE handler names `renderPropSkipped` drops — mirrors core's
- * `EVENT_HANDLER_ATTRS` (identity-locked by `ssr-url-attrs-identity.test.ts`;
+ * An attribute name `renderPropSkipped` drops: `on` + letters in any case,
+ * except the ordinary words. Mirrors core's `HANDLER_NAME_RE` and
+ * `is_handler_name` in lib.rs (compared by `ssr-url-attrs-identity.test.ts`;
  * the compiler is a build-time dependency and cannot import core at runtime).
- * A name outside the set (`once`, `onyx`) is an ordinary attribute.
  */
-export const SSR_EVENT_HANDLER_ATTRS = new Set([
-  'onabort', 'onactivate', 'onafterprint', 'onanimationcancel', 'onanimationend',
-  'onanimationiteration', 'onanimationstart', 'onappinstalled', 'onauxclick', 'onbeforecopy',
-  'onbeforecut', 'onbeforeinput', 'onbeforeinstallprompt', 'onbeforeload', 'onbeforematch',
-  'onbeforepaste', 'onbeforeprint', 'onbeforetoggle', 'onbeforeunload', 'onbeforexrselect',
-  'onbegin', 'onblur', 'oncancel', 'oncanplay', 'oncanplaythrough', 'onchange', 'onclick',
-  'onclose', 'oncommand', 'oncontentvisibilityautostatechange', 'oncontextlost', 'oncontextmenu',
-  'oncontextrestored', 'oncopy', 'oncuechange', 'oncut', 'ondblclick', 'ondevicemotion',
-  'ondeviceorientation', 'ondeviceorientationabsolute', 'ondrag', 'ondragend', 'ondragenter',
-  'ondragexit', 'ondragleave', 'ondragover', 'ondragstart', 'ondrop', 'ondurationchange',
-  'onemptied', 'onencrypted', 'onend', 'onended', 'onenterpictureinpicture', 'onerror', 'onfocus',
-  'onfocusin', 'onfocusout', 'onformdata', 'onfullscreenchange', 'onfullscreenerror',
-  'ongamepadconnected', 'ongamepaddisconnected', 'ongotpointercapture', 'onhashchange', 'oninput', 'oninstallresult',
-  'oninvalid', 'onkeydown', 'onkeypress', 'onkeyup', 'onlanguagechange', 'onleavepictureinpicture',
-  'onload', 'onloadeddata', 'onloadedmetadata', 'onloadstart', 'onlostpointercapture', 'onmessage',
-  'onmessageerror', 'onmousedown', 'onmouseenter', 'onmouseleave', 'onmousemove', 'onmouseout',
-  'onmouseover', 'onmouseup', 'onmousewheel', 'onmozfullscreenchange', 'onmozfullscreenerror',
-  'onoffline', 'ononline', 'onorientationchange', 'onoverflow', 'onpagehide', 'onpagereveal',
-  'onpageshow', 'onpageswap', 'onpaste', 'onpause', 'onplay', 'onplaying', 'onpointercancel',
-  'onpointerdown', 'onpointerenter', 'onpointerleave', 'onpointermove', 'onpointerout',
-  'onpointerover', 'onpointerrawupdate', 'onpointerup', 'onpopstate', 'onprogress', 'onratechange',
-  'onrejectionhandled', 'onrepeat', 'onreset', 'onresize', 'onscroll', 'onscrollend',
-  'onscrollsnapchange', 'onscrollsnapchanging', 'onsearch', 'onsecuritypolicyviolation', 'onseeked',
-  'onseeking', 'onselect', 'onselectionchange', 'onselectstart', 'onslotchange', 'onstalled',
-  'onstorage', 'onsubmit', 'onsuspend', 'ontimeupdate', 'ontoggle', 'ontouchcancel', 'ontouchend',
-  'ontouchmove', 'ontouchstart', 'ontransitioncancel', 'ontransitionend', 'ontransitionrun',
-  'ontransitionstart', 'onunderflow', 'onunhandledrejection', 'onunload', 'onvolumechange',
-  'onwaiting', 'onwaitingforkey', 'onwebkitanimationend', 'onwebkitanimationiteration',
-  'onwebkitanimationstart', 'onwebkitcurrentplaybacktargetiswirelesschanged',
-  'onwebkitfullscreenchange', 'onwebkitfullscreenerror', 'onwebkitmouseforcechanged',
-  'onwebkitmouseforcedown', 'onwebkitmouseforceup', 'onwebkitmouseforcewillbegin',
-  'onwebkitneedkey', 'onwebkitplaybacktargetavailabilitychanged', 'onwebkitpresentationmodechanged',
-  'onwebkittransitionend', 'onwheel', 'onzoom',
-])
+export const SSR_HANDLER_NAME_RE = /^on(?!(?:boarding|ce|demand|going|line|ly|screen|set|site|stage|to|tology|top|ward|yx)$)[a-z]+$/i
 
 export const SSR_URL_ATTRS = new Set([
   'href',
@@ -10003,11 +10408,65 @@ export const SSR_URL_ATTRS = new Set([
 // a dynamic attr value is non-null-non-boolean (so its attr name+quotes can bake).
 // `Number#toFixed`/`Array#join`/`String#*` all return string; `slice`/`concat`/
 // `replace` are excluded (ambiguous receiver / can return an array).
-const SSR_UNSAFE_URL_RE = /^\s*(?:javascript|data):/i
+const SSR_UNSAFE_URL_RE = /^(?:javascript|vbscript|data):/i
+/** Every character core's `isUnsafeUrl` looks past to find the scheme. */
 // oxlint-disable-next-line no-control-regex
-const SSR_URL_SCHEME_NOISE_RE = /[\u0000-\u0020]/g
-/** Strip what the URL parser strips before resolving a scheme. Mirrors core's `isUnsafeUrl`. */
-const stripUrlSchemeNoise = (v: string): string => v.replace(SSR_URL_SCHEME_NOISE_RE, '')
+const SSR_URL_SCHEME_NOISE_RE = /[\s\u0000-\u0020]/g
+
+/** A URL whose first character `isUnsafeUrl`'s fast path proves SAFE: printable
+ * ASCII, so no leading whitespace, and not the `j`, `v` or `d` of a refused scheme. */
+const SSR_SAFE_URL_START_RE = /^(?![jvd])[!-~]/i
+
+/** A string literal node, in either AST spelling (`StringLiteral`, `Literal`). */
+function isStringLiteral(node: N): boolean {
+  return node?.type === 'StringLiteral' || (node?.type === 'Literal' && typeof node.value === 'string')
+}
+
+/** Lower case the way HTML does it for a name: ASCII letters only. */
+function asciiLower(name: string): string {
+  return name.replace(/[A-Z]/g, (c) => c.toLowerCase())
+}
+
+/**
+ * Must the runtime's guard decide about this literal attribute value? Then
+ * neither emit may bake it, so the server and the client give one answer: SSR
+ * writes it with `_ssrAttrUrl`, the client with `_setAttr`, and both ask
+ * `@pyreon/core`'s `safeAttrText`. The compiler only recognises the schemes (a
+ * safe image `data:` URI is one of them, and the runtime then keeps it).
+ *
+ * Literals are not only hand-written: markdown links (`@pyreon/zero-content`)
+ * and OpenAPI specs (`@pyreon/lathe`) become JSX literals. The scheme is tested
+ * without whitespace and controls, because the browser strips those from
+ * ANYWHERE in a URL. That covers at least what core's `isUnsafeUrl` refuses, and
+ * a literal it covers in excess is only written by the runtime instead of baked.
+ * Mirrors `literal_needs_guard` in lib.rs.
+ */
+function literalNeedsGuard(name: string, value: string): boolean {
+  return SSR_URL_ATTRS.has(asciiLower(name)) && SSR_UNSAFE_URL_RE.test(value.replace(SSR_URL_SCHEME_NOISE_RE, ''))
+}
+
+/**
+ * An attribute that keeps its element on the h() path:
+ *
+ * - An event-handler name that is not the `onClick` spelling (`onclick`,
+ *   `ONCLICK`), whatever its value: h() refuses the name, as the server does,
+ *   and does not call a function value.
+ * - A JSX string (`href="…"`) with an HTML entity the guard has to read: in the
+ *   part that can be the SCHEME, or anywhere in a `data:` URL. oxc keeps
+ *   entities literal, while the JSX transform decodes them before h() sees the
+ *   value (the SSR emit bails on any `&` for the same reason). An `&` later in
+ *   another URL (`/search?a=1&amp;b=2`) still bakes, and an expression
+ *   (`href={'…'}`) has no entities.
+ *
+ * Mirrors `runtime_only_attr` in lib.rs.
+ */
+function runtimeOnlyAttr(attr: N, name: string): boolean {
+  if (SSR_HANDLER_NAME_RE.test(name)) return !EVENT_RE.test(name)
+
+  return (
+    SSR_URL_ATTRS.has(asciiLower(name)) && isStringLiteral(attr.value) && /^(?:[^/?#:]*|\s*data:[^]*)&/i.test(attr.value.value)
+  )
+}
 
 // React/Babel JSX whitespace algorithm (cleanJSXElementLiteralChild).
 // Same-line text is preserved verbatim so adjacent expressions keep their
@@ -10037,32 +10496,25 @@ function cleanJsxText(raw: string): string {
   return str
 }
 
+/**
+ * An element or fragment that may move to module scope: DOM only, at every
+ * level. A component's name is bound where the element is written (a prop, a
+ * local, a `const` further down the file), so at module scope it is unbound,
+ * not initialized yet, or a different binding of the same name (#5363).
+ */
 function isStaticJSXNode(node: N): boolean {
-  if (node.type === 'JSXElement' && node.openingElement?.selfClosing) {
-    return isStaticAttrs(node.openingElement.attributes ?? [])
-  }
-  if (node.type === 'JSXFragment') {
-    return (node.children ?? []).every(isStaticChild)
-  }
-  if (node.type === 'JSXElement') {
-    return (
-      isStaticAttrs(node.openingElement?.attributes ?? []) &&
-      (node.children ?? []).every(isStaticChild)
-    )
-  }
-
-  return false
+  return (
+    !isComponentElement(node) &&
+    isStaticAttrs(node.openingElement?.attributes ?? []) &&
+    (node.children ?? []).every(isStaticChild)
+  )
 }
 
 function isStaticAttrs(attrs: N[]): boolean {
   return attrs.every((prop: N) => {
     if (prop.type !== 'JSXAttribute') return false
     if (!prop.value) return true
-    if (
-      prop.value.type === 'StringLiteral' ||
-      (prop.value.type === 'Literal' && typeof prop.value.value === 'string')
-    )
-      return true
+    if (isStringLiteral(prop.value)) return true
     if (prop.value.type === 'JSXExpressionContainer') {
       const expr = prop.value.expression
       if (!expr || expr.type === 'JSXEmptyExpression') return true
@@ -10086,7 +10538,8 @@ function isStaticChild(child: N): boolean {
   return false
 }
 
-function isStatic(node: N): boolean {
+function isStatic(expr: N): boolean {
+  const node = unwrapTypeLayers(expr)
   if (node.type === 'Literal') return true
   if (
     node.type === 'StringLiteral' ||

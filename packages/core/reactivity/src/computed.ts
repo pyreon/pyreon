@@ -1,6 +1,9 @@
 import {
   type Stale,
+  _b,
   _markLazyAndPropagate,
+  _readers,
+  _reportLater,
   _markRecompute,
   _muteRunner,
   _restoreRunner,
@@ -11,11 +14,14 @@ import {
   openInlineBatch,
   propagateLazyDirty,
 } from './batch'
-import { _errorHandler } from './effect'
-import { _captureCallerLocation, _rdDirect, _rdRecordFire, _rdRegister } from './reactive-devtools'
-import { _ownerScope } from './scope'
+import { _directFn } from './direct'
+import { _creationContext, _errorHandler } from './effect'
+import { _captureCallerLocation, _rdRecordFire, _rdRegister } from './reactive-devtools'
+import type { RequestComputeds } from './request-computeds'
+import type { WithUsers } from './reset-registry'
+import { type EffectScope, _ownerScope, _requestComputeds, _sc } from './scope'
 import {
-  removeSubscriber,
+  cleanupLocalDeps,
   exactDeps,
   runUntracked,
   runVerify,
@@ -79,14 +85,17 @@ export interface ComputedOptions<T> {
 // mode; an A/B measured that at ~55% MORE retained heap per computed. `read` and
 // `recompute` MUST stay per-instance closures — their identity is stored in
 // dependency subscriber Sets and passed to `_markRecompute`.
-interface ComputedFn<T> {
+/** @internal */
+export interface ComputedFn<T> {
   (): T
   /** @internal cached value */
   _value: T
-  /** @internal staleness — 0 clean, 1 STRICT CHECK, 2 DIRTY, 3 disposed while marked; see `Stale` in batch.ts */
+  /** @internal staleness — 0 clean, 1 STRICT CHECK, 2 DIRTY, 3 disposed while marked, 4 one value per request (server only); see `Stale` in batch.ts */
   _dirty: Stale
   /** @internal disposed flag */
   _disposed: boolean
+  /** @internal server only: who hears its errors, when a request created it */
+  _report?: typeof _errorHandler
   /**
    * @internal subscriber set — who depends on THIS computed. Inlined onto the
    * read fn (was a separate `host` object), so `trackSubscriber(read)` works
@@ -120,32 +129,7 @@ interface ComputedFn<T> {
  * closures for identity and per-variant cleanup semantics.
  */
 const ComputedProto = {
-  direct(this: ComputedFn<unknown>, updater: () => void): () => void {
-    // Dev: instrumented wrapper — see `_directFn` in signal.ts.
-    if (process.env.NODE_ENV !== 'production') updater = _rdDirect(updater)
-    // Tier 1: empty → inline-slot the single subscriber (zero Set allocation).
-    if (this._d1 === null && this._d === null) {
-      this._d1 = updater
-      const self = this
-      return () => {
-        // Promotion-aware disposer (mirrors signal's pattern): a 2nd subscriber
-        // may have migrated `_d1` into `_d` before this dispose fires.
-        if (self._d1 === updater) self._d1 = null
-        else if (self._d) self._d.delete(updater)
-      }
-    }
-    // Tier 2: promote inline slot → Set, then add the new entry.
-    if (this._d === null) {
-      this._d = new Set()
-      this._d.add(this._d1 as () => void)
-      this._d1 = null
-    }
-    const set = this._d
-    set.add(updater)
-    return () => {
-      set.delete(updater)
-    }
-  },
+  direct: _directFn,
   get _v() {
     // Getters can't declare a `this` param (TS2784); narrow inline.
     const self = this as unknown as ComputedFn<unknown>
@@ -153,8 +137,7 @@ const ComputedProto = {
       // Ensure the value is fresh, linking nothing: `_v` is an untracked read.
       // With no frame open there is nothing to suspend (every write feeding a
       // direct binding over a dirty computed comes through here).
-      if (_t.e === null) self()
-      else runUntracked(self)
+      return _t.e === null ? self() : runUntracked(self)
     }
 
     return self._value
@@ -162,11 +145,12 @@ const ComputedProto = {
 }
 Object.setPrototypeOf(ComputedProto, Function.prototype)
 
-/** Remove a computed from all dependency subscriber sets (local deps array). */
-function cleanupLocalDeps(deps: SubscriberHost[], fn: () => void): void {
-  for (let i = 0; i < deps.length; i++) removeSubscriber(deps[i] as SubscriberHost, fn)
-  deps.length = 0
-}
+/**
+ * @internal A computed's function that keeps state between evaluations.
+ * `_swap` gives it another state and returns the one it held (`undefined` =
+ * none yet), so a server can keep one per request.
+ */
+export type StatefulFn<T> = (() => T) & { _swap?: (next: unknown) => unknown }
 
 /** The dispatch half of {@link propagateEagerChange} — factored out so its
  * subscriber/direct branch sides exist ONCE, shared by both window arms. */
@@ -202,7 +186,7 @@ function dispatchEagerChange(read: ComputedFn<unknown>): void {
  * read outside any window (a prior drain aborted by a throwing raw listener)
  * opens its own. Module-level so eager computeds allocate nothing extra.
  */
-function propagateEagerChange(read: ComputedFn<unknown>): void {
+export function propagateEagerChange(read: ComputedFn<unknown>): void {
   // Nothing to propagate when there are no direct updaters and the only
   // subscriber is a lazy computed that is already dirty (or disposed) — the
   // exact case `propagateLazyDirty` returns from on its first check. It is the
@@ -327,8 +311,9 @@ function checkDirty(root: CheckNode): boolean {
             i = 0
             continue
           }
-          // DIRTY (3) or disposed-while-marked (4): evaluate it in place. A
-          // new value upgrades `node` to DIRTY, seen at the loop top.
+          // DIRTY (2) or disposed-while-marked (3): evaluate it in place. A
+          // new value upgrades `node` to DIRTY, seen at the loop top. One at 4
+          // holds no value; the request's node behind it is a dep of its own.
           if (st === 2 || st === 3) d()
           i++
           continue
@@ -363,7 +348,11 @@ function checkDirty(root: CheckNode): boolean {
  * stopped being inlined into its callers (`--trace-turbo-inlining`: "exceeds
  * bytecode limit") and the computed diamond lost ~10% on V8.
  */
-function readDisposed<T>(read: ComputedFn<T>, fn: () => T, first: boolean): T {
+export function readDisposed<T>(
+  read: Pick<ComputedFn<T>, '_dirty' | '_value'>,
+  fn: () => T,
+  first: boolean,
+): T {
   read._dirty = 0
   // Disposed before its first evaluation: evaluate once, UNTRACKED.
   if (first) {
@@ -376,17 +365,49 @@ function readDisposed<T>(read: ComputedFn<T>, fn: () => T, first: boolean): T {
   return read._value
 }
 
-function evalThrew<T>(read: ComputedFn<T>, err: unknown, recompute: () => void): T {
-  _errorHandler(err)
+/** Says whether the last value is dropped, because a reset came after it. */
+function evalThrew<T>(read: ComputedFn<T>, err: unknown, recompute: () => void): boolean {
   if (read._disposed) cleanupLocalDeps(read._deps, recompute)
   read._dirty = 0
+  if ((globalThis as WithUsers).__PYREON_USERS__ !== false && _b.t) return _b.t(read, err)
+  const had = _readers(read).length !== 0
+  _reportLater(() => {
+    // Its readers are gone: nobody needed the value, and the next read evaluates again.
+    if (!had || _readers(read).length !== 0) (read._report ?? _errorHandler)(err, read)
+    else if (!read._disposed) read._dirty = 2
+  })
 
-  return read._value
+  return false
+}
+
+/**
+ * Asks the server for the value. A function of its own with few arguments,
+ * because the widest call in `read` sets the size of its frame, and a deep
+ * chain pulls through one such frame per computed.
+ */
+function verifyOnServer<T>(
+  read: ComputedFn<T>,
+  recompute: () => void,
+  fn: () => T,
+  gate: false | ((prev: T, next: T) => boolean),
+): T {
+  return (_requestComputeds() as RequestComputeds).verify(read, recompute, fn, gate)
 }
 
 function devRecordRecompute(read: ComputedFn<unknown>): void {
   _countSink.__pyreon_count__?.('reactivity.computedRecompute')
   _rdRecordFire(read)
+}
+
+/** What the build passes for devtools. */
+type DevInfo = Pick<ComputedOptions<unknown>, 'name' | '__sourceLocation'>
+
+function devRegister(read: ComputedFn<unknown>, recompute: () => void, dev: DevInfo | undefined): void {
+  // Prefer the build-time-injected location (zero runtime cost) over the ~2.2us
+  // stack-capture fallback — @pyreon/vite-plugin injects it at transform time.
+  // skipFrames=3: skip this fn + `createComputed` + `computed`, capture the user's call site.
+  const loc = dev?.__sourceLocation ?? _captureCallerLocation(3)
+  _rdRegister(read, 'derived', read as unknown as SubscriberHost, recompute, dev?.name, loc)
 }
 
 export function computed<T>(fn: () => T, options?: ComputedOptions<T>): Computed<T> {
@@ -402,9 +423,6 @@ export function computed<T>(fn: () => T, options?: ComputedOptions<T>): Computed
       )
     }
   }
-  // Prefer the build-time-injected location (zero runtime cost) over the ~2.2us
-  // stack-capture fallback — @pyreon/vite-plugin injects it at transform time.
-  const loc = options?.__sourceLocation
   // An EXPLICIT `equals` is a statement about WHERE the gate belongs — the author
   // wants this node to stop the cascade, typically because everything below it
   // rebuilds a fresh object and so could never gate on its own. Honour that by
@@ -414,8 +432,7 @@ export function computed<T>(fn: () => T, options?: ComputedOptions<T>): Computed
     fn,
     options?.equals ?? Object.is,
     options?.equals !== undefined,
-    loc,
-    process.env.NODE_ENV !== 'production' ? options?.name : undefined,
+    process.env.NODE_ENV !== 'production' ? options : undefined,
   )
 }
 
@@ -473,19 +490,25 @@ export function computed<T>(fn: () => T, options?: ComputedOptions<T>): Computed
  *  - The first evaluation never propagates: the actively-tracking reader that
  *    triggered it is already subscribed and would spuriously re-run.
  */
-function createComputed<T>(
+export function createComputed<T>(
   fn: () => T,
   equals: (prev: T, next: T) => boolean,
   eager: boolean,
-  injectedLoc?: { file: string; line: number; col: number },
-  name?: string,
+  dev?: DevInfo,
+  // The context owner at creation. A closure variable, not a field: the read
+  // function keeps one object shape whether or not there is an owner.
+  owner = _creationContext() as EffectScope | null,
 ): Computed<T> {
   // `initialized` is touched only by the per-instance `read` / `recompute` /
   // `dispose` closures, so it stays closure-captured. `recompute` is
   // forward-declared for the `read` body; `read` is never invoked before it is
   // wired.
-  let initialized = false
+  // `null`: it has run, and has no value. The first run threw, or a reset dropped the value (`evalThrew`).
+  let initialized: boolean | null = false
   let recompute: () => void
+  // A server evaluates `fn` for other requests as well, so it takes the place along: the
+  // variable and not its value, because `dispose` lets go of the place.
+  fn = _requestComputeds()?.placed(fn, () => owner) ?? fn
 
   const read = (() => {
     trackSubscriber(read as unknown as SubscriberHost)
@@ -498,18 +521,22 @@ function createComputed<T>(
       // subscriber kept for the source's lifetime. `readDisposed` returns the
       // last value (evaluating once, UNTRACKED, if it never ran) and clears the
       // mark; a disposed computed is never marked again, so this runs once.
-      if (st === 3) {
-        const first = !initialized
-        initialized = true
-        return readDisposed(read, fn, first)
-      }
+      if (st === 3) return readDisposed(read, fn, initialized === false)
       // STRICT CHECK (1): reached only below a self-gating node, so only an
       // upstream node MAY have changed. Resolve the deps first (`checkDirty`);
       // when none changed the cached value is still current and `fn` is
       // skipped, exactly as quiet as before such nodes were marked.
       if (st === 1 && !checkDirty(read)) return read._value
-      if (process.env.NODE_ENV !== 'production') devRecordRecompute(read)
-      const wasInitialized = initialized
+      if (process.env.NODE_ENV !== 'production' && st !== 4) devRecordRecompute(read)
+      // At the place where it was created. Swapped here and not by
+      // `runWithContextOwner`: a deep chain pulls through this frame once per
+      // computed, so every call and every variable in it costs stack.
+      const o = _sc.o
+      const p = _sc.p
+      if (owner?._isLive()) {
+        _sc.o = owner
+        _sc.p = null
+      }
       let next: T
       try {
         // VERIFY the dep list positionally (zero Set ops in the steady state). A
@@ -517,26 +544,39 @@ function createComputed<T>(
         // first evaluation verifies an EMPTY list, which diverges at index 0
         // and collects — one path for both, which keeps this closure small
         // enough for V8 to inline.
-        next = runVerify(recompute, read._deps, fn)
+        next =
+          _requestComputeds() === null
+            ? runVerify(recompute, read._deps, fn, null)
+            : verifyOnServer(read, recompute, fn, eager && equals)
       } catch (err) {
-        initialized = true
-        return evalThrew(read, err, recompute) // keep the previous value on a throwing eval
+        _sc.o = o
+        _sc.p = p
+        if (evalThrew(read, err, recompute) || !initialized) initialized = null
+
+        return read._value // The previous one.
       }
+      _sc.o = o
+      _sc.p = p
+      // Set by a server's `verify`: this is the current request's value, and not kept here.
+      if (read._dirty === 4) return next
       // Disposed DURING this evaluation: reads after the dispose re-linked it.
       // Unlink; the evaluation still settles as the final value. (Not a
       // `finally`: it grows this frame, and deep chains pull recursively.)
       if (read._disposed) cleanupLocalDeps(read._deps, recompute)
       read._dirty = 0
-      initialized = true
       // Value gate: keep the OLD value (stable reference — the memo semantic)
       // and notify nobody when equal.
-      if (!(wasInitialized && equals(read._value, next))) {
+      if (!(initialized && equals(read._value, next))) {
         read._value = next
-        // The first evaluation never propagates (the reader that triggered it
-        // is already subscribed); it trims the collected deps to an exact-size
-        // copy (see `exactDeps`).
-        if (wasInitialized) propagateEagerChange(read)
-        else read._deps = exactDeps(read._deps)
+        if (initialized) propagateEagerChange(read)
+        else {
+          // The first evaluation never propagates (the reader that triggered
+          // it is already subscribed); it trims the collected deps to an
+          // exact-size copy (see `exactDeps`).
+          if (initialized === false) read._deps = exactDeps(read._deps)
+          else propagateEagerChange(read)
+          initialized = true
+        }
       }
     }
     return read._value
@@ -555,7 +595,7 @@ function createComputed<T>(
   read._deps = []
 
   recompute = eager
-    ? (level?: Stale) => {
+    ? (lv: Stale = 2) => {
         // EAGER notify — an explicit `equals` places the gate at THIS node, so
         // book the tier-1 refresh unconditionally rather than waiting for a
         // runner to appear downstream. Idempotent via the `_dirty` guard, exactly
@@ -564,7 +604,6 @@ function createComputed<T>(
         // it bare has really changed (DIRTY). A CHECK refresh re-evaluates only
         // if a computed dep turns out to have changed.
         if (read._disposed) return
-        const lv: Stale = level === undefined ? 2 : level
         const st = read._dirty
         if (st !== 0) {
           if (st < lv) read._dirty = lv
@@ -608,28 +647,23 @@ function createComputed<T>(
   // `recompute._c = read` so the cascade's fused single-subscriber walk can
   // dirty-mark these fields DIRECTLY — that walk inlines `_markLazyAndPropagate`,
   // so keep the two in lock-step. An EAGER notify does more than dirty-marking,
-  // so it is deliberately left unstamped and routed through its own closure.
-  _markRecompute(recompute, eager ? undefined : read)
+  // so it gets `_e` instead: the walk calls it, and only `unread` (./reset-broken) follows that.
+  _markRecompute(recompute, read, eager)
 
   read.dispose = () => {
     read._disposed = true
-    // Disposed while marked: the next read takes `readDisposed` (4) instead of
-    // evaluating and re-linking to its sources.
-    if (read._dirty !== 0) read._dirty = 3
+    // Disposed while marked: the next read takes `readDisposed` (3) instead of
+    // evaluating and re-linking to its sources. A server decides for itself.
+    const server = _requestComputeds()
+    if (server !== null) server.disposed(read, initialized !== false)
+    else if (read._dirty !== 0) read._dirty = 3
     cleanupLocalDeps(read._deps, recompute)
+    owner = null
   }
 
-  if (process.env.NODE_ENV !== 'production')
-    // skipFrames=2: skip this fn + `computed`, capture the user's call site.
-    _rdRegister(
-      read,
-      'derived',
-      read as unknown as SubscriberHost,
-      recompute,
-      name,
-      injectedLoc ?? _captureCallerLocation(2),
-    )
+  if (process.env.NODE_ENV !== 'production') devRegister(read, recompute, dev)
 
-  _ownerScope()?.add({ dispose: read.dispose })
+  _requestComputeds()?.created(read as ComputedFn<unknown>)
+  _ownerScope()?.add({ dispose: read.dispose }, true)
   return read as unknown as Computed<T>
 }

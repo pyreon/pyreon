@@ -10,7 +10,7 @@
 import type { ComponentFn, VNodeChild } from '@pyreon/core'
 import { h, onMount, onUnmount } from '@pyreon/core'
 import { effect, isServer } from '@pyreon/reactivity'
-import { lazy, lazyValidateSearch, RouterView, useLoaderData } from '@pyreon/router'
+import { lazy, lazySearch, RouterView, useLoaderData } from '@pyreon/router'
 import type { RouteRecord } from '@pyreon/router'
 
 /**
@@ -90,7 +90,7 @@ export const routes: RouteRecord[] = [
   {
     path: '/validate-fails',
     component: page('validateFails'),
-    validateSearch: lazyValidateSearch(() =>
+    search: lazySearch(() =>
       isServer ? Promise.resolve(toQuery) : Promise.reject(new Error('validator chunk failed')),
     ),
   },

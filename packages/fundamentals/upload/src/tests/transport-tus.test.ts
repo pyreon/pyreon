@@ -85,7 +85,7 @@ describe('tusTransport: a new upload', () => {
     serve(tus.handler)
     const headers = vi.fn(async () => ({ authorization: 'Bearer t' }))
 
-    await tusTransport({ endpoint: (f) => `http://up.test/files?for=${f.id}`, metadata: () => ({ owner: 'me', note: '' }), headers, withCredentials: true, timeout: 500 }).upload(tf(10), ctxOf())
+    await tusTransport({ endpoint: (f) => `http://up.test/files?for=${f.id}`, metadata: () => ({ owner: 'me', note: '' }), headers, withCredentials: true, timeoutMs: 500 }).upload(tf(10), ctxOf())
     expect(xhr.requests[0]!.header('upload-metadata')).toBe(`owner ${btoa('me')}`)
     for (const r of xhr.requests) {
       expect(r.header('authorization')).toBe('Bearer t')

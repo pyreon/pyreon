@@ -1509,7 +1509,7 @@ describe('<Modal> happy-dom unit', () => {
     unmount()
   })
 
-  it('accepts a plain boolean `open` (value form of ValueOrSignal)', () => {
+  it('accepts a plain boolean `open` (value form of MaybeAccessor)', () => {
     const { container, unmount } = mountTest(
       h(Modal, { open: true, onClose: () => {} }, h('p', null, 'x')),
     )

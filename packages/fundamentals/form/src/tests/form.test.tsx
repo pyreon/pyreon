@@ -60,7 +60,7 @@ describe('useForm', () => {
     expect(form.fields.password.value()).toBe('')
     expect(form.isValid()).toBe(true)
     expect(form.isDirty()).toBe(false)
-    expect(form.isSubmitting()).toBe(false)
+    expect(form.pending()).toBe(false)
     expect(form.submitCount()).toBe(0)
     unmount()
   })
@@ -199,13 +199,13 @@ describe('useForm', () => {
     unmount()
   })
 
-  it('handleSubmit sets isSubmitting during async onSubmit', async () => {
+  it('handleSubmit sets pending during async onSubmit', async () => {
     const states: boolean[] = []
     const { result: form, unmount } = mountWith(() =>
       useForm<LoginForm>({
         initialValues: { email: 'a@b.com', password: '12345678' },
         onSubmit: async () => {
-          states.push(form.isSubmitting())
+          states.push(form.pending())
           await new Promise((r) => setTimeout(r, 10))
         },
       }),
@@ -215,7 +215,7 @@ describe('useForm', () => {
     // Should not be submitting yet at this exact moment (microtask)
     await submitPromise
     expect(states[0]).toBe(true)
-    expect(form.isSubmitting()).toBe(false)
+    expect(form.pending()).toBe(false)
     unmount()
   })
 
@@ -747,7 +747,7 @@ describe('useForm', () => {
     unmount()
   })
 
-  it('submitError captures onSubmit errors', async () => {
+  it('error captures onSubmit errors', async () => {
     const { result: form, unmount } = mountWith(() =>
       useForm<LoginForm>({
         initialValues: { email: 'a@b.com', password: '12345678' },
@@ -757,16 +757,16 @@ describe('useForm', () => {
       }),
     )
 
-    expect(form.submitError()).toBeUndefined()
+    expect(form.error()).toBeUndefined()
     await form.handleSubmit().catch(() => {
       /* expected */
     })
-    expect(form.submitError()).toBeInstanceOf(Error)
-    expect((form.submitError() as Error).message).toBe('Server error')
+    expect(form.error()).toBeInstanceOf(Error)
+    expect((form.error() as Error).message).toBe('Server error')
 
-    // Reset clears submitError
+    // Reset clears error
     form.reset()
-    expect(form.submitError()).toBeUndefined()
+    expect(form.error()).toBeUndefined()
     unmount()
   })
 
@@ -1507,7 +1507,7 @@ describe('validate() branch coverage', () => {
     unmount()
   })
 
-  it('schema validator throwing sets submitError and returns false', async () => {
+  it('schema validator throwing sets error and returns false', async () => {
     const { result: form, unmount } = mountWith(() =>
       useForm({
         initialValues: { name: 'Alice', email: 'a@b.com' },
@@ -1522,8 +1522,8 @@ describe('validate() branch coverage', () => {
 
     const valid = await form.validate()
     expect(valid).toBe(false)
-    expect(form.submitError()).toBeInstanceOf(Error)
-    expect((form.submitError() as Error).message).toBe('Schema exploded')
+    expect(form.error()).toBeInstanceOf(Error)
+    expect((form.error() as Error).message).toBe('Schema exploded')
     unmount()
   })
 
@@ -1776,12 +1776,12 @@ describe('useFormState', () => {
     })
 
     const s = result.state()
-    expect(s.isSubmitting).toBe(false)
+    expect(s.pending).toBe(false)
     expect(s.isValidating).toBe(false)
     expect(s.isValid).toBe(true)
     expect(s.isDirty).toBe(false)
     expect(s.submitCount).toBe(0)
-    expect(s.submitError).toBeUndefined()
+    expect(s.error).toBeUndefined()
     expect(s.touchedFields).toEqual({})
     expect(s.dirtyFields).toEqual({})
     expect(s.errors).toEqual({})
@@ -1807,7 +1807,7 @@ describe('useFormState', () => {
           /* noop */
         },
       })
-      const canSubmit = useFormState(form, (s) => s.isValid && !s.isSubmitting)
+      const canSubmit = useFormState(form, (s) => s.isValid && !s.pending)
       return { form, canSubmit }
     })
 

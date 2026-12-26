@@ -23,11 +23,11 @@ function KeyboardShortcuts() {
 }
 ```
 
-:::warning{title="The signature is event-first — `(event, handler, options?, target?)`"}
-`useEventListener(window, 'keydown', handler)` (target first) is a common but **wrong** call — it silently fails to compile against the real overload. The target is the OPTIONAL FOURTH argument, defaulting to `window`:
+:::warning{title="The signature is event-first — `(event, handler, options?)`"}
+`useEventListener(window, 'keydown', handler)` (target first) is a common but **wrong** call — it silently fails to compile against the real overload. Where to listen is `target` in the options, `window` by default:
 
 ```tsx
-useEventListener('click', onDocClick, {}, () => document)
+useEventListener('click', onDocClick, { target: () => document })
 ```
 
 The `target` getter is resolved once, not reactively — it does not re-bind if the value it returns later changes. If you pass `() => buttonEl` and `buttonEl` is still `null` at setup time (the common ref-callback race), the getter is resolved again on mount; if it is still `null` then, no listener is attached and a dev-mode warning says so. Attach to a stable target, or read a ref that is populated by mount.
@@ -35,7 +35,7 @@ The `target` getter is resolved once, not reactively — it does not re-bind if 
 
 Targets can be:
 
-- `window` (default — omit the 4th argument) — page-level keybinds, resize/scroll, online/offline
+- `window` (default — leave `target` out) — page-level keybinds, resize/scroll, online/offline
 - `() => document` — delegation, focus management
 - `() => el` — a specific element, where `el` is already populated by setup time
 

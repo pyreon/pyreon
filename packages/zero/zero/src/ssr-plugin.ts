@@ -32,9 +32,9 @@
  * during `vite dev` — runtime SSR (dev mode) is handled by the main
  * plugin's `configureServer` middleware, which doesn't need a bundle.
  *
- * **No-op for SSG / SPA.** `closeBundle` early-returns when
- * `config.mode !== 'ssr' && config.mode !== 'isr'`. SSG has its own
- * plugin (`ssg-plugin.ts`); SPA needs no SSR bundle.
+ * **No-op without a server.** `closeBundle` early-returns unless
+ * `hasServer(config)`. SSG has its own plugin (`ssg-plugin.ts`), which also
+ * owns an adapter that deploys files only; SPA needs no SSR bundle.
  *
  * **Synthetic-vs-user-entry contract.** The synthetic entry mirrors
  * `examples/fixtures/ssr-showcase/src/entry-server.ts`:
@@ -56,11 +56,12 @@ import { term } from '@pyreon/ansi'
 import { existsSync, readFileSync } from 'node:fs'
 import { readFile, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import type { BuildOptions, Plugin, PluginOption, UserConfig } from 'vite'
+import type { BuildOptions, Plugin, PluginOption, ResolvedConfig, UserConfig } from 'vite'
 import { resolveAdapter } from './adapters'
 import { collectDeployTargets } from './adapters/deploy-scan'
 import { checkDeployCapabilities, EDGE_SERVER_SUBDIR, needsEdgeBundle } from './adapters/deploy-targets'
 import { SSR_SERVER_SUBDIR } from './adapters/contract'
+import { HostConfigError } from './adapters/host-config-error'
 // Per-mode flag namespaces (shared module — single source of truth for
 // both plugins + `buildSsrBundle`; historically each plugin kept the
 // other's literal in sync BY COMMENT). The SSR plugin's recursive
@@ -76,13 +77,18 @@ import {
   innerBuildFlagSet,
 } from './build-flags'
 import { adoptRouteBase } from './adopt-route-base'
+import { runBeforeAdapter } from './before-adapter'
+import { lastStep, writtenOutput } from './written-output'
 import { resolveConfig } from './config'
+import { consoleWarn } from './config-code'
+import { checkEntry, findServerEntry, readSecondCache, reportBundle } from './entry-source'
+import { hasServer } from './has-server'
 import { collectFileRouteModes } from './fs-router'
 import { formatRouteModeTable } from './route-modes'
 import { writeServiceWorker } from './pwa'
 import { buildSsrBundle, materializeEntry, renderSsrEntrySource, syntheticEntryPath } from './ssr-build-shared'
-import { serializeServerConfig } from './server-config'
 import { computeClientStartPreload, type ViteManifest } from './ssg-modulepreload'
+import { listMiddleware } from './server-config'
 import type { ZeroConfig } from './types'
 import { isHeaderOnlyMiddleware, sharedCacheMiddlewareWarning } from './shared-cache-gate'
 
@@ -158,9 +164,11 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
   // option for the filtering rules. Same propagation pattern keeps SSR
   // and SSG modes consistent.
   let resolvedPlugins: readonly Plugin[] = []
+  let thisBuild!: ResolvedConfig
   // The raw `plugins` option, read in `config()`: which of the resolved
   // entries the USER supplied (see `pickUserPlugins`).
   let declaredPlugins: PluginOption | undefined
+  const output = writtenOutput()
   // The client build's `index.html`, read in `writeBundle` (see there).
   let builtTemplate: string | undefined
   // The client build manifest, read in `writeBundle` too: the SSG plugin
@@ -190,7 +198,8 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
    * app. Three layered gates, unified (each was historically a
    * separate patched-in early-return):
    *
-   *   1. `mode` — SPA needs no bundle; SSG has its own plugin.
+   *   1. `no-server` — SPA needs no bundle; SSG has its own plugin, which
+   *      also owns an ssr/isr app whose adapter deploys files only.
    *   2. `server-target` — `build.ssr` set ⇒ no client assets exist to
    *      post-process. This structurally covers every genuine inner
    *      sub-build too (they all set `build.ssr`).
@@ -201,8 +210,8 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
    *      reaching this arm on a NON-server-target build is precisely
    *      the leaked-flag case worth a notice.
    */
-  function postStepSkipReason(): 'mode' | 'server-target' | 'inner-build' | null {
-    if (config.mode !== 'ssr' && config.mode !== 'isr') return 'mode'
+  function postStepSkipReason(): 'no-server' | 'server-target' | 'inner-build' | null {
+    if (!hasServer(config)) return 'no-server'
     if (isSsrTargetBuild) return 'server-target'
     if (isInnerBuild) return 'inner-build'
 
@@ -220,6 +229,7 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
     },
 
     configResolved(resolved) {
+      thisBuild = resolved
       root = resolved.root
       cacheDir = resolved.cacheDir
       distDir = resolve(root, resolved.build.outDir)
@@ -246,6 +256,7 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
     // `writeBundle` runs before any `closeBundle`, so this read sees exactly
     // what Vite emitted, whatever a later post-step writes to `dist/`.
     async writeBundle(outputOptions) {
+      output.written()
       if (postStepSkipReason() !== null) return
       try {
         builtTemplate = await readFile(
@@ -269,7 +280,8 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
       }
     },
 
-    async closeBundle() {
+    closeBundle: lastStep(async function () {
+      if (!output.take()) return
       // See `postStepSkipReason` for the full gate catalog. All skips
       // are silent EXCEPT a leaked inner-build env flag on what is
       // otherwise the client build pass we own — that one silently
@@ -286,7 +298,7 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
 
         return
       }
-      // Past the `mode` gate inside `postStepSkipReason` the mode is
+      // Past the `no-server` gate inside `postStepSkipReason` the mode is
       // 'ssr' | 'isr' — TS can't narrow through the predicate call, so
       // re-state it for the entry-kind + route-table consumers below.
       const mode = config.mode as 'ssr' | 'isr'
@@ -309,41 +321,39 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
       const ssrOutDir = join(distDir, SSR_OUT_SUBDIR)
       const serverEntry = join(ssrOutDir, SSR_OUTPUT_FILENAME)
 
-      // User-authored `src/entry-server.ts` precondition. When the user
-      // ships their own SSR entry (with custom middleware,
+      // User-authored `src/entry-server.ts` (or a `.tsx`, `.js` that is a
+      // server; the same lookup as `zero dev`). When the user ships their own SSR entry (with custom middleware,
       // `ssr.mode: 'stream'` overrides, action `corsOrigins` config),
       // the plugin uses THAT file as the build entry. The synthetic
       // version only fires when no user file exists — keeping the
       // zero-config path frictionless without overwriting consumer
       // intent.
-      const userEntryPath = join(root, 'src', 'entry-server.ts')
-      const userEntryExists = existsSync(userEntryPath)
-      const entryPath = userEntryExists
-        ? userEntryPath
-        : syntheticEntryPath(cacheDir, SSR_ENTRY_FILENAME)
+      const userEntry = findServerEntry(root, config, consoleWarn)
+      const entryPath = userEntry ? join(root, userEntry) : syntheticEntryPath(cacheDir, SSR_ENTRY_FILENAME)
+      // The server would refuse to start, after the deploy.
+      const secondCache = userEntry && readSecondCache(await readFile(entryPath, 'utf-8'), userEntry)
+      if (secondCache) throw new Error(secondCache)
+
+      const tableMode = config._autoMode ? ('auto' as const) : mode
+      // Empty for an app without `src/routes`.
+      const modeEntries = await collectFileRouteModes(join(root, 'src', 'routes'), tableMode, config.routeRules).catch(() => [])
+      // Functions in `zero({ … })` (`middleware`, a cacheKey function, …) do
+      // not reach this bundle: stop when the entry lacks one, and let the
+      // server compare again when it starts (`config-code.ts`).
+      const check = checkEntry(userConfig, root, userEntry, mode === 'isr' || modeEntries.some((entry) => entry.mode === 'isr'))
 
       // Materialize the synthetic entry only when the user hasn't
       // authored one. The synthetic delegates to `createServer({
       // routes, routeMiddleware, apiRoutes })` via the shared
       // dispatcher — locale-baking is SSG-only (the SSR entry's
       // mode dispatch via `wireRenderMode` doesn't need it).
-      if (!userEntryExists) {
+      if (!userEntry) {
         await materializeEntry(entryPath, renderSsrEntrySource({ kind: mode, locales: [] }))
-        // Code-valued options (`middleware`, a custom ISR store / cacheKey
-        // function, …) cannot be serialized into the generated entry. Say so,
-        // rather than ship a server that silently runs without them.
-        const { dropped } = serializeServerConfig(userConfig)
-        if (dropped.length > 0) {
-          console.warn(
-            `[Pyreon] zero({ ${dropped.join(', ')} }) is code, so it cannot reach the generated server entry and will NOT apply in production. ` +
-              'Create src/entry-server.ts and pass it to createServer({ config, middleware }) — see https://pyreon.dev/docs/zero#createserver.',
-          )
-        }
       }
 
       // `isr.sharedCache` + app-wide middleware cannot be proven safe (a CDN
       // answers without running it): say what to check at build time too.
-      if (sharedCacheMiddlewareRisk(userConfig, userEntryExists ? readFileSync(userEntryPath, 'utf-8') : undefined)) {
+      if (sharedCacheMiddlewareRisk(userConfig, userEntry ? readFileSync(entryPath, 'utf-8') : undefined)) {
         console.warn(sharedCacheMiddlewareWarning())
       }
 
@@ -369,10 +379,12 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
         clientManifest && builtTemplate
           ? computeClientStartPreload(clientManifest, builtTemplate, assetBase)
           : undefined
-      const define =
-        clientPreload && (clientPreload.app.length > 0 || clientPreload.islands.length > 0)
+      const define = {
+        ...(clientPreload && (clientPreload.app.length > 0 || clientPreload.islands.length > 0)
           ? { __ZERO_CLIENT_PRELOAD__: JSON.stringify(clientPreload) }
-          : undefined
+          : {}),
+        ...(check ? { __ZERO_CONFIG_CODE__: JSON.stringify(check.code) } : {}),
+      }
 
       try {
         if (edgeServerEntry !== undefined) {
@@ -391,7 +403,7 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
             outerPlugins: { resolved: resolvedPlugins, declared: declaredPlugins, environment: this.environment },
             base: assetBase,
             edge: true,
-            ...(define ? { define } : {}),
+            define,
           })
         }
         await buildSsrBundle({
@@ -408,7 +420,8 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
           css: userCss,
           outerPlugins: { resolved: resolvedPlugins, declared: declaredPlugins, environment: this.environment },
           base: assetBase,
-          ...(define ? { define } : {}),
+          selfContained: adapter.capabilities?.selfContained === true,
+          define,
         })
       } catch (buildError) {
         // Surface with structured context — mode + entry + output +
@@ -423,7 +436,7 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
       } finally {
         // Clean up the synthetic entry — ONLY if WE created it. A
         // user-authored `src/entry-server.ts` must never be removed.
-        if (!userEntryExists) {
+        if (!userEntry) {
           try {
             await rm(entryPath, { force: true })
           } catch {
@@ -445,6 +458,8 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
 
         return
       }
+
+      if (check && userEntry) await reportBundle(check, ssrOutDir, logInfo)
 
       // Production SSR template: copy the built client index.html (which
       // carries the hashed `<script>` + CSS `<link>` + injection
@@ -473,6 +488,8 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
           }) — SSR will fall back to the default template + dev client entry.`,
         )
       }
+
+      await runBeforeAdapter(thisBuild)
 
       // Invoke the configured adapter with the canonical SSR shape.
       // `validateBuildInputs` (called by each adapter's `build()`)
@@ -520,26 +537,21 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
         // deployable output). AUTO-selected adapter (config.adapter
         // unset → node / platform-detected) → non-fatal: the user never
         // asked for adapter output, and the SSR bundle landed
-        // successfully and is usable by hand-deploys.
-        if (userConfig.adapter !== undefined) {
+        // successfully and is usable by hand-deploys. A `HostConfigError`
+        // is about the app's own config, so it is always fatal.
+        if (userConfig.adapter !== undefined || adapterError instanceof HostConfigError) {
           throw adapterError
         }
       }
 
       logInfo(
-        `[zero:ssr] Built ${serverEntry} [adapter: ${adapter.name}]${userEntryExists ? ' (using src/entry-server.ts)' : ' (synthetic entry)'}`,
+        `[zero:ssr] Built ${serverEntry} [adapter: ${adapter.name}]${userEntry ? ` (using ${userEntry})` : ' (synthetic entry)'}`,
       )
 
       // Per-route mode table (Tier-1 DX): which route ships in which mode,
-      // at a glance, on every build. Informational — never fails the build.
-      try {
-        const tableMode = config._autoMode ? ('auto' as const) : mode
-        const modeEntries = await collectFileRouteModes(join(root, 'src', 'routes'), tableMode, config.routeRules)
-        for (const line of formatRouteModeTable(modeEntries, tableMode, undefined, term.level)) logInfo(line)
-      } catch {
-        /* table is informational only */
-      }
-    },
+      // at a glance, on every build.
+      for (const line of formatRouteModeTable(modeEntries, tableMode, undefined, term.level)) logInfo(line)
+    }),
   } satisfies Plugin
 }
 
@@ -557,8 +569,8 @@ export const _internal = {
 
 /**
  * Build-time: shared caching is on (`zero({ isr: { sharedCache } })`, or
- * `sharedCache` in `src/entry-server.ts`: its `createServer` config or a
- * `createISRHandler` around it) and app-wide middleware other than zero's
+ * `sharedCache` in `src/entry-server.ts`: its `createServer` config, or a
+ * `createISRHandler`) and app-wide middleware other than zero's
  * header-only ones is configured (`zero({ middleware })`, judged by the
  * runtime brand; or a `middleware` option in the entry source). The source
  * is not evaluated: a middleware array whose every entry is a call to
@@ -570,7 +582,7 @@ export function sharedCacheMiddlewareRisk(config: ZeroConfig, entrySource: strin
   const code = entrySource === undefined ? undefined : stripComments(entrySource)
   const sharing = config.isr?.sharedCache !== undefined || (code !== undefined && /\bsharedCache\b/.test(code))
   if (!sharing) return false
-  if (config.middleware?.some((mw) => !isHeaderOnlyMiddleware(mw))) return true
+  if (listMiddleware(config.middleware).some((mw) => !isHeaderOnlyMiddleware(mw))) return true
   if (code === undefined) return false
   // EVERY `middleware: [...]` list (a commented-out one is gone with the comments).
   const lists = [...code.matchAll(/\bmiddleware\s*:\s*\[([^\]]*)\]/g)]

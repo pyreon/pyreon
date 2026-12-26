@@ -19,7 +19,6 @@ import {
   useMutation,
   useQueries,
   useQuery,
-  useSuspenseQuery,
 } from '@pyreon/query'
 import { QueryClient } from '@tanstack/query-core'
 import { describe, expectTypeOf, it } from 'vitest'
@@ -63,10 +62,10 @@ describe('endpoint.mutation() → useMutation', () => {
 })
 
 describe('endpoint.query() → query hooks', () => {
-  it('useQuery / useSuspenseQuery infer the response', () => {
+  it('useQuery infers the response', () => {
     const q = useQuery(() => getTodo.query({ params: { id: '1' } }))
     expectTypeOf(q.data()).toEqualTypeOf<{ id: string; title: string } | undefined>()
-    useSuspenseQuery(() => listTodos.query())
+    useQuery(() => listTodos.query())
   })
 
   it('queryOptions() / useQueries / the QueryClient API', () => {

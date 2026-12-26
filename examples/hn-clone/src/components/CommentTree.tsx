@@ -11,7 +11,7 @@ export default function CommentTree(props: CommentTreeProps) {
     <article class="comment" data-level={c.level}>
       <header class="comment-meta">
         {c.user ? (
-          <Link href={`/user/${c.user}`} class="comment-user">
+          <Link to={`/user/${c.user}`} class="comment-user">
             {c.user}
           </Link>
         ) : (

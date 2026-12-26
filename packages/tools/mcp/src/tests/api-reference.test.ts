@@ -117,9 +117,6 @@ describe('api-reference', () => {
       'query/useQueries',
       'query/useSubscription',
       'query/useSSE',
-      'query/useSuspenseQuery',
-      'query/useSuspenseInfiniteQuery',
-      'query/QuerySuspense',
       'query/useIsFetching',
       'query/useIsMutating',
       'query/QueryErrorResetBoundary',
@@ -136,11 +133,11 @@ describe('api-reference', () => {
       expect(entry!.notes).toBeTruthy()
     })
 
-    it('useQuery carries the enriched options-as-function explanation + 5 mistakes', () => {
+    it('useQuery carries the enriched options-as-function explanation + 6 mistakes', () => {
       const entry = API_REFERENCE['query/useQuery']
       expect(entry?.notes).toContain('FUNCTION')
       expect(entry?.notes).toContain('fine-grained reactive signals')
-      expect(entry?.mistakes?.split('\n').length).toBe(5)
+      expect(entry?.mistakes?.split('\n').length).toBe(6)
     })
 
     it('useMutation explains the plain-object rationale + 3 mistakes', () => {
@@ -157,9 +154,10 @@ describe('api-reference', () => {
       expect(entry?.mistakes?.split('\n').length).toBe(3)
     })
 
-    it('QuerySuspense warns about eager children', () => {
-      const entry = API_REFERENCE['query/QuerySuspense']
-      expect(entry?.mistakes).toContain('function')
+    it('Async says where to read the accessor, and what `of` takes', () => {
+      const entry = API_REFERENCE['core/Async']
+      expect(entry?.mistakes).toContain('OUTSIDE the JSX')
+      expect(entry?.mistakes).toContain('of={todos.data()}')
     })
 
     it('useSSE documents the Last-Event-ID resumption', () => {
@@ -173,12 +171,6 @@ describe('api-reference', () => {
       expect(entry?.notes).toContain('dehydrate')
       expect(entry?.notes).toContain('hydrate')
       expect(entry?.notes).toContain('QueryKey')
-    })
-
-    it('useSuspenseInfiniteQuery carries boundary-requirement mistakes', () => {
-      const entry = API_REFERENCE['query/useSuspenseInfiniteQuery']
-      expect(entry?.mistakes?.split('\n').length).toBe(2)
-      expect(entry?.mistakes).toContain('QuerySuspense')
     })
 
     it('useQueries warns about static arrays losing reactive tracking', () => {
@@ -276,16 +268,16 @@ describe('api-reference', () => {
       expect(entry?.signature).toContain('defaultValue: T')
     })
 
-    it('useFocusTrap documents the active + initialFocus options contract', () => {
+    it('useFocusTrap documents the enabled + initialFocus options contract', () => {
       const entry = API_REFERENCE['hooks/useFocusTrap']
       expect(entry?.mistakes?.split('\n').length).toBe(4)
       // The scope-stack + focusin-containment upgrade is documented.
       expect(entry?.notes).toContain('focusin containment')
       expect(entry?.notes).toContain('STACK')
       // Ref-gated single-arg form is preserved; the optional 2nd arg adds
-      // active + initialFocus.
+      // enabled + initialFocus.
       expect(entry?.signature).toContain('getEl: () => HTMLElement | null')
-      expect(entry?.signature).toContain('active')
+      expect(entry?.signature).toContain('enabled')
       expect(entry?.signature).toContain('initialFocus')
       // Return-on-close is still a separate concern.
       expect(entry?.notes).toContain('useFocusReturn')
@@ -439,9 +431,10 @@ describe('api-reference', () => {
       expect(entry?.mistakes?.split('\n').length).toBe(4)
     })
 
-    it('Transition documents the 5s safety timeout', () => {
+    it('Transition documents when a phase ends', () => {
       const entry = API_REFERENCE['runtime-dom/Transition']
-      expect(entry?.notes).toContain('5')
+      expect(entry?.notes).toContain('has finished')
+      expect(entry?.notes).toContain('ends in the next frame')
       expect(entry?.mistakes?.split('\n').length).toBe(4)
     })
   })
@@ -451,15 +444,16 @@ describe('api-reference', () => {
       'router/createRouter',
       'router/RouterProvider',
       'router/RouterView',
-      'router/RouterLink',
+      'router/Link',
       'router/useRouter',
       'router/useRoute',
       'router/useIsActive',
-      'router/useTypedSearchParams',
+      'router/useSearch',
       'router/useTransition',
       'router/useMiddlewareData',
       'router/useLoaderData',
-      'router/useSearchParams',
+      'router/defineSearch',
+      'router/lazySearch',
       'router/useBlocker',
       'router/onBeforeRouteLeave',
       'router/onBeforeRouteUpdate',
@@ -640,11 +634,12 @@ describe('api-reference', () => {
   })
 
   describe('@pyreon/url-state — manifest-driven region', () => {
-    it.each(['url-state/useUrlState', 'url-state/setUrlRouter'])('exposes %s', (key) => {
+    it.each(['url-state/useUrlState'])('exposes %s', (key) => {
       const e = API_REFERENCE[key]; expect(e).toBeDefined(); expect(e!.signature).toBeTruthy()
     })
-    it('useUrlState documents auto type coercion + SSR safety', () => {
-      expect(API_REFERENCE['url-state/useUrlState']?.notes).toContain('SSR-safe')
+    it('useUrlState documents the checked values and the server', () => {
+      expect(API_REFERENCE['url-state/useUrlState']?.notes).toContain('a refused value counts as absent')
+      expect(API_REFERENCE['url-state/useUrlState']?.notes).toContain('On a server the router is the one of the request')
     })
   })
 

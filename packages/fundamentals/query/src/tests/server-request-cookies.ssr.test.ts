@@ -106,8 +106,6 @@ const ENTRIES = {
   'zero isr stream': () => createServer({ routes, config: { mode: 'isr', ssr: { mode: 'stream' }, isr: { revalidate: 60 } } }),
   'createISRHandler(createHandler string)': () => createISRHandler(createHandler({ App, routes }), { revalidate: 60 }),
   'createISRHandler(createHandler stream)': () => createISRHandler(createHandler({ App, routes, mode: 'stream' }), { revalidate: 60 }),
-  'createISRHandler(zero ssr)': () =>
-    createISRHandler(createServer({ routes, config: { mode: 'ssr', ssr: { mode: 'string' } } }), { revalidate: 60 }),
 } as const
 
 type Entry = keyof typeof ENTRIES

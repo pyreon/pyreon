@@ -2,16 +2,14 @@
  * Coverage-focused tests for small node-side gaps.
  *
  * Targets:
- * - Portal SSR branch (`typeof document === 'undefined'` → null) — line 34
  * - Text styled.ts extraStyles branch variants — 1 uncov stmt
  * - Element equalize() rows/height + ResizeObserver-callback paths
  * - Element needsFix simple-element children getter
  */
 import { h } from '@pyreon/core'
 import { mount } from '@pyreon/runtime-dom'
-import { afterEach, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { Element } from '../Element'
-import { Portal } from '../Portal'
 
 type ROStub = {
   observed: HTMLElement[]
@@ -48,32 +46,6 @@ function uninstallResizeObserverStub(prev: unknown) {
     delete (globalThis as unknown as { ResizeObserver?: unknown }).ResizeObserver
   else (globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = prev
 }
-
-describe('Portal SSR branch', () => {
-  const originalDocument = globalThis.document
-
-  afterEach(() => {
-    Object.defineProperty(globalThis, 'document', {
-      value: originalDocument,
-      configurable: true,
-      writable: true,
-    })
-  })
-
-  it('returns null when document is undefined (line 34 SSR branch)', () => {
-    Object.defineProperty(globalThis, 'document', {
-      value: undefined,
-      configurable: true,
-      writable: true,
-    })
-    // Portal is a PyreonComponent — calling it directly returns its render
-    // output. In SSR mode (document undefined) it bails to null.
-    const result = (Portal as unknown as (props: { children?: unknown }) => unknown)({
-      children: null,
-    })
-    expect(result).toBeNull()
-  })
-})
 
 describe('Element equalize() paths', () => {
   it('equalizes by HEIGHT when direction is "rows" (mount + RO callback)', () => {

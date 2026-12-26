@@ -45,7 +45,7 @@ yarn add @pyreon/format
 ## Quick start
 
 ```tsx
-import { formatBytes, formatCurrency, formatDate, formatRelativeTo, setLocale } from '@pyreon/format'
+import { formatBytes, formatCurrency, formatDate, setLocale } from '@pyreon/format'
 
 function Order(props: { total: number; size: number; placed: string }) {
   return (
@@ -164,7 +164,7 @@ Every factor is an exact definition (inch = 25.4 mm, pound = 0.45359237 kg, US g
 ### Formatting a converted value
 
 ```ts
-import { formatUnit, unitFormatter } from '@pyreon/format/units'
+import { formatUnit } from '@pyreon/format/units'
 
 formatUnit(5, 'mile', { convertTo: 'kilometer', locale: 'en-US', maximumFractionDigits: 2 }) // → "8.05 km"
 formatUnit(100, 'kilometer', { system: 'auto', locale: 'en-US', maximumFractionDigits: 1 }) // → "62.1 mi"
@@ -344,7 +344,7 @@ formatNumberRange(5, 3, { locale: 'en-US' })                         // → "3�
 
 ### An invalid time zone
 
-A zone often comes from user profile data, so an invalid `timeZone` option is treated like an invalid locale: one dev warning, then the active (runtime) zone. A literal you hand to `setTimeZone`, `provideTimeZone` or `createFormatter` is validated and throws a `[Pyreon]` error.
+A zone often comes from user profile data, so an invalid `timeZone` option is treated like an invalid locale: one dev warning, then the active (runtime) zone. A zone you hand to `setTimeZone` or `createFormatter` is validated and throws a `[Pyreon]` error. `provideTimeZone` never throws: it reads an unknown zone as `UTC`, with a dev warning.
 
 ## Lists
 
@@ -363,7 +363,7 @@ Any iterable works. Presets are `'and'`, `'or'` and `'unit'`. Nullish entries ar
 import { locale, setLocale, provideLocale, timeZone, setTimeZone, provideTimeZone } from '@pyreon/format'
 ```
 
-These are the functions of [`@pyreon/ambient`](/docs/ambient), re-exported: the active locale, the active time zone and the clock belong to neither the formatting nor the time package. An app that uses `@pyreon/format`, `@pyreon/time` and `@pyreon/i18n` has **one** locale, **one** time zone and **one** clock: `setLocale` from any of them changes what every formatter prints, and `@pyreon/i18n` will feed its locale into the same value, so a language switch moves numbers, dates and relative times with the translations. `@pyreon/format/core` has no dependency and takes the locale and zone as options.
+These are the functions of [`@pyreon/ambient`](/docs/ambient), re-exported: the active locale, the active time zone and the clock belong to neither the formatting nor the time package. An app that uses `@pyreon/format`, `@pyreon/time` and `@pyreon/i18n` has **one** locale, **one** time zone and **one** clock: `setLocale` from any of them changes what every formatter prints, and `<I18nProvider>` from `@pyreon/i18n` provides its locale as the one locale source, so `i18n.locale.set('de')` moves numbers, dates and relative times with the translations. `@pyreon/format/core` has no dependency and takes the locale and zone as options.
 
 | Function | What |
 | --- | --- |
@@ -374,7 +374,7 @@ These are the functions of [`@pyreon/ambient`](/docs/ambient), re-exported: the 
 | `setTimeZone(zone)` | The app-level default zone (client). |
 | `provideTimeZone(zone \| () => zone)` | Scope a subtree to a zone. |
 
-Resolution order for the locale: an explicit `options.locale`, then the nearest `provideLocale`, then `setLocale`, then `navigator.language` on the client or the runtime default on the server. The zone follows the same order and ends at the runtime's zone.
+Resolution order for the locale: an explicit `options.locale`, then the nearest locale source (`provideLocale`, or any provider of `@pyreon/core`'s `provideLocaleSource`), then `setLocale`, then `navigator.language` on the client or the runtime default on the server. The zone follows the same order and ends at the runtime's zone.
 
 A formatter reads the active values, so it updates inside an effect, a computed or a JSX accessor. An explicit `locale` or `timeZone` option does not subscribe.
 
@@ -386,11 +386,11 @@ effect(() => {
 })
 ```
 
-Tags you pass to `setLocale`, `provideLocale(string)` and `setTimeZone` are validated and a malformed one throws a `[Pyreon]` error. A tag that arrives at format time (an accessor value, an `options.locale`) may be request data, so a malformed one falls back to the runtime default with a dev warning.
+`setLocale` and `setTimeZone` throw a `[Pyreon]` error on a malformed value. `provideLocale` and `provideTimeZone` never throw, because the value may be request data: a malformed tag, given as a string or by an accessor, reads as `en` and an unknown zone as `UTC`, with a dev warning. A malformed `options.locale` falls back to the runtime default, also with a dev warning.
 
 ### Scoping and `@pyreon/i18n`
 
-`provideLocale` takes an accessor, which is exactly what an i18n provider calls: `provideLocale(() => i18n.locale())`. A formatter inside that subtree follows the i18n locale and tracks it.
+`<I18nProvider>` provides the instance's locale as the one locale source (`provideLocaleSource` from `@pyreon/core`), so a formatter inside it follows `i18n.locale` and tracks it with no `provideLocale` call of your own. `provideLocale` takes an accessor for any other owner of the locale.
 
 Context is visible in a component's setup and in the effects and computeds created there. A formatter called from an event handler or a timer outside any scope sees the app default, not a provided locale; format in setup (or in a computed) when a handler needs the provided value.
 
@@ -466,7 +466,7 @@ A formatter is a value: a plain `(value) => string` that follows the active loca
 Every formatter also has `with`, `from`, `fallback` and `options`. A method that does not exist for a kind is absent from its type.
 
 ```ts
-import { currencyFormatter, bytesFormatter, percentFormatter, listFormatter } from '@pyreon/format'
+import { currencyFormatter } from '@pyreon/format'
 
 const price = currencyFormatter('EUR', { locale: 'en-US' })
 price(9.99)                                    // "€9.99"
@@ -583,8 +583,8 @@ import { Num, DateTime, RelativeTime } from '@pyreon/format/components'
 import { useRelativeTime } from '@pyreon/format'
 import { RelativeTime } from '@pyreon/format/components'
 
-function Comment(props: { comment: Comment }) {
-  const ago = useRelativeTime(() => props.comment.createdAt)
+function Posted(props: { at: Date }) {
+  const ago = useRelativeTime(() => props.at)
 
   return <span>{ago}</span> // "now", "30 seconds ago", "3 minutes ago", "yesterday" ... changes by itself
 }
@@ -655,7 +655,8 @@ Right-align the cell and use `tabular` so the digits line up and a live-updating
 const size = bytesFormatter({ locale: 'en-US' })
 ;[0, 999, 1536, 5_000_000, 3_200_000_000].map(size) // → ["0 B","999 B","1.5 kB","5 MB","3.2 GB"]
 const sizeOf = size.from((file: { bytes: number }) => file.bytes)
-sizeOf({ name: 'report.pdf', bytes: 2_500_000 }) // → "2.5 MB"
+const report = { name: 'report.pdf', bytes: 2_500_000 }
+sizeOf(report) // → "2.5 MB"
 ```
 
 ### "Updated 3 minutes ago" with the exact time on hover

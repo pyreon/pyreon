@@ -29,7 +29,7 @@ export interface RouteAnnouncerOptions {
   /** Live-region politeness (default `'polite'`). */
   politeness?: A11yPoliteness
   /** Clear the announcement this many ms after it fires (see `announce`). */
-  clearAfter?: number
+  clearAfterMs?: number
   /**
    * Also announce the route present at mount time (default `false`). Usually
    * unwanted: on first load the screen reader already reads the freshly-loaded
@@ -84,20 +84,20 @@ function defaultMessage(to: ResolvedRoute): string {
  * ```ts
  * useRouteAnnouncer()                                       // announces meta.title / path
  * useRouteAnnouncer({ format: (to) => `${to.meta.title ?? to.path} page` })
- * useRouteAnnouncer({ politeness: 'assertive', clearAfter: 1000 })
+ * useRouteAnnouncer({ politeness: 'assertive', clearAfterMs: 1000 })
  * ```
  */
 export function useRouteAnnouncer(options: RouteAnnouncerOptions = {}): void {
   const router = useRouter()
   onMount(() => {
-    const { format, politeness = 'polite', clearAfter, announceInitial = false } = options
+    const { format, politeness = 'polite', clearAfterMs, announceInitial = false } = options
     const fire = (to: ResolvedRoute, from: ResolvedRoute | null): void => {
       const msg = format ? format(to, from) : defaultMessage(to)
       if (!msg) return
       // Build options conditionally — under `exactOptionalPropertyTypes` a
-      // literal `{ clearAfter: undefined }` is not assignable to `clearAfter?: number`.
+      // literal `{ clearAfterMs: undefined }` is not assignable to `clearAfterMs?: number`.
       const opts: AnnounceOptions = { politeness }
-      if (clearAfter != null) opts.clearAfter = clearAfter
+      if (clearAfterMs != null) opts.clearAfterMs = clearAfterMs
       announce(msg, opts)
       warnIfRouterAlsoAnnounces()
     }

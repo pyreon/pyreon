@@ -1,3 +1,4 @@
+import { exportRolesError } from './export-roles'
 import { NATIVE_COMPILER_PLUGIN_API_V2, SUPPORTED_PLUGIN_API_VERSIONS } from './plugin'
 
 const isStringArray = (value: unknown): value is readonly string[] =>
@@ -91,6 +92,7 @@ export function assertPluginExtensions(name: string, plugin: object): void {
     requestSources,
     destructureCalls,
     componentOnlyCalls,
+    exportRoles,
     persistence,
     topLevel,
     items,
@@ -110,6 +112,8 @@ export function assertPluginExtensions(name: string, plugin: object): void {
   ) {
     throw new Error(`[Pyreon] Plugin "${name}" constants needs a function and nonempty modules.`)
   }
+  const rolesError = exportRoles === undefined ? undefined : exportRolesError(exportRoles, modules)
+  if (rolesError !== undefined) throw new Error(`[Pyreon] Plugin "${name}" ${rolesError}`)
   if (intrinsicCalls !== undefined) {
     if (
       !intrinsicCalls ||
@@ -204,7 +208,7 @@ export function assertPluginExtensions(name: string, plugin: object): void {
     }
     for (const [type, emitter] of Object.entries(decls)) {
       const features = emitter as Record<string, unknown> | null
-      for (const feature of ['lifecycleOnly', 'usesColorScheme', 'usesSizeClass', 'legacyName']) {
+      for (const feature of ['lifecycleOnly', 'usesColorScheme', 'usesSizeClass', 'legacyName', 'snapshot']) {
         if (features?.[feature] !== undefined && typeof features[feature] !== 'boolean')
           throw new Error(`[Pyreon] Plugin "${name}" decl "${type}" ${feature} must be a boolean.`)
       }

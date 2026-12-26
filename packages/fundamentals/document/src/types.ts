@@ -170,14 +170,14 @@ export interface ImageProps {
   caption?: string
 }
 
-export interface TableColumn {
+export interface DocTableColumn {
   header: string
   width?: number | string
   align?: 'left' | 'center' | 'right'
 }
 
 export interface TableProps {
-  columns: (string | TableColumn)[]
+  columns: (string | DocTableColumn)[]
   rows: (string | number)[][]
   headerStyle?: {
     background?: string

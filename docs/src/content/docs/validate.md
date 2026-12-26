@@ -223,13 +223,12 @@ import { watch } from '@pyreon/reactivity'
 const schema = z.string().refine(async (s) => await checkUnique(s))
 const $result = parseReactiveAsync(schema, $username)
 
-watch($result, async (current) => {
-  const r = await current
-  showFeedback(r)
+watch($result, (current) => {
+  void current.then(showFeedback)
 })
 ```
 
-The outer `Computed` re-evaluates synchronously on source change; the inner `Promise` resolves when the validator finishes. Rapid input changes produce overlapping in-flight promises — `watch` naturally drops stale frames, so the latest input wins.
+The outer `Computed` re-evaluates synchronously on source change; the inner `Promise` resolves when the validator finishes. When the user types fast, several checks run at the same time. You don't have to put them in order: a check that finishes after a newer one has started gives the newest result, so an old answer never reaches the screen. The older checks still run to their end.
 
 :::warning[Use the async variant for async schemas]
 Calling `parseReactive` on an async schema doesn't silently produce a Promise as the "value". It surfaces a clear `issues` entry directing you to `parseReactiveAsync`.
@@ -495,6 +494,8 @@ A numeric TS `enum { A }` compiles to `{ A: 0, 0: 'A' }`. `s.nativeEnum` filters
 | `.jwt()` | three base64url segments (`header.payload.signature`) |
 | `.duration()` | ISO 8601 duration (`P3Y6M4DT12H30M5S`, `PT1H`, …) |
 | `.iso.date()` / `.iso.dateTime()` / `.iso.time()` | ISO 8601 date / date-time / time |
+
+Every built-in check takes time proportional to the length of the value.
 
 On iOS and Android (PMTC), both `.url()` forms lower to the same verdicts as the web — asserted by executing the emitted Swift and Kotlin over a corpus that includes the cases where the three regex engines disagree (`$` before a trailing newline, `\s` and `.` membership, case folding). A `protocol` that is not an inline, portable regular-expression literal is not guessed at: the field lowers without a URL check and the compiler warns by name.
 
@@ -818,6 +819,8 @@ On the client, `.serverCheck` ALWAYS passes — the entry is recorded on `Result
 
 `toJsonSchema(schema)` — from the **`@pyreon/validate/json-schema`** subpath — emits a JSON Schema **draft 2020-12** document from any `s` schema: for OpenAPI specs, AI structured-output constraints, editor autocomplete, or cross-language contracts. The subpath keeps the emitter out of validators-only bundles.
 
+TypeScript reports an error for the schema you pass, although the call works ([#5515](https://github.com/pyreon/pyreon/issues/5515)). Until this is fixed, `as never` turns the error off.
+
 ```ts
 import { s } from '@pyreon/validate'
 import { toJsonSchema } from '@pyreon/validate/json-schema'
@@ -828,7 +831,7 @@ const User = s.object({
   age: s.number().int().min(0).optional(),
 })
 
-toJsonSchema(User)
+toJsonSchema(User as never) // `as never`: see the note above
 // {
 //   $schema: 'https://json-schema.org/draft/2020-12/schema',
 //   type: 'object',
@@ -958,7 +961,7 @@ form, a schema loaded from a database.
 | `getMeta` | `(schema: S) => FieldMeta \| undefined` | Read the attached metadata (or `undefined`). Accepts objects **and** callable schemas (ArkType). |
 | `resolveMetaField` | `(schema, field: 'label' \| 'hint' \| 'placeholder', t?) => string \| undefined` | Read one field through optional i18n; falls back to the literal. |
 | `parseReactive` | `(schema, source) => Computed<ParseResult>` | Re-validate on every source (`Signal` or accessor) change. Sync only. |
-| `parseReactiveAsync` | `(schema, source) => Computed<Promise<ParseResult>>` | Async variant; caller handles staleness (e.g. via `watch`). |
+| `parseReactiveAsync` | `(schema, source) => Computed<Promise<ParseResult>>` | Async variant. An older check gives the newest result. |
 | `watchValid` | `(schema, source, cb) => () => void` | Fire `cb(valid)` only on validity flips; returns an unsubscribe. |
 | `formatError` | `(issue, t?) => string` | Resolve one issue: `key`+`t` → `fallback` → `message`. |
 | `formatErrors` | `(issues, t?) => string[]` | Resolve an array of issues (original order preserved). |
@@ -966,7 +969,7 @@ form, a schema loaded from a database.
 | `toFormValidator` | `(schema, t?) => (values) => Record<string, string>` | Adapt an `s` schema into a `@pyreon/form` `schema` validator. |
 | `installFormatValidator` | `(name, fn) => void` | Swap a superior validator for a named format (the client/server seam). |
 
-Types: `FieldMeta`, `Input<S>`, `Output<S>`, `ParseResult`, `ReactiveSource`, `PyreonIssue`, `StandardSchemaV1` (re-exported from `@pyreon/validation`; the issue and result shapes are `StandardSchemaV1.Issue` / `StandardSchemaV1.Result<T>`), `TFn`, `WithFieldMeta`.
+Types: `FieldMeta`, `Input<S>`, `Output<S>`, `ParseResult`, `ReadonlySignal`, `PyreonIssue`, `StandardSchemaV1` (re-exported from `@pyreon/validation`; the issue and result shapes are `StandardSchemaV1.Issue` / `StandardSchemaV1.Result<T>`), `TFn`, `WithFieldMeta`.
 
 ### `s` validator runtime
 

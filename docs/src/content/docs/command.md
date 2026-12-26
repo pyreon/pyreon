@@ -90,7 +90,7 @@ ranker.rank('op', items) // looks only at the items that matched 'o'
 ranker.lastScanned // 2
 ```
 
-It caches the split and folded texts (bounded by `cacheSize`, default 20000: the cache is cleared when full) and narrows: a query that extends the previous one, on the same array and with the same options, can only match what the previous one matched, so only those are looked at. The answer is exactly the one a fresh `rank` gives (a test compares them over random typing sessions). If the texts of the items change while the array stays the same, call `ranker.reset()`.
+It caches the split and folded texts (bounded by `maxCacheSize`, default 20000: the cache is cleared when full) and narrows: a query that extends the previous one, on the same array and with the same options, can only match what the previous one matched, so only those are looked at. The answer is exactly the one a fresh `rank` gives (a test compares them over random typing sessions). If the texts of the items change while the array stays the same, call `ranker.reset()`.
 
 ### Limits
 
@@ -276,6 +276,8 @@ const commands = createCommands({
 
 A command that ran successfully (from a shortcut, the palette or `run`) moves to the front of `recents()`; the list is unique and capped at `max` (default 8). An empty query lists recents first. For a typed query the recent gets a boost that shrinks down the list and is at most 10 points, less than one word-start bonus: it settles close calls and never overturns a clearly better match. The storage is any `{ get, set }`; a storage that throws is reported in development and the recents stay in memory. Only recency is kept (the storage holds ids, not counts): frequency is not tracked.
 
+`resetScope('user')` (from `@pyreon/reactivity`), at sign-out, clears them, in the storage you passed too. `recents: { perUser: false }` keeps them.
+
 ## The palette state
 
 `createPalette` is a palette with no markup: whether it is open, the query, the stack of nested pages, the rows (grouped and ranked), the active row, and the ARIA wiring. `<CommandPalette>` is a renderer built on it; build your own the same way.
@@ -321,7 +323,7 @@ Options:
 | `emptyQuery` | `'recents'` | What an empty query lists at the root. `'recents'`: a Recent group, then the groups in declared order. `'groups'`: the groups only (a recent stays in its group). `'all'`: one flat list in registration order. |
 | `showDisabled` | `false` | List disabled commands, with their reason, instead of hiding them. |
 | `filter` | | Replace the matching: the commands that pass are listed in registration order, without ranges. |
-| `debounce` | `150` | Milliseconds an async source waits after the last keystroke. |
+| `debounceMs` | `150` | Milliseconds an async source waits after the last keystroke. |
 | `pageSize` | `8` | How far PageUp and PageDown move. |
 | `restoreFocus` | `true` | Return focus to the element that had it when the palette opened. |
 | `onOpenChange` | | Called with `true` and `false`, on changes only. |
@@ -345,7 +347,7 @@ commands.register({
 })
 ```
 
-- **Debounced.** The function is called immediately when the page opens (with an empty query), and then once the user has paused for `debounce` ms.
+- **Debounced.** The function is called immediately when the page opens (with an empty query), and then once the user has paused for `debounceMs` ms.
 - **Cancellable.** The `AbortSignal` is aborted when a newer query supersedes the request and when the palette closes. Pass it to `fetch`; an aborted request is never reported as an error.
 - **The latest answer wins.** Each request takes a ticket, and an answer is used only if its ticket is still the newest: a slow earlier response can never overwrite a newer one, whatever order they arrive in.
 - **No flicker.** The previous rows stay on screen while the next request is pending, and are replaced when it answers. `status()` is `'loading'` meanwhile, and the default components show it and the live region says "Loading…".
@@ -422,7 +424,7 @@ export function App() {
 }
 ```
 
-With no props it searches `useCommands()` and opens on `mod+k`. Give it a `palette` of your own, or the palette options (`commands`, `hotkey`, `placeholder`, `messages`, `emptyQuery`, `showDisabled`, `filter`, `debounce`, `onOpenChange`). It renders nothing while closed, on the server and on the first client render alike, so there is nothing to mismatch when it hydrates.
+With no props it searches `useCommands()` and opens on `mod+k`. Give it a `palette` of your own, or the palette options (`commands`, `hotkey`, `placeholder`, `messages`, `emptyQuery`, `showDisabled`, `filter`, `debounceMs`, `onOpenChange`). It renders nothing while closed, on the server and on the first client render alike, so there is nothing to mismatch when it hydrates.
 
 ### What the dialog does
 
@@ -523,7 +525,7 @@ export const Localized = () => (
 
 ### Styling
 
-`@pyreon/command/style.css` is a small default look (system colours, logical properties so it mirrors in right-to-left text, larger targets on touch, an opening animation only when the user has not asked for reduced motion). Or style the classes: `pcmd` (the dialog), `pcmd-panel`, `pcmd-header`, `pcmd-input`, `pcmd-btn` (`pcmd-back`, `pcmd-close`), `pcmd-list`, `pcmd-group`, `pcmd-heading`, `pcmd-item`, `pcmd-title`, `pcmd-subtitle`, `pcmd-reason`, `pcmd-mark`, `pcmd-kbd`, `pcmd-empty`, `pcmd-loading`, `pcmd-error`, `pcmd-retry`. State is on data attributes: `data-active`, `data-disabled`, `data-recent`, `data-page`, `data-running`. Colours and sizes are custom properties on `.pcmd` (`--pcmd-bg`, `--pcmd-fg`, `--pcmd-active-bg`, `--pcmd-width`, ...).
+`@pyreon/command/style.css` is a small default look (system colours, logical properties so it mirrors in right-to-left text, larger targets on touch, an opening animation only when the user has not asked for reduced motion). Or style the classes: `pcmd` (the dialog), `pcmd-panel`, `pcmd-header`, `pcmd-input`, `pcmd-btn` (`pcmd-back`, `pcmd-close`), `pcmd-list`, `pcmd-group`, `pcmd-heading`, `pcmd-item`, `pcmd-title`, `pcmd-subtitle`, `pcmd-reason`, `pcmd-mark`, `pcmd-kbd`, `pcmd-empty`, `pcmd-loading`, `pcmd-error`, `pcmd-retry`. State is on data attributes: `data-active`, `data-disabled`, `data-recent`, `data-page`, `data-running`. Colours and sizes are custom properties on `.pcmd` (`--pyreon-command-bg`, `--pyreon-command-fg`, `--pyreon-command-active-bg`, `--pyreon-command-width`, ...); background, text, muted text, border, accent and radius follow [the shared ones](/docs/patterns/styler-theming#the-packages-that-bring-their-own-look) (`--pyreon-bg`, …).
 
 ## Recipes
 

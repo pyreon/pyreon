@@ -36,7 +36,7 @@ Most users do not need to install the compiler directly. It is used internally b
 The compiler performs three sequential optimization passes on your JSX source code:
 
 1. **Template emission** -- Multi-element DOM trees are compiled to `_tpl()` calls that use `cloneNode(true)` for fast instantiation.
-2. **Static VNode hoisting** -- Fully static JSX expressions inside expression containers are lifted to module scope.
+2. **Static VNode hoisting** -- Fully static DOM elements and fragments inside expression containers are lifted to module scope.
 3. **Reactive wrapping** -- Dynamic expressions containing signal reads are wrapped in `() =>` arrow functions.
 
 Each pass is applied during a single AST walk. The compiler has a **dual-backend architecture**: a Rust native binary (napi-rs, 3.7-8.9x faster) using `oxc_parser`/`oxc_ast` Rust crates directly, with an automatic JS fallback via `oxc-parser` when the native binary isn't available. Both backends emit positional, non-overlapping `{start, end, text}` edits against the original source, so the output stays close to the input.
@@ -139,7 +139,7 @@ function C(props) {
 ```
 
 :::warning{title="A helper function call is conservatively treated as dynamic too"}
-Rule 3 is broader than "signal reads" suggests: **any** call expression that isn't on the pure-static allowlist is wrapped, not just direct signal calls. `<div>{someHelper()}</div>` wraps reactively even if `someHelper` is an ordinary function with no signal reads inside it — the compiler can't see through an arbitrary function body, so it conservatively assumes the call might be dynamic. The one shape that actually goes static is capturing a value into a plain `const`/`let` *before* the JSX and referencing that binding instead — see [Reactivity Rules → Reading a signal to pass as static value](/docs/reactivity-rules#reading-a-signal-to-pass-as-static-value).
+Rule 3 is broader than "signal reads" suggests: **any** call expression that isn't on the pure-static allowlist is wrapped, not just direct signal calls. `<div>{someHelper()}</div>` wraps reactively even if `someHelper` is an ordinary function with no signal reads inside it — the compiler can't see through an arbitrary function body, so it conservatively assumes the call might be dynamic. The one shape that actually goes static is capturing a value into a plain `const`/`let` *before* the JSX and referencing that binding instead — see [Reading a signal into a variable first](/docs/reactivity-rules#reading-a-signal-into-a-variable-first).
 :::
 
 ### Component vs DOM Element Props
@@ -174,7 +174,7 @@ One rule decides which kind a tag is, for every form of tag:
 | `<m.Chart>`, `<UI.Button>`, `<Ctx.Provider>`, `<motion.div>`, `<this.Item>` — member tag | component |
 | `<svg:a>` — namespaced tag | DOM element |
 
-It is the rule TypeScript, esbuild and oxc use to choose a string tag over a value. A member tag is a component even when it starts lowercase (`<motion.div>` names a value), so `<m.Chart data={props.data} />` compiles exactly like `const Chart = m.Chart; <Chart data={props.data} />`: `_pp`/`_rp`/`_rpd` props, `_wrapSpread` spreads, accessor children and `_lc` for a sole template child.
+It is the rule TypeScript, esbuild and oxc use to choose a string tag over a value. A member tag is a component even when it starts lowercase (`<motion.div>` names a value), so `<m.Chart data={props.data} />` compiles exactly like `const Chart = m.Chart; <Chart data={props.data} />`: `_pp`/`_rp`/`_rpd` props, `_wrapSpread` spreads and accessor children. An element inside it is built when the component mounts it.
 
 Children in expression containers on components are still wrapped, since the runtime processes them as DOM content:
 
@@ -220,7 +220,7 @@ async function Orders() {
 }
 ```
 
-An accessor cannot hold it: `_rp(() => await loadOrders())` is not valid JavaScript, because a plain arrow is not `async`. Up to 0.55 the compiler wrapped it like any other dynamic expression and the build failed with a parse error (in component props, DOM attributes, children, `<Show when>`, class and style objects, and both SSR emits). Since 0.56 the awaited expression stays as written, and an element tree that holds one is built through `h()` instead of a compiled template, so the `await` runs in the component body.
+An accessor cannot hold it: `_rp(() => await loadOrders())` is not valid JavaScript, because a plain arrow is not `async`. The awaited expression stays as written, and an element tree that holds one is built through `h()` instead of a compiled template, so the `await` runs in the component body.
 
 What follows from "evaluated once":
 
@@ -230,25 +230,57 @@ What follows from "evaluated once":
 
 ### Spread Attributes
 
-Spread attributes on a **DOM element** are left unchanged by the compiler — reactivity for a DOM-element spread is handled entirely at the runtime layer (`_applyProps`/`_bindSpread`, see [DOM-element spread is fully first-class](/docs/reactivity-rules)), not at the JSX call site:
+A spread behaves like the same props written by name: live values update, and the last write of a name decides. That holds on an element and on a component, wherever the spread stands among the attributes, on mount, on hydration and in the server's HTML. What the compiler emits depends on what is spread.
 
-```tsx
-// Input
-<div {...props} class={cls()} />
-
-// Output — DOM spread unchanged, the co-existing dynamic `class` prop still wrapped
-<div {...props} class={() => cls()} />
-```
-
-Spread attributes on a **component**, by contrast, ARE rewritten — the compiler wraps the spread source in `_wrapSpread()` so the object's getter-shaped reactive props survive a plain object spread (`{...source}` in JS re-copies VALUES, which would collapse a compiler-emitted getter to a static snapshot at the spread's call time):
+**An object** (`{...props}`, `{...rest}`). `{...source}` in plain JavaScript copies VALUES, which would turn a getter-shaped reactive prop into a snapshot. The compiler wraps the source in `_wrapSpread()`, which hands the getters over as live values:
 
 ```tsx
 // Input
 <MyComponent {...props} class={props.cls} />
+<input {...props} class={cls()} />
 
-// Output — component spread wrapped with _wrapSpread(), class prop wrapped with _rp()
-<MyComponent {..._wrapSpread(props)} class={_rp(() => props.cls)} />
+// Output
+<MyComponent {..._wrapSpread(props)} class={_pp(props, "cls")} />
+<input {..._wrapSpread(props, 1)} class={() => cls()} />
 ```
+
+The `1` marks a DOM element, whose handlers, `ref` and `key` need their own treatment. An element that compiles to a template takes the object through `_applyProps` instead, see [Spread Props on Root Element](#spread-props-on-root-element).
+
+**A call on a DOM element** (`{...getInputProps()}`). The object a call returns can change its names too, not only its values: a headless combobox returns `aria-activedescendant` only while an option is active. The compiler hands the element to `_liveSpread`, which calls again when a signal the call read changes, adds the names that appear (except `children`) and removes the ones that are gone:
+
+```tsx
+// Input
+<input id="a" {...getInputProps()} onInput={save} />
+
+// Output
+_liveSpread(<input id="a" _spread1={() => (getInputProps())} onInput={save} />)
+```
+
+`children` in the object stay in place as long as they are the same ones, so `<label {...mergeProps(props, { title: title() })} />` keeps the input inside it, with its text and focus. What the call builds itself is new on every read: its own JSX (`children: <Icon />`) is built again, as `{getProps().children}` would be, and for its own `ref` function the old one receives `null` and the new one the element.
+
+A custom element (`<x-el {...rest}>`) goes to `_customSpread`, which does the same. While the page is hydrated it sets the attributes once the element's content is in place, so what the element adds to itself when an attribute is set stays there.
+
+An element that holds an `await`, in an attribute, a spread or its children, makes the call once, where it stands, so a hook in a spread before the `await` (`{...useField()}`) still has its component. The values behind the getters of the object stay live, its plain values and its set of names are fixed.
+
+A call that reads no signal is made once and costs no binding. On a component, a call in a spread is evaluated once, with the component's props: the values behind its getters stay live, its set of names is fixed.
+
+**A child of a component** that ends its attributes with a spread is made when it is mounted, in the browser. `<Show when={() => store.user}><p title={store.user.name} {...store.user.attrs}>…</p></Show>` reads the user when it is shown, in the order it is written, and again when it is shown again. When it has no template, the compiler hands the element over as a function:
+
+```tsx
+<Show when={() => store.user}>{_lateNode(() => <p title={store.user.name} {..._wrapSpread(store.user.attrs, 1)}>…</p>)}</Show>
+```
+
+It is made where the JSX stands instead when it is self-closing, as in `<Card><input {...field.props()} /></Card>`, or has a `key` or an attribute behind the spread. An element that holds a component can be made there too, when other content stands next to the component or next to the element. The server reads a spread and a `key` always where the JSX stands.
+
+So for a value that is there only when the content is shown, write a function. It works in the browser and on the server:
+
+```tsx
+<Show when={() => store.user}>{() => <p title={store.user.name} {...store.user.attrs}>…</p>}</Show>
+```
+
+Call a hook in the setup of the component and spread its result: in `<Card><a {...useLink()}>…</a></Card>` it would run inside `Card`.
+
+**Handlers.** A handler written by name is evaluated once, when the element is created, so `onClick={debounce(save)}` keeps its one debounced function. A handler from a spread follows its source: when the getter or the call returns another function, the next event runs that one.
 
 ### Object and Array Literal Props
 
@@ -267,7 +299,7 @@ Object and array literals are not wrapped unless they contain a function call:
 
 ### How It Works
 
-Fully static JSX expressions inside expression containers are hoisted to module scope. They are created once at module initialization, not per component instance:
+Fully static DOM elements and fragments inside expression containers are hoisted to module scope. They are created once at module initialization, not per component instance:
 
 ```tsx
 // Input
@@ -290,7 +322,8 @@ A JSX node is considered static if **all** of the following are true:
 
 - All props are string literals, boolean shorthands, or expression containers with static literal values
 - All children are text nodes, other static JSX elements, or expression containers with static values
-- There are no spread attributes (`&#123;...props&#125;`)
+- There are no spread attributes (`{...props}`)
+- No element in it is a component, at any level. A component's name is bound where the element is written (a prop, a local, a `const` further down the file), so it can't move to module scope
 
 ```tsx
 // ---- HOISTABLE (fully static) ----
@@ -305,6 +338,8 @@ A JSX node is considered static if **all** of the following are true:
 <span>{count()}</span>                // Dynamic child
 <span {...props}>text</span>          // Spread attribute
 <>{count()}</>                        // Dynamic fragment child
+<Icon size="s" />                     // Component
+<span><Icon /></span>                 // Component inside static DOM
 ```
 
 ### Multiple Hoists
@@ -356,13 +391,71 @@ A JSX tree is eligible for template emission when:
 | ---------------------------------------------- | --------- | ---------------------------------------------- |
 | 1+ DOM elements, all lowercase tags            | Yes       | Pure DOM tree — single elements (`<div>{x()}</div>`) emit `_tpl()` too |
 | Contains component (`<MyComp />`)              | No        | Components need runtime instantiation          |
-| Has spread attributes (`&#123;...props&#125;`) | No        | Spread requires dynamic prop application — handled by `_tpl()` + `_applyProps()` on root elements, `h()` otherwise |
+| Has a spread attribute (`{...props}`) | Root only | The root of a template takes an object through `_applyProps()` when only plain constant attributes stand before it and nothing stands after it. Every other spread, a call included, builds the element through `h()`, with the same result |
 | Has `key` prop                                 | No        | Keyed elements need reconciliation metadata    |
 | Contains fragment child (`<>...</>`)           | Yes       | Fragments are transparently flattened into the parent's template — static or dynamic content inside makes no difference |
 | Mixed element + expression children            | Yes       | `<!>` comment placeholder + `_textSlot`/`_mountSlot` keeps positions exact |
 | Multiple expression children in same parent    | Yes       | Text-only runs fuse into ONE `_fuse(...)` binding; a run touching an element sibling gets one `<!>` placeholder per expression |
-| A ternary/logical expression whose branches are nested JSX (`{cond() ? <span/> : null}`) | Yes       | The condition routes through `_mountSlot`; the OUTER tree stays `_tpl()`-eligible — only the conditional's own subtree is unwrapped `h()`-style JSX |
+| A ternary/logical expression whose branches are nested JSX (`{cond() ? <span/> : null}`) | Yes       | The condition compiles to `_cond`, which keeps the branch on screen until the condition changes between true and false; the OUTER tree stays `_tpl()`-eligible — only the conditional's own subtree is unwrapped `h()`-style JSX |
 | A BARE (unconditional, not wrapped in a ternary/logical/arrow) nested JSX expression child (`{<span>{x()}</span>}`) | No        | Too complex for template codegen — the entire outer tree falls back to `h()` |
+
+### When an Element Is Built
+
+An element that you keep is built where its JSX stands, so the code reads from top to bottom. That is an element in a `const`, a prop, an array, a condition or a row of `.map()`. Three kinds are built when they are mounted, once for each mount:
+
+- **What stands directly in an element, a fragment or a component.** `<Card><p>{total()}</p></Card>` builds the `<p>` when `Card` shows its children, inside the contexts that `Card` provides.
+- **An element with a `key`.**
+- **An element that shows only what is known:** fixed text, an element, a component, and signals of the same file.
+
+  ```tsx
+  const count = signal(0)
+  const badge = <b title="new">{count()}</b> // waits: it shows the same whenever it is built
+  const total = <b>{format(count())}</b> // built here: `format` can read anything
+  const names = <b>{list}</b> // built here: `list` can change below
+  ```
+
+  The signal has to be made in this file with `signal()`, imported by that name from `@pyreon/reactivity` (`import { signal } from '@pyreon/reactivity'`), and read by a bare call. One from another package that exports it, such as `@pyreon/store`, and one under another name (`signal as state`, `P.signal(0)`) make the element stand. Any other variable, property or call makes the element stand: a signal that is imported, a `computed()`, a prop, `{() => …}`. A handler, a `ref` with a name and the props of a component don't count, as long as nothing in them is live. Give a signal that holds a list a new list (`rows.set([])`): one that is emptied in place (`rows().splice(0)`) before the element is mounted is shown empty.
+
+This is what the difference means for you:
+
+- **A row that counts shows its own value.** `sum += item.price; return <li>{format(sum)}</li>` shows the sum up to this row, whatever changes `sum`.
+- **An element that waits follows its signals after it was hidden and shown again,** and leaves nothing behind when it is never shown. One that was built where it stands follows them until it is hidden. Make it a function when it has to follow them longer:
+
+  ```tsx
+  const rows = () => items.map((item) => <li>{format(item)}</li>)
+
+  <Show when={open} fallback={() => <p>{t('closed')}</p>}>{rows}</Show>
+  ```
+- **A context is read where the element is built.** Put an element that reads the context of a provider directly into it, or make it a function:
+
+  ```tsx
+  const title = <h1>{useTheme()().name}</h1> // reads the theme around this component
+  const inner = () => <h1>{useTheme()().name}</h1> // reads "dark"
+
+  return <ThemeProvider value={dark}>{inner}</ThemeProvider>
+  ```
+- **A `ref` on an element that waits is set at the mount,** and a component inside of it runs there.
+- **On the server** an element is read at one of two moments. An element that holds a component, and the only child of a component, is read when it is rendered. Any other one is read where its JSX stands. So the server can show another value than the browser, until the page is hydrated:
+
+  - `const el = <p>{n}<Icon /></p>; n = 6` shows `6` on the server and `5` in the browser. A row that counts and holds a component, or is the only child of one, shows the last value there. Work the value out first: `const at = n`.
+  - A text that mixes a value with a signal, in an element with a `key` or a spread, is read when it is rendered: `<li key={k}>{n}. {x()}</li>` with a counter `n` has the last number in every row on the server. The same copy helps.
+  - A text that a built-in method makes from a list or a string is read where the JSX stands, with a `key` too: `const el = <p key="a">{l.join('/')}</p>; l.push(3)` sends the list without the `3`, and the browser shows it with the `3`. Work the text out first: `const text = l.join('/')`.
+  - One of several children of a component, and a child of a fragment, does not see the context that the component provides, and is read before a `<Show>` around it decides. What it throws does not reach an `<ErrorBoundary>` around it. Put the children into one element, or into one function: `<Show when={user}>{() => <><p>{user().name}</p><Icon /></>}</Show>`.
+  - A `createUniqueId()` in the JSX of such a child is counted in another order. Make the id in the setup.
+- **Plain values are read once, and the place of the JSX decides when.** A plain value is a variable or a property: `{n}`, `{user.name}`, also `{state.title}` of a store.
+
+  | The element | Its plain values are read |
+  | --- | --- |
+  | in a `const`, an array, braces, a condition or a prop | where the JSX stands, on the server when it is rendered if it holds a component |
+  | a row of `.map()` without a `key` | the same |
+  | the only child of a component | when it is built |
+  | one of several children of a component, or a child of a fragment | when it is built, on the server where the JSX stands |
+  | an element with a `key` | when it is built |
+
+  After `let n = 5; const el = <p>{n}</p>; n = 6` the page shows `5`. `<Show when={() => !state.loading}><p>{state.title}</p></Show>` shows the title that was loaded, and `fallback={<p>{state.title}</p>}` the one from before. To follow a value, write `{() => state.title}`.
+- **A counter keeps the value of its row.** When only the function or the loop around the JSX changes a variable (`n++` in a `.map()` callback), or an object or array that the component made (`sum.q += item.q`), each row shows its own value in the browser, with a `key` too. Not when the value stands in an inner element next to a component, `<p><Kid /><b>{n}</b></p>`: that shows the last one. The compiler can't follow a counter that another function changes: a helper `next()`, a handler. Copy the value in the row then, `const at = n`, and read `{at}`.
+- **Live expressions run when the element is built.** A signal, a prop or a call in `{…}` is read there first, and again when its signals change. So `{format(n)}` sees the `n` of the line in an element that you keep, and the `n` of the mount in the content of a component. A component and the rows of a `.map()` inside the element run there as well. In a text of several parts each part keeps its kind: in `const el = <p>{x()} of {n}</p>` the `x` is live and `n` is the one of the line. One expression that mixes both, `` {`${x()} of ${n}`} ``, is live as a whole. Write `const label = format(n)` and use `{label}` to keep the value of the line.
+- **An element that waits and is mounted twice is two elements,** each with its own bindings.
 
 ### What Gets Baked Into HTML
 
@@ -666,6 +759,8 @@ interface CompilerWarning {
     | 'circular-prop-derived'
     | 'duplicate-jsx-attr'
     | 'plain-mode'
+    | 'variable-read-once'
+    | 'variable-read-late'
 }
 ```
 
@@ -677,6 +772,8 @@ Currently-emitted codes:
 | `circular-prop-derived` | A prop-derived `const` chain that references itself (`const a = b + props.x; const b = a + 1`). The cyclic identifier keeps its captured value instead of being reactively inlined — restructure the chain or read `props.*` directly. |
 | `duplicate-jsx-attr`    | The same JSX attribute name written twice on one element (`<div id="a" id="b" />`). The later one wins (matches JS object-literal semantics), the earlier one is flagged as ignored. |
 | `plain-mode`            | Emitted by the [Plain Mode](/docs/plain-mode) pre-pass for a declined/unconvertible shape — prefixed with `[plain]` in the message. |
+| `variable-read-once`    | A `let` or `var` of a component is read as a plain value in its JSX and assigned again later: in a function that runs later, or further down. Or an object, an array, a `Map` or a `Set` that the component makes is changed there: `errors.push('x')` with `{errors.length}`. A component runs once, so the page never shows the later value. Make it a signal or a store. A direct child of a component and an element with a `key` are not reported: they read the value when they are built. |
+| `variable-read-late`    | A live expression (one with a call, like `{format(n)}`) reads a variable, an object, an array, a `Map` or a `Set` of the component that changes before the expression runs: in a later round of a loop or `.map()`, or below the JSX. The page shows the last value. Reported where the element is built at its mount (a `key`, the content of a component), and in braces that become a function. An element that is built where it stands is right. Work the value out in a `const` above the JSX and show that. |
 
 `signal-call-in-jsx` and `signal-in-static-prop` are declared in the type but are not currently emitted by either backend — reserved for future diagnostics. Don't build tooling that assumes they fire today.
 
@@ -714,7 +811,7 @@ console.log(result.warnings) // Array of compiler warnings
 | `knownSignals` | `string[]` | — | Names of signals imported from other modules, so `{count}` in JSX is auto-called. The vite-plugin fills this from its cross-module registry. |
 | `plain` | `boolean` | `false` | Run the [Plain Mode](/docs/plain-mode) pre-pass without a `'use plain'` directive (`'use classic'` still opts out). |
 | `reactivityLens` | `boolean` | `false` | Collect `TransformResult.reactivityLens` spans. The emitted code is identical either way. |
-| `collapseRocketstyle` | object | — | Rocketstyle collapse inputs, supplied by the vite-plugin when `collapse: true`. Not for direct use. |
+| `collapseRocketstyle` | object | — | Rocketstyle collapse inputs, supplied by the vite-plugin when `collapse: true`. Its `modeContext` (`{ name, source }`, required) names the context a collapsed component reads the color mode from. Not for direct use. |
 
 ```ts
 const result = transformJSX(code, 'App.tsx', { ssr: true, ssrTemplate: true })
@@ -755,6 +852,8 @@ interface CompilerWarning {
     | 'circular-prop-derived'
     | 'duplicate-jsx-attr'
     | 'plain-mode'
+    | 'variable-read-once'
+    | 'variable-read-late'
 }
 ```
 
@@ -764,34 +863,35 @@ See [Warning Types](#warning-types) above for what each currently-emitted code m
 
 | Pattern                                     | Transform                            | Reason                               |
 | ------------------------------------------- | ------------------------------------ | ------------------------------------ |
-| `<div>&#123;expr()&#125;</div>`             | `&#123;() => expr()&#125;`           | Dynamic child with signal read       |
-| `<div :class='expr()'>`                     | `class=&#123;() => expr()&#125;`     | Dynamic prop with signal read        |
-| `<div>&#123;a() ? b : c&#125;</div>`        | `&#123;() => a() ? b : c&#125;`      | Ternary containing a call            |
-| `<div>&#123;show() && x&#125;</div>`        | `&#123;() => show() && x&#125;`      | Logical expression containing a call |
-| `<div>&#123;count() + 1&#125;</div>`        | `&#123;() => count() + 1&#125;`      | Binary expression containing a call  |
-| ``<div>&#123;`hi ${name()}`&#125;</div>``   | ``&#123;() => `hi ${name()}`&#125;`` | Template literal containing a call   |
-| `<div>&#123;obj.get()&#125;</div>`          | `&#123;() => obj.get()&#125;`        | Method call                          |
-| ``<div>&#123;css`...`&#125;</div>``         | `{() => css`...`}`                   | Tagged template expression           |
-| `<button :onClick='fn'>`                    | Unchanged                            | Event handler                        |
-| `<div :key='id'>`                           | Unchanged                            | Key prop                             |
-| `<div :ref='r'>`                            | Unchanged                            | Ref prop                             |
-| `<div>&#123;() => expr()&#125;</div>`       | Unchanged                            | Already wrapped                      |
-| `<div>&#123;"literal"&#125;</div>`          | Unchanged                            | Static string                        |
-| `<div>&#123;42&#125;</div>`                 | Unchanged                            | Static number                        |
-| `<div>&#123;true&#125;</div>`               | Unchanged                            | Static boolean                       |
-| `<div>&#123;null&#125;</div>`               | Unchanged                            | Static null                          |
-| `<div>&#123;undefined&#125;</div>`          | Unchanged                            | Static undefined                     |
-| `<div>&#123;identifier&#125;</div>`         | Unchanged                            | Plain identifier (no call)           |
-| `<div>&#123;&#123; x: 1 &#125;&#125;</div>` | Unchanged                            | Object literal (no call)             |
-| `<div>&#123;[1, 2]&#125;</div>`             | Unchanged                            | Array literal (no call)              |
-| `<div>&#123;a + b&#125;</div>`              | Unchanged                            | Binary expression (no call)          |
-| `<div>&#123;a ? b : c&#125;</div>`          | Unchanged                            | Ternary (no call)                    |
-| `<Comp :prop='expr()'>`                     | `prop={_rp(() => expr())}`           | Component prop — wrapped with a getter marker, NOT the same bare-arrow form DOM props get |
-| `<Comp :prop='sig()'>` (bare signal call)   | `prop={_rpd(sig)}`                   | Component prop, bare-signal fast path |
-| `<div>&#123;<span>text</span>&#125;</div>`  | Hoisted to module scope              | Static JSX child                     |
-| `<div><span>&#123;t()&#125;</span></div>`   | `_tpl(...)` call                     | Template-eligible tree (2+ elements) |
-| `<div &#123;...props&#125;>`                | Unchanged                            | DOM-element spread left as-is (handled by the runtime's `_applyProps`/`_bindSpread`, not the compiler) |
-| `<Comp &#123;...props&#125;>`               | `{..._wrapSpread(props)}`            | Component spread wrapped so getter-shaped reactive props survive the JS object spread |
+| `<div>{expr()}</div>`             | `{() => expr()}`           | Dynamic child with signal read       |
+| `<div class={expr()}>`                      | `class={() => expr()}`     | Dynamic prop with signal read        |
+| `<div>{a() ? b : c}</div>`        | `{() => a() ? b : c}`      | Ternary containing a call            |
+| `<div>{show() && x}</div>`        | `{() => show() && x}`      | Logical expression containing a call |
+| `<div>{count() + 1}</div>`        | `{() => count() + 1}`      | Binary expression containing a call  |
+| ``<div>{`hi ${name()}`}</div>``   | ``{() => `hi ${name()}`}`` | Template literal containing a call   |
+| `<div>{obj.get()}</div>`          | `{() => obj.get()}`        | Method call                          |
+| ``<div>{css`...`}</div>``         | ``{() => css`...`}``                 | Tagged template expression           |
+| `<button onClick={fn}>`                     | Unchanged                            | Event handler                        |
+| `<div key={id}>`                            | Unchanged                            | Key prop                             |
+| `<div ref={r}>`                             | Unchanged                            | Ref prop                             |
+| `<div>{() => expr()}</div>`       | Unchanged                            | Already wrapped                      |
+| `<div>{"literal"}</div>`          | Unchanged                            | Static string                        |
+| `<div>{42}</div>`                 | Unchanged                            | Static number                        |
+| `<div>{true}</div>`               | Unchanged                            | Static boolean                       |
+| `<div>{null}</div>`               | Unchanged                            | Static null                          |
+| `<div>{undefined}</div>`          | Unchanged                            | Static undefined                     |
+| `<div>{identifier}</div>`         | Unchanged                            | Plain identifier (no call)           |
+| `<div>{{ x: 1 }}</div>` | Unchanged                            | Object literal (no call)             |
+| `<div>{[1, 2]}</div>`             | Unchanged                            | Array literal (no call)              |
+| `<div>{a + b}</div>`              | Unchanged                            | Binary expression (no call)          |
+| `<div>{a ? b : c}</div>`          | Unchanged                            | Ternary (no call)                    |
+| `<Comp prop={expr()}>`                      | `prop={_rp(() => expr())}`           | Component prop — wrapped with a getter marker, NOT the same bare-arrow form DOM props get |
+| `<Comp prop={sig()}>` (bare signal call)   | `prop={_rpd(sig)}`                   | Component prop, bare-signal fast path |
+| `<div>{<span>text</span>}</div>`  | Hoisted to module scope              | Static JSX child                     |
+| `<div><span>{t()}</span></div>`   | `_tpl(...)` call                     | Template-eligible tree (2+ elements) |
+| `<div {...props} />` | `{..._wrapSpread(props, 1)}` | Element spread wrapped so live props stay live; a template root takes `_applyProps(el, props)` |
+| `<input {...getProps()} />` | `_liveSpread(<input … />)` | A call on an element: read again when a signal it read changes |
+| `<Comp {...props}>`               | `{..._wrapSpread(props)}`            | Component spread wrapped so getter-shaped reactive props survive the JS object spread |
 
 ## Integration with Vite Plugin
 
@@ -1106,7 +1206,7 @@ A SEPARATE, narrower rule handles the three coercion globals — `String(...)`, 
 
 ## Spread Props on Root Element
 
-When the root element of a template has spread attributes, the compiler now emits `_tpl()` + `_applyProps()` instead of falling back to `h()` calls. This preserves the performance benefits of template cloning:
+When the root element of a template spreads an object, and no attribute stands after the spread, the compiler keeps the template and applies the object with `_applyProps()`:
 
 ```tsx
 // Input
@@ -1114,17 +1214,18 @@ When the root element of a template has spread attributes, the compiler now emit
   <span>{text()}</span>
 </div>
 
-// Output — template cloning + _applyProps for spread:
-_tpl('<div><span> </span></div>', (__root) => {
+// Output — template cloning + _applyProps for the spread
+_tpl("<div><span> </span></div>", (__root) => {
   const __e0 = __root.firstElementChild
   const __t1 = __e0.firstChild
-  const __d0 = _applyProps(__root, props) // returns a disposer — captured like any other binding
-  const __d1 = _bindText(text, __t1)
-  return () => { __d0(); __d1() }
+  const __d0 = _applyProps(__root, props, 1) // returns a disposer, like any other binding
+  const __d2 = _bindText(text, __t1)
+  const __d1 = __d0.r() // the spread's ref, after the children
+  return _dispose3(__d0, __d1, __d2)
 })
 ```
 
-Previously, any spread attribute would bail out of template emission entirely and fall back to `h()` calls. Now only spreads on non-root elements cause bailout.
+An element with an attribute after the spread, a live attribute before it, a call as its argument, or a spread below the root is built through `h()`. The attributes update the same way on both paths; the template only saves work at the mount.
 
 ## Known Limitations
 
@@ -1231,3 +1332,4 @@ The main entry never imports the TypeScript compiler API. The TypeScript-backed 
 | `@pyreon/compiler/diagnose` | `diagnoseError`, `ERROR_PATTERNS` — TypeScript-free, safe for browser bundles |
 | `@pyreon/compiler/plain` | The Plain Mode pre-pass alone |
 | `@pyreon/compiler/fs-route-convention` | The fs-route helpers alone |
+| `@pyreon/compiler/build-output` | `isBuildOutput`: which folders the Pyreon tools skip as build output |

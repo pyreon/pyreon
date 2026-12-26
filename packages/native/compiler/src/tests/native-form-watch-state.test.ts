@@ -4,7 +4,7 @@
 // unlowered-hook warning), and `form.resetField('email')` flowed through to a
 // runtime with no such method — no warning, no compile. Now `useWatch(form, 'x')`
 // is a computed over the same read `form.values.x` lowers to, `useFormState`'s
-// selector reads become the form's own `isValid` / `isSubmitting` / `isDirty`,
+// selector reads become the form's own `isValid` / `pending` / `isDirty`,
 // and `resetField` (with its `keepError` / `keepTouched` options) is a runtime
 // method on both targets.
 
@@ -21,7 +21,7 @@ export function F() {
     onSubmit: () => {},
   })
   const email = useWatch(form, 'email')
-  const canSubmit = useFormState(form, (s) => s.isValid && !s.isSubmitting && s.isDirty)
+  const canSubmit = useFormState(form, (s) => s.isValid && !s.pending && s.isDirty)
   return (
     <Stack>
       <Field value={form.values.email} />

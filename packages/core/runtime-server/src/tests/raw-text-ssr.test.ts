@@ -14,7 +14,7 @@ import { renderToString, renderToStream } from '../index'
 async function stream(vnode: ReturnType<typeof h>): Promise<string> {
   const chunks: string[] = []
   const s = renderToStream(vnode)
-  const reader = s.getReader()
+  const reader = s.pipeThrough(new TextDecoderStream()).getReader()
   const dec = new TextDecoder()
   for (;;) {
     const { done, value } = await reader.read()

@@ -39,6 +39,6 @@ it("`authorize: 'everyone'` lets a client without a token join, and says nothing
     expect(warn).not.toHaveBeenCalled()
   } finally {
     transport.disconnect()
-    doc.destroy()
+    doc.dispose()
   }
 })

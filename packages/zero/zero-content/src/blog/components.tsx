@@ -1,6 +1,6 @@
 import { cx, For, Show } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
-import { RouterLink } from '@pyreon/router'
+import { Link } from '@pyreon/router'
 import { trimEndChars } from '../_shared/trim-chars'
 import { formatPostDate, isoDay } from './posts'
 import type { BlogAuthor, BlogCover, BlogPost, BlogTag, BlogTagCount } from './posts'
@@ -78,12 +78,12 @@ export function TagList(props: TagListProps): VNodeChild {
           <For each={[...props.tags]} by={(tag) => tag.slug}>
             {(tag) => (
               <li class="pyreon-blog-tags__item">
-                <RouterLink to={tag.url} class="pyreon-blog-tag" rel="tag">
+                <Link to={tag.url} class="pyreon-blog-tag" rel="tag">
                   <span class="pyreon-blog-tag__name">#{tag.name}</span>
                   <Show when={'count' in tag}>
                     {() => <span class="pyreon-blog-tag__count">{(tag as BlogTagCount).count}</span>}
                   </Show>
-                </RouterLink>
+                </Link>
               </li>
             )}
           </For>
@@ -106,9 +106,9 @@ export function Byline(props: BylineProps): VNodeChild {
           <span class="pyreon-blog-byline__author">
             <Show when={author.url !== undefined} fallback={author.name}>
               {() => (
-                <RouterLink to={author.url ?? '/'} rel="author">
+                <Link to={author.url ?? '/'} rel="author">
                   {author.name}
-                </RouterLink>
+                </Link>
               )}
             </Show>
           </span>
@@ -157,7 +157,7 @@ export interface PostCardProps {
 export function PostCard(props: PostCardProps): VNodeChild {
   return (
     <article class="pyreon-blog-card">
-      <RouterLink to={props.post.url} class="pyreon-blog-card__link">
+      <Link to={props.post.url} class="pyreon-blog-card__link">
         <Show when={props.post.cover !== undefined}>
           {() => (
             <CoverImage
@@ -172,7 +172,7 @@ export function PostCard(props: PostCardProps): VNodeChild {
           <h2 class="pyreon-blog-card__title">{props.post.title}</h2>
           <p class="pyreon-blog-card__description">{props.post.description}</p>
         </div>
-      </RouterLink>
+      </Link>
       <TagList tags={props.post.tags} class="pyreon-blog-tags pyreon-blog-card__tags" />
     </article>
   )
@@ -223,9 +223,9 @@ export function PostHeader(props: PostHeaderProps): VNodeChild {
     <header class="pyreon-blog-post__header">
       <Show when={props.back !== undefined}>
         {() => (
-          <RouterLink to={props.back?.href ?? '/'} class="pyreon-blog-post__back">
+          <Link to={props.back?.href ?? '/'} class="pyreon-blog-post__back">
             ← {props.back?.label}
-          </RouterLink>
+          </Link>
         )}
       </Show>
       <Show when={props.status !== undefined}>
@@ -259,9 +259,9 @@ export function Pagination(props: PaginationProps): VNodeChild {
         <nav class="pyreon-blog-pagination" aria-label="Pagination">
           <Show when={props.page > 1}>
             {() => (
-              <RouterLink to={props.href(props.page - 1)} class="pyreon-blog-pagination__newer" rel="prev">
+              <Link to={props.href(props.page - 1)} class="pyreon-blog-pagination__newer" rel="prev">
                 ← Newer posts
-              </RouterLink>
+              </Link>
             )}
           </Show>
           <span class="pyreon-blog-pagination__status" aria-current="page">
@@ -269,9 +269,9 @@ export function Pagination(props: PaginationProps): VNodeChild {
           </span>
           <Show when={props.page < props.pageCount}>
             {() => (
-              <RouterLink to={props.href(props.page + 1)} class="pyreon-blog-pagination__older" rel="next">
+              <Link to={props.href(props.page + 1)} class="pyreon-blog-pagination__older" rel="next">
                 Older posts →
-              </RouterLink>
+              </Link>
             )}
           </Show>
         </nav>
@@ -295,26 +295,26 @@ export function PostNav(props: PostNavProps): VNodeChild {
         <nav class="pyreon-blog-postnav" aria-label="More posts">
           <Show when={props.previous !== undefined}>
             {() => (
-              <RouterLink
+              <Link
                 to={(props.previous as BlogPost).url}
                 class="pyreon-blog-postnav__link pyreon-blog-postnav__link--previous"
                 rel="prev"
               >
                 <span class="pyreon-blog-postnav__label">← Previous post</span>
                 <span class="pyreon-blog-postnav__title">{(props.previous as BlogPost).title}</span>
-              </RouterLink>
+              </Link>
             )}
           </Show>
           <Show when={props.next !== undefined}>
             {() => (
-              <RouterLink
+              <Link
                 to={(props.next as BlogPost).url}
                 class="pyreon-blog-postnav__link pyreon-blog-postnav__link--next"
                 rel="next"
               >
                 <span class="pyreon-blog-postnav__label">Next post →</span>
                 <span class="pyreon-blog-postnav__title">{(props.next as BlogPost).title}</span>
-              </RouterLink>
+              </Link>
             )}
           </Show>
         </nav>
@@ -341,9 +341,9 @@ export function RelatedPosts(props: RelatedPostsProps): VNodeChild {
             <For each={[...props.posts]} by={(post) => post.slug}>
               {(post) => (
                 <li class="pyreon-blog-related__item">
-                  <RouterLink to={post.url} class="pyreon-blog-related__link">
+                  <Link to={post.url} class="pyreon-blog-related__link">
                     {post.title}
-                  </RouterLink>
+                  </Link>
                   <span class="pyreon-blog-related__date">
                     <PostDate date={post.date} locale={props.locale} />
                   </span>
@@ -506,9 +506,9 @@ export function CallToAction(props: CallToActionProps): VNodeChild {
           <p class="pyreon-blog-cta__links">
             <For each={[...(props.links ?? [])]} by={(link) => link.href}>
               {(link) => (
-                <RouterLink to={link.href} class="pyreon-blog-cta__link">
+                <Link to={link.href} class="pyreon-blog-cta__link">
                   {link.label}
-                </RouterLink>
+                </Link>
               )}
             </For>
           </p>

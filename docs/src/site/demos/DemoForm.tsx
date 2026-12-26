@@ -13,7 +13,7 @@ const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/
  * keystroke. The counters are effects on each field's own signals, so they
  * show what actually re-ran: typing an email never touches the password.
  *
- * Uses `<form onSubmit={form.handleSubmit}>`, not `<Form of={form}>`, until
+ * Uses `<form method="post" onSubmit={form.handleSubmit}>`, not `<Form of={form}>`, until
  * #4309 (typed forms rejected under strict TS) lands.
  */
 export default function DemoForm() {
@@ -70,7 +70,7 @@ export default function DemoForm() {
   return (
     <DemoGrid>
       <DemoSurface>
-        <form onSubmit={submit} aria-label="Sign-up demo" noValidate>
+        <form method="post" onSubmit={submit} aria-label="Sign-up demo" noValidate>
           <PaperLabel {...form.labelProps('email')}>Email</PaperLabel>
           <PaperField>
             <input {...form.register('email')} type="email" placeholder="you@example.com" autoComplete="off" />

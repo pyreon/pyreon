@@ -46,12 +46,10 @@ describe('chainOrOptions', () => {
     expect(result).toEqual({ a: 'new', b: 'default', c: 'also' })
   })
 
-  it('uses default when opt is falsy', () => {
-    const keys = ['a'] as const
-    const opts = { a: '' }
-    const defaults = { a: 'default' }
-    const result = chainOrOptions(keys, opts, defaults)
-    expect(result).toEqual({ a: 'default' })
+  it('uses the default only when the option is not set: false turns an option off', () => {
+    const defaults = { a: true, b: 'default', c: 'default' }
+    const result = chainOrOptions(['a', 'b', 'c'], { a: false, b: undefined }, defaults)
+    expect(result).toEqual({ a: false, b: 'default', c: 'default' })
   })
 
   it('handles missing keys in both', () => {

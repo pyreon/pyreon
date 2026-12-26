@@ -220,7 +220,7 @@ This is the intended **first call** for any agent connecting to the server: it e
 | `get_anti_patterns` | Browse the anti-patterns catalog from `.agents/rules/anti-patterns.md`, token-frugal by default. | `get_anti_patterns()` |
 | `get_changelog` | Recent release notes for any `@pyreon/*` package without scraping `git log`. | `get_changelog({ package: 'flow', limit: 5 })` |
 | `audit_test_environment` | Scan every `*.test.{ts,tsx}` under `packages/` for the mock-vnode anti-pattern that caused PR #197's silent metadata drop. | `audit_test_environment({ minRisk: 'medium', limit: 10 })` |
-| `audit_islands` | Project-wide cross-file islands audit (PR C of the islands DX roadmap). | `audit_islands({})` |
+| `audit_islands` | Project-wide cross-file islands audit. | `audit_islands({})` |
 ```
 
 The order above is the manifest's own order (not alphabetical, not the docs-page order) — the `mcp_overview` tool doesn't re-sort. Rows shown above with `...` have their real multi-line `example` collapsed to its first line for this page; that part is unchanged from the tool's real output. The "When to use" column is genuinely the manifest's **first sentence** (split on `.`/`!`/`?` + whitespace) — which is why `get_api`'s row above cuts off at `"(e.g."`: the period in "e.g." reads as a sentence boundary. It's a real, verbatim quirk of the current implementation, not a doc simplification — call `get_api({ package, symbol })` itself, or read the full `summary` via [`get_api({ package: 'mcp', symbol: 'get_api' })`](#get_api), when the truncated hint isn't enough.
@@ -240,7 +240,7 @@ Look up any Pyreon API by `package` and `symbol`. Returns the canonical TypeScri
 | Param     | Type     | Description                                                                       |
 | --------- | -------- | --------------------------------------------------------------------------------- |
 | `package` | `string` | Package name — accepts the short form (`"flow"`) or the scoped form (`"@pyreon/flow"`) |
-| `symbol`  | `string` | Top-level export name (e.g. `"createFlow"`, `"signal"`, `"useTypedSearchParams"`) |
+| `symbol`  | `string` | Top-level export name (e.g. `"createFlow"`, `"signal"`, `"useSearch"`) |
 
 **Example calls:**
 
@@ -249,7 +249,7 @@ Look up any Pyreon API by `package` and `symbol`. Returns the canonical TypeScri
 ```
 
 ```json
-{ "package": "@pyreon/router", "symbol": "useTypedSearchParams" }
+{ "package": "@pyreon/router", "symbol": "useSearch" }
 ```
 
 **Response includes:** the TypeScript signature, a usage example, behavior notes, and a common-mistakes list. If the symbol isn't found, the tool returns up to 5 fuzzy-matched suggestions.
@@ -398,7 +398,7 @@ Convert React code to idiomatic Pyreon in one pass. Reports per-edit changes so 
 | `onChange` on a text `<input>` / `<textarea>` | `onInput` |
 | `createRoot(el).render(app)` | `mount(app, el)` |
 | `<Fragment>` | `<>` |
-| `Link` / `NavLink` / `Outlet` | `RouterLink` / `RouterView` |
+| `Link` / `NavLink` / `Outlet` | `Link` / `RouterView` |
 | React imports | Pyreon imports |
 
 `dangerouslySetInnerHTML` is left as is: Pyreon supports it with React's raw semantics, while `innerHTML` is the sanitized path. Anything the tool cannot convert safely is left in place, keeps its React import, and is listed under **Remaining issues** with the reason. Examples are a state read at setup level, `useId`, `Context.Provider`, or a `forwardRef` with destructured props. The list also includes whatever `validate` still finds in the output.
@@ -430,7 +430,7 @@ Convert React code to idiomatic Pyreon in one pass. Reports per-edit changes so 
 
 ### migrate_pyreon
 
-The Pyreon → correct-Pyreon codemod — the parallel to [`migrate_react`](#migrate_react). Where `validate` / `explain_reactivity` *report* footguns, `migrate_pyreon` *fixes* the mechanically-safe ones and returns the rest for a human. This is what makes those three `detectPyreonPatterns` codes report `fixable: true`.
+The Pyreon → correct-Pyreon codemod — the parallel to [`migrate_react`](#migrate_react). Where `validate` / `explain_reactivity` *report* footguns, `migrate_pyreon` *fixes* the mechanically-safe ones and returns the rest for a human. It goes by the import: a `<For>` or a `signal` from another package stays as it is. A snippet often comes without its imports, so a name that it neither imports nor declares is taken for Pyreon's.
 
 **Auto-fixed** (conservative — span-based, idempotent, never mangles surrounding code):
 
@@ -776,9 +776,9 @@ This tool only checks **file existence**, not the self-expiring-exemption logic 
 
 ### get_pattern
 
-Fetch a canonical "how do I do X" pattern body from `docs/src/content/docs/patterns/` — the exact same markdown files the docs website renders, so the assistant and the human read identical text. The patterns are markdown files keyed by slug — **17 ship today**:
+Fetch a canonical "how do I do X" pattern body from `docs/src/content/docs/patterns/` — the exact same markdown files the docs website renders, so the assistant and the human read identical text. Each pattern is a markdown file, and its file name is the name you ask for:
 
-`controllable-state`, `data-fetching`, `dev-warnings`, `dynamic-fields`, `event-listeners`, `form-fields`, `imperative-toasts`, `islands`, `keyed-lists`, `multiplatform`, `offline-and-installable-apps`, `reactive-context`, `reactive-spread`, `routing-setup`, `signal-writes`, `ssr-safe-hooks`, `state-management`, `styler-theming`.
+`calendar`, `command`, `controllable-state`, `data-fetching`, `dates-and-times`, `dev-warnings`, `dynamic-fields`, `event-listeners`, `form-fields`, `formatting`, `imperative-toasts`, `islands`, `keyed-lists`, `money`, `multiplatform`, `offline-and-installable-apps`, `reactive-context`, `reactive-spread`, `routing-setup`, `schedule`, `signal-writes`, `ssr-safe-hooks`, `state-management`, `styler-theming`, `upload`.
 
 Drop a new `docs/src/content/docs/patterns/<slug>.md` file to add one — it's discovered at runtime on the next call in a monorepo checkout, no code change needed. (The published `bunx @pyreon/mcp` case reads a bundled snapshot instead — see [Troubleshooting](#troubleshooting) below.) Omit `name` to receive the catalog of available slugs.
 
@@ -798,7 +798,7 @@ When a pattern isn't found, the tool returns up to 5 fuzzy-matched suggestions p
 
 :::warning{title="Common mistakes"}
 - **Pattern slugs are kebab-case** — `controllable-state`, not `ControllableState`. A wrong-case name 404s.
-- **It covers the 18 foundational shapes.** Specialized topics (PMTC internals, native compat shims, devtools wiring) live in the wider docs site, not as a `get_pattern` slug.
+- **It covers common tasks.** Specialized topics (PMTC internals, native compat shims, devtools wiring) live in the wider docs site, not as a `get_pattern` slug.
 - **Patterns ≠ anti-patterns.** `get_pattern` returns "how to do X correctly"; `get_anti_patterns` returns "what to avoid". They're complementary.
 :::
 
@@ -908,7 +908,7 @@ Recent release notes for any `@pyreon/*` package, parsed from `packages/**/CHANG
 
 :::warning{title="Common mistakes"}
 - **Ceremonial bumps are filtered by default.** If you need dep-only releases (e.g. tracking when a transitive Pyreon dep flipped), pass `includeDependencyUpdates: true`.
-- **Be explicit with `since`** — the parser treats `"0.27"` as `"0.27.0"`. Pass the full `"0.27.0"` to avoid a silent off-by-one.
+- **Be explicit with `since`** — the parser treats `"0.27"` as `"0.27.0"`, and takes `"v0.27.0"`. A range or a tag (`"^0.27.0"`, `"latest"`) is answered with what it expects. Pass the full `"0.27.0"` to avoid a silent off-by-one.
 - **It's per-package** — for a cross-package survey, call once per package.
 - **Changelog entries describe *what* changed, not always *how* to migrate** — pair with `get_pattern` / `get_api` for shape changes.
 :::

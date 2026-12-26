@@ -110,7 +110,7 @@ describe('Provider — reactive value contract', () => {
     expect(read().mode).toBe('light')
     expect(read().isDark).toBe(false)
     expect(read().isLight).toBe(true)
-    owner.stop()
+    owner.dispose()
   })
 
   it('reports an explicit plain isLight=false / isDark=true / mode=dark as given (not the defaults)', () => {
@@ -122,7 +122,7 @@ describe('Provider — reactive value contract', () => {
     expect(read().mode).toBe('dark')
     expect(read().isDark).toBe(true)
     expect(read().isLight).toBe(false)
-    owner.stop()
+    owner.dispose()
   })
 
   it('keeps the reserved keys (children, provider) OUT of the provided value; extras are live getters', () => {
@@ -145,7 +145,7 @@ describe('Provider — reactive value contract', () => {
     expect(value.extra).toBe('a')
     extra.set('b')
     expect(value.extra).toBe('b')
-    owner.stop()
+    owner.dispose()
   })
 
   it('a descendant effect re-runs on an accessor-backed isLight flip, and reading theme alone does NOT subscribe to mode', () => {
@@ -186,10 +186,10 @@ describe('Provider — reactive value contract', () => {
     expect(themeRuns).toBe(1)
 
     // Disposal: once the consumer's scope stops, a later flip reaches nobody.
-    child.stop()
+    child.dispose()
     isLight.set(true)
     expect(seenLight).toEqual([true, false])
-    parent.stop()
+    parent.dispose()
   })
 
   it('isDark is NOT derived from mode — it is its own prop and defaults to false', () => {
@@ -199,7 +199,7 @@ describe('Provider — reactive value contract', () => {
     const read = runWithContextOwner(owner, () => useContext(context)) as unknown as Read
     expect(read().mode).toBe('dark')
     expect(read().isDark).toBe(false)
-    owner.stop()
+    owner.dispose()
   })
 })
 

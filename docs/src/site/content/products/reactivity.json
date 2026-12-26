@@ -344,7 +344,7 @@
   {
    "title": "Search that never shows a stale answer",
    "text": "`createResource` refetches when its source changes and ignores any response that arrives after a newer request started, so a slow reply to \"p\" can't overwrite the answer to \"py\".",
-   "code": "import { signal, createResource } from '@pyreon/reactivity'\n\nconst query = signal('')\nconst results = createResource(\n  () => query(),\n  (q) => fetch(`/api/search?q=${encodeURIComponent(q)}`).then((r) => r.json()),\n)\n\nquery.set('p')  // slow request\nquery.set('py') // fast request\n// results.data() ends up holding the answer to 'py', whichever reply lands last\n// results.loading() and results.error() are signals too"
+   "code": "import { signal, createResource } from '@pyreon/reactivity'\n\nconst query = signal('')\nconst results = createResource(\n  () => query(),\n  (q) => fetch(`/api/search?q=${encodeURIComponent(q)}`).then((r) => r.json()),\n)\n\nquery.set('p')  // slow request\nquery.set('py') // fast request\n// results.data() ends up holding the answer to 'py', whichever reply lands last\n// results.pending() and results.error() are signals too"
   },
   {
    "title": "A choice that resets when its options change",

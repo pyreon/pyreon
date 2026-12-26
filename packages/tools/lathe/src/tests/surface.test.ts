@@ -208,12 +208,9 @@ describe('renderType is stable for every IR kind', () => {
     expect(renderType({ kind: 'array', items: { kind: 'ref', name: 'Book' } })).toBe('Book[]')
   })
 
-  it('stops at a depth bound rather than recursing forever', () => {
-    // `ref` closes cycles in the IR, but a deeply NESTED inline object does
-    // not — and a renderer that recurses without a bound turns a pathological
-    // spec into a hang rather than a diff.
+  it('renders a deeply nested inline type whole', () => {
     let deep: Parameters<typeof renderType>[0] = { kind: 'string' }
     for (let i = 0; i < 12; i++) deep = { kind: 'array', items: deep }
-    expect(renderType(deep)).toContain('…')
+    expect(renderType(deep)).toBe(`string${'[]'.repeat(12)}`)
   })
 })

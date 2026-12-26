@@ -9,6 +9,7 @@
  * that migration changes only the human output and must leave these alone.
  */
 import { realpathSync, rmSync } from 'node:fs'
+import { relative } from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { runCli } from '../cli/index'
 import { makeFixtureWorkspace } from './fixture'
@@ -35,15 +36,10 @@ async function capture(argv: string[]): Promise<{ code: number; stdout: string; 
   vi.restoreAllMocks()
   // The fixture lives in a fresh temp dir; take its path out of the bytes.
   const real = realpathSync(root)
-  // `model.root.dir` is relative to the cwd, so its `../` depth depends on
-  // where the checkout lives; it is normalised with the path.
-  const scrub = (s: string) =>
-    s
-      .split(real)
-      .join('<root>')
-      .split(root)
-      .join('<root>')
-      .replace(/(?:\.\.\/)*\.\.(?=<root>)/g, '')
+  // `model.root.dir` is relative to the cwd: how far it goes up depends on where
+  // the checkout and the temp dir live, so it is taken out as a whole.
+  const paths = [relative(process.cwd(), real), relative(process.cwd(), root), real, root]
+  const scrub = (s: string) => paths.reduce((text, path) => text.split(path).join('<root>'), s)
   return { code, stdout: scrub(out.join('')), stderr: scrub(err.join('')) }
 }
 

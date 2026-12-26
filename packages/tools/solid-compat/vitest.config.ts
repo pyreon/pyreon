@@ -57,4 +57,8 @@ export default defineNodeConfig({
     branches: 92,
     functions: 97,
   },
+  overrides: {
+    // @ts-expect-error vitest's UserConfig type doesn't know about oxc plugin opts
+    oxc: { jsx: { runtime: 'automatic', importSource: '@pyreon/solid-compat' } },
+  },
 })

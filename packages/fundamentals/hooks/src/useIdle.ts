@@ -1,5 +1,6 @@
 import { onMount } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
+import { _lasting } from '@pyreon/reactivity/internal'
 
 /** Activity events that reset the idle timer by default. */
 const DEFAULT_EVENTS: readonly string[] = [
@@ -12,6 +13,8 @@ const DEFAULT_EVENTS: readonly string[] = [
 ]
 
 export interface UseIdleOptions {
+  /** Milliseconds without activity before going idle (default `60_000`). */
+  timeoutMs?: number
   /** DOM events (on `document`) that count as activity. Defaults to pointer / key / scroll. */
   events?: readonly string[]
   /** Start in the idle state before any timer elapses (default `false`). */
@@ -29,38 +32,37 @@ export interface UseIdleOptions {
  * SSR-safe (the listeners register in `onMount`, so the server just holds the
  * initial state).
  *
- * @param timeoutMs - inactivity window before going idle (default 60000)
- *
  * @example
  * ```tsx
- * const idle = useIdle(30_000)
+ * const idle = useIdle({ timeoutMs: 30_000 })
  * effect(() => { if (idle()) showAwayBanner() })
  * ```
  */
-export function useIdle(timeoutMs = 60_000, options?: UseIdleOptions): () => boolean {
-  const idle = signal(options?.initialState ?? false)
+export function useIdle({ timeoutMs = 60_000, events = DEFAULT_EVENTS, initialState = false }: UseIdleOptions = {}): () => boolean {
+  return _lasting(useIdle, null, () => {
+    const idle = signal(initialState)
 
-  onMount(() => {
-    const events = options?.events ?? DEFAULT_EVENTS
-    // Initialized straight away, so `clearTimeout(timer)` is always valid (no
-    // `| undefined` guard needed) and the idle countdown starts on mount.
-    let timer = setTimeout(() => idle.set(true), timeoutMs)
+    onMount(() => {
+      // Initialized straight away, so `clearTimeout(timer)` is always valid (no
+      // `| undefined` guard needed) and the idle countdown starts on mount.
+      let timer = setTimeout(() => idle.set(true), timeoutMs)
 
-    const onActivity = () => {
-      idle.set(false) // no-op notify when already active (Object.is gate)
-      clearTimeout(timer)
-      timer = setTimeout(() => idle.set(true), timeoutMs)
-    }
+      const onActivity = () => {
+        idle.set(false) // no-op notify when already active (Object.is gate)
+        clearTimeout(timer)
+        timer = setTimeout(() => idle.set(true), timeoutMs)
+      }
 
-    for (const e of events) document.addEventListener(e, onActivity, { passive: true })
+      for (const e of events) document.addEventListener(e, onActivity, { passive: true })
 
-    return () => {
-      clearTimeout(timer)
-      for (const e of events) document.removeEventListener(e, onActivity)
-    }
+      return () => {
+        clearTimeout(timer)
+        for (const e of events) document.removeEventListener(e, onActivity)
+      }
+    })
+
+    return idle
   })
-
-  return idle
 }
 
 export default useIdle

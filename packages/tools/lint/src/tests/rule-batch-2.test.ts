@@ -1,8 +1,12 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { getPreset } from '../config/presets'
 import { lintFile } from '../runner'
 import { allRules } from '../rules'
 import type { LintConfig } from '../types'
+import { _resetProjectDepsCache, isProjectDependency } from '../utils/project-deps'
 
 const cfg = (): LintConfig => getPreset('recommended')
 const find = (
@@ -33,6 +37,44 @@ describe('pyreon/no-process-dev-gate (architecture, auto-fixable)', () => {
       cfg(),
     )
     expect(find(r, 'pyreon/no-process-dev-gate').length).toBeGreaterThan(0)
+  })
+
+  it.each([
+    [{ name: 'app', private: true }, 0],
+    [{ name: 'app' }, 0],
+    [{ name: 'shared', private: true, exports: './src/index.ts' }, 2],
+    [{ name: 'lib', exports: './src/index.ts' }, 2],
+    [{ name: 'lib', browser: './src/index.ts' }, 2],
+    [{ name: 'lib', publishConfig: { exports: './lib/index.js' } }, 2],
+    [{ name: 'app', publishConfig: { access: 'public' } }, 0],
+  ])('import.meta.env.DEV is fine in an application, not in a library: %j', (manifest, expected) => {
+    const dir = mkdtempSync(join(tmpdir(), 'pyreon-dev-gate-'))
+    writeFileSync(join(dir, 'package.json'), JSON.stringify(manifest))
+    const report = (code: string) =>
+      find(lintFile(join(dir, 'a.ts'), code, allRules, cfg()), 'pyreon/no-process-dev-gate').length
+    expect(report('export const a = import.meta.env.DEV || import.meta.env?.DEV')).toBe(expected)
+    // The `typeof process` guard is dead code in the browser build of an app too.
+    expect(report("export const a = typeof process !== 'undefined' && process.env.NODE_ENV !== 'production'")).toBe(1)
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('asks the package, not a package.json that only sets how Node loads a folder', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'pyreon-dev-gate-'))
+    mkdirSync(join(dir, 'src'))
+    writeFileSync(join(dir, 'src/package.json'), '{ "type": "module" }')
+    const report = (manifest: object) => {
+      _resetProjectDepsCache()
+      writeFileSync(join(dir, 'package.json'), JSON.stringify(manifest))
+      const file = join(dir, 'src/a.ts')
+
+      return {
+        gates: find(lintFile(file, 'export const a = import.meta.env.DEV', allRules, cfg()), 'pyreon/no-process-dev-gate').length,
+        hasQuery: isProjectDependency(file, '@pyreon/query'),
+      }
+    }
+    expect(report({ name: 'lib', exports: './src/a.ts' })).toEqual({ gates: 1, hasQuery: false })
+    expect(report({ private: true, dependencies: { '@pyreon/query': '*' } })).toEqual({ gates: 0, hasQuery: true })
+    rmSync(dir, { recursive: true, force: true })
   })
 
   it('does NOT flag bare process.env.NODE_ENV check', () => {

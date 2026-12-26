@@ -115,7 +115,7 @@ describe('mergeProps — descriptor preservation', () => {
 describe('splitProps — descriptor preservation', () => {
   it('splitProps separates picked vs rest', () => {
     const props = { a: 1, b: 2, c: 3 }
-    const [picked, rest] = splitProps(props, ['a', 'b'] as never)
+    const [picked, rest] = splitProps(props, ['a', 'b'])
     expect(picked).toEqual({ a: 1, b: 2 })
     expect(rest).toEqual({ c: 3 })
   })
@@ -132,7 +132,7 @@ describe('splitProps — descriptor preservation', () => {
     })
     props.static = 100
 
-    const [picked, rest] = splitProps(props, ['tracked'] as never)
+    const [picked, rest] = splitProps(props, ['tracked'])
     expect((picked as { tracked: number }).tracked).toBe(42)
     expect((rest as { static: number }).static).toBe(100)
     expect(calls).toBe(1)
@@ -141,7 +141,7 @@ describe('splitProps — descriptor preservation', () => {
   it('splitProps handles symbol keys (goes to rest)', () => {
     const sym = Symbol('key')
     const props = { a: 1, [sym]: 'value' }
-    const [picked, rest] = splitProps(props, ['a'] as never)
+    const [picked, rest] = splitProps(props, ['a'])
     expect((picked as { a: number }).a).toBe(1)
     expect((rest as Record<symbol, unknown>)[sym]).toBe('value')
   })
@@ -166,10 +166,7 @@ describe('createContext / useContext — fallback paths', () => {
   it('Provider with no children returns null (line 565 fallback)', () => {
     const Ctx = createContext('default')
     // Call Provider directly without children to hit the kids?? null fallback.
-    const ProviderFn = Ctx.Provider as unknown as (
-      props: Record<string, unknown>,
-    ) => unknown
-    const result = ProviderFn({ value: 'set' })
+    const result = Ctx.Provider({ value: 'set', children: undefined })
     expect(result).toBeNull()
   })
 })
@@ -374,20 +371,6 @@ describe('createStore — setStore single-function form', () => {
       draft.count = 5
     })
     expect(state.count).toBe(5)
-  })
-})
-
-// ─── useContext with native Pyreon context (line 584 FALSE arm) ──────────────
-
-describe('useContext — non-Solid context branch', () => {
-  it('useContext with a Pyreon-native context reads through pyreonUseContext (line 584 false)', () => {
-    // Construct a Pyreon-native context (no SOLID_CTX brand) and useContext.
-    const pyreonNativeCtx = {
-      id: Symbol('pyreonNative'),
-      defaultValue: 'native-default',
-    } as never
-    const result = useContext(pyreonNativeCtx)
-    expect(result).toBe('native-default')
   })
 })
 

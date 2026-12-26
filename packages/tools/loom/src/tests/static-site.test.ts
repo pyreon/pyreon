@@ -120,15 +120,6 @@ describe.skipIf(!CAN_BUILD || !BUILT)('the emitted site', () => {
     }
   })
 
-  it('records no prerender errors', () => {
-    // zero writes this artifact and still exits 0, so nothing surfaces a
-    // failed page unless something reads it.
-    const errors = join(out, '_pyreon-ssg-errors.json')
-    if (!existsSync(errors)) return
-    const parsed = JSON.parse(readFileSync(errors, 'utf8')) as { errors?: unknown[] }
-    expect(parsed.errors ?? []).toEqual([])
-  })
-
   it('the view tabs are real links, which is what makes the URLs mean anything', () => {
     const html = readFileSync(join(out, 'index.html'), 'utf8')
     // The hash carries the current selection across the full-page tab

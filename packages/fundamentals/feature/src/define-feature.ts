@@ -1,4 +1,4 @@
-import { onUnmount } from '@pyreon/core'
+import { onMount, onUnmount } from '@pyreon/core'
 import type { SchemaValidateFn } from '@pyreon/form'
 import { useForm as _useForm } from '@pyreon/form'
 import { createFieldComponent } from './field'
@@ -10,7 +10,7 @@ import {
   pathPartEnd,
   type RequestOptions,
 } from '@pyreon/http'
-import { batch, signal } from '@pyreon/reactivity'
+import { batch, registerReset, signal, type Signal } from '@pyreon/reactivity'
 import type { ColumnDef, SortingState } from '@pyreon/table'
 import { useTable as _useTable } from '@pyreon/table'
 import { createTableComponent } from './table-render'
@@ -26,6 +26,25 @@ import type {
   FeatureTableOptions,
   ListOptions,
 } from './types'
+
+/**
+ * A sign-out empties an edit form that stays on the page, so it does not hold
+ * the record any more: refused like one that could not be loaded.
+ */
+function forgetRecord<T>(
+  name: string,
+  form: { disabled: Signal<boolean> },
+  record: { pending: Signal<boolean>; error: Signal<unknown>; data: Signal<T | undefined> },
+): void {
+  batch(() => {
+    record.pending.set(false)
+    record.data.set(undefined)
+    record.error.set(
+      new Error(`[Pyreon] ${name}.useForm: signed out, so the record is gone from the form. Render it inside <UserScope>: it loads again.`),
+    )
+    form.disabled.set(true)
+  })
+}
 
 // ─── Fetch wrapper ────────────────────────────────────────────────────────────
 
@@ -429,8 +448,11 @@ export function defineFeature<TValues extends Record<string, unknown>>(
       } as TValues
       const client = useQueryClient()
       const isEdit = mode === 'edit' && options?.id !== undefined
-      const isLoading = signal(isEdit)
-      const loadError = signal<unknown>(undefined)
+      const record = {
+        pending: signal(isEdit),
+        error: signal<unknown>(undefined),
+        data: signal<TValues | undefined>(undefined),
+      }
 
       const form = _useForm<TValues>({
         initialValues: mergedInitial,
@@ -441,16 +463,16 @@ export function defineFeature<TValues extends Record<string, unknown>>(
           // edit-mode load left the form enabled with its BLANK defaults, and
           // submitting PUT those blanks over the real record (data loss). The
           // same holds while the load is still in flight.
-          if (isLoading.peek()) {
+          if (record.pending.peek()) {
             throw new Error(
               `[Pyreon] ${name}.useForm: the record is still loading — submit refused so the ` +
                 `defaults are not written over it.`,
             )
           }
-          if (loadError.peek() !== undefined) {
+          if (record.error.peek() !== undefined) {
             throw new Error(
               `[Pyreon] ${name}.useForm: the record could not be loaded — submit refused so ` +
-                `blank values are not written over it. See form.loadError().`,
+                `blank values are not written over it. See form.record.error().`,
             )
           }
           const keys = writeKeys()
@@ -483,7 +505,7 @@ export function defineFeature<TValues extends Record<string, unknown>>(
       // Auto-fetch in edit mode. The getById promise resolves
       // asynchronously, so the component can unmount before it settles
       // (route nav away, list re-render). Without a guard, the late
-      // .then would call setFieldValue / isSubmitting.set on a form
+      // .then would call setFieldValue / pending.set on a form
       // whose scope is gone — the stale-promise class (see
       // .agents/rules/anti-patterns.md "Memory Leak Classes" → F, and
       // the storage/charts/createResource precedents). onUnmount fires
@@ -495,9 +517,15 @@ export function defineFeature<TValues extends Record<string, unknown>>(
         onUnmount(() => {
           cancelled = true
         })
-        // `isSubmitting` keeps `<Submit>` disabled during the load (the
-        // pre-existing contract); `isLoading` names what is actually happening.
-        form.isSubmitting.set(true)
+        onMount(() =>
+          registerReset(() => {
+            cancelled = true
+            forgetRecord(name, form, record)
+          }),
+        )
+        // `pending` keeps `<Submit>` disabled during the load (the
+        // pre-existing contract); `record.pending` names what is actually happening.
+        form.pending.set(true)
         // Through the query cache under the SAME key `useById(id)` uses, so a
         // detail view and its edit form share one fetch (in-flight dedup) and
         // one cache entry. `fetchQuery` does not retry by default, so a failed
@@ -531,28 +559,29 @@ export function defineFeature<TValues extends Record<string, unknown>>(
                 // changes" fired on an untouched form) and, in change mode,
                 // validated every field before the user did anything.
                 form.setInitialValues(loaded as Partial<TValues>)
-                isLoading.set(false)
-                form.isSubmitting.set(false)
+                record.data.set(data)
+                record.pending.set(false)
+                form.pending.set(false)
               })
             },
             (err: unknown) => {
               if (cancelled) return
               batch(() => {
-                isLoading.set(false)
-                loadError.set(err)
-                form.submitError.set(err)
+                record.pending.set(false)
+                record.error.set(err)
+                form.error.set(err)
                 // Keep the form disabled: it holds blank defaults, not the
                 // record. The submit guard above is the hard stop; this is the
                 // visible one (a `<Form disabled>` prop still takes over).
                 form.disabled.set(true)
-                form.isSubmitting.set(false)
+                form.pending.set(false)
               })
               options?.onError?.(err)
             },
           )
       }
 
-      return Object.assign(form, { isLoading, loadError }) as FeatureFormState<TValues>
+      return Object.assign(form, { record }) as FeatureFormState<TValues>
     },
 
     // ─── Table ──────────────────────────────────────────────────────

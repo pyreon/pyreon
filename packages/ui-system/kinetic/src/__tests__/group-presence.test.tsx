@@ -44,7 +44,7 @@ const ids = (items: string[]): Item[] => items.map((id) => ({ id }))
 const Group = kinetic('ul')
   .enterClass({ active: 'g-enter', from: 'g-enter-from', to: 'g-enter-to' })
   .leaveClass({ active: 'g-leave', from: 'g-leave-from', to: 'g-leave-to' })
-  .config({ timeout: 300 })
+  .config({ timeoutMs: 300 })
   .group()
 
 const rows = (root: Element) =>
@@ -173,7 +173,7 @@ describe('kinetic(tag).group() — keyed presence', () => {
   // A keyed root element compiles to a `_tpl` item carrying `key` (the
   // compiler's fourth `_tpl` argument), not a VNode. The group reads the key
   // from either shape. Bisect-verified: with the key read gated on a VNode
-  // again (`isVNodeLike(element) ? element.key : null`), the rows are tracked by
+  // again (`_isVNode(element) ? element.key : null`), the rows are tracked by
   // position and removing `b` animates `c` out instead (`expected false to be
   // true` on b's leave class); the unkeyed spec then sees no warning.
   // What the compiler emits for `<li key={k}>…</li>`: a re-mountable `_tpl`
@@ -266,7 +266,7 @@ describe('<TransitionGroup> — keyed presence', () => {
           {
             enter: 't-enter',
             leave: 't-leave',
-            timeout: 300,
+            timeoutMs: 300,
             ...(onAfterLeave ? { onAfterLeave } : {}),
           },
           () => items().map((item) => h('li', { key: item.id, 'data-id': item.id }, item.id)),

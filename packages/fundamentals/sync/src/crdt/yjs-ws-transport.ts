@@ -9,6 +9,7 @@ import {
 import { type DocTransportSyncState, registerDocTransport } from './doc-sync'
 import { REMOTE_ORIGIN } from './types'
 import { onDocAwareness } from './yjs-awareness'
+import { linkTo } from './user-doc'
 import type { YjsCrdtDoc } from './yjs-adapter'
 import {
   MSG_AWARENESS,
@@ -40,7 +41,7 @@ export interface WebSocketTransportOptions {
   /** Reconnect with exponential backoff after an unexpected close. Default `true`. */
   reconnect?: boolean
   /** Cap on the reconnect backoff, in ms. Default `10_000`. */
-  maxBackoffMs?: number
+  maxReconnectDelayMs?: number
   /**
    * WebSocket implementation. Defaults to `globalThis.WebSocket` (browsers,
    * Node 22+, Bun, Deno). Pass one explicitly on older Node (e.g. the `ws`
@@ -131,7 +132,7 @@ export function connectViaWebSocket(
   }
   const WS: WebSocketCtor = resolved
   const reconnect = options.reconnect ?? true
-  const maxBackoff = options.maxBackoffMs ?? 10_000
+  const maxBackoff = options.maxReconnectDelayMs ?? 10_000
 
   let ws: WebSocket | null = null
   let closed = false
@@ -419,7 +420,8 @@ export function connectViaWebSocket(
         else syncWaiters.add(waiter)
       })
     },
-    disconnect() {
+    // It signed in as the user of the document, and ends with them.
+    disconnect: linkTo([doc], () => {
       closed = true
       failSyncWaiters(
         new Error('[Pyreon] connectViaWebSocket: the transport was disconnected before it synced.'),
@@ -445,6 +447,6 @@ export function connectViaWebSocket(
       }
       ws?.close()
       ws = null
-    },
+    }),
   }
 }

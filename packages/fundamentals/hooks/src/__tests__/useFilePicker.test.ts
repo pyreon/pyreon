@@ -107,7 +107,7 @@ describe('useFilePicker', () => {
     vi.restoreAllMocks()
   })
 
-  it('isAvailable() is true in a DOM environment', () => {
-    expect(useFilePicker().isAvailable()).toBe(true)
+  it('supported() is true in a DOM environment', () => {
+    expect(useFilePicker().supported()).toBe(true)
   })
 })

@@ -1,4 +1,6 @@
+import { useLocaleSource } from '@pyreon/core'
 import { effect, isServer, signal, untrack } from '@pyreon/reactivity'
+import { _lasting } from '@pyreon/reactivity/internal'
 import { onHookCleanup } from './lifecycle'
 
 type TimeUnit = 'second' | 'minute' | 'hour' | 'day' | 'week' | 'month' | 'year'
@@ -31,33 +33,28 @@ function getRefreshInterval(diffSeconds: number): number {
 
 export interface UseTimeAgoOptions {
   /**
-   * Custom formatter. Receives the value, unit, and whether it's in the past.
+   * Custom formatter, in place of the default text in the language of the locale source. Receives the value, unit, and whether it's in the past.
    * The "just now" bucket (under 5 seconds) is passed as `(0, 'second', isPast)`.
    */
   formatter?: (value: number, unit: TimeUnit, isPast: boolean) => string
   /** Update interval override in ms. If not set, adapts based on age. */
-  interval?: number
+  intervalMs?: number
 }
 
-/**
- * Default English formatter using Intl.RelativeTimeFormat.
- */
-/* v8 ignore start — Intl is always defined in Node/happy-dom test envs; SSR/no-Intl fallback exercised by downstream integration */
-const defaultFormatter = (() => {
-  const rtf =
-    typeof Intl !== 'undefined' ? new Intl.RelativeTimeFormat('en', { numeric: 'auto' }) : undefined
+// The last language's formatter: building one is the slow part, and the instances on a page share a language.
+let format: Intl.RelativeTimeFormat | undefined
+let formatLocale: string | undefined
 
-  return (value: number, unit: TimeUnit, isPast: boolean): string => {
-    // The "just now" bucket arrives as `value === 0`. Kept as the literal
-    // phrase for the default English formatter (Intl would say "now").
-    if (value === 0) return 'just now'
-    if (rtf) return rtf.format(isPast ? -value : value, unit)
-    // Fallback for environments without Intl
-    const label = value === 1 ? unit : `${unit}s`
-    return isPast ? `${value} ${label} ago` : `in ${value} ${label}`
+/** The text in the language of `locale`, from `Intl`. English says "just now" where `Intl` would say "now". */
+function defaultText(locale: string, value: number, unit: TimeUnit, isPast: boolean): string {
+  if (value === 0 && /^en\b/.test(locale)) return 'just now'
+  if (format === undefined || locale !== formatLocale) {
+    format = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' })
+    formatLocale = locale
   }
-})()
-/* v8 ignore stop */
+
+  return format.format(isPast ? -value : value, unit)
+}
 
 /**
  * Compute the relative time string for a given timestamp.
@@ -91,6 +88,9 @@ function computeTimeAgo(
  * Reactive relative time that auto-updates.
  * Returns a signal that displays "2 minutes ago", "just now", etc.
  *
+ * The text is in the language of the nearest locale source (an `<I18nProvider>`,
+ * `provideLocale`, zero's locale routing) and follows a switch. Without one it is English.
+ *
  * @param date - Date object, timestamp, or reactive getter
  *
  * @example
@@ -102,7 +102,7 @@ function computeTimeAgo(
  * // With reactive date:
  * const timeAgo = useTimeAgo(() => selectedPost().createdAt)
  *
- * // With custom formatter (e.g. for i18n):
+ * // With custom formatter:
  * const timeAgo = useTimeAgo(date, {
  *   formatter: (value, unit, isPast) => t('time.' + unit, { count: value })
  * })
@@ -112,8 +112,21 @@ export function useTimeAgo(
   date: Date | number | (() => Date | number),
   options?: UseTimeAgoOptions,
 ): () => string {
-  const formatter = options?.formatter ?? defaultFormatter
-  const resolveDate = typeof date === 'function' ? date : () => date
+  return _lasting(useTimeAgo, { date, options }, makeTimeAgo)
+}
+
+function makeTimeAgo(
+  now: () => { date: Date | number | (() => Date | number); options: UseTimeAgoOptions | undefined },
+): () => string {
+  // Captured at setup, like any context: a timer has no component scope to read it from.
+  const locale = untrack(now).options?.formatter ? undefined : useLocaleSource()?.locale
+  const formatter = (value: number, unit: TimeUnit, isPast: boolean): string =>
+    now().options?.formatter?.(value, unit, isPast) ?? defaultText(locale?.() ?? 'en', value, unit, isPast)
+  const resolveDate = (): Date | number => {
+    const { date } = now()
+
+    return typeof date === 'function' ? date() : date
+  }
 
   const result = signal('')
 
@@ -138,7 +151,7 @@ export function useTimeAgo(
     if (timer !== undefined) clearTimeout(timer)
     const target = typeof d === 'number' ? d : d.getTime()
     const diffSeconds = Math.floor(Math.abs(Date.now() - target) / 1000)
-    const interval = options?.interval ?? getRefreshInterval(diffSeconds)
+    const interval = now().options?.intervalMs ?? getRefreshInterval(diffSeconds)
     timer = setTimeout(tick, interval)
   }
 
@@ -153,6 +166,7 @@ export function useTimeAgo(
   // the previous post's age until the next tick (up to an hour later).
   const e = effect(() => {
     const d = resolveDate()
+    locale?.() // a switch renders the text again
     untrack(() => render(d))
   })
 

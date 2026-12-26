@@ -1,5 +1,5 @@
 import { usePermissions as usePerms } from '@pyreon/permissions'
-import { usePermissions } from './mine'
+import { usePermissions } from '@acme/mine'
 import { Text } from '@pyreon/primitives'
 
 export function Aliased() {

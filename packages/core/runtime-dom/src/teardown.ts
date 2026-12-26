@@ -38,6 +38,23 @@ const clearCurrent = (ref: { current: unknown }): void => {
 }
 
 /**
+ * A ref for an element that may have one of its own (a `<Transition>` child):
+ * both get the element, and `null` at unmount. The own ref comes last, always:
+ * an entering element then has its start classes on, so a ref that measures
+ * does not make the browser compute its end state first.
+ */
+export function joinRefs<T>(own: unknown, added: (el: T | null) => void): unknown {
+  if (!own) return added
+
+  return (el: T | null) => {
+    added(el)
+    if (el === null) releaseRef(own)
+    else if (typeof own === 'function') own(el)
+    else (own as { current: T | null }).current = el
+  }
+}
+
+/**
  * Hand a ref `null` at unmount, guarded as above: a callback ref is called,
  * an object ref's `current` is cleared (its setter can be user code: a
  * signal-backed ref, a Proxy). A falsy ref (`ref={cond && r}`) is no ref.

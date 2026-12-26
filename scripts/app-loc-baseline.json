@@ -1,8 +1,8 @@
 {
-  "total": 3611,
+  "total": 3600,
   "apps": {
     "hn-clone": {
-      "code": 2346,
+      "code": 2333,
       "files": 29
     },
     "kanban": {
@@ -10,7 +10,7 @@
       "files": 7
     },
     "collab-board": {
-      "code": 708,
+      "code": 710,
       "files": 14
     }
   }

@@ -23,6 +23,7 @@
  *      a stale disposer must not unsubscribe whoever re-took its key.
  *   4. notification must still be exactly the two affected keys.
  */
+import { expectCleanUpdate } from '@pyreon/test-utils'
 import { describe, expect, it } from 'vitest'
 import { createSelector } from '../createSelector'
 import { signal } from '../signal'
@@ -214,7 +215,7 @@ describe('createSelector().subscribe() — holder teardown', () => {
     const after = isSelected.subscribe(2, (m) => seen.push(m))
     expect(seen).toEqual([false]) // last-known result, called once inline
     after()
-    expect(() => selected.set(2)).not.toThrow()
+    expectCleanUpdate(() => selected.set(2))
   })
 
   it('keeps working after every key has been torn down and the map dropped', () => {

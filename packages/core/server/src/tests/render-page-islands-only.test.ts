@@ -12,6 +12,7 @@
  */
 import type { ComponentFn } from '@pyreon/core'
 import { h } from '@pyreon/core'
+import { _provideTransfer, type TransferPart } from '@pyreon/reactivity/internal'
 import { createRouter, lazy, type RouteRecord, RouterView, useLoaderData } from '@pyreon/router'
 import { createHandler } from '../handler'
 import { island } from '../island'
@@ -19,13 +20,21 @@ import { hasIslandToHydrate, ISLANDS_ONLY_MARKER, isIslandsOnlyMeta, renderPage 
 
 const SSR = Symbol.for('pyreon.ssr')
 
-/** What @pyreon/store puts into the request's store registry: a `state` snapshot and its `ssr` option. */
-function putStore(id: string, state: unknown): void {
+/** The active request's store registry. */
+function storeRegistry(): Map<string, unknown> {
   const resolve = (globalThis as { __PYREON_REQUEST_REGISTRY__?: (n: string) => Map<string, unknown> | undefined })
     .__PYREON_REQUEST_REGISTRY__
-  resolve!('store')!.set(id, { state, [SSR]: true })
+
+  return resolve!('store')!
 }
 
+// The producer @pyreon/store registers when it loads.
+_provideTransfer('store', () => storeRegistry() as Map<string, TransferPart>)
+
+/** What @pyreon/store puts into the request's store registry: a `state` snapshot and its `ssr` option. */
+function putStore(id: string, state: unknown): void {
+  storeRegistry().set(id, { state, [SSR]: true })
+}
 
 const App: ComponentFn = () => h(RouterView, null)
 

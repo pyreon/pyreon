@@ -15,7 +15,7 @@
 
 // ── Pyreon-native: mount + lifecycle + hooks ──────────────────────────────
 export { render } from './render'
-export type { RenderOptions, RenderResult } from './render'
+export type { RenderOptions, RenderResult, Wrapper } from './render'
 export { cleanup } from './cleanup'
 export { renderHook } from './render-hook'
 export type { RenderHookOptions, RenderHookResult } from './render-hook'

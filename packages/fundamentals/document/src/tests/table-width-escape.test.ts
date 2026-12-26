@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { Document, Page, render, Table } from '../index'
 
 /**
- * `TableColumn.width` is typed `number | string` and a string is documented
+ * `DocTableColumn.width` is typed `number | string` and a string is documented
  * input, so it reached a `style` attribute raw — while every sibling in the
  * same template literal was guarded (`sanitizeColor` on the background and
  * colour, the escaped header). One unguarded field among guarded neighbours

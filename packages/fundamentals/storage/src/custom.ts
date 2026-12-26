@@ -1,31 +1,53 @@
-import { signal, wrapSignal } from '@pyreon/reactivity'
-import { getEntry, getScopedMap, releaseWithOwner, retainEntry, setEntry, warnIfOptionsDiffer } from './registry'
+import { signal } from '@pyreon/reactivity'
+import {
+  addSignal,
+  getEntry,
+  getScopedMap,
+  MEMORY,
+  releaseWithOwner,
+  retainEntry,
+  SHARED,
+  warnIfOptionsDiffer,
+} from './registry'
 import type { StorageBackend, StorageOptions, StorageSignal } from './types'
-import { attempt, deserialize, serialize } from './utils'
+import { forgetElsewhere, mayReadUnlisted, storeElsewhere } from './user-data'
+import { attempt, deserialize, isBrowser, serialize } from './utils'
 
 // ─── createStorage ───────────────────────────────────────────────────────────
 
 /**
  * Create a custom storage hook backed by any synchronous storage backend.
- * Useful for encrypted storage, in-memory storage, or custom adapters.
+ * Useful for a key prefix, compression, in-memory storage, or custom adapters.
+ *
+ * `resetScope('user')` removes the keys that are in use on the page. What
+ * earlier pages stored is never read for the next user, and removed when the
+ * key is used again. Give two backends two names: the name tells their keys
+ * apart.
  *
  * @example
  * ```ts
- * const useEncrypted = createStorage({
- *   get: (key) => decrypt(localStorage.getItem(key)),
- *   set: (key, value) => localStorage.setItem(key, encrypt(value)),
- *   remove: (key) => localStorage.removeItem(key),
- * })
+ * const useAdminStorage = createStorage({
+ *   get: (key) => localStorage.getItem(`admin:${key}`),
+ *   set: (key, value) => localStorage.setItem(`admin:${key}`, value),
+ *   remove: (key) => localStorage.removeItem(`admin:${key}`),
+ * }, 'admin')
  *
- * const secret = useEncrypted('api-key', '')
+ * const theme = useAdminStorage('theme', 'light') // stored under "admin:theme"
  * ```
  */
 export function createStorage(
   backend: StorageBackend,
   backendName?: string,
 ): <T>(key: string, defaultValue: T, options?: StorageOptions<T>) => StorageSignal<T> {
-  const name = backendName ?? 'custom'
+  return makeHook(backend, backendName ?? 'custom', isBrowser())
+}
 
+/** `lasts`: the backend outlives the page, so notes on disk say whose the values are. */
+function makeHook(
+  backend: StorageBackend,
+  name: string,
+  lasts: boolean,
+): <T>(key: string, defaultValue: T, options?: StorageOptions<T>) => StorageSignal<T> {
   return function useCustomStorage<T>(
     key: string,
     defaultValue: T,
@@ -43,11 +65,14 @@ export function createStorage(
       return existing.signal
     }
 
+    const note = ['value', `${name}:${key}`] as const
+    if (!lasts && options?.perUser === false) getScopedMap<true>(SHARED).set(key, true)
+
     // Read initial value
     let initialValue = defaultValue
     try {
       const raw = backend.get(key)
-      if (raw !== null) {
+      if (raw !== null && (!lasts || mayReadUnlisted(note, options, () => backend.remove(key)))) {
         initialValue = deserialize(raw, defaultValue, options)
       }
     } catch {
@@ -56,26 +81,29 @@ export function createStorage(
 
     const sig = signal<T>(initialValue)
 
-    // `wrapSignal` delegates reads (incl. `.direct` + `_v`) to the shared base
-    // `sig` and routes writes through the custom backend; `.update` defaults.
-    const storageSig = wrapSignal(sig, {
-      set: (value: T) => {
-        sig.set(value)
-        // A failed write leaves the signal updated and reaches `onError`.
-        attempt(options, () => backend.set(key, serialize(value, options)))
-      },
-    }) as unknown as StorageSignal<T>
-
-    storageSig.remove = () => {
+    const removeStored = (): void => backend.remove(key)
+    const remove = (): void => {
       sig.set(defaultValue)
       // A failed remove leaves the signal reset and reaches `onError`.
-      attempt(options, () => backend.remove(key))
+      attempt(options, () => {
+        removeStored()
+        if (lasts) forgetElsewhere(note)
+      })
     }
-
-    setEntry(name, key, storageSig, defaultValue, options)
+    const entry = addSignal(name, key, sig, defaultValue, options, {
+      // A failed write leaves the signal updated and reaches `onError`.
+      write: (value) =>
+        attempt(options, () => {
+          const write = (): void => backend.set(key, serialize(value, options))
+          if (lasts) storeElsewhere(note, options, write, removeStored)
+          else write()
+        }),
+      remove,
+      applyExternal: remove,
+    })
     releaseWithOwner(name, key)
 
-    return storageSig
+    return entry.signal
   }
 }
 
@@ -92,7 +120,7 @@ export function createStorage(
  * const temp = useMemoryStorage('key', 'default')
  * ```
  */
-export const useMemoryStorage = createStorage(
+export const useMemoryStorage = /* @__PURE__ */ makeHook(
   {
     // Request-scoped rather than a module-level `Map`. A plain module map is
     // correct in a browser and a cross-request bleed on a server: the store
@@ -100,13 +128,14 @@ export const useMemoryStorage = createStorage(
     // request A wrote under the same key. Isolating the cached SIGNAL alone
     // does not fix that — a fresh signal seeded from a process-global byte
     // store still reads A's value — so the bytes move behind the same seam.
-    get: (key: string) => getScopedMap<string>('memory').get(key) ?? null,
+    get: (key: string) => getScopedMap<string>(MEMORY).get(key) ?? null,
     set: (key: string, value: string) => {
-      getScopedMap<string>('memory').set(key, value)
+      getScopedMap<string>(MEMORY).set(key, value)
     },
     remove: (key: string) => {
-      getScopedMap<string>('memory').delete(key)
+      getScopedMap<string>(MEMORY).delete(key)
     },
   },
   'memory',
+  false,
 )

@@ -26,6 +26,7 @@
 import { resolve } from 'node:path'
 import type { ComponentIntelligence, ComponentRef, PropControl, VariantAxis } from '../core'
 import { deriveContent } from '../core'
+import { closedRequestOf } from '../verify/request-guard'
 import type { ModuleLoader } from './load'
 
 /** The shape rocketstyle attaches to a finished component. */
@@ -108,8 +109,10 @@ export interface RocketstyleDiscoveryOptions {
    *
    * Optional, so existing callers are unchanged — but the CLI passes one, and
    * the scan reports what it could not read instead of quietly under-counting.
+   *
+   * `request` is the closed request the file waits for, when that is the reason.
    */
-  onLoadError?: (file: string, message: string) => void
+  onLoadError?: (file: string, message: string, request?: string) => void
 }
 
 /** Dimension values → a select control, so the workbench can drive it. */
@@ -207,7 +210,7 @@ export async function discoverRocketstyle(
       // silent `continue` turns a broken import into a package that simply
       // looks like it has no components. That is the exact silent-drop this
       // tool exists to prevent, committed by the tool itself.
-      options.onLoadError?.(file, err instanceof Error ? err.message : String(err))
+      options.onLoadError?.(file, err instanceof Error ? err.message : String(err), closedRequestOf(err))
       continue
     }
     for (const [name, value] of Object.entries(mod)) {

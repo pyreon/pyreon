@@ -31,9 +31,10 @@ See [Multiplatform](/docs/multiplatform) for the capability matrix and [Multipla
 - effectScope() / getCurrentScope() — scope-based lifecycle management
 - untrack() — read without subscribing
 - onSignalUpdate() / inspectSignal() / why() / getReactiveTrace() — debug instrumentation
-- setErrorHandler() — global hook for unhandled effect errors
+- setErrorHandler() — global hook for errors of effects, computeds, bindings and `subscribe()` listeners
 - Standalone — zero DOM, zero JSX, zero framework dependency
 - wrapSignal(base, &#123; set, update? &#125;) — writable side-effect facade (persistence / patch emission); forwards _v + .direct by construction
+- resetScope('user') / registerReset() / resetSignal() — sign-out is one call: every loaded package drops the user's state, requests in flight end, the other tabs start over
 
 ## Complete example
 
@@ -113,12 +114,13 @@ effect(() => {
 | [`inspectSignal`](#inspectsignal-function) | function | Inspect a signal — pretty-prints its current value, name, and subscriber count to the console (in a `console.group`) and… |
 | [`why`](#why-function) | function | Toggle a global "why-did-it-update?" tracer that logs every signal write between consecutive calls. |
 | [`getReactiveTrace`](#getreactivetrace-function) | function | Returns the last ~50 signal writes (chronological, oldest → newest) from a bounded dev-only ring buffer — the causal… |
-| [`setErrorHandler`](#seterrorhandler-function) | function | Register a global handler for unhandled errors thrown inside `effect()` / `computed()` / `renderEffect()`. |
+| [`setErrorHandler`](#seterrorhandler-function) | function | Register a global handler for the errors of everything that reads signals: `effect()`, `computed()`, DOM bindings,… |
 | [`activateReactiveDevtools`](#activatereactivedevtools-function) | function | Opt-in lifecycle for the reactive-devtools bridge — the live signal/computed/effect graph the `@pyreon/devtools`… |
 | [`getReactiveGraph`](#getreactivegraph-function) | function | Fresh snapshot of the live reactive graph + a bounded recent-fire timeline, for the reactive-devtools tabs. |
 | [`describeReactiveGraph`](#describereactivegraph-function) | function | Auto-generated BEHAVIORAL description of the reactive graph — what a change to each signal actually DOES, in English,… |
 | [`getUpdateCause`](#getupdatecause-function) | function | Answers "why did this node just update?" at the SOURCE LINE, along the exact causal chain — the thing React DevTools'… |
 | [`wrapSignal`](#wrapsignal-function) | function | Create a signal facade over a base signal with custom write behavior. |
+| [`requestScopedSignal`](#requestscopedsignal-function) | function | A module-level signal that is per request on a server. |
 | [`WrapSignalOptions`](#wrapsignaloptions-type) | type | Configuration object for `wrapSignal()`. |
 | [`startReactiveCoverage`](#startreactivecoverage-function) | function | Begin a Reactive Coverage session (from the `@pyreon/reactivity/coverage` subpath). |
 | [`takeReactiveCoverage`](#takereactivecoverage-function) | function | Snapshot the current Reactive Coverage session into a `ReactiveCoverageReport` —… |
@@ -132,6 +134,9 @@ effect(() => {
 | [`getContextOwner`](#getcontextowner-function) | function | Read the currently active CONTEXT OWNER — the `EffectScope` that `@pyreon/core`'s `provide()`/`useContext()` resolve… |
 | [`runWithContextOwner`](#runwithcontextowner-function) | function | Run `fn` with `owner` as the active context owner, then restore whatever was active before — the safe,… |
 | [`setContextOwner`](#setcontextowner-function) | function | **Low-level escape hatch** — directly set the active context owner, returning the PREVIOUS one (for a manual restore). |
+| [`resetScope`](#resetscope-function) | function | Clear everything that belongs to the signed-in user, in every loaded Pyreon package and in every function added with… |
+| [`registerReset`](#registerreset-function) | function | Say how to clear state of your own that belongs to the signed-in user: `resetScope('user')` runs it at sign-out,… |
+| [`resetSignal`](#resetsignal-function) | function | An `AbortSignal` that the next `resetScope()` aborts. |
 
 ## API
 
@@ -201,7 +206,8 @@ window.addEventListener('resize', onResize)
 **Common mistakes**
 
 - Rolling your own `const isBrowser = typeof window !== 'undefined'` instead — `typeof window` misreports Deno / polyfilled Node; import `isServer` / `isClient`
-- Reaching for `isClient` to gate DOM access inside a component — prefer `onMount` / `effect`, which never run during SSR
+- Reaching for `isClient` to gate DOM access inside a component — prefer `onMount`, which never runs during SSR
+- Opening a connection, starting a timer or adding a listener in an `effect` without `if (isServer) return` — an effect runs once during SSR and `onUnmount` never does
 - Putting heavy server-only code behind `isServer` in a client-imported module — it still ships to the client bundle; use a `/server` subpath export instead
 
 **See also:** `isClient`
@@ -214,19 +220,21 @@ window.addEventListener('resize', onResize)
 const isClient: boolean
 ```
 
-Inverse of `isServer` — `true` on a browser main thread where a DOM is available (`typeof document !== 'undefined'`). A plain constant evaluated once at module load. Use it for small environment guards; for DOM access inside a component prefer `onMount` / `effect` (which never run during SSR).
+Inverse of `isServer` — `true` on a browser main thread where a DOM is available (`typeof document !== 'undefined'`). A plain constant evaluated once at module load. Use it for small environment guards; for DOM access inside a component prefer `onMount` (which never runs during SSR).
 
 **Example**
 
 ```tsx
 import { isClient } from '@pyreon/reactivity'
-const initial = isClient ? navigator.onLine : true
+// A module that a server loads too.
+const tabId = isClient ? crypto.randomUUID() : undefined
 ```
 
 **Common mistakes**
 
 - Rolling your own `const isBrowser = typeof window !== 'undefined'` instead — import `isClient`
-- Using `isClient` to defer DOM work that belongs in `onMount` / `effect`
+- Using `isClient` to defer DOM work that belongs in `onMount`
+- Choosing what a component shows with it (`signal(isClient ? navigator.onLine : true)`) — the browser then starts with another value than the server rendered, a hydration mismatch. Start with the value of the server and set the real one in `onMount`, or use the hook for it (`useOnline`).
 
 **See also:** `isServer`
 
@@ -238,7 +246,7 @@ const initial = isClient ? navigator.onLine : true
 <T>(fn: () => T, options?: { equals?: (a: T, b: T) => boolean; name?: string }) => Computed<T>
 ```
 
-Create a derived value that caches its result and recomputes lazily. Dependencies auto-tracked on each evaluation — no dependency array needed (unlike React `useMemo`). Only recomputes when a tracked signal actually changes. By DEFAULT a computed gates on `Object.is`, like a signal write and like Solid `createMemo` / Vue + Preact `computed`: when a dependency changes and the recomputed result is identical, downstream effects do not re-run. While nothing subscribes it stays lazy (a dependency change only marks it dirty). Pass `equals` when the result is a fresh array/object each time, which identity can never gate; that also makes the computed eager.
+Create a derived value that caches its result and recomputes lazily. Dependencies auto-tracked on each evaluation — no dependency array needed (unlike React `useMemo`). Only recomputes when a tracked signal actually changes. By DEFAULT a computed gates on `Object.is`, like a signal write and like Solid `createMemo` / Vue + Preact `computed`: when a dependency changes and the recomputed result is identical, downstream effects do not re-run. While nothing subscribes it stays lazy (a dependency change only marks it dirty). Pass `equals` when the result is a fresh array/object each time, which identity can never gate; that also makes the computed eager. On a server, a module-level computed that reads something of the current request (context, a store, the request, the query cache) has one value per request.
 
 **Parameters**
 
@@ -266,6 +274,7 @@ doubled()  // 10
 - Expecting `computed()` to re-run when a `.peek()`-read signal changes — `.peek()` bypasses tracking
 - Expecting eager evaluation — the default computed is LAZY: a dependency change only marks it dirty; the derivation runs on the next read. Passing `options.equals` gives the eager variant, which re-evaluates on every notification (the default also gates on value, with `Object.is`, once something subscribes)
 - Expecting `Object.is` to gate a fresh object — the default gate stops `computed(() => items().length)` from re-running its effects when the length is unchanged, but `computed(() => items().slice().sort())` returns a NEW array every time, so it always propagates. Pass `{ equals }` with a content comparison for those
+- Creating a computed that reads context ABOVE the provider it needs — `useContext()` in a computed (and `formatNumber()` or `locale()`, which read context when called) resolves where the computed was CREATED, in the browser and on the server, not where it is read. Create it below the provider, or use a plain function. Only a computed created outside any component or after an `await` in an async component, or one whose creating page is gone, resolves where it is read
 - Reasoning about memory from stale branches — a re-evaluated computed drops subscriptions to sources it no longer reads (exact dep list per evaluation), so `dispose()` fully unsubscribes even after conditional-branch flips
 
 **See also:** `signal` · `effect`
@@ -301,8 +310,10 @@ const kept = linked(options, (opts, prev): string =>
 - Writing `signal` + `watch(source, v => sel.set(...))` by hand — it is eager, runs the reset as a separate effect (one stale read in between), and must be disposed; `linked` is one lazy node
 - Reading other signals inside the two-argument `compute` and expecting them to reset the value — `compute` runs untracked; only `source` is tracked. Put every reset trigger in `source`
 - Expecting a source that recomputes to an EQUAL value to reset the override — the source is compared with `Object.is`; return a new identity (or a different value) to force a reset
+- A source that builds a new array or object each time (`linked(() => items().filter(…), …)`) — it never compares equal, so `.set()` has no effect. Put it in a `computed()` and link to that
 - Leaving the two-argument `compute` unannotated while its body reads `prev.value` — TypeScript cannot infer `T` from a body that depends on it and falls back to `unknown`; annotate the return type (`(opts, prev): string => …`)
 - Destructuring `const { set } = sel` — the methods are shared and use `this`, as with `signal`; call `sel.set(v)`
+- Calling `.set()` during a server request on a `linked` created at module level — the override is one value for the whole process, as with a module-level `signal`. Create it in a component or a store for state of one visitor
 
 **See also:** `computed` · `signal` · `watch`
 
@@ -314,7 +325,7 @@ const kept = linked(options, (opts, prev): string =>
 (fn: () => (() => void) | void, options?: { name?: string }) => Effect
 ```
 
-Run a side effect that auto-tracks signal dependencies and re-runs when they change. Returns an `Effect` whose `dispose()` unsubscribes. The effect function can return a cleanup callback (equivalent to calling `onCleanup()` inside the body) — the cleanup runs before each re-execution and on final dispose. For DOM-specific effects with lighter overhead, use `renderEffect()` instead.
+Run a side effect that auto-tracks signal dependencies and re-runs when they change. Returns an `Effect` whose `dispose()` unsubscribes. The effect function can return a cleanup callback (equivalent to calling `onCleanup()` inside the body) — the cleanup runs before each re-execution and on final dispose. An effect inside content that an update removes (a `<Show>` that turns false) does not run for that update; its cleanup does, so work that must happen at the end belongs in `onCleanup()`. For DOM-specific effects with lighter overhead, use `renderEffect()` instead.
 
 **Parameters**
 
@@ -471,7 +482,7 @@ Register a cleanup with the CURRENT OWNER. Inside an `effect()` run it runs befo
 
 | Parameter | Type | Description |
 | --- | --- | --- |
-| `fn` | `() => void` | Cleanup callback — runs when its owner re-runs (effects) or is torn down (effect dispose, component unmount, scope stop). |
+| `fn` | `() => void` | Cleanup callback — runs when its owner re-runs (effects) or is torn down (effect dispose, component unmount, scope dispose). |
 
 **Returns** `void` — Nothing — registers the cleanup with the current owner.
 
@@ -627,7 +638,7 @@ label.listen(() => console.log('changed'))
 <T extends object>(initial: T) => T
 ```
 
-Create a deeply reactive proxy-based object. Mutations at any depth trigger fine-grained updates — `store.todos[0].done = true` only re-runs effects that read `store.todos[0].done`, not effects that read `store.todos.length` or other items. No immer, no spread-copy, no `produce()` — just mutate. Works with nested plain objects and arrays. Built-in types with internal slots (`Map`, `Set`, `WeakMap`, `WeakSet`, `Date`, `RegExp`, `Promise`, `Error`) are returned raw and are NOT deeply reactive — they fail the Proxy internal-slot check on every method call. Replace the whole field (`store.users = new Map(store.users)`) to trigger reactivity for these.
+Create a deeply reactive proxy-based object. Mutations at any depth trigger fine-grained updates — `store.todos[0].done = true` only re-runs effects that read `store.todos[0].done`, not effects that read `store.todos.length` or other items. No immer, no spread-copy, no `produce()` — just mutate. Works with nested plain objects and arrays. A value that is a store already comes back as it is, so `createStore({ ...store, n: 1 })` shares the nested objects of `store`, as a spread of a plain object does. Built-in types with internal slots (`Map`, `Set`, `WeakMap`, `WeakSet`, `Date`, `RegExp`, `Promise`, `Error`) are returned raw and are NOT deeply reactive — they fail the Proxy internal-slot check on every method call. Replace the whole field (`store.users = new Map(store.users)`) to trigger reactivity for these.
 
 **Example**
 
@@ -657,7 +668,7 @@ store.todos.push({ text: 'Build app', done: false })  // array methods work
 <T, P>(source: () => P, fetcher: (param: P) => Promise<T>) => Resource<T>
 ```
 
-Async data primitive. Auto-fetches whenever `source()` changes — `data`, `loading`, `error` are signals readable inside effects. Stale-response guarded via internal `requestId` (typing fast then slow does not flicker old data). `refetch()` re-runs the fetcher with the current source value. **`dispose()` MUST be called for resources created outside an `EffectScope`** — otherwise the source-tracking effect leaks for the lifetime of the program.
+Async data primitive. Auto-fetches whenever `source()` changes — `data`, `pending`, `error` are signals readable inside effects. Stale-response guarded via internal `requestId` (typing fast then slow does not flicker old data). `refetch()` re-runs the fetcher with the current source value. **`dispose()` MUST be called for resources created outside an `EffectScope`** — otherwise the source-tracking effect leaks for the lifetime of the program.
 
 **Example**
 
@@ -668,7 +679,7 @@ const user = createResource(
   (id) => fetch(`/api/users/${id}`).then(r => r.json()),
 )
 effect(() => {
-  if (user.loading()) return
+  if (user.pending()) return
   if (user.error()) return console.error(user.error())
   console.log(user.data())
 })
@@ -681,8 +692,8 @@ user.dispose()           // stop tracking, discard in-flight response
 
 - Forgetting `dispose()` for resources outside an EffectScope — the internal source-tracking effect runs forever, leaking memory and unbounded fetch calls on source changes
 - Calling `refetch()` after `dispose()` — silently no-ops; check disposed state on your end if needed
-- Reading `data()` without checking `loading()` / `error()` — undefined values flow through; gate the read on those signals
-- Expecting an in-flight response to update the resource AFTER `dispose()` — the response is discarded by design (stale-id check), `loading` may stay frozen at its dispose-time value
+- Reading `data()` without checking `pending()` / `error()` — undefined values flow through; gate the read on those signals
+- Expecting an in-flight response to update the resource AFTER `dispose()` — the response is discarded by design (stale-id check), `pending` may stay frozen at its dispose-time value
 - Reading signals INSIDE the fetcher and expecting tracked re-runs — only `source()` is tracked; signals read inside `fetcher` are read once per call without subscription
 
 **See also:** `signal` · `effect` · `effectScope`
@@ -866,7 +877,7 @@ effect(() => {
 () => EffectScope
 ```
 
-Create an `EffectScope` — a container that auto-tracks effects/computeds created inside `scope.runInScope(fn)` and disposes them all at once via `scope.stop()`. `@pyreon/core`'s `mountReactive` uses this internally for component lifetime management. **Always use a scope for effects created outside a component's setup phase** (e.g. in event handlers, route loaders, or async-await chains) — without one, effects leak for the lifetime of the program.
+Create an `EffectScope` — a container that auto-tracks effects/computeds created inside `scope.runInScope(fn)` and disposes them all at once via `scope.dispose()`. `@pyreon/core`'s `mountReactive` uses this internally for component lifetime management. **Always use a scope for effects created outside a component's setup phase** (e.g. in event handlers, route loaders, or async-await chains) — without one, effects leak for the lifetime of the program.
 
 **Example**
 
@@ -881,13 +892,13 @@ scope.runInScope(() => {
 })
 
 count.set(5)   // logs 5
-scope.stop()   // tears down all effects in the scope
+scope.dispose()   // tears down all effects in the scope
 count.set(10)  // no log — effect was disposed
 ```
 
 **Common mistakes**
 
-- Forgetting `scope.stop()` — effects leak for the lifetime of the program; same shape as forgetting `dispose()` on a top-level `effect()`
+- Forgetting `scope.dispose()` — effects leak for the lifetime of the program; same shape as forgetting `dispose()` on a top-level `effect()`
 - Creating effects outside `runInScope(fn)` and expecting them to be tracked — effects must run during the synchronous body of `runInScope` to register with the scope
 - Stopping a scope that has pending updates — in-flight microtasks may still fire `onUpdate` hooks; design for idempotency or check `isActive` before writes
 
@@ -909,14 +920,14 @@ Register a callback to run when the current `EffectScope` stops. Vue 3 parity. C
 scope.runInScope(() => {
   const ws = new WebSocket(url)
   onScopeDispose(() => ws.close())
-  // ws.close() runs when scope.stop() is called
+  // ws.close() runs when scope.dispose() is called
 })
 ```
 
 **Common mistakes**
 
 - Calling outside any scope — silently no-ops in production, dev warns. The callback is dropped on the floor; verify with `getCurrentScope()` before calling if scope is uncertain
-- Expecting the callback to run on EFFECT cleanup — `onScopeDispose` fires only on `scope.stop()`. For per-effect cleanup, use `onCleanup()` inside the effect body or return a cleanup function from it
+- Expecting the callback to run on EFFECT cleanup — `onScopeDispose` fires only on `scope.dispose()`. For per-effect cleanup, use `onCleanup()` inside the effect body or return a cleanup function from it
 - Using outside `runInScope` and inside an effect callback — the effect captures whatever scope was ambient when the effect SET UP, not when the registration runs. Effects re-run later may see a different ambient scope; register at setup, not in the body
 
 **See also:** `effectScope` · `getCurrentScope` · `onCleanup`
@@ -1110,7 +1121,7 @@ clearReactiveTrace()  // → []
 (fn: (err: unknown) => void) => void
 ```
 
-Register a global handler for unhandled errors thrown inside `effect()` / `computed()` / `renderEffect()`. Without a handler, errors are logged to `console.error` and the effect re-throws (potentially crashing the surrounding frame). With one, the framework calls your handler with the thrown value and continues. Use for telemetry / error-boundary integration. **One handler only — calling twice replaces the first.**
+Register a global handler for the errors of everything that reads signals: `effect()`, `computed()`, DOM bindings, `renderEffect()` and `subscribe()` listeners. Without a handler a browser reports them as uncaught errors (`reportError()`: `window.onerror`, error monitoring) and a server logs them to `console.error`, in production too. Either way the update goes on: one failing reader does not stop the others, and the code that wrote the signal does not get the error. Only the body of a `batch()` and a handler that throws itself throw there. An error of a binding that the same update removed is dropped; an error of an `effect()` is always reported. Errors the page throws while `resetScope()` clears reject its promise instead. Use for telemetry / error-boundary integration. **One handler only — calling twice replaces the first.**
 
 **Example**
 
@@ -1129,8 +1140,8 @@ count.set(101)  // logs/reports via handler instead of crashing
 **Common mistakes**
 
 - Calling `setErrorHandler` multiple times and expecting all to fire — the second call REPLACES the first. Compose multiple handlers manually if you need a chain
-- Throwing inside the handler — the framework will swallow this too, but you lose visibility. Make handlers no-throw (try/catch internally if needed)
-- Expecting the handler to receive errors from `signal.set()` writes — only effect-runtime errors are routed. Synchronous errors at write time bubble up normally
+- Throwing inside the handler — the error goes to the code that wrote the signal. Make handlers no-throw (try/catch internally if needed)
+- Wrapping a write in `try`/`catch` to catch the error of a binding or a listener — the write returns normally, the error goes to the handler. For the same reason `expect(() => count.set(1)).not.toThrow()` says nothing about the readers
 
 **See also:** `effect` · `renderEffect`
 
@@ -1298,6 +1309,37 @@ console.log(wrapped())  // 5 (reads from base)
 - Expecting the custom `update` option to be optional AND have a default — if not provided, it defaults to `set(fn(base.peek()))`, which may not match your intent if `set` has expensive side effects (it will run for every update, even pure derive ops).
 
 **See also:** `signal` · `effect` · `computed`
+
+---
+
+### `requestScopedSignal` `function`
+
+```ts
+<T>(base: Signal<T>) => Signal<T>
+```
+
+A module-level signal that is per request on a server. While a server request is active, the facade reads and writes a signal of THAT request (created from `base`'s value on first use, kept in the request registry `@pyreon/runtime-server` publishes, dropped when the request ends); outside one (startup code, a script, the browser) it is `base` itself, so a default set at startup stays every request's default. A plain module signal is one value per PROCESS: written during one request, it is rendered for whichever request reads it next. `@pyreon/i18n` uses it for a module-level instance's locale, zero for its theme and locale. "Inside a request" is exactly "the request registry answers", never a `typeof window` guess. Every `Signal` method and the compiler's `_v` field are forwarded. It lives in the `@pyreon/reactivity/request-scope` subpath, split by export condition: a browser resolves a build that returns `base` unchanged, so no browser bundle carries the facade; servers (the `pyreon-server`, `workerd`, `worker`, `edge-light` and `deno` conditions, and plain Node/Bun) get the facade.
+
+**Example**
+
+```tsx
+import { signal } from '@pyreon/reactivity'
+import { requestScopedSignal } from '@pyreon/reactivity/request-scope'
+
+// module scope, shared by every request of a server process
+export const theme = requestScopedSignal(signal<'light' | 'dark'>('light'))
+
+// in a loader or a layout during a request: this request only
+theme.set('dark')
+```
+
+**Common mistakes**
+
+- Writing a plain module-level `signal()` from server code during a request: it is one value per process, so another visitor renders it — wrap it in `requestScopedSignal`
+- Importing it from `@pyreon/reactivity`: it is only in the `@pyreon/reactivity/request-scope` subpath, so the main entry stays the same for apps that never use it
+- Expecting a write outside any request (a timer, a job) to reach a request in flight: outside a request the facade IS the base signal, so the write changes the startup default for requests that start later
+
+**See also:** `signal` · `wrapSignal`
 
 ---
 
@@ -1518,7 +1560,7 @@ type C = AccessorReturn<MaybeAccessor<boolean>>  // boolean
 (pkg: string, version: string, location: string) => void
 ```
 
-Fail-loud detection of duplicate framework instances. Every `@pyreon/*` package with module-level state calls this once at the TOP of its own `src/index.ts` — `registerSingleton(name, version, import.meta.url)`, with `name`/`version` pulled from that package's own `package.json`. Bundlers can produce TWO instances of the same package (Vite bare-vs-entry resolver divergence, sub-dependency version mismatches, workspace + npm-published mixes), and each instance has its OWN module-level state, so a producer on instance A and a consumer reading instance B silently break every framework invariant. The FIRST registration for a package name records a marker; a SECOND with a DIFFERENT (query-string-normalized, so Vite HMR re-evals are allowed) module location triggers detection: `'throw'` (default — the loud failure), `'warn'` (log via `console.error` and continue), or `'silent'` (the escape hatch for browser extensions, micro-frontends, and nested SSR harnesses that legitimately dual-load). Controlled by the `PYREON_SINGLE_INSTANCE` env var.
+Fail-loud detection of duplicate framework instances. Every `@pyreon/*` package with module-level state calls this once at the TOP of its own `src/index.ts` — `registerSingleton(name, version, import.meta.url)`, with `name`/`version` pulled from that package's own `package.json`. Bundlers can produce TWO instances of the same package (Vite bare-vs-entry resolver divergence, sub-dependency version mismatches, workspace + npm-published mixes), and each instance has its OWN module-level state, so a producer on instance A and a consumer reading instance B silently break every framework invariant. The FIRST registration for a package name records a marker; a SECOND with a DIFFERENT (query-string-normalized, so Vite HMR re-evals are allowed) module location triggers detection: `'throw'` (default — the loud failure), `'warn'` (log via `console.error` and continue), or `'silent'` (the escape hatch for browser extensions, micro-frontends, and nested SSR harnesses that legitimately dual-load). Controlled by the `PYREON_SINGLE_INSTANCE` env var. The variable does not cover `@pyreon/runtime-server`: one process runs one Pyreon server, so on a server its second copy never loads.
 
 **Example**
 
@@ -1653,6 +1695,116 @@ runWithContextOwner(myOwner, () => doWork())
 - Using this in ordinary application code instead of `runWithContextOwner` — this is a framework-primitive-authoring escape hatch, not a general-purpose API
 
 **See also:** `runWithContextOwner` · `getContextOwner`
+
+---
+
+### `resetScope` `function`
+
+```ts
+(scope: 'user' | 'test', options?: { tabs?: boolean }) => Promise<void>
+```
+
+Clear everything that belongs to the signed-in user, in every loaded Pyreon package and in every function added with `registerReset()`: stores, query cache, loader data, permissions, storage (also keys an earlier page wrote), forms, toasts, requests and mutations in flight. The page inside `<RouterView>` and `<UserScope>` leaves first and is built again at the end. Work in flight ends at the call; everything is cleared ONE TASK LATER, so what an aborted request still writes in a `catch` or a rollback goes too. Call it after the session ended on the server, await it, then navigate. Every reset runs even when one fails. What the failed one holds may still be there, so the page is then loaded again as a document and the promise rejects with an `AggregateError`; no `catch` is needed for that, and one that navigates elsewhere still does. What runs when a signal changes (a text, a condition, a `computed`, an `effect()`, a listener) and threw the last time (`user().name` when nobody is signed in) is such a failure too, also when it broke long before the call and has nothing to do with the user: it may still show them. In the document loaded after a failure, nothing fails until somebody uses the page: what throws is reported and the page is shown. The other tabs of the browser start over. `'test'` also clears what is marked `perUser: false`, between tests.
+
+**Parameters**
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `scope` | `'user' \| 'test'` | `'user'` at sign-out; `'test'` between tests (what `@pyreon/testing/vitest` does). |
+| `options?` | `{ tabs?: boolean }` | Pass `tabs: false` when every tab has a session of its own: the others are then not told. |
+
+**Returns** `Promise<void>` — Settles when everything is cleared and the page is back. Rejects with an `AggregateError` when a reset failed; the page is then loaded again as a document.
+
+**Example**
+
+```tsx
+import { resetScope } from '@pyreon/reactivity'
+
+async function signOut() {
+  await api.logout()          // 1. end the session on the server
+  await resetScope('user')    // 2. clear
+  await router.replace('/login') // 3. navigate
+}
+```
+
+**Common mistakes**
+
+- Navigating first — the login page then loads while the old state is still there. End the session, reset, navigate.
+- Resetting before the session has ended, or without checking that it did (`fetch` does not throw on a `500`) — the page loads again at the end of the reset, with the old session, and the old user's data is back in the cache.
+- Setting the user to `null` after the `await` — the reset is over, and a header that throws then keeps the old name unnoticed. Let the reset do it: `registerReset(() => user.set(null))`.
+- Storing the new tokens before the reset when another user signs in without a sign-out — the reset clears them too. Reset first.
+- Forgetting it when the session ends by itself — call it for a `401` that a refresh cannot fix, too. In a guard or a loader, say where to go after it (`return '/login'`), or the router loads the same page again.
+- Leaving an effect broken beside the pages (it throws at each run) — it may still show the old user, so every sign-out loads the document. The console names its error; repair it, or put the part into `<UserScope>`.
+- Storing something for the next user without awaiting it — the clearing comes one task after the call and takes it.
+- Navigating in the `onSuccess` of the mutation that calls it — a reset ends every mutation of the user, that one too. Navigate inside its `mutationFn`, or mark it `perUser: false`.
+- Expecting a theme or a language to survive in a store, a query or storage of your own — mark it `perUser: false` there.
+- Loading it only in the chunk of the sign-out button — a tab that never loads that chunk does not hear of a sign-out in another tab. Put `<UserScope>` (or an import of `resetScope`) into the part of the app that every page loads.
+- Calling it on a server outside a request — it throws: no state there belongs to one user. Inside a request it clears that request's state only.
+
+**See also:** `registerReset` · `resetSignal` · `UserScope (in @pyreon/core)`
+
+---
+
+### `registerReset` `function`
+
+```ts
+(fn: (scope: 'user' | 'test') => void | Promise<void>, options?: { scope?: 'user' | 'test' }) => () => void
+```
+
+Say how to clear state of your own that belongs to the signed-in user: `resetScope('user')` runs it at sign-out, `resetScope('test')` between tests. Needed for module-level state only: every Pyreon package does this itself, and what a component holds goes with the page. Returns the function that unregisters it. A promise is waited for, at most 5 s. `{ scope: 'test' }` runs it between tests only.
+
+**Parameters**
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `fn` | `(scope: 'user' \| 'test') => void \| Promise<void>` | Clears it. What it throws is reported at the end and stops no other reset. |
+| `options?` | `{ scope?: 'user' \| 'test' }` | `'test'`: only `resetScope('test')` runs it. Default `'user'`: both. |
+
+**Returns** `() => void` — Unregisters it.
+
+**Example**
+
+```tsx
+import { registerReset, signal } from '@pyreon/reactivity'
+
+export const recentDocs = signal<string[]>([])
+registerReset(() => recentDocs.set([]))
+
+// In a component: for as long as it is mounted.
+onMount(() => registerReset(() => map.clear()))
+```
+
+**Common mistakes**
+
+- Registering in a component body without unregistering — every mount adds one. Return it from `onMount`.
+- Registering at module level on a server and expecting it to run for a request — it never does: that state is shared by all of them. Register inside the request.
+
+**See also:** `resetScope`
+
+---
+
+### `resetSignal` `function`
+
+```ts
+() => AbortSignal
+```
+
+An `AbortSignal` that the next `resetScope()` aborts. Pass it to a request you make yourself, so its answer cannot arrive after the user signed out. `@pyreon/http` and `@pyreon/query` do this for theirs.
+
+**Returns** `AbortSignal` — The same one until the next reset. Aborts with an `AbortError`.
+
+**Example**
+
+```tsx
+const res = await fetch('/api/profile', { signal: resetSignal() })
+profile.set(await res.json())
+```
+
+**Common mistakes**
+
+- Keeping the signal in a variable at module level — after a reset it stays aborted. Call `resetSignal()` for every request.
+
+**See also:** `resetScope`
 
 ---
 

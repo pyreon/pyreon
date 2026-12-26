@@ -95,7 +95,7 @@ export default function PostDetail() {
   return (
     <article class="post-detail">
       <Link
-        href="/posts"
+        to="/posts"
         style="color: var(--c-text-muted); font-size: 0.85rem; display: inline-block; margin-bottom: var(--space-lg);"
       >
         ← Back to Posts

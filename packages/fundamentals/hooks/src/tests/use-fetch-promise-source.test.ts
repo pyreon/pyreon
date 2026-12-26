@@ -21,9 +21,9 @@ describe('useFetch with a promise source', () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch')
     const result = useFetch<{ id: string }>(Promise.resolve({ id: 'ada' }))
 
-    expect(result.isPending()).toBe(true)
+    expect(result.pending()).toBe(true)
     await vi.waitFor(() => expect(result.data()).toEqual({ id: 'ada' }))
-    expect(result.isPending()).toBe(false)
+    expect(result.pending()).toBe(false)
     expect(result.error()).toBeUndefined()
     // The load-bearing negative: the old path would have issued a request for
     // the stringified promise.
@@ -36,17 +36,25 @@ describe('useFetch with a promise source', () => {
     const result = useFetch<{ id: string }>(Promise.reject(boom))
 
     await vi.waitFor(() => expect(result.error()).toBe(boom))
-    expect(result.isPending()).toBe(false)
+    expect(result.pending()).toBe(false)
     expect(result.data()).toBeUndefined()
   })
 
-  it('settles data and isPending in ONE flush, like the URL path', async () => {
+  it('gives an Error for a rejection without a reason', async () => {
+    const result = useFetch<{ id: string }>(Promise.reject())
+
+    await vi.waitFor(() => expect(result.pending()).toBe(false))
+    expect(result.error()).toBeInstanceOf(Error)
+    expect((result.error() as Error).message).toContain('without a reason')
+  })
+
+  it('settles data and pending in ONE flush, like the URL path', async () => {
     // A consumer reading both in one effect must never see "data arrived but
     // still pending" — the same batching contract the string path documents.
     const result = useFetch<number>(Promise.resolve(7))
     const seen: Array<[number | undefined, boolean]> = []
     effect(() => {
-      seen.push([result.data(), result.isPending()])
+      seen.push([result.data(), result.pending()])
     })
     await vi.waitFor(() => expect(result.data()).toBe(7))
     expect(seen).not.toContainEqual([7, true])

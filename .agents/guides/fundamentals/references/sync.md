@@ -25,7 +25,7 @@
 - `WebSocketTransport` exposes a reactive `synced` signal and `whenSynced()` (true after the initial state-vector round trip; resets on disconnect).
 - Attach the transport and persistence before creating synced signals. Create `syncedAwareness` before connecting.
 - Limitation: two fresh peers seeding an empty room with different `initial` values still tie-break. Gate app-level defaults behind `await transport.whenSynced()`.
-- Awareness lifecycle is owned by the doc. A view's `dispose()` only detaches its own listener; `doc.destroy()` tears the awareness down.
+- Awareness lifecycle is owned by the doc. A view's `dispose()` only detaches its own listener; `doc.dispose()` tears the awareness down.
 
 ## Limits
 

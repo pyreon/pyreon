@@ -12,6 +12,7 @@ When a collaborative or offline change arrives, a fine-grained signal framework 
 
 ```bash
 bun add @pyreon/sync @pyreon/reactivity
+bun add ws # only for the relay, @pyreon/sync/server
 ```
 
 ## Quick start
@@ -102,9 +103,11 @@ in one tab patches exactly the bound text node in the other (compiled
 `_bindText`), no re-render.
 
 For **offline durability**, `persistViaIndexedDB(doc, dbName)` persists the doc
-to IndexedDB (via `y-indexeddb`) so edits survive a reload and the app works
-offline. Await its `whenSynced` BEFORE creating `syncedSignal`s so create-if-missing
-adopts the persisted value rather than racing a fresh seed against the async load:
+to IndexedDB so edits survive a reload and the app works offline. It uses the
+database layout of `y-indexeddb`, so data stored by either is read by the other.
+Await its `whenSynced` BEFORE creating `syncedSignal`s so create-if-missing
+adopts the persisted value rather than racing a fresh seed against the async load
+(it rejects when IndexedDB cannot be opened; the doc then stays in memory only):
 
 ```ts
 const doc = createYjsDoc()
@@ -312,7 +315,7 @@ interface CrdtAdapter {
 interface CrdtDoc {
   getMap(name: string): CrdtMap
   transact(fn: () => void, origin?: CrdtOrigin): void
-  destroy(): void
+  dispose(): void
 }
 interface CrdtMap {
   get(key: string): unknown
@@ -394,7 +397,7 @@ const host = createNativeSyncHost({
 })
 const unobserve = host.observe('doc', 'title', (value) => { /* set native @State */ })
 host.set('doc', 'title', 'Hello') // a native UI edit
-host.destroy() // tears down the transport + document
+host.dispose() // tears down the transport + document
 ```
 
 The pure-TS engine and the Yjs engine are **not interchangeable on the wire**
@@ -411,13 +414,17 @@ a native target needs to be a real peer in the sync graph.
 | Yjs engine adapter | raw `Y.Doc` behind the seam (`@pyreon/sync/yjs`) + in-memory peer link | ✅ shipped |
 | Multiplatform engine | pure-TS LWW register-map engine (`PyreonCrdtAdapter`) + JSON transport (`connectPyreonSync`) + native-host bridge (`createNativeSyncHost`) — one wire protocol for web AND native peers | ✅ shipped |
 | Turnkey engine adapter | a managed platform (e.g. Jazz) behind the same seam, for the raw-vs-turnkey decision | planned |
-| Persistence | IndexedDB offline durability (`persistViaIndexedDB`, via y-indexeddb) | ✅ shipped |
+| Persistence | IndexedDB offline durability (`persistViaIndexedDB`) | ✅ shipped |
 | Cross-tab transport | same-origin `BroadcastChannel` sync (`connectViaBroadcastChannel`) | ✅ shipped |
 | Cross-device transport | WebSocket channel (`connectViaWebSocket`, auto-reconnect) | ✅ shipped |
 | Relay | standalone server (`createSyncServer`) with per-room/per-doc authz + attach-to-existing-http-server | ✅ shipped |
 | Collaborative text | `Y.Text` via `syncedText` (character-level merge) | ✅ shipped |
 | List collections | `Y.Array` via `syncedList` (positional merge) | ✅ shipped |
 | Relay on `@pyreon/zero` | mount `createSyncServer({ server })` on zero's Node/Bun adapter | planned |
+
+## Sign-out
+
+`resetScope('user')` (from `@pyreon/reactivity`) ends the connections and the awareness of a document, deletes its database, and leaves an empty document, without sending a deletion to any peer. Connect it again for the next user, with a room, a channel and a database name of their own. `createYjsDoc({ perUser: false })` leaves a document alone.
 
 ## Honest limits
 
@@ -427,7 +434,7 @@ a native target needs to be a real peer in the sync graph.
 
 ## Native (iOS / Android)
 
-`new PyreonCrdtDoc()` and `syncedSignal({ doc, key, initial })` lower to the CRDT doc and `PyreonSyncedSignal` facade on SwiftUI and Compose (scalar synced signals over one doc); a web `CrdtDoc` / `CrdtMap` member with no native counterpart (`transact`, `destroy`) draws a named warning. The compile-time half ships in this package (`src/native-plugin/`, declared in `package.json` as `pyreon.native.plugin` and discovered by `pyreon native`), not in `@pyreon/native-compiler`. `--no-plugins` builds treat the package like any unclaimed library.
+`new PyreonCrdtDoc()` and `syncedSignal({ doc, key, initial })` lower to the CRDT doc and `PyreonSyncedSignal` facade on SwiftUI and Compose (scalar synced signals over one doc); a web `CrdtDoc` / `CrdtMap` member with no native counterpart (`transact`, `dispose`) draws a named warning. The compile-time half ships in this package (`src/native-plugin/`, declared in `package.json` as `pyreon.native.plugin` and discovered by `pyreon-native`), not in `@pyreon/native-compiler`. `--no-plugins` builds treat the package like any unclaimed library.
 
 ## License
 

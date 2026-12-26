@@ -4,7 +4,7 @@ import { font, motion, radius, text, touch, weight } from '../theme'
 import { el, focusRing, tone, type LinkAttrs, type ButtonAttrs, tapArea } from './bases'
 import { CommandLine } from './command'
 import { CopyButtonIsland } from './islands'
-import { isFileHref, useLinkClick } from './link'
+import { isFileHref } from './href'
 
 const PillBase = el
   .config({ name: 'Pill' })
@@ -45,8 +45,7 @@ const PillBase = el
 
 /**
  * `.pill` — the only button shape on the site. variant: ghost | solid;
- * size: md (38px) | lg (50px). With `href` it is a link (internal paths go
- * through the router); without, a `<button>`.
+ * size: md (38px) | lg (50px). With `href` it is a link; without, a `<button>`.
  */
 export function Pill(props: {
   href?: string | undefined
@@ -56,7 +55,6 @@ export function Pill(props: {
   'aria-label'?: string | undefined
   children?: VNodeChild
 }) {
-  const click = useLinkClick()
   const href = props.href
   if (href === undefined) {
     return (
@@ -79,7 +77,7 @@ export function Pill(props: {
       size={props.size ?? 'md'}
       aria-label={props['aria-label']}
       data-allow-reload={isFileHref(href) ? '' : undefined}
-      onClick={click(href, props.onClick)}
+      onClick={props.onClick}
     >
       {props.children}
     </PillBase>

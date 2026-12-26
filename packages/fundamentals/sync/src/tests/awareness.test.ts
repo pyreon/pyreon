@@ -267,7 +267,7 @@ describe('awareness — presence + cursors over the relay', () => {
     )
     await waitFor(() => pb.others().some((p) => p.state.name === 'Alice'))
 
-    // Dispose the SECOND view. Pre-fix this called `aw.destroy()` on the shared
+    // Dispose the SECOND view. Pre-fix this called `aw.dispose()` on the shared
     // Awareness → killed the transport's listener + the first view. Post-fix it
     // only detaches pa2's `change` listener.
     pa2.dispose()
@@ -280,13 +280,13 @@ describe('awareness — presence + cursors over the relay', () => {
     expect(pa.others().find((p) => p.state.name === 'Bob')?.state.cursor).toEqual({ x: 7, y: 7 })
   }, 30_000)
 
-  it('doc.destroy() tears down the doc-owned awareness', () => {
+  it('doc.dispose() tears down the doc-owned awareness', () => {
     const a = createYjsDoc()
     const pa = syncedAwareness<Presence>(a, { name: 'Alice' })
     expect(peekDocAwareness(a)).toBeDefined()
     pa.dispose() // a view dispose must NOT remove the doc's awareness
     expect(peekDocAwareness(a)).toBeDefined()
-    a.destroy() // the DOC owns teardown
+    a.dispose() // the DOC owns teardown
     expect(peekDocAwareness(a)).toBeUndefined()
   })
 })

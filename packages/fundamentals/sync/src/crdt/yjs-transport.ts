@@ -6,6 +6,7 @@ import {
   removeAwarenessStates,
 } from 'y-protocols/awareness'
 import { REMOTE_ORIGIN } from './types'
+import { linkTo, nameFor } from './user-doc'
 import { onDocAwareness } from './yjs-awareness'
 import type { YjsCrdtDoc } from './yjs-adapter'
 
@@ -65,11 +66,11 @@ export function connectYDocs(a: YjsCrdtDoc, b: YjsCrdtDoc): { disconnect: () => 
   b.yDoc.on('update', onB)
 
   return {
-    disconnect() {
+    disconnect: linkTo([a, b], () => {
       connected = false
       a.yDoc.off('update', onA)
       b.yDoc.off('update', onB)
-    },
+    }),
   }
 }
 
@@ -102,12 +103,15 @@ interface AwarenessChange {
  *
  * Same echo rule as {@link connectYDocs} — a received (`REMOTE`-origin) update is
  * never re-broadcast, so there is no cross-tab loop.
+ *
+ * Only tabs of the same signed-in user meet: `resetScope('user')` ends the
+ * connection, and one made after it uses another channel.
  */
 export function connectViaBroadcastChannel(
   doc: YjsCrdtDoc,
   channelName: string,
 ): { disconnect: () => void } {
-  const bc = new BroadcastChannel(channelName)
+  const bc = new BroadcastChannel(nameFor(doc, channelName))
   let connected = true
 
   const onUpdate = (update: Uint8Array, origin: unknown) => {
@@ -190,7 +194,7 @@ export function connectViaBroadcastChannel(
   announced = true
 
   return {
-    disconnect() {
+    disconnect: linkTo([doc], () => {
       cancelAwarenessWait()
       if (aw) {
         // Announce departure WHILE still connected (the listener posts the
@@ -205,6 +209,6 @@ export function connectViaBroadcastChannel(
       connected = false
       doc.yDoc.off('update', onUpdate)
       bc.close()
-    },
+    }),
   }
 }

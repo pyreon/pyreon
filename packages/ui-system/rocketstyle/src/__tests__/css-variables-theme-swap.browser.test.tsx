@@ -1,7 +1,7 @@
 /** @jsxImportSource @pyreon/core */
 import { h, useContext } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
-import { sheet, ThemeContext } from '@pyreon/styler'
+import { createGlobalStyle, sheet, ThemeContext } from '@pyreon/styler'
 import { mountInBrowser } from '@pyreon/test-utils/browser'
 import { init, PyreonUI } from '@pyreon/ui-core'
 import '@pyreon/unistyle'
@@ -19,8 +19,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 const themeA = { rootSize: 16, breakpoints: { xs: 0 }, spacing: { small: 8 } }
 const themeB = { rootSize: 16, breakpoints: { xs: 0 }, spacing: { small: 24 } }
 
-// A theme consumer: the provider derives (and injects) the variables when
-// something reads the theme.
+// A component that reads the theme.
 function Probe() {
   const getTheme = useContext(ThemeContext) as () => { spacing: { small: string } }
 
@@ -48,6 +47,24 @@ afterEach(() => {
 })
 
 describe('PyreonUI cssVariables — theme swap replaces the :root variables', () => {
+  // The first test: the sheet looks for the block of the server once.
+  it('takes over the block of a page from the server', () => {
+    document.head.insertAdjacentHTML(
+      'afterbegin',
+      '<style data-pyreon-vars="">:root { --px-spacing-small: 0.5rem; --px-spacing-old: 1px; }</style>',
+    )
+    init({ cssVariables: true })
+    const theme = signal<typeof themeA>(themeA)
+    const { unmount } = mountInBrowser(
+      h(PyreonUI as never, { theme: () => theme() } as never, h(Probe, null)),
+    )
+    expect([rootVar('--px-spacing-small'), rootVar('--px-spacing-old')]).toEqual(['0.5rem', ''])
+    theme.set(themeB)
+    expect(rootVar('--px-spacing-small')).toBe('1.5rem')
+    expect(rootRuleCount()).toBe(1)
+    unmount()
+  })
+
   it('A -> B -> A shows A again, with one :root rule throughout', () => {
     init({ cssVariables: true })
     const theme = signal<typeof themeA>(themeA)
@@ -78,5 +95,19 @@ describe('PyreonUI cssVariables — theme swap replaces the :root variables', ()
     sheet.clearAll()
     expect(rootVar('--px-spacing-small')).toBe('1.5rem')
     unmount()
+  })
+
+  it('a global style that sets a variable wins, also after a theme swap', () => {
+    init({ cssVariables: true })
+    const theme = signal<typeof themeA>(themeA)
+    const Brand = createGlobalStyle`:root { --px-spacing-small: 4rem; }`
+    const { unmount } = mountInBrowser(
+      h(PyreonUI as never, { theme: () => theme() } as never, h(Brand, null), h(Probe, null)),
+    )
+    expect(rootVar('--px-spacing-small')).toBe('4rem')
+    theme.set(themeB)
+    expect(rootVar('--px-spacing-small')).toBe('4rem')
+    unmount()
+    sheet.clearAll()
   })
 })

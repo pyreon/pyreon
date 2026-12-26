@@ -34,7 +34,7 @@ yarn add @pyreon/upload @pyreon/reactivity
 | Entry | Depends on | What |
 | --- | --- | --- |
 | `@pyreon/upload/core` | nothing | Validation, `sniffType`, chunk planning, progress math, the error taxonomy. Pure functions. |
-| `@pyreon/upload` | `@pyreon/reactivity` | The core, plus `createUploader` / `useUploader`, `useFilePicker` and `useFileDrop`. |
+| `@pyreon/upload` | `@pyreon/reactivity` | The core, plus `createUploader` / `useUploader`, `createResumeStore`, `useFilePicker` and `useFileDrop`. |
 | `@pyreon/upload/transport-xhr` | nothing | `xhrTransport`: one request per file with real upload progress. |
 | `@pyreon/upload/transport-chunked` | nothing | `chunkedTransport`: resumable parts with a small server contract. |
 | `@pyreon/upload/transport-s3` | nothing | `s3Transport`: presigned single and multipart uploads, no SDK. |
@@ -43,10 +43,10 @@ yarn add @pyreon/upload @pyreon/reactivity
 ## What exists already, and how this fits
 
 - **`@pyreon/http`** is fetch-based: `fetch` has no upload progress event, so it cannot report bytes sent. It has a pluggable transport and a middleware chain, and a request carries a free-form `meta` object. `xhrTransport({ client })` uses exactly that: it sends through your http client with an XHR transport, so the client's base URL, headers and middleware (auth, logging, tracing) apply to the upload, while progress comes back through `meta`. `@pyreon/upload` does not import `@pyreon/http`: the client is described structurally.
-- **`@pyreon/form`** already has file fields (`register(field, { type: 'file' })`, the value is a `FileList | null`). The form adapter that gives a file field validation messages from these rules comes with the components release.
+- **`@pyreon/form`** already has file fields (`register(field, { type: 'file' })`, the value is a `FileList | null`). `fileValidator` and `bindFileField` from `@pyreon/upload/form` give a file field these rules and their messages: see [Forms](#forms).
 - **`@pyreon/validate`** has no file schema; the rules here (`maxSize`, `accept`, dimensions, sniffing) are the file rules, and they run in the browser where the `File` is.
 - **`@pyreon/dnd`** wraps a native-drag library for lists and boards. A file dropped from outside the page is a native drag event with a `DataTransfer`, so `useFileDrop` uses those events directly.
-- **The private `FileUploadBase` primitive** in `@pyreon/ui-primitives` filters by `accept`, size and count. It drops files silently (no reason is reported), matches types case-sensitively, and uses `dragover` and `dragleave` without counting, so its drop state flickers over child elements. `@pyreon/upload/core` validates with reasons and counts enter and leave; the primitive can adopt `validateFile` and `useFileDrop` in a follow-up.
+- **The private `FileUploadBase` primitive** in `@pyreon/ui-primitives` filters by `accept`, size and count. It drops files silently (no reason is reported), matches types case-sensitively, and uses `dragover` and `dragleave` without counting, so its drop state flickers over child elements. `@pyreon/upload/core` validates with reasons and follows the element entered last; the primitive can adopt `validateFile` and `useFileDrop` in a follow-up.
 
 ## Quick start
 
@@ -139,13 +139,13 @@ Known: PNG, JPEG, GIF, WebP, BMP, ICO, TIFF, AVIF, HEIC, PDF, ZIP (also DOCX, XL
 | --- | --- |
 | `status()` | `queued`, `validating`, `rejected`, `uploading`, `paused`, `done`, `failed` or `cancelled` |
 | `progress()` | `{ loaded, total, ratio }` in bytes; never goes backwards |
-| `speed()`, `remaining()` | smoothed bytes per second and milliseconds left; `null` until measurable |
-| `error()` | `{ kind, message, status?, retryable, retryAfter?, body? }` |
+| `speed()`, `remainingMs()` | smoothed bytes per second and milliseconds left; `null` until measurable |
+| `error()` | `{ kind, message, status?, retryable, retryAfterMs?, body? }` |
 | `result()` | what the transport resolved with (a URL, an id) |
 | `preview()` | an object URL for images and videos when `preview` is on |
 | `attempt()`, `rejections()` | tries made; the reasons a file was rejected |
 
-The queue has `add`, `remove`, `clear`, `start`, `pause`, `resume`, `cancel`, `retry`, and the aggregates `progress()`, `status()` and `isUploading()`. Options: `concurrency` (default 3, a whole number from 1), `autoStart` (default true), `retry`, `pauseWhenOffline` (default true), `meta`, `preview`, `keepRejected`, `dedupe`, and the callbacks `onDone`, `onError`, `onReject`, `onAllDone`.
+The queue has `add`, `remove`, `clear`, `start`, `pause`, `resume`, `cancel`, `retry`, and the aggregates `progress()`, `status()` and `pending()`. Options: `concurrency` (default 3, a whole number from 1), `autoStart` (default true), `retry`, `pauseWhenOffline` (default true), `meta`, `preview`, `keepRejected`, `dedupe`, and the callbacks `onDone`, `onError`, `onReject`, `onAllDone`.
 
 ```ts
 // @check
@@ -182,7 +182,7 @@ isRetryableStatus(503) // => true
 isRetryableStatus(422) // => false
 parseRetryAfter('120') // => 120000
 parseRetryAfter('Wed, 18 Nov 2026 10:00:30 GMT', Date.parse('2026-11-18T10:00:00Z')) // => 30000
-errorFromStatus(429, { retryAfter: '3', body: { error: 'slow down' } }) // => { kind: 'server', message: 'The server answered 429.', status: 429, retryable: true, retryAfter: 3000, body: { error: 'slow down' } }
+errorFromStatus(429, { retryAfter: '3', body: { error: 'slow down' } }) // => { kind: 'server', message: 'The server answered 429.', status: 429, retryable: true, retryAfterMs: 3000, body: { error: 'slow down' } }
 ```
 
 While the browser reports itself offline the queue pauses uploads and resumes them when it is back. `pause()`, `resume()` and `cancel()` use an `AbortSignal` per attempt: the transport gets `ctx.signal` and must stop when it aborts. A transport that never settles cannot block the queue: the queue moves on when you pause, cancel or remove the file, and ignores a late answer.
@@ -204,7 +204,7 @@ const transport = xhrTransport({
   field: 'photo',
   headers: async () => ({ authorization: `Bearer ${await getToken()}` }),
   withCredentials: true,
-  timeout: 60_000,
+  timeoutMs: 60_000,
 })
 
 async function getToken(): Promise<string> {
@@ -231,7 +231,7 @@ const transport = xhrTransport({ client: api, url: '/photos' })
 typeof transport.upload // => 'function'
 ```
 
-A middleware in that chain sees a timeout and a cancellation the way it does with the fetch transport. The client's `timeout` (or an `AbortSignal.timeout()`) reaches it as a `TimeoutError`, and the upload fails with a retryable `timeout` error. Cancelling or removing the file reaches it as an abort (`isAbortError(e)` is true), and the upload is `aborted`, never retried and never a failure to report.
+A middleware in that chain sees a timeout and a cancellation the way it does with the fetch transport. The client's `timeoutMs` (or an `AbortSignal.timeout()`) reaches it as a `TimeoutError`, and the upload fails with a retryable `timeout` error. Cancelling or removing the file reaches it as an abort (`isAbortError(e)` is true), and the upload is `aborted`, never retried and never a failure to report.
 
 ## Resumable uploads
 
@@ -243,83 +243,173 @@ A big file over a flaky connection should not start over. The three resumable tr
 
 | Request | Body | Answer |
 | --- | --- | --- |
-| `POST BASE` | JSON `{ name, size, type, chunkSize, meta }` | `{ uploadId }` (200 or 201); may add `chunkSize` |
+| `POST BASE` | JSON `{ name, size, type, chunkSize, meta }` | `{ uploadId }` (200 or 201); may add `chunkSize`; 413 if the file is too large |
 | `GET BASE/:uploadId` | | `{ received: number[] }`: the parts it has (used to resume; the server's list wins over the saved state) |
 | `PUT BASE/:uploadId/parts/:n` | the raw bytes of part `n` (from 0); with `checksum: 'sha-256'` the header `x-part-sha256` is the part's hex digest | 2xx; putting a part twice is harmless |
-| `POST BASE/:uploadId/complete` | `{ parts }` | the result (JSON), which becomes `file.result()`; 409 `{ missing }` if parts are missing |
+| `POST BASE/:uploadId/complete` | `{ parts }` | the result (JSON), which becomes `file.result()`; 409 `{ missing }` if parts are missing, and the browser sends those parts and asks once more; the same result again if the browser repeats the request |
 | `DELETE BASE/:uploadId` | | 204; sent when the file is cancelled or removed |
 
-Retries are the queue's: 408, 429 and 5xx are retried, other 4xx (a 422 for a bad checksum, say) are not. This is a complete handler for it, written against the standard `Request` and `Response` so it runs in any server or edge runtime and as a `@pyreon/zero` server route with no other code. It keeps parts in memory to stay short: store them on disk or in object storage in a real server, and check size, type and content on `complete`. The package's tests run exactly this file as the server of the Chromium tests (a test checks that the code on this page is that file).
+Retries are the queue's: 408, 429 and 5xx are retried, other 4xx (a 422 for a bad checksum, say) are not. This is a complete handler for it, written against the standard `Request` and `Response` so it runs in any server or edge runtime and as a `@pyreon/zero` server route.
+
+It decides three things on the server, whatever the client says:
+
+- **Who.** `userIdOf` is your own check: it gets the request and returns the id of the signed-in user, or nothing for a 401. Only the user who started an upload can continue, finish or delete it. Everybody else gets the same 404 as for an upload that does not exist.
+- **How much.** The size is checked when the upload is created (`MAX_SIZE`), a part must have exactly the bytes it stands for, and one user has at most ten unfinished uploads (`MAX_OPEN`).
+- **How long.** An upload that receives nothing for an hour is dropped (`KEEP_FOR`). A finished one is remembered for an hour too: when the last answer gets lost on the way, the browser asks again and the upload still counts as done.
+
+It keeps parts in memory to stay short: store them on disk or in object storage in a real server, and check the content on `complete`. The package's browser tests run exactly this file as their server.
 
 ```ts
-// The reference handler of the chunked contract, as shown in the docs (the docs test checks this file is the code on the page).
+// src/server/chunked-handler.ts
 // It keeps parts in memory to stay short: store them on disk or in object storage in a real server.
 
+/** Your own check: the id of the signed-in user, or nothing. */
+export type UserIdOf = (request: Request) => string | null | undefined | Promise<string | null | undefined>
+
 interface Upload {
+  owner: string
   name: string
   size: number
   chunkSize: number
   parts: Map<number, Uint8Array>
+  done: boolean
+  expires: number
 }
+
+const MAX_SIZE = 100 * 1024 * 1024
+const MAX_PARTS = 10_000
+const MAX_OPEN = 10 // unfinished uploads of one user
+const KEEP_FOR = 60 * 60 * 1000 // an upload that receives nothing for an hour is dropped
 
 const uploads = new Map<string, Upload>()
 const json = (body: unknown, status = 200): Response => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+const whole = (n: unknown, min: number, max: number): n is number => Number.isInteger(n) && (n as number) >= min && (n as number) <= max
+
+/** The body, or `undefined` as soon as it is longer than `limit`: the rest of a body that is too long is never read. */
+async function readUpTo(request: Request, limit: number): Promise<Uint8Array<ArrayBuffer> | undefined> {
+  const chunks: Uint8Array<ArrayBuffer>[] = []
+  const reader = request.body?.getReader()
+  let size = 0
+
+  for (let next = await reader?.read(); next !== undefined && !next.done; next = await reader?.read()) {
+    size += next.value.length
+    if (size > limit) {
+      void reader?.cancel().catch(() => {})
+
+      return undefined
+    }
+    chunks.push(next.value)
+  }
+
+  return new Uint8Array(await new Blob(chunks).arrayBuffer())
+}
+
+async function create(request: Request, owner: string): Promise<Response> {
+  const body = await readUpTo(request, 64 * 1024)
+  const info = (body === undefined ? {} : await new Response(body).json().catch(() => ({}))) as { name?: unknown; size?: unknown; chunkSize?: unknown } | null
+
+  if (typeof info?.name !== 'string' || !whole(info.size, 0, Number.MAX_SAFE_INTEGER) || !whole(info.chunkSize, 1, Number.MAX_SAFE_INTEGER)) return json({ error: 'bad request' }, 400)
+  if (info.size > MAX_SIZE) return json({ error: 'file too large', maxSize: MAX_SIZE }, 413)
+  if (info.size / info.chunkSize > MAX_PARTS) return json({ error: 'too many parts' }, 400)
+  if ([...uploads.values()].filter((u) => u.owner === owner && !u.done).length >= MAX_OPEN) return json({ error: 'too many open uploads' }, 429)
+  const uploadId = crypto.randomUUID()
+
+  uploads.set(uploadId, { owner, name: info.name, size: info.size, chunkSize: info.chunkSize, parts: new Map(), done: false, expires: Date.now() + KEEP_FOR })
+
+  return json({ uploadId }, 201)
+}
+
+async function putPart(request: Request, upload: Upload, n: string): Promise<Response> {
+  const index = /^\d+$/.test(n) ? Number(n) : -1
+
+  if (!whole(index, 0, partCount(upload) - 1)) return json({ error: 'unknown part' }, 400)
+  const length = Math.min(upload.chunkSize, upload.size - index * upload.chunkSize)
+  const bytes = await readUpTo(request, length)
+
+  if (bytes === undefined) return json({ error: 'part too large' }, 413)
+  if (bytes.length < length) return json({ error: 'part too short' }, 400)
+  const expected = request.headers.get('x-part-sha256')
+
+  if (expected !== null) {
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
+
+    if ([...digest].map((b) => b.toString(16).padStart(2, '0')).join('') !== expected) return json({ error: 'checksum mismatch' }, 422)
+  }
+  upload.parts.set(index, bytes)
+  upload.expires = Date.now() + KEEP_FOR
+
+  return new Response(null, { status: 204 })
+}
+
+function complete(upload: Upload): Response {
+  const missing = Array.from({ length: partCount(upload) }, (_, i) => i).filter((i) => !upload.parts.has(i))
+
+  if (missing.length > 0) return json({ missing }, 409)
+  if (!upload.done) {
+    // Check the content here and save the parts under a key of your own: the next line drops the only copy.
+    for (const n of upload.parts.keys()) upload.parts.set(n, new Uint8Array())
+    // The upload stays in the list, so a browser that did not get this answer can ask again and gets the same one.
+    upload.done = true
+    upload.expires = Date.now() + KEEP_FOR
+  }
+
+  return json({ name: upload.name, size: upload.size })
+}
+
+const partCount = (upload: Upload): number => Math.max(1, Math.ceil(upload.size / upload.chunkSize))
 
 /** Handle `POST /`, `GET /:id`, `PUT /:id/parts/:n`, `POST /:id/complete` and `DELETE /:id` under `base`. */
-export async function chunkedHandler(request: Request, base = '/api/uploads'): Promise<Response> {
-  const path = new URL(request.url).pathname.slice(base.length).split('/').filter(Boolean)
-  const [id, kind, n] = path
-  const upload = id === undefined ? undefined : uploads.get(id)
+export async function chunkedHandler(request: Request, userIdOf: UserIdOf, base = '/api/uploads'): Promise<Response> {
+  const user = await userIdOf(request)
 
-  if (id === undefined && request.method === 'POST') {
-    const info = (await request.json()) as { name: string; size: number; chunkSize: number }
-    const uploadId = crypto.randomUUID()
+  if (!user) return json({ error: 'sign in first' }, 401)
+  for (const [key, u] of uploads) if (u.expires <= Date.now()) uploads.delete(key)
 
-    uploads.set(uploadId, { name: info.name, size: info.size, chunkSize: info.chunkSize, parts: new Map() })
+  const [id, kind, n] = new URL(request.url).pathname.slice(base.length).split('/').filter(Boolean)
 
-    return json({ uploadId }, 201)
-  }
-  if (upload === undefined) return json({ error: 'unknown upload' }, 404)
+  if (id === undefined) return request.method === 'POST' ? create(request, user) : json({ error: 'not found' }, 404)
+  const upload = uploads.get(id)
+
+  // An upload of another user answers exactly like one that does not exist.
+  if (upload?.owner !== user) return json({ error: 'unknown upload' }, 404)
   if (request.method === 'GET' && kind === undefined) return json({ received: [...upload.parts.keys()] })
+  if (request.method === 'PUT' && kind === 'parts' && !upload.done) return putPart(request, upload, n ?? '')
+  if (request.method === 'POST' && kind === 'complete') return complete(upload)
   if (request.method === 'DELETE' && kind === undefined) {
-    uploads.delete(id!)
+    uploads.delete(id)
 
     return new Response(null, { status: 204 })
-  }
-  if (request.method === 'PUT' && kind === 'parts') {
-    const bytes = new Uint8Array(await request.arrayBuffer())
-    const expected = request.headers.get('x-part-sha256')
-
-    if (expected !== null) {
-      const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
-
-      if ([...digest].map((b) => b.toString(16).padStart(2, '0')).join('') !== expected) return json({ error: 'checksum mismatch' }, 422)
-    }
-    upload.parts.set(Number(n), bytes)
-
-    return new Response(null, { status: 204 })
-  }
-  if (request.method === 'POST' && kind === 'complete') {
-    const count = Math.max(1, Math.ceil(upload.size / upload.chunkSize))
-    const missing = Array.from({ length: count }, (_, i) => i).filter((i) => !upload.parts.has(i))
-
-    if (missing.length > 0) return json({ missing }, 409)
-    const size = [...upload.parts.values()].reduce((sum, p) => sum + p.length, 0)
-
-    if (size !== upload.size) return json({ error: 'size mismatch', size }, 422)
-    uploads.delete(id!)
-
-    return json({ name: upload.name, size })
   }
 
   return json({ error: 'not found' }, 404)
 }
 
 /** For the tests: how many uploads are still open. */
-export const openUploads = (): number => uploads.size
+export const openUploads = (): number => [...uploads.values()].filter((u) => !u.done).length
 ```
 
-In a `@pyreon/zero` server route, forward the request: `export const POST = (request: Request) => chunkedHandler(request)`, and likewise for `GET`, `PUT` and `DELETE`.
+In a [`@pyreon/zero`](/docs/zero) app, one catch-all API route passes every request to it:
+
+```ts
+// src/routes/api/uploads/[...path].ts
+import { chunkedHandler } from '../../../server/chunked-handler'
+import { currentUserId } from '../../../server/session'
+
+interface ApiContext {
+  request: Request
+}
+
+const handle = ({ request }: ApiContext): Promise<Response> => chunkedHandler(request, currentUserId, '/api/uploads')
+
+export const GET = handle
+export const POST = handle
+export const PUT = handle
+export const DELETE = handle
+```
+
+`currentUserId(request)` in `src/server/session.ts` is your own function: read the session from the request and return the user's id, or nothing when nobody is signed in.
+
+In the browser:
 
 ```ts
 // @check
@@ -332,43 +422,286 @@ typeof transport.upload // => 'function'
 
 ### Direct to S3 with presigned URLs
 
-`s3Transport` needs no AWS SDK in the browser. You give it functions that call your server; your server signs. A file up to `partSize` (8 MiB by default, at least 5 MiB, never more than 10,000 parts) is one presigned `PUT`; a bigger one is a multipart upload.
+The file goes from the browser straight to your bucket, and your server only signs. A signed URL is a small permission: one key, one method, one exact length, for a few minutes. `s3Transport` needs no AWS SDK in the browser and works with any store that has presigned URLs (S3, R2, MinIO).
+
+A file up to `partSize` (8 MiB by default, at least 5 MiB) is one signed `PUT`. A bigger one is a multipart upload: your server starts it, signs each part and joins the parts at the end. It takes four files.
+
+**1. The browser** asks your server for URLs. `api` turns every answer that is not a 2xx into an error with `errorFromStatus`, so an upload your server refused shows up as failed, with the reason in `file.error().body`. A lost connection becomes a `network` error, which the queue tries again:
 
 ```ts
-// @check
+// src/upload/bucket.ts
+import { errorFromStatus, uploadError } from '@pyreon/upload/core'
 import { s3Transport } from '@pyreon/upload/transport-s3'
 
-const post = async (path: string, body?: unknown): Promise<any> => (await fetch(`/api/s3${path}`, { method: 'POST', ...(body === undefined ? {} : { body: JSON.stringify(body) }) })).json()
+const partSize = 8 * 1024 * 1024
 
-const transport = s3Transport({
-  presign: (file) => post(`/sign?key=${encodeURIComponent(file.name)}`),
+/** Ask your server. Any answer but a 2xx is an error, so an upload your server refused never counts as done. */
+async function api<T>(method: string, action: string, values: Record<string, string>): Promise<T> {
+  // The queue tries again only after an error that says it can help, and a lost connection is one.
+  const response = await fetch(`/api/s3/${action}?${new URLSearchParams(values)}`, { method }).catch((cause: unknown) => {
+    throw uploadError('network', 'The server could not be reached.', { cause })
+  })
+  const body = await response.json().catch(() => undefined)
+
+  if (!response.ok) throw errorFromStatus(response.status, { retryAfter: response.headers.get('retry-after'), body })
+
+  return body as T
+}
+
+export const bucket = s3Transport({
+  partSize,
+  presign: (file) => api('POST', 'sign', { type: file.type, size: String(file.size) }),
   multipart: {
-    create: (file) => post(`/create?key=${encodeURIComponent(file.name)}`),
-    signPart: (_file, part) => post(`/sign-part?uploadId=${part.uploadId}&partNumber=${part.partNumber}`),
-    complete: (_file, upload) => post(`/complete?uploadId=${upload.uploadId}`, { parts: upload.parts }),
-    abort: async (_file, upload) => void (await fetch(`/api/s3/abort?uploadId=${upload.uploadId}`, { method: 'DELETE' })),
-    list: async (_file, upload) => (await fetch(`/api/s3/list?uploadId=${upload.uploadId}`)).json(),
+    create: (file) => api('POST', 'create', { type: file.type, size: String(file.size), partSize: String(partSize) }),
+    signPart: (_file, { uploadId, partNumber }) => api('POST', 'sign-part', { uploadId, partNumber: String(partNumber) }),
+    list: (_file, { uploadId }) => api('GET', 'list', { uploadId }),
+    complete: (_file, { uploadId }) => api('POST', 'complete', { uploadId }),
+    abort: (_file, { uploadId }) => api('DELETE', 'abort', { uploadId }),
   },
 })
-
-typeof transport.upload // => 'function'
 ```
 
-On the server (the AWS SDK v3, shown for orientation; the package's tests run a server that mimics this contract, not AWS itself):
+Use it like any other transport. The rules repeat your server's limits so that people hear about them before anything is sent:
+
+```tsx
+import { createUploader } from '@pyreon/upload'
+import { FileDrop } from '@pyreon/upload/components'
+import { bucket } from './upload/bucket'
+
+export function BucketUpload() {
+  const uploader = createUploader({ transport: bucket, rules: { maxSize: '500 MiB', accept: ['image/jpeg', 'image/png', 'image/webp', 'video/mp4', 'video/quicktime'] } })
+
+  return (
+    <FileDrop label="Drop photos and videos here" onFiles={(files) => uploader.add(files)}>
+      Drop photos and videos here
+    </FileDrop>
+  )
+}
+```
+
+When a file is done, `file.result()` is `{ key, size }` (the type `S3Result`), for a small file and for a big one. So `presign` answers the `key` next to the `url`, and `complete` answers `{ key, size }`; without a key from `presign` the file fails before anything is sent. The key, `uploads/<user id>/<file>`, is what you save. When the browser sends it to your server, accept only a key that starts with the folder of the signed-in user.
+
+**2. Your server decides**: who may upload (401), which types (415), how much (413 for one file, 429 for more than ten unfinished uploads of one user) and under which key. The file name from the client is never part of the key, and the extension comes from the type. An upload belongs to the user who started it; everybody else gets the 404 of an upload that does not exist.
 
 ```ts
-import { CreateMultipartUploadCommand, UploadPartCommand, CompleteMultipartUploadCommand, AbortMultipartUploadCommand, ListPartsCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3'
-import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
+// src/server/presign-routes.ts
 
-const s3 = new S3Client({})
+export interface S3Part {
+  partNumber: number
+  etag: string
+  size: number
+}
 
-// POST /sign?key=...  and  POST /sign-part?uploadId=...&partNumber=...
-await getSignedUrl(s3, new PutObjectCommand({ Bucket, Key: key }), { expiresIn: 300 })
-await getSignedUrl(s3, new UploadPartCommand({ Bucket, Key: key, UploadId: uploadId, PartNumber: partNumber }), { expiresIn: 300 })
-// POST /create, /complete and DELETE /abort call CreateMultipartUpload, CompleteMultipartUpload (Parts: [{ PartNumber, ETag }]) and AbortMultipartUpload.
+/** The calls to S3. A signed URL is good for one key, one method and exactly `size` bytes. */
+export interface S3Ops {
+  signPutObject(key: string, type: string, size: number): Promise<string>
+  createMultipartUpload(key: string, type: string): Promise<string>
+  signUploadPart(key: string, uploadId: string, partNumber: number, size: number): Promise<string>
+  listParts(key: string, uploadId: string): Promise<S3Part[]>
+  completeMultipartUpload(key: string, uploadId: string, parts: S3Part[]): Promise<void>
+  abortMultipartUpload(key: string, uploadId: string): Promise<void>
+}
+
+/** Your own check: the id of the signed-in user, or nothing. */
+export type UserIdOf = (request: Request) => string | null | undefined | Promise<string | null | undefined>
+
+interface Upload {
+  owner: string
+  key: string
+  uploadId: string
+  size: number
+  partSize: number
+  /** The parts that were joined, once the file is complete. */
+  done?: S3Part[]
+  expires: number
+}
+
+/** The types you are ready to serve, and the extension a file of that type gets. */
+const TYPES = new Map([['image/jpeg', '.jpg'], ['image/png', '.png'], ['image/webp', '.webp'], ['video/mp4', '.mp4'], ['video/quicktime', '.mov']])
+const MAX_SIZE = 500 * 1024 * 1024
+const MIN_PART = 5 * 1024 * 1024 // S3 takes no smaller part, except the last one
+const MAX_PARTS = 10_000
+const MAX_OPEN = 10 // unfinished uploads of one user
+const KEEP_FOR = 24 * 60 * 60 * 1000
+
+const json = (body: unknown, status = 200): Response => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+
+/** Your server chooses the key. Nothing in it comes from the client, so nobody can overwrite another user's file. */
+export const objectKey = (userId: string, extension: string): string => `uploads/${userId}/${crypto.randomUUID()}${extension}`
+
+/**
+ * `POST sign` for a small file; `POST create`, `POST sign-part`, `GET list`, `POST complete` and `DELETE abort` for a big one.
+ * The map lives in this process: with more than one server, or a serverless one, keep it in your database.
+ */
+export function createPresignRoutes(ops: S3Ops, userIdOf: UserIdOf): (request: Request, action: string) => Promise<Response> {
+  const uploads = new Map<string, Upload>()
+
+  async function create(user: string, type: string, extension: string, size: number, partSize: number): Promise<Response> {
+    if (partSize < MIN_PART || size / partSize > MAX_PARTS) return json({ error: 'bad part size' }, 400)
+    if ([...uploads.values()].filter((u) => u.owner === user && !u.done).length >= MAX_OPEN) return json({ error: 'too many open uploads' }, 429)
+    const id = crypto.randomUUID()
+    const upload: Upload = { owner: user, key: objectKey(user, extension), uploadId: '', size, partSize, expires: Date.now() + KEEP_FOR }
+
+    uploads.set(id, upload) // before the first await, so requests that arrive together are all counted
+    try {
+      upload.uploadId = await ops.createMultipartUpload(upload.key, type)
+    } catch (error) {
+      uploads.delete(id)
+      throw error
+    }
+
+    return json({ uploadId: id }, 201)
+  }
+
+  /** The length is part of the signature: S3 refuses a part that is longer or shorter. */
+  async function signPart({ key, uploadId, size, partSize }: Upload, partNumber: number): Promise<Response> {
+    if (partNumber < 1 || partNumber > Math.ceil(size / partSize)) return json({ error: 'unknown part' }, 400)
+
+    return json({ url: await ops.signUploadPart(key, uploadId, partNumber, Math.min(partSize, size - (partNumber - 1) * partSize)) })
+  }
+
+  /** Joins what S3 really has. The list of parts the client sends is not needed. */
+  async function complete(upload: Upload): Promise<Response> {
+    const { key, uploadId, size } = upload
+
+    // A browser that did not get this answer asks again. The file is joined once, and the answer is the same.
+    if (!upload.done) {
+      const parts = await ops.listParts(key, uploadId)
+
+      if (parts.reduce((sum, part) => sum + part.size, 0) !== size) return json({ error: 'parts are missing' }, 409)
+      await ops.completeMultipartUpload(key, uploadId, parts)
+      upload.done = parts
+    }
+
+    return json({ key, size })
+  }
+
+  return async (request, action) => {
+    const user = await userIdOf(request)
+
+    if (!user) return json({ error: 'sign in first' }, 401)
+    for (const [id, u] of uploads) if (u.expires <= Date.now()) uploads.delete(id)
+
+    const query = new URL(request.url).searchParams
+    const text = (name: string): string => query.get(name) ?? ''
+    const number = (name: string): number => (/^\d{1,15}$/.test(text(name)) ? Number(text(name)) : -1)
+    const route = `${request.method} ${action}`
+
+    if (route === 'POST sign' || route === 'POST create') {
+      const type = text('type')
+      const extension = TYPES.get(type)
+      const size = number('size')
+
+      if (extension === undefined) return json({ error: 'this type is not allowed' }, 415)
+      if (size < 0) return json({ error: 'bad request' }, 400)
+      if (size > MAX_SIZE) return json({ error: 'file too large', maxSize: MAX_SIZE }, 413)
+      if (route === 'POST create') return create(user, type, extension, size, number('partSize'))
+
+      const key = objectKey(user, extension)
+
+      return json({ url: await ops.signPutObject(key, type, size), key, headers: { 'content-type': type } })
+    }
+    const id = text('uploadId')
+    const upload = uploads.get(id)
+
+    // An upload of another user answers exactly like one that does not exist.
+    if (upload?.owner !== user) return json({ error: 'unknown upload' }, 404)
+    if (route === 'POST sign-part') return signPart(upload, number('partNumber'))
+    if (route === 'GET list') return json(upload.done ?? (await ops.listParts(upload.key, upload.uploadId)))
+    if (route === 'POST complete') return complete(upload)
+    if (route === 'DELETE abort') {
+      uploads.delete(id) // first, so the user's place is free again even when S3 does not answer
+      await ops.abortMultipartUpload(upload.key, upload.uploadId)
+
+      return new Response(null, { status: 204 })
+    }
+
+    return json({ error: 'not found' }, 404)
+  }
+}
 ```
 
-Things that must be true: the key is chosen by your server (never by the client's file name), each URL is one key and one method with a short expiry, and the bucket's CORS rule lists `ETag` in `ExposeHeaders` (the transport reads each part's ETag and says so if it is missing). Cancelling a file calls `abort`; `list` lets a resumed upload ask S3 which parts exist.
+**3. The calls to S3** use the AWS SDK v3 (`@aws-sdk/client-s3` and `@aws-sdk/s3-request-presigner`). `ContentLength` becomes part of the signature, so S3 refuses a body that is longer or shorter:
+
+```ts
+// src/server/aws-ops.ts
+import { AbortMultipartUploadCommand, CompleteMultipartUploadCommand, CreateMultipartUploadCommand, ListPartsCommand, PutObjectCommand, S3Client, UploadPartCommand } from '@aws-sdk/client-s3'
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
+import type { S3Ops, S3Part } from './presign-routes'
+
+// Without this setting the SDK signs the checksum of an empty file into every URL.
+const client = new S3Client({ requestChecksumCalculation: 'WHEN_REQUIRED' })
+const Bucket = process.env.UPLOAD_BUCKET
+const expiresIn = 300 // seconds
+
+export const awsOps: S3Ops = {
+  signPutObject: (Key, ContentType, ContentLength) =>
+    getSignedUrl(client, new PutObjectCommand({ Bucket, Key, ContentType, ContentLength }), { expiresIn, signableHeaders: new Set(['content-type']) }),
+
+  createMultipartUpload: async (Key, ContentType) => {
+    const { UploadId } = await client.send(new CreateMultipartUploadCommand({ Bucket, Key, ContentType }))
+
+    return UploadId!
+  },
+
+  signUploadPart: (Key, UploadId, PartNumber, ContentLength) =>
+    getSignedUrl(client, new UploadPartCommand({ Bucket, Key, UploadId, PartNumber, ContentLength }), { expiresIn }),
+
+  listParts: async (Key, UploadId) => {
+    const parts: S3Part[] = []
+    let PartNumberMarker: string | undefined
+
+    // One answer holds up to 1,000 parts.
+    do {
+      const page = await client.send(new ListPartsCommand({ Bucket, Key, UploadId, PartNumberMarker }))
+
+      for (const part of page.Parts ?? []) parts.push({ partNumber: part.PartNumber!, etag: part.ETag!, size: part.Size! })
+      PartNumberMarker = page.IsTruncated ? page.NextPartNumberMarker : undefined
+    } while (PartNumberMarker !== undefined)
+
+    return parts
+  },
+
+  completeMultipartUpload: async (Key, UploadId, parts) => {
+    await client.send(new CompleteMultipartUploadCommand({ Bucket, Key, UploadId, MultipartUpload: { Parts: parts.map((part) => ({ PartNumber: part.partNumber, ETag: part.etag })) } }))
+  },
+
+  abortMultipartUpload: async (Key, UploadId) => {
+    await client.send(new AbortMultipartUploadCommand({ Bucket, Key, UploadId }))
+  },
+}
+```
+
+**4. The route** connects them. In a [`@pyreon/zero`](/docs/zero) app, `[action]` is the last part of the address:
+
+```ts
+// src/routes/api/s3/[action].ts
+import { createPresignRoutes } from '../../../server/presign-routes'
+import { awsOps } from '../../../server/aws-ops'
+import { currentUserId } from '../../../server/session'
+
+interface ApiContext {
+  request: Request
+  params: Record<string, string>
+}
+
+const s3 = createPresignRoutes(awsOps, currentUserId)
+const handle = ({ request, params }: ApiContext): Promise<Response> => s3(request, params.action ?? '')
+
+export const GET = handle
+export const POST = handle
+export const DELETE = handle
+```
+
+`currentUserId(request)` is the function from the chunked example: the id of the signed-in user, or nothing.
+
+Set up the bucket once:
+
+- **Keep it private.** See [Security notes](#security-notes) for how people get to the files.
+- **CORS**: allow `PUT` from your site with the `content-type` header, and list `ETag` in `ExposeHeaders`. The transport reads the ETag of every part and says so when it is missing. When the URL of a part has expired (403), it asks `signPart` once more, so sign a new URL on every call.
+- **A lifecycle rule** that deletes incomplete multipart uploads after a day or two. It clears up what a closed tab or a restart of your server leaves behind.
+
+A signed URL limits what can be sent, not what is inside. Treat `uploads/` as an inbox: copy the file to its final place first, then check the copy and use only that one. The signed URL works until it expires, so the file in the inbox can still change after you looked at it. And limit how often one user can call `sign`, as you would for any route that costs you storage.
 
 ### tus
 
@@ -385,7 +718,7 @@ typeof transport.upload // => 'function'
 
 ### Continuing after a page reload
 
-Pass a resume store to the queue. It saves the transport's state by file fingerprint (name, size, type, last modified), loads it when the same file is added again, and clears it when the upload finishes, fails for good, or is cancelled or removed. Entries expire after seven days by default. The store takes anything with `getItem`, `setItem` and `removeItem`: `localStorage`, or an `@pyreon/storage` adapter.
+Pass a resume store to the queue. It saves the transport's state by file fingerprint (name, size, type, last modified), loads it when the same file is added again, and clears it when the upload finishes, fails for good, or is cancelled or removed. Entries expire after seven days by default (`maxAgeMs`). Set it to the time your server keeps an unfinished upload: one hour in the chunked example above, a day in the S3 one. When the server has already forgotten an upload (404 or 410), all three transports start again from the beginning. For `s3Transport`, let your functions report it with `errorFromStatus(response.status)`, as `api` does above. The store takes anything with `getItem`, `setItem` and `removeItem`: `localStorage`, or an `@pyreon/storage` adapter.
 
 ```ts
 // @check
@@ -416,7 +749,7 @@ A resumable video upload that survives a reload is therefore: `createUploader({ 
 
 `useFileDrop({ accept, multiple, disabled, directories, paste, onDrop, onReject })` returns `dropProps` to spread on the zone, `isOver()` and `isValid()`.
 
-- Enter and leave are counted, so moving over the zone's children does not make it flicker.
+- The zone follows the element entered last, so moving over its children does not make it flicker, also when the content changes under the pointer.
 - While dragging, `isValid()` judges the dragged types against `accept` (a browser tells only the MIME type during a drag, not the name; an item with no type passes) and the count against `multiple`.
 - Dropped folders are read and flattened when the browser supports `webkitGetAsEntry`.
 - `paste: true` also takes files pasted onto the element (it must be focusable to receive paste) and leaves pasted text alone.
@@ -464,7 +797,7 @@ export function Zone(props: { onFiles: (files: File[]) => void }) {
 | `onReject(rejected)`, `rejected(list)` | the refused files with every reason (`code`, `message`, `params`): a callback, and a render slot for a list under the zone |
 | `accept`, `multiple`, `rules` | `accept` ignores case; `rules` are the `validateFile` rules (`maxSize`, `minSize`, `maxFiles`, `image`, `sniff`, `custom`); `multiple={false}` keeps one file |
 | `label`, `labelledby` | the accessible name (`aria-label`, or `aria-labelledby`) |
-| `disabled`, `busy` | `aria-disabled` and the tab order, `aria-busy` |
+| `disabled`, `pending` | `aria-disabled` and the tab order, `aria-busy` |
 | `paste`, `directories` | also take pasted files; read dropped folders |
 | `class`, `liveClass`, `live` | styling hooks; restyle or drop the default live region |
 
@@ -476,7 +809,7 @@ State for the render function and the data attributes: `isOver()` / `data-drag-o
 - The name is `aria-label` (default "Upload files"). When the zone shows text, **make the label contain it** (WCAG 2.5.3 "label in name"; the automated check flags a mismatch), or name the zone by another element with `labelledby`.
 - A visually hidden `role="status"` region announces the outcome after every drop, pick or paste: "1 file added. 2 files were not accepted. doc.pdf: Files of this type are not accepted (allowed: image/*). ..." Place it yourself with `live={false}` and `{...state.liveRegionProps}` on an element of your own.
 - After a drop, a pick or a refusal **focus returns to the zone** (or the button), so a keyboard user stays where they were.
-- The drag state counts enter and leave, so it does not flicker while the pointer crosses children, and `data-drop-valid` says whether the dragged types fit before the drop.
+- The drag state follows the element entered last, so it does not flicker while the pointer crosses children, and `data-drop-valid` says whether the dragged types fit before the drop.
 - Server rendering gives the static markup: the labelled button, the hidden input and an empty live region. Hydration adopts it without a mismatch and adds the behaviour. The Chromium tests of the package check all of the above in a real browser, including right-to-left pages, hydration and an automated axe-core run.
 
 `<FilePicker>` is the same intake on a native `<button>`:
@@ -494,7 +827,7 @@ export const Choose = (props: { onFiles: (files: File[]) => void }) => (
 
 ## Forms
 
-`@pyreon/upload/form` makes files a normal `@pyreon/form` field without either package importing the other: the adapter reads the field's public state (`value`, `setValue`, `setTouched`, `error`). `fileValidator` is the form's validator for the required-file rule and the file rules; `bindFileField` keeps the field value and the queue in step, and resetting the form clears the queue.
+`@pyreon/upload/form` makes files a normal `@pyreon/form` field without either package importing the other: the adapter reads the field's public state (`value`, `setValue`, `setTouched`) and writes a rejected file's reason through `form.setFieldError`. `fileValidator` is the form's validator for the required-file rule and the file rules; `bindFileField` keeps the field value and the queue in step, and resetting the form clears the queue.
 
 ```tsx
 // @check
@@ -513,10 +846,10 @@ export function AvatarForm() {
     onSubmit: () => uploader.start(),
   })
 
-  bindFileField(uploader, form.fields.avatar as never)
+  bindFileField(uploader, form, 'avatar')
 
   return (
-    <form onSubmit={form.handleSubmit}>
+    <form method="post" onSubmit={form.handleSubmit}>
       <FileDrop label="Choose a photo" accept={rules.accept} rules={rules} multiple={false} onFiles={(files) => uploader.add(files)}>
         Choose a photo
       </FileDrop>
@@ -610,7 +943,7 @@ export function Files() {
   const uploader = createUploader({ transport: xhrTransport({ url: '/api/upload' }), rules: { maxSize: '20 MB' }, concurrency: 2 })
 
   return (
-    <FileDrop label="Drop files here or press Enter to choose" onFiles={(files) => uploader.add(files)} busy={uploader.isUploading()}>
+    <FileDrop label="Drop files here or press Enter to choose" onFiles={(files) => uploader.add(files)} pending={uploader.pending()}>
       Drop files here or press Enter to choose
       {() => (
         <ul>
@@ -650,151 +983,15 @@ export function VideoUpload() {
 }
 ```
 
-**Direct to S3 with presigned multipart**: the browser side is the `s3Transport` block above; the server side is the presign routes below.
-
-```tsx
-// @check
-import { createUploader } from '@pyreon/upload'
-import { FileDrop } from '@pyreon/upload/components'
-import { s3Transport } from '@pyreon/upload/transport-s3'
-
-const api = async (path: string, init?: RequestInit): Promise<any> => (await fetch(`/api/s3/${path}`, init)).json()
-
-export function BucketUpload() {
-  const uploader = createUploader({
-    transport: s3Transport({
-      presign: (file) => api(`sign?name=${encodeURIComponent(file.name)}`),
-      multipart: {
-        create: (file) => api(`create?name=${encodeURIComponent(file.name)}`),
-        signPart: (_file, p) => api(`sign-part?uploadId=${p.uploadId}&partNumber=${p.partNumber}`),
-        complete: (_file, u) => api(`complete?uploadId=${u.uploadId}`, { method: 'POST', body: JSON.stringify({ parts: u.parts }) }),
-        abort: async (_file, u) => void (await fetch(`/api/s3/abort?uploadId=${u.uploadId}`, { method: 'DELETE' })),
-        list: (_file, u) => api(`list?uploadId=${u.uploadId}`),
-      },
-    }),
-  })
-
-  return <FileDrop label="Drop large files here" onFiles={(files) => uploader.add(files)}>Drop large files here</FileDrop>
-}
-```
-
-## Reference server routes for Zero
-
-Reference code, not a product: starting points for your own server. In a `@pyreon/zero` app, API routes are `.ts` files in `src/routes/api/` that export `GET`, `POST`, `PUT` and `DELETE` handlers of `({ request }) => Response`, and `[...path]` is a catch-all. The chunked handler above becomes one route file (the package's Chromium tests call exactly this module the way Zero does, and the page is checked to show it):
-
-```ts
-// The Zero route for the chunked contract, as shown in the docs (the docs test checks the page shows this code).
-// In an app this file is `src/routes/api/uploads/[...path].ts` and imports the handler from your own server code.
-import { chunkedHandler } from '~/server/chunked-handler'
-
-interface ApiContext {
-  request: Request
-}
-
-const handle = ({ request }: ApiContext): Promise<Response> => chunkedHandler(request, '/api/uploads')
-
-export const GET = handle
-export const POST = handle
-export const PUT = handle
-export const DELETE = handle
-```
-
-The presign routes decide the object key, validate the input and shape the answers; the AWS SDK sits behind `ops`. They are tested with a fake `ops` (key safety, answer shapes, bad input); the real calls are the commands shown earlier.
-
-```ts
-// The presign routes for `s3Transport`, as shown in the docs (the docs test checks the page shows this code).
-// `ops` is where the AWS SDK goes (see the docs); the routes only decide the object key, validate the input and shape the answers.
-
-export interface S3Ops {
-  createMultipartUpload(key: string): Promise<string>
-  signPutObject(key: string): Promise<string>
-  signUploadPart(key: string, uploadId: string, partNumber: number): Promise<string>
-  completeMultipartUpload(key: string, uploadId: string, parts: { partNumber: number; etag: string }[]): Promise<{ size: number }>
-  abortMultipartUpload(key: string, uploadId: string): Promise<void>
-  listParts(key: string, uploadId: string): Promise<{ partNumber: number; etag: string }[]>
-}
-
-interface ApiContext {
-  request: Request
-  url: URL
-}
-
-const json = (body: unknown, status = 200): Response => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
-
-/**
- * The server chooses the key: never the file name from the client (it may hold `../`, control characters or a name that
- * overwrites another user's file). Keep the extension only when it is plain.
- */
-export function objectKey(userId: string, fileName: string): string {
-  const ext = /\.[a-z0-9]{1,8}$/i.exec(fileName)?.[0]?.toLowerCase() ?? ''
-
-  return `uploads/${userId}/${crypto.randomUUID()}${ext}`
-}
-
-/** `POST /api/s3/create?name=` and the routes that follow it. `keyOf` maps an upload id back to the key it was created with. */
-export function createPresignRoutes(ops: S3Ops, userId: () => string): Record<string, (ctx: ApiContext) => Promise<Response>> {
-  const keys = new Map<string, string>()
-  const keyFor = (uploadId: string | null): string | undefined => (uploadId === null ? undefined : keys.get(uploadId))
-
-  return {
-    async sign({ url }) {
-      const key = objectKey(userId(), url.searchParams.get('name') ?? '')
-
-      return json({ url: await ops.signPutObject(key), method: 'PUT' })
-    },
-    async create({ url }) {
-      const key = objectKey(userId(), url.searchParams.get('name') ?? '')
-      const uploadId = await ops.createMultipartUpload(key)
-
-      keys.set(uploadId, key)
-
-      return json({ uploadId })
-    },
-    async signPart({ url }) {
-      const key = keyFor(url.searchParams.get('uploadId'))
-      const partNumber = Number(url.searchParams.get('partNumber'))
-
-      if (key === undefined || !Number.isInteger(partNumber) || partNumber < 1 || partNumber > 10_000) return json({ error: 'bad request' }, 400)
-
-      return json({ url: await ops.signUploadPart(key, url.searchParams.get('uploadId')!, partNumber) })
-    },
-    async complete({ request, url }) {
-      const key = keyFor(url.searchParams.get('uploadId'))
-      const body = (await request.json()) as { parts?: { partNumber: number; etag: string }[] }
-
-      if (key === undefined || !Array.isArray(body.parts) || body.parts.length === 0) return json({ error: 'bad request' }, 400)
-      const result = await ops.completeMultipartUpload(key, url.searchParams.get('uploadId')!, body.parts)
-
-      keys.delete(url.searchParams.get('uploadId')!)
-
-      return json({ key, ...result })
-    },
-    async abort({ url }) {
-      const key = keyFor(url.searchParams.get('uploadId'))
-
-      if (key === undefined) return json({ error: 'unknown upload' }, 404)
-      await ops.abortMultipartUpload(key, url.searchParams.get('uploadId')!)
-      keys.delete(url.searchParams.get('uploadId')!)
-
-      return new Response(null, { status: 204 })
-    },
-    async list({ url }) {
-      const key = keyFor(url.searchParams.get('uploadId'))
-
-      return key === undefined ? json({ error: 'unknown upload' }, 404) : json(await ops.listParts(key, url.searchParams.get('uploadId')!))
-    },
-  }
-}
-```
-
-Wire it in `src/routes/api/s3/[action].ts`: `const routes = createPresignRoutes(awsOps, () => currentUserId())`, then `export const POST = (ctx) => routes[ctx.params.action!]!(ctx)` and the same for `GET` and `DELETE`, with `awsOps` built from `CreateMultipartUploadCommand`, `UploadPartCommand` and the other commands through `getSignedUrl`. Check the user and the file's size and type before you sign, and add `Content-Length` limits and a short expiry to the signed command.
+**Direct to S3**: the whole example, browser and server, is under [Direct to S3 with presigned URLs](#direct-to-s3-with-presigned-urls).
 
 ## Security notes
 
 - **Client validation is user experience, not security.** A client can send anything. The server must check the type, the size and the content of every upload, and enforce its own limits.
 - **Never trust `file.type` or the extension.** They are what the sender's machine claims. `sniff: true` helps the interface; the server should check the content too.
 - **Filenames are untrusted.** Show them as text (`{file.name}` in JSX, never `innerHTML`), and on the server do not use them as paths: generate your own storage key. Names can contain path separators, control characters and right-to-left marks.
-- **Scope presigned URLs** to one key, one method, a short expiry and a content-length range.
+- **Scope presigned URLs** to one key, one method, one exact length and a short expiry.
+- **Decide who can read a file.** Keep the store private and check the owner on every download. Answer with `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff`, or serve uploads from a domain of their own: an HTML or SVG file that opens on your site can run scripts there.
 - **Revoke object URLs.** `preview: true` does it for you; your own `URL.createObjectURL` calls are yours to revoke.
 - **Do not read a whole file into memory** (`FileReader`, `arrayBuffer()`) to upload it: pass the `File` to a transport, which sends it from disk. Chunking uses `Blob.slice`.
 
@@ -816,7 +1013,7 @@ new Intl.NumberFormat('en', { style: 'percent' }).format(0.42) // => '42%'
 | --- | --- |
 | Uppy `new Uppy({ restrictions: { maxFileSize, allowedFileTypes, maxNumberOfFiles } })` | `rules: { maxSize, accept, maxFiles }` on `createUploader` |
 | Uppy XHRUpload plugin | `xhrTransport({ url })` |
-| Uppy AwsS3 plugin (`getUploadParameters`, `createMultipartUpload`, `signPart`, `completeMultipartUpload`) | `s3Transport({ presign, multipart: { create, signPart, complete, abort, list } })`: the same questions, as plain functions |
+| Uppy AwsS3 plugin (`getUploadParameters`, `createMultipartUpload`, `signPart`, `completeMultipartUpload`) | `s3Transport({ presign, multipart: { create, signPart, complete, abort, list } })`: the same questions, as plain functions. `presign` answers `{ url, key }` and `complete` answers `{ key, size }` |
 | Uppy Tus plugin | `tusTransport({ endpoint, chunkSize, metadata })` |
 | Uppy `uppy.on('upload-progress')`, `uppy.on('upload-error')` | `file.progress()` and `file.error()` in an effect or JSX; no event to subscribe to or unsubscribe from |
 | Uppy Dashboard or DragDrop | `<FileDrop>` and your markup |

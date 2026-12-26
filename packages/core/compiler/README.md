@@ -27,12 +27,14 @@ The compiler transforms JSX expression containers and props so the runtime recei
 | `<div>{() => expr}</div>` | unchanged                    | Already wrapped   |
 | `<div>{"literal"}</div>`  | unchanged                    | Static value      |
 | `<Comp {...src}>`         | `<Comp {..._wrapSpread(src)}>` | Reactive-safe spread |
+| `<input {...src} />`      | `<input {..._wrapSpread(src, 1)} />` | Reactive-safe spread on an element (`_applyProps` on a template root) |
+| `<input {...get()} />`    | `_liveSpread(<input … />)`   | A call is read again when its signals change |
 
 \* When `count` is declared as `const count = signal(...)` in the same module, or passed via the `knownSignals` option (the `@pyreon/vite-plugin` does this for cross-module signal exports automatically).
 
 ### Static hoisting
 
-Fully static JSX subtrees are hoisted to module-level constants, so they're created once at module initialization:
+Fully static DOM elements and fragments are hoisted to module-level constants, so they're created once at module initialization:
 
 ```tsx
 // Before
@@ -72,6 +74,7 @@ The main entry is lean and **does not load the TypeScript compiler API**. Everyt
 | `@pyreon/compiler/audits` | `pyreon doctor` audits (test-environment / islands / SSG / content) and the project scanner `generateContext` | yes |
 | `@pyreon/compiler/validate` | `@pyreon/validate` analyzer + emitters (`analyzeValidate`, `emitValidator`, `emitSchemaSource`) | yes |
 | `@pyreon/compiler/diagnose`, `/plain`, `/fs-route-convention` | browser-safe / pre-pass subpaths | no |
+| `@pyreon/compiler/build-output` | which folders the Pyreon tools skip as build output (`isBuildOutput`) | no |
 
 ## Reactive transform — Quick start
 
@@ -85,7 +88,6 @@ const { code, warnings, usesTemplates } = transformJSX(
     ssr: false,                           // Skip template emission for SSR
     knownSignals: ['count', 'color'],     // Cross-module signal names → auto-call
     reactivityLens: false,                // Opt-in sidecar
-    collapseRocketstyle: false,           // Advanced — see "Rocketstyle collapse" below
   },
 )
 ```
@@ -122,8 +124,7 @@ const { code, changes, manual } = migrateReactCode(reactSource, 'App.tsx')
 // One-shot codemod: useState → signal (reads → count(), setCount(v) → count.set(v)),
 // useEffect → effect, className → class, etc. `manual` lists what it left unconverted.
 
-const err = new Error('useState is not defined')
-diagnoseError(err, source) // ErrorDiagnosis — points users at the migration step
+diagnoseError('useState is not defined') // ErrorDiagnosis with a cause and a fix, or null for an unknown message
 ```
 
 The migration is a one-shot codemod, **not** a runtime adapter. For runtime compat layers, see `@pyreon/react-compat`.
@@ -154,11 +155,13 @@ This is what the MCP `validate({ code })` tool runs. Some shapes are caught synt
 ## Project audits
 
 ```ts
-import { auditIslands, auditSsg, auditTestEnvironment } from '@pyreon/compiler/audits'
+import { auditIslands, auditSsg, auditTestEnvironment, formatTestAudit } from '@pyreon/compiler/audits'
 
 const islandResult = auditIslands(projectRoot)
 const ssgResult = auditSsg(projectRoot)
-const testResult = auditTestEnvironment(projectRoot, { minRisk: 'high' })
+const testResult = auditTestEnvironment(projectRoot)
+
+console.log(formatTestAudit(testResult, { minRisk: 'high' }))
 ```
 
 Three syntactic project-wide audits consumed by `pyreon doctor --only islands-audit` / `--only ssg-audit` / `--only audit-tests`. Pure-AST, no type-check pass — designed for CI speed.
@@ -177,7 +180,11 @@ The transform emits calls to symbols exported by `@pyreon/runtime-dom` and `@pyr
 | `_setChildAt(parent, placeholder, value)` | `@pyreon/runtime-dom` | Static mixed `{x}` child — mounts a VNode/VNode[] value at a `<!>` placeholder, else inserts a text node |
 | `_applyProps(…)` | `@pyreon/runtime-dom`   | Spread props on a template element |
 | `_rp(thunk)`     | `@pyreon/core`          | Brand a reactive prop wrapper |
-| `_wrapSpread(s)` | `@pyreon/core`          | Preserve reactivity through `<Comp {...source}>` |
+| `_liveSpread(vnode)` | `@pyreon/runtime-dom` | An element with a call in a spread, `<input {...getProps()} />` |
+| `_customSpread(vnode)` | `@pyreon/runtime-dom` | The same for a custom element, `<x-el {...getProps()} />` |
+| `_afterContent(write)` | `@pyreon/runtime-dom` | A live attribute of a custom element, `<x-el state={state()}>`: written once the element's content is in place |
+| `_lateNode(() => vnode)` | `@pyreon/runtime-dom` | An element that ends its attributes with a spread and has no template, as a child of a component: made when it is mounted |
+| `_wrapSpread(s)` | `@pyreon/core`          | Preserve reactivity through `<Comp {...source}>` and `<input {...source} />` |
 
 ## Architecture — dual backend
 

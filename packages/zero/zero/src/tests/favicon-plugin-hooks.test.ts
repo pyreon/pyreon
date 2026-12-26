@@ -54,7 +54,7 @@ type Tag = { tag: string; attrs: Record<string, string>; children?: string }
 function tagsFor(cfg: Record<string, unknown>): Tag[] {
   const p = faviconPlugin({ source: 'icon.svg', ...cfg } as never) as any
   // configResolved sets the closure `root` getVersionQuery() reads.
-  p.configResolved({ root: dir, command: 'serve' })
+  p.configResolved({ root: dir, base: '/', command: 'serve' })
   return (p.transformIndexHtml as () => Tag[])()
 }
 
@@ -89,7 +89,7 @@ describe('faviconPlugin transformIndexHtml — ?v= cache-bust stamping', () => {
 
   it('unreadable source ⇒ no ?v= (graceful, never breaks the build)', () => {
     const p = faviconPlugin({ source: 'does-not-exist.svg' } as never) as any
-    p.configResolved({ root: dir, command: 'serve' })
+    p.configResolved({ root: dir, base: '/', command: 'serve' })
     const links = (p.transformIndexHtml as () => Tag[])().filter((t: Tag) => t.tag === 'link')
     for (const l of links) expect(l.attrs.href).not.toMatch(/\?v=/)
   })
@@ -98,7 +98,7 @@ describe('faviconPlugin transformIndexHtml — ?v= cache-bust stamping', () => {
 describe('faviconPlugin generateBundle — dev is not blocked', () => {
   it('dev (serve) ⇒ generateBundle is a no-op before any sharp/emit work', async () => {
     const p = faviconPlugin({ source: 'icon.svg' } as never) as any
-    p.configResolved({ root: dir, command: 'serve' })
+    p.configResolved({ root: dir, base: '/', command: 'serve' })
     // `if (!isBuild) return` — returns before the sharp check and any
     // `this.emitFile`, so a bare ctx is sufficient and it must resolve.
     await expect(

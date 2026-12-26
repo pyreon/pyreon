@@ -7,9 +7,9 @@
  * because a response interceptor has no way back into the chain.
  */
 
-import { resolveAgainstAmbientOrigin } from '../request-context'
+import { endWithReset, inFlight } from '../in-flight'
+import { isSameOrigin } from '../origin'
 import type { HttpMiddleware, HttpRequest } from '../types'
-import { isAbsoluteUrl } from '../url'
 import { discardBody, isReplayable } from './body'
 
 type TokenSource = () => string | null | undefined
@@ -26,15 +26,6 @@ type TokenSource = () => string | null | undefined
  */
 const tokenSources = new WeakMap<Headers, TokenSource>()
 
-const PLACEHOLDER_ORIGIN = 'http://pyreon.invalid'
-
-function currentOrigin(): string {
-  const location = (globalThis as { location?: { origin?: unknown } }).location
-  return typeof location?.origin === 'string' && location.origin !== 'null'
-    ? location.origin
-    : PLACEHOLDER_ORIGIN
-}
-
 /**
  * True when the request targets the client's `baseUrl` origin.
  *
@@ -44,24 +35,7 @@ function currentOrigin(): string {
  * token with it. With no `baseUrl` there is no boundary to enforce.
  */
 function targetsBaseOrigin(request: HttpRequest): boolean {
-  const base = request.baseUrl
-  if (!base) return true
-  // Fast path: the URL was joined under the base, so it starts with it.
-  const trimmed = base.endsWith('/') ? base.slice(0, -1) : base
-  if (request.url === trimmed || request.url.startsWith(`${trimmed}/`)) return true
-  // A root-relative URL on a root-relative base is same-origin by definition.
-  if (!isAbsoluteUrl(request.url) && !isAbsoluteUrl(base) && !request.url.startsWith('//')) {
-    return true
-  }
-  const origin = currentOrigin()
-  try {
-    return (
-      new URL(request.url, origin).origin ===
-      new URL(resolveAgainstAmbientOrigin(base), origin).origin
-    )
-  } catch {
-    return false
-  }
+  return !request.baseUrl || isSameOrigin(request.url, request.baseUrl)
 }
 
 export interface BearerOptions {
@@ -82,6 +56,9 @@ export interface BearerOptions {
  * `bearer(() => session().token)`. Return a nullish value to send no header
  * (an anonymous request), rather than an empty `Bearer `.
  *
+ * Goes after every middleware that changes `request.url`: the URL is compared
+ * with `baseUrl` here, and a later rewrite takes the token along.
+ *
  * If you call the client from inside a TRACKED scope, wrap the body in
  * `untrack` — a request is imperative and must not subscribe the
  * surrounding effect to your token signal.
@@ -98,8 +75,14 @@ export function bearer(token: TokenSource, options: BearerOptions = {}): HttpMid
 }
 
 export interface RefreshOptions {
-  /** Performs the refresh. Resolve `false` to give up (e.g. logged out). */
-  refresh: () => Promise<boolean | void>
+  /**
+   * Performs the refresh. Resolve `false` to give up (e.g. logged out).
+   *
+   * `signal` aborts when the user signs out (`resetScope('user')`). Pass it to
+   * the request, so a token that arrives after that is not stored for the
+   * next user. A refresh that ends after a sign-out sends nothing again.
+   */
+  refresh: (signal: AbortSignal) => Promise<boolean | void>
   /** Statuses that trigger a refresh. Default `[401]`. */
   statuses?: readonly number[] | undefined
   /** Maximum consecutive refresh attempts per request. Default 1. */
@@ -114,21 +97,32 @@ export interface RefreshOptions {
  * nine of them invalidate the token the tenth just stored. The in-flight
  * promise is cleared in `finally` so a failed refresh does not wedge every
  * later request against a permanently-rejected promise.
+ *
+ * Only requests of one user share it: those of one page until `resetScope()`,
+ * or of one request on a server.
  */
 export function refresh(options: RefreshOptions): HttpMiddleware {
   const statuses = options.statuses ?? [401]
   const limit = options.limit ?? 1
-  let inFlight: Promise<boolean | void> | null = null
+  // Keyed by the set that a reset replaces; a weak key, and cleared when it settles.
+  const running = new WeakMap<ReturnType<typeof inFlight>, Promise<boolean | void>>()
 
   const runRefresh = (): Promise<boolean | void> => {
-    inFlight ??= (async () => {
+    const user = inFlight()
+    const shared = running.get(user)
+    if (shared) return shared
+    const flight = new AbortController()
+    const settled = endWithReset((reason) => flight.abort(reason))
+    const started = (async () => {
       try {
-        return await options.refresh()
+        return await options.refresh(flight.signal)
       } finally {
-        inFlight = null
+        settled()
+        running.delete(user)
       }
     })()
-    return inFlight
+    running.set(user, started)
+    return started
   }
 
   return async function refreshMiddleware(request, next) {

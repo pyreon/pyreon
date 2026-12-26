@@ -179,7 +179,7 @@ export function createCatalogGraph(initial: readonly ComponentIntelligence[] = [
       return byKey.size
     },
     toJSON() {
-      return { version: 2, components: [...byKey.values()] }
+      return { version: 2, closesRequests: true, components: [...byKey.values()] }
     },
     toLlmsText() {
       return renderLlmsText([...byKey.values()])

@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { computeScore } from '../doctor/score'
 import {
   loadNativeAudit,
-  NATIVE_COMPILER_NOT_INSTALLED,
+  nativeCompilerNotInstalled,
   runNativeAuditGate,
 } from '../doctor/gates/native-audit'
 
@@ -34,7 +34,7 @@ describe('native-audit gate — @pyreon/native-compiler not installed', () => {
     const dir = project(`import { Stack } from '@pyreon/primitives'\nexport const A = () => <Stack />\n`)
     const r = await runNativeAuditGate({ cwd: dir, loadAudit: absent })
     expect(r.meta.skipped).toBe(true)
-    expect(r.meta.skipReason).toBe(NATIVE_COMPILER_NOT_INSTALLED)
+    expect(r.meta.skipReason).toBe(await nativeCompilerNotInstalled(dir))
     expect(r.meta.skipReason).toContain('install')
     expect(r.meta.skipReason).toContain('@pyreon/native-compiler')
     expect(r.findings).toEqual([])

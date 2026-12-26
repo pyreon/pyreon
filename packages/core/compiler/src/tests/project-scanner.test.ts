@@ -417,11 +417,14 @@ import { island } from '@pyreon/server/client'
 export const Widget = island(() => import('./w'), { hydrate: 'visible' })
 const Sidebar = island(() => import('./sidebar'))
 const Nav = island(() => import('./nav'), { name: 'MainNav', hydrate: 'idle' })
+const Typed = (island(() => import('./typed')) satisfies object) as Typed
 `,
     })
     try {
       const ctx = generateContext(dir)
       const names = ctx.islands.map((i) => i.name)
+      // a type assertion around the call hides the binding from nobody
+      expect(names).toContain(deriveIslandName('Typed', 'src/components/widgets.tsx'))
       const widgetName = deriveIslandName('Widget', 'src/components/widgets.tsx')
       const sidebarName = deriveIslandName('Sidebar', 'src/components/widgets.tsx')
       // auto-named from binding → registry-name derivation, hydrate captured

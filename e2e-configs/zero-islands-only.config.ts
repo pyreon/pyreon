@@ -31,6 +31,12 @@ const DIST = `${FIXTURE}/dist`
 // SSG build's islands registry.
 const DIST_SSR = `${FIXTURE}/.dist-ssr`
 
+/** The same page kind with `zero({ i18n })`, as an SSG site. */
+const LOCALE_FIXTURE = 'packages/zero/zero/src/tests/integration/fixture-islands-locale'
+
+/** The same page kind in an app with users, rendered per request. */
+const USERS_FIXTURE = 'packages/zero/zero/src/tests/integration/fixture-islands-users'
+
 export default definePlaywrightConfig({
   testDir: '../e2e',
   timeout: 60_000,
@@ -52,6 +58,18 @@ export default definePlaywrightConfig({
     {
       command: `bun ${FIXTURE}/dev.ts 5218`,
       port: 5218,
+      cwd: '..',
+      timeout: 180_000,
+    },
+    {
+      command: `bun ${LOCALE_FIXTURE}/build.ts ${LOCALE_FIXTURE}/dist && bun scripts/serve-ssg.ts ${LOCALE_FIXTURE}/dist 5219`,
+      port: 5219,
+      cwd: '..',
+      timeout: 180_000,
+    },
+    {
+      command: `bun ${USERS_FIXTURE}/build.ts ${USERS_FIXTURE}/.dist-ssr 5247 && PORT=5247 node ${USERS_FIXTURE}/.dist-ssr/index.js`,
+      port: 5247,
       cwd: '..',
       timeout: 180_000,
     },

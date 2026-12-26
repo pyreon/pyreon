@@ -29,6 +29,10 @@ The package itself is split into two entry points:
 
 ## Quick start
 
+```bash
+bun add @pyreon/zero-content zod # or another Standard Schema validator
+```
+
 Three files. No additional wiring.
 
 ```ts
@@ -74,7 +78,7 @@ description: How to install and run.
 Your markdown body here.
 ```
 
-That's it. Add `<root>/.pyreon/**` to your `tsconfig.json` `include` so the auto-emitted content types are picked up.
+That's it. Add `.pyreon/**/*` to the `include` of your `tsconfig.json`, so TypeScript reads the content types that the first `dev` or `build` writes there. `.pyreon` alone does not work: TypeScript skips a folder whose name begins with a dot.
 
 :::warning{title="The package does NOT re-export zod"}
 `@pyreon/zero-content` ships no validator runtime. `import { z } from '@pyreon/zero-content'` does not work — bring your own validator. Any [Standard Schema](https://standardschema.dev)-compatible library duck-types in: zod, valibot, arktype, and typia all work without an adapter. See `@pyreon/validation` for the curated adapters if you want a uniform surface.
@@ -89,7 +93,7 @@ That's it. Add `<root>/.pyreon/**` to your `tsconfig.json` `include` so the auto
 | `highlight`      | `boolean`                         | `true`                   | Shiki code highlighting. Build-time only — SSR ships pre-rendered HTML, no runtime. Disable for fast preview builds. |
 | `highlighter`    | `{ themes?, langs? }`             | github-light/dark        | Shiki theme + language config. See [Custom themes](#custom-themes).                          |
 | `mdxDir`         | `string`                          | `<root>/src/mdx`         | Override the convention-scan directory.                                                      |
-| `compileJsx`     | `boolean`                         | `true`                   | Run the final esbuild JSX → `h()` pass. Tests set this `false` to assert on raw emit output. |
+| `compileJsx`     | `boolean`                         | `true`                   | Run the final JSX → `h()` pass, Vite's Oxc transform. Tests set this `false` to assert on raw emit output. |
 | `searchBodyMax`  | `number`                          | `1500`                   | Max characters of body text indexed per page for search. `Infinity` disables truncation.    |
 | `searchChunkWarnBytes`  | `number`                   | `307200` (300 KiB)       | One collection's search index over this many bytes logs a build warning.                    |
 | `searchChunkErrorBytes` | `number`                   | `1048576` (1 MiB)        | One collection's search index over this many bytes fails the build. `Infinity` turns it off. |
@@ -225,7 +229,7 @@ Unknown callout names get a Levenshtein "did you mean…?" suggestion at build t
 
 ### Math, diagrams, and disclosures
 
-Three more container directives compile to built-in components. The actual rendering libraries (KaTeX, Mermaid) are dynamically imported on the client — the pipeline only emits the marker.
+Three more container directives compile to built-in components. The rendering libraries (KaTeX, Mermaid) are optional: install `katex` for `:::math` and `mermaid` for `:::mermaid`. They load in the browser on the first page that needs them. Without them a page shows the source, and in development the console says what to install.
 
 ```md
 :::math
@@ -265,7 +269,7 @@ A claim with a footnote.[^1]
 [^1]: The footnote definition.
 ```
 
-Tables emit `<table>` with per-column `text-align` from the alignment row. Task-list items emit disabled `<input type="checkbox">`. Footnote references and definitions emit linked `<sup>` / `<li>` anchors.
+A table is a `<table>` in a `<div class="table-scroll">`, with per-column `text-align` from the alignment row; give that box `overflow-x: auto`, so that a wide table scrolls in it and not the whole page. A task-list item is `<li class="task-list-item">` in a list with the class `contains-task-list`, the names GitHub uses, and its text is the `<label>` of a disabled checkbox. Browsers draw a bullet beside the box; `.task-list-item { list-style: none }` takes it away. Footnote references and definitions emit linked `<sup>` / `<li>` anchors.
 
 ### Internal links
 
@@ -468,7 +472,7 @@ Each entry exposes `{ slug, data, render(), headings, wordCount, excerpt }`. `sl
 
 **What `getCollection` loads.** One small metadata chunk per collection — every entry's frontmatter, slug, headings, word count and excerpt, and no bodies. `render()` loads the entry's own page chunk on demand. A listing page therefore never downloads the articles it lists.
 
-**`data` is the schema's output.** The frontmatter that ships is what your schema *returns* — defaults applied, coercions and transforms done, a `Date` kept as a `Date` — so the runtime value is exactly the type in `CollectionSchemas`. (Before 0.54 the raw YAML shipped: schema defaults were missing at runtime and every date was an ISO string. If your code parsed those strings, read the schema's type instead; with a zod schema, `z.coerce.date()` now gives you a `Date`.) A schema must output plain data: strings, numbers, booleans, `null`, `Date`, arrays and plain objects.
+**`data` is the schema's output.** The frontmatter that ships is what your schema *returns* — defaults applied, coercions and transforms done, a `Date` kept as a `Date` — so the runtime value is exactly the type in `CollectionSchemas`. With a zod schema, `z.coerce.date()` gives you a `Date`. A schema must output plain data: strings, numbers, booleans, `null`, `Date`, arrays and plain objects.
 
 ### `getCollection` options
 
@@ -576,7 +580,7 @@ export default defineContentRoute('docs', {
   notFound: ({ slug }) => <My404 slug={slug} />,  // unresolved slug
   wrap: (entry, body) => <Layout entry={entry}>{body}</Layout>,
   articleClass: 'docs-content vp-doc',            // or null to drop the <article>
-  head: (entry) => ({ title: entry.data.title }), // or false to skip head emission
+  head: (entry) => ({ title: String(entry.data.title) }), // or false to skip head emission
 })
 ```
 
@@ -585,6 +589,26 @@ export default defineContentRoute('docs', {
 `<Search>` is a minisearch-backed Cmd+K search box: debounced query, SPA-navigated results, lazy index loading. At build close the plugin writes `dist/search-index.json` (a catalog) + `dist/search-index-<collection>.json` (per-collection chunks); the runtime lazy-fetches the catalog on first open. One search document per page, with heading anchors stored alongside so a hit deep-links to the best-matching section.
 
 In dev there is no build-close step, so the plugin serves `/search-index*.json` from a middleware that transforms the markdown on demand — search works in `vite dev` without a build. Body text is indexed up to `searchBodyMax` characters (default `1500`); raise it for full-text recall on blog-style collections.
+
+`useSearch()` is the same search without a UI. Its `status` says what to show:
+
+| `status()`    | Meaning                                                                                             | `<Search>` shows                              |
+| ------------- | --------------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| `'idle'`      | The query is empty or shorter than `minQueryLength` (default `2`).                                  | Nothing                                       |
+| `'searching'` | A query runs, or waits for the index.                                                               | Nothing, or the results of the query before   |
+| `'ready'`     | The search for the query is complete. No `results` now means no matches.                            | The results, or `noResultsText(query)`        |
+| `'error'`     | The index could not be loaded. The next search, or the next opening, loads it again.                | `errorText(query)`                            |
+
+Both texts are functions of the query, so they can be translated:
+
+```tsx
+<Search
+  noResultsText={(query) => t('search.empty', { query })}
+  errorText={() => t('search.unavailable')}
+/>
+```
+
+The cause of a failed load is logged to the browser console. When a host answers a missing index with its fallback page, the message says so.
 
 ## SEO outputs
 

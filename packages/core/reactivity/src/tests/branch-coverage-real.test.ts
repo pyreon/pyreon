@@ -28,6 +28,7 @@
  *   - reactive-devtools.ts:624-633 — getFireSummaries same-location collision
  *   - debug.ts:58 — inspectSignal subscriber-count fallback
  */
+import { expectCleanUpdate } from '@pyreon/test-utils'
 import { batch, _markRecompute } from '../batch'
 import { Cell, cell } from '../cell'
 import { computed } from '../computed'
@@ -127,7 +128,7 @@ describe('tracking — notifySubscribers non-batching arms (lines 81, 95-100)', 
 describe('batch — MAX_PASSES bailout (lines 102-131)', () => {
   test('an effect that re-fires itself across passes trips MAX_PASSES and warns', () => {
     // A signal-write inside an effect that the effect reads triggers cross-pass
-    // re-fire (via _nextEffectPass). After 32 passes the safety bailout fires.
+    // re-fire (via _nextEffectPass). After 64 passes the safety bailout fires.
     const warnMock = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const s = signal(0)
 
@@ -152,43 +153,15 @@ describe('batch — MAX_PASSES bailout (lines 102-131)', () => {
     warnMock.mockRestore()
   })
 
-  test('MAX_PASSES warn includes labelled effects when available (lines 110-115)', () => {
+  test.each([
+    ['its name', { name: 'counter' }, 'Sample labels: counter.'],
+    ['its place', { __sourceLocation: { file: 'app.tsx', line: 12, col: 3 } }, 'Sample labels: app.tsx:12.'],
+  ])('the MAX_PASSES warning calls the effect by %s', (_what, options, expected) => {
     const warnMock = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const s = signal(0)
-
-    // Set up the runaway effect, but tag its internal run callback with
-    // `_label` BEFORE triggering the runaway. The batch warn at line 110
-    // walks `pendingEffects` and reads `._label` on each.
-    const eff = effect(() => {
-      const v = s()
-      if (v < 200) s.set(v + 1)
-    })
-
-    // After initial mount, find the subscribed run callback on s._s and tag it.
-    const internalS = s as unknown as {
-      _s1: (() => void) | null
-      _s: Set<() => void> | null
-    }
-    // Two-tier tracking storage — the sole subscriber lives in `_s1`.
-    if (internalS._s1) (internalS._s1 as { _label?: string })._label = 'my-loop-effect'
-    if (internalS._s) {
-      for (const sub of internalS._s) {
-        ;(sub as { _label?: string })._label = 'my-loop-effect'
-      }
-    }
-
-    // Trigger a fresh write to start the runaway flush.
-    s.set(50) // Different value to bypass equality short-circuit
-
-    // The labeled run was queued into pendingEffects across MAX_PASSES, so
-    // the warn should contain "Sample labels:" listing it.
-    const calls = warnMock.mock.calls
-    const sawLabel = calls.some((args) => {
-      const m = args[0] as string
-      return typeof m === 'string' && m.includes('Sample labels')
-    })
-    expect(sawLabel).toBe(true)
-
+    const eff = effect(() => s.set(s() + 1), options)
+    expect(warnMock).toHaveBeenCalledTimes(1)
+    expect(warnMock.mock.calls[0]?.[0]).toContain(expected)
     eff.dispose()
     warnMock.mockRestore()
   })
@@ -322,7 +295,7 @@ describe('scope — addUpdateHook with hooks array already allocated', () => {
     await new Promise((resolve) => queueMicrotask(() => resolve(undefined)))
 
     expect(fired).toEqual(['a', 'b'])
-    scope.stop()
+    scope.dispose()
   })
 
   test('notifyEffectRan on stopped scope returns early', () => {
@@ -330,7 +303,7 @@ describe('scope — addUpdateHook with hooks array already allocated', () => {
     scope.addUpdateHook(() => {
       throw new Error('should not fire')
     })
-    scope.stop()
+    scope.dispose()
     expect(() => scope.notifyEffectRan()).not.toThrow()
   })
 
@@ -344,7 +317,7 @@ describe('scope — addUpdateHook with hooks array already allocated', () => {
     await new Promise((resolve) => queueMicrotask(() => resolve(undefined)))
 
     expect(fired).toBe(1)
-    scope.stop()
+    scope.dispose()
   })
 
   test('notifyEffectRan with throwing hook routes error through console.error', async () => {
@@ -358,7 +331,7 @@ describe('scope — addUpdateHook with hooks array already allocated', () => {
     await new Promise((resolve) => queueMicrotask(() => resolve(undefined)))
 
     expect(errMock).toHaveBeenCalled()
-    scope.stop()
+    scope.dispose()
     errMock.mockRestore()
   })
 })
@@ -445,7 +418,7 @@ describe('createSelector — uncovered branches', () => {
 
     // Flipping source to 'target' fires notifyBucket on its bucket. Since
     // no effect/subscriber tracks the bucket, size is 0 → early return.
-    expect(() => src.set('target')).not.toThrow()
+    expectCleanUpdate(() => src.set('target'))
   })
 
   test('selector dispose clears all internal Maps', () => {
@@ -533,7 +506,7 @@ describe('reconcile — uncovered branches', () => {
 describe('scope — uncovered branches', () => {
   test('addUpdateHook on a stopped scope is a no-op (line 38)', () => {
     const scope = new EffectScope()
-    scope.stop()
+    scope.dispose()
 
     let fired = 0
     scope.addUpdateHook(() => fired++)
@@ -572,13 +545,13 @@ describe('scope — uncovered branches', () => {
       onScopeDispose(() => fired++)
     })
 
-    scope.stop()
+    scope.dispose()
     expect(fired).toBe(1)
   })
 
   test('scope add() on stopped scope is a no-op', () => {
     const scope = new EffectScope()
-    scope.stop()
+    scope.dispose()
     expect(() => scope.add({ dispose: () => {} })).not.toThrow()
   })
 })
@@ -920,7 +893,7 @@ describe('lpih — getDefaultLpihCachePath fallback paths', () => {
     // class fixed in coverage-gaps.test.ts) — vi.waitFor retries fs.stat
     // (throws ENOENT until the file exists) up to a generous timeout, so
     // event-loop starvation under concurrent workers can't fail it.
-    await vi.waitFor(() => fs.stat(cachePath), { timeout: 2000, interval: 25 })
+    await vi.waitFor(() => fs.stat(cachePath), { timeout: 10_000, interval: 25 })
 
     // Dispose stops the scheduled timer (an in-flight tick may still settle).
     dispose()
@@ -943,7 +916,7 @@ describe('lpih — getDefaultLpihCachePath fallback paths', () => {
     const sizeAfter = (await fs.stat(cachePath)).mtimeMs
     expect(sizeAfter).toBe(sizeBefore) // No further writes after dispose drained
 
-    await fs.rm(tmpDir, { recursive: true, force: true })
+    await fs.rm(tmpDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 })
     deactivateReactiveDevtools()
     __resetReactiveDevtoolsForTesting()
   })
@@ -970,7 +943,7 @@ describe('lpih — getDefaultLpihCachePath fallback paths', () => {
     // (line 222 false arm: `if (timer !== null)` — second call has null timer).
     dispose()
 
-    await fs.rm(tmpDir, { recursive: true, force: true })
+    await fs.rm(tmpDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 })
   })
 
   test('startLpihPolling continues despite a transient writeFile failure (catch swallows)', async () => {
@@ -988,7 +961,7 @@ describe('lpih — getDefaultLpihCachePath fallback paths', () => {
     // Let it tick a few times — failures are swallowed in the catch arm.
     await new Promise((resolve) => setTimeout(resolve, 50))
     dispose()
-    await fs.rm(tmpDir, { recursive: true, force: true })
+    await fs.rm(tmpDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 })
   })
 
   test('writeLpihCache cleans up tmp file on rename failure', async () => {
@@ -1011,7 +984,7 @@ describe('lpih — getDefaultLpihCachePath fallback paths', () => {
     const leakedTmp = entries.find((e) => e.includes('.tmp.'))
     expect(leakedTmp).toBeUndefined()
 
-    await fs.rm(tmpDir, { recursive: true, force: true })
+    await fs.rm(tmpDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 })
   })
 })
 

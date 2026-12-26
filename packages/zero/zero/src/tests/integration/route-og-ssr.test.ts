@@ -13,6 +13,7 @@ import { rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import sharp from 'sharp'
+import { allowSecondCopyOfRegistered } from '@pyreon/reactivity'
 import pyreon from '@pyreon/vite-plugin'
 import { build } from 'vite'
 import { testCacheDir } from '../vite-test-cache'
@@ -42,6 +43,7 @@ beforeAll(async () => {
   // the built bundle carries its own copy. Silence the dedup sentinel for
   // this deliberately-separate instance.
   process.env.PYREON_SINGLE_INSTANCE = 'silent'
+  allowSecondCopyOfRegistered({ rebind: true })
   const mod = (await import(pathToFileURL(join(DIST, 'server', 'entry-server.js')).href)) as {
     default: (req: Request) => Promise<Response>
   }

@@ -121,12 +121,10 @@ describe('locale and time zone: the behaviour @pyreon/format shipped, carried ov
     done()
   })
 
-  it('validates static tags and zones with [Pyreon] errors that say how to fix them', () => {
+  it('setLocale and setTimeZone reject a bad value with a [Pyreon] error that says how to fix it', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
 
-    expect(() => provideLocale('en_US')).toThrow(/\[Pyreon\] provideLocale\(\): "en_US" is not a valid BCP 47/)
     expect(() => setLocale('en_US')).toThrow(/\[Pyreon\] setLocale\(\)/)
-    expect(() => provideTimeZone('Nope/Zone')).toThrow(/\[Pyreon\] provideTimeZone\(\): .*IANA/)
     expect(() => setTimeZone('Nope/Zone')).toThrow(/\[Pyreon\] setTimeZone\(\)/)
     warn.mockRestore()
   })

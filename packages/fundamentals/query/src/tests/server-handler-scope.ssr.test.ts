@@ -371,7 +371,7 @@ describe('render APIs in an API route or middleware never inherit its state (G8,
   it.each(['renderToString', 'renderToStream'] as const)('%s for carol, inside admin’s request; two mails in one request', async (api) => {
     const render = async (to: string): Promise<string> => {
       if (api === 'renderToString') return renderToString(h(Mail, { to }))
-      return new Response(renderToStream(h(Mail, { to })).pipeThrough(new TextEncoderStream())).text()
+      return new Response(renderToStream(h(Mail, { to }))).text()
     }
     const mails: string[] = []
     const handler = createServer({

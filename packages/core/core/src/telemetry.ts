@@ -87,8 +87,8 @@ function activeRequest(): RequestGroup | undefined {
 
 /**
  * Register a global error handler. Called whenever a component throws in any
- * lifecycle phase, OR an effect throws in `@pyreon/reactivity`. Returns an
- * unregister function.
+ * lifecycle phase, or something that reads a signal (an effect, a DOM binding, a
+ * `subscribe()` listener) throws in an update. Returns an unregister function.
  *
  * On a server, a handler registered DURING a request (in middleware, a
  * component or a loader) belongs to that request: it receives only that
@@ -99,7 +99,7 @@ function activeRequest(): RequestGroup | undefined {
  * outside any request even when a request first loads it.
  *
  * Also installs a `globalThis.__pyreon_report_error__` bridge so the
- * reactivity package (which can't depend on core) can forward effect errors
+ * reactivity package (which can't depend on core) can forward such errors
  * into the same telemetry pipeline. Pre-fix the two surfaces were
  * disconnected — Sentry/Datadog wiring missed effect-thrown errors.
  */

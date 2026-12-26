@@ -1,10 +1,11 @@
 import type { ComponentFn, VNodeChild } from '@pyreon/core'
+import type { InferSearch, SearchReader } from '@pyreon/reactivity/internal'
 import type { LoaderKeys } from './query-read-keys'
 import type { ServerData } from './server-data'
 import type { RouterTabs } from './tabs'
 import type { LinkConfig } from './typed-routes'
 
-export type { ComponentFn }
+export type { ComponentFn, InferSearch, SearchReader }
 
 // ─── Path param extraction ────────────────────────────────────────────────────
 
@@ -92,10 +93,10 @@ export interface ResolvedRoute<
    */
   meta: Readonly<RouteMeta>
   /**
-   * Validated search params — populated when the matched route has `validateSearch`.
-   * Contains the typed result of `validateSearch(query)`. Use `useValidatedSearch()`
-   * to access this in components with full type inference.
-   * Empty object `{}` when no `validateSearch` is configured.
+   * The search of the address as the route's `search` reads it: typed and
+   * checked. A layout's and a page's `search` are merged, the page's keys over
+   * the layout's. Read it with `useSearch()` in a component. Empty when no
+   * route of the chain declares a `search`.
    */
   search?: Record<string, unknown> | undefined
   /** Middleware data attached during navigation (populated by middleware chain) */
@@ -123,6 +124,62 @@ export interface ResolvedRoute<
   _href?: string | undefined
   /** @internal Part of a fresh document's cold-start chain (the reload belt applies). */
   _coldStart?: boolean | undefined
+  /**
+   * @internal A guard's `notFound()` page (#5114): its state (the router's
+   * `_guardNotFound` once it commits). The data request compares its `at`
+   * with the server's.
+   */
+  _guard?: GuardNotFoundState | undefined
+}
+
+/**
+ * @internal How one guard step of a navigation ended. `threw.pos`: the step
+ * that threw (a guard's `notFound()` page is looked up above it, #5114): `~i`
+ * for record i's middleware, `i` for its `beforeEnter`, `matched.length + k`
+ * for a global guard after k others were asked; none for a `beforeLeave`.
+ * `threw.nth`: its place among the record's steps of that kind, so above 0 an
+ * earlier one ran.
+ */
+export type GuardStepOutcome =
+  | { action: 'continue' }
+  /** `by`: the guard that returned `false`, for messages. */
+  | { action: 'cancel'; by?: string | undefined }
+  | { action: 'redirect'; target: string }
+  | { action: 'threw'; error: unknown; pos?: number | undefined; nth?: number | undefined }
+
+/**
+ * @internal What `guardNotFoundPages()` needs of the navigation it serves.
+ * The router's own functions, so the page selection imports nothing at
+ * runtime (its browser chunk moves no shared module out of the entry).
+ */
+export interface GuardNotFoundHost {
+  /** The path the navigation was asked for, query included. */
+  readonly href: string
+  /** Run the global guards this navigation has not asked yet, for the page as `to`. */
+  runGlobals(to: ResolvedRoute, from: ResolvedRoute): Promise<GuardStepOutcome>
+  /** The not-found page for `to`, looked up for `guard.at` (`resolveLoaderNotFound`). */
+  page(to: ResolvedRoute, guard: GuardNotFoundState): ResolvedRoute
+  /** Run one guard for this navigation (a superseded navigation answers `cancel`). `pos`: see {@link GuardStepOutcome}. */
+  run(guard: NavigationGuard, to: ResolvedRoute, from: ResolvedRoute, pos: number): Promise<GuardStepOutcome>
+}
+
+/**
+ * The router's `guardNotFound` option, from `guardNotFoundPages()` (#5114):
+ * the not-found page for a navigation whose guard or route middleware threw
+ * `notFound()` (its guards approved), or how its guards ended instead.
+ */
+export type GuardNotFoundPages = (
+  host: GuardNotFoundHost,
+  to: ResolvedRoute,
+  from: ResolvedRoute,
+  threw: Extract<GuardStepOutcome, { action: 'threw' }>,
+) => Promise<ResolvedRoute | Exclude<GuardStepOutcome, { action: 'continue' }>>
+
+/** See `RouterInstance._guardNotFound`. */
+export interface GuardNotFoundState {
+  readonly path: string
+  /** The path the not-found page is looked up for (`resolveLoaderNotFound`'s `at`). */
+  readonly at: string
 }
 
 /** Internal: how the initial navigation's guard pipeline ended. */
@@ -178,92 +235,58 @@ export function isLazy(c: RouteComponent): c is LazyComponent {
 
 export type RouteComponent = ComponentFn | LazyComponent
 
-// ─── Lazy search validator ────────────────────────────────────────────────────
+// ─── Search ───────────────────────────────────────────────────────────────────
 
-/** A route's `validateSearch`: raw query in, typed search out. */
-export type SearchValidator = (raw: Record<string, string>) => Record<string, unknown>
-
-const LAZY_SEARCH: unique symbol = Symbol.for('pyreon.lazySearch') as never
-
-/** @internal The loading state of a {@link lazyValidateSearch} validator. */
-export interface LazySearchState {
-  /** Load the real validator (deduped); resolves once it is in place. */
-  load: () => Promise<void>
-  /** Whether the real validator is in place. */
-  ready: () => boolean
-  /** Put a validator in place directly (HMR: the edited module's export). */
-  set: (fn: SearchValidator) => void
+/**
+ * @internal What the router asks a route's `search`. The value brings the code
+ * ({@link defineSearch}), so the router does not import it. The answers are
+ * plain data: a build tool's own copy of the router reads them as well.
+ */
+export interface SearchCode {
+  /**
+   * `query` through the `search` of every one of `records`: a page's keys over
+   * its layout's. `{}` while one is not loaded, `null` when one refuses it.
+   */
+  read(records: readonly RouteRecord[], query: Record<string, string>): Record<string, unknown> | null
+  /**
+   * What `record`'s functions get of the page: its path, its params, and its
+   * checked `search`, no `query`. A route with a `search` has one door for what a visitor wrote, and
+   * its key covers all its loader reads.
+   */
+  address(
+    record: RouteRecord,
+    route: Pick<ResolvedRoute, 'path' | 'params' | 'query' | 'search'>,
+  ): Pick<AnyLoaderContext, 'path' | 'params' | 'query' | 'search'>
+  /** What `record` read, as the text of a cache key: equal searches give equal text. */
+  text(record: RouteRecord, route: Pick<ResolvedRoute, 'query' | 'search'>): string
+  /** The page shown in place of `route`, whose address a `search` of its chain refuses. */
+  page(route: ResolvedRoute, routes: RouteRecord[]): ResolvedRoute
+  /** Why `record` has no page at an address without parameters, `null` when it has one. */
+  problem(record: RouteRecord): string | null
+  /** Load the schema of a lazy one (deduped). `null` once it is in place. */
+  load: (() => Promise<void>) | null
+  /** Put the loaded value in place directly (HMR: the edited module's export). Lazy ones only. */
+  set?(loaded: unknown): void
 }
 
 /**
- * A `validateSearch` that lives in a module loaded on demand — the route's own
- * lazy chunk (#5085). The router resolves it in the ASYNC part of a navigation
- * (before middleware, guards and loaders run, before commit), in
- * `preloadComponents` (SSR, SSG, the hydrating client), when `RouterView`
- * loads the route's lazy component, and in `prefetchLoaderData`; from then on
- * it validates synchronously. Matching itself is synchronous, so a route
- * resolved BEFORE that (`router.resolve(path)`, a `<Link>` active check, a
- * `useRoute()` read in a component of ANOTHER, already-loaded route) carries
- * the RAW query as its `search`. A component of the route itself only renders
- * after its module is loaded, so it never observes the raw search. A plain
- * function `validateSearch` (any route record written by hand) is used as
- * is, fully synchronous. zero's file-system router emits this for a lazy page
- * that exports `validateSearch`.
- *
- * @example
- * { path: '/search', component: lazy(() => import('./search')),
- *   validateSearch: lazyValidateSearch(() => import('./search').then((m) => m.validateSearch)) }
+ * A route's `search`, as `defineSearch(schema)` and `lazySearch(load)` make it.
+ * It is a Standard Schema of the typed search `T`.
  */
-export function lazyValidateSearch(load: () => Promise<SearchValidator>): SearchValidator {
-  let real: SearchValidator | null = null
-  let pending: Promise<void> | null = null
-  // Bumped by `set` (HMR): a load that started before it must not overwrite it.
-  let version = 0
-  const validator = ((raw: Record<string, string>) => (real ? real(raw) : { ...raw })) as SearchValidator & {
-    [LAZY_SEARCH]: LazySearchState
+export interface RouteSearch<T = unknown> {
+  readonly '~standard': {
+    readonly version: 1
+    readonly vendor: string
+    readonly validate: (value: unknown) => unknown
+    readonly types?: { readonly input: unknown; readonly output: T } | undefined
   }
-  validator[LAZY_SEARCH] = {
-    load: () => {
-      const started = version
-
-      return (pending ??= load().then(
-        (fn) => {
-          if (version === started) real = fn
-        },
-        (err: unknown) => {
-          // A failed chunk can be retried by the next navigation.
-          pending = null
-          throw err
-        },
-      ))
-    },
-    ready: () => real !== null,
-    set: (fn) => {
-      version++
-      real = fn
-    },
-  }
-
-  return validator
+  /** @internal */
+  readonly _defineSearch: SearchCode
 }
 
-/** @internal The lazy-validator state of a record's `validateSearch`, if it is one. */
-export function _lazySearchState(record: RouteRecord): LazySearchState | undefined {
-  return (record.validateSearch as { [LAZY_SEARCH]?: LazySearchState } | undefined)?.[LAZY_SEARCH]
-}
-
-/** @internal The not-yet-loaded lazy validators of a matched chain, with their records. */
-export function _pendingSearchValidators(
-  matched: readonly RouteRecord[],
-): Array<{ record: RouteRecord; state: LazySearchState }> {
-  const out: Array<{ record: RouteRecord; state: LazySearchState }> = []
-  for (const record of matched) {
-    const state = _lazySearchState(record)
-    if (state !== undefined && !state.ready()) out.push({ record, state })
-  }
-
-  return out
-}
+/** @internal The records of a matched chain whose lazy `search` is not loaded. */
+export const _pendingSearches = (matched: readonly RouteRecord[]): RouteRecord[] =>
+  matched.filter((record) => record.search?._defineSearch.load)
 
 // ─── Navigation guard ─────────────────────────────────────────────────────────
 
@@ -271,7 +294,10 @@ export type NavigationGuardResult = boolean | string | undefined
 
 /**
  * A route guard (`beforeEnter`, `beforeEach`). Returns `true` / `undefined`
- * to allow, `false` to cancel, or a path to redirect.
+ * to allow, `false` to cancel, or a path to redirect. Any other value (`null`,
+ * an object) cancels and is reported through `onError`, with a warning in
+ * development. A leave guard (`beforeLeave`, `onBeforeRouteLeave`) decides
+ * nothing about access: there any other value allows, with the warning.
  *
  * It runs on the SERVER too: for a deep link's render and for the data
  * request of every client navigation to a route with a `serverLoader`. Its
@@ -296,7 +322,7 @@ export type NavigationGuard = (
  *   - `'cancelled'`  — a blocker / guard / middleware / the redirect-depth
  *     cap refused it; the current route is unchanged;
  *   - `'superseded'` — a newer navigation started while this one was in
- *     flight and won; this one never committed.
+ *     flight and won, or the router was destroyed; this one never committed.
  *
  * Mirrors Vue Router's navigation-failure detection in a value-first shape:
  * `if (await router.push('/checkout') !== 'committed') { … }`. Callers that
@@ -352,6 +378,7 @@ export interface RouteMiddlewareContext {
  * - Return nothing/undefined to continue
  * - Return `false` to cancel navigation
  * - Return a string to redirect
+ * - Any other value cancels and is reported through `onError` (`true` continues)
  */
 export type RouteMiddleware = (
   ctx: RouteMiddlewareContext,
@@ -367,7 +394,7 @@ export type BlockerFn = (to: ResolvedRoute, from: ResolvedRoute) => boolean | Pr
 
 export interface Blocker {
   /** Unregister this blocker so future navigations proceed freely. Idempotent. */
-  remove(): void
+  dispose(): void
 }
 
 export interface BlockerOptions {
@@ -387,9 +414,31 @@ export interface BlockerOptions {
 
 // ─── Route loaders ────────────────────────────────────────────────────────────
 
-export interface LoaderContext {
+/** What every loader gets, whatever the route declares. */
+export interface LoaderContextBase {
+  /**
+   * The path of the page this loader runs for: the navigation's target, without
+   * the `base`, the query string or the hash. The same value a guard sees as
+   * `to.path`.
+   *
+   * Take everything that depends on the URL from the context, never from a
+   * hook or `location`: in the browser the previous page is still on screen
+   * while a loader runs, and no context survives an `await`.
+   *
+   * Reading it makes the page's path part of the loader's cache key, so a
+   * LAYOUT loader that reads it runs again on every page below the layout.
+   * Give that route a `loaderKey` when it needs only a part of the path.
+   *
+   * @example
+   * // with zero({ i18n }): the locale of the page being loaded
+   * loader: async ({ path }) => {
+   *   await i18n.loadNamespace('shop', extractLocaleFromPath(path).locale)
+   *
+   *   return null
+   * }
+   */
+  path: string
   params: Record<string, string>
-  query: Record<string, string>
   /** Aborted when a newer navigation supersedes this one */
   signal: AbortSignal
   /**
@@ -411,7 +460,7 @@ export interface LoaderContext {
    * shared-cache permission and ISR neither stores nor serves the page,
    * because the loader's result can depend on what this visitor sent (even a
    * read of `request.url` counts). A loader that never reads it leaves the
-   * page cacheable: read `params` / `query` for the URL, and decide
+   * page cacheable: read `params` and `query` (or `search`) for the URL, and decide
    * visitor-dependent redirects in route middleware (in `@pyreon/zero` it
    * runs in front of the ISR cache, for every request).
    *
@@ -423,7 +472,7 @@ export interface LoaderContext {
    * @example
    * loader: ({ request }) => {
    *   const cookie = request?.headers.get('cookie') ?? ''
-   *   const sid = cookie.match(/sid=([^;]+)/)?.[1]
+   *   const sid = cookie.match(/(?:^|; ?)sid=([^;]+)/)?.[1]
    *   if (!sid) redirect('/login')
    *   return { sid }
    * }
@@ -431,7 +480,29 @@ export interface LoaderContext {
   request?: Request
 }
 
-export type RouteLoaderFn = (ctx: LoaderContext) => Promise<unknown>
+/**
+ * A loader's context. A route that declares a `search` gives its loader
+ * `search`, the checked and typed one, and no `query`: `LoaderContext<typeof
+ * search>`. Any other route gives `query`, the text of the address.
+ *
+ * @example
+ * export const search = defineSearch(s.object({ page: s.coerce.number().int().min(1).default(1) }))
+ * // `ctx`, not `{ search }`: TypeScript reads `typeof search` as the parameter of that name.
+ * export const loader = (ctx: LoaderContext<typeof search>) => listOrders(ctx.search.page)
+ */
+export type LoaderContext<S = undefined> = LoaderContextBase &
+  ([S] extends [undefined]
+    ? { query: Record<string, string> }
+    : { search: InferSearch<S> })
+
+/**
+ * The context a route record's functions are checked against: `search` is
+ * `never` because its type is the route's own, so annotate the parameter with
+ * `LoaderContext<typeof search>` to read it.
+ */
+export type AnyLoaderContext = LoaderContext & { search: never }
+
+export type RouteLoaderFn = (ctx: AnyLoaderContext) => Promise<unknown>
 
 /**
  * Derive a loader's RESOLVED data type from the loader function itself —
@@ -471,7 +542,7 @@ export interface RouteRecord<TPath extends string = string> {
   redirect?: string | ((to: ResolvedRoute) => string)
   /** Guard(s) run only for this route, before global beforeEach guards */
   beforeEnter?: NavigationGuard | NavigationGuard[]
-  /** Guard(s) run before leaving this route. Return false to cancel. */
+  /** Guard(s) run before leaving this route. Return false to cancel, a path to redirect. */
   beforeLeave?: NavigationGuard | NavigationGuard[]
   /**
    * Alternative path(s) for this route. Alias paths render the same component
@@ -506,6 +577,28 @@ export interface RouteRecord<TPath extends string = string> {
    */
   hasServerLoader?: boolean
   /**
+   * Marker that a server runs middleware for this record (zero's
+   * `export const middleware` in a route file). A navigation in the browser
+   * then asks the data endpoint before it shows the page, in the one request
+   * it also uses for server loaders, so a refusal or a redirect of the
+   * middleware counts there as on a page load. Needs `serverData`.
+   */
+  hasServerMiddleware?: boolean
+  /**
+   * Let a link prefetch (`<Link prefetch>`, `prefetchLoaderData`) run
+   * this record's `loader` ahead of a navigation. Default: off: a prefetch
+   * warms the route's code and never runs a loader on its own authority.
+   *
+   * Setting it is your statement that the loader is safe to run for a visitor
+   * who may never navigate here, including one this route's guards or
+   * middleware would refuse: a prefetch runs no guard (guards have side
+   * effects and redirect, so they cannot run on a hover). The loader must be
+   * idempotent, change nothing, and get its data from a source that checks
+   * access itself. Only `loader` is prefetched; a server loader
+   * (`hasServerLoader`) never is.
+   */
+  prefetchLoader?: boolean
+  /**
    * When true, the router shows cached loader data immediately (stale) and
    * revalidates in the background. The component re-renders once fresh data arrives.
    * Only applies when navigating to a route that already has cached loader data.
@@ -513,13 +606,18 @@ export interface RouteRecord<TPath extends string = string> {
   staleWhileRevalidate?: boolean
   /**
    * Cache key function for loader data. Returns a string key derived from
-   * route params/query. When the key matches cached data, the loader is
+   * route params/query. A key belongs to its loader function: two different
+   * loaders with the same key each keep their own data. When the key matches cached data, the loader is
    * skipped (cache hit). Default: path + params + the values of the query
    * parameters the loader READ on its last run (`ctx.query` records them;
    * enumerating it counts as reading all of them), so a loader that reads no
    * parameter is not re-run by a query-only navigation and unrelated
    * parameters (`utm_source`) do not refetch. Read the query through
-   * `ctx.query` (not `location`), or set a `loaderKey`. It also decides when `RouterView` remounts the page: a
+   * `ctx.query` (not `location`), or set a `loaderKey`. A route that declares
+   * a `search` is keyed on path + params + its checked search. Either key has
+   * the page's path in it when the loader reads `ctx.path`. A `loaderKey` of
+   * its own gets what the loader gets of the page: `path`, `params`, and
+   * `search`, or `query` without one. The key also decides when `RouterView` remounts the page: a
    * different `loaderKey` remounts it, while under the default key a
    * query-only navigation keeps the page mounted and the new data arrives
    * through `useLoaderData()`.
@@ -529,7 +627,7 @@ export interface RouteRecord<TPath extends string = string> {
    * loaderKey: ({ params }) => `user-${params.id}`
    * ```
    */
-  loaderKey?: (ctx: Pick<LoaderContext, 'params' | 'query'>) => string
+  loaderKey?: (ctx: Pick<AnyLoaderContext, 'path' | 'params' | 'query' | 'search'>) => string
   /**
    * Time in ms to keep cached loader data before garbage collection.
    * Default: 300000 (5 minutes). Set to 0 to disable caching.
@@ -560,31 +658,24 @@ export interface RouteRecord<TPath extends string = string> {
   /** Minimum display time in ms for pendingComponent once shown (default: 200). Prevents flicker. */
   pendingMinMs?: number
   /**
-   * Validate and transform raw query string parameters into typed values.
-   * Receives the raw `Record<string, string>` from the URL and returns
-   * a typed object. The validated result is available via `useValidatedSearch()`.
+   * The typed search of this route: `defineSearch` of a synchronous Standard
+   * Schema or of a function. It is read before middleware, guards, the loader
+   * and the component; they never see the text of the address.
    *
-   * Accepts any function — use Zod `.parse`, Valibot, or a plain function:
+   * A value it refuses counts as absent: that key is left out and the search
+   * is read once more, so `?page=abc` is the page of the default. When it
+   * refuses the search even then, a required key is missing: the address names
+   * no page, and the not-found page renders (status 404 on a server).
    *
    * @example
    * ```ts
-   * // Plain function:
-   * validateSearch: (raw) => ({
-   *   page: Number(raw.page) || 1,
-   *   q: raw.q ?? '',
-   * })
+   * search: defineSearch(z.object({ page: z.coerce.number().int().min(1).default(1), q: z.string().default('') }))
    *
-   * // With Zod:
-   * validateSearch: z.object({
-   *   page: z.coerce.number().default(1),
-   *   q: z.string().default(''),
-   * }).parse
+   * // or a function
+   * search: defineSearch((raw) => ({ page: Number(raw.page) || 1, q: raw.q ?? '' }))
    * ```
-   *
-   * A validator in a lazily loaded module: `lazyValidateSearch(() => import(…))`
-   * (resolved during the navigation; see {@link lazyValidateSearch}).
    */
-  validateSearch?: SearchValidator
+  search?: RouteSearch
   /**
    * The server-data client for a record with `hasServerLoader` (see
    * `serverData()`); zero's generated routes set it. A router option of the
@@ -626,7 +717,7 @@ export interface RouterOptions {
    *     embedded in a page that already has one (a live demo, a widget, a test
    *     harness) and works with no `window` at all. `push` / `replace` /
    *     `back` / `forward` / `go` run the full navigation pipeline against the
-   *     stack. `<RouterLink>` renders the plain route path as its `href`
+   *     stack. `<Link>` renders the plain route path as its `href`
    *     (there is no real URL to open in a new tab). Scroll is managed only
    *     when `scrollBehavior` is set, View Transitions are not used, and an
    *     external `redirect('https://…')` resolves `'cancelled'` instead of
@@ -672,6 +763,23 @@ export interface RouterOptions {
    */
   loaderKeys?: LoaderKeys
   /**
+   * `guardNotFoundPages()`: a guard's or route middleware's `notFound()`
+   * renders the app's not-found page above the record that denied (#5114).
+   * Without it the navigation keeps the bare outcome (the server's bare 404,
+   * a cancelled client navigation), and the bundle does not carry the
+   * selection. A denied navigation is one run: no guard or middleware runs
+   * twice, and the page renders only if nothing ran before the denial but the
+   * steps of the page's own layouts: what another step or global guard
+   * loaded could be in the page, so the denial stays bare. What the denying
+   * step itself wrote is part of the page (decide before you write protected
+   * data). A server host answers the page `private, no-store`.
+   * `@pyreon/server` and zero pass it to their server and browser routers;
+   * a hand-built setup passes it on both sides. A browser router without it
+   * still hydrates a page the server sent. SSG does not pass it (a
+   * guard-denied path is not prerendered).
+   */
+  guardNotFound?: GuardNotFoundPages | undefined
+  /**
    * Base path for the application. Used when deploying to a sub-path
    * (e.g. `"/app"` for `https://example.com/app/`).
    * Only applies in history mode. Must start with `/`.
@@ -712,6 +820,9 @@ export interface RouterOptions {
    * Called when a route loader throws. If not provided, errors are logged
    * and the navigation continues with `undefined` data for the failed loader.
    * Return `false` to cancel the navigation.
+   *
+   * Also called when a guard or route middleware throws or returns a value
+   * that is not an answer; that navigation is cancelled either way.
    */
   onError?: (err: unknown, route: ResolvedRoute) => undefined | false
   /**
@@ -728,7 +839,7 @@ export interface RouterOptions {
    */
   trailingSlash?: 'strip' | 'add' | 'ignore'
   /**
-   * `<RouterLink>` external-link behaviour (same-origin-absolute policy,
+   * `<Link>` external-link behaviour (same-origin-absolute policy,
    * new-tab, and `rel`). See {@link LinkConfig}.
    */
   links?: LinkConfig
@@ -847,11 +958,11 @@ export interface Router<TNames extends string = string> {
   /** Current resolved route (reactive signal) */
   readonly currentRoute: () => ResolvedRoute
   /** True while a navigation (guards + loaders) is in flight */
-  readonly loading: () => boolean
+  readonly pending: () => boolean
   /**
    * Promise that resolves once the initial navigation is complete.
    * Useful for SSR and for delaying rendering until the first route is resolved.
-   * It never rejects: a FAILED initial navigation (a lazy `validateSearch`
+   * It never rejects: a FAILED initial navigation (a lazy `search`
    * that cannot load) resolves it too, reports through `onError`, and
    * `RouterView` renders the route's `errorComponent` (else a default alert).
    */
@@ -878,8 +989,9 @@ export interface Router<TNames extends string = string> {
   /**
    * Invalidate cached loader data. Forces loaders to re-run on next navigation.
    * - No args: invalidate ALL cached loader data
-   * - String: invalidate by cache key (as returned by `loaderKey`)
-   * - Function: invalidate entries where the predicate returns true
+   * - String: invalidate by cache key (as returned by `loaderKey`), for every loader that uses it
+   * - Function: invalidate entries where the predicate returns true. It also
+   *   sees the keys of loaders that are running, and may see a key twice
    *
    * To refresh the CURRENT route's data in place (mutation-then-refresh
    * flows), use {@link revalidate} instead — `invalidateLoader` only takes
@@ -898,7 +1010,9 @@ export interface Router<TNames extends string = string> {
    *   background per their contract);
    * - a loader that throws `redirect()` navigates (replace semantics);
    * - a real navigation starting mid-revalidate supersedes it (the fresh
-   *   navigation's loaders win — no torn state).
+   *   navigation's loaders win — no torn state);
+   * - before the first navigation's guards have passed it runs no `loader`:
+   *   `await router.isReady()` first.
    *
    * @example
    * await api.deletePost(id)
@@ -928,7 +1042,7 @@ export interface Router<TNames extends string = string> {
    * `@pyreon/primitives` calls this for each panel; app code rarely needs it.
    */
   withTab(name: string, render: () => VNodeChild): VNodeChild
-  /** Remove all event listeners, clear caches, and abort in-flight navigations. */
+  /** Remove all event listeners, clear caches, and abort in-flight navigations. Guards and hooks stay. */
   destroy(): void
 }
 
@@ -950,8 +1064,16 @@ export interface RouterInstance extends Router {
   _routeAtPath: () => ResolvedRoute
   _currentRoute: Computed<ResolvedRoute>
   _componentCache: SizedMap<RouteRecord, ComponentFn>
-  /** Navigations in flight (`loading()`): a balanced counter, never a re-render trigger. */
+  /** Navigations in flight (`pending()`): a balanced counter, never a re-render trigger. */
   _loadingSignal: Signal<number>
+  /** The number of the newest navigation while it is under way, else 0 (a URL cell waits for it). */
+  _busy: () => number
+  /**
+   * The target of the last navigation that started, `null` before one did. On a
+   * server the request redirects there when a guard called `push()`; after a
+   * reset that failed that address is loaded as a document.
+   */
+  _lastNavPath: string | null
   /**
    * Bumped when the component cache changes outside a navigation: a lazy
    * route component resolved (or failed for good) in RouterView, or an HMR
@@ -960,7 +1082,8 @@ export interface RouterInstance extends Router {
    */
   _viewTick: Signal<number>
   _resolve(rawPath: string): ResolvedRoute
-  _scrollPositions: Map<string, number>
+  /** Where each path was scrolled to (`ScrollManager`). */
+  _scrollPositions: SizedMap<string, number>
   _scrollBehavior: RouterOptions['scrollBehavior']
   _onError: RouterOptions['onError']
   /**
@@ -992,24 +1115,24 @@ export interface RouterInstance extends Router {
   /**
    * The exact data identity of `record` for `route`: path + params + the whole
    * sorted query (not the cache key, which covers only the parameters the
-   * loader read; #5089). RouterView shows stored data only while it was loaded
+   * loader read; #5089), and the path when the loader reads it. RouterView shows stored data only while it was loaded
    * for the route on screen.
    */
-  _loaderKeyOf: (record: RouteRecord, route: Pick<ResolvedRoute, 'params' | 'query'>) => string
+  _loaderKeyOf: (record: RouteRecord, route: Pick<ResolvedRoute, 'path' | 'params' | 'query'>) => string
   /**
    * The key RouterView remounts a page on: its `loaderKey`, else path + params
    * — never the search, so a query-only navigation keeps the page mounted and
    * its new data arrives in place (#4814). A different key is a different
    * resource.
    */
-  _loaderMountKeyOf: (record: RouteRecord, route: Pick<ResolvedRoute, 'params' | 'query'>) => string
-  /** Load the matched chain's lazy `validateSearch` resolvers; `null` when none is pending. */
-  _resolveValidators: (matched: readonly RouteRecord[]) => Promise<void> | null
+  _loaderMountKeyOf: (record: RouteRecord, route: Pick<ResolvedRoute, 'path' | 'params' | 'query' | 'search'>) => string
+  /** Load the matched chain's lazy `search` schemas; `null` when none is pending. */
+  _loadSearches: (matched: readonly RouteRecord[]) => Promise<void> | null
   /** Reload the document once for a stale chunk (per-tab belt); `false` when it already did. */
   _reloadForStaleChunk: (path: string) => boolean
-  /** Why the initial navigation failed, if it did (RouterView shows an error state). */
-  _initialError: Signal<{ error: unknown } | null>
-  /** AbortController for the in-flight loader batch — aborted when a newer navigation starts */
+  /** Why the first navigation failed, if it did: RouterView shows the error state of the route at `path`, else at the current one. */
+  _initialError: Signal<{ error: unknown; path?: string } | null>
+  /** AbortController for the loaders of the page, also of its refreshes — aborted when a newer navigation reaches its own */
   _abortController: AbortController | null
   /** Registered navigation blockers */
   _blockers: Set<BlockerFn>
@@ -1033,19 +1156,49 @@ export interface RouterInstance extends Router {
    * redirect to that navigation's target.
    */
   _approveInitial: (path: string, fromPath?: string) => Promise<boolean>
-  /** Whether `path` is the router's initial path (the `url` it was created at), compared canonically. */
-  _isInitialPath: (path: string) => boolean
+  /** Whether `path` is the URL the router is at: path and query, compared canonically; the hash aside. */
+  _isOwnUrl: (path: string) => boolean
+  /**
+   * Did the guards approve exactly this URL (path and query)? The one rule for
+   * running a loader outside a navigation; `prefetchLoader` is the only other
+   * way. Ask at the moment the loader starts: a navigation may have moved on.
+   */
+  _loadersApproved: (path: string) => boolean
   /**
    * `true` while the initial navigation's guards are pending, or after they
    * cancelled / redirected it on the server. `RouterView` renders nothing
    * while it is set, so a guarded deep link never shows its content first.
    */
   _initialGate: Signal<boolean>
+  /** End the turn of everything in flight (`destroy()`, `resetScope()`): from here on it writes, commits and reports nothing. */
+  _cancel(): void
+  /**
+   * Load the page at the current path in the state of the first load, its error
+   * page included: for `resetScope()`, which took it away, and for `_enter()`.
+   * Never rejects.
+   */
+  _visit(): Promise<NavigationResult>
+  /**
+   * A provider shows the router again after `destroy()`: load its page, unless
+   * a navigation has or does. While a reset runs, that waits for its end like
+   * every navigation.
+   */
+  _enter(): void
+  /** Set while nothing is shown (after `resetScope()`, or by `_enter()`): called when a navigation has ended and none runs. */
+  _onIdle?: (() => void) | undefined
+  /** How many `<RouterProvider>` show this router: the last one that leaves destroys it. */
+  _providers: number
+  /** `destroy()` ran, and no provider shows this router since. */
+  _destroyed?: boolean
   /** Resolves the isReady() promise after initial navigation completes */
   _readyResolve: (() => void) | null
   /** The isReady() promise instance */
   _readyPromise: Promise<void>
-  /** Timestamp when the current navigation started — used for pendingMs timing */
+  /**
+   * When the last navigation started. `resetScope()` sets it to `0` until the
+   * next one does: meanwhile, where a step of an ended navigation says to go is
+   * followed (`1`: not, since no provider shows the router).
+   */
   _navigationStartTime: number
   /**
    * Middleware data of the last COMMITTED navigation. `runMiddleware`
@@ -1066,7 +1219,15 @@ export interface RouterInstance extends Router {
    * navigation overwrites it.
    */
   _loaderNotFound: Signal<string | null>
-  /** Key-based loader cache: cacheKey → { data, timestamp } */
+  /**
+   * Guard-not-found state (#5114): the path whose guard or route middleware
+   * threw `notFound()`, and the path its not-found page is looked up for (on
+   * a server render it reaches the browser in the loader-data blob). Set
+   * together with `_loaderNotFound` (which readers track); the next committed
+   * navigation replaces it.
+   */
+  _guardNotFound?: GuardNotFoundState | undefined
+  /** Loader cache: `<loader id>:<cache key>` → { data, timestamp }. Each loader function has its own entries. */
   _loaderCache: SizedMap<string, { data: unknown; timestamp: number }>
   /**
    * Run a record's loader through the router's cache + in-flight dedup
@@ -1077,16 +1238,20 @@ export interface RouterInstance extends Router {
    * of double-fetching (pre-fix prefetch called `record.loader()` raw,
    * bypassing `_loaderCache` and `_loaderInflight` entirely).
    */
-  _executeLoader(record: RouteRecord, ctx: LoaderContext, route: Pick<ResolvedRoute, 'params' | 'query'>): Promise<unknown>
+  _executeLoader(record: RouteRecord, ctx: AnyLoaderContext, route: Pick<ResolvedRoute, 'path' | 'params' | 'query' | 'search'>): Promise<unknown>
   /**
-   * In-flight loader dedup: cacheKey → { promise, signal }.
+   * In-flight loader dedup: `<loader id>:<key>` → the run, with the record and
+   * the page it is for (its key changes when the loader first reads `path`).
    * Tracking the signal lets dedup skip an in-flight entry whose signal is
    * already aborted — otherwise nav-2 would inherit nav-1's aborted promise
    * (`router.push` aborts the previous nav's controller before starting the
    * next, so back-to-back nav to the same path could resolve nav-2 against
    * nav-1's aborted fetch).
    */
-  _loaderInflight: Map<string, { promise: Promise<unknown>; signal: AbortSignal }>
+  _loaderInflight: Map<
+    string,
+    { promise: Promise<unknown>; signal: AbortSignal; record: RouteRecord; route: Pick<ResolvedRoute, 'path' | 'params' | 'query' | 'search'> }
+  >
   /**
    * Dev-only HMR coordinator. Given a hot-updated module's id and the FRESH
    * module namespace Vite handed `import.meta.hot.accept`, swaps the new

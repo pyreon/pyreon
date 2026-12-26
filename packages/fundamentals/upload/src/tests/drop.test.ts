@@ -65,21 +65,27 @@ describe('useFilePicker', () => {
 })
 
 describe('useFileDrop', () => {
-  it('counts enter and leave across child elements so it does not flicker', () => {
+  it('follows enter and leave across child elements so it does not flicker', () => {
     const d = useFileDrop()
     const p = d.dropProps as Record<string, (e: DragEvent) => void>
     const over: boolean[] = []
     const stop = effect(() => { over.push(d.isOver()) })
-    const ev = () => dragEvent(types('Files'))
+    const zone = new EventTarget()
+    const child = new EventTarget()
+    const at = (target: EventTarget) => Object.assign(dragEvent(types('Files')), { target })
 
-    p.onDragEnter!(ev())
-    p.onDragEnter!(ev())
-    p.onDragLeave!(ev())
+    // A browser enters the next element before it leaves the last one.
+    p.onDragEnter!(at(zone))
+    p.onDragEnter!(at(child))
+    p.onDragLeave!(at(zone))
     expect(d.isOver()).toBe(true)
-    p.onDragLeave!(ev())
+    p.onDragEnter!(at(zone))
+    p.onDragLeave!(at(child))
+    expect(d.isOver()).toBe(true)
+    p.onDragLeave!(at(zone))
     expect(d.isOver()).toBe(false)
     expect(over).toEqual([false, true, false])
-    p.onDragLeave!(ev())
+    p.onDragLeave!(at(zone))
     expect(d.isOver()).toBe(false)
     stop.dispose()
   })

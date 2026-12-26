@@ -34,7 +34,8 @@
  *   8. a public entry of a published package exports a `_`-prefixed runtime
  *      name that is not compiler ABI (`COMPILER_ABI`). Test-reset helpers and
  *      cross-package internals belong on the package's `./internal` subpath
- *      (`./internal-server` for Node-only ones; `@pyreon/core/compat` for the
+ *      (`./internal-server` for Node-only ones, `./internal-shared` of
+ *      `@pyreon/server` for its node-free ones; `@pyreon/core/compat` for the
  *      compat layers' plumbing), which carries no semver promise. A
  *      `COMPILER_ABI` name its entry no longer exports fails too, so the list
  *      cannot outlive the helpers it names;
@@ -48,8 +49,8 @@
  *      package's own entries are checked) and computed or object-literal
  *      re-wrapping (`export const api = { seam }`);
  *  10. a package's shipped source imports another package's internal subpath
- *      (`./internal`, `./internal-server`, `@pyreon/core/compat`) while its
- *      `package.json` declares that package with a non-exact range. Internals
+ *      (`./internal`, `./internal-server`, `./internal-shared`,
+ *      `@pyreon/core/compat`) while its `package.json` declares that package with a non-exact range. Internals
  *      change in any release, so the edge must be `workspace:*` (published as
  *      the exact version);
  *   7. a PRIVATE package (`"private": true`, e.g. `@pyreon/test-utils`)
@@ -408,19 +409,23 @@ export function metaFailures(metaSource: string, fields: Map<string, StabilityFi
  * other `_` export is internal and lives on an internal subpath.
  */
 export const COMPILER_ABI: Record<string, readonly string[]> = {
-  '@pyreon/core': ['_fuse', '_lc', '_pk', '_pp', '_rp', '_rpd', '_slot', '_wrapSpread'],
+  '@pyreon/core': ['_fuse', '_pk', '_pp', '_rp', '_rpd', '_slot', '_wrapSpread'],
   '@pyreon/reactivity': ['_bind'],
   '@pyreon/runtime-dom': [
+    '_afterContent',
     '_applyProps',
     '_bindDirect',
     '_bindProp',
     '_bindSpread',
     '_bindText',
     '_cond',
+    '_customSpread',
     '_dispose2',
     '_dispose3',
     '_dispose4',
     '_disposeN',
+    '_lateNode',
+    '_liveSpread',
     '_mountChild',
     '_mountSlot',
     '_ref',
@@ -428,7 +433,7 @@ export const COMPILER_ABI: Record<string, readonly string[]> = {
     '_rsCollapseDyn',
     '_rsCollapseDynH',
     '_rsCollapseH',
-    '_selectWait',
+    '_selectWait', // Modules compiled before 0.60; the compiler now emits `trackSelectOptions`.
     '_setAttr',
     '_setAttrStatic',
     '_setChild',
@@ -463,7 +468,7 @@ export const COMPILER_ABI: Record<string, readonly string[]> = {
 
 /** Entries that hold internals by design: no semver promise, `_` names allowed. */
 export function isInternalEntry(pkg: string, subpath: string): boolean {
-  return /^\.\/internal(?:-server)?$/.test(subpath) || (pkg === '@pyreon/core' && subpath === './compat')
+  return /^\.\/internal(?:-server|-shared)?$/.test(subpath) || (pkg === '@pyreon/core' && subpath === './compat')
 }
 
 const ENTRY_EXTS = ['.ts', '.tsx', '.mts', '/index.ts', '/index.tsx']
@@ -707,7 +712,7 @@ export function internalTagFailures(
   return failures
 }
 
-const INTERNAL_IMPORT_RE = /(?:from\s*|import\s*\(?\s*)['"](@pyreon\/[a-z0-9-]+)\/(internal|internal-server|compat)['"]/g
+const INTERNAL_IMPORT_RE = /(?:from\s*|import\s*\(?\s*)['"](@pyreon\/[a-z0-9-]+)\/(internal|internal-server|internal-shared|compat)['"]/g
 
 /** An exact published range: `workspace:*` (published as `X.Y.Z`) or a bare `X.Y.Z`. */
 export function isExactRange(range: string): boolean {
@@ -716,8 +721,8 @@ export function isExactRange(range: string): boolean {
 
 /**
  * Rule 10: lockstep pins. A package whose shipped source imports another
- * package's internal subpath (`./internal`, `./internal-server`, or
- * `@pyreon/core/compat`) relies on that package's internals, which change in
+ * package's internal subpath (`./internal`, `./internal-server`,
+ * `./internal-shared`, or `@pyreon/core/compat`) relies on that package's internals, which change in
  * any release. It must declare the target in `dependencies` or
  * `peerDependencies` with an EXACT range (`workspace:*`, which publishes as
  * `X.Y.Z`), so an install can never pair it with another version.

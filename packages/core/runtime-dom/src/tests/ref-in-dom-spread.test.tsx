@@ -22,15 +22,15 @@
  */
 import { transformJSX } from '@pyreon/compiler'
 import { transformSync } from 'esbuild'
-import { Fragment, h, _rp, _rpd, cx, makeReactiveProps } from '@pyreon/core'
+import { Fragment, h, _rp, _rpd, cx, makeReactiveProps, _wrapSpread } from '@pyreon/core'
 import { _bind, signal } from '@pyreon/reactivity'
 import { describe, expect, it } from 'vitest'
 import { _tpl, _bindText, _bindProp, _bindDirect, _mountSlot, _setChild, _setChildAt } from '../template'
 import { _dispose2, _dispose3, _dispose4, _disposeN } from '../dispose-helpers'
-import { _applyProps, _bindSpread, _setAttr, _setStyle, _setStyleOnce, bindPolymorphicText, mount, mountChild} from '../index'
+import { _applyProps, _liveSpread, _setAttr, _setStyle, _setStyleOnce, bindPolymorphicText, mount, mountChild} from '../index'
 
 const RUNTIME_DEPS = {
-  _tpl, _dispose2, _dispose3, _dispose4, _disposeN, _bind, _bindText, _bindProp, _bindDirect, _applyProps, _bindSpread, _setStyle, _setStyleOnce, _setAttr,
+  _tpl, _dispose2, _dispose3, _dispose4, _disposeN, _bind, _bindText, _bindProp, _bindDirect, _applyProps, _liveSpread, _wrapSpread, _setStyle, _setStyleOnce, _setAttr,
   _mountSlot, _setChild, _setChildAt, bindPolymorphicText, _rp, _cx: cx,
   h, Fragment, signal, document,
 } as const
@@ -142,8 +142,7 @@ describe('#ref-in-dom-spread — spread ref on a bare element is wired (compiled
     // `{...(cond ? obj : null)}` and `{...(x ?? undefined)}` are legal JSX.
     // `applyProps(el, null)` is a no-op, but reading `.ref` off null threw
     // `Cannot read properties of null (reading 'ref')` — crashing the whole
-    // component. Both the static (`{...maybe}`) and dynamic (`{...make()}`)
-    // paths route through `applyPropsWithRef`, so the null guard covers both.
+    // component. A plain source (`{...maybe}`) and a call (`{...pick()}`) alike.
     const staticApp = compileApp(`const App = () => <div {...maybe} class="ns">x</div>`, {
       maybe: null,
     })
@@ -169,21 +168,19 @@ describe('#ref-in-dom-spread — spread ref on a bare element is wired (compiled
     container.remove()
   })
 
-  it('CALL spread — _bindSpread disposes the per-run bindings + ref on unmount', () => {
+  it('CALL spread — _liveSpread disposes its binding + ref on unmount', () => {
     const label = signal('x')
     let refEl: Element | null = 'unset' as never
-    // A call spread (`{...make()}`) routes through `_bindSpread`, which
-    // owns the per-run subscriptions and ref cleanup.
+    // A call spread (`{...make()}`) hands the element to `_liveSpread`, which
+    // owns the subscriptions and the ref.
     const make = () => makeReactiveProps({
       'data-label': _rp(() => label()),
       ref: (el: Element | null) => {
         refEl = el
       },
     })
-    // A static attribute AFTER a spread deliberately bails to h(). Keep it
-    // before the spread so this fixture exercises the compiler's bind helper.
     const source = `const App = () => <div class="cs" {...make()}>x</div>`
-    expect(transformJSX(source, 'test.tsx').code).toContain('_bindSpread(')
+    expect(transformJSX(source, 'test.tsx').code).toContain('_liveSpread(')
     const App = compileApp(source, { make })
     const container = document.createElement('div')
     document.body.appendChild(container)
@@ -191,7 +188,11 @@ describe('#ref-in-dom-spread — spread ref on a bare element is wired (compiled
     const el = container.querySelector('.cs')!
     expect(refEl, 'call-spread ref fires').toBe(el)
     expect(el.getAttribute('data-label')).toBe('x')
+    label.set('y')
+    expect(el.getAttribute('data-label')).toBe('y')
     cleanup()
+    label.set('z')
+    expect(el.getAttribute('data-label')).toBe('y')
     expect(refEl, 'call-spread ref nulled on unmount').toBeNull()
     container.remove()
   })

@@ -30,14 +30,14 @@ describe('route table — static paths', () => {
   it('a module-const path dispatches on Swift', () => {
     const r = transform(CONST_PATH, { target: 'swift' })
     expect(r.warnings).toEqual([])
-    expect(r.code).toContain('PyreonRouter.matchPath(path, "/admin") != nil')
+    expect(r.code).toContain('PyreonRouter.matchPath(__pyreonPath, "/admin") != nil')
     expect(r.code).toContain('AdminPage()')
   })
 
   it('a module-const path dispatches on Kotlin', () => {
     const r = transform(CONST_PATH, { target: 'kotlin' })
     expect(r.warnings).toEqual([])
-    expect(r.code).toContain('PyreonRouter.matchPath(currentPath, "/admin") != null -> AdminPage()')
+    expect(r.code).toContain('PyreonRouter.matchPath(__pyreonPath, "/admin") != null -> AdminPage()')
   })
 
   it('a module-const redirect target resolves', () => {
@@ -45,7 +45,7 @@ describe('route table — static paths', () => {
     const r = transform(src, { target: 'swift' })
     expect(r.warnings).toEqual([])
     expect(r.code).toContain('"/admin"')
-    expect(r.code).toContain('PyreonRouter.matchPath(path, "/old")')
+    expect(r.code).toContain('PyreonRouter.matchPath(__pyreonPath, "/old")')
   })
 
   const BAILS: Record<string, [string, RegExp]> = {
@@ -55,10 +55,6 @@ describe('route table — static paths', () => {
     ],
     'a route with no path': [app(`{ path: '/', component: HomePage }, { component: AdminPage }`), /route has no `path`/],
     'a route with nothing to render': [app(`{ path: '/', component: HomePage }, { path: '/x' }`), /route "\/x" has no `component`/],
-    'a route that is not an object literal': [
-      app(`{ path: '/', component: HomePage }, adminRoute`, "const adminRoute = { path: '/admin', component: AdminPage }"),
-      /route is not an object literal \(Identifier\)/,
-    ],
   }
 
   for (const [name, [src, warning]] of Object.entries(BAILS)) {
@@ -70,6 +66,13 @@ describe('route table — static paths', () => {
       })
     }
   }
+
+  it('a route that is not an object literal is a compile error: what the compiler cannot read may carry a guard', () => {
+    const src = app(`{ path: '/', component: HomePage }, adminRoute`, "const adminRoute = { path: '/admin', component: AdminPage }")
+    for (const target of ['swift', 'kotlin'] as const) {
+      expect(() => transform(src, { target }), target).toThrow('the route `adminRoute` cannot be lowered to iOS/Android')
+    }
+  })
 
   it.skipIf(!isSwiftcAvailable())('the const-path router typechecks against the Swift stubs', () => {
     const v = validateSwiftWithStubs(transform(CONST_PATH, { target: 'swift' }).code)

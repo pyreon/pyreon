@@ -265,7 +265,7 @@ describe('WebSocket relay — cross-device sync', { timeout: TEST_TIMEOUT_MS }, 
     const a = createYjsDoc()
     const ta = connectViaWebSocket(a, `ws://127.0.0.1:${port}/r`, {
       reconnect: true,
-      maxBackoffMs: 300, // keep retries snappy for the test
+      maxReconnectDelayMs: 300, // keep retries snappy for the test
       WebSocketImpl: WSImpl,
     })
     disposers.push(() => ta.disconnect())

@@ -1,1111 +1,387 @@
 ---
 title: '@pyreon/core'
-description: Component model, VNode types, JSX runtime, lifecycle hooks, and built-in control flow components.
+description: Components, JSX, conditions, lists, lifecycle hooks, context and refs.
 ---
 
-`@pyreon/core` provides the component model for Pyreon. It includes the hyperscript function (`h`), JSX runtime, lifecycle hooks, context system, ref system, and built-in control flow components like `Show`, `For`, `Switch`, `Portal`, `Suspense`, and `ErrorBoundary`.
+`@pyreon/core` is what you write Pyreon components with: JSX, components such as `<Show>` and `<For>`, lifecycle hooks, context and refs. Signals, the values that change, come from [`@pyreon/reactivity`](/docs/reactivity).
 
 <PackageBadge name="@pyreon/core" href="/docs/core" />
 
+A component is a function that returns JSX, and **it runs once**. After that, Pyreon updates only the places that read a signal:
+
+```tsx title="src/main.tsx"
+import { Show } from '@pyreon/core'
+import { signal } from '@pyreon/reactivity'
+import { mount } from '@pyreon/runtime-dom'
+
+function Counter(props: { start: number }) {
+  const count = signal(props.start)
+
+  return (
+    <div>
+      <p>Count: {count()}</p>
+      <button onClick={() => count.update((n) => n + 1)}>Add one</button>
+      <Show when={() => count() >= 10}>
+        <p>You reached ten.</p>
+      </Show>
+    </div>
+  )
+}
+
+mount(<Counter start={8} />, document.getElementById('app')!)
+```
+
+A click changes the number on the page. `Counter` does not run again, so `count` is created once and the elements around the number stay as they are.
+
+If you know React: there are no renders to avoid here, so nothing takes the place of `memo`, `useMemo` for speed or `useCallback`. [Migrating from React](/docs/migrating-from-react) shows the other differences.
+
+<Example file="./examples/core/component-body-runs-once-only-thunks-re-run" title="The component runs once, only the number changes" />
+
 ## Installation
+
+A project from the [quickstart](/docs/quickstart) has everything already. For a Vite project of your own:
 
 :::code-group
 
 ```bash [npm]
-npm install @pyreon/core
+npm install @pyreon/core @pyreon/reactivity @pyreon/runtime-dom @pyreon/vite-plugin
 ```
 
 ```bash [bun]
-bun add @pyreon/core
+bun add @pyreon/core @pyreon/reactivity @pyreon/runtime-dom @pyreon/vite-plugin
 ```
 
 ```bash [pnpm]
-pnpm add @pyreon/core
+pnpm add @pyreon/core @pyreon/reactivity @pyreon/runtime-dom @pyreon/vite-plugin
 ```
 
 ```bash [yarn]
-yarn add @pyreon/core
+yarn add @pyreon/core @pyreon/reactivity @pyreon/runtime-dom @pyreon/vite-plugin
 ```
 
 :::
 
+[Getting started](/docs/getting-started) shows the two settings that Vite and TypeScript need.
+
+## Find what you need
+
+| You want to | Use |
+| --- | --- |
+| Show something under a condition | [`Show`](#show), [`Switch` and `Match`](#switch-match) |
+| Render a list | [`For`](#for) |
+| Run code in the browser when the component starts | [`onMount`](#onmount) |
+| Stop a timer or a subscription | [`onUnmount`](#onunmount), [`onCleanup`](#oncleanup) |
+| Focus or measure an element | [Refs](#refs), [at the start](#focus-and-measure) |
+| Share a value with all components below | [Context](#context) |
+| Render a dialog or a tooltip outside its parent | [`Portal`](#portal) |
+| Catch an error and show something else | [`ErrorBoundary`](#errorboundary) |
+| Load a component only when it is needed | [`lazy`](#lazy), [`Defer`](#defer) |
+| Send errors to a monitoring service | [`registerErrorHandler`](#registererrorhandler) |
+| Load data | [Data fetching](/docs/guides/data-fetching) |
+
 ## Components
 
-A Pyreon component is a plain function that runs **once**. It receives props, may call lifecycle hooks during setup, and returns a VNode (or null). Reactivity is handled by signals and effects, not by re-running the component function. This is a fundamental difference from React and Preact, where component functions re-execute on every state change.
+### Props
+
+Props arrive as one object. Read them from it, `props.name`:
 
 ```tsx
-import { defineComponent } from '@pyreon/core'
-import { signal } from '@pyreon/reactivity'
+interface UserCardProps {
+  name: string
+  email: string
+  avatar?: string
+  onSelect?: () => void
+}
 
-const Counter = defineComponent((props: { initial: number }) => {
-  const count = signal(props.initial)
+function UserCard(props: UserCardProps) {
+  const label = props.name || 'No name'
+
+  return (
+    <div class="user-card">
+      {props.avatar && <img src={props.avatar} alt="" />}
+      <h3>{label}</h3>
+      <p>{props.email}</p>
+      <button onClick={props.onSelect}>Select</button>
+    </div>
+  )
+}
+```
+
+- To pass a value that changes, call the signal: `<UserCard name={name()} email={email()} />`. The card follows both.
+- Do not take the props apart. `function UserCard({ name })` and `const { name } = props` read the value once, and the card keeps the first name. [`splitProps`](#splitprops) divides props and keeps them live.
+- A `const` that is made from props, such as `label` above, stays live in JSX. This is also the way to give a prop a default value.
+
+[Reactivity rules](/docs/reactivity-rules) lists what stays live and what does not.
+
+### Children
+
+What you write between the tags arrives as `props.children`. Its type is `VNodeChild`, which stands for everything that JSX can render:
+
+```tsx
+import type { VNodeChild } from '@pyreon/core'
+
+function Card(props: { title: string; children?: VNodeChild }) {
+  return (
+    <div class="card">
+      <h2>{props.title}</h2>
+      <div class="card-body">{props.children}</div>
+    </div>
+  )
+}
+
+function Welcome() {
+  return (
+    <Card title="Welcome">
+      <p>This paragraph is inside the card.</p>
+    </Card>
+  )
+}
+```
+
+### State, a derived value and a list
+
+The body of the function is the place where you create signals and register hooks. This component has all the usual parts:
+
+```tsx
+import { createRef, For } from '@pyreon/core'
+import { computed, signal } from '@pyreon/reactivity'
+
+const cities = ['Berlin', 'Lisbon', 'Oslo', 'Prague', 'Tokyo']
+
+function CityFilter(props: { placeholder: string }) {
+  const search = signal('')
+  const matches = computed(() => cities.filter((city) => city.toLowerCase().includes(search().toLowerCase())))
+  const input = createRef<HTMLInputElement>()
+
+  const clear = () => {
+    search.set('')
+    input.current?.focus()
+  }
 
   return (
     <div>
-      <span>{count()}</span>
-      <button onClick={() => count.update((n) => n + 1)}>+1</button>
+      <input
+        ref={input}
+        aria-label="City"
+        placeholder={props.placeholder}
+        value={search()}
+        onInput={(e) => search.set(e.currentTarget.value)}
+      />
+      <button type="button" onClick={clear}>
+        Clear
+      </button>
+      <p>{matches().length} found</p>
+      <ul>
+        <For each={matches()} by={(city) => city}>
+          {(city) => <li>{city}</li>}
+        </For>
+      </ul>
     </div>
   )
-})
+}
 ```
 
-<Example file="./examples/core/component-body-runs-once-only-thunks-re-run" title="Component body runs once — only thunks re-run" />
+To load the list from a server, use [`useQuery`](/docs/guides/data-fetching) instead of `fetch` in the component. It ignores answers that arrive too late, and it caches the result.
+
+### A condition belongs in the JSX
+
+The body runs once, so an `if` in the body decides once:
+
+```tsx
+import { Show } from '@pyreon/core'
+
+function Wrong(props: { loading: boolean }) {
+  if (props.loading) return <p>Loading…</p> // stays, also when loading becomes false
+
+  return <p>Your messages</p>
+}
+
+function Inbox(props: { loading: boolean }) {
+  return (
+    <Show when={() => !props.loading} fallback={<p>Loading…</p>}>
+      <p>Your messages</p>
+    </Show>
+  )
+}
+```
+
+### Slots and render functions
+
+A prop can hold JSX, which gives you more than one place for content:
+
+```tsx
+import type { VNodeChild } from '@pyreon/core'
+
+interface LayoutProps {
+  header: VNodeChild
+  sidebar: VNodeChild
+  children?: VNodeChild
+}
+
+function Layout(props: LayoutProps) {
+  return (
+    <div class="layout">
+      <header>{props.header}</header>
+      <aside>{props.sidebar}</aside>
+      <main>{props.children}</main>
+    </div>
+  )
+}
+
+function Page() {
+  return (
+    <Layout header={<h1>Books</h1>} sidebar={<a href="/books/new">Add a book</a>}>
+      <p>Dune, Emma, The Hobbit</p>
+    </Layout>
+  )
+}
+```
+
+A child can also be a function. The component calls it and passes what it knows. Pass signals, not their values, so that the result stays live:
+
+```tsx
+import type { VNodeChild } from '@pyreon/core'
+import { useEventListener } from '@pyreon/hooks'
+import { signal } from '@pyreon/reactivity'
+
+interface MouseTrackerProps {
+  children: (position: { x: () => number; y: () => number }) => VNodeChild
+}
+
+function MouseTracker(props: MouseTrackerProps) {
+  const x = signal(0)
+  const y = signal(0)
+
+  useEventListener('mousemove', (e) => {
+    x.set(e.clientX)
+    y.set(e.clientY)
+  })
+
+  return <div>{props.children({ x, y })}</div>
+}
+
+function Position() {
+  return (
+    <MouseTracker>
+      {(position) => (
+        <p>
+          {position.x()}, {position.y()}
+        </p>
+      )}
+    </MouseTracker>
+  )
+}
+```
+
+### Component types
+
+`ComponentFn<P>` is the type of a component with the props `P`. You need it when a function takes or returns a component:
+
+```tsx
+import { type ComponentFn, onMount } from '@pyreon/core'
+
+function withLogging<P extends object>(Inner: ComponentFn<P>): ComponentFn<P> {
+  return (props) => {
+    onMount(() => {
+      console.log(`${Inner.name} mounted`)
+      return () => console.log(`${Inner.name} unmounted`)
+    })
+
+    return <Inner {...props} />
+  }
+}
+```
 
 ### defineComponent
 
-An identity wrapper that marks a function as a Pyreon component. It preserves the function's type and is useful for IDE tooling, future compiler optimizations, and making component intent explicit in your codebase.
+`defineComponent(fn)` returns `fn` unchanged, and you do not need it. Write a component as a function of its own, as on this page: that is how the compiler recognizes it and keeps `{props.name}` live. In a function that stands inside a call, such as `defineComponent((props) => …)`, `{props.name}` is read once.
 
-```ts
-import { defineComponent } from "@pyreon/core"
+## JSX
 
-const MyComponent = defineComponent((props: { name: string }) => {
-  return <h1>Hello, {props.name}</h1>
-})
-```
+### Attributes and events
 
-`defineComponent` does not transform or wrap the function -- it returns the exact same reference. Its value is declarative: it signals to tooling and the compiler that a function is a component, not a utility.
-
-### Setup Function Pattern
-
-The most common way to write components is the setup function pattern. The function body is the setup phase: you create signals, register lifecycle hooks, set up effects, and return the render tree. The function runs once; reactivity handles all future updates.
+Use the names that HTML uses, `class` and `for`. Events start with `on`, and `onInput` runs each time the text changes. Read a signal by calling it, in text and in attributes, and the element follows it.
 
 ```tsx
-import { defineComponent, onMount, onUnmount, createRef } from '@pyreon/core'
-import { signal, effect } from '@pyreon/reactivity'
+import { signal } from '@pyreon/reactivity'
 
-const SearchBox = defineComponent((props: { placeholder: string }) => {
-  // --- Setup phase: runs once ---
+function NameField() {
+  const name = signal('')
+  const tooLong = () => name().length > 20
 
-  // Create reactive state
-  const query = signal('')
-  const results = signal<string[]>([])
-  const inputRef = createRef<HTMLInputElement>()
-
-  // Register lifecycle hooks
-  onMount(() => {
-    inputRef.current?.focus()
-  })
-
-  // Set up effects
-  effect(() => {
-    const q = query()
-    if (q.length < 2) {
-      results.set([])
-      return
-    }
-    fetch(`/api/search?q=${encodeURIComponent(q)}`)
-      .then((r) => r.json())
-      .then((data) => results.set(data))
-  })
-
-  // --- Return the render tree (once) ---
   return (
-    <input
-      ref={inputRef}
-      placeholder={props.placeholder}
-      value={query()}
-      onInput={(e) => query.set(e.currentTarget.value)}
-    />
-    <ul>{() => results().map((r) => <li>{r}</li>)}</ul>
-  </div>
-)
-})
+    <div>
+      <label for="name" style={{ display: 'block', marginBottom: 8 }}>
+        Name
+      </label>
+      <input
+        id="name"
+        class={tooLong() ? 'field invalid' : 'field'}
+        value={name()}
+        onInput={(e) => name.set(e.currentTarget.value)}
+      />
+      <button disabled={name() === '' || tooLong()} onClick={() => console.log(name())}>
+        Save
+      </button>
+    </div>
+  )
+}
 ```
 
-### Render Function Pattern
-
-For simpler components that do not need lifecycle hooks or complex setup, you can return JSX directly:
+- A plain property of a store or of another object needs a function: `{() => state.count}`. Props are the exception.
+- `class` takes a string, an array or an object: `class={['field', tooLong() && 'invalid']}` or `class={{ field: true, invalid: tooLong() }}`.
+- `style` takes a string or an object. A number gets `px` where CSS needs a unit.
+- JSX knows every element and attribute of the HTML and SVG standards, in the spelling of the standard: `tabindex`, `readonly`, `colspan`, `viewBox`, `stroke-width`. Attributes copied from an HTML page or an SVG file need no renaming. TypeScript reports a misspelt name and a wrong value, such as `<div popover="hints">`.
+- Most HTML attributes also have a camelCase spelling, for example `tabIndex` and `readOnly`. Both mean the same, and so do `className` and `htmlFor`. A few have only the spelling of the standard: write `datetime` and `srcdoc`. SVG attributes have only the spelling of the standard.
+- An event handler gets the browser's own event, and `e.currentTarget` has the type of the element.
+- `data-*` and `aria-*` are accepted on every element.
+- A custom element (any tag with a dash) takes every attribute and property, because the element defines its own. Declare the element to have them checked:
 
 ```tsx
-const Greeting = (props: { name: string }) => {
-return <h1>Hello, {props.name}!</h1>
-}
-```
+import type { PyreonHTMLAttributes } from '@pyreon/core'
 
-For components with dynamic rendering logic, return a reactive accessor function:
-
-```tsx
-const ConditionalGreeting = (props: { name: () => string; show: () => boolean }) => {
-return () => (props.show() ? <h1>Hello, {props.name()}!</h1> : null)
-}
-```
-
-### TypeScript Component Typing
-
-Pyreon components are typed using the `ComponentFn` type, which is a generic function that accepts props and returns a VNode or null:
-
-```ts
-import type { ComponentFn, Props, VNode, VNodeChild } from "@pyreon/core"
-
-// The ComponentFn type
-type ComponentFn<P extends Props = Props> = (props: P) => VNodeChild
-
-// Type your props explicitly
-interface UserCardProps {
-name: string
-email: string
-avatar?: string
-onClick?: (e: MouseEvent) => void
+interface MyChartAttributes extends PyreonHTMLAttributes<HTMLElement> {
+  kind: 'bar' | 'line'
 }
 
-const UserCard: ComponentFn<UserCardProps> = (props) => {
-return (
-  <div class="user-card" onClick={props.onClick}>
-    {props.avatar && <img src={props.avatar} alt={props.name} />}
-    <h3>{props.name}</h3>
-    <p>{props.email}</p>
-  </div>
-)
-}
-```
-
-Children are passed via `props.children`:
-
-```tsx
-interface CardProps {
-title: string
-children?: VNodeChild
-}
-
-const Card = defineComponent((props: CardProps) => {
-return (
-  <div class="card">
-    <h2>{props.title}</h2>
-    <div class="card-body">{props.children}</div>
-  </div>
-)
-})
-
-// Usage
-<Card title="Welcome">
-<p>Card content goes here</p>
-</Card>
-```
-
-### Component Composition Patterns
-
-#### Slot Pattern
-
-Pass named children via props for flexible composition:
-
-```tsx
-interface LayoutProps {
-header: VNodeChild
-sidebar: VNodeChild
-children?: VNodeChild
-footer?: VNodeChild
-}
-
-const Layout = defineComponent((props: LayoutProps) => {
-return (
-  <div class="layout">
-    <header>{props.header}</header>
-    <aside>{props.sidebar}</aside>
-    <main>{props.children}</main>
-    {props.footer && <footer>{props.footer}</footer>}
-  </div>
-)
-})
-
-// Usage
-<Layout
-header={<Nav />}
-sidebar={<Sidebar />}
-footer={<FooterLinks />}
->
-<PageContent />
-</Layout>
-```
-
-#### Render Prop Pattern
-
-Pass a function as a child for flexible rendering:
-
-```tsx
-interface MouseTrackerProps {
-children: (pos: { x: () => number; y: () => number }) => VNodeChild
-}
-
-const MouseTracker = defineComponent((props: MouseTrackerProps) => {
-const x = signal(0)
-const y = signal(0)
-
-onMount(() => {
-  const handler = (e: MouseEvent) => {
-    x.set(e.clientX)
-    y.set(e.clientY)
+declare global {
+  namespace JSX {
+    interface IntrinsicElements {
+      'my-chart': MyChartAttributes
+    }
   }
-  window.addEventListener("mousemove", handler)
-  return () => window.removeEventListener("mousemove", handler)
-})
-
-return <div>{props.children({ x, y })}</div>
-})
-
-// Usage
-<MouseTracker>
-{(pos) => <p>Mouse at ({pos.x()}, {pos.y()})</p>}
-</MouseTracker>
-```
-
-#### Higher-Order Component Pattern
-
-Wrap components to add behavior:
-
-```tsx
-function withLogging<P extends Props>(Inner: ComponentFn<P>): ComponentFn<P> {
-return defineComponent((props: P) => {
-  onMount(() => {
-    console.log(`${Inner.name} mounted`)
-    return () => console.log(`${Inner.name} unmounted`)
-  })
-  return <Inner {...props} />
-})
-}
-
-const LoggedCounter = withLogging(Counter)
-```
-
-## Hyperscript (h)
-
-The `h` function is the compiled output of JSX. It creates VNode objects that describe the UI tree.
-
-```ts
-import { h, Fragment } from '@pyreon/core'
-```
-
-### Creating Elements
-
-```tsx
-// Simple element with text
-<div>Hello World</div>
-
-// Element with props
-<div class="container" id="main">Content</div>
-
-// Element with reactive props
-<div class={isActive() ? "active" : "inactive"} />
-
-// Element with event handlers
-<button onClick={() => count.update(n => n + 1)}>Click me</button>
-
-// Element with style (string or object)
-<div style="color: red; font-size: 16px" />
-<div style={{ color: "red", fontSize: "16px" }} />
-<div style={() => ({ color: isError() ? "red" : "green" })} />
-```
-
-<Example file="./examples/core/h-reactive-children-reactive-class" title="h() — reactive children + reactive class" />
-
-### Nesting Children
-
-```tsx
-// Multiple children
-<div>
-<h1>Title</h1>
-<p>Paragraph one</p>
-<p>Paragraph two</p>
-
-// Mixed children: strings, numbers, VNodes
-<div>
-  Text node
-  {42}
-  <span>Nested</span>
-</div>
-
-// Reactive children via accessor functions
-<div>
-  {() => count() > 0 ? <span>Positive</span> : <span>Zero or negative</span>}
-</div>
-```
-
-### Components
-
-```tsx
-// Render a component
-<Counter initial={0} />
-
-// Component with children
-<Card title="Hello">
-  <p>Card body</p>
-</Card>
-```
-
-### Fragments
-
-Fragments let you group children without adding a wrapper DOM element:
-
-```tsx
-// Fragment (no wrapper element)
-<>
-  <span>A</span>
-  <span>B</span>
-</>
-```
-
-### VNode Structure
-
-Every call to `h` returns a VNode:
-
-```ts
-interface VNode {
-  /** Tag name ("div"), component function, or symbol (Fragment, ForSymbol) */
-  type: string | ComponentFn | symbol
-  /** Props passed to the element or component */
-  props: Props
-  /** Children passed as rest arguments to h() */
-  children: VNodeChild[]
-  /** Key for list reconciliation (extracted from props.key) */
-  key: string | number | null
 }
 ```
+
+### Children in JSX
 
 Children can be:
 
 - **Strings, numbers and bigints** -- rendered as text nodes
-- **Booleans, null, undefined** -- rendered as nothing (useful for conditional `&#123;flag && <Element />&#125;`)
+- **Booleans, null, undefined** -- rendered as nothing (useful for conditional `{flag && <Element />}`)
 - **VNodes** -- nested elements or components
 - **Arrays** -- automatically flattened; an array of text renders its items concatenated (`['a', 'b']` → `ab`)
 - **Accessor functions** `() => VNodeChild` -- evaluated reactively by the renderer
-- **Any other object** (a `Date`, an object with `toString`) -- rendered as its `String()` text
+- **Any other object** (a `Date`, an object with `toString`, a plain object whatever its keys are) -- rendered as its `String()` text
 
-The same rule applies on every path -- `h()`, compiled JSX, server rendering and hydration -- so a value renders the same characters on the server and in the browser.
+Create a VNode with JSX or `h()`, never by hand: the renderer mounts an object only when it carries the mark that these two write. `{ ...vnode, props }` keeps it, JSON does not.
 
-### EMPTY_PROPS Sentinel
+The result is the same on the server and in the browser.
 
-`EMPTY_PROPS` is a shared empty object used when `h()` is called with `null` props. The renderer identity-checks against it to skip unnecessary prop application:
+Text in JSX is always escaped: a comment that contains `<b>` shows these three characters. To put HTML into the page, see [`innerHTML` and `dangerouslySetInnerHTML`](/docs/runtime-dom#innerhtml-and-dangerouslysetinnerhtml). The second one inserts the text as it is, so use it only for HTML that you trust.
 
-```tsx
-import { EMPTY_PROPS } from "@pyreon/core"
+### Fragments
 
-// These produce the same result
-<div>Hello</div>
-<div>Hello</div>
-```
-
-## JSX Runtime
-
-Pyreon ships a JSX automatic runtime. When your bundler encounters JSX, it transforms it into calls to the runtime functions.
-
-### Configuration
-
-```json
-// tsconfig.json
-{
-  "compilerOptions": {
-    "jsx": "react-jsx",
-    "jsxImportSource": "@pyreon/core"
-  }
-}
-```
-
-When using the Pyreon Vite plugin, this is configured automatically.
-
-### How It Works
-
-The JSX runtime exports `jsx`, `jsxs`, and `Fragment`. The bundler rewrites JSX like this:
+`<>…</>` returns more than one element without a wrapper:
 
 ```tsx
-// Source JSX
-;<span>{name()}</span>
-
-// Compiled output
-import { jsx, jsxs } from '@pyreon/core/jsx-runtime'
-jsxs('div', {
-  class: 'box',
-  children: jsx('span', { children: name() }),
-})
-```
-
-For components, children are placed in `props.children` rather than in `vnode.children`, so the component function receives them:
-
-```tsx
-// Source JSX
-;<Card title="Hello">
-  <p>Content</p>
-</Card>
-
-// Compiled output (component)
-jsx(Card, {
-  title: 'Hello',
-  children: jsx('p', { children: 'Content' }),
-})
-```
-
-### JSX Type Definitions
-
-Pyreon provides comprehensive JSX type definitions for all standard HTML and SVG elements. Each element type has its own attribute interface with proper typing:
-
-- **HTML elements**: `div`, `span`, `button`, `input`, `form`, `a`, `img`, etc.
-- **SVG elements**: `svg`, `path`, `circle`, `rect`, `g`, `text`, etc. -- includes 40+ SVG-specific attributes for gradients, patterns, markers, clipping, masking, filters, presentation, text, and path elements (no catch-all index signature)
-- **HTML global attributes**: `class`, `style`, `ref`, `key`, `innerHTML`, `dangerouslySetInnerHTML`, `contentEditable`, `spellCheck`, `autoCapitalize`, `translate`, `enterKeyHint`, `inputMode`, `slot`, `part`, `popover`, `popoverTarget`, `popoverTargetAction`, `inert`, `is`
-- **Element-specific attributes**: input (`capture`, `formNoValidate`), anchor (`hreflang`, `ping`, `referrerPolicy`), img (`fetchPriority`), video (`disablePictureInPicture`, `disableRemotePlayback`), form (`acceptCharset`, `rel`)
-- **Event handlers**: `onClick`, `onInput`, `onKeyDown`, `onSubmit`, etc.
-- **ARIA attributes**: `aria-label`, `aria-hidden`, `aria-expanded`, etc.
-- **Reactive props**: many attributes accept `() => T` accessors for fine-grained reactivity
-
-```tsx
-// Reactive class
-<div class={isActive() ? "active" : ""}>
-
-// Reactive style (object or string)
-<div style={() => ({ color: theme().primary })}>
-
-// Reactive input value
-<input value={query()} onInput={(e) => setQuery(e.target.value)} />
-
-// Reactive disabled state
-<button disabled={isLoading()}>Submit</button>
-```
-
-## Lifecycle Hooks
-
-Lifecycle hooks are called during the component's setup phase (the single function execution). They register callbacks for specific lifecycle events. The hooks are powered by a module-level hook storage that the renderer sets before calling each component function.
-
-### onMount
-
-Register a callback to run after the component is mounted to the DOM. Optionally return a cleanup function that runs on unmount.
-
-```tsx
-import { onMount } from '@pyreon/core'
-
-function MyComponent() {
-  onMount(() => {
-    console.log('Mounted!')
-    const timer = setInterval(() => console.log('tick'), 1000)
-    return () => clearInterval(timer) // cleanup on unmount
-  })
-
-  return <div>Hello</div>
-}
-```
-
-Common use cases for `onMount`:
-
-```tsx
-// Focus an input on mount
-function AutoFocusInput() {
-  const inputRef = createRef<HTMLInputElement>()
-
-  onMount(() => {
-    inputRef.current?.focus()
-  })
-
-  return <input ref={inputRef} />
-}
-
-// Initialize a third-party library
-function ChartComponent(props: { data: () => number[] }) {
-  const containerRef = createRef<HTMLDivElement>()
-
-  onMount(() => {
-    const chart = new Chart(containerRef.current!, {
-      type: 'line',
-      data: props.data(),
-    })
-
-    // Effect to update the chart when data changes
-    effect(() => {
-      chart.update(props.data())
-    })
-
-    return () => chart.destroy()
-  })
-
-  return <div ref={containerRef} class="chart-container" />
-}
-
-// Set up a ResizeObserver
-function ResponsiveBox() {
-  const boxRef = createRef<HTMLDivElement>()
-  const width = signal(0)
-
-  onMount(() => {
-    const observer = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        width.set(entry.contentRect.width)
-      }
-    })
-    observer.observe(boxRef.current!)
-    return () => observer.disconnect()
-  })
-
+function Terms() {
   return (
-    <div ref={boxRef}>
-      <p>Width: {width()}px</p>
-    </div>
+    <>
+      <dt>Signal</dt>
+      <dd>A value that can change</dd>
+    </>
   )
-}
-```
-
-### onUnmount
-
-Register a callback to run when the component is removed from the DOM. Use this to clean up resources that were not set up via `onMount`'s return value.
-
-```tsx
-import { onUnmount } from '@pyreon/core'
-
-function MyComponent() {
-  const controller = new AbortController()
-
-  // Fetch data with abort support
-  fetch('/api/data', { signal: controller.signal })
-    .then((r) => r.json())
-    .then(setData)
-
-  onUnmount(() => {
-    controller.abort()
-  })
-
-  return <div>Active</div>
-}
-```
-
-```tsx
-// Clean up event listeners on external elements
-function GlobalKeyHandler() {
-  const handler = (e: KeyboardEvent) => {
-    if (e.key === 'Escape') close()
-  }
-
-  document.addEventListener('keydown', handler)
-  onUnmount(() => document.removeEventListener('keydown', handler))
-
-  return <div>Press Escape to close</div>
-}
-```
-
-### onUpdate
-
-Register a callback to run after each reactive update within the component. The callback fires via microtask after all synchronous effects settle, so the DOM is up-to-date when it runs.
-
-```tsx
-import { onUpdate } from '@pyreon/core'
-import { signal } from '@pyreon/reactivity'
-
-function DebugComponent() {
-  const count = signal(0)
-  let updateCount = 0
-
-  onUpdate(() => {
-    updateCount++
-    console.log(`Update #${updateCount} - DOM is settled`)
-  })
-
-  return (
-    <div>
-      <p>{count()}</p>
-      <button onClick={() => count.update((n) => n + 1)}>Increment</button>
-    </div>
-  )
-}
-```
-
-```tsx
-// Scroll to bottom after updates (e.g., chat messages)
-function ChatMessages(props: { messages: () => Message[] }) {
-  const containerRef = createRef<HTMLDivElement>()
-
-  onUpdate(() => {
-    const el = containerRef.current
-    if (el) el.scrollTop = el.scrollHeight
-  })
-
-  return (
-    <div ref={containerRef} class="chat-messages">
-      {() => props.messages().map((m) => <div class="message">{m.text}</div>)}
-    </div>
-  )
-}
-```
-
-### onCleanup
-
-`onCleanup` is exported from `@pyreon/reactivity` (not `@pyreon/core`). It registers a cleanup function that runs when the current reactive scope is disposed. Inside an `effect`, `onCleanup` runs before each re-execution and on final disposal. Inside a component, it runs when the component unmounts. This is the idiomatic way to clean up resources in effects.
-
-```tsx
-import { effect, onCleanup, signal } from '@pyreon/reactivity'
-
-function WebSocketComponent(props: { url: () => string }) {
-  const messages = signal<string[]>([])
-
-  effect(() => {
-    const ws = new WebSocket(props.url())
-    ws.onmessage = (e) => messages.update((m) => [...m, e.data])
-
-    // Runs before next effect re-execution and on unmount
-    onCleanup(() => ws.close())
-  })
-
-  return <ul>{() => messages().map((m) => <li>{m}</li>)}</ul>
-}
-```
-
-```tsx
-// Cleanup a timer inside an effect
-function Poller(props: { interval: () => number }) {
-  const data = signal<string>('')
-
-  effect(() => {
-    const id = setInterval(() => {
-      fetch('/api/data')
-        .then((r) => r.text())
-        .then((t) => data.set(t))
-    }, props.interval())
-
-    onCleanup(() => clearInterval(id))
-  })
-
-  return <p>{data()}</p>
-}
-```
-
-### onErrorCaptured
-
-Register an error handler for the component subtree. When an error is thrown during rendering or in a child component, the nearest `onErrorCaptured` handler is called. Return `true` to mark the error as handled and stop propagation.
-
-```tsx
-import { onErrorCaptured } from '@pyreon/core'
-import { signal } from '@pyreon/reactivity'
-
-function SafeWrapper(props: { children: VNodeChild }) {
-  const error = signal<string | null>(null)
-
-  onErrorCaptured((err) => {
-    error.set(String(err))
-    return true // handled -- stop propagation
-  })
-
-  return (
-    <Show when={() => !error()} fallback={<p class="error">Error: {error()}</p>}>
-      {props.children}
-    </Show>
-  )
-}
-```
-
-If you do not return `true`, the error propagates to the next parent `onErrorCaptured` handler or `ErrorBoundary`.
-
-```tsx
-// Logging handler that does not stop propagation
-function LoggingWrapper(props: { children: VNodeChild }) {
-  onErrorCaptured((err) => {
-    console.error('Child error:', err)
-    // Not returning true -- error propagates to parent boundaries
-  })
-
-  return <div>{props.children}</div>
-}
-```
-
-## Context
-
-Pyreon's context system provides dependency injection without prop-drilling, similar to React's Context API or Vue's provide/inject. On the client, each mounted component's scope is a context owner: `provide()` writes onto it, `useContext()` walks up the owner chain, and the value is released when the component unmounts. During SSR a request-scoped stack is used instead.
-
-### createContext
-
-Create a context with a default value. The default value is returned by `useContext` when no provider is found in the tree above.
-
-```ts
-import { createContext } from '@pyreon/core'
-
-interface Theme {
-  primary: string
-  secondary: string
-  background: string
-}
-
-const ThemeContext = createContext<Theme>({
-  primary: '#007bff',
-  secondary: '#6c757d',
-  background: '#ffffff',
-})
-```
-
-Each context gets a unique symbol ID, so even two contexts with the same default value are distinct:
-
-```ts
-const ContextA = createContext('default')
-const ContextB = createContext('default')
-// ContextA !== ContextB -- they have different symbol IDs
-```
-
-### createReactiveContext
-
-Create a context whose value is an accessor `() => T`. `useContext()` on it is typed to return `() => T`, so you call it inside a reactive scope to read the current value. Use it for values that change at runtime — color mode, locale, theme — instead of providing an object with getters that a consumer could destructure (which reads each getter once and loses reactivity).
-
-```tsx
-import { createReactiveContext, provide, useContext } from '@pyreon/core'
-import { signal } from '@pyreon/reactivity'
-
-const ModeCtx = createReactiveContext<'light' | 'dark'>('light')
-
-function ModeProvider(props: { children: VNodeChild }) {
-  const mode = signal<'light' | 'dark'>('dark')
-  provide(ModeCtx, () => mode())
-  return <>{props.children}</>
-}
-
-function ModeLabel() {
-  const getMode = useContext(ModeCtx) // () => 'light' | 'dark'
-  return <span>{() => getMode()}</span>
-}
-```
-
-### useContext
-
-Read the nearest provided value for a context. Falls back to the default value if no provider is found.
-
-```tsx
-import { useContext } from '@pyreon/core'
-
-function ThemedButton() {
-  const theme = useContext(ThemeContext)
-  return (
-    <button
-      style={{
-        background: theme.primary,
-        color: theme.background,
-      }}
-    >
-      Click me
-    </button>
-  )
-}
-```
-
-### provide
-
-Provide a context value to all descendants. Automatically handles cleanup on unmount. This is the recommended way to provide context inside components.
-
-```tsx
-import { createReactiveContext, provide, useContext, type VNodeChild } from '@pyreon/core'
-
-const ThemeContext = createReactiveContext('light')
-
-function ThemeProvider(props: { mode: string; children: VNodeChild }) {
-  // Provide an accessor: `props.mode` is read again whenever the parent changes it.
-  // `provide(ThemeContext, props.mode)` would hand descendants the value at setup, once.
-  provide(ThemeContext, () => props.mode)
-  return <>{props.children}</>
-}
-
-function ThemedContent() {
-  const mode = useContext(ThemeContext) // () => "dark"
-  return <div class={() => mode()}>Themed content</div>
-}
-
-// Usage
-;<ThemeProvider mode="dark">
-  <ThemedContent />
-</ThemeProvider>
-```
-
-:::info
-`provide()` must be called during component setup (synchronously inside a component function). For SSR or test contexts outside component lifecycle, use the lower-level `pushContext`/`popContext` APIs.
-:::
-
-### withContext
-
-Run `fn` with `ctx` provided — for code outside component setup. On the client the value is provided onto the active component owner; during SSR (no owner) a frame is pushed for the duration of `fn`.
-
-```ts
-import { withContext } from '@pyreon/core'
-
-withContext(ThemeContext, { primary: 'red', secondary: 'blue', background: '#fff' }, () => {
-  // All useContext(ThemeContext) calls here return the dark theme
-  const theme = useContext(ThemeContext)
-  console.log(theme.primary) // "red"
-})
-```
-
-### Real-World Context Patterns
-
-#### Authentication Context
-
-```tsx
-interface AuthState {
-  user: { id: string; name: string; email: string } | null
-  isAuthenticated: boolean
-  login: (email: string, password: string) => Promise<void>
-  logout: () => void
-}
-
-const AuthContext = createContext<AuthState>({
-  user: null,
-  isAuthenticated: false,
-  login: async () => {},
-  logout: () => {},
-})
-
-function AuthProvider(props: { children: VNodeChild }) {
-  const user = signal<AuthState['user']>(null)
-
-  const authState: AuthState = {
-    get user() {
-      return user()
-    },
-    get isAuthenticated() {
-      return user() !== null
-    },
-    async login(email, password) {
-      const res = await fetch('/api/login', {
-        method: 'POST',
-        body: JSON.stringify({ email, password }),
-      })
-      user.set(await res.json())
-    },
-    logout() {
-      user.set(null)
-    },
-  }
-
-  return withContext(AuthContext, authState, () => props.children)
-}
-
-// Consuming component
-function UserMenu() {
-  const auth = useContext(AuthContext)
-  return (
-    <Show when={() => auth.isAuthenticated} fallback={<LoginButton />}>
-      <span>Welcome, {auth.user?.name}</span>
-      <button onClick={auth.logout}>Log out</button>
-    </Show>
-  )
-}
-```
-
-#### Internationalization Context
-
-```tsx
-const I18nContext = createContext<{
-  locale: string
-  t: (key: string) => string
-}>({
-  locale: 'en',
-  t: (key) => key,
-})
-
-function useTranslation() {
-  return useContext(I18nContext)
-}
-
-function Greeting() {
-  const { t } = useTranslation()
-  return <h1>{t('greeting.hello')}</h1>
-}
-```
-
-### SSR Context Isolation
-
-For server-side rendering with concurrent requests, `@pyreon/runtime-server` replaces the default context stack with an `AsyncLocalStorage`-backed provider via `setContextStackProvider()`. This ensures each SSR request has its own isolated context stack. You do not need to call this yourself -- it is handled automatically by the SSR runtime.
-
-### Color Mode
-
-`useColorMode()` is the framework-wide light/dark mode, as an accessor. It is
-the one mode every package reads, so `<PyreonUI>`, `@pyreon/charts` and any
-component of your own agree on it without wiring:
-
-```tsx
-import { ColorModeProvider, useColorMode } from '@pyreon/core'
-
-function Badge() {
-  const mode = useColorMode()
-  return <span class={() => (mode() === 'dark' ? 'badge-dark' : 'badge-light')}>new</span>
-}
-
-<ColorModeProvider mode="dark">
-  <Badge />
-</ColorModeProvider>
-```
-
-The mode resolves nearest first:
-
-1. A `<ColorModeProvider mode>` or `provideColorMode(mode)` above the
-   component. `<PyreonUI mode>` provides it, so an app on the UI system needs
-   neither.
-2. The page's scheme: the CSS `color-scheme` `<html>` declares, when it names
-   exactly one. A site with its own theme toggle states it there.
-3. `prefers-color-scheme`, live. On the server, light.
-
-`mode` takes `'light'`, `'dark'` or `'system'`, or an accessor over one.
-`systemColorMode()` returns the page-and-OS half on its own. On iOS and Android
-`useColorMode()` reads the platform scheme, and a literal
-`<ColorModeProvider mode="dark">` pins it for its subtree: SwiftUI's
-`.environment(\.colorScheme, .dark)`, and on Compose a configuration whose
-night bit is set. So components, charts and system controls below it agree, as
-on the web. A reactive `mode` cannot be read at compile time; the platform's
-scheme applies.
-
-## Refs
-
-Refs provide mutable containers for DOM element references. The runtime sets `ref.current` (or calls a callback ref) once, while the component mounts, and sets it to `null` (or calls the callback with `null`) when the element is removed. This holds for every ref form and for both compiled JSX and `h()`.
-
-A ref fires after its element's children are mounted (or, during hydration, adopted) and its attributes are applied, so it sees the element's rendered content and computed attributes, and anything it adds or removes stays. This holds for a `ref` passed inside a spread (`<div {...props}>`) too. An element's children's refs fire before its own. In a compiled template every ref fires once the whole template is built, so a ref may also see its element's later siblings, which the `h()` path has not mounted yet.
-
-When a ref fires, the element belongs to the page's `document`, so `el.ownerDocument.defaultView` is the window. It may **not yet be in the live document**, though: a subtree is built and then inserted as a whole. Read layout (`getBoundingClientRect`, `getComputedStyle`), focus, or attach observers that need a connected element in `onMount`, as below.
-
-### createRef
-
-```ts
-import { createRef } from '@pyreon/core'
-
-interface Ref<T = unknown> {
-  current: T | null
-}
-
-type RefCallback<T = unknown> = (el: T | null) => void
-
-type RefProp<T = unknown> = Ref<T> | RefCallback<T>
-
-function createRef<T = unknown>(): Ref<T>
-```
-
-### Basic Usage
-
-```tsx
-import { createRef, onMount } from '@pyreon/core'
-
-function AutoFocusInput() {
-  const inputRef = createRef<HTMLInputElement>()
-
-  onMount(() => {
-    inputRef.current?.focus()
-  })
-
-  return <input ref={inputRef} placeholder="Auto-focused" />
-}
-```
-
-### Multiple Refs
-
-```tsx
-function FormWithRefs() {
-  const nameRef = createRef<HTMLInputElement>()
-  const emailRef = createRef<HTMLInputElement>()
-  const submitRef = createRef<HTMLButtonElement>()
-
-  const focusNext = (current: 'name' | 'email') => {
-    if (current === 'name') emailRef.current?.focus()
-    else submitRef.current?.focus()
-  }
-
-  return (
-    <form>
-      <input
-        ref={nameRef}
-        placeholder="Name"
-        onKeyDown={(e) => e.key === 'Enter' && focusNext('name')}
-      />
-      <input
-        ref={emailRef}
-        placeholder="Email"
-        onKeyDown={(e) => e.key === 'Enter' && focusNext('email')}
-      />
-      <button ref={submitRef} type="submit">
-        Submit
-      </button>
-    </form>
-  )
-}
-```
-
-### Capturing an element into a signal
-
-`ref` also takes a signal's setter, which is the shortest way to make an element reactive state:
-
-```tsx
-import { effect, signal } from '@pyreon/reactivity'
-
-function Measured() {
-  const box = signal<HTMLDivElement | null>(null)
-  effect(() => console.log(box()?.getBoundingClientRect().width))
-  return <div ref={box.set}>…</div>
-}
-```
-
-The compiler binds the method to its signal (`box.set.bind(box)`), because signal methods read `this`. That works for any signal or computed declared in the component (and any the Vite plugin knows from an import). A setter reached through props or an object is not known to the compiler. Pass an arrow for those: `ref={(el) => props.box.set(el)}`.
-
-### Ref Forwarding Pattern
-
-Since refs are plain objects, forwarding them to child components is straightforward:
-
-```tsx
-interface FancyInputProps {
-  inputRef?: Ref<HTMLInputElement>
-  placeholder?: string
-}
-
-const FancyInput = defineComponent((props: FancyInputProps) => {
-  return (
-    <div class="fancy-input">
-      <input ref={props.inputRef} placeholder={props.placeholder} />
-    </div>
-  )
-})
-
-// Parent component
-function Parent() {
-  const ref = createRef<HTMLInputElement>()
-
-  onMount(() => {
-    ref.current?.focus()
-  })
-
-  return <FancyInput inputRef={ref} placeholder="Type here..." />
-}
-```
-
-### Canvas Ref Example
-
-```tsx
-function DrawingCanvas() {
-  const canvasRef = createRef<HTMLCanvasElement>()
-
-  onMount(() => {
-    const canvas = canvasRef.current!
-    const ctx = canvas.getContext('2d')!
-
-    ctx.fillStyle = '#007bff'
-    ctx.fillRect(10, 10, 100, 100)
-  })
-
-  return <canvas ref={canvasRef} width={400} height={300} />
-}
-```
-
-### elementRef
-
-`elementRef<T>()` returns a value that is both a ref callback and a reader: the runtime calls it as `ref(el)` on mount and `ref(null)` on unmount, and calling it with no argument returns the current element. That means one value can be passed to `ref` and to any hook that takes an element getter. `.current` is also available, so it drops into code written for `createRef`. It is not reactive — reading it does not subscribe.
-
-```tsx
-import { elementRef } from '@pyreon/core'
-import { useElementSize } from '@pyreon/hooks'
-
-function Panel() {
-  const el = elementRef<HTMLDivElement>()
-  const size = useElementSize(el) // el is () => HTMLDivElement | null
-  return <div ref={el}>{() => size().width}</div>
-}
-```
-
-### use (directives)
-
-`use(...directives)` composes element behaviours into a single ref callback. A directive is `(el) => cleanup | void`. Falsy entries are skipped, so a directive can be applied conditionally inline. Cleanups run in reverse order (LIFO) when the element is removed, and a re-attach tears down the previous registration first.
-
-```tsx
-import { use, type Directive } from '@pyreon/core'
-
-const autoFocus: Directive = (el) => { el.focus() }
-
-const clickOutside = (cb: () => void): Directive => (el) => {
-  const h = (e: Event) => { if (!el.contains(e.target as Node)) cb() }
-  document.addEventListener('mousedown', h)
-  return () => document.removeEventListener('mousedown', h)
-}
-
-function Popover(props: { close: () => void; focusOnOpen: boolean }) {
-  return <div ref={use(clickOutside(props.close), props.focusOnOpen && autoFocus)} />
 }
 ```
 
@@ -1113,16 +389,18 @@ function Popover(props: { close: () => void; focusOnOpen: boolean }) {
 
 ### Show
 
-Conditionally render children based on a reactive condition. The `when` prop accepts a reactive accessor (a function) OR a value. Children render when the value is truthy; the `fallback` renders when falsy.
+Shows its children while `when` is truthy, and the `fallback` otherwise. Only one of the two is on the page.
 
-For reactive cases, pass an accessor (`when={() => signal()}`) so the framework re-evaluates on signal change. The value form (`when={true}`, `when={signal()}`) is accepted for static booleans and to gracefully handle the compiler's signal auto-call (which rewrites bare `when={mySignal}` to `when={mySignal()}`).
+Read the signal in `when`: `when={isOpen()}`. The compiler keeps it live. `when={() => isOpen()}` does the same, and it is the form for hand-written `h()` calls. Any value works, not only `true` and `false`: `0`, `''`, `null` and `undefined` show the fallback.
+
+The content is built again when a signal in `when` changes. [Expecting `<Show>` to keep its content](/docs/reactivity-rules#expecting-show-to-keep-its-content) shows when that matters and what to do.
 
 <Example file="./examples/core/core-show-toggle" title="Show — toggle swaps the panel for the fallback" />
 
 <PropTable
   title="Show Props"
   props={[
-    { name: "when", type: "unknown | (() => unknown)", required: true, description: "Truthy condition. Accessor for reactive cases; value for static cases." },
+    { name: "when", type: "unknown | (() => unknown)", required: true, description: "The condition, as a value or as a function that returns it." },
     { name: "fallback", type: "VNodeChild", description: "Content to render when the condition is falsy." },
     { name: "children", type: "VNodeChild", required: true, description: "Content to render when the condition is truthy." },
   ]}
@@ -1132,41 +410,12 @@ For reactive cases, pass an accessor (`when={() => signal()}`) so the framework 
 import { Show } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 
-function App() {
-  const loggedIn = signal(false)
+function Account() {
+  const signedIn = signal(false)
 
   return (
-    <Show when={() => loggedIn()} fallback={<LoginPage />}>
-      <Dashboard />
-    </Show>
-  )
-}
-```
-
-#### Show with Fallback
-
-```tsx
-function UserProfile(props: { userId: () => string | null }) {
-  return (
-    <Show when={() => props.userId()} fallback={<p>No user selected. Pick one from the list.</p>}>
-      <ProfileCard userId={props.userId} />
-    </Show>
-  )
-}
-```
-
-#### Nested Show
-
-```tsx
-function PermissionGate(props: { children: VNodeChild }) {
-  const user = signal<User | null>(null)
-  const isAdmin = signal(false)
-
-  return (
-    <Show when={() => user()} fallback={<LoginPrompt />}>
-      <Show when={() => isAdmin()} fallback={<AccessDenied />}>
-        {props.children}
-      </Show>
+    <Show when={() => signedIn()} fallback={<button onClick={() => signedIn.set(true)}>Sign in</button>}>
+      <p>Welcome back.</p>
     </Show>
   )
 }
@@ -1174,71 +423,24 @@ function PermissionGate(props: { children: VNodeChild }) {
 
 ### Switch / Match
 
-Multi-branch conditional rendering. Evaluates each `Match` child in order and renders the first whose `when()` is truthy. Falls back to the `fallback` prop if no match is found.
+Shows the first `<Match>` whose `when` is truthy, or the `fallback` if there is none. Write each `<Match>` directly inside `<Switch>`; one that comes out of a `.map()` is not found.
 
 <Example file="./examples/core/core-switch-match" title="Switch / Match — cycle the signal, one panel shows at a time" />
 
 ```tsx
-import { Switch, Match } from '@pyreon/core'
-import { signal } from '@pyreon/reactivity'
+import { Match, Switch } from '@pyreon/core'
 
-function App() {
-  const page = signal('home')
-
+function UploadStatus(props: { status: 'waiting' | 'sending' | 'failed' | 'done'; error?: string }) {
   return (
-    <Switch fallback={<NotFound />}>
-      <Match when={() => page() === 'home'}>
-        <HomePage />
+    <Switch fallback={<p>Choose a file.</p>}>
+      <Match when={() => props.status === 'sending'}>
+        <p>Sending…</p>
       </Match>
-      <Match when={() => page() === 'about'}>
-        <AboutPage />
+      <Match when={() => props.status === 'failed'}>
+        <p class="error">Not sent: {props.error}</p>
       </Match>
-      <Match when={() => page() === 'contact'}>
-        <ContactPage />
-      </Match>
-    </Switch>
-  )
-}
-```
-
-#### Switch for Status States
-
-```tsx
-function AsyncContent(props: { loading: () => boolean; error: () => string | null }) {
-  return (
-    <Switch fallback={<div>Ready</div>}>
-      <Match when={props.loading}>
-        <Spinner />
-      </Match>
-      <Match when={() => props.error() !== null}>
-        <div class="error">{props.error()}</div>
-      </Match>
-    </Switch>
-  )
-}
-```
-
-#### Switch for Type Discrimination
-
-```tsx
-type Notification =
-  | { type: 'success'; message: string }
-  | { type: 'warning'; message: string }
-  | { type: 'error'; message: string; code: number }
-
-function NotificationBanner(props: { notification: () => Notification }) {
-  return (
-    <Switch>
-      <Match when={() => props.notification().type === 'success'}>
-        <div class="banner success">{props.notification().message}</div>
-      </Match>
-      <Match when={() => props.notification().type === 'warning'}>
-        <div class="banner warning">{props.notification().message}</div>
-      </Match>
-      <Match when={() => props.notification().type === 'error'}>
-        <div class="banner error">
-          Error {(props.notification() as { code: number }).code}: {props.notification().message}
-        </div>
+      <Match when={() => props.status === 'done'}>
+        <p>Sent.</p>
       </Match>
     </Switch>
   )
@@ -1247,14 +449,16 @@ function NotificationBanner(props: { notification: () => Notification }) {
 
 ### For
 
-Efficient reactive list rendering with keyed reconciliation. Unlike a plain `.map()`, `For` never re-creates VNodes for existing keys -- only new keys invoke the render function. Structural mutations (swap, sort, filter) are O(n) key scan + O(k) DOM moves where k is the number of actually displaced entries.
+Shows one row for each item of a list. Your function runs once for each key. When the list changes, `<For>` builds rows for new keys, removes the rows whose key is gone, and moves the others. The rows that stay keep their elements, with the focus and the text in their fields.
+
+A row is not built again when its item is replaced under the same key. [Keyed list rendering](/docs/patterns/keyed-lists#when-an-item-changes) shows the three ways to update it.
 
 <Example file="./examples/core/core-for-list" title="For — add/remove tiles, keyed reconciliation touches only that row" />
 
 <PropTable
   title="For Props"
   props={[
-    { name: "each", type: "readonly T[] | (() => readonly T[])", required: true, description: "The source array, or an accessor returning it (use the accessor form for reactive lists). Readonly arrays (`as const` data, readonly props) are accepted; For never mutates the list." },
+    { name: "each", type: "readonly T[] | (() => readonly T[])", required: true, description: "The list, as an array or as a function that returns it. Readonly arrays (`as const` data, readonly props) are accepted; For never mutates the list." },
     { name: "by", type: "(item: T) => string | number", required: true, description: "Key function for unique, stable identifiers. Receives only the item — no index is passed. Used for reconciliation." },
     { name: "children", type: "(item: T) => VNode", required: true, description: "Render function called once per unique key." },
   ]}
@@ -1272,7 +476,7 @@ function TodoList() {
 
   return (
     <ul>
-      <For each={() => todos()} by={(item) => item.id}>
+      <For each={todos()} by={(item) => item.id}>
         {(item) => <li>{item.text}</li>}
       </For>
     </ul>
@@ -1281,621 +485,980 @@ function TodoList() {
 ```
 
 :::tip{title="`by`, not `key`"}
-Pyreon's `<For>` uses **`by`** (not `key`) — JSX reserves `key` as a special VNode reconciliation prop, so the framework can't read it as a list-keying argument. The `pyreon/for-missing-by` lint rule catches `<For>` without a `by` prop.
+JSX keeps `key` for itself, so `<For>` does not receive it. The lint rule `pyreon/for-missing-by` finds a `<For>` without `by`.
 :::
 
-#### Keying Strategy
-
-The `by` function must return a unique, stable identifier for each item. Common keying strategies:
+A row can read any signal. Here a click changes the class of two rows, and no row is built again:
 
 ```tsx
-// Database ID (best)
-<For each={() => users()} by={(u) => u.id}>{renderUser}</For>
+import { For } from '@pyreon/core'
+import { signal } from '@pyreon/reactivity'
 
-// Composite key
-<For each={() => items()} by={(item) => `${item.category}-${item.id}`}>
-  {renderItem}
-</For>
+type User = { id: number; name: string }
 
-// `by` receives only the item. If items have no stable identity,
-// attach one before rendering (position keys remount rows on reorder)
-const indexed = computed(() => items().map((value, index) => ({ value, index })))
-<For each={() => indexed()} by={(e) => e.index}>
-  {(e) => renderItem(e.value)}
-</For>
-```
-
-#### For with Complex Rendering
-
-```tsx
-function UserList() {
-  const users = signal<User[]>([])
+function UserPicker(props: { users: User[] }) {
   const selectedId = signal<number | null>(null)
 
   return (
-    <div class="user-list">
-      <For each={() => users()} by={(u) => u.id}>
+    <ul>
+      <For each={props.users} by={(user) => user.id}>
         {(user) => (
-          <div
-            class={selectedId() === user.id ? 'user selected' : 'user'}
-            onClick={() => selectedId.set(user.id)}
-          >
-            <img src={user.avatar} alt={user.name} />
-            <span>{user.name}</span>
-            <span class="email">{user.email}</span>
-          </div>
+          <li class={selectedId() === user.id ? 'selected' : ''}>
+            <button onClick={() => selectedId.set(user.id)}>{user.name}</button>
+          </li>
         )}
       </For>
-    </div>
+    </ul>
+  )
+}
+```
+
+#### Keying Strategy
+
+`by` returns a value that is unique in the list and stays with the item:
+
+- **An id**, the best choice: `by={(user) => user.id}`.
+- **Two fields together**, if one is not unique: ``by={(item) => `${item.category}-${item.id}`}``.
+- **The item itself**, for texts or numbers without duplicates: `by={(tag) => tag}`.
+
+If the items have no id, give each one an id when you create or load it. Do not use the position in the list as the key. After a sort, position 0 belongs to another item, but its row stays, so the page keeps the old order.
+
+#### When an item changes
+
+A row is built once for its key. If a new object arrives under the same key, for example a renamed todo after a request, **the row stays and still shows the old name**. There are two ways to show the new one.
+
+Put the field that changes into the key. Then the row is built again when the field changes, and text that somebody typed into this row is lost:
+
+```tsx
+<For each={todos()} by={(todo) => `${todo.id}:${todo.title}`}>
+  {(todo) => <li>{todo.title}</li>}
+</For>
+```
+
+Or give the item a signal. Then only the text changes, and the row stays with everything in it:
+
+```tsx
+import { For } from '@pyreon/core'
+import { type Signal, signal } from '@pyreon/reactivity'
+
+type Todo = { id: number; title: Signal<string> }
+
+function EditableTodos() {
+  const todos = signal<Todo[]>([
+    { id: 1, title: signal('Learn Pyreon') },
+    { id: 2, title: signal('Build something') },
+  ])
+
+  return (
+    <ul>
+      <For each={todos()} by={(todo) => todo.id}>
+        {(todo) => (
+          <li>
+            <input
+              aria-label="Title"
+              value={todo.title()}
+              onInput={(e) => todo.title.set(e.currentTarget.value)}
+            />
+            {todo.title()}
+          </li>
+        )}
+      </For>
+    </ul>
   )
 }
 ```
 
 ### Portal
 
-Renders children into a different DOM node than the current parent tree. Useful for modals, tooltips, dropdowns, and any overlay that needs to escape CSS overflow or stacking context restrictions.
+Renders its children into another element, usually `document.body`. Use it for dialogs, menus and tooltips that a parent must not cut off.
 
 ```tsx
-import { Portal } from '@pyreon/core'
+import { elementRef, Portal, Show, type VNodeChild } from '@pyreon/core'
+import { useFocusReturn, useFocusTrap, useKeyboard } from '@pyreon/hooks'
+import { signal } from '@pyreon/reactivity'
 
-function Modal(props: { onClose: () => void; children: VNodeChild }) {
+function Modal(props: { title: string; onClose: () => void; children: VNodeChild }) {
+  const panel = elementRef<HTMLDivElement>()
+
+  useFocusTrap(panel, { initialFocus: true })
+  useKeyboard('Escape', () => props.onClose())
+
   return (
-    <Portal target={document.body}>
-      <div class="modal-overlay" onClick={props.onClose}>
-        <div class="modal-content" onClick={(e) => e.stopPropagation()}>
+    <Portal>
+      <div class="modal-backdrop" onClick={() => props.onClose()}>
+        <div
+          ref={panel}
+          class="modal"
+          role="dialog"
+          aria-modal="true"
+          aria-label={props.title}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <h2>{props.title}</h2>
           {props.children}
-          <button onClick={props.onClose}>Close</button>
+          <button onClick={() => props.onClose()}>Close</button>
         </div>
       </div>
     </Portal>
   )
 }
-```
 
-#### Tooltip with Portal
+function SettingsButton() {
+  const open = signal(false)
 
-```tsx
-function Tooltip(props: { text: string; children: VNodeChild }) {
-  const show = signal(false)
-  const position = signal({ top: 0, left: 0 })
-  const triggerRef = createRef<HTMLSpanElement>()
-
-  const updatePosition = () => {
-    const rect = triggerRef.current?.getBoundingClientRect()
-    if (rect) {
-      position.set({ top: rect.bottom + 8, left: rect.left })
-    }
-  }
+  useFocusReturn(open)
 
   return (
     <>
-      <span
-        ref={triggerRef}
-        onMouseEnter={() => {
-          updatePosition()
-          show.set(true)
-        }}
-        onMouseLeave={() => show.set(false)}
-      >
-        {props.children}
-      </span>
-      <Show when={() => show()}>
-        <Portal target={document.body}>
-          <div
-            class="tooltip"
-            style={() => ({
-              position: 'fixed',
-              top: `${position().top}px`,
-              left: `${position().left}px`,
-            })}
-          >
-            {props.text}
-          </div>
-        </Portal>
+      <button onClick={() => open.set(true)}>Settings</button>
+      <Show when={() => open()}>
+        <Modal title="Settings" onClose={() => open.set(false)}>
+          <p>Nothing to set yet.</p>
+        </Modal>
       </Show>
     </>
   )
 }
 ```
 
+`useFocusTrap` moves the focus into the dialog and keeps it there, and `useFocusReturn` gives it back to the button. For most dialogs [`useDialog`](/docs/hooks#usedialog) is shorter: it uses the `<dialog>` element, and the browser does this work.
+
+Without a `target` the children go into `document.body`. For an element or a shadow root of your own, pass it, or a function that returns it:
+
+```tsx
+function Saved() {
+  return (
+    <Portal target={() => document.getElementById('messages')}>
+      <p>Saved</p>
+    </Portal>
+  )
+}
+```
+
+The element must be on the page when the Portal is shown. Otherwise the Portal renders nothing, and development warns about it. On a first render in the browser that rules out an element of the same app that is created together with the Portal: put it in `index.html`, or open the Portal later. A `ref` that is still empty counts as no element too, but a plain `target={undefined}` means `document.body`.
+
+#### Portal on the server
+
+The server renders nothing for a Portal, and hydration shows it in the browser. So a page whose dialog is open from the start works, but the dialog is not in the HTML of the server:
+
+- The target can be an element of the same page. It keeps its own content from the server, and the content of the Portal comes after it.
+- The content does not run on the server. Its `useHead()` tags and its queries start in the browser, so put what the response needs outside the Portal.
+- Write `<Portal>` or `target={() => element}`, not `target={document.body}`: the prop is read before the Portal is created, and there is no `document` on the server.
+- Ids from `createUniqueId()` in the content have a namespace of their own (`pyreon-p1-…`), so the ids after the Portal still match those of the server.
+
+For a menu or a tooltip that belongs to a button, [`Overlay`](/docs/elements#overlay) from `@pyreon/elements` keeps the open state for you.
+
 ### Suspense
 
-Shows a fallback while a lazy child component is still loading. Works with the `lazy()` helper from `@pyreon/core` (or `@pyreon/react-compat`).
+Shows a `fallback` while a [`lazy`](#lazy) component below it is loading:
 
 ```tsx
-import { Suspense, lazy } from '@pyreon/core'
+import { lazy, Suspense } from '@pyreon/core'
 
-const HeavyComponent = lazy(() => import('./HeavyComponent'))
+const Chart = lazy(() => import('./Chart'))
 
-function App() {
+function Report() {
   return (
-    <Suspense fallback={<Spinner />}>
-      <HeavyComponent />
+    <Suspense fallback={<p>Loading the chart…</p>}>
+      <section>
+        <h2>Sales</h2>
+        <Chart />
+      </section>
     </Suspense>
   )
 }
 ```
 
-#### Suspense with Multiple Lazy Components
-
-```tsx
-const Dashboard = lazy(() => import('./Dashboard'))
-const Analytics = lazy(() => import('./Analytics'))
-const Settings = lazy(() => import('./Settings'))
-
-function App() {
-  const page = signal('dashboard')
-
-  return (
-    <Suspense fallback={<div class="loading-skeleton" />}>
-      <Switch>
-        <Match when={() => page() === 'dashboard'}>
-          <Dashboard />
-        </Match>
-        <Match when={() => page() === 'analytics'}>
-          <Analytics />
-        </Match>
-        <Match when={() => page() === 'settings'}>
-          <Settings />
-        </Match>
-      </Switch>
-    </Suspense>
-  )
-}
-```
-
-The `Suspense` component checks if a child VNode's type has a `__loading()` signal that returns `true`. While loading, the fallback is displayed; once the module resolves, the actual component renders.
-
-#### Async descendants at any depth
-
-A `lazy()` component (or an `async function` component) does not have to be the *direct* child. Anywhere below a `<Suspense>`, a still-loading one registers with the **nearest** boundary, which shows its fallback until every registered load has settled — the React / Vue model.
-
-```tsx
-<Suspense fallback={<Spinner />}>
-  <Layout>
-    <Sidebar />
-    <LazyChart />   {/* suspends the boundary from inside Layout */}
-  </Layout>
-</Suspense>
-```
-
-While it waits, the boundary's content stays **mounted off-screen** (moved into a detached fragment, not torn down), so `Layout` and `Sidebar` keep their DOM and state, and their setup and `onMount` run once. This also applies after the boundary first resolved: a descendant that starts loading later (a `<Show>` flipping to a lazy component) brings the fallback back, and the content returns with its state intact — a field the user typed into keeps its text. Focus inside the content is lost while it is off-screen.
-
-An inner `<Suspense>` catches its own descendants; the outer one is not affected. Hydration never shows a fallback over server-rendered content: the server already waited for every lazy, and the still-loading ones keep their server nodes until their chunk lands.
+- The loading component can be at any depth, and there can be more than one. The nearest `<Suspense>` above waits for all of them.
+- The other content is not created again. A text field in it keeps its text, but it loses the focus, because the content is taken off the page while the fallback shows.
+- The server waits for `lazy` components, so the HTML has the real content and not the fallback.
 
 ### ErrorBoundary
 
-Catches errors thrown by child components and renders a fallback UI instead of crashing the entire tree. Also reports caught errors to any registered telemetry handlers.
+Shows a `fallback` in place of its children when one of them fails, and leaves the rest of the page as it is:
 
 <Example file="./examples/core/core-error-boundary" title="ErrorBoundary — break shows the fallback, reset recovers" />
 
 ```tsx
-import { ErrorBoundary } from '@pyreon/core'
+import { ErrorBoundary, type VNodeChild } from '@pyreon/core'
 
-function App() {
+function Widget(props: { children: VNodeChild }) {
   return (
     <ErrorBoundary
-      fallback={(err, reset) => (
-        <div class="error-panel">
-          <h2>Something went wrong</h2>
-          <p>{String(err)}</p>
+      fallback={(error, reset) => (
+        <div role="alert">
+          <p>This part did not load: {String(error)}</p>
           <button onClick={reset}>Try again</button>
         </div>
       )}
     >
-      <RiskyComponent />
+      {props.children}
     </ErrorBoundary>
   )
 }
 ```
 
-The `fallback` function receives:
+`fallback` receives the error and `reset`, a function that builds the children again.
 
-- `err` -- the caught error value
-- `reset()` -- a function that clears the error state and re-renders children
+**What it catches.** An error while a component below it is created, also when that happens later, for example when a `<Show>` opens. It also catches a `lazy` or `Defer` component that cannot be loaded.
 
-#### Nested Error Boundaries
+**What it does not catch.** An error in an event handler, in an `effect`, or in an expression such as `{user().name}` that fails on a later update. Use `try`/`catch` or `?.` there. [`registerErrorHandler`](#registererrorhandler) reports errors in effects.
+
+**Boundaries inside boundaries.** The nearest one takes the error. If its `fallback` fails too, the error goes to the next one outside.
+
+**`redirect()` and `notFound()`** from `@pyreon/router` are not errors, and an `ErrorBoundary` lets them through.
+
+**On the server** a boundary works the same way: the page is sent with the fallback in place of the failed part. In production the fallback then receives a general error without details. The real one goes to `registerErrorHandler` and to the server log. The page keeps its status code, and it is sent with `Cache-Control: no-store`, so nobody gets the failed page from a cache. The [reference](/docs/reference/core#errorboundary-component) has the rules for streams and for the error pages of the router.
+
+**Several children on the server.** An element that is one of several children is read before the boundary runs, so the boundary does not catch what it throws: the server answers 500 (in stream mode 200, with content missing). Pass the children as one function. A component among the children needs no change.
 
 ```tsx
-function App() {
-  return (
-    <ErrorBoundary fallback={(err) => <AppCrashScreen error={err} />}>
-      <Header />
-      <main>
-        <ErrorBoundary
-          fallback={(err, reset) => (
-            <div>
-              <p>Widget failed: {String(err)}</p>
-              <button onClick={reset}>Retry</button>
-            </div>
-          )}
-        >
-          <UnstableWidget />
-        </ErrorBoundary>
-        <StableContent />
-      </main>
-    </ErrorBoundary>
-  )
-}
+<ErrorBoundary fallback={() => <p>No report today.</p>}>
+  {() => (
+    <>
+      <h2>Sales</h2>
+      <p>{report().total}</p>
+    </>
+  )}
+</ErrorBoundary>
 ```
-
-Inner boundaries catch errors first. If an inner boundary is already in an error state (it has already caught one error), the error propagates to the next outer boundary.
-
-#### What a boundary does not catch: `redirect()` and `notFound()`
-
-`redirect()` and `notFound()` from `@pyreon/router` are flow control, not errors, so an `ErrorBoundary` passes them on to the boundary outside it. A `notFound()` thrown by a component reaches the nearest `NotFoundBoundary` even through plain error boundaries between the two. A `redirect()` thrown while a component renders on the server is answered as a redirect (string mode; in stream mode the response has already started, so throw it from a loader).
-
-#### Server rendering
-
-A boundary also works while the server renders (`renderToString`, `renderToStream`, and so every SSR, ISR and SSG page). When a descendant throws, the server renders the boundary's fallback in its place and the rest of the page is unchanged. The error is reported once per request, with the error thrown: to `registerErrorHandler`, to the request handler's `onError` (`createHandler`, zero's `createServer`) and to the server log (`[Pyreon SSR] <ErrorBoundary> caught an error…`, in production too). A fallback that rethrows the same error is not reported again.
-
-- **Status.** A route's own error page (its `errorComponent`, zero's `_error.tsx` or a page's `error` export) standing in for the page answers **500**; a `NotFoundBoundary` that caught a component's `notFound()` answers **404** (flow control: not reported to `onError`, as a loader's `notFound()`); any other boundary keeps the page's status (a small failed part of a working page answers 200). When several apply the higher wins, and a boundary inside a part that an enclosing boundary replaced does not count. String mode always; stream mode when the boundary showed its fallback before the headers went out (below).
-- Nothing of the failed children reaches the HTML. In string mode they are rendered first and dropped on failure. In stream mode a boundary holds its children back only until the shell's next real wait (an awaited async component, a loading `lazy()`, a Promise child): a failure before then renders the fallback in their place, and at that wait the boundary is released, so the content in front of it streams out at once instead of waiting behind the slow child. A failure after the release cannot take back what went out. The stream closes every element, range and list the failure left open (a throw from an expression inside elements that already went out included), and the rest of the children finish. Then the fallback goes out as markup in a `<template>`, with a small inline script (carrying the CSP nonce) that replaces the boundary's whole range with it. The browser's parser builds the fallback, so the swap needs no Trusted Types policy (`require-trusted-types-for 'script'`). A boundary inside a `<table>` (rows straight in a `<table>` too, where the parser inserts the `<tbody>`), a `<select>`, an `<svg>` or a `<math>` ends up as string mode renders it. Inside `<svg>` or `<math>` neither a template nor an inline script is an HTML element, so both are written once the stream is back in HTML content (after the foreign root closes, or when the shell ends). One limit: a fallback whose raw HTML (`dangerouslySetInnerHTML`) holds a `</template` end tag goes as a JS string, which only an HTML sink parses; under Trusted Types that swap is refused (one CSP report) and the page keeps the partial content. The document ends up as string mode renders it, and hydration adopts the fallback. The error is reported once, as a caught error. Without scripts the reader sees the partial content with the failed part missing. A boundary inside a late `<Suspense>` boundary's content is never released (that content is itself held until it is complete). What the failed children registered with `useHead()` or `provide()` is dropped with them.
-- In production the fallback receives a generic `Error` (*"[Pyreon] This part of the page failed to render on the server…"*), never the thrown one, so no error detail reaches the HTML. In development it receives the thrown error.
-- Hydration keeps the server's fallback. The server marks the boundary, and in the browser it starts in its error state with the same error value (the generic one in production, an `Error` with the same name and message in development), so it adopts the fallback's nodes without a mismatch and does not run the failed children again. Its `reset()` renders the children in the browser. A route's error page and a `NotFoundBoundary` do the same, so an input in the fallback keeps what the visitor typed and the focus.
-- A page that showed a fallback is complete but is not the page, so it is never kept as one. **Its response** (`@pyreon/server`, `@pyreon/zero`, dev included) answers `Cache-Control: no-store`, overriding the shared caching a middleware or route rule set, and drops `CDN-Cache-Control`, `Surrogate-Control` and the other shared-cache headers (the list the per-visitor rule uses). In string mode that holds for every failure. In stream mode it holds when the boundary showed its fallback before the headers went out. A boundary holds its children back until the shell's first real wait, until it holds 4 KB of them, or until they finish, and the response waits for the stream's first chunk, which goes out at the same points; so a page whose content is synchronous streams as early as one without a boundary. A failure after the boundary let its children go cannot change headers already sent: the fallback is swapped in by script, and the response keeps the status and headers it had. That page is not the page either, so ISR does not store it and prerendering does not write it. The same holds for a route's error page that renders after the headers went out (an async layout above the route awaited first, which sends them, or the route failed after its boundary was released): it is swapped in, and the response answers 200 with whatever cache header the app set. ISR never stores it, but an app that sets a public `Cache-Control` on streamed pages should know that a shared cache can keep such a page. This is a limit of streaming, not something a later fix can remove: the status line and the headers go out with the first chunk, before the failure exists, and a response cannot take them back. Holding the headers until every route boundary finished would remove streaming from those pages, and answering `no-store` up front would remove shared caching from every streamed page. To keep such a page out of shared caches, render it in string mode (zero's default) or do not set a public `Cache-Control` on streamed pages. **ISR** never stores it: on a first render it is answered (`x-isr-cache: BYPASS`) and the next request renders again, and a revalidation that shows a fallback keeps the good page already stored. **Prerendering** (SSG) does not write it: the path fails and the build records it in `_pyreon-ssg-errors.json` (and `onPathError` runs), as the thrown error failed it before boundaries worked on the server.
-- A late `<Suspense>` boundary (stream mode) whose children throw after the shell was sent keeps its own fallback: the error boundary around it was already written. In the browser the children render again during hydration, and the error boundary takes the error there if they throw again.
-
-#### Microtask-deferred error.set
-
-When the boundary catches an error, the internal `error.set(err)` call is deferred to a microtask via the batch system's two-tier flush. This is what makes the boundary safely usable even when the error fires inside the same effect run that mounted the throwing child — the next pass of the flush sees the error signal change and mounts the fallback. No synchronous `handling` flag, no `queueMicrotask` workaround — both were removed when the structural fix in `packages/core/reactivity/src/batch.ts` landed (PR #381 + #433). See `.agents/rules/anti-patterns.md` → "Re-entrant signal write inside the same effect's batch flush".
-
-#### Error Boundary Internals
-
-`ErrorBoundary` provides its handler through context during setup, so the boundary a throw reaches is the one that encloses the component in the tree, never a sibling that happens to be mounted. When a child component throws during mount, `dispatchToErrorBoundary()` resolves the nearest handler through the context owner chain and invokes it. Code that fails after mount (a `<Defer>` chunk that rejects, an async component) resolves its boundary at setup and hands it the error when it fails. The handler stores the error in a signal; when the signal becomes non-null, the fallback renders instead of the children.
 
 ### Async
 
-`<Async of={source}>` renders one of pending / error / empty / data from any async-shaped source. `of` is structural (`AsyncLike<T>`: `isPending`, `isError`, `error`, `data` accessors), so `@pyreon/query` results and `@pyreon/http` resources work without `@pyreon/core` depending on either. All branches re-evaluate when the source changes.
+`<Async>` shows data that has to load: a waiting state, a failure, an empty result, or the content.
 
 ```tsx
-import { Async } from '@pyreon/core'
+import { Async, For } from '@pyreon/core'
 
 <Async
   of={todos}
   pending={<Spinner />}
-  error={(e) => <p>Failed: {String(e)}</p>}
+  error={(e) => <p>Not loaded: {String(e)}</p>}
   empty="No todos yet."
 >
-  {(rows) => <ul>{rows.map((r) => <li>{r.title}</li>)}</ul>}
+  {(rows) => (
+    <ul>
+      <For each={rows} by={(r) => r.id}>{(r) => <li>{r.title}</li>}</For>
+    </ul>
+  )}
 </Async>
 ```
 
-- `error` has no default: an error from a reactive re-run is not catchable by `<ErrorBoundary>`, so `<Async>` renders nothing and warns once in development when `error` is omitted.
-- `empty` renders for `null`/`undefined` data, and for an empty array when `empty` is given. Without `empty`, an empty array is passed to `children`.
+`of` takes the source itself, for example the result of [`useQuery`](/docs/query). Anything with these three functions works (the type is `AsyncLike<T>`):
+
+| Function | Returns |
+| --- | --- |
+| `pending()` | `true` while a load is on its way |
+| `error()` | what the last load failed with, or `undefined` |
+| `data()` | the data, or `undefined` until there is some |
+
+| Prop | Shown when |
+| --- | --- |
+| `pending` | a source has no data yet. Default: nothing |
+| `error` | a source failed and has no data. It gets the error. Without it, a failure shows nothing and warns once in development |
+| `empty` | the data is `null`, `undefined` or an empty array. Without it, an empty array goes to the content, and `null` or `undefined` shows nothing |
+| `children` | there is data |
+
+**The content stays while the data changes.** It is built once, and new data updates it in place: rows keep their elements, and a half-typed input keeps its text. It also stays while a reload runs and when a reload fails. To mention a failed reload, read the source:
+
+```tsx
+<Async of={todos} error={(e) => <p>Not loaded: {String(e)}</p>}>
+  {(rows) => (
+    <>
+      <Show when={() => todos.error()}>
+        <p role="status">Could not refresh. This list may be old.</p>
+      </Show>
+      <For each={rows} by={(r) => r.id}>{(r) => <TodoRow todo={r} />}</For>
+    </>
+  )}
+</Async>
+```
+
+#### Read the data inside the JSX
+
+The content function gets an accessor, not a value. Where you call it decides what updates:
+
+```tsx
+// Inside the JSX: only this text changes when new data arrives.
+<Async of={todos}>
+  {(rows) => <p>{rows().length} todos</p>}
+</Async>
+
+// Outside the JSX: the whole function runs again and builds its content anew.
+<Async of={todos}>
+  {(rows) => (rows().length > 3 ? <LongList rows={rows()} /> : <ShortList rows={rows()} />)}
+</Async>
+```
+
+Both show the right data. The second form is for content that really is a different one; it loses focus, scroll position and typed text whenever new data arrives. `<Show>` or `<For>` inside the JSX is usually what you want.
+
+The accessor never returns `null` or `undefined`, and its type says so, so `{(user) => <h1>{user().name}</h1>}` needs no `?.`.
+
+#### A load that has not started
+
+A source that waits for something, such as a query with `enabled: false`, is pending until it starts. Say what is missing with a `<Show>` around it:
+
+```tsx
+<Show when={() => userId() !== null} fallback={<p>Choose a user.</p>}>
+  <Async of={user} pending={<Spinner />} error={(e) => <p>Not loaded: {String(e)}</p>}>
+    {(data) => <h1>{data().name}</h1>}
+  </Async>
+</Show>
+```
+
+#### Several sources
+
+Pass an array, and the content gets one accessor per source, in the same order. It shows once every source has data.
+
+```tsx
+<Async of={[user, invoices]} pending={<Spinner />} error={(e) => <p>Not loaded: {String(e)}</p>}>
+  {(me, list) => <Summary name={me().name} total={list().length} />}
+</Async>
+```
+
+The first failure without data shows `error` at once, also while another source is still loading. `empty` shows when a source has no value at all, or when all of them are empty arrays.
+
+### UserScope
+
+The part of the page that belongs to the signed-in user. While `resetScope('user')` (from `@pyreon/reactivity`) runs at a sign-out, everything inside is unmounted, and it is built again from cleared state. `<RouterView>` does this for the pages; wrap the shell around it:
+
+```tsx
+<RouterProvider router={router}>
+  <UserScope>
+    <Header />
+    <RouterView />
+  </UserScope>
+</RouterProvider>
+```
+
+Its page also follows a sign-out in another tab. See [Signing out](/docs/guides/signing-out).
+
+## Lifecycle Hooks
+
+Call hooks in the body of the component, not in an event handler and not after an `await`. The body also runs on the server. `onMount` and `onUnmount` callbacks run only in the browser, so they are the place for `window`, `document` and timers.
+
+### onMount
+
+Runs once, in the browser, when the elements of the component exist. It can return a function that runs when the component is removed:
+
+```tsx
+import { onMount } from '@pyreon/core'
+import { signal } from '@pyreon/reactivity'
+
+function Clock() {
+  const time = signal('')
+
+  onMount(() => {
+    const show = () => time.set(new Date().toLocaleTimeString())
+    show()
+    const timer = setInterval(show, 1000)
+    return () => clearInterval(timer)
+  })
+
+  return <p>{time()}</p>
+}
+```
+
+This is also the place for a library or a browser API that needs an element:
+
+```tsx
+import { createRef, onMount } from '@pyreon/core'
+import { signal } from '@pyreon/reactivity'
+
+function ResponsiveBox() {
+  const box = createRef<HTMLDivElement>()
+  const width = signal(0)
+
+  onMount(() => {
+    const observer = new ResizeObserver(([entry]) => width.set(entry!.contentRect.width))
+    observer.observe(box.current!)
+    return () => observer.disconnect()
+  })
+
+  return <div ref={box}>This box is {width()} pixels wide.</div>
+}
+```
+
+[`@pyreon/hooks`](/docs/hooks) has ready hooks for the common cases, such as `useEventListener` and `useElementSize`.
+
+#### Focus and measure
+
+In `onMount` the elements of the component exist, but its parent may not have put them into the page yet. Outside the page an element cannot have the focus, and its size is 0. One microtask later it is in the page ([#5537](https://github.com/pyreon/pyreon/issues/5537)):
+
+```tsx
+import { createRef, onMount } from '@pyreon/core'
+
+function SearchField() {
+  const input = createRef<HTMLInputElement>()
+
+  onMount(() => {
+    queueMicrotask(() => input.current?.focus())
+  })
+
+  return <input ref={input} type="search" aria-label="Search" />
+}
+```
+
+Keep the `?.`, because the component can be gone by then. A library that measures its element when it starts needs the same step. A `ResizeObserver` does not: it reports when the element gets its size.
+
+### onUnmount
+
+Runs when the component is removed. Use it to stop something that did not start in `onMount`:
+
+```tsx
+import { onUnmount } from '@pyreon/core'
+import { signal } from '@pyreon/reactivity'
+
+function Stopwatch() {
+  const seconds = signal(0)
+  let timer: ReturnType<typeof setInterval> | undefined
+
+  const start = () => {
+    clearInterval(timer)
+    timer = setInterval(() => seconds.update((n) => n + 1), 1000)
+  }
+
+  onUnmount(() => clearInterval(timer))
+
+  return (
+    <p>
+      {seconds()} s <button onClick={start}>Start</button>
+    </p>
+  )
+}
+```
+
+### onCleanup
+
+`onCleanup` comes from `@pyreon/reactivity`. In the body of a component it does the same as `onUnmount`. Inside an effect it runs before the effect runs again, and when the component is removed. This is how you replace a timer or a connection when a value changes:
+
+```tsx
+import { onMount } from '@pyreon/core'
+import { effect, onCleanup, signal } from '@pyreon/reactivity'
+
+function Ticker(props: { interval: number }) {
+  const ticks = signal(0)
+
+  onMount(() => {
+    effect(() => {
+      const timer = setInterval(() => ticks.update((n) => n + 1), props.interval)
+      onCleanup(() => clearInterval(timer))
+    })
+  })
+
+  return <p>{ticks()} ticks</p>
+}
+```
+
+An effect that you create in the body also runs on the server. Create it in `onMount` if it needs the browser.
+
+### Code that needs the updated page
+
+`nextTick` from `@pyreon/reactivity` waits until the page shows the last change. This list scrolls to a new message:
+
+```tsx
+import { createRef, For } from '@pyreon/core'
+import { effect, nextTick } from '@pyreon/reactivity'
+
+type Message = { id: number; text: string }
+
+function Messages(props: { messages: Message[] }) {
+  const list = createRef<HTMLUListElement>()
+
+  effect(() => {
+    if (props.messages.length === 0) return
+    nextTick().then(() => list.current?.lastElementChild?.scrollIntoView())
+  })
+
+  return (
+    <ul ref={list}>
+      <For each={props.messages} by={(message) => message.id}>
+        {(message) => <li>{message.text}</li>}
+      </For>
+    </ul>
+  )
+}
+```
+
+`onUpdate(callback)` runs after an `effect` that you created in the body of the component has run again. A change that only updates the JSX does not call it.
+
+## Context
+
+Context gives a value to all components below, at any depth, without passing it through props. Create it once, call `provide` in a component, and read it below with `useContext`. Context is web only; on iOS and Android, share a value with [`defineStore`](/docs/store).
+
+```tsx
+import { createReactiveContext, provide, useContext } from '@pyreon/core'
+import { signal } from '@pyreon/reactivity'
+
+const LanguageContext = createReactiveContext<'en' | 'cs'>('en')
+
+function App() {
+  const language = signal<'en' | 'cs'>('en')
+  provide(LanguageContext, () => language())
+
+  return (
+    <main>
+      <Greeting />
+      <button onClick={() => language.set(language() === 'en' ? 'cs' : 'en')}>Change language</button>
+    </main>
+  )
+}
+
+function Greeting() {
+  const language = useContext(LanguageContext)
+
+  return <h1>{language() === 'cs' ? 'Ahoj' : 'Hello'}</h1>
+}
+```
+
+### createReactiveContext
+
+For a value that changes. You provide a function, and `useContext` returns a function that you call to read the current value.
+
+`provide(LanguageContext, () => props.language)` follows a prop in the same way.
+
+### createContext
+
+For a value that stays the same object, such as settings, or an object of signals and functions. `useContext` returns the value itself.
+
+The argument is the default. A component gets it when no component above calls `provide`. If the value has no useful default, use `null` and check it in one place:
+
+```tsx
+import { createContext, provide, useContext, type VNodeChild } from '@pyreon/core'
+import { signal } from '@pyreon/reactivity'
+
+interface Cart {
+  items: () => string[]
+  add: (item: string) => void
+}
+
+const CartContext = createContext<Cart | null>(null)
+
+function CartProvider(props: { children: VNodeChild }) {
+  const items = signal<string[]>([])
+  provide(CartContext, {
+    items,
+    add: (item) => items.update((list) => [...list, item]),
+  })
+
+  return () => props.children
+}
+
+function useCart() {
+  const cart = useContext(CartContext)
+  if (!cart) throw new Error('useCart needs a <CartProvider> above it')
+  return cart
+}
+
+function AddButton(props: { item: string }) {
+  const cart = useCart()
+
+  return <button onClick={() => cart.add(props.item)}>Add {props.item}</button>
+}
+
+function CartCount() {
+  const cart = useCart()
+
+  return <p>{cart.items().length} in the cart</p>
+}
+
+function Shop() {
+  return (
+    <CartProvider>
+      <CartCount />
+      <AddButton item="Tea" />
+    </CartProvider>
+  )
+}
+```
+
+For state that the whole app shares, a [store](/docs/store) needs no provider.
+
+### provide
+
+Call `provide` in the body of the component, before it creates its children. The value ends with the component, so there is nothing to clean up. On the server each request has its own values.
+
+### withContext
+
+Runs a function with a value provided. It is for code outside a component, such as a test. It returns nothing, so it cannot wrap the children of a component; use `provide` for that.
+
+```ts
+import { createContext, useContext, withContext } from '@pyreon/core'
+
+const CurrencyContext = createContext('EUR')
+const formatPrice = (amount: number) => `${amount} ${useContext(CurrencyContext)}`
+
+withContext(CurrencyContext, 'CZK', () => {
+  console.log(formatPrice(100)) // 100 CZK
+})
+```
+
+### Color Mode
+
+`useColorMode()` returns a function with the current mode, `'light'` or `'dark'`. `<PyreonUI>`, `@pyreon/charts` and your own components read the same mode, so they agree:
+
+```tsx
+import { ColorModeProvider, useColorMode } from '@pyreon/core'
+
+function Badge() {
+  const mode = useColorMode()
+
+  return <span class={mode() === 'dark' ? 'badge-dark' : 'badge-light'}>new</span>
+}
+
+function DarkPanel() {
+  return (
+    <ColorModeProvider mode="dark">
+      <Badge />
+    </ColorModeProvider>
+  )
+}
+```
+
+The mode comes from the first of these that is there:
+
+1. A `<ColorModeProvider mode>` or a call of `provideColorMode(mode)` above the component. `<PyreonUI mode>` does this for you.
+2. The page: the CSS `color-scheme` of `<html>`, if it names exactly one. A site with its own theme switch sets it there.
+3. The setting of the operating system, and the mode follows when it changes. On the server the mode is light.
+
+Call `useColorMode()` once in the component, and the function it returns where you need the mode. In an event handler, in a timer or after an `await` no component is active. `useColorMode()` finds no provider there and gives the mode of the page and the system. Development warns about that, once.
+
+`mode` takes `'light'`, `'dark'` or `'system'`, or a function that returns one of them. `systemColorMode()` returns a function with the mode of points 2 and 3.
+
+On iOS and Android `useColorMode()` reads the scheme of the platform. A literal `<ColorModeProvider mode="dark">` sets it for everything below: SwiftUI's `.environment(\.colorScheme, .dark)`, and on Compose a configuration whose night bit is set. A `mode` that changes cannot be read at compile time, so there the scheme of the platform applies.
+
+## Refs
+
+A ref gives you the element itself, for example to focus it or to measure it.
+
+### createRef
+
+```tsx
+import { createRef } from '@pyreon/core'
+
+function NameEditor() {
+  const input = createRef<HTMLInputElement>()
+
+  return (
+    <div>
+      <input ref={input} aria-label="Name" />
+      <button type="button" onClick={() => input.current?.focus()}>
+        Edit the name
+      </button>
+    </div>
+  )
+}
+```
+
+`current` is the element from the time the component is created until the element is removed. Before and after that it is `null`. Read it in `onMount` or in an event handler, not in the body.
+
+`ref` also takes a function. It is called with the element, and with `null` when the element is removed. When it is called with the element, the element has its children and attributes, but it may not be on the page yet. [Focus and measure](#focus-and-measure) shows how to do both at the start.
+
+### Capturing an element into a signal
+
+With a signal, an effect or a hook can follow the element. This helps for an element inside a `<Show>`, which comes and goes:
+
+```tsx
+import { Show } from '@pyreon/core'
+import { effect, signal } from '@pyreon/reactivity'
+
+function Details() {
+  const open = signal(false)
+  const panel = signal<HTMLElement | null>(null)
+
+  effect(() => {
+    console.log(panel() ? 'The panel is here' : 'No panel')
+  })
+
+  return (
+    <section>
+      <button onClick={() => open.update((value) => !value)}>Details</button>
+      <Show when={() => open()}>
+        <div ref={(el) => panel.set(el)}>All the details</div>
+      </Show>
+    </section>
+  )
+}
+```
+
+### A ref for a child component
+
+Pass the ref as a prop with a name of its own:
+
+```tsx
+import { createRef, type RefProp } from '@pyreon/core'
+
+function FancyInput(props: { label: string; inputRef?: RefProp<HTMLInputElement> }) {
+  return (
+    <label class="fancy-input">
+      {props.label} <input ref={props.inputRef} />
+    </label>
+  )
+}
+
+function Parent() {
+  const input = createRef<HTMLInputElement>()
+
+  return (
+    <div>
+      <FancyInput label="Name" inputRef={input} />
+      <button type="button" onClick={() => input.current?.focus()}>
+        Edit the name
+      </button>
+    </div>
+  )
+}
+```
+
+### elementRef
+
+Many hooks take a function that returns the element. `elementRef` is both: a ref, and that function.
+
+```tsx
+import { elementRef } from '@pyreon/core'
+import { useElementSize } from '@pyreon/hooks'
+
+function Panel() {
+  const panel = elementRef<HTMLDivElement>()
+  const size = useElementSize(panel)
+
+  return <div ref={panel}>{size().width} pixels wide</div>
+}
+```
+
+`panel()` and `panel.current` return the element or `null`. Reading them does not make an effect run again. Use a signal, as above, if you need that.
+
+### use (directives)
+
+`use` turns one or more behaviours into one ref. A behaviour, called a directive, is a function that gets the element and can return a cleanup function:
+
+```tsx
+import { type Directive, use } from '@pyreon/core'
+
+const selectOnFocus: Directive<HTMLInputElement> = (el) => {
+  const select = () => el.select()
+  el.addEventListener('focus', select)
+  return () => el.removeEventListener('focus', select)
+}
+
+const onEscape =
+  (run: () => void): Directive<HTMLInputElement> =>
+  (el) => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') run()
+    }
+    el.addEventListener('keydown', onKeyDown)
+    return () => el.removeEventListener('keydown', onKeyDown)
+  }
+
+function PriceField(props: { onCancel: () => void; select?: boolean }) {
+  return <input aria-label="Price" ref={use(onEscape(() => props.onCancel()), props.select && selectOnFocus)} />
+}
+```
+
+`use` skips `false`, `null` and `undefined`, so you can write a condition as above. When the element is removed, the cleanup functions run, the last one first.
 
 ## Dynamic
 
-Renders a component or HTML element dynamically based on a reactive value. Useful for rendering polymorphic components or switching between element types at runtime.
+Renders the component or the HTML element that you pass in `component`. When `component` changes, the old one is removed and the new one is created. All other props go to it.
 
 ```tsx
 import { Dynamic } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 
-// Dynamic component
-const currentView = signal<'home' | 'settings'>('home')
-const views = { home: HomePage, settings: SettingsPage }
+function Home() {
+  return <p>Home</p>
+}
+
+function Settings() {
+  return <p>Settings</p>
+}
+
+const views = { home: Home, settings: Settings }
 
 function App() {
-  return <Dynamic component={views[currentView()]} />
-}
-```
+  const current = signal<keyof typeof views>('home')
 
-```tsx
-// Dynamic HTML element
-const tag = signal<'h1' | 'h2' | 'p'>('h1')
-
-function Heading(props: { text: string }) {
   return (
-    <Dynamic component={tag()} class="heading">
-      {props.text}
-    </Dynamic>
+    <>
+      <button onClick={() => current.set('settings')}>Settings</button>
+      <Dynamic component={views[current()]} />
+    </>
   )
 }
-```
 
-### DynamicProps
-
-```ts
-interface DynamicProps extends Props {
-  /** Component function or HTML tag name to render */
-  component: ComponentFn | string
+function Heading(props: { level: 1 | 2 | 3; text: string }) {
+  return <Dynamic component={`h${props.level}`}>{props.text}</Dynamic>
 }
 ```
 
-All other props are forwarded to the resolved component or element. If `component` is falsy, `Dynamic` returns `null`.
+If `component` is empty, nothing is rendered.
 
 ## lazy
 
-Lazily load a component module. Returns a wrapper component that renders nothing while loading and the resolved component once ready — whether or not a `Suspense` is around it. Pairs with `Suspense` to show a fallback during loading.
+Puts a component into a file of its own that is loaded when the component is first used. Show a `fallback` in the meantime with [`<Suspense>`](#suspense), and handle a failed download with [`<ErrorBoundary>`](#errorboundary):
 
 ```tsx
-import { lazy, Suspense } from '@pyreon/core'
+import { ErrorBoundary, lazy, Suspense } from '@pyreon/core'
 
-const HeavyChart = lazy(() => import('./HeavyChart'))
+const Editor = lazy(() => import('./Editor'))
 
-function Dashboard() {
+function EditPage() {
   return (
-    <Suspense fallback={<div>Loading chart...</div>}>
-      <HeavyChart data={chartData()} />
-    </Suspense>
+    <ErrorBoundary fallback={(_error, reset) => <button onClick={reset}>Not loaded. Try again</button>}>
+      <Suspense fallback={<p>Loading the editor…</p>}>
+        <Editor text="Hello" />
+      </Suspense>
+    </ErrorBoundary>
   )
 }
 ```
 
-### How lazy Works
+Web only. An app for iOS and Android is installed as a whole, so use a plain import there.
 
-1. `lazy()` itself loads nothing. The dynamic `import()` starts on first use: the first render, a `Suspense` (or the SSR / hydration renderer) checking whether it is still loading, or an explicit `preload()`. A lazy for a component that only renders in some states downloads nothing until it does.
-2. The wrapper renders through an accessor: nothing while loading, the component once the module resolves. It exposes a `__loading()` signal that returns `true` meanwhile, and a `__load()` promise that settles when the import does.
-3. `Suspense` detects `__loading()` and renders the fallback instead.
-4. Once the module resolves, the signal flips and `Suspense` renders the actual component.
-5. If the import fails, the error is thrown during rendering and can be caught by `ErrorBoundary` (a failure that arrives after the wrapper mounted reaches the boundary too).
-6. A failed import is retried. The render that meets the failure throws it once; the next use — the boundary's `reset()` rendering it again, a later mount, the next server request, `preload()` — calls the loader again, so a dropped request or a flaky network does not leave the component broken until a full reload. A retry cannot bring back a chunk that a deploy removed: its hashed URL keeps failing, and only a page reload fetches the new one.
-7. Because nothing loads before first use, a lazy that is first rendered inside another lazy's chunk starts loading only after that chunk has loaded and rendered. To fetch both at once, call the inner component's `preload()` early.
+- The file needs a `default` export. For a named one: `lazy(async () => ({ default: (await import('./Editor')).Editor }))`.
+- Without a `<Suspense>`, nothing is shown until the component is there.
+- `Editor.preload()` starts the download early, for example with `onPointerEnter` on a link. It returns a promise that never rejects.
+- If one lazy component renders another, the second download starts after the first one. Call `preload()` on the inner one to load both at once.
+- A failed download is tried again the next time the component is used, for example after `reset`. Until then, every place on the page that waited for it shows the same failure, each in its own `<ErrorBoundary>` if it has one. If a new version of your site replaced the file, only a reload of the page helps.
+- The server waits for the component, so its HTML is complete. In the browser that HTML stays on the page until the component has loaded and takes it over.
+- The server loads the file once, for all requests. Code at the top level of the file, and the function you give to `lazy`, cannot read the request.
 
-The `lazy` exported by `@pyreon/react-compat` and `@pyreon/preact-compat` is this one, so it also loads on first use and retries a failed load.
-
-To start the download before the component renders (on hover, on idle), call `preload()`. It returns a promise that settles when the load has (it never rejects):
-
-```tsx
-const Settings = lazy(() => import('./Settings'))
-
-<a href="/settings" onPointerEnter={() => Settings.preload()}>Settings</a>
-```
-
-### lazy and SSR / hydration
-
-On the server, `renderToString` and `renderToStream` wait for a still-loading chunk, so the HTML carries the real content. If the client's chunk has NOT landed when `hydrateRoot` reaches the component, the server's nodes stay exactly where they are (no fallback, no empty gap) and are hydrated in place once the chunk lands — keeping node identity, focus and typed input. Preloading is still worth doing to make the page interactive sooner, but it is no longer needed for correctness.
-
-The server output of a lazy is bracketed `<!--$-->…<!--/$-->`, the same range markers any reactive child gets: that range is what hydration keeps standing while the chunk loads.
-
-```ts
-function lazy<P extends Props>(
-  load: () => Promise<{ default: ComponentFn<P> }>,
-): LazyComponent<P> & { preload: () => Promise<void> }
-```
-
-`lazy` takes no options. Route components use `@pyreon/router`'s own `lazy(loader, { loading, error })`, a different function that returns a route descriptor.
+For a page of your app, use `lazy(loader, { loading, error })` from [`@pyreon/router`](/docs/router). It is a different function.
 
 ## Defer
 
-Lazy-load a chunk when a trigger condition is met. `Defer` collapses the `lazy()` + `Suspense` + observer boilerplate into a single component, and only fetches the chunk when one of three triggers fires — not on initial render.
-
-Where `lazy()` starts its dynamic `import()` immediately at module evaluation time, `Defer` holds the import until the trigger fires. That makes it the right tool for code that should not be in the main bundle _and_ should not even be fetched until the user needs it: modals, below-the-fold content, non-critical dashboards.
+Loads a component when a condition is true, when the visitor scrolls to it, or when the browser has nothing else to do:
 
 ```tsx
-import { Defer } from '@pyreon/core'
+import { Defer, Show } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 
-const open = signal(false)
+function DeleteAccount() {
+  const open = signal(false)
 
-function Page() {
   return (
     <>
       <button onClick={() => open.set(true)}>Delete account</button>
-
-      {/* The modal chunk is fetched only after the button is clicked. */}
-      <Defer chunk={() => import('./ConfirmDeleteModal')} when={open}>
-        {(Modal) => <Modal onClose={() => open.set(false)} />}
+      <Defer chunk={() => import('./ConfirmDialog')} when={open()}>
+        {(ConfirmDialog) => (
+          <Show when={() => open()}>
+            <ConfirmDialog onClose={() => open.set(false)} />
+          </Show>
+        )}
       </Defer>
     </>
   )
 }
 ```
 
+`when` decides when the file is loaded, once. The component then stays, also when `when` is false again. The `<Show>` inside is what closes the dialog.
+
 ### Trigger modes
 
-Exactly one of the three triggers is supplied per `<Defer>`. `when` is mutually exclusive with `on`.
+Give each `<Defer>` one of these:
 
-- **`when={open}`** -- signal-driven. Load the chunk when the condition becomes truthy. Like `<Show when>`, it takes a value or an accessor: `when={open}` (a signal or computed, also a component-local one), `when={open()}` and `when={() => open()}` all stay reactive. Repeated truthy emissions are no-ops; the chunk loads exactly once per `Defer` instance even if the condition oscillates (e.g. a modal that opens, closes, then opens again). This is the modal / on-demand-panel pattern.
-- **`on="visible"`** -- viewport-driven. Load the chunk when the wrapper scrolls into view, detected with an `IntersectionObserver`. Tune the pre-load distance with `rootMargin` (default `'200px'`, so the chunk usually finishes loading before the user reaches it). Best for below-the-fold content like a comments section.
-- **`on="idle"`** -- idle-driven. Load the chunk during browser idle time via `requestIdleCallback`. Best for non-critical work that should warm up after the page is interactive but doesn't block anything.
-
-```tsx
-// Viewport-driven (below-the-fold)
-<Defer chunk={() => import('./Comments')} on="visible" rootMargin="300px">
-  {(Comments) => <Comments postId={postId()} />}
-</Defer>
-
-// Idle-driven (non-critical)
-<Defer chunk={() => import('./Analytics')} on="idle">
-  {(Dashboard) => <Dashboard />}
-</Defer>
-```
-
-In SSR or non-browser environments where `IntersectionObserver` / `requestIdleCallback` are unavailable, the `on="visible"` and `on="idle"` triggers fall back to loading the chunk eagerly so the component still renders.
-
-### DeferProps
-
-```ts
-interface DeferProps<P extends Props> {
-  /**
-   * Dynamic import to lazy-load. The literal `import('./X')` is what the
-   * bundler sees when emitting chunks -- using a variable here defeats
-   * code splitting. Optional only because the compiler-driven inline form
-   * synthesizes it; the explicit form requires it.
-   */
-  chunk?: () => Promise<{ default: ComponentFn<P> } | ComponentFn<P>>
-  /** Signal-driven trigger -- load when truthy. A value or an accessor. Mutually exclusive with `on`. */
-  when?: unknown | (() => unknown)
-  /** Viewport / idle trigger. Mutually exclusive with `when`. */
-  on?: 'visible' | 'idle'
-  /**
-   * Render-prop receiving the loaded component, for prop forwarding.
-   * Defaults to `<Component />` with no props if omitted. The inline
-   * (compiler-driven) form passes raw JSX here -- see below.
-   */
-  children?: ((Component: ComponentFn<P>) => VNodeChild) | VNodeChild
-  /** Shown while the chunk is loading. Defaults to `null`. */
-  fallback?: VNodeChild
-  /** `IntersectionObserver` rootMargin for `on="visible"`. Default `'200px'`. */
-  rootMargin?: string
-}
-```
-
-A rejected `chunk()` (offline, a deploy replaced the hashed file) goes to the enclosing `ErrorBoundary` like any other render error, whether the load started at mount or later. `reset()` remounts the `Defer`, which retries the load. Without a boundary the failure is reported to `registerErrorHandler`, logged in development, and the slot renders nothing:
-
-```tsx
-<ErrorBoundary fallback={(err, reset) => <ChunkFailed error={err} retry={reset} />}>
-  <Defer chunk={() => import('./Editor')} when={editing}>
-    {(Editor) => <Editor />}
-  </Defer>
-</ErrorBoundary>
-```
-
-### Inline children (compiler-driven)
-
-The explicit form above always works at runtime. With `@pyreon/vite-plugin` enabled, you can also write the **inline form** -- drop the `chunk` prop and the render-prop, and just put the component as a JSX child:
+| Prop | Loads the component | Good for |
+| --- | --- | --- |
+| `when={open()}` | when the value is true for the first time | dialogs, panels |
+| `on="visible"` | shortly before it scrolls into view. `rootMargin` sets the distance and is `'200px'` by default | comments, content far down |
+| `on="idle"` | when the browser is idle | something that the visitor may need soon |
 
 ```tsx
 import { Defer } from '@pyreon/core'
-import { ConfirmDeleteModal } from './ConfirmDeleteModal'
 
-function Page() {
+function Article(props: { id: number }) {
   return (
-    <Defer when={open}>
-      <ConfirmDeleteModal onClose={() => open.set(false)} count={selectedCount} />
+    <article>
+      <p>The text of the article</p>
+      <Defer chunk={() => import('./Comments')} on="visible" rootMargin="300px" fallback={<p>Loading comments…</p>}>
+        {(Comments) => <Comments articleId={props.id} />}
+      </Defer>
+    </article>
+  )
+}
+```
+
+- Write the `import('./Comments')` directly in `chunk`. The bundler finds it there.
+- `fallback` shows until the component is there, also before the download starts. On the server a `<Defer>` always renders its `fallback`.
+- If the download fails, the nearest `<ErrorBoundary>` shows its fallback, and `reset` tries again. Without a boundary, nothing is rendered and `registerErrorHandler` gets the error.
+- A browser without `IntersectionObserver` or `requestIdleCallback` loads the component at once.
+
+### Without `chunk`
+
+With `@pyreon/vite-plugin` you can import the component as usual and put it inside. The plugin moves it into a file of its own:
+
+```tsx
+import { Defer } from '@pyreon/core'
+import Comments from './Comments'
+
+function Article(props: { id: number }) {
+  return (
+    <Defer on="visible">
+      <Comments articleId={props.id} />
     </Defer>
   )
 }
 ```
 
-At build time, `@pyreon/compiler`'s `transformDeferInline` pass (which runs in the Vite plugin's `transform()` hook, _before_ the JSX-to-runtime transform) rewrites this into the explicit form:
-
-```tsx
-<Defer
-  when={open}
-  chunk={() => import('./ConfirmDeleteModal').then((__m) => ({ default: __m.ConfirmDeleteModal }))}
->
-  {(__C) => <__C onClose={() => open.set(false)} count={selectedCount} />}
-</Defer>
-```
-
-It then **removes the static `import { ConfirmDeleteModal } from './ConfirmDeleteModal'`** -- without this, the bundler would statically include the module and the dynamic import would become a no-op chunk. Props, event handlers, and closure-captured signals (`onClose`, `count` above) pass through verbatim into the synthesized render-prop body; closure capture works naturally because the render-prop arrow lexically captures the surrounding scope. The trigger props (`when`, `on`, `rootMargin`, `fallback`) pass through unchanged.
-
-Supported import shapes for the inline child:
-
-- Default import -- `import Modal from './Modal'`
-- Named import -- `import { Modal } from './Modal'`
-- Renamed import -- `import { Modal as M } from './Modal'; <M />` (the chunk extracts the _original_ exported name)
-- Namespace import -- `import * as M from './Modal'; <M.Modal />`
-- Multi-specifier imports -- only the deferred binding is removed; siblings (`import { Modal, Other }`) stay intact
-
-The transform is intentionally conservative. It bails (leaving the source unchanged and emitting a compile-time warning) when the child is not a single component element, when the imported binding is also used elsewhere in the file (the bundler would static-bundle it anyway), or for member expressions deeper than depth-1 (`<M.Sub.Modal />`). When it bails, fall back to the explicit `chunk`-prop form. The inline form is a JS-fallback-compiler feature; running tests through a bundler without `@pyreon/vite-plugin` reaches the runtime without a synthesized `chunk` and throws a clear actionable error pointing at both forms.
+This works for one component inside the `<Defer>`, with a default, named, renamed or namespace import, and only if the file does not use that import anywhere else. Otherwise the build warns and leaves the code as it is. Use `chunk` then. Use it also in code that runs without the plugin, for example in some test setups: without `chunk` and without the plugin, `<Defer>` fails with an error that says so.
 
 ### Defer vs lazy / Suspense
 
-| Need                                                | Use                                                    |
-| --------------------------------------------------- | ------------------------------------------------------ |
-| Split a route / always-rendered heavy component     | `lazy()` + `Suspense` (import starts immediately)      |
-| Code that shouldn't load until a condition / scroll | `Defer` with `when` / `on="visible"` / `on="idle"`     |
-| Show a loading UI for either                        | `Suspense` (for `lazy()`) or `Defer`'s `fallback` prop |
-
-`Defer` is not a replacement for `lazy()` -- `lazy()` is for "this component is always part of the render but I want it in its own chunk", `Defer` is for "don't even fetch this until the trigger fires". Both compose with `ErrorBoundary` for chunk-load failure recovery.
-
-## mapArray
-
-Keyed reactive list mapping that creates each mapped item exactly once per key and reuses it across updates. When the source array is reordered or partially changed, only new keys invoke `map()`; existing entries return the cached result. Removed keys are evicted from the cache.
-
-```ts
-import { mapArray } from '@pyreon/core'
-import { signal } from '@pyreon/reactivity'
-
-const items = signal([
-  { id: 1, name: 'Alice' },
-  { id: 2, name: 'Bob' },
-])
-
-const mapped = mapArray(
-  items,
-  (item) => item.id,
-  (item) => ({ ...item, uppercaseName: item.name.toUpperCase() }),
-)
-
-// mapped() returns the mapped array, reusing cached entries for unchanged keys
-console.log(mapped())
-// [{ id: 1, name: "Alice", uppercaseName: "ALICE" }, ...]
-```
-
-### mapArray for DOM Node Caching
-
-```ts
-const nodes = mapArray(
-  items,
-  (item) => item.id,
-  (item) => {
-    const el = document.createElement('div')
-    el.textContent = item.name
-    el.className = 'list-item'
-    return el
-  },
-)
-
-// nodes() returns the same DOM elements for unchanged keys
-// Only creates new elements for new keys
-```
-
-### API Signature
-
-```ts
-function mapArray<T, U>(
-  source: () => T[],
-  getKey: (item: T) => string | number,
-  map: (item: T) => U,
-): () => U[]
-```
+Use `lazy` with `<Suspense>` for a component that is part of the page but large. The download starts when it is rendered. Use `<Defer>` if the download should wait for a click, for scrolling or for an idle moment.
 
 ## Prop Utilities
 
 ### splitProps
 
-Split a props object into two parts: one with the specified keys, and one with the rest. Both parts preserve reactivity -- accessing a property on either part reads the original prop.
+Divides props into the ones you name and the rest. Both parts stay live. Use it when your component passes the other props on to an element:
 
 ```tsx
-import { splitProps } from '@pyreon/core'
+import { type PyreonHTMLAttributes, splitProps, type VNodeChild } from '@pyreon/core'
 
-function Button(props: { label: string; icon?: string } & PyreonHTMLAttributes<HTMLButtonElement>) {
-  const [own, html] = splitProps(props, ['label', 'icon'])
+type ButtonProps = PyreonHTMLAttributes<HTMLButtonElement> & {
+  variant?: 'primary' | 'plain'
+  children?: VNodeChild
+}
+
+function Button(props: ButtonProps) {
+  const [own, rest] = splitProps(props, ['variant', 'children'])
 
   return (
-    <button {...html}>
-      <Show when={() => !!own.icon}>
-        <Icon name={own.icon!} />
-      </Show>
-      {own.label}
+    <button data-variant={own.variant ?? 'plain'} {...rest}>
+      {own.children}
     </button>
   )
 }
 ```
 
-```ts
-function splitProps<T extends object, K extends keyof T>(
-  props: T,
-  keys: K[],
-): [Pick<T, K>, Omit<T, K>]
-```
+Web only. On iOS and Android, read each prop directly, such as `props.title`.
+
+The spread is last, so a prop of the caller wins over the same attribute here. A later change of a prop reaches the element wherever the spread stands. [Passing props on with a spread](/docs/patterns/reactive-spread) has the details.
 
 ### mergeProps
 
-Merge multiple props objects into one, with later sources overriding earlier ones. The merged object is lazy -- property reads go through the original sources, preserving reactivity.
+Merges props objects. A later one wins, unless its value is `undefined`, so you can use it for defaults. Reading the result is a plain property read, so write a function in JSX. Declare the props as a `type`; TypeScript does not accept an `interface` here:
 
 ```tsx
 import { mergeProps } from '@pyreon/core'
 
-function Button(props: { size?: 'sm' | 'md' | 'lg'; variant?: string }) {
-  const merged = mergeProps({ size: 'md', variant: 'primary' }, props)
+type TagProps = { size?: string; color?: string }
 
-  return <button class={`btn-${merged.size} btn-${merged.variant}`}>{merged.children}</button>
+function Tag(props: TagProps) {
+  const merged = mergeProps<TagProps>({ size: 'small', color: 'grey' }, props)
+
+  return <span class={() => `tag ${merged.size} ${merged.color}`}>Tag</span>
 }
 ```
 
-```ts
-function mergeProps<T extends object[]>(...sources: T): MergedProps<T>
-```
+Web only. On iOS and Android, write the default where you use it, such as `props.size ?? 'm'`.
+
+For one or two defaults, `const size = props.size ?? 'small'` is shorter, and it stays live in JSX without a function.
 
 ### createUniqueId
 
-Generate a unique string ID that is stable across server and client renders. Use this for linking labels to inputs, ARIA attributes, and other cases where you need a deterministic unique ID.
+Returns an id that is the same on the server and in the browser. Use it to connect a label or an ARIA attribute with an element. Web only. On iOS and Android, write a fixed id.
 
 ```tsx
 import { createUniqueId } from '@pyreon/core'
@@ -1912,418 +1475,335 @@ function LabeledInput(props: { label: string }) {
 }
 ```
 
+Make an id in the body of the component, `const id = createUniqueId()`, not inside the JSX: an id that is asked for in the JSX can differ between server and browser.
+
+### mapArray
+
+Works like `.map()` for a list in a signal, but keeps the result for each key. When the list changes, `map` runs only for new keys. Results of removed keys are dropped. For rows on the page, use [`<For>`](#for).
+
 ```ts
-function createUniqueId(): string
+import { mapArray } from '@pyreon/core'
+import { signal } from '@pyreon/reactivity'
+
+const people = signal([
+  { id: 1, name: 'Alice' },
+  { id: 2, name: 'Bob' },
+])
+
+const labels = mapArray(
+  () => people(),
+  (person) => person.id,
+  (person) => ({ id: person.id, label: person.name.toUpperCase() }),
+)
+
+const before = labels()
+people.update((list) => [...list, { id: 3, name: 'Carol' }])
+console.log(labels().map((row) => row.label)) // ['ALICE', 'BOB', 'CAROL']
+console.log(labels()[0] === before[0]) // true
 ```
+
+As in `<For>`, an item that is replaced under the same key keeps its first result.
 
 ### Other exports
 
-| Export | Purpose |
+| Export | What it does |
 | --- | --- |
-| `makeReactiveProps(raw)` | Converts compiler-emitted `_rp` prop thunks into getters (what the renderer does before calling a component). |
-| `removeUndefinedProps(props)` | Drops `undefined` keys while keeping getter-backed (reactive) props live. |
-| `useControllableState({ value, defaultValue, onChange })` | Controlled/uncontrolled state; `value` is a getter. Returns `[get, set]`. |
-| `useProvidedColorMode()` | The app's explicitly chosen color mode as an accessor, or `undefined` when the app follows the system default. |
-| `isClient` / `isServer` | Environment flags (`isServer = typeof document === 'undefined'`), re-exported from `@pyreon/reactivity`. |
-| `defineCrossModuleState(key, init)` | One shared state object per JS heap, even when a module is loaded twice. Re-exported from `@pyreon/reactivity`. |
-| `normalizeStyleValue`, `toKebabCase`, `CSS_UNITLESS` | The style normalization the renderer uses (number → `px` unless unitless). |
-| `reportError(ctx)` | Dispatches an `ErrorContext` to every handler registered with `registerErrorHandler`. |
-| `isUnsafeUrl`, `isUrlAttr`, `URL_ATTRS` | The URL guard used for `href`/`src`-like attributes. |
-| `nativeCompat` | Marks a component to bypass compat-mode wrapping. See [nativeCompat](/docs/native-compat). |
+| `cx(value)` | Builds a class name from a string, an array or an object, like the `class` prop: `cx(['a', open && 'b'])`. |
+| `useControllableState({ value, defaultValue, onChange })` | State that the parent can control. `value` is a function. Returns `[get, set]`. See [Controllable state](/docs/patterns/controllable-state). |
+| `useProvidedColorMode()` | The color mode that the app set, as a function, or `undefined` if it did not set one. |
+| `lockScroll(element?)` | Stops the page, or one element, from scrolling. Returns a function that allows it again. |
+| `isClient`, `isServer` | Whether the code runs in the browser or on the server. |
+| `removeUndefinedProps(props)` | Drops the props that are `undefined` and keeps the others live. |
+| `makeReactiveProps(props)` | Turns the props that the compiler produced into the live `props` object. Pyreon does this before it calls a component. |
+| `normalizeStyleValue`, `toKebabCase`, `CSS_UNITLESS` | The rules behind the `style` prop, for example which numbers get `px`. |
+| `isUnsafeUrl`, `isUrlAttr`, `URL_ATTRS` | The check of `href`, `src` and similar attributes. |
+| `escapeJsonForScript(json)` | Prepares JSON text for an inline `<script>` element. |
+| `defineCrossModuleState(key, init)` | One shared state object, even if a module is loaded twice. |
+| `reportError(context)` | Sends an error to every handler that `registerErrorHandler` added. |
+| `nativeCompat` | Marks a component for apps with a compatibility layer. See [nativeCompat](/docs/native-compat). |
 
 ## Telemetry
 
-Register global error handlers for monitoring and reporting. This integrates with services like Sentry, Datadog, or custom error tracking.
-
 ### registerErrorHandler
 
-```ts
+Sends errors to a service such as Sentry or to your own log. Call it once, when the app starts:
+
+```ts title="src/main.tsx"
 import { registerErrorHandler } from '@pyreon/core'
 import * as Sentry from '@sentry/browser'
 
-const unregister = registerErrorHandler((ctx) => {
-  Sentry.captureException(ctx.error, {
-    extra: {
-      component: ctx.component,
-      phase: ctx.phase,
-      timestamp: ctx.timestamp,
-    },
+registerErrorHandler((context) => {
+  Sentry.captureException(context.error, {
+    extra: { component: context.component, phase: context.phase },
   })
 })
-
-// Later: remove the handler
-unregister()
 ```
 
-Register at startup: a handler is global and receives every error. On a server, a handler registered during a request (in a component, middleware or a loader) is removed when that request ends, so a per-request registration cannot grow the list. A startup registration stays until you call `unregister()`.
+- The handler gets errors from components, lifecycle hooks and effects, also those that an `<ErrorBoundary>` caught. It does not get errors from event handlers.
+- You can register more than one handler. If a handler fails, the app and the other handlers go on.
+- `registerErrorHandler` returns a function that removes the handler.
+- On a server, a handler that you register while a request is handled gets only the errors of that request, and is removed when the request ends.
 
 ### ErrorContext Interface
 
 ```ts
 interface ErrorContext {
-  /** Component function name, or "Anonymous" */
+  /** The name of the component, 'Anonymous', or 'Effect' for an error in an effect */
   component: string
-  /** Lifecycle phase where the error occurred */
   phase: 'setup' | 'render' | 'mount' | 'unmount' | 'effect'
-  /** The thrown value */
+  /** The value that was thrown */
   error: unknown
-  /** Unix timestamp (ms) */
+  /** The time in milliseconds */
   timestamp: number
-  /** Component props at the time of the error */
+  /** The props of the component when it failed */
   props?: Record<string, unknown>
+  /** Development only: the last signal writes before the error */
+  reactiveTrace?: ReactiveTraceEntry[]
 }
 ```
 
-#### Errors thrown during unmount
+An error in cleanup code never stops the rest of the cleanup. For `onUnmount` and for a function that `onMount` returned, the context has the name of the component and the phase `'unmount'`. For `onCleanup` in an effect or in `onMount`, it has the component `'Effect'` and the phase `'effect'`.
 
-A throw from user code while a component unmounts never stops the rest of the teardown; it is logged and reported, and how it is labelled depends on where the code was registered:
+## Examples
 
-| Thrown by | Logged as | `component` / `phase` |
-| --- | --- | --- |
-| an `onUnmount` hook, or the cleanup an `onMount` callback returned | `[Pyreon] Error in onUnmount hook of <Name>` | `Name` / `'unmount'` |
-| a ref callback receiving `null`, or an object ref's `current` setter | `[Pyreon] Error in ref callback` | `'ref callback'` / `'unmount'` |
-| an `onCleanup` registered inside `onMount`, or inside an `effect()` | `[pyreon] Unhandled effect error` | `'Effect'` / `'effect'` |
-
-The last row goes through the reactivity error handler (`setErrorHandler`), which has no component: `EffectScope.stop()` runs those cleanups and cannot name the component that owns the scope. Use `onUnmount` (or return a cleanup from `onMount`) when the report should carry the component's name.
-
-A ref also receives `null` when a dynamic spread (`<div {...props()}>`) re-applies with a new props object. A throw there is reported with `phase: 'unmount'` too: it is the release of that ref, even though the element stays.
-
-### Multiple Error Handlers
-
-You can register multiple handlers. Each receives every error independently:
-
-```ts
-// Console logging
-registerErrorHandler((ctx) => {
-  console.error(`[${ctx.phase}] ${ctx.component}:`, ctx.error)
-})
-
-// Analytics
-registerErrorHandler((ctx) => {
-  analytics.track('component_error', {
-    component: ctx.component,
-    phase: ctx.phase,
-  })
-})
-
-// Custom error service
-registerErrorHandler((ctx) => {
-  errorService.report(ctx.error, { component: ctx.component })
-})
-```
-
-Handler errors are silently swallowed -- a failing handler never propagates back into the framework.
-
-## Real-World Component Examples
-
-### Form Component
-
-```tsx
-import { defineComponent, createRef, onMount } from '@pyreon/core'
-import { signal, effect } from '@pyreon/reactivity'
-
-interface FormField {
-  value: string
-  error: string | null
-  touched: boolean
-}
-
-const ContactForm = defineComponent(() => {
-  const name = signal<FormField>({ value: '', error: null, touched: false })
-  const email = signal<FormField>({ value: '', error: null, touched: false })
-  const message = signal<FormField>({ value: '', error: null, touched: false })
-  const submitting = signal(false)
-  const submitted = signal(false)
-
-  const validate = (field: string, value: string): string | null => {
-    if (field === 'name' && value.length < 2) return 'Name must be at least 2 characters'
-    if (field === 'email' && !value.includes('@')) return 'Invalid email address'
-    if (field === 'message' && value.length < 10) return 'Message must be at least 10 characters'
-    return null
-  }
-
-  const updateField = (sig: typeof name, field: string, value: string) => {
-    sig.set({
-      value,
-      error: validate(field, value),
-      touched: true,
-    })
-  }
-
-  // Built outside the JSX: inside JSX the compiler reads a bare signal as its
-  // value (`name` → `name()`), so code that passes the signal ITSELF lives here.
-  const onName = (e: InputEvent & { currentTarget: HTMLInputElement }) =>
-    updateField(name, 'name', e.currentTarget.value)
-  const onEmail = (e: InputEvent & { currentTarget: HTMLInputElement }) =>
-    updateField(email, 'email', e.currentTarget.value)
-  const onMessage = (e: InputEvent & { currentTarget: HTMLTextAreaElement }) =>
-    updateField(message, 'message', e.currentTarget.value)
-
-  const isValid = () =>
-    !name().error &&
-    !email().error &&
-    !message().error &&
-    name().touched &&
-    email().touched &&
-    message().touched
-
-  const handleSubmit = async (e: SubmitEvent) => {
-    e.preventDefault()
-    if (!isValid()) return
-
-    submitting.set(true)
-    try {
-      await fetch('/api/contact', {
-        method: 'POST',
-        body: JSON.stringify({
-          name: name().value,
-          email: email().value,
-          message: message().value,
-        }),
-      })
-      submitted.set(true)
-    } finally {
-      submitting.set(false)
-    }
-  }
-
-  return (
-    <Show when={() => !submitted()} fallback={<p>Thank you for your message!</p>}>
-      <form onSubmit={handleSubmit}>
-        <div>
-          <label>Name</label>
-          <input
-            value={name().value}
-            onInput={onName}
-          />
-          <Show when={() => name().touched && name().error}>
-            <span class="error">{name().error}</span>
-          </Show>
-        </div>
-        <div>
-          <label>Email</label>
-          <input
-            type="email"
-            value={email().value}
-            onInput={onEmail}
-          />
-          <Show when={() => email().touched && email().error}>
-            <span class="error">{email().error}</span>
-          </Show>
-        </div>
-        <div>
-          <label>Message</label>
-          <textarea
-            value={message().value}
-            onInput={onMessage}
-          />
-          <Show when={() => message().touched && message().error}>
-            <span class="error">{message().error}</span>
-          </Show>
-        </div>
-        <button type="submit" disabled={!isValid() || submitting()}>
-          {submitting() ? 'Sending...' : 'Send'}
-        </button>
-      </form>
-    </Show>
-  )
-})
-```
-
-### Modal Component
-
-```tsx
-const Modal = defineComponent(
-  (props: { open: () => boolean; onClose: () => void; title: string; children?: VNodeChild }) => {
-    // Close on Escape
-    onMount(() => {
-      const handler = (e: KeyboardEvent) => {
-        if (e.key === 'Escape') props.onClose()
-      }
-      document.addEventListener('keydown', handler)
-      return () => document.removeEventListener('keydown', handler)
-    })
-
-    return (
-      <Show when={props.open}>
-        <Portal target={document.body}>
-          <div class="modal-backdrop" onClick={props.onClose}>
-            <div class="modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
-              <div class="modal-header">
-                <h2>{props.title}</h2>
-                <button onClick={props.onClose} aria-label="Close">
-                  &times;
-                </button>
-              </div>
-              <div class="modal-body">{props.children}</div>
-            </div>
-          </div>
-        </Portal>
-      </Show>
-    )
-  },
-)
-```
+[Forms](/docs/guides/forms) shows a form with validation. These two show a component that keeps its own state.
 
 ### Tabs Component
 
 ```tsx
-const Tabs = defineComponent(
-  (props: {
-    tabs: Array<{ id: string; label: string; content: VNodeChild }>
-    defaultTab?: string
-  }) => {
-    const activeTab = signal(props.defaultTab ?? props.tabs[0]?.id ?? '')
+import { For, type VNodeChild } from '@pyreon/core'
+import { signal } from '@pyreon/reactivity'
 
-    return (
-      <div class="tabs">
-        <div class="tab-list" role="tablist">
-          {props.tabs.map((tab) => (
+type Tab = { id: string; label: string; content: () => VNodeChild }
+
+function Tabs(props: { tabs: Tab[]; defaultTab?: string }) {
+  const active = signal(props.defaultTab ?? props.tabs[0]?.id)
+
+  return (
+    <div class="tabs">
+      <div role="group">
+        <For each={props.tabs} by={(tab) => tab.id}>
+          {(tab) => (
             <button
-              role="tab"
-              class={activeTab() === tab.id ? 'tab active' : 'tab'}
-              aria-selected={() => activeTab() === tab.id}
-              onClick={() => activeTab.set(tab.id)}
+              class={active() === tab.id ? 'tab active' : 'tab'}
+              aria-pressed={active() === tab.id}
+              onClick={() => active.set(tab.id)}
             >
               {tab.label}
             </button>
-          ))}
-        </div>
-        <div class="tab-panel" role="tabpanel">
-          <Switch>
-            {props.tabs.map((tab) => (
-              <Match when={() => activeTab() === tab.id}>{tab.content}</Match>
-            ))}
-          </Switch>
-        </div>
+          )}
+        </For>
       </div>
-    )
-  },
-)
+      <div>{props.tabs.find((tab) => tab.id === active())?.content()}</div>
+    </div>
+  )
+}
+
+function Product() {
+  return (
+    <Tabs
+      tabs={[
+        { id: 'about', label: 'About', content: () => <p>A teapot made of glass.</p> },
+        { id: 'size', label: 'Size', content: () => <p>It holds one litre.</p> },
+      ]}
+    />
+  )
+}
 ```
+
+`content` is a function, so a panel is created when its tab opens and removed when another one opens.
+
+The tabs are normal buttons, and `aria-pressed` says which one is on. Use `role="tablist"` and `role="tab"` only if you also handle the arrow keys, because people who use a screen reader then expect them.
 
 ### Accordion Component
 
 ```tsx
-const Accordion = defineComponent(
-  (props: {
-    items: Array<{ id: string; title: string; content: VNodeChild }>
-    multiple?: boolean
-  }) => {
-    const openItems = signal<Set<string>>(new Set())
+import { For, Show, type VNodeChild } from '@pyreon/core'
+import { signal } from '@pyreon/reactivity'
 
-    const toggle = (id: string) => {
-      openItems.update((current) => {
-        const next = new Set(current)
-        if (next.has(id)) {
-          next.delete(id)
-        } else {
-          if (!props.multiple) next.clear()
-          next.add(id)
-        }
-        return next
-      })
-    }
+type Section = { id: string; title: string; content: () => VNodeChild }
 
-    return (
-      <div class="accordion">
-        {props.items.map((item) => (
-          <div class="accordion-item">
-            <button
-              class="accordion-header"
-              onClick={() => toggle(item.id)}
-              aria-expanded={() => openItems().has(item.id)}
-            >
-              {item.title}
-              <span class={openItems().has(item.id) ? 'icon open' : 'icon'}>&#9660;</span>
+function Accordion(props: { sections: Section[]; multiple?: boolean }) {
+  const open = signal<string[]>([])
+
+  const toggle = (id: string) => {
+    const others = props.multiple ? open().filter((other) => other !== id) : []
+    open.set(open().includes(id) ? others : [...others, id])
+  }
+
+  return (
+    <div class="accordion">
+      <For each={props.sections} by={(section) => section.id}>
+        {(section) => (
+          <div class="accordion-section">
+            <button aria-expanded={open().includes(section.id)} onClick={() => toggle(section.id)}>
+              {section.title}
             </button>
-            <Show when={() => openItems().has(item.id)}>
-              <div class="accordion-body">{item.content}</div>
+            <Show when={() => open().includes(section.id)}>
+              <div class="accordion-body">{section.content()}</div>
             </Show>
           </div>
-        ))}
-      </div>
-    )
-  },
-)
+        )}
+      </For>
+    </div>
+  )
+}
+
+function Questions() {
+  return (
+    <Accordion
+      sections={[
+        { id: 'send', title: 'How long does it take?', content: () => <p>Two days.</p> },
+        { id: 'back', title: 'Can I send it back?', content: () => <p>Yes, for 30 days.</p> },
+      ]}
+    />
+  )
+}
 ```
 
-## Internal APIs
+## Hyperscript (h)
 
-These APIs are used by the renderer and are not intended for application code. They live on the internal `@pyreon/core/internal` subpath (no semver promise), together with `setContextStackProvider`, `getContextStackLength`, `removeContextFrame` and `REACTIVE_PROP`.
-
-### runWithHooks
-
-Runs a component function in a tracked context so lifecycle hooks registered inside it are captured. Called by the renderer, not user code.
+`h` creates elements without JSX, for example in a plain `.ts` file. The arguments are the tag or the component, the props or `null`, and the children.
 
 ```ts
-function runWithHooks<P extends Props>(
-  fn: ComponentFn<P>,
-  props: P,
-): { vnode: VNodeChild; hooks: LifecycleHooks }
+import { h } from '@pyreon/core'
+import { signal } from '@pyreon/reactivity'
+
+function AddButton() {
+  const count = signal(0)
+
+  return h('button', { class: () => (count() > 0 ? 'used' : ''), onClick: () => count.update((n) => n + 1) }, 'Added: ', () => count())
+}
 ```
 
-### propagateError
+The compiler does not see this code. A value that changes needs a function, `() => count()`, in the props and in the children. `count()` alone is read once.
 
-Walk up error handlers collected during component rendering. Returns `true` if any handler marked the error as handled.
+<Example file="./examples/core/h-reactive-children-reactive-class" title="h() — reactive children + reactive class" />
 
-### dispatchToErrorBoundary
+### VNode Structure
 
-Dispatch an error to the nearest active `ErrorBoundary`. Returns `true` if the boundary handled it.
+`h` returns a `VNode`, the description of an element:
+
+```ts
+interface VNode {
+  /** The tag name, the component, or a symbol such as Fragment */
+  type: string | ComponentFn | symbol
+  props: Props
+  children: VNodeChild[]
+  /** The `key` prop, or null */
+  key: string | number | null
+  /** The mark of a VNode, written by JSX and `h()` */
+  readonly $$pyreon: symbol
+}
+```
+
+## JSX Runtime
+
+Two options tell TypeScript to use Pyreon's JSX:
+
+```json title="tsconfig.json"
+{
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "jsxImportSource": "@pyreon/core"
+  }
+}
+```
+
+The Vite plugin compiles JSX and needs no other setting. [Compiler](/docs/compiler) explains what it does with your code.
+
+A tool that knows only the standard JSX transform uses `jsx`, `jsxs` and `Fragment` from `@pyreon/core/jsx-runtime`. Such code has not been through the compiler, so the rule for `h` applies: a value that changes needs a function.
 
 ## Exports Summary
 
-<APICard name="defineComponent" type="function" signature={"defineComponent<P extends object>(fn: ComponentFn<P>): ComponentFn<P>"} description="Identity helper for typing a component; returns `fn` unchanged." />
+The most used exports. The [API reference](/docs/reference/core) has all of them.
 
-<APICard name="h" type="function" signature="h(type: string | ComponentFn | symbol, props: Props | null, ...children: VNodeChild[]): VNode" description="Hyperscript function and JSX compile target. Creates VNode objects that describe the UI tree." />
+<APICard name="defineComponent" type="function" signature={"defineComponent<P extends object>(fn: ComponentFn<P>): ComponentFn<P>"} description="Returns `fn` unchanged. You do not need it." />
 
-<APICard name="Show" type="component" signature={"Show(props: { when: unknown | (() => unknown); fallback?: VNodeChild; children?: VNodeChild }): VNode"} description="Conditionally renders children when `when` (a value, or an accessor for reactive conditions) is truthy. Renders `fallback` otherwise." />
+<APICard name="h" type="function" signature="h(type: string | ComponentFn | symbol, props: Props | null, ...children: VNodeChild[]): VNode" description="Creates an element without JSX." />
 
-<APICard name="For" type="component" signature={"For<T>(props: { each: readonly T[] | (() => readonly T[]); by: (item: T) => string | number; children: (item: T) => VNode | NativeItem }): VNode"} description="Keyed reactive list rendering with O(n) reconciliation. Only new keys invoke the render function; existing keys reuse cached VNodes." />
+<APICard name="Show" type="component" signature={"Show(props: { when: unknown | (() => unknown); fallback?: VNodeChild; children?: VNodeChild }): VNode | null"} description="Renders its children while `when` is truthy, and `fallback` otherwise." />
 
-<APICard name="Switch/Match" type="component" signature="Switch(props: { fallback?: VNodeChild; children: Match[] }): VNode" description="Multi-branch conditional rendering. Evaluates each Match child in order and renders the first whose `when()` is truthy." />
+<APICard name="For" type="component" signature={"For<T>(props: { each: readonly T[] | (() => readonly T[]); by: (item: T) => string | number; children: (item: T) => VNode | NativeItem }): VNode"} description="Renders a list. The function runs once for each key." />
 
-<APICard name="Portal" type="component" signature="Portal(props: { target: Element; children: VNodeChild }): VNode" description="Renders children into a different DOM node, escaping the current parent tree. Useful for modals, tooltips, and overlays." />
+<APICard name="Switch/Match" type="component" signature={"Switch(props: { fallback?: VNodeChild; children?: VNodeChild }): VNode | null / Match(props: { when: unknown | (() => unknown); children?: VNodeChild }): VNode | null"} description="Renders the first Match whose `when` is truthy, or `fallback`." />
 
-<APICard name="Suspense" type="component" signature="Suspense(props: { fallback: VNodeChild; children: VNodeChild }): VNode" description="Shows a fallback while lazy child components are loading. Detects the `__loading()` signal on lazy component types." />
+<APICard name="Portal" type="component" signature="Portal(props: { target?: Element | ShadowRoot | (() => Element | ShadowRoot | null | undefined); children?: VNodeChild }): VNode" description="Renders its children into another element, document.body without a target." />
 
-<APICard name="ErrorBoundary" type="component" signature={"ErrorBoundary(props: { fallback: (err: unknown, reset: () => void) => VNodeChild; children: VNodeChild }): VNode"} description="Catches errors thrown by child components and renders a fallback UI with an optional reset function." />
+<APICard name="Suspense" type="component" signature="Suspense(props: { fallback: VNodeChild; children?: VNodeChild }): VNode" description="Renders `fallback` while a lazy component below is loading." />
 
-<APICard name="createRef" type="function" signature={"createRef<T = unknown>(): Ref<T>"} description="Creates a mutable ref container ({ current: T | null }) for holding DOM element references. The runtime sets and clears `current` automatically." />
+<APICard name="UserScope" type="component" signature="UserScope(props: { children?: VNodeChild }): VNodeChild" description="The part of the page that belongs to the signed-in user: it leaves while resetScope('user') runs, is built again after it, and follows a sign-out in another tab." />
 
-<APICard name="provide/inject" type="function" signature={"createContext<T>(defaultValue: T): Context<T> / useContext<T>(ctx: Context<T>): T / withContext<T>(ctx: Context<T>, value: T, fn: () => void): void"} description="Context system for dependency injection without prop-drilling. Create a context, provide values down the tree, and read the nearest value with useContext." />
+<APICard name="ErrorBoundary" type="component" signature={"ErrorBoundary(props: { fallback: (err: unknown, reset: () => void) => VNodeChild; children?: VNodeChild }): VNodeChild"} description="Renders `fallback` when a component below fails. `reset` builds the children again." />
 
-<APICard name="onMount" type="hook" signature={"onMount(callback: () => void | (() => void)): void"} description="Registers a callback to run after the component mounts to the DOM. Optionally return a cleanup function that runs on unmount." />
+<APICard name="Async" type="component" signature={"Async<S extends AsyncSources>(props: { of: S; pending?: VNodeChild; error?: (error: unknown) => VNodeChild; empty?: VNodeChild; children: (...data: AsyncAccessors<S>) => VNodeChild }): VNode | null"} description="Shows pending, error, empty or the data, of one source or of several together." />
 
-<APICard name="onUnmount" type="hook" signature={"onUnmount(callback: () => void): void"} description="Registers a callback to run when the component is removed from the DOM. Use for cleanup not covered by onMount's return value." />
+<APICard name="Dynamic" type="component" signature="Dynamic(props: { component: ComponentFn | string }): VNodeChild" description="Renders the component or tag in `component`. All other props go to it." />
 
-<APICard name="onCleanup" type="hook" signature={"onCleanup(fn: () => void): void"} description="Exported from @pyreon/reactivity. Registers a cleanup function for the current reactive scope. Inside effects, runs before each re-execution and on disposal. Inside components, runs on unmount." />
+<APICard name="lazy" type="function" signature={"lazy<P extends object>(load: () => Promise<{ default: ComponentFn<P> }>): LazyComponent<P> & { preload: () => Promise<void> }"} description="Makes a component that is loaded when it is first used." />
 
-<APICard name="onUpdate" type="hook" signature={"onUpdate(callback: () => void): void"} description="Registers a callback to run after each reactive update within the component. Fires via microtask after effects settle, so the DOM is up-to-date." />
+<APICard name="Defer" type="component" signature={"Defer<P extends object>(props: { chunk?: () => Promise<{ default: ComponentFn<P> } | ComponentFn<P>>; when?: unknown; on?: 'visible' | 'idle'; children?: ((Component: ComponentFn<P>) => VNodeChild) | VNodeChild; fallback?: VNodeChild; rootMargin?: string }): VNode"} description="Loads a component on a condition, on scroll or when the browser is idle. Takes `when` or `on`." />
 
-<APICard name="splitProps" type="function" signature={"splitProps<T, K extends keyof T>(props: T, keys: K[]): [Pick<T, K>, Omit<T, K>]"} description="Splits a props object into two parts preserving reactivity. First part has the specified keys, second has the rest." />
+<APICard name="createRef" type="function" signature={"createRef<T = unknown>(): Ref<T>"} description="Creates a ref. `current` is the element while it exists, else null." />
 
-<APICard name="mergeProps" type="function" signature={"mergeProps<T extends object[]>(...sources: T): MergedProps<T>"} description="Merges multiple props objects with later sources overriding earlier ones. Preserves reactivity through lazy property access." />
+<APICard name="elementRef" type="function" signature={"elementRef<T = HTMLElement>(): ElementRef<T>"} description="A ref that is also a function that returns the element." />
 
-<APICard name="createUniqueId" type="function" signature="createUniqueId(): string" description="Generates a unique string ID that is stable across server and client renders. Use for ARIA attributes and label-input linking." />
+<APICard name="use" type="function" signature={"use<T extends Element = HTMLElement>(...directives: (Directive<T> | false | null | undefined)[]): RefCallback<T>"} description="Turns one or more directives into one ref." />
 
-<APICard name="cx" type="function" signature="cx(...args: ClassValue[]): string" description="Utility for composing class names from strings, arrays, objects, or nested combinations. Used internally by the class prop." />
+<APICard name="provide / useContext" type="function" signature={"createContext<T>(defaultValue: T): Context<T> / createReactiveContext<T>(defaultValue: T): ReactiveContext<T> / provide<T>(context: Context<T>, value: T): void / useContext<T>(context: Context<T>): T / withContext<T>(context: Context<T>, value: T, fn: () => void): void"} description="Gives a value to all components below. `useContext` of a reactive context returns a function that reads the current value." />
+
+<APICard name="onMount" type="hook" signature={"onMount(fn: () => (() => void) | void | undefined): void"} description="Runs once, in the browser, when the elements of the component exist. Can return a function that runs when it is removed." />
+
+<APICard name="onUnmount" type="hook" signature={"onUnmount(fn: () => void): void"} description="Runs when the component is removed." />
+
+<APICard name="onCleanup" type="hook" signature={"onCleanup(fn: () => void): void"} description="From @pyreon/reactivity. In an effect, runs before the next run and at the end." />
+
+<APICard name="onUpdate" type="hook" signature={"onUpdate(fn: () => void): void"} description="Runs after an `effect` from the body of the component has run again." />
+
+<APICard name="splitProps" type="function" signature={"splitProps<T extends object, K extends (keyof T)[]>(props: T, keys: K): [Pick<T, K[number]>, Omit<T, K[number]>]"} description="Divides props into the named ones and the rest. Both stay live." />
+
+<APICard name="mergeProps" type="function" signature={"mergeProps<T extends Record<string, unknown>>(...sources: T[]): T"} description="Merges props objects and keeps them live. A later one wins, unless its value is undefined." />
+
+<APICard name="createUniqueId" type="function" signature="createUniqueId(): string" description="Returns an id that is the same on the server and in the browser." />
+
+<APICard name="cx" type="function" signature="cx(value: ClassValue): string" description="Builds a class name from a string, an array or an object." />
+
+<APICard name="registerErrorHandler" type="function" signature={"registerErrorHandler(handler: (context: ErrorContext) => void): () => void"} description="Reports errors from components, hooks and effects. Returns a function that removes the handler." />
+
+## iOS and Android
+
+These work in an app for iOS and Android: `Show`, `For`, `Fragment`, `UserScope`, `ColorModeProvider`, `useColorMode()` and `onMount`, with the function that it returns.
+
+`Suspense` and `ErrorBoundary` work on iOS and Android when the component that renders them also calls `useFetch` or `useQuery`: they show the `fallback` while the data loads, or after it failed. In other cases they show their content. The `fallback` of `ErrorBoundary` gets no error and no `reset` there, so write it without parameters: `fallback={() => <Text>Something went wrong</Text>}`.
+
+| Web only | On iOS and Android |
+| --- | --- |
+| `Switch`, `Match`, `Async` | `Show` |
+| `createContext`, `createReactiveContext`, `provide`, `useContext`, `withContext` | [`defineStore`](/docs/store) |
+| `splitProps`, `mergeProps` | each prop by name |
+| `onUnmount` | a function returned from `onMount` |
+| `lazy`, `Defer` | a plain import |
+| `defineComponent` | a function |
+| `provideColorMode` | `ColorModeProvider` |
+| `createUniqueId` | a fixed id |
+
+Also web only: `Dynamic`, `Portal`, `createRef`, `cx`, `defineCrossModuleState`, `elementRef`, `escapeJsonForScript`, `h`, `isClient`, `isServer`, `isUnsafeUrl`, `isUrlAttr`, `lockScroll`, `makeReactiveProps`, `mapArray`, `nativeCompat`, `normalizeStyleValue`, `onUpdate`, `registerErrorHandler`, `removeUndefinedProps`, `reportError`, `systemColorMode`, `toKebabCase`, `use`, `useControllableState`, `useProvidedColorMode`.
 
 ## Type Exports
 
 | Type                           | Description                                                                                                                             |
 | ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
 | `ComponentFn<P>`               | `(props: P) => VNodeChild` -- component function type                                                                                   |
-| `VNode`                        | Virtual DOM node with type, props, children, and key                                                                                    |
+| `VNode`                        | What JSX and `h()` return: type, props, children and key                                                                                |
 | `VNodeChild`                   | Union type for all renderable values (VNode, string, number, null, boolean, function, array)                                            |
 | `Props`                        | Base props interface for elements and components                                                                                        |
-| `Ref<T>`                       | Mutable ref container `&#123; current: T \| null &#125;`                                                                                |
+| `Ref<T>`                       | Mutable ref container `{ current: T \| null }`                                                                                |
 | `RefCallback<T>`               | Function ref callback `(el: T \| null) => void` -- called with the element on mount and `null` on unmount                               |
 | `RefProp<T>`                   | Union of `Ref<T> \| RefCallback<T>` -- the type accepted by the JSX `ref` prop                                                          |
 | `ExtractProps<T>`              | Extracts the props type from a `ComponentFn<P>`, or passes through if already a props object                                            |
-| `HigherOrderComponent<HOP, P>` | Typed higher-order component pattern `(component: ComponentFn<P>) => ComponentFn<P & HOP>`                                              |
-| `PyreonHTMLAttributes<E>`      | HTML attribute types parameterized by element type (e.g., `PyreonHTMLAttributes<HTMLInputElement>`)                                     |
+| `HigherOrderComponent<HOP, P>` | A function that takes a `ComponentFn<HOP>` and returns a `ComponentFn<P>`. Without `P`, the props stay the same                         |
+| `PyreonHTMLAttributes<E>`      | The attributes of an HTML element, for example `PyreonHTMLAttributes<HTMLInputElement>`                                                 |
 | `CSSProperties`                | Typed CSS property object for the `style` prop                                                                                          |
-| `StyleValue`                   | Union type for style prop values: `string \| CSSProperties \| (() => string \| CSSProperties)`                                          |
-| `ClassValue`                   | Union type for the `class` prop: `string \| boolean \| null \| undefined \| ClassValue[] \| Record<string, boolean \| (() => boolean)>` |
-| `TargetedEvent<E>`             | Event type where `currentTarget` is typed as `E` (e.g., `TargetedEvent<HTMLInputElement>`)                                              |
+| `StyleValue`                   | Value of the `style` prop: `string \| CSSProperties`                                                                                    |
+| `ClassValue`                   | Value of the `class` prop: a string, number, boolean, `null` or `undefined`, an array of these, or an object of class names             |
+| `TargetedEvent<E>`             | An event whose `currentTarget` is an `E`, for example `TargetedEvent<HTMLInputElement>`                                                 |

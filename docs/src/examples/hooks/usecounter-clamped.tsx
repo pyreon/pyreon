@@ -1,43 +1,32 @@
-import { h } from '@pyreon/core'
-import { signal } from '@pyreon/reactivity'
+import { useCounter } from '@pyreon/hooks'
+
+const min = 0
+const max = 5
 
 /**
- * useCounter — a numeric counter with min/max clamping.
- *
- * Self-contained reproduction of `@pyreon/hooks`'s `useCounter(0, { min, max })`:
- * `count` is a reactive signal and every step clamps into `[0, 5]`, so the `+`
- * button stops at 5 and the `-` button stops at 0. The real hook returns the
- * same `{ count, inc, dec, set, reset }` shape.
+ * The counter stays between `min` and `max`: "Add 2" at 4 stops at 5.
+ * `reset` goes back to the first value, which is 1 here.
  */
 export default function UseCounterClamped() {
-  const min = 0
-  const max = 5
-  const count = signal(0)
-  const clampSet = (v: number) => count.set(Math.max(min, Math.min(max, v)))
-  const inc = () => clampSet(count() + 1)
-  const dec = () => clampSet(count() - 1)
-  const reset = () => count.set(0)
+  const { count, inc, dec, reset } = useCounter(1, { min, max })
 
-  return h(
-    'div',
-    { class: 'col' },
-    h(
-      'div',
-      { class: 'row', style: { gap: '8px', alignItems: 'center' } },
-      h('button', { onClick: dec }, '−'),
-      h('strong', { style: { minWidth: '2ch', textAlign: 'center' } }, () => String(count())),
-      h('button', { onClick: inc }, '+'),
-      h('button', { onClick: reset }, 'reset'),
-    ),
-    h(
-      'div',
-      { class: 'muted', style: { marginTop: '6px' } },
-      () =>
-        count() === max
-          ? 'At max (5) — inc is clamped.'
-          : count() === min
-            ? 'At min (0) — dec is clamped.'
-            : 'Range is [0, 5].',
-    ),
+  return (
+    <div class="col">
+      <div class="card">
+        Guests: <strong>{count()}</strong> <span class="muted">(at most {max})</span>
+      </div>
+      <div class="row">
+        <button disabled={count() === min} onClick={() => dec()}>
+          Remove 1
+        </button>
+        <button disabled={count() === max} onClick={() => inc()}>
+          Add 1
+        </button>
+        <button disabled={count() === max} onClick={() => inc(2)}>
+          Add 2
+        </button>
+        <button onClick={reset}>Reset</button>
+      </div>
+    </div>
   )
 }

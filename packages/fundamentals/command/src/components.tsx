@@ -1,7 +1,7 @@
 /* oxlint-disable jsx-a11y/prefer-tag-over-role -- the ARIA combobox and listbox pattern: a native <select> or <datalist> cannot hold grouped rows with highlighted text, subtitles and shortcuts */
 import { For, onMount, Portal, provide, Show } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
-import { effect, isServer } from '@pyreon/reactivity'
+import { effect } from '@pyreon/reactivity'
 import { lockScroll, showModal, trapTab } from './dialog'
 import { createPalette } from './palette'
 import type { Palette, PaletteOptions } from './palette-types'
@@ -45,7 +45,7 @@ export function CommandList(props: CommandListProps): VNodeChild {
   return (
     <div
       class={props.class ?? 'pcmd-list'}
-      style={`--pcmd-row: ${props.rowHeight ?? 40}px`}
+      style={`--pyreon-command-row: ${props.rowHeight ?? 40}px`}
       ref={(el: HTMLElement | null) => {
         scroller = el
       }}
@@ -182,10 +182,10 @@ export function CommandPalette(props: CommandPaletteProps): VNodeChild {
   let palette = props.palette ?? createPalette(props)
   provide(PaletteContext, palette)
 
-  // A function child: the dialog is only built while open, so nothing touches `document` on the server.
+  // A function child: the dialog is only built while open. The server renders nothing for a Portal.
   return (() =>
-    palette.isOpen() && !isServer ? (
-      <Portal target={document.body}>
+    palette.isOpen() ? (
+      <Portal>
         <PaletteDialog {...props} />
       </Portal>
     ) : null) as unknown as VNodeChild

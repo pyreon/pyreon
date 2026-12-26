@@ -17,8 +17,7 @@ import { describe, expect, it } from 'vitest'
 //   externalized for browser compatibility, imported by "…/i18n-routing-als.ts"
 // That's the exact warning bokisch.com hit. The fix moved the only reference
 // (the `await import('./i18n-routing-als')` inside the server-only `i18nRouting`
-// plugin) out of the client-reachable `i18n-routing.ts` into `i18n-routing-plugin.ts`
-// (exported only from `@pyreon/zero/server`).
+// plugin) out of the client-reachable `i18n-routing.ts` into a server-only module
 //
 // This test models exactly what makes Vite emit the chunk: it walks the module
 // graph from the main entry following BOTH static imports AND **relative

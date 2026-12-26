@@ -265,7 +265,7 @@ export function App() {
     // over it rather than recurse into it.
     const w = warn(`const doc = new PyreonCrdtDoc('a')
       const sparse = [1, , 3]
-      doc.destroy()`)
-    expect(w).toContain('CrdtDoc.destroy')
+      doc.dispose()`)
+    expect(w).toContain('CrdtDoc.dispose')
   })
 })

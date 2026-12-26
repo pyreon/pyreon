@@ -45,7 +45,7 @@ export function FormDemo() {
 
       <div class="section">
         <h3>Registration Form</h3>
-        <form onSubmit={(e: Event) => form.handleSubmit(e)}>
+        <form method="post" onSubmit={(e: Event) => form.handleSubmit(e)}>
           <div class="field">
             <label>Name</label>
             <input placeholder="Your name" {...name.register()} />
@@ -72,8 +72,8 @@ export function FormDemo() {
           </div>
 
           <div class="row">
-            <button class="primary" type="submit" disabled={form.isSubmitting()}>
-              {() => (form.isSubmitting() ? 'Submitting...' : 'Register')}
+            <button class="primary" type="submit" disabled={form.pending()}>
+              {() => (form.pending() ? 'Submitting...' : 'Register')}
             </button>
             <button type="button" onClick={() => form.reset()}>
               Reset

@@ -13,7 +13,7 @@
 import { type ComponentFn, onUnmount } from '@pyreon/core'
 import { isServer } from '@pyreon/reactivity'
 import { type Interpolation, normalizeCSS, resolve } from './resolve'
-import { isDynamic } from './shared'
+import { isDynamic, nextDefinition } from './shared'
 import { sheet } from './sheet'
 import { useTheme } from './theme-context'
 
@@ -33,8 +33,8 @@ export const createGlobalStyle = (
     // Ported from vitus-labs `be471b19`.
     // `ambient`: a static global is inserted ONCE, here, at creation — so on
     // the server it must reach every request's `<style>`, not only the one
-    // that evaluated this module (see `StyleSheet#ambientKeys`).
-    if (cssText.length > 0) sheet.insertGlobal(cssText, true)
+    // that evaluated this module (see `StyleSheet#ambient`).
+    if (cssText.length > 0) sheet.insertGlobal(cssText, true, nextDefinition())
 
     const StaticGlobal: ComponentFn = () => null
     return StaticGlobal

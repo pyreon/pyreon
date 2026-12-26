@@ -219,7 +219,7 @@ it('closing from a retry callback does not leave a backoff timer', async () => {
     },
     {
       reconnect: {
-        delay: 60_000,
+        delayMs: 60_000,
         shouldRetry: () => {
           stream.close()
           return true
@@ -253,7 +253,7 @@ it.each([
       if (ctx.attempt !== 0) throw stop
       return body(text)
     },
-    { reconnect: { onEnd: true, delay: 0 } },
+    { reconnect: { onEnd: true, delayMs: 0 } },
   )
   await expect(collect(stream)).rejects.toBe(stop)
   expect(attempts).toEqual([
@@ -270,7 +270,7 @@ it('a no-body response is terminal with reconnect.onEnd enabled', async () => {
       if (attempts++ !== 0) throw Object.assign(new Error('must not reconnect'), { status: 401 })
       return null
     },
-    { reconnect: { onEnd: true, delay: 0 } },
+    { reconnect: { onEnd: true, delayMs: 0 } },
   )
   await expect(collect(stream)).resolves.toEqual([])
   expect(attempts).toBe(1)
@@ -284,7 +284,7 @@ it('server retry-only control blocks update the reconnect delay', async () => {
       attempts.push(ctx.attempt)
       return ctx.attempt === 0 ? body('retry: 200\n\n') : null
     },
-    { reconnect: { onEnd: true, delay: 1000 } },
+    { reconnect: { onEnd: true, delayMs: 1000 } },
   )
   const result = collect(stream)
   try {
@@ -307,7 +307,7 @@ it('filtered valid events reset the retry budget even without yielding to the co
       if (current === 0 || current === 2) throw new Error('disconnect')
       return current === 1 ? body('event: ignored\ndata: 1\n\n') : null
     },
-    { events: ['wanted'], reconnect: { attempts: 1, delay: 0, onEnd: true } },
+    { events: ['wanted'], reconnect: { attempts: 1, delayMs: 0, onEnd: true } },
   )
   await expect(collect(stream)).resolves.toEqual([])
   expect(attempts).toBe(4)

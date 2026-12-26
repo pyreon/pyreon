@@ -127,6 +127,18 @@ describe('selectSuites', () => {
     expect(r.map((s) => s.name)).toEqual(['compat'])
   })
 
+  it('url-state, table, query, validate and the fixture → the suite of the list page', () => {
+    for (const changed of [
+      'packages/fundamentals/url-state/src/store.ts',
+      'packages/fundamentals/table/src/controlled.ts',
+      'packages/fundamentals/query/src/use-query.ts',
+      'packages/fundamentals/validate/src/index.ts',
+      'examples/fixtures/orders-page/src/orders.ts',
+    ]) {
+      expect(selectSuites([changed]).map((s) => s.name), changed).toContain('orders-page')
+    }
+  })
+
   it('ssr-showcase example change → the ssr/i18n/hmr family (its real blast radius)', () => {
     const names = selectSuites([
       'examples/fixtures/ssr-showcase/src/routes/about.tsx',

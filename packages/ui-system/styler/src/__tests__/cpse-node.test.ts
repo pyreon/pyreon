@@ -116,6 +116,20 @@ describe('CPSE — styler-side contract (fake rewrite, node)', () => {
   })
 })
 
+describe('CPSE — CSS with nothing to take out', () => {
+  it('has the class it has without the flag, and no style', () => {
+    const Box = styled('div')`
+      display: ${((props: Record<string, unknown>) => props.d as string) as never};
+    `
+    const plain = Box({ d: 'flex' } as never) as VNode
+    setStyleExtraction(true, (css) => css)
+    const extracted = Box({ d: 'flex' } as never) as VNode
+
+    expect(extracted.props.class).toBe(plain.props.class)
+    expect(extracted.props.style).toBeUndefined()
+  })
+})
+
 describe('innerRef → ref alias (pure props transform)', () => {
   it('aliases innerRef to ref and drops the invalid innerref attr', () => {
     const Box = styled('input')`

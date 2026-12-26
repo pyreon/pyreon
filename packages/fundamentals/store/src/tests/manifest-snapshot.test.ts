@@ -83,6 +83,8 @@ describe('gen-docs — store snapshot', () => {
       > **Persistence**: No persist middleware — return \`useStorage()\` (from \`@pyreon/storage\`) signals from setup. A StorageSignal IS a signal, so classification/patch/reset/subscribe/dehydrate all flow through it, with cross-tab sync free. You persist exactly the fields you wrap.
       >
       > **HMR / same-id redefinition**: Redefining a store id from a DIFFERENT setup function dev-warns once per id: the registered instance keeps the OLD setup (state preserved, edited actions/computeds silently inert) until \`resetStore(id)\` or a full reload.
+      >
+      > **Sign-out**: A store belongs to the signed-in user: \`resetScope('user')\` (from \`@pyreon/reactivity\`) sets its values back, disposes it and drops it, and the next \`useX()\` runs \`setup()\` again. A store kept in a variable stays the old, emptied one, and a write to it is dropped: call \`useX()\` where you use it. \`defineStore(id, setup, { perUser: false })\` keeps a store every user of the browser shares. Create the signals of a store inside \`setup()\`.
       "
     `)
   })

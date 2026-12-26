@@ -20,6 +20,7 @@ import {
   persistQueryClientSubscribe as tanstackPersistQueryClientSubscribe,
 } from '@tanstack/query-persist-client-core'
 import { isServer } from '@pyreon/reactivity'
+import { _holdsInstance, _localStorage, _userStamp, type Holder } from '@pyreon/reactivity/internal'
 
 // ─── The persisted-mutation contract ──────────────────────────────────────────
 //
@@ -73,6 +74,9 @@ interface OwnerTag {
 }
 
 type TaggedMutation = DehydratedMutation & { pyreonOwner?: OwnerTag }
+
+/** What is stored names the user it belongs to (see `_userStamp`): `resetScope()` ends it, wherever it is stored. */
+type StoredClient = PersistedClient & { pyreonUser?: string | undefined }
 
 interface HeldLock {
   release: () => void
@@ -373,6 +377,8 @@ interface Session {
    * `pageshow` when the page comes back from the back/forward cache.
    */
   frozen: boolean
+  /** Counts the resets: a restore that began before one brings nothing back. */
+  resets: number
   /** Lock releases held back while frozen: a mutation that failed during teardown stays stored and owned. */
   deferred: Array<() => void>
   defaultPredicate: (mutation: Mutation) => boolean
@@ -401,13 +407,45 @@ function sessionFor(client: QueryClient, persister: Persister): Session {
     target: undefined,
     flushQueued: undefined,
     frozen: false,
+    resets: 0,
     deferred: [],
     defaultPredicate: (mutation) => defaultPredicate(session, mutation),
   }
   sessions.set(client, session)
+  _userStamp(_localStorage()) // From now on this page knows its user.
   client.getMutationCache().subscribe((event) => onMutationEvent(session, event))
+  _holdsInstance(session, resetSession)
 
   return session
+}
+
+const resetSession: Holder<Session> = (kit, session) => {
+  session.resets++
+  session.passthrough.clear()
+  kit.attempt(() => clearStored(session))
+}
+
+/**
+ * `resetScope()`: replace what is stored with the cache as the reset leaves it
+ * (the queries marked `perUser: false`). A write, not only a removal: it also
+ * takes the place of a throttled write that still holds the old user's data.
+ */
+async function clearStored(session: Session): Promise<void> {
+  await undefined // The client itself is emptied in the same step.
+  const { source, target } = session
+  await writeThrough(source, snapshot(session, target ?? { persister: source, buster: '', dehydrateOptions: undefined }))
+  if (target === undefined) await source.removeClient()
+}
+
+/** What is stored for the user of this page. What an earlier user left is deleted. */
+async function readStored(source: Persister): Promise<PersistedClient | undefined> {
+  const stored = (await source.restoreClient()) as StoredClient | undefined
+  const user = _userStamp(_localStorage())
+  if (stored === undefined || (stored.pyreonUser ?? '') === user) return stored
+  // `undefined`: another tab signed the user of this page out, so it may be the next user's.
+  if (user !== undefined) await source.removeClient()
+
+  return undefined
 }
 
 // ─── The page's owner lock ────────────────────────────────────────────────────
@@ -606,7 +644,7 @@ function tagMutations(session: Session, client: PersistedClient): PersistedClien
   )
   tagged.push(...session.passthrough.values())
 
-  return { ...client, clientState: { ...client.clientState, mutations: tagged } }
+  return { ...client, pyreonUser: _userStamp(_localStorage()), clientState: { ...client.clientState, mutations: tagged } } as StoredClient
 }
 
 function snapshot(session: Session, target: SaveTarget): PersistedClient {
@@ -620,6 +658,7 @@ function snapshot(session: Session, target: SaveTarget): PersistedClient {
 
 /** Write to a persister now, skipping its throttle when it can, and through the throttle too; resolves once it has landed. */
 async function writeThrough(persister: FlushablePersister, client: PersistedClient): Promise<void> {
+  if (_userStamp(_localStorage()) === undefined) return
   // Hand it to the throttled path first: its pending write must not be an OLDER
   // snapshot that lands after this one and undoes it, and if the immediate
   // write fails, that throttled write (with the persister's `retry`) is the one
@@ -702,7 +741,7 @@ async function editStored(source: FlushablePersister, edits: StoredEdit[]): Prom
   // put back a copy it still keeps: so read back after a removal, and remove
   // again once if it came back.
   for (let attempt = 0; attempt < 2; attempt++) {
-    const stored = await source.restoreClient()
+    const stored = await readStored(source)
     // Nothing stored (removed, or never written): nothing to correct.
     if (!stored) return
     const entries = stored.clientState.mutations as TaggedMutation[]
@@ -775,7 +814,7 @@ function releaseUnclaimed(session: Session): void {
 
 /** The stored entry for `lock` as it is NOW: its current owner, or `undefined` if it is gone. */
 async function storedEntry(session: Session, lock: string): Promise<TaggedMutation | undefined> {
-  const current = await session.source.restoreClient()
+  const current = await readStored(session.source)
   // Gone from storage altogether (`removeClient`, a cleared site) counts as settled.
   const entries = (current?.clientState.mutations ?? []) as TaggedMutation[]
 
@@ -874,9 +913,16 @@ function durable<T extends DurableOptions>(options: T): T {
   const persister: Persister = {
     // TanStack's own (throttled) saves stop too once the page has made its final write.
     persistClient: (client) =>
-      session.frozen ? undefined : options.persister.persistClient(tagMutations(session, client)),
+      session.frozen || _userStamp(_localStorage()) === undefined
+        ? undefined
+        : options.persister.persistClient(tagMutations(session, client)),
     removeClient: () => options.persister.removeClient(),
-    restoreClient: async () => claimRestored(session, await options.persister.restoreClient()),
+    restoreClient: async () => {
+      const { resets } = session
+      const restored = await claimRestored(session, await readStored(options.persister))
+
+      return resets === session.resets ? restored : undefined
+    },
   }
 
   return {

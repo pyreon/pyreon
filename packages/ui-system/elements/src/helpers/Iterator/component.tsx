@@ -7,8 +7,9 @@
  * component+data prop pattern.
  */
 
-import type { VNode, VNodeChild } from '@pyreon/core'
+import type { VNodeChild } from '@pyreon/core'
 import { Fragment } from '@pyreon/core'
+import { _appComponent, _isVNode } from '@pyreon/core/internal'
 import { isEmpty, render } from '@pyreon/ui-core'
 import { hasGetterProps } from '../../utils'
 import type {
@@ -58,7 +59,7 @@ const RESERVED_PROPS = [
   'component',
   'wrapComponent',
   'data',
-  'itemKey',
+  'by',
   'valueName',
   'itemProps',
   'wrapProps',
@@ -102,15 +103,16 @@ const Component = (props: LooseProps) => {
 
   const renderBody = (): VNodeChild => {
     const {
-      itemKey,
+      by: itemKey,
       valueName,
       children: rawChildren,
       component,
       data,
-      wrapComponent: Wrapper,
+      wrapComponent,
       wrapProps,
       itemProps,
     } = props
+    const Wrapper = _appComponent(wrapComponent)
 
     // Unwrap the Pyreon compiler's `() => x` accessor wrap. When the parent
     // emits `<Iterator>{items}</Iterator>` and the compiler-emitted form is
@@ -181,12 +183,8 @@ const Component = (props: LooseProps) => {
       }
 
       // if children is Fragment — check VNode type
-      if (
-        typeof children === 'object' &&
-        'type' in (children as VNode) &&
-        (children as VNode).type === Fragment
-      ) {
-        const fragmentChildren = (children as VNode).children as VNodeChild[]
+      if (_isVNode(children) && children.type === Fragment) {
+        const fragmentChildren = children.children
         const childrenLength = fragmentChildren.length
 
         return fragmentChildren.map((item, i) => renderChild(item, childrenLength, i))

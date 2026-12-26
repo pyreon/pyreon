@@ -26,6 +26,7 @@
 
 import type { ComponentFn } from '@pyreon/core'
 import { h, provide } from '@pyreon/core'
+import { _appComponent, _Page } from '@pyreon/core/internal'
 import { HeadContext } from '@pyreon/head/context'
 import {
   createRouter,
@@ -37,13 +38,17 @@ import {
   RouterProvider,
   serializeLoaderData,
 } from '@pyreon/router'
+import { guardNotFoundPages } from '@pyreon/router/guard-not-found'
 import { createStreamHead } from '@pyreon/head/ssr'
 import { type RenderToStreamOptions, renderToStream, runWithRequestContext } from '@pyreon/runtime-server'
 import {
   _holdResponseBody,
   _onRequestCaughtError,
   _renderPosition,
+  _renderSignal,
+  _renderToTextStream,
   _requestReportedError,
+  _streamHeadStyles,
   _withHandlerScope,
 } from '@pyreon/runtime-server/internal'
 import {
@@ -51,7 +56,6 @@ import {
   hasIslandToHydrate,
   ISLANDS_ONLY_MARKER,
   isIslandsOnlyMeta,
-  pageStatus,
   renderModulePreloads,
   renderPage,
 } from './render-page'
@@ -65,11 +69,17 @@ import {
   shellDocumentAttrs,
 } from './html'
 import type { Middleware, MiddlewareContext, ServerErrorHandler } from './middleware'
-import { _callOnError as callOnError, _createMiddlewareFront, _setCacheFront } from './cache-front'
+import { _callOnError as callOnError, _createMiddlewareFront } from './cache-front'
+import { _pageMiddleware } from './canonical-path'
+import { _canonicalBase } from './canonical-pathname'
 import { provideRequestLocals } from './locals'
+import { type NavigationAnswer, navigationAnswer, pageHeaders, pageRenderedWhole, pageStatus } from './page-status'
+import { markGatedPage } from './route-gate'
 import { createTransferWriter, routeChainApproved } from './transfer-script'
 import { _withRequestCookies } from './request-cookies'
 import { recordResponseError, withResponseHooks } from './response-hooks'
+import { _withServerParts } from './server-parts'
+import { storedQueryOf, storedQueryTag, withQuery } from './stored-query'
 import { _logSafe } from './log-safe'
 
 
@@ -145,7 +155,7 @@ export interface HandlerOptions {
   /**
    * The app's base path (`zero({ base: '/app/' })`, Vite `base`). Requests
    * under it are routed with the prefix removed, and the router renders
-   * prefixed `<RouterLink>` hrefs. Without it a subpath deploy answered
+   * prefixed `<Link>` hrefs. Without it a subpath deploy answered
    * `/app/about` with 404 while serving `/about` — the router received the
    * prefixed path and no route pattern carries a base.
    *
@@ -164,6 +174,10 @@ export interface HandlerOptions {
    * are not errors and never reach it. The client still gets the generic 500
    * body. A throwing or rejecting hook is caught and logged; it never changes
    * the response.
+   *
+   * When several parts of a page fail, the hook can hear more than one error,
+   * each of them once. It can also hear an error that a component caught
+   * itself, if the promise was passed to that component as a child.
    *
    * @example
    * createHandler({
@@ -204,13 +218,13 @@ function pagePreloads(preload: PagePreloads, islandsOnly: boolean, appHtml: stri
   return hasIslandToHydrate(appHtml) ? preload.islands : ''
 }
 
-/** `base` as `/app` (leading slash, no trailing slashes), or `''` for root. */
+/** `base` as `/app` (canonical, leading slash, no trailing slashes), or `''` for root. */
 function normalizeHandlerBase(base: string | undefined): string {
   if (!base || base === '/') return ''
   let b = base.startsWith('/') ? base : `/${base}`
   while (b.length > 1 && b.endsWith('/')) b = b.slice(0, -1)
 
-  return b === '/' ? '' : b
+  return b === '/' ? '' : _canonicalBase(b)
 }
 
 /** `path` (pathname + search) with `base` removed when it is under it. */
@@ -299,7 +313,8 @@ function renderFailedResponse(): Response {
  * instead and never reaches here). Bare, like the 500: nothing of the app
  * renders (no layout, no route component, no loader, no head, no loader
  * blob), and never stored by a shared cache. Not an error: not logged, not
- * reported to `onError`. A not-found PAGE comes from a loader's `notFound()`.
+ * reported to `onError`. Only for an app with no not-found page for the
+ * denier: otherwise the router resolves the not-found page above it (#5114).
  */
 function guardNotFoundResponse(): Response {
   return new Response('Not Found', {
@@ -337,8 +352,10 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
   }
 
   // Middleware runs once per request: here, or in front of a cache wrapped
-  // around this handler (`front`), which carries what it produced.
-  const front = _createMiddlewareFront(middleware, onError)
+  // around this handler (`front`), which carries what it produced. The first
+  // one gives the request its canonical path (`canonical-path.ts`): what the
+  // app's middleware sees in `ctx.url` / `ctx.path` is what the router routes.
+  const front = _createMiddlewareFront(_pageMiddleware(middleware, routes, base), onError)
 
   // The handler runs the response hooks middleware registered
   // (`response-hooks.ts`: a logger, compression) on every response it answers,
@@ -355,7 +372,9 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
   })
 
   async function respond(req: Request, ctx: MiddlewareContext): Promise<Response> {
-    const path = ctx.path
+    // A page for a cache is rendered at the query of its key, not the address's.
+    const storedQuery = storedQueryOf(req)
+    const path = storedQuery === undefined ? ctx.path : withQuery(ctx.path, storedQuery)
     // An error the render contained (an `<ErrorBoundary>` caught it, or the
     // stream left the failing component out) reaches `onError` too, once,
     // with the error thrown (#5185). The renderer never reports flow control
@@ -400,8 +419,19 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
     // The router strips `base` from `url` itself: hand it the base-ful path,
     // never `appPath` (stripping twice turned `/app/app/admin` into `/admin`,
     // so the router rendered a route whose guards `preloadRoute` never ran).
+    // `guardNotFound`: a guard's `notFound()` renders the app's not-found page
+    // above the record that denied (#5114). The denied navigation is one run,
+    // and the page renders and sends the request's state only if nothing ran
+    // before the denial but the steps of the page's own layouts (else the
+    // bare 404).
     const newRouter = () =>
-      createRouter({ routes, mode: 'history', url: base ? base + appPath : appPath, ...(base ? { base } : {}) })
+      createRouter({
+        routes,
+        mode: 'history',
+        url: base ? base + appPath : appPath,
+        guardNotFound: guardNotFoundPages(),
+        ...(base ? { base } : {}),
+      })
 
     if (mode === 'stream') {
       // Streaming keeps its own pipeline — renderToStream's shell flush +
@@ -417,28 +447,24 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
           // `prefetchLoaderData` alone caused). Forward the request so loaders
           // can read cookies and `throw redirect()` BEFORE the layout renders.
           try {
+            markGatedPage(router)
             await preloadRoute(router, appPath, req)
           } catch (err) {
             // Caught in the PRELOAD step, as in `renderPage`: a guard's or
-            // route middleware's `notFound()` is a bare 404.
+            // route middleware's `notFound()` the app has no not-found page
+            // for (#5114) is a bare 404.
             if (isNotFoundError(err)) return guardNotFoundResponse()
             throw err
           }
 
-          const app = h(RouterProvider, { router }, h(App, null))
-          // Pass through `req.signal` so an upstream abort (client disconnect,
+          const app = h(RouterProvider, { router }, h(_appComponent(App), null))
+          // Pass through the render's signal so an upstream abort (client disconnect,
           // request timeout, parent AbortController) propagates into the
           // streaming render: pending Suspense boundaries are cancelled and
           // their post-resolve enqueues are skipped instead of buffering work
           // for a consumer that already hung up. Closes the AbortSignal wire
           // end-to-end (renderToStream gained `{ signal }` in #745).
-          // PR-S6: read `isNotFound` synchronously here (before streaming
-          // starts) so the stream response carries the right HTTP status.
-          const streamResolved = router.currentRoute() as {
-            isNotFound?: boolean
-            meta?: Readonly<Record<string, unknown>>
-          }
-          const streamStatus = streamResolved?.isNotFound === true ? 404 : 200
+          const { meta } = router.currentRoute() as { meta?: Readonly<Record<string, unknown>> }
 
           return renderStreamResponse(
             app,
@@ -446,9 +472,10 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
             compiled,
             clientEntryTag,
             ctx.headers,
-            req.signal,
+            _renderSignal(req),
             suspenseTimeoutMs,
-            streamStatus,
+            // Known before the first byte goes out.
+            navigationAnswer(router),
             method === 'HEAD',
             typeof ctx.locals.cspNonce === 'string' ? ctx.locals.cspNonce : undefined,
             onError
@@ -456,15 +483,16 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
                   if (!_requestReportedError(err)) callOnError(onError, err, req, 'stream')
                 }
               : undefined,
-            isIslandsOnlyMeta(streamResolved?.meta),
-            preload,
+            isIslandsOnlyMeta(meta),
+            storedQuery === undefined ? preload : { ...preload, app: [storedQueryTag(storedQuery), preload.app].filter(Boolean).join('\n') },
+            base,
           )
         } catch (err) {
           const info = getRedirectInfo(err)
           if (info) {
             return new Response(null, {
               status: info.status,
-              headers: { Location: safeRedirectLocation(info.url) },
+              headers: { Location: safeRedirectLocation(info.url, base) },
             })
           }
           logServerError('SSR render failed', path, err)
@@ -486,13 +514,14 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
         request: req,
         ...(collectStyles ? { collectStyles } : {}),
         locals: ctx.locals,
+        stored: storedQuery !== undefined,
       })
 
       if (result.kind === 'guardNotFound') return guardNotFoundResponse()
       if (result.kind === 'redirect') {
         return new Response(null, {
           status: result.status,
-          headers: { Location: safeRedirectLocation(result.to) },
+          headers: { Location: safeRedirectLocation(result.to, base) },
         })
       }
       // `bailOnUnmatched` not set → 'unmatched' is unreachable; the type
@@ -524,15 +553,17 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
       // PR-S6: HEAD requests must return the same headers + status as the
       // corresponding GET but with NO body. The renderer ran (loaders fire,
       // head/scripts compute, status decided); the body is stripped here.
+      const headers = pageHeaders(ctx.headers, result.denied)
       if (method === 'HEAD') {
-        return new Response(null, { status: result.status, headers: ctx.headers })
+        return new Response(null, { status: result.status, headers })
       }
 
-      return new Response(fullHtml, { status: result.status, headers: ctx.headers })
+      return new Response(fullHtml, { status: result.status, headers })
     } catch (err) {
       logServerError('SSR render failed', path, err)
       recordResponseError(req, err)
       reportRenderFailure(onError, err, req)
+
       return renderFailedResponse()
     }
   }
@@ -544,7 +575,7 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
   // through `finish`: a per-visitor request's response grants no shared-cache
   // permission in any header. A nested `createHandler` for the same Request
   // (zero's, behind its ISR gate) joins the outer scope.
-  return _setCacheFront(_withHandlerScope(handle), front)
+  return _withServerParts(_withHandlerScope(handle), { front: { ...front, pages: { routes, base } } })
 }
 
 /**
@@ -619,10 +650,14 @@ function watchStreamRedirect(): StreamRedirectWatch {
 }
 
 /** A component's `redirect()` before the headers went out: its 3xx, and the render stops. */
-async function redirectBeforeHeaders(reader: ReadableStreamDefaultReader<string>, to: StreamRedirect): Promise<Response> {
+async function redirectBeforeHeaders(
+  reader: ReadableStreamDefaultReader<string>,
+  to: StreamRedirect,
+  base: string,
+): Promise<Response> {
   await reader.cancel()
 
-  return new Response(null, { status: to.status, headers: { Location: safeRedirectLocation(to.url) } })
+  return new Response(null, { status: to.status, headers: { Location: safeRedirectLocation(to.url, base) } })
 }
 
 /**
@@ -630,14 +665,14 @@ async function redirectBeforeHeaders(reader: ReadableStreamDefaultReader<string>
  * leaves the page in the browser (`clientRedirectMarkup`), and in development
  * a warning naming the fix.
  */
-function clientRedirectTail(to: StreamRedirect, nonce: string): string {
+function clientRedirectTail(to: StreamRedirect, nonce: string, base: string): string {
   if (process.env.NODE_ENV !== 'production') {
     console.warn(
       `[Pyreon] A component threw redirect("${_logSafe(to.url)}") after the streamed response started, so it was answered with a client-side redirect instead of a ${to.status}. Throw it from the route's loader or a guard to answer an HTTP redirect.`,
     )
   }
 
-  return clientRedirectMarkup(safeRedirectLocation(to.url), nonce)
+  return clientRedirectMarkup(safeRedirectLocation(to.url, base), nonce)
 }
 
 /**
@@ -645,7 +680,7 @@ function clientRedirectTail(to: StreamRedirect, nonce: string): string {
  * replaces the page with `to` (no history entry, as a 3xx), and a meta refresh
  * for a browser without scripts. `to` has passed `safeRedirectLocation`.
  */
-function clientRedirectMarkup(to: string, nonce: string): string {
+export function clientRedirectMarkup(to: string, nonce: string): string {
   const attr = to.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
   const literal = JSON.stringify(to).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029')
   const nonceAttr = nonce ? ` nonce="${nonce}"` : ''
@@ -664,8 +699,9 @@ function reportRenderFailure(onError: ServerErrorHandler | undefined, err: unkno
 /**
  * The streamed document's shell and head (#5011): a head collector provided at
  * request scope, and `renderShell` for `renderToStream`'s `shellPrefix`. The
- * head slot holds the preloads and then the page's head tags, as in string
- * mode (a page with no head keeps the exact bytes it had before), and the
+ * head slot holds the preloads, the styles the render used so far and the page's
+ * head tags, as in string mode (a page with none of them keeps the exact bytes it
+ * had before), and the
  * `htmlAttrs` / `bodyAttrs` known at the shell are written into its `<html>` /
  * `<body>` tags (`shellDocumentAttrs`). `interleave` delivers later changes.
  */
@@ -673,6 +709,7 @@ function streamShellHead(
   compiled: CompiledTemplate,
   appPreload: string,
   nonce: string | undefined,
+  nonceAttr: string,
   reportStreamError: ((err: unknown) => void) | undefined,
 ): { renderShell: () => string; interleave: () => string } {
   const head = createStreamHead({
@@ -692,10 +729,13 @@ function streamShellHead(
       const shell = shellDocumentAttrs(compiled, htmlAttrs, bodyAttrs)
       p0 = shell.p0
       p1 = shell.p1
+
       return shell
     })
 
-    return p0 + (appPreload && tags ? `${appPreload}\n${tags}` : appPreload + tags) + p1
+    // In the order of a string page, whose app stylesheet comes behind the slot
+    // or in front of it: the styles have to win or lose against it the same way.
+    return p0 + [appPreload, _streamHeadStyles(nonceAttr), tags].filter(Boolean).join('\n') + p1
   }
 
   return { renderShell, interleave: head.update }
@@ -728,11 +768,8 @@ async function renderStreamResponse(
   extraHeaders: Headers,
   signal?: AbortSignal,
   suspenseTimeoutMs?: number,
-  // PR-S6: status decided by the caller (`router.currentRoute().isNotFound`
-  // resolved synchronously at handler time, before streaming starts). Defaults
-  // to 200 for source-compatible callers. Pre-PR-S6 the stream response
-  // hard-coded `status: 200`, defeating the L5 router-driven 404 path.
-  status: number = 200,
+  // What the navigation came to, read before streaming starts.
+  answer: NavigationAnswer = { status: 200, denied: false },
   // PR-S6: HEAD requests must NOT have a body. The render still runs
   // (loaders fire, head/scripts compute) but the stream isn't connected
   // to the response. Returning `new Response(null, …)` short-circuits
@@ -754,6 +791,8 @@ async function renderStreamResponse(
   // the body has streamed, so it goes before the scripts in the tail: still
   // parsed before the deferred entry runs, so the fetch starts early.
   preload: PagePreloads = { app: '', islands: '' },
+  // The app's base path, for the target of a component's `redirect()`.
+  base: string = '',
 ): Promise<Response> {
   const loaderData = islandsOnly ? null : serializeLoaderData(router as never)
   const scripts = islandsOnly
@@ -766,20 +805,23 @@ async function renderStreamResponse(
   // Use pre-split parts: [before-head, between-head-app, between-app-scripts, after-scripts]
   const [, , p2, p3] = compiled.parts
   const shellTail = (): string => p2 + (sawIsland ? `${islandPreloads}\n  ` : '') + scripts + p3
-  const head = streamShellHead(compiled, islandsOnly ? '' : preload.app, nonce, reportStreamError)
-  const renderShell = head.renderShell
-  // Server-to-browser state (store) goes out wherever the stream can write a
-  // script: after the shell, after each Suspense swap (a store first written
-  // inside a late boundary arrives with that boundary's markup), and at the
-  // end — each time only what changed, and always inside the render's request
-  // context, before the request ends. The client entry runs after the whole
-  // document is parsed, so every write is queued before hydration reads it.
   const safeNonce = nonce ? nonce.replace(/["'<>\s]/g, '') : ''
-  const transferNonce = safeNonce ? ` nonce="${safeNonce}"` : ''
+  const nonceAttr = safeNonce ? ` nonce="${safeNonce}"` : ''
+  const head = streamShellHead(compiled, islandsOnly ? '' : preload.app, nonce, nonceAttr, reportStreamError)
+  const renderShell = head.renderShell
+  // Server-to-browser state (store, query) goes out wherever the stream can
+  // write a script: after the shell, after each Suspense swap (a store first
+  // written inside a late boundary arrives with that boundary's markup), and at
+  // the end — each time only what changed, and always inside the render's
+  // request context, before the request ends. Only the last write can know that
+  // the page rendered whole. The client entry runs after the whole document is
+  // parsed, so every write is queued before hydration reads it.
   // A chain the guards refused rendered nothing of the page: nothing is sent.
   const transfer = routeChainApproved(router)
-  const writeTransfer = transfer ? createTransferWriter(transferNonce, true) : null
-  const interleave = (): string => head.interleave() + (writeTransfer ? writeTransfer() : '')
+  const writeTransfer = transfer ? createTransferWriter(nonceAttr) : null
+  const interleave = (last: boolean): string =>
+    head.interleave() +
+    (writeTransfer ? writeTransfer({ complete: last && pageRenderedWhole(answer.status), loaderData }) : '')
   // The first app chunk always starts with the shell (`shellPrefix`), so once
   // a chunk went out the client has it.
   let shellSent = false
@@ -789,10 +831,12 @@ async function renderStreamResponse(
   // after that with a client-side redirect (`clientRedirectTail`).
   const thrown = watchStreamRedirect()
   const options = streamRenderOptions({ shellPrefix: renderShell, interleave, onFlowControl: thrown.take }, signal, suspenseTimeoutMs, nonce)
-  const reader = renderToStream(app, options).getReader()
-  const { first, answerStatus } = await readFirstChunk(reader, status)
+  // Strings: the shell, the scripts and a redirect are written around them, and
+  // `push` below encodes the whole document once.
+  const reader = _renderToTextStream(renderToStream, h(_Page, { islandsOnly }, app), options).getReader()
+  const { first, answerStatus } = await readFirstChunk(reader, answer.status)
   // The response has not started: the redirect is the answer.
-  if (thrown.redirect !== null) return redirectBeforeHeaders(reader, thrown.redirect)
+  if (thrown.redirect !== null) return redirectBeforeHeaders(reader, thrown.redirect, base)
   // Set when the CONSUMER cancels the response body (the client disconnected).
   // From then on nothing is written to it, so a disconnect is never logged or
   // reported as a render failure (an enqueue into the cancelled body threw).
@@ -817,7 +861,7 @@ async function renderStreamResponse(
       // document closes without the client entry (nothing hydrates).
       const leave = async (to: StreamRedirect): Promise<void> => {
         ensureShell()
-        push(clientRedirectTail(to, safeNonce) + p2 + p3)
+        push(clientRedirectTail(to, safeNonce, base) + p2 + p3)
         await reader.cancel()
       }
 
@@ -874,15 +918,16 @@ async function renderStreamResponse(
 
   // PR-S6: HEAD short-circuits body production — the stream wasn't
   // attached, the response carries headers + status only.
+  const headers = pageHeaders(extraHeaders, answer.denied)
   if (isHead) {
     return new Response(null, {
       status: answerStatus,
-      headers: extraHeaders,
+      headers,
     })
   }
 
   return new Response(stream, {
     status: answerStatus,
-    headers: extraHeaders,
+    headers,
   })
 }

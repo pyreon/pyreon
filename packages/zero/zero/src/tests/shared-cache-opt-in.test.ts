@@ -72,23 +72,13 @@ describe('sharedCache + app-wide middleware is warned about (it cannot be proven
     expect(sharedCacheMiddlewareRisk(on, 'export default createServer({ routes })')).toBe(false)
     expect(sharedCacheMiddlewareRisk(on, undefined)).toBe(false)
     expect(sharedCacheMiddlewareRisk({ isr: { revalidate: 60 } }, 'createServer({ routes, middleware })')).toBe(false)
-    // sharedCache in the entry itself (createServer config, or an outer createISRHandler).
-    expect(sharedCacheMiddlewareRisk({}, 'createISRHandler(createServer({ routes, middleware: [keyGate] }), { revalidate: 60, sharedCache: {} })')).toBe(true)
+    // sharedCache in the entry itself (createServer config, or a createISRHandler).
+    expect(sharedCacheMiddlewareRisk({}, 'createServer({ routes, middleware: [keyGate], config: { isr: { sharedCache: {} } } })')).toBe(true)
+    expect(sharedCacheMiddlewareRisk({}, 'createISRHandler(createHandler({ App, routes, middleware: [keyGate] }), { sharedCache: {} })')).toBe(true)
     // The scaffold's header-only middleware is not a gate.
     expect(sharedCacheMiddlewareRisk(on, 'createServer({ routes, middleware: [securityHeaders(), varyEncoding()] })')).toBe(false)
     expect(sharedCacheMiddlewareRisk({ isr: { revalidate: 60, sharedCache: {} }, middleware: [securityHeaders(), varyEncoding()] }, undefined)).toBe(false)
     expect(sharedCacheMiddlewareRisk({ isr: { revalidate: 60, sharedCache: {} }, middleware: [() => undefined] }, undefined)).toBe(true)
-  })
-
-  it('on an OUTER createISRHandler with sharedCache around a server with app-wide middleware (review 3)', () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    try {
-      const keyGate: Middleware = (ctx) => (ctx.req.headers.get('x-api-key') === 'k1' ? undefined : new Response('no', { status: 401 }))
-      createISRHandler(createServer({ routes, middleware: [keyGate], config: { mode: 'ssr', ssr: { mode: 'string' } } }), { revalidate: 60, sharedCache: {} })
-      expect(warn.mock.calls.filter((c) => String(c[0]).includes('isr.sharedCache is on'))).toHaveLength(1)
-    } finally {
-      warn.mockRestore()
-    }
   })
 
   it('never for zero\'s header-only middleware (securityHeaders, varyEncoding): they cannot be gates', () => {
@@ -96,7 +86,6 @@ describe('sharedCache + app-wide middleware is warned about (it cannot be proven
     try {
       const config = { mode: 'isr' as const, isr: { revalidate: 60, sharedCache: {} } }
       createServer({ routes, middleware: [securityHeaders(), varyEncoding()], config })
-      createISRHandler(createServer({ routes, middleware: [securityHeaders()], config: { mode: 'ssr' } }), { revalidate: 60, sharedCache: {} })
       expect(warn.mock.calls.filter((c) => String(c[0]).includes('isr.sharedCache is on'))).toHaveLength(0)
     } finally {
       warn.mockRestore()

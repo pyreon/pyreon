@@ -1,6 +1,6 @@
 {
   "name": "@pyreon/runtime-server",
-  "version": "0.59.0",
+  "version": "0.60.1",
   "description": "SSR/SSG renderer for Pyreon — streaming HTML + static generation",
   "license": "MIT",
   "homepage": "https://github.com/pyreon/pyreon/tree/main/packages/core/runtime-server#readme",
@@ -51,6 +51,7 @@
   "devDependencies": {
     "@pyreon/compiler": "workspace:^",
     "@pyreon/manifest": "workspace:*",
+    "@pyreon/test-utils": "workspace:^",
     "@pyreon/tsconfig": "workspace:*",
     "@pyreon/vitest-config": "workspace:*",
     "esbuild": "^0.28.2",

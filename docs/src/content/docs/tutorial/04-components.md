@@ -19,7 +19,7 @@ function Counter() {
 }
 ```
 
-The example below proves it — the body logs once, but the reactive thunk re-runs on each click:
+The example below shows both. The value read in the body stays. The one read in the JSX follows each click:
 
 <Example file="./examples/core/component-body-runs-once-only-thunks-re-run" />
 

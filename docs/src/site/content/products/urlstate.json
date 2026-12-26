@@ -42,8 +42,8 @@
   },
   {
    "stat": "0",
-   "label": "new history entries for a batch of writes made with the default `replace`",
-   "source": ".scratch/app/url.ts · `batchUrlUpdates` makes one `replaceState`"
+   "label": "new history entries for the writes of one click, with the default `replace`",
+   "source": "packages/fundamentals/url-state/src/store.ts · all writes of a tick are one navigation"
   }
  ],
  "why": {
@@ -63,7 +63,7 @@
    },
    {
     "title": "One history write per click",
-    "text": "Writes use `replaceState` unless you ask for `push`. `batchUrlUpdates(() => { … })` folds several params into one history operation; `debounceMs: 300` keeps a search box from writing on every key."
+    "text": "All writes of one tick are one navigation, a replace unless you ask for an entry with `replace: false`. `resets: 'page'` takes the page number out with a filter; `debounceMs: 300` keeps a search box from writing on every key."
    }
   ]
  },
@@ -131,16 +131,16 @@
     "text": "Use `pushState` when a change deserves its own back-button step."
    },
    {
-    "name": "`batchUrlUpdates`",
-    "text": "Several params, one history operation."
+    "name": "`resets`",
+    "text": "A filter takes the page number out of the URL in the same history operation."
    },
    {
     "name": "`onChange`",
     "text": "Fires on back/forward, router navigation or another hook writing the same key, never for your own `.set()`."
    },
    {
-    "name": "`setUrlRouter`",
-    "text": "Route writes through `@pyreon/router` (or anything with `replace(path)`) so guards and scroll handling stay in charge."
+    "name": "A route's `search`",
+    "text": "`useUrlState(search)` takes the schema of the route, so the loader, the page and its cells read one checked state. Any Standard Schema."
    }
   ]
  },
@@ -148,7 +148,7 @@
   {
    "title": "A product list you can link to",
    "text": "Search, sort, a stock filter and the page number, all in the URL. Changing the search resets the page in the same history write.",
-   "code": "import { batchUrlUpdates, useUrlState } from '@pyreon/url-state'\n\nconst Catalogue = () => {\n  const f = useUrlState({ q: '', sort: 'name', inStock: false })\n  const page = useUrlState('page', 1)\n\n  const search = (q: string) =>\n    batchUrlUpdates(() => {\n      f.q.set(q)\n      page.reset()   // one replaceState for both\n    })\n\n  return <input value={f.q()} onInput={(e) => search(e.currentTarget.value)} />\n}"
+   "code": "import { useUrlState } from '@pyreon/url-state'\n\nconst Catalogue = () => {\n  // A change of a filter removes ?page in the same write.\n  const f = useUrlState({ q: '', sort: 'name', inStock: false }, { resets: 'page' })\n  const page = useUrlState('page', 1)\n\n  return (\n    <>\n      <input value={f.q()} onInput={(e) => f.q.set(e.currentTarget.value)} />\n      <button onClick={() => page.set(page() + 1)}>Next ({page()})</button>\n    </>\n  )\n}"
   },
   {
    "title": "Tabs that survive a reload",
@@ -157,14 +157,12 @@
   }
  ],
  "api": {
-  "title": "Three functions.",
+  "title": "One function.",
   "groups": [
    {
     "name": "functions",
     "items": [
-     "useUrlState",
-     "batchUrlUpdates",
-     "setUrlRouter"
+     "useUrlState"
     ]
    },
    {
@@ -172,6 +170,7 @@
     "items": [
      "debounceMs",
      "replace",
+     "resets",
      "arrayFormat",
      "clearOnDefault",
      "serialize",
@@ -183,30 +182,31 @@
     "name": "types",
     "items": [
      "UrlStateSignal",
+     "UrlCells",
      "UrlStateOptions",
+     "UrlWriteOptions",
      "ArrayFormat",
-     "Serializer",
-     "UrlRouter"
+     "Serializer"
     ]
    }
   ]
  },
  "limits": [
   {
-   "title": "The server renders the default",
-   "text": "On the server every signal starts at its default; it does not read the request URL. A server-rendered page linked with `?page=3` shows page 1 until the client takes over, so read the param in your loader when the first paint must match."
+   "title": "A prerendered page is the page without a query",
+   "text": "In an app with `@pyreon/router` the server renders what the address says: `?page=3` is page 3 in the first HTML. A prerendered page is one file for every query, so `?page=3` shows once the client takes over."
   },
   {
-   "title": "With a router set, the router writes",
-   "text": "After `setUrlRouter(router)`, a write is `router.replace(url)`, or `router.push(url)` for a signal with `replace: false`. A router without `push` falls back to `replace` and warns once."
+   "title": "With a router, the router writes",
+   "text": "A cell finds the `@pyreon/router` above it, so a write is a navigation: guards may refuse it, and a loader that reads the param runs again. Without a router a cell writes `history` itself."
   },
   {
    "title": "Complex values need a serializer",
-   "text": "Dates and enums take a `serialize`/`deserialize` pair; a plain object default is stored as JSON. Keep the URL for what a user would share; put the rest in a store."
+   "text": "An enum is a key of a schema: `useUrlState(search)` takes any synchronous Standard Schema. A date takes a `serialize`/`deserialize` pair; a plain object default is stored as JSON. Keep the URL for what a user would share; put the rest in a store."
   },
   {
    "title": "The address bar is a web thing",
-   "text": "On iOS and Android (experimental), `useUrlState` with a literal key and a string, number, boolean or literal-array default binds to the native router's query. An object default stays web with a named warning, and `debounceMs`, `clearOnDefault: false` and custom serializers have no effect there."
+   "text": "On iOS and Android (experimental), `useUrlState` with a literal key and a string, number, boolean or literal-array default binds to the native router's query. An object default stops the native build. `debounceMs`, `clearOnDefault: false`, `replace: false`, `onChange` and custom serializers have no effect there."
   }
  ],
  "faq": [
@@ -216,7 +216,7 @@
   },
   {
    "q": "What if the URL holds garbage, like `?page=abc`?",
-   "a": "A value that does not parse as the default's type falls back to the default: `?page=abc` reads as 1, `?inStock=yes` as false. For stricter rules, pass a `deserialize`."
+   "a": "A value that does not parse as the default's type falls back to the default: `?page=abc` reads as 1, `?inStock=yes` as false. For stricter rules, use a schema or your own `deserialize`."
   },
   {
    "q": "Is it faster than nuqs?",
@@ -224,7 +224,7 @@
   },
   {
    "q": "Do I need a router?",
-   "a": "No. Without one it writes to `history` directly. With `@pyreon/router`, call `setUrlRouter(router)` once so router navigation and URL state stay in step."
+   "a": "No. Without one it writes to `history` directly. With `@pyreon/router`, the cells find it and write through it, with nothing to set up."
   }
  ],
  "related": [
@@ -232,7 +232,7 @@
    "href": "/products/router",
    "category": "core",
    "name": "Router",
-   "text": "Route URL writes through the router with `setUrlRouter`.",
+   "text": "One `search` per route: the loader, the page and its URL cells read it.",
    "package": "@pyreon/router"
   },
   {
@@ -333,8 +333,8 @@
    "path": "packages/fundamentals/url-state/src/types.ts clearOnDefault; .scratch/app/url.ts \"back to default\""
   },
   {
-   "claim": "batchUrlUpdates: two writes, zero new history entries (replaceState)",
-   "path": "packages/fundamentals/url-state/src/sync.ts l.117-136; .scratch/app/url.ts \"batch … history 0\""
+   "claim": "All writes of one tick are one navigation; resets removes a param in the same one",
+   "path": "packages/fundamentals/url-state/src/store.ts `flush`; docs/src/content/docs/url-state.md"
   },
   {
    "claim": "Commas inside an array value are escaped and round-trip",
@@ -342,22 +342,22 @@
   },
   {
    "claim": "popstate updates the signal and re-runs effects",
-   "path": ".scratch/app/url.ts \"popstate [2,7]\"; packages/fundamentals/url-state/src/use-url-state.ts l.229-248"
+   "path": ".scratch/app/url.ts \"popstate [2,7]\"; packages/fundamentals/url-state/src/store.ts `follow`"
   },
   {
    "claim": "onChange not called for own writes",
    "path": "packages/fundamentals/url-state/src/types.ts onChange doc"
   },
   {
-   "claim": "With a router set, every write is router.replace; replace option ignored",
-   "path": "docs/src/content/docs/url-state.md \"Router Integration\" warning"
+   "claim": "With a router above the cell, every write is a navigation of that router",
+   "path": "packages/fundamentals/url-state/src/store.ts `connect`, `flush`"
   },
   {
-   "claim": "Server: signals initialize to default; does not read request URL",
-   "path": "packages/fundamentals/url-state/src/manifest.ts description; docs/src/content/docs/url-state.md \"SSR\""
+   "claim": "Server: a cell under a router reads the address of the request; a prerendered page is the page of the empty query",
+   "path": "e2e/orders-page.spec.ts; docs/src/content/docs/url-state.md"
   },
   {
-   "claim": "Native: scalar and literal-array defaults bind to PyreonRouter query; object defaults, debounceMs, clearOnDefault, serializers stay web",
+   "claim": "Native: scalar and literal-array defaults bind to PyreonRouter query; an object default stops the native build; debounceMs, clearOnDefault, replace: false, onChange and serializers have no effect",
    "path": "packages/fundamentals/url-state/src/manifest.ts multiplatform.nativeFrontend"
   },
   {

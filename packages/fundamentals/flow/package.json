@@ -1,6 +1,6 @@
 {
   "name": "@pyreon/flow",
-  "version": "0.59.0",
+  "version": "0.60.1",
   "description": "Reactive flow diagrams for Pyreon \u2014 signal-native nodes, edges, pan/zoom, auto-layout",
   "license": "MIT",
   "homepage": "https://github.com/pyreon/pyreon/tree/main/packages/fundamentals/flow#readme",
@@ -52,7 +52,7 @@
     "lint": "oxlint ."
   },
   "peerDependencies": {
-    "@pyreon/core": "workspace:^",
+    "@pyreon/core": "workspace:*",
     "@pyreon/native-compiler": "workspace:^",
     "@pyreon/reactivity": "workspace:^",
     "@pyreon/runtime-dom": "workspace:^"

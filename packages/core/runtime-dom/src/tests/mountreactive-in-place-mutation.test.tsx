@@ -1,15 +1,12 @@
 import { h } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
-import { mount } from '@pyreon/runtime-dom'
+import { _tpl, mount } from '@pyreon/runtime-dom'
 import { describe, expect, it } from 'vitest'
 
 /**
  * `mountReactive` skips its teardown+remount when the accessor returns the value
- * already mounted (#3082). That is right for the shape it was written for: a
- * component's sole child is `_lc`-memoized, so the accessor hands back the SAME
- * `_tpl` NativeItem whose DOM and bindings were built once — tearing it down
- * disposes bindings the remount does not rebuild, leaving one live, permanently
- * stale node.
+ * already mounted (#3082). That is right for a compiled element: the accessor
+ * hands back the same one, and its DOM is already on the page and alive.
  *
  * But `===` cannot separate "the same value, unchanged" from "the same value,
  * MUTATED IN PLACE", and Pyreon ships two APIs whose whole purpose is the latter:
@@ -23,9 +20,8 @@ import { describe, expect, it } from 'vitest'
  * `mountReactive`, not `mountKeyedList` — an identity-only skip made both of
  * those silently do nothing.
  *
- * The skip is therefore gated on the value carrying construction-time DOM
- * (`__isNative`), which is exactly the destructive case. Everything else is
- * rebuilt correctly by a remount, which is the pre-#3082 behaviour.
+ * The skip is therefore for compiled elements only (a NativeItem): nothing can
+ * mutate those in place. Everything else is mounted again.
  */
 const mountList = (child: unknown): HTMLElement => {
   const host = document.createElement('div')
@@ -63,8 +59,7 @@ describe('mountReactive honours in-place mutation', () => {
   // this fix has silently reverted #3082. `show-child-retrack.test.tsx` is the
   // behavioural half; this is the direct one.
   it('still skips a re-emitted NativeItem (the #3082 shape)', () => {
-    const native = { __isNative: true, el: document.createElement('span') }
-    native.el.textContent = 'once'
+    const native = _tpl('<span>once</span>', () => null)
     const tick = signal(0)
     const host = document.createElement('div')
     document.body.appendChild(host)

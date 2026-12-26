@@ -1,5 +1,250 @@
 # create-zero
 
+## 0.60.1
+
+### Patch Changes
+
+- [#5613](https://github.com/pyreon/pyreon/pull/5613) [`d0a3a74`](https://github.com/pyreon/pyreon/commit/d0a3a74491aefd60d676e55e9683c81fc280cbfe) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Lists in Markdown have the markup of CommonMark. In a list without blank lines the text of an item stands directly in its `<li>`; only a list with blank lines has a `<p>` in its items. If your stylesheet sets the space between items through `li > p`, set it on `li` too.
+
+  A checklist (`- [x]`) has GitHub's class names, `contains-task-list` on the list and `task-list-item` on the item, and the text of an item is the `<label>` of its checkbox. The blog template shows the box where the bullet would be.
+
+  A callout or `:::details` inside another one keeps its text, and so do formatted words in a `[label]`. The excerpt of a page is its first paragraph outside a callout; a page with no other paragraph takes the first one in a callout.
+
+## 0.60.0
+
+### Minor Changes
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - **A new `dashboard` project works without any account.** `--template dashboard --yes` creates the version with in-memory users and data, and you can sign in with the demo account right away. Supabase and Resend are no longer default answers. To get them, choose them: `--integrations supabase,email`, or the question about integrations.
+
+  With an integration whose keys are not set yet:
+
+  - **Supabase**: nobody can sign in, and the sign-in page says which keys go into which file. A deployed app tells visitors only that signing in is not available, and writes the details to the server's log.
+  - **Email**: `sendEmail()` returns an `error` that names the missing key.
+  - The next steps after `create` include the one that fills in the keys.
+
+  Existing projects keep their files.
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - One name per concept in Zero: the colour mode, rate limits, image paths
+
+  - The colour mode is called that everywhere: `colorMode`, `setColorMode`, `toggleColorMode`, `resolvedColorMode`, `initColorMode`, `ColorModeToggle`, `colorModeScript` and `setSSRColorModeDefault`, from `@pyreon/zero/color-mode` (it was `@pyreon/zero/theme`), and `zero({ colorMode: true })`. The stored key and the `data-theme` attribute are the same, so a visitor keeps the choice and your CSS keeps working.
+  - `rateLimitMiddleware({ windowMs, key })`: the window is in **milliseconds** (it was `window`, in seconds), and `keyFn` is `key`. The middleware throws when it is created with one of the former names, or with a `max` or `windowMs` that is not a number in range, and warns in development about a `windowMs` below 1000.
+  - `ogImagePath(name, { locale, outDir, format })` and `loadSearchIndex(url, { fetch })` take one options object, and `fetchFn` of `useSearch` is `fetch`.
+
+  The codemod multiplies a number that is written in `window`. A window from a variable, and every place that reads or sets one, stays as it is and is listed with the factor.
+
+  Upgrade guide: https://pyreon.dev/docs/upgrading-to-v1#one-name-per-concept
+
+  Upgrade: codemod one-name-per-concept
+
+### Patch Changes
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A project made with `--compat react`, `preact`, `vue` or `solid` has the types of that framework. `import { useState } from 'react'` worked in the browser, but the editor and `typecheck` said "Cannot find module 'react'", and a `<button>` refused the props that `ButtonHTMLAttributes` describes.
+
+  An existing compat project needs two changes by hand, here for React. In `tsconfig.json`, name the layer as the source of the JSX types:
+
+  ```json
+  "jsxImportSource": "@pyreon/react-compat"
+  ```
+
+  And add `src/compat.d.ts`, which declares the imports that the Vite plugin redirects:
+
+  ```ts
+  declare module 'react' {
+    export * from '@pyreon/react-compat'
+  }
+
+  declare module 'react-dom' {
+    export * from '@pyreon/react-compat/dom'
+  }
+
+  declare module 'react-dom/client' {
+    export * from '@pyreon/react-compat/dom'
+  }
+
+  // Libraries name these in their types; your own code does not need them.
+  declare module 'react/jsx-runtime' {
+    export * from '@pyreon/react-compat/jsx-runtime'
+  }
+
+  declare module 'react/jsx-dev-runtime' {
+    export * from '@pyreon/react-compat/jsx-runtime'
+  }
+  ```
+
+  The TypeScript page of the docs lists the imports of the other layers.
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The README of a new project links to the package catalog and to the section about navigation guards. A test holds every link to the docs in the templates to a page and a section that exist.
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - **The `email` and `supabase` integrations mark their server files.** A new project gets `src/lib/email.server.ts` and `src/lib/supabase.server.ts`, so that `pyreon-lint` and `pyreon doctor` know that they run only on the server. They reported `pyreon/no-secret-in-shared-module` for `src/lib/email.ts` and `src/lib/supabase.ts`.
+
+  In an existing project, rename the two files the same way and change their imports: `./supabase` in `src/lib/auth.ts` and `src/lib/db.ts`, and `../../../lib/email` in `src/routes/api/email/welcome.ts`.
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The dashboard starter installs `pdfmake`, so "Export to PDF" on an invoice gives a file. `@pyreon/document` declares pdfmake as an optional peer, which no install adds. In a project made before this, run `npm install pdfmake` (or the same with your package manager).
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - One navigation link. `Link` and `useLink` live in `@pyreon/router`, and `@pyreon/zero` re-exports them. The router's `RouterLink` is now `Link`, and zero's own `<Link href>` is gone: the prop is `to` everywhere.
+
+  - `prefetch` is `'intent'` (default: hover, focus, touch start), `'viewport'` or `'none'`. `'hover'` is gone.
+  - A link is active by whole path segments: `/users` is active on `/users/1`, not on `/users-admin`.
+  - `classifyHref` has a new kind, `'unsafe'`, for an address that may not be a link: `<Link>` renders an `<a>` without an `href` for it and never navigates, whatever `external` says. An address on another host is external.
+  - `useLink(props)` returns everything `<Link>` puts on its `<a>`, for your own link component. It replaces zero's `createLink` and `LinkRenderProps`.
+  - Removed from zero: `createLink`, `LinkRenderProps`, `prefetchRoute`. Use `useLink` and `router.preloadComponents(path)`.
+  - The native compiler lowers the router's `<Link>`; the `<RouterLink>` tag is gone there too.
+
+  Upgrade: codemod link-unify
+
+  The by-hand steps (`createLink`, `prefetchRoute`) are in the upgrade guide: https://pyreon.dev/docs/upgrading-to-v1#one-link
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A server-rendered page now carries its query data to the browser. When a component reads a query while the page renders (Zero, `createHandler`, `renderPage`; string and streamed), the browser's `QueryClient` starts with that data. `staleTime` counts from when the server fetched it, so with a `staleTime` set, fresh data is not fetched a second time; with the default of `0` it is shown at once and then refetched. There is nothing to wire up.
+
+  - Only what the page shows is sent: a succeeded query of a request-scoped client whose hook is called, and its data read, by components that also run in the browser (not in a `hydrate: 'never'` island, in the route of a page that loads only islands, or in a `renderToString` of your own such as an e-mail), on a page that answered 200 with no error or timed-out fallback. Never an error, a query of a `shareAcrossRequests` or plain TanStack client, or a key or data JSON would change.
+  - `transfer: true` on a query also sends it when only a loader fetched it; `transfer: false` keeps it on the server. Hooks, the client's fetch methods, `defaultOptions.queries` and `setQueryDefaults` take it.
+  - `transferKey` on `QueryClient` tells an app's clients apart, and `transferKey: false` sends and receives nothing.
+
+  **To change in your app:** delete a hand-written `dehydrate` script and `hydrate` call if you use Zero or `createHandler`. If a loader returns a query's data (`loader: () => client.ensureQueryData(q)`), await it and return nothing (`loader: async () => { await client.query({ ...q, staleTime: 'static' }) }`), or the page carries the data twice; dev mode warns. Query keys travel with the data: put no token or cookie value in one.
+
+  The server sends what the `queryFn` returned, not what `select` keeps. If a `queryFn` can read more on the server than the visitor may see, check access inside it or set `transfer: false`.
+
+  `renderToStream`: the `interleave` hook gets `last` (`true` for the final call), and a page with a `<Suspense>` boundary that timed out counts as a page that showed a fallback, so ISR does not store it.
+
+  A `renderToString` or `renderToStream` started inside a request's render or loader now has a context stack of its own, with everything provided so far. Two of them at once keep their own providers, and one in a loader no longer moves the page's `createUniqueId()` numbers, which did not match the browser's then. An effect or a signal listener runs with the context of the render that created it, and a module-level `computed` over a context has a value of its own in a render that starts while another one of the request is open.
+
+  `defineStore` / `defineSchemaStore`: in untyped code, an `ssr` that is falsy but not `false` (`null`, `0`) now keeps the store on the server too.
+
+- [#5598](https://github.com/pyreon/pyreon/pull/5598) [`fdacf2a`](https://github.com/pyreon/pyreon/commit/fdacf2a59f132968abe9f072e761c2b5afceb311) Thanks [@vitbokisch](https://github.com/vitbokisch)! - **BREAKING (`@pyreon/zero`): security headers and compression are on by default.** Every answer of a Zero app (pages, streamed pages, API routes, redirects, errors, the data endpoint) and every static file the deploy serves carries `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy: camera=(self), microphone=(self), geolocation=(self)`, `X-Frame-Options: DENY` and a baseline CSP (`object-src 'none'; form-action 'self'; base-uri 'self'; frame-ancestors 'none'`), which restricts no script and no style. Production answers to https requests add `Strict-Transport-Security`. The server compresses its answers with br, zstd or gzip, and the node and bun builds write `.br` / `.gz` siblings of static files.
+
+  - New config: `zero({ security: { frame, csp, hsts, headers }, compression: { threshold, encodings } })`; `false` turns one off. `routeRules[glob].frame` changes who may frame some paths, and always writes `X-Frame-Options` and `frame-ancestors` together.
+  - Static hosts get the headers through their own file: `_headers` (Cloudflare Pages, Netlify and others), the Vercel output, or the nginx and Caddy lines the `static` build prints. Where your own host file sets a header, that value is sent. A `frame` with a list of origins needs `frame-ancestors`, so if that file has its own `Content-Security-Policy` without it, the build stops and prints the lines to add.
+  - `securityHeaders()` and `compressionMiddleware()` in the `middleware` list of `createServer` throw in development, naming the config key. An app whose own middleware calls one of them gets the same error, and `pyreon upgrade` lists such a call with file and line: remove it and put its options in the zero config, or set `compression: false` (`security: false`) to keep it. They stay for a plain `createHandler`; `securityHeaders(config?)` takes the same options as `zero({ security })`.
+  - `Cross-Origin-Opener-Policy` is a setting, `security.headers`, and not sent by default: it cuts a sign-in popup that returns to a page of the app from the page that opened it.
+  - `cspMiddleware` and `buildCspHeader` throw for a directive name they do not know (`'script-src'` instead of `scriptSrc`), and the message names the right one.
+  - A form post to a server action that has no `Sec-Fetch-Site`, `Origin` and `Referer` header is answered with `403`. Current browsers always send one of them, and JSON calls are accepted without. For a client that posts forms and cannot send `Origin`: `createServer({ actions: { allowMissingOrigin: true } })`. `Sec-Fetch-Site` is read before `Origin`, so an app behind a proxy that ends TLS accepts its own pages' posts.
+  - A page that carries a CSP nonce is always `private`, also when a `cacheMiddleware` rule asks for shared caching.
+
+  An app needs a setting if it
+
+  - is shown in a frame on another page, or shows its own pages or files in a frame;
+  - posts a form to another origin, or answers a form post with a redirect to another origin (a payment page, a sign-in without JavaScript);
+  - shows a PDF with `<object>` or `<embed>`, or has a `<base href>` with another origin;
+  - embeds a page of another origin that uses the camera, the microphone or the location;
+  - cannot promise https for a year, or sits behind a proxy that compresses or sends these headers itself;
+  - has answers that must not be compressed (`compression.filter`);
+  - receives form posts from something that is not a browser;
+  - passes header names (`'script-src'`) as keys to `cspMiddleware` or `buildCspHeader`.
+
+  The setting for each is in the upgrade guide, "Upgrading from 0.59.1 to 0.60".
+
+  `@pyreon/create-zero`: new apps no longer list `securityHeaders()` and `varyEncoding()` in their server entry. `@pyreon/cli`: `pyreon upgrade` gets the codemod `zero-security-defaults`. `@pyreon/atlas`: the workbench stays embeddable in a frame on another site (`?embed`).
+
+  Upgrade: codemod zero-security-defaults
+
+## 0.59.1
+
+### Patch Changes
+
+- [#5551](https://github.com/pyreon/pyreon/pull/5551) [`8e1d9c9`](https://github.com/pyreon/pyreon/commit/8e1d9c9ce55b4c6ca3ecefbc6364aa71c037b219) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A cookie is read by its name exactly as the browser has it.
+
+  - Only spaces and tabs around a name or a value are ignored, as in browsers. Any other character belongs to it, so a cookie whose name starts with a no-break space is a different cookie. This holds for zero's signed cookies (sessions, preview mode) and locale cookie, for `useCookie`, for the session cookie of the `dashboard` template, and for how `@pyreon/server` matches the cookies a request sets with those its answer sets.
+  - `useCookie` still decodes a percent-encoded name. A start like `__Host-` or `__Secure-` counts only when the cookie was written with it, unencoded.
+  - When a request has several cookies with one name, the first one is used. The locale cookie and `useCookie` used the last one. The locale cookie skips an empty or undecodable value and takes the next one.
+
+  **Check this if your app changed the `domain` or `path` of a `useCookie` cookie.** Browsers send the cookie with the longest path first and, with equal paths, the older one. So an app that moved from a cookie with a `domain` to one without can keep reading the old value on the next page load, also after `useCookie(...).set()`. Delete the old cookie, with the `domain` and `path` it was set with:
+
+  ```ts
+  document.cookie = 'locale=; max-age=0; path=/; domain=example.com'
+  ```
+
+  An app scaffolded from the `dashboard` template keeps its own copy of `src/lib/session-cookie.ts`. To get the same behaviour, change the line in `readSessionId` to:
+
+  ```ts
+  const raw = new RegExp(`(?:^|;)[ \\t]*${SESSION_COOKIE}[ \\t]*=[ \\t]*((?:[^;]*[^; \\t])?)`).exec(
+    cookie,
+  )?.[1]
+  ```
+
+- [#5551](https://github.com/pyreon/pyreon/pull/5551) [`8e1d9c9`](https://github.com/pyreon/pyreon/commit/8e1d9c9ce55b4c6ca3ecefbc6364aa71c037b219) Thanks [@vitbokisch](https://github.com/vitbokisch)! - New projects get updated Supabase and email integrations. **Upgrading the packages does not change a project you already have**: its files are yours. If you created it with `--integrations supabase` or `email`, follow the steps below.
+
+  **What is new**
+
+  - **Supabase**: a client belongs to one visitor. `src/lib/supabase.ts` exports `supabaseFor(request)`, which builds a client that queries as the visitor who sent the request, and `supabaseAuth()`, which builds one for a single auth call. `src/lib/db.ts` documents the row-level security its tables need, with starting policies.
+  - **Signing out** ends the visitor's session at Supabase. It no longer needs `SUPABASE_SERVICE_ROLE_KEY`.
+  - **Dashboard**: the pages load their rows on the server, in `.server.ts` loaders, and the `/app` layout's `middleware` checks the session before every page and its data.
+  - **Email**: the welcome route exists only in development; a production build answers 404. Links in emails use the new `APP_URL` setting.
+  - **Development**: with an integration, `vite.config.ts` gives server code the values in `.env.local`.
+  - `.gitignore` covers every `.env` file and `.dev.vars`; `.env.example` stays tracked.
+  - `--help`, usage errors and the comments in generated files show the scoped commands: `bun create @pyreon/zero` and `bun create @pyreon/multiplatform`.
+
+  **Update an existing project**
+
+  **Upgrade the `@pyreon/*` packages of your app to this release first.** Then create a fresh project next to yours, with the template and integrations you used, and copy files from it. In a monorepo project the paths are under `apps/web/`.
+
+  ```bash
+  npm create @pyreon/zero@latest reference -- --template dashboard --integrations supabase,email --yes
+  ```
+
+  With the Supabase integration:
+
+  1. Copy `src/lib/supabase.ts` and `src/lib/visitor-token.ts`. The shared `supabase` export is gone.
+  2. Change your own server code that imported it. `request` is the request being answered: `ctx.request` in a loader or an API route.
+
+     | Before                                | After                                   |
+     | ------------------------------------- | --------------------------------------- |
+     | `supabase.from('invoices')`           | `supabaseFor(request).from('invoices')` |
+     | `supabase.auth.signInWithPassword(…)` | `supabaseAuth().signInWithPassword(…)`  |
+
+  3. On the `dashboard` template, also copy the files below. If you edited one, carry your edits over.
+     - `src/lib/auth.ts`, `src/lib/db.ts`, `src/lib/models.ts`
+     - `src/routes/app/_layout.tsx`
+     - `src/routes/app/dashboard.tsx`, `users.tsx`, `invoices/index.tsx`, `invoices/[id].tsx`, and the `.server.ts` file next to each
+     - If you created the project before 0.54.0: `src/lib/session-cookie.ts`, `credentials.ts` and `post-credentials.ts`, `src/routes/api/*.ts`, `src/routes/login.tsx` and `signup.tsx`
+  4. For a page of your own that reads from `lib/db.ts`, move the call into a `.server.ts` loader next to the page and read it with `useLoaderData()`, as `users.tsx` does.
+  5. Set up row-level security on `users` and `invoices`, in this order.
+
+     First, give each invoice an owner. `on delete cascade` removes a visitor's invoices together with their account. Without it, an account that has invoices cannot be deleted.
+
+     ```sql
+     alter table public.invoices
+       add column owner_id uuid default auth.uid()
+         references auth.users (id) on delete cascade;
+     -- set owner_id on the rows you already have, then:
+     alter table public.invoices alter column owner_id set not null;
+     ```
+
+     Next, list the policies you already have, and drop the ones on these two tables that allow more than you want. Postgres allows a row if any one policy allows it, so a new policy does not narrow an old one.
+
+     ```sql
+     select tablename, policyname, roles, cmd, qual, with_check
+     from pg_policies where schemaname = 'public';
+     ```
+
+     `qual` is the rule for reading and changing rows, `with_check` the rule for new values.
+
+     Then run the statements from the comment in `src/lib/db.ts`, from the first `alter table … enable row level security` to the end. Skip the `create table` statements above them, because your tables exist.
+
+     Visitors now see their own profile and their own invoices. `users.id` must be the visitor's id in `auth.users`. Write wider policies for anyone who should see more. Server code that uses the service role key must set `owner_id` itself when it inserts an invoice.
+
+  With the email integration:
+
+  1. Copy `src/lib/email.ts` and `src/routes/api/email/welcome.ts`.
+  2. Set `APP_URL` in production to the public address of the app.
+  3. If your production app called `/api/email/welcome`, call `sendEmail()` from your server code instead.
+
+  With either integration, copy the `loadEnv` import and the block below the imports from `vite.config.ts`. The dev server then gives server code the values in `.env.local`. Only the dev server loads that file.
+
+  In every project, add these lines to `.gitignore`. If a file with keys is already in git, run `git rm --cached` on it and replace the keys it holds.
+
+  ```text
+  .env*
+  !.env.example
+  .dev.vars
+  ```
+
+- [#5563](https://github.com/pyreon/pyreon/pull/5563) [`215ab37`](https://github.com/pyreon/pyreon/commit/215ab3797fc3c0abbd454e6b1916b3eb548a9108) Thanks [@vitbokisch](https://github.com/vitbokisch)! - New projects start without faults on their pages.
+
+  - The `+ New Post` link is there only with the feature that brings its page. Before, the default app project linked to a 404.
+  - The posts feature is added to the app template only. Blog and dashboard projects got a form that led to a page they do not have.
+  - The header of the app template wraps on a phone instead of making every page scroll sideways.
+  - Every text colour has a contrast of at least 4.5:1 on every background, in light and dark mode. Links use the new `--c-accent-text`. Links inside a sentence of the dashboard template are underlined.
+
 ## 0.59.0
 
 No changes in this release.

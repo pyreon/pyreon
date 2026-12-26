@@ -169,10 +169,24 @@ jobs:
         timeout-minutes: 3
         run: cd docs && bun run test
 
+      - name: Ask npm which versions it has
+        id: npm
+        # /releases lists the versions of the changelogs, which `main` has before
+        # npm does. create-zero is published near the end of a release, and is
+        # what `npm create @pyreon/zero` installs. Without an answer the page
+        # shows every version; a deploy never fails for npm.
+        run: |
+          versions=$(bash scripts/gnu-timeout.sh 60 npm view @pyreon/create-zero versions --json | jq -er 'arrays | join(" ")') || versions=''
+          if [ -z "$versions" ]; then
+            echo "::warning title=npm did not answer::/releases shows every version in the changelogs, also one that npm does not have."
+          fi
+          echo "versions=$versions" >> "$GITHUB_OUTPUT"
+
       - name: Build docs
         shell: bash
         timeout-minutes: 10
         env:
+          PYREON_NPM_VERSIONS: ${{ steps.npm.outputs.versions }}
           # /open fetches GitHub numbers at build time. The workflow token
           # (read-only `contents: read` is enough for public reads) lifts the
           # unauthenticated rate limit that a shared runner IP hits often; a
@@ -183,26 +197,12 @@ jobs:
         # project-pages subpath. The custom domain is pinned by
         # `docs/public/CNAME` (copied into `dist/` by Vite) so it persists
         # across deploys.
+        # A page that fails to prerender fails this step: zero ends an ssg
+        # build with an error when a page is missing (`shell: bash` sets
+        # pipefail, so `tee` does not hide it).
         run: |
           cd docs
           bash ../scripts/gnu-timeout.sh --verbose --signal=KILL 8m bunx vite build 2>&1 | tee ../.cache/docs-ci/docs.log
-
-      - name: No SSG render errors
-        # The SSG plugin is deliberately non-fatal on a per-path render
-        # failure: it records the path in dist/_pyreon-ssg-errors.json and
-        # keeps building, so one broken page cannot take down an urgent
-        # docs fix. The artifact exists precisely so CI can gate on it —
-        # and nothing did, which is how main deployed a docs site whose
-        # /docs/multiplatform-libraries was silently MISSING (a table cell's
-        # un-backticked `{ name, component }` compiled as a live JSX
-        # expression and threw at prerender; build exit code stayed 0).
-        # An artifact present = at least one page is absent from the deploy.
-        run: |
-          if [ -f docs/dist/_pyreon-ssg-errors.json ]; then
-            echo "::error::SSG render errors — these pages are MISSING from the build:"
-            cat docs/dist/_pyreon-ssg-errors.json
-            exit 1
-          fi
 
       - name: llms.txt and llms-full.txt are published
         # The docs, the README and the blog tell AI tools to read
@@ -289,7 +289,7 @@ jobs:
           name: docs-build-logs-${{ github.run_attempt }}
           path: |
             .cache/docs-ci/*.log
-            docs/dist/_pyreon-ssg-errors.json
+            docs/node_modules/.cache/pyreon-zero/ssg-errors.json
           if-no-files-found: warn
           retention-days: 7
 

@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
 
 // Theme module depends on @pyreon/reactivity signals which aren't available
-// in pure test env, so we test the themeScript inline code and theme logic patterns.
+// in pure test env, so we test the colorModeScript inline code and theme logic patterns.
 
-describe('themeScript', () => {
-  // The themeScript is an IIFE that prevents flash of wrong theme.
+describe('colorModeScript', () => {
+  // The colorModeScript is an IIFE that prevents flash of wrong theme.
   // We test the logic it implements by simulating what it does.
 
   function resolveTheme(stored: string | null, prefersDark: boolean): 'light' | 'dark' {

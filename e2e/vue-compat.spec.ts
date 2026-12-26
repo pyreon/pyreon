@@ -53,13 +53,18 @@ test.describe('vue-compat — real-app smoke', () => {
 
   test('multi-demo lifecycle smoke (no console errors)', async ({ page }) => {
     const errors: string[] = []
+    page.on('pageerror', (err) => errors.push(err.message))
     page.on('console', (msg) => {
       if (msg.type() === 'error') {
         const text = msg.text()
         if (text.includes('favicon')) return
         errors.push(text)
       }
+      // An effect that asks for itself again and again.
+      if (msg.type() === 'warning' && msg.text().includes('MAX_PASSES')) errors.push(msg.text())
     })
+    // The demos had their first run in `beforeEach`, before anybody listened.
+    await page.reload()
 
     const demos = page.locator('section.demo')
     const count = await demos.count()

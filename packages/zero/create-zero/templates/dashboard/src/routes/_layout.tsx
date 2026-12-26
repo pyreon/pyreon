@@ -1,6 +1,6 @@
 import { RouterView } from '@pyreon/router'
+import { ColorModeToggle } from '@pyreon/zero/color-mode'
 import { Link } from '@pyreon/zero/link'
-import { ThemeToggle } from '@pyreon/zero/theme'
 
 /**
  * Public marketing layout. Wraps `/`, `/login`, `/signup` — anything outside
@@ -14,20 +14,20 @@ export function MarketingHeader() {
   return (
     <header class="marketing-header">
       <Link
-        href="/"
+        to="/"
         class="marketing-logo"
       >
         Dashboard
       </Link>
       <nav class="marketing-nav">
-        <Link href="/login">Sign in</Link>
+        <Link to="/login">Sign in</Link>
         <Link
-          href="/signup"
+          to="/signup"
           class="btn btn-primary"
         >
           Get started
         </Link>
-        <ThemeToggle />
+        <ColorModeToggle />
       </nav>
     </header>
   )

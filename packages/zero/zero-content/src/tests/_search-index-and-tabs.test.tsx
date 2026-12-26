@@ -194,6 +194,12 @@ describe('Tabs pairs each label with the child at its index', () => {
     expect(host.textContent).toContain('solo')
   })
 
+  it('takes the children of a fragment one by one', () => {
+    // In a React or Preact app the children arrive as one, too.
+    const host = render(<Tabs labels={['A', 'B']}><><p>one</p><p>two</p></></Tabs>)
+    expect([...host.querySelectorAll('[role="tabpanel"]')].map((panel) => panel.textContent)).toEqual(['one', 'two'])
+  })
+
   it('renders a label with NO matching child as an empty panel', () => {
     // More labels than children — the author added a tab and has not
     // written it yet. Must not throw or drop the tab.

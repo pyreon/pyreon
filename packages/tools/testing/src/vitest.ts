@@ -1,13 +1,18 @@
 /**
- * `@pyreon/testing/vitest` — a `setupFiles` entry that wires the two things
+ * `@pyreon/testing/vitest` — a `setupFiles` entry that wires the four things
  * every Pyreon test suite wants:
  *
  *   // vitest.config.ts
  *   test: { setupFiles: ['@pyreon/testing/vitest'] }
  *
- *   1. `afterEach(cleanup)` — rendered trees are torn down between tests with
- *      no manual call.
- *   2. the `@testing-library/jest-dom` matchers extended onto `expect`.
+ *   1. after each test, `cleanup()`: rendered trees are torn down.
+ *   2. then `resetScope('test')`: every loaded Pyreon package forgets its
+ *      state (stores, query clients, toasts, permissions, storage it wrote,
+ *      requests in flight), and so does what the app registered with
+ *      `registerReset()`. No test starts with what another one left.
+ *   3. the `@testing-library/jest-dom` matchers extended onto `expect`.
+ *   4. an error that nothing handles in an effect, a listener or a binding fails the
+ *      run, as it does in a browser.
  *
  * `afterEach` is IMPORTED from `vitest` — never read off `globalThis`. The
  * previous `globalThis.afterEach` guard silently registered NOTHING for
@@ -22,6 +27,7 @@
  */
 import * as jestDomMatchers from '@testing-library/jest-dom/matchers'
 import type { TestingLibraryMatchers } from '@testing-library/jest-dom/matchers'
+import { isClient, resetScope } from '@pyreon/reactivity'
 import { afterEach, expect } from 'vitest'
 import { cleanup } from './cleanup'
 
@@ -29,7 +35,17 @@ expect.extend(jestDomMatchers)
 
 afterEach(() => {
   cleanup()
+
+  return resetScope('test')
 })
+
+// Pyreon reports such an error with `reportError()`, which happy-dom does not have:
+// there it would only be printed, and the test would pass.
+if (isClient && typeof reportError !== 'function') {
+  globalThis.reportError = (error: unknown) => {
+    window.dispatchEvent(new ErrorEvent('error', { error, message: String(error), cancelable: true }))
+  }
+}
 
 // Type half of the matcher registration — declared in THIS entry too (each
 // subpath is its own rolldown entry with its own d.ts; a consumer importing

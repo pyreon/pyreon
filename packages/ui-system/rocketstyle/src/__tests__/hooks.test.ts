@@ -157,22 +157,22 @@ describe('useLocalContext', () => {
   })
 
   it('returns default pseudo when no consumer', () => {
-    const result = useLocalContext(null)
+    const result = useLocalContext(null)()
     expect(result).toEqual({ pseudo: {} })
   })
 
   it('returns default pseudo when consumer is undefined', () => {
-    const result = useLocalContext(undefined)
+    const result = useLocalContext(undefined)()
     expect(result).toEqual({ pseudo: {} })
   })
 
   it('calls consumer with getter function', () => {
-    pushContext(new Map([[localContext.id, { pseudo: { hover: true } }]]))
+    pushContext(new Map([[localContext.id, () => ({ pseudo: { hover: true } })]]))
     pushed = true
 
     const consumer = (getter: any) => getter((ctx: any) => ({ myPseudo: ctx.pseudo }))
 
-    const result = useLocalContext(consumer)
+    const result = useLocalContext(consumer)()
     expect(result.myPseudo).toEqual({ hover: true })
   })
 })

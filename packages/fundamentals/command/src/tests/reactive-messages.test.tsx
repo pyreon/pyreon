@@ -89,7 +89,7 @@ function mixed(lang: () => Lang): Partial<PaletteMessagesInput> {
 }
 
 function make(options: PaletteOptions = {}): Palette {
-  const p = createPalette({ commands: registry, hotkey: false, debounce: 0, ...options })
+  const p = createPalette({ commands: registry, hotkey: false, debounceMs: 0, ...options })
   cleanups.push(() => p.dispose())
 
   return p

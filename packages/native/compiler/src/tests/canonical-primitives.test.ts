@@ -437,11 +437,17 @@ describe('Phase P2.1 — <Modal> emit (.sheet(isPresented:))', () => {
     expect(out).not.toContain('EmptyView().sheet')
   })
 
-  it('Swift: signal shape drops the redundant onClose (binding writes back)', () => {
-    const out = tx(`<Modal open={done} onClose={fn}><Text>x</Text></Modal>`, 'swift')
+  it('Swift: an onClose that only closes is the binding itself', () => {
+    const out = tx(`<Modal open={done} onClose={() => done.set(false)}><Text>x</Text></Modal>`, 'swift')
+
     expect(out).toContain('sheet(isPresented: $done)')
-    // No custom Binding for the signal shape.
     expect(out).not.toContain('Binding(')
+  })
+
+  it('Swift: an onClose that does anything else runs', () => {
+    const out = tx(`<Modal open={done} onClose={fn}><Text>x</Text></Modal>`, 'swift')
+
+    expect(out).toMatch(/get: \{ done \},\s+set: \{ if !\$0 \{ fn\(\) \} \}/)
   })
 
   it('Swift: <Modal open={props.open} onClose={onToggle}> → custom Binding routing dismiss through onClose', () => {
@@ -977,7 +983,7 @@ describe('Phase C5.1 — route extraction from createRouter({routes:[…]})', ()
   // parsePyreon is the parser entry point; the test asserts the
   // captured DeclIR.routes for the `router` decl.
   async function parse(source: string) {
-    const { parsePyreon } = await import('../parse')
+    const { parsePyreon } = await import('./first-party-plugins')
     return parsePyreon(source)
   }
 
@@ -1041,17 +1047,15 @@ describe('Phase C5.1 — route extraction from createRouter({routes:[…]})', ()
     expect(routerDecl?.routes).toBeUndefined()
   })
 
-  it('bails when routes is non-literal (e.g. identifier reference)', async () => {
-    const result = await parse(`
+  it('refuses a non-literal routes value (e.g. identifier reference): it may carry guards', async () => {
+    await expect(parse(`
       import { createRouter } from '@pyreon/router'
       declare const myRoutes: any
       export function App() {
         const router = createRouter({ routes: myRoutes })
         return <RouterView />
       }
-    `)
-    const routerDecl = result.components[0]?.decls.find((d) => d.kind === 'router')
-    expect(routerDecl?.routes).toBeUndefined()
+    `)).rejects.toThrow('the route list `myRoutes` cannot be lowered to iOS/Android')
   })
 
   it('bails when any route entry is malformed (missing path or component)', async () => {
@@ -1113,17 +1117,15 @@ describe('Phase C5.1 — route extraction from createRouter({routes:[…]})', ()
     })
   })
 
-  it('bails when first arg is not an object literal (e.g. a function call)', async () => {
-    const result = await parse(`
+  it('refuses options it cannot read (e.g. a function call): they may carry guards', async () => {
+    await expect(parse(`
       import { createRouter } from '@pyreon/router'
       declare const makeOpts: () => any
       export function App() {
         const router = createRouter(makeOpts())
         return <RouterView />
       }
-    `)
-    const routerDecl = result.components[0]?.decls.find((d) => d.kind === 'router')
-    expect(routerDecl?.routes).toBeUndefined()
+    `)).rejects.toThrow('`createRouter(makeOpts())` cannot be lowered to iOS/Android')
   })
 
   it('decl emit unchanged — @State + PyreonRouter() shape stays even with routes IR', async () => {
@@ -1160,8 +1162,8 @@ describe('Phase C5.2 — Swift emit: .navigationDestination(for:)', () => {
       `,
       'swift',
     )
-    expect(out).toContain('.navigationDestination(for: String.self) { path in')
-    expect(out).toContain('if PyreonRouter.matchPath(path, "/") != nil {')
+    expect(out).toContain('.navigationDestination(for: String.self) { __pyreonPath in')
+    expect(out).toContain('if PyreonRouter.matchPath(__pyreonPath, "/") != nil {')
     expect(out).toContain('HomePage()')
   })
 
@@ -1178,10 +1180,10 @@ describe('Phase C5.2 — Swift emit: .navigationDestination(for:)', () => {
       `,
       'swift',
     )
-    expect(out).toContain('if PyreonRouter.matchPath(path, "/") != nil {')
+    expect(out).toContain('if PyreonRouter.matchPath(__pyreonPath, "/") != nil {')
     expect(out).toContain('HomePage()')
-    expect(out).toContain('else if let params = PyreonRouter.matchPath(path, "/users/:id") {')
-    expect(out).toContain('UserPage(params: params)')
+    expect(out).toContain('else if let __pyreonParams = PyreonRouter.matchPath(__pyreonPath, "/users/:id") {')
+    expect(out).toContain('UserPage(params: __pyreonParams)')
   })
 
   it('multiple routes chain with `else if` after the first branch', () => {
@@ -1199,9 +1201,9 @@ describe('Phase C5.2 — Swift emit: .navigationDestination(for:)', () => {
       'swift',
     )
     // First branch uses `if`; subsequent ones use `else if`.
-    expect(out).toContain('if PyreonRouter.matchPath(path, "/") != nil {')
-    expect(out).toContain('else if PyreonRouter.matchPath(path, "/about") != nil {')
-    expect(out).toContain('else if PyreonRouter.matchPath(path, "/settings") != nil {')
+    expect(out).toContain('if PyreonRouter.matchPath(__pyreonPath, "/") != nil {')
+    expect(out).toContain('else if PyreonRouter.matchPath(__pyreonPath, "/about") != nil {')
+    expect(out).toContain('else if PyreonRouter.matchPath(__pyreonPath, "/settings") != nil {')
   })
 
   it('falls back to scaffold-only when router-decl has no routes (C4 back-compat)', () => {
@@ -1254,9 +1256,9 @@ describe('Phase C5.2 — Swift emit: .navigationDestination(for:)', () => {
       'swift',
     )
     // Else branch after the literal-path if.
-    expect(out).toContain('if PyreonRouter.matchPath(path, "/") != nil {')
+    expect(out).toContain('if PyreonRouter.matchPath(__pyreonPath, "/") != nil {')
     expect(out).toContain('else {')
-    expect(out).toContain('Text(verbatim: "Pyreon Router: no route for \\(path)")')
+    expect(out).toContain('Text(verbatim: "Pyreon Router: no route for \\(__pyreonPath)")')
   })
 
   it('C5.4 — :param route emits else fallback at end of if/else if chain', () => {
@@ -1272,10 +1274,10 @@ describe('Phase C5.2 — Swift emit: .navigationDestination(for:)', () => {
       `,
       'swift',
     )
-    expect(out).toContain('if PyreonRouter.matchPath(path, "/") != nil {')
-    expect(out).toContain('else if let params = PyreonRouter.matchPath(path, "/users/:id")')
+    expect(out).toContain('if PyreonRouter.matchPath(__pyreonPath, "/") != nil {')
+    expect(out).toContain('else if let __pyreonParams = PyreonRouter.matchPath(__pyreonPath, "/users/:id")')
     expect(out).toContain('else {')
-    expect(out).toContain('Text(verbatim: "Pyreon Router: no route for \\(path)")')
+    expect(out).toContain('Text(verbatim: "Pyreon Router: no route for \\(__pyreonPath)")')
   })
 
   it('C5.4 — fallback does NOT fire when routes are absent (C4 scaffold)', () => {
@@ -1317,8 +1319,8 @@ describe('Phase C5.2 — Swift emit: .navigationDestination(for:)', () => {
     // chain (for pushed paths AND back-to-`/` via push).
     expect(out).toMatch(/RouterProvider\(router: router\) \{\s*\n\s*HomePage\(\)/)
     // navigationDestination still has the home + about branches.
-    expect(out).toContain('if PyreonRouter.matchPath(path, "/") != nil {')
-    expect(out).toContain('else if PyreonRouter.matchPath(path, "/about") != nil {')
+    expect(out).toContain('if PyreonRouter.matchPath(__pyreonPath, "/") != nil {')
+    expect(out).toContain('else if PyreonRouter.matchPath(__pyreonPath, "/about") != nil {')
   })
 
   it('R1.1 — picks first non-:param route when no literal `/` is present', () => {
@@ -1386,9 +1388,9 @@ describe('Phase R1.2 — Kotlin emit: when-dispatch on router.currentPath', () =
       `,
       'kotlin',
     )
-    expect(out).toContain('val currentPath = router.currentPath')
+    expect(out).toContain('val __pyreonPath = router.currentPath')
     expect(out).toContain('when {')
-    expect(out).toContain('PyreonRouter.matchPath(currentPath, "/") != null -> HomePage()')
+    expect(out).toContain('PyreonRouter.matchPath(__pyreonPath, "/") != null -> HomePage()')
     // No NavHost / composable() — clean break from the C5.3 shape.
     expect(out).not.toContain('NavHost')
     expect(out).not.toContain('composable(')
@@ -1409,13 +1411,13 @@ describe('Phase R1.2 — Kotlin emit: when-dispatch on router.currentPath', () =
       'kotlin',
     )
     // Literal preserved.
-    expect(out).toContain('PyreonRouter.matchPath(currentPath, "/") != null -> HomePage()')
+    expect(out).toContain('PyreonRouter.matchPath(__pyreonPath, "/") != null -> HomePage()')
     // Pattern routes through the runtime helper (same shape as Swift).
-    expect(out).toContain('PyreonRouter.matchPath(currentPath, "/users/:id") != null ->')
+    expect(out).toContain('PyreonRouter.matchPath(__pyreonPath, "/users/:id") != null ->')
     expect(out).toContain(
-      'val params = PyreonRouter.matchPath(currentPath, "/users/:id") ?: emptyMap()',
+      'val __pyreonParams = PyreonRouter.matchPath(__pyreonPath, "/users/:id") ?: emptyMap()',
     )
-    expect(out).toContain('UserPage(params = params)')
+    expect(out).toContain('UserPage(params = __pyreonParams)')
   })
 
   it('no-match fallback renders Text with the unmatched path', () => {
@@ -1429,7 +1431,7 @@ describe('Phase R1.2 — Kotlin emit: when-dispatch on router.currentPath', () =
       'kotlin',
     )
     // else branch handles unmatched paths gracefully (no IllegalArgumentException).
-    expect(out).toContain('else -> Text(text = "Pyreon Router: no route for ${currentPath}")')
+    expect(out).toContain('else -> Text(text = "Pyreon Router: no route for ${__pyreonPath}")')
   })
 
   it('falls back to scaffold-only when router-decl has no routes (C4 back-compat)', () => {
@@ -1460,10 +1462,10 @@ describe('Phase R1.2 — Kotlin emit: when-dispatch on router.currentPath', () =
       `,
       'kotlin',
     )
-    expect(out).toContain('PyreonRouter.matchPath(currentPath, "/") != null -> HomePage()')
-    expect(out).toContain('PyreonRouter.matchPath(currentPath, "/about") != null -> AboutPage()')
+    expect(out).toContain('PyreonRouter.matchPath(__pyreonPath, "/") != null -> HomePage()')
+    expect(out).toContain('PyreonRouter.matchPath(__pyreonPath, "/about") != null -> AboutPage()')
     expect(out).toContain(
-      'PyreonRouter.matchPath(currentPath, "/settings") != null -> SettingsPage()',
+      'PyreonRouter.matchPath(__pyreonPath, "/settings") != null -> SettingsPage()',
     )
   })
 })
@@ -1491,8 +1493,8 @@ describe('Phase 3 — per-route redirects (compile-time alias)', () => {
     )
     // The /old branch aliases to AboutPage (the /about target), as a
     // literal bare call — no redirect runtime, no params.
-    expect(out).toContain('else if PyreonRouter.matchPath(path, "/old") != nil {')
-    expect(out).toContain('else if PyreonRouter.matchPath(path, "/about") != nil {')
+    expect(out).toContain('else if PyreonRouter.matchPath(__pyreonPath, "/old") != nil {')
+    expect(out).toContain('else if PyreonRouter.matchPath(__pyreonPath, "/about") != nil {')
     // Both /old and /about render AboutPage().
     expect(out.match(/AboutPage\(\)/g)?.length ?? 0).toBeGreaterThanOrEqual(2)
   })
@@ -1511,8 +1513,8 @@ describe('Phase 3 — per-route redirects (compile-time alias)', () => {
       `,
       'kotlin',
     )
-    expect(out).toContain('PyreonRouter.matchPath(currentPath, "/old") != null -> AboutPage()')
-    expect(out).toContain('PyreonRouter.matchPath(currentPath, "/about") != null -> AboutPage()')
+    expect(out).toContain('PyreonRouter.matchPath(__pyreonPath, "/old") != null -> AboutPage()')
+    expect(out).toContain('PyreonRouter.matchPath(__pyreonPath, "/about") != null -> AboutPage()')
   })
 
   it('Swift: a `/` redirect resolves the launch home route to the target', () => {
@@ -1531,8 +1533,8 @@ describe('Phase 3 — per-route redirects (compile-time alias)', () => {
     // Launch body renders the resolved target (not EmptyView, not blank).
     expect(out).toContain('HomePage()')
     // navigationDestination aliases / → HomePage and keeps /home.
-    expect(out).toContain('if PyreonRouter.matchPath(path, "/") != nil {')
-    expect(out).toContain('else if PyreonRouter.matchPath(path, "/home") != nil {')
+    expect(out).toContain('if PyreonRouter.matchPath(__pyreonPath, "/") != nil {')
+    expect(out).toContain('else if PyreonRouter.matchPath(__pyreonPath, "/home") != nil {')
   })
 
   it('Swift: redirect chains (/a → /b → /c) resolve transitively', () => {
@@ -1550,9 +1552,9 @@ describe('Phase 3 — per-route redirects (compile-time alias)', () => {
       'swift',
     )
     // /a and /b both alias to SettingsPage (the chain terminus).
-    expect(out).toContain('if PyreonRouter.matchPath(path, "/a") != nil {')
-    expect(out).toContain('else if PyreonRouter.matchPath(path, "/b") != nil {')
-    expect(out).toContain('else if PyreonRouter.matchPath(path, "/c") != nil {')
+    expect(out).toContain('if PyreonRouter.matchPath(__pyreonPath, "/a") != nil {')
+    expect(out).toContain('else if PyreonRouter.matchPath(__pyreonPath, "/b") != nil {')
+    expect(out).toContain('else if PyreonRouter.matchPath(__pyreonPath, "/c") != nil {')
     expect(out.match(/SettingsPage\(\)/g)?.length ?? 0).toBeGreaterThanOrEqual(3)
   })
 
@@ -1570,9 +1572,9 @@ describe('Phase 3 — per-route redirects (compile-time alias)', () => {
       `,
       'kotlin',
     )
-    expect(out).toContain('PyreonRouter.matchPath(currentPath, "/a") != null -> SettingsPage()')
-    expect(out).toContain('PyreonRouter.matchPath(currentPath, "/b") != null -> SettingsPage()')
-    expect(out).toContain('PyreonRouter.matchPath(currentPath, "/c") != null -> SettingsPage()')
+    expect(out).toContain('PyreonRouter.matchPath(__pyreonPath, "/a") != null -> SettingsPage()')
+    expect(out).toContain('PyreonRouter.matchPath(__pyreonPath, "/b") != null -> SettingsPage()')
+    expect(out).toContain('PyreonRouter.matchPath(__pyreonPath, "/c") != null -> SettingsPage()')
   })
 
   it('Swift: a skipped leading redirect leaves the next branch as `if` (not `else if`)', () => {
@@ -1591,8 +1593,8 @@ describe('Phase 3 — per-route redirects (compile-time alias)', () => {
       `,
       'swift',
     )
-    expect(out).toContain('if PyreonRouter.matchPath(path, "/") != nil {')
-    expect(out).not.toContain('else if PyreonRouter.matchPath(path, "/") != nil {')
+    expect(out).toContain('if PyreonRouter.matchPath(__pyreonPath, "/") != nil {')
+    expect(out).not.toContain('else if PyreonRouter.matchPath(__pyreonPath, "/") != nil {')
     // The dangling redirect produced no branch.
     expect(out).not.toContain('path == "/dangling"')
   })
@@ -1634,11 +1636,11 @@ describe('Phase 3 — per-route redirects (compile-time alias)', () => {
       'kotlin',
     )
     // Valid literal route survives; unresolvable redirects do not.
-    expect(out).toContain('PyreonRouter.matchPath(currentPath, "/") != null -> HomePage()')
+    expect(out).toContain('PyreonRouter.matchPath(__pyreonPath, "/") != null -> HomePage()')
     expect(out).not.toContain('currentPath == "/dangling"')
     expect(out).not.toContain('currentPath == "/a"')
     expect(out).not.toContain('currentPath == "/b"')
-    expect(out).toContain('else -> Text(text = "Pyreon Router: no route for ${currentPath}")')
+    expect(out).toContain('else -> Text(text = "Pyreon Router: no route for ${__pyreonPath}")')
   })
 })
 
@@ -1660,7 +1662,7 @@ describe('Phase 3 — bare `*` / `(.*)` whole-route wildcard (404 catch-all)', (
       `,
       'swift',
     )
-    expect(out).toContain('if PyreonRouter.matchPath(path, "/") != nil {')
+    expect(out).toContain('if PyreonRouter.matchPath(__pyreonPath, "/") != nil {')
     // Wildcard component is the else-branch, NOT a path-equality branch.
     expect(out).toContain('else {')
     expect(out).toContain('AboutPage()')
@@ -1682,7 +1684,7 @@ describe('Phase 3 — bare `*` / `(.*)` whole-route wildcard (404 catch-all)', (
       `,
       'kotlin',
     )
-    expect(out).toContain('PyreonRouter.matchPath(currentPath, "/") != null -> HomePage()')
+    expect(out).toContain('PyreonRouter.matchPath(__pyreonPath, "/") != null -> HomePage()')
     expect(out).toContain('else -> AboutPage()')
     expect(out).not.toContain('currentPath == "*"')
     expect(out).not.toContain('Pyreon Router: no route for')
@@ -1776,7 +1778,7 @@ describe('Phase 4.1 — useFetch emit (PyreonFetch container + async harness)', 
       type Member = { name: string }
       export function Profile() {
         const user = useFetch<Member>('/api/user')
-        return <Show when={() => user.isPending}><Text>{user.error}</Text></Show>
+        return <Show when={() => user.pending}><Text>{user.error}</Text></Show>
       }
       `,
       { target: 'kotlin' },
@@ -1818,7 +1820,7 @@ describe('Phase 3 — per-route boolean guards (beforeEnter)', () => {
       `,
       'swift',
     )
-    expect(out).toContain('else if PyreonRouter.matchPath(path, "/admin") != nil {')
+    expect(out).toContain('else if PyreonRouter.matchPath(__pyreonPath, "/admin") != nil {')
     expect(out).toContain('if isAuthed {')
     expect(out).toContain('AboutPage()')
     expect(out).toContain('} else {')
@@ -1840,11 +1842,11 @@ describe('Phase 3 — per-route boolean guards (beforeEnter)', () => {
       'kotlin',
     )
     expect(out).toContain(
-      'PyreonRouter.matchPath(currentPath, "/admin") != null -> if (isAuthed) AboutPage() else',
+      'PyreonRouter.matchPath(__pyreonPath, "/admin") != null -> if (isAuthed) AboutPage() else',
     )
     expect(out).toContain('Pyreon Router: access denied')
     // Unguarded sibling stays a plain branch (no `if (` wrap).
-    expect(out).toContain('PyreonRouter.matchPath(currentPath, "/") != null -> HomePage()')
+    expect(out).toContain('PyreonRouter.matchPath(__pyreonPath, "/") != null -> HomePage()')
   })
 
   it('Swift: guard-fail falls back to the wildcard component when present', () => {
@@ -1877,7 +1879,7 @@ describe('Phase 3 — per-route boolean guards (beforeEnter)', () => {
       `,
       'swift',
     )
-    expect(out).toContain('if PyreonRouter.matchPath(path, "/") != nil {')
+    expect(out).toContain('if PyreonRouter.matchPath(__pyreonPath, "/") != nil {')
     expect(out).not.toContain('access denied')
     // Body is a bare HomePage() — no inner guard conditional.
     expect(out).not.toContain('if isAuthed')

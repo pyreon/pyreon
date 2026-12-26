@@ -159,21 +159,21 @@ describe('<Form> + <Submit>', () => {
     expect(button.textContent).toBe('Login')
   })
 
-  it('isSubmitting signal tracks async onSubmit', async () => {
+  it('pending signal tracks async onSubmit', async () => {
     let resolveSubmit: () => void
     const submitPromise = new Promise<void>((r) => { resolveSubmit = r })
     const form = useForm({ initialValues: { email: 'a@b.com' }, onSubmit: () => submitPromise })
 
-    expect(form.isSubmitting()).toBe(false)
+    expect(form.pending()).toBe(false)
 
     const submitP = form.handleSubmit()
-    // isSubmitting is set AFTER validate() resolves — flush multiple microtasks
+    // pending is set AFTER validate() resolves — flush multiple microtasks
     await new Promise<void>((r) => setTimeout(r, 10))
-    expect(form.isSubmitting()).toBe(true)
+    expect(form.pending()).toBe(true)
 
     resolveSubmit!()
     await submitP
-    expect(form.isSubmitting()).toBe(false)
+    expect(form.pending()).toBe(false)
   })
 
   it('useField works inside <Form> without explicit form prop', () => {

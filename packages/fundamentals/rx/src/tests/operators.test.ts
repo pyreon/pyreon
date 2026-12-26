@@ -74,7 +74,7 @@ describe('distinct', () => {
     })
     s2.set(5)
     expect(d2()).toBe(5)
-    scope.stop()
+    scope.dispose()
     s2.set(9)
     expect(d2()).toBe(5) // scope disposed the effect
   })

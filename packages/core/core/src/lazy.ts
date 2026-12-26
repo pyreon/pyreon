@@ -1,5 +1,8 @@
+import { _appComponent } from './app-component'
+import { nativeCompat } from './compat-marker'
 import { batch, runUntracked, signal } from '@pyreon/reactivity'
 import { h } from './h'
+import { _loadOutsideRequest } from './load-outside-request'
 import { useContext } from './context'
 import { type LazyComponent, SuspenseBoundaryContext } from './suspense'
 import type { ComponentFn, Props, VNodeChild } from './types'
@@ -40,6 +43,9 @@ function LazyLoadError(props: { error: Error }): VNodeChild {
  * mount, another server request, `preload()`) calls `load()` again, so a
  * dropped request does not leave the component broken until a full reload. A
  * chunk a deploy removed keeps failing: its hashed URL needs a page reload.
+ *
+ * In the browser one failed load is one failure for every place on the page
+ * that waited for it: each throws it, and none of those renders loads again.
  *
  * Loading on first use means a lazy first rendered inside another lazy's chunk
  * starts loading only after that chunk renders; `preload()` it to load both
@@ -86,7 +92,7 @@ export function lazy<P extends object>(
     // accessor re-run.
     let pending: Promise<{ default: ComponentFn<P> }>
     try {
-      pending = runUntracked(load)
+      pending = runUntracked(() => _loadOutsideRequest(load))
     } catch (e) {
       // A loader that throws synchronously fails this attempt like a
       // rejection, instead of leaving it marked in flight forever.
@@ -116,7 +122,7 @@ export function lazy<P extends object>(
     return f !== null && !inFlight ? f : null
   }
 
-  const wrapper = ((props: P) => {
+  const wrapper = nativeCompat((props: P) => {
     const settled = start()
     // Already failed at setup: throw synchronously, so a `<Suspense>` /
     // `<ErrorBoundary>` / `renderToString` sees it the way it sees any
@@ -144,7 +150,7 @@ export function lazy<P extends object>(
       }
       const comp = loaded()
 
-      return comp ? h(comp as ComponentFn, props as Props) : null
+      return comp ? h(_appComponent(comp as ComponentFn), props as Props) : null
     }
   }) as PreloadableLazyComponent<P>
 
@@ -154,6 +160,27 @@ export function lazy<P extends object>(
   wrapper.__loading = () => {
     start()
     return loaded() === null && currentFailure() === null
+  }
+  // Several boundaries can hold this lazy. The first to render its failure
+  // reports it, and to the others a reported failure would look like one to
+  // retry: they would load again because the load failed, without end. So each
+  // remembers which failure it was told, and only a render that follows its own
+  // one is a new use.
+  wrapper.__view = () => {
+    let told: { readonly error: Error } | null | undefined
+
+    return () => {
+      const last = failure.peek()
+      const isNews = told !== undefined && last !== told && last !== null && !inFlight
+      if (!isNews) start()
+      told ??= null
+      if (loaded() !== null) return null
+      const failed = currentFailure()
+      if (failed === null) return true
+      told = reported = failed
+
+      return h(LazyLoadError, { error: failed.error })
+    }
   }
   wrapper.__load = start
   wrapper.preload = start

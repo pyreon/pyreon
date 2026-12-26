@@ -121,6 +121,12 @@ describe('zero base — real builds (#4269)', () => {
     expect(assetUrls(about).filter((u) => !u.startsWith('/sub/assets/'))).toEqual([])
   }, 120_000)
 
+  it('SSG: a route whose own path is the base renders that route (/about under /about)', async () => {
+    const dist = await buildShowcase('/about/', { mode: 'ssg' })
+    const about = readFileSync(join(dist, 'about', 'index.html'), 'utf8')
+    expect(about).toContain('data-testid="about-page"')
+  }, 120_000)
+
   it('SSG i18n locale pages render under a Vite path base (dist/de/about, every URL under /sub/)', async () => {
     const outDir = mkdtempSync(join(tmpdir(), 'pyreon-base-build-'))
     outDirs.push(outDir)
@@ -135,13 +141,15 @@ describe('zero base — real builds (#4269)', () => {
         zeroPlugin({
           mode: 'ssg',
           i18n: { locales: ['en', 'de'], defaultLocale: 'en', strategy: 'prefix-except-default' },
+          // Not every page: two of this app throw on purpose, which fails a static build.
+          ssg: { paths: ['/', '/about', '/de', '/de/about'] },
         }),
       ],
       build: { outDir, emptyOutDir: true },
     })
     const deAbout = readFileSync(join(outDir, 'de', 'about', 'index.html'), 'utf8')
     expect(deAbout).toContain('data-testid="about-page"')
-    // The fixture's nav uses plain RouterLinks (`/about`), not locale links,
+    // The fixture's nav uses plain Links (`/about`), not locale links,
     // so a locale page links `/sub/about`; what matters is that nothing
     // escapes the base.
     expect(anchorHrefs(deAbout)).toContain('/sub/about')
@@ -194,6 +202,10 @@ describe('zero base — real builds (#4269)', () => {
       const html = await res.text()
       expect(html).toContain('data-testid="about-page"')
       expect(anchorHrefs(html)).toContain('/blog/about')
+      // The base root with a query: the router is at the page that renders.
+      const root = await fetch(`http://localhost:${port}/blog?x=1`, { headers: { accept: 'text/html' } })
+      expect(root.status).toBe(200)
+      expect(anchorHrefs(await root.text())).toContain('/blog/about')
     } finally {
       await server.close()
     }

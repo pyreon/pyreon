@@ -2,7 +2,7 @@ import { build } from 'esbuild'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { diagnoseError } from '../diagnose'
+import { diagnoseError, ERROR_PATTERNS } from '../diagnose'
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -296,10 +296,18 @@ describe('diagnoseError (browser-safe error catalog)', () => {
     })
   })
 
-  it('diagnoses the RouterLink-without-provider shape (dev warning + old-behavior symptoms)', () => {
+  it.each([
+    ['[Pyreon] <Link> rendered without a `to` (it has href="/a"): it links nowhere. Write <Link to="/path">.', 'link-unify'],
+    ['[Pyreon] <Link to="javascript:alert(1)"> is a script URL, so it renders without an href and never navigates.', 'http(s)'],
+    ['[Pyreon] internal <a href="/a"> triggers a full page reload — use <Link to="/a"> for client-side navigation.', 'data-allow-reload'],
+  ])('explains the link warning %s', (message, fix) => {
+    expect(diagnoseError(message)?.fix).toContain(fix)
+  })
+
+  it('diagnoses the Link-without-provider shape (dev warning + old-behavior symptoms)', () => {
     // The exact dev warning @pyreon/router emits:
     const warned = diagnoseError(
-      '[Pyreon] <RouterLink to="/settings"> rendered without a RouterProvider — falling back to a plain anchor (full page load on click). Wrap the tree in <RouterProvider router={…}>.',
+      '[Pyreon] <Link to="/settings"> rendered without a RouterProvider — falling back to a plain anchor (full page load on click). Wrap the tree in <RouterProvider router={…}>.',
     )
     expect(warned).not.toBeNull()
     expect(warned!.fix).toContain('RouterProvider')
@@ -387,12 +395,14 @@ describe('diagnoseError — text-binding coercion residuals (post VNode-upgrade)
 })
 
 describe('diagnoseError — TypeScript 7 Compiler-API removal entry', () => {
-  it('maps the cryptic ESNext deref (bunx MCP crash) to the typescript-cap fix', () => {
+  it('maps the cryptic ESNext deref (bunx MCP crash) to the override that causes it', () => {
     // The exact runtime error a fresh `bunx @pyreon/mcp` throws under TS7.
     const r = diagnoseError("Cannot read properties of undefined (reading 'ESNext')")
     expect(r).not.toBeNull()
     expect(r!.cause).toContain('TypeScript 7')
-    expect(r!.fix).toContain('>=5.0.0 <7.0.0')
+    expect(r!.fix).toContain('Remove the override')
+    // The project's own version is not the cause, so no advice to pin it.
+    expect(JSON.stringify(r)).not.toContain('<7')
   })
 
   it('does not fire on an unrelated "reading X" TypeError', () => {
@@ -792,7 +802,7 @@ describe('diagnoseError — compiled sink version skew (_setProp / _setText)', (
 })
 
 // #5103 / #5130: the router's runtime text for a thrown client guard, a
-// refused revalidate and a failed RouterLink navigation, plus the
+// refused revalidate and a failed Link navigation, plus the
 // source-shaped forms the catalog gate samples.
 describe('diagnoseError — router guard throws and refused data (#5103, #5130)', () => {
   it('explains a client guard that threw', () => {
@@ -817,7 +827,7 @@ describe('diagnoseError — router guard throws and refused data (#5103, #5130)'
     expect(b?.cause).toContain('with a refusal')
   })
 
-  it('explains a failed RouterLink navigation without onError', () => {
+  it('explains a failed Link navigation without onError', () => {
     const d = diagnoseError('[Pyreon Router] The navigation to "/dash" failed. Pass `onError` to createRouter to report it.')
     expect(d?.cause).toContain('/dash')
     expect(d?.fixCode).toContain('onError')
@@ -877,5 +887,77 @@ describe('diagnoseError — client navigation loops (#5146)', () => {
 
   it('leaves an unrelated navigation message alone', () => {
     expect(diagnoseError('[Pyreon] Navigation to "/a" was cancelled by a guard')).toBeNull()
+  })
+})
+
+describe('diagnoseError — a page loaded again and again after a reset', () => {
+  it('says to name the next page', () => {
+    const d = diagnoseError(
+      "[Pyreon] The page was loaded 10 times after resetScope('user') and nothing was shown: a guard, a middleware or a loader of it resets, or navigates, each time it runs. Say where to go when nobody is signed in: `await resetScope('user'); return '/login'`.",
+    )
+    expect(d?.fix).toContain('Say where to go right after the reset')
+    expect(d?.fixCode).toContain("return '/login'")
+  })
+})
+
+describe('diagnoseError — a router that was destroyed', () => {
+  it('names the <UserScope> around the provider, and shows it inside', () => {
+    const d = diagnoseError(
+      '[Pyreon] <RouterProvider> was given a router that was destroyed when an earlier provider left the page: it does not hear the back and forward buttons any more. Make the router where its provider is mounted, or keep the provider on the page (a <UserScope> goes inside it, not around it).',
+    )
+    expect(d?.cause).toContain('A <UserScope> around the provider')
+    expect(d?.fixCode).toContain('<UserScope><Header /></UserScope>')
+  })
+})
+
+// Node prints the whole source line of a crash, which in minified code is the bundle.
+describe('diagnoseError — a log with a very long line', () => {
+  const MESSAGE = 'TypeError: props.when is not a function'
+  const LONG: Record<string, string> = {
+    'one word': 'a'.repeat(100_000),
+    'member access': 'a.'.repeat(50_000),
+    spaces: ' '.repeat(100_000),
+    'open brackets': 'a('.repeat(50_000),
+    'minified code': 'function a(b,c){return b.d(c)?e.f(b):(0,g.h)(c,"x")}'.repeat(2_000),
+    'words of the catalog': 'Duplicate key defaultValue muted checkbox list row '.repeat(2_000),
+  }
+
+  it.each(Object.entries(LONG))('%s: answers at once, with the cause of the message after it', (_, line) => {
+    const start = performance.now()
+    expect(diagnoseError(`file.js:1\n${line}\n${MESSAGE}`)?.cause).toBe(diagnoseError(MESSAGE)?.cause)
+    expect(diagnoseError(line)).toBeNull()
+    expect(performance.now() - start).toBeLessThan(1_000)
+  })
+
+  // The cut is not the only guard: these patterns read a line once.
+  it.each(['a'.repeat(50_000), 'a.'.repeat(25_000), ' '.repeat(50_000)])('no pattern takes the square of a line of one kind', (line) => {
+    const start = performance.now()
+    for (const { pattern } of ERROR_PATTERNS) expect(line.match(pattern)).toBeNull()
+    expect(performance.now() - start).toBeLessThan(1_000)
+  })
+
+  it('reads the first 1000 characters of a line', () => {
+    expect(diagnoseError(`${' '.repeat(900)}${MESSAGE}`)).not.toBeNull()
+    expect(diagnoseError(`${' '.repeat(1_000)}${MESSAGE}`)).toBeNull()
+  })
+})
+
+describe('diagnoseError — <Async> got the data instead of its source', () => {
+  it('names what `of` takes', () => {
+    const result = diagnoseError(
+      '[Pyreon] <Async> got undefined in `of`, which is not an async source. `of` takes the source itself.',
+    )
+    expect(result?.cause).toContain('It got undefined')
+    expect(result?.fixCode).toContain('of={todos}')
+  })
+
+  it('a missing query read by hand is a different entry', () => {
+    const result = diagnoseError("Cannot read properties of undefined (reading 'isPending')")
+    expect(result?.cause).toContain('`isPending`')
+    expect(result?.cause).not.toContain('`of`')
+  })
+
+  it('does not match other messages about <Async>', () => {
+    expect(diagnoseError('[Pyreon] <Async> received an error but has no `error` prop')?.cause ?? '').not.toContain('SOURCE')
   })
 })

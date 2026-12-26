@@ -1,12 +1,19 @@
-import { _hasRequestOwnerReader, _requestOwner } from '@pyreon/reactivity/internal'
-import type { DehydratedState, DehydrateOptions } from '@tanstack/query-core'
+import { _bound, _hasRequestOwnerReader, _requestOwner } from '@pyreon/reactivity/internal'
+import type {
+  DehydratedState,
+  DehydrateOptions,
+  QueriesObserver,
+  Query as CoreQuery,
+} from '@tanstack/query-core'
 import {
   dehydrate as coreDehydrate,
   MutationCache as CoreMutationCache,
   QueryCache as CoreQueryCache,
   QueryClient as CoreQueryClient,
+  QueryObserver,
 } from '@tanstack/query-core'
-import { _claimed, _installRequestScoping, _scoped, MutationCache, QueryCache, QueryClient } from './client'
+import { _claimed, _holdClient, _installRequestScoping, _scoped, MutationCache, QueryCache, QueryClient } from './client'
+import { installTransfer, noteClient, noteHook, noteOptions, trackField } from './request-transfer'
 
 export type { QueryClientConfig } from './client'
 export { _hookClient, _requestClient, defineQueryClient, dehydrate, MutationCache, QueryCache, QueryClient } from './client'
@@ -279,7 +286,10 @@ function buildOwned(core: Fn): Fn {
     const outer = _building
     _building = this
     try {
-      return core.call(this, owner, ...rest)
+      const query = core.call(this, owner, ...rest)
+      noteOptions(this, query as never, rest[0] as object)
+
+      return query
     } finally {
       _building = outer
     }
@@ -329,6 +339,8 @@ function standIn(base: object, request: RequestScope): object {
     // inside the same async context (a fetch settling after the response)
     // reaches this cleared stand-in, never the user's object.
     perRequest.set(request, created)
+    if (base instanceof QueryClient) noteClient(request, base, created as CoreQueryClient)
+    if (created instanceof CoreQueryClient) _holdClient(created)
     // Request over (rendered, thrown or aborted): drop its queries, gc timers
     // and observers. TanStack's own `clear`: a user override is not cleanup.
     const clear = (kind.request as { clear: (this: object) => void }).clear
@@ -638,6 +650,84 @@ function scopedRequestClient(client: CoreQueryClient): CoreQueryClient {
   return standIn(client, request) as CoreQueryClient
 }
 
+/**
+ * A hook's end during a server render, where `onUnmount` never runs. A stand-in is cleared with its request, so its
+ * hooks need nothing. A `shareAcrossRequests` client lives on, so the request ends its hooks, and a query that no
+ * page uses any more is unused there too (`gcTime`). Until then a hook stays subscribed, so a part of the page that
+ * renders late (a `<Suspense>` boundary) sees the query as it is then.
+ */
+function endHook(client: CoreQueryClient, end: () => void, observer: object | undefined): boolean {
+  const request = _requestOwner()
+  if (request === null) return false
+  if (!_baseOf.has(client)) {
+    if (observer !== undefined) bindUpdates(observer)
+    request.add(() => {
+      if (observer !== undefined) for (const query of queriesOf(observer)) holdFetch(client, query)
+      end()
+    })
+  }
+
+  return true
+}
+
+/**
+ * A query of a shared client updates every page that observes it, in the async context of the request whose fetch
+ * settles. What an observer calls then (`select`, `structuralSharing`, options that are functions) is code of its
+ * page, so the update runs in the request of that page.
+ */
+function bindUpdates(observer: object): void {
+  if ('getObservers' in observer) {
+    const many = observer as QueriesObserver
+    const { setQueries } = many
+    const bindAll = (): void => many.getObservers().forEach(bindUpdates)
+    bindAll()
+    // Queries that join the list later.
+    many.setQueries = (...args) => {
+      setQueries.apply(many, args)
+      bindAll()
+    }
+  } else if (!Object.hasOwn(observer, 'onQueryUpdate')) {
+    const one = observer as QueryObserver
+    one.onQueryUpdate = _bound(one.onQueryUpdate.bind(one))
+  }
+}
+
+function queriesOf(observer: object): CoreQuery[] {
+  return 'getQueries' in observer
+    ? (observer as QueriesObserver).getQueries()
+    : [(observer as QueryObserver).getCurrentQuery()]
+}
+
+/** The queries of shared clients whose running fetch is held. */
+const _held = new WeakSet<CoreQuery>()
+
+/**
+ * Keep a running fetch alive when the hooks that wait for it end. TanStack aborts a fetch with its last observer if
+ * the `queryFn` read its `signal` (and stops its retries if not), and the next visitor would find nothing in the
+ * shared client. So an observer of its own stays until the fetch has settled: one per query, however many renders end
+ * before that. Never a hook's: its `select`, and whatever listens to its signals, belong to a page that is done.
+ */
+function holdFetch(client: CoreQueryClient, query: CoreQuery): void {
+  if (query.state.fetchStatus === 'idle' || _held.has(query)) return
+  // A removed query (`removeQueries`, `clear`) still says 'fetching', but its fetch is cancelled. The observer below
+  // would find the query built since under the same hash and give that one its options, or put an empty one there.
+  if (client.getQueryCache().get(query.queryHash) !== query) return
+  _held.add(query)
+  const { options, queryHash, queryKey } = query
+  const holder = new QueryObserver(client, { queryKey, queryHash, gcTime: 0 })
+  // A new observer gives its options to the query, which needs its own for the next fetch (and keeps the longer `gcTime`).
+  query.setOptions(options)
+  query.addObserver(holder)
+  const next = (): void => {
+    const { promise, state } = query
+    // Not after the first one: a refetch may have replaced it (`invalidateQueries`).
+    if (promise !== undefined && state.fetchStatus !== 'idle') return void promise.then(next, next)
+    _held.delete(query)
+    query.removeObserver(holder)
+  }
+  next()
+}
+
 let _installed = false
 
 /**
@@ -672,5 +762,9 @@ export function installRequestScoping(): void {
     requestClient: scopedRequestClient,
     dehydrate: scopedDehydrate,
     claim,
+    endHook,
+    noteHook,
+    trackField,
   })
+  installTransfer()
 }

@@ -60,7 +60,7 @@
   "after": {
    "label": "with @pyreon/a11y",
    "caption": "One call, from any handler. The regions, the clearing and the repeat handling are done for you.",
-   "code": "import { announce } from '@pyreon/a11y'\n\nannounce('Settings saved')\nannounce('Connection lost', { politeness: 'assertive' })\nannounce('Copied', { clearAfter: 1000 })"
+   "code": "import { announce } from '@pyreon/a11y'\n\nannounce('Settings saved')\nannounce('Connection lost', { politeness: 'assertive' })\nannounce('Copied', { clearAfterMs: 1000 })"
   }
  },
  "extraSectionsHtml": null,
@@ -89,7 +89,7 @@
     "text": "the region is cleared before each write, so \"Saved\" twice is heard twice"
    },
    {
-    "name": "clearAfter",
+    "name": "clearAfterMs",
     "text": "empties the region so stale text is not read again later"
    },
    {
@@ -165,8 +165,8 @@
    "text": "`<RouterView>` already announces navigation. If you add `<RouteAnnouncer>`, switch the built-in one off; a dev warning tells you when both are running."
   },
   {
-   "title": "clearAfter stays on the web",
-   "text": "In native builds `announce()` keeps its politeness, but `clearAfter` is ignored on iOS and Android."
+   "title": "clearAfterMs stays on the web",
+   "text": "In native builds `announce()` keeps its politeness, but `clearAfterMs` is ignored on iOS and Android."
   }
  ],
  "related": [
@@ -254,7 +254,7 @@
    "path": "packages/fundamentals/a11y/src/announce.ts ANNOUNCE_DELAY_MS; verified by running in happy-dom (.scratch/core/fork-c/run-a11y.ts: \"Item added Cart total $12\", repeat cleared then rewritten)"
   },
   {
-   "claim": "clearAfter empties the region",
+   "claim": "clearAfterMs empties the region",
    "path": "announce.ts; run-a11y.ts output \"Copied\" then \"\""
   },
   {
@@ -290,7 +290,7 @@
    "path": "packages/fundamentals/a11y/src/index.ts (6) + src/router.ts (2)"
   },
   {
-   "claim": "native announce: VoiceOver on iOS, TalkBack live regions on Android, politeness kept, clearAfter ignored; main only",
+   "claim": "native announce: VoiceOver on iOS, TalkBack live regions on Android, politeness kept, clearAfterMs ignored; main only",
    "path": "docs/src/content/docs/a11y.md \"On iOS and Android\"; commit c2d00e2e5 (#4034, 28 Oct, after the last release)"
   },
   {

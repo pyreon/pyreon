@@ -42,6 +42,8 @@ export default defineNodeConfig({
 })
 ```
 
+A config with a plugin runs without Vitest's module cache on disk (`test.fsModuleCache`). Its key knows a plugin by name only, so a changed plugin would get its old output back.
+
 ### Browser tests (real Chromium via Playwright)
 
 ```ts

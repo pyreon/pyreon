@@ -320,9 +320,9 @@ describe('#4952.3: `nativeAuth` sends the app store’s token from every native 
       }
     })
 
-    it('alone, the module names the store it cannot see', () => {
+    it('alone, the module is refused for the store it cannot see', () => {
       for (const target of ['swift', 'kotlin'] as const) {
-        expect(transform(module, { target }).warnings.join('\n')).toMatch(/useAuth\(\) is imported from '\.\.\/auth'/)
+        expect(() => transform(module, { target })).toThrow(/`useAuth` cannot be read: '\.\.\/auth' was not found/)
       }
     })
 

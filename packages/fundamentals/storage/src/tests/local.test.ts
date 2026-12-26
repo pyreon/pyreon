@@ -125,10 +125,10 @@ describe('useStorage (localStorage)', () => {
     expect(value()).toBe('custom-fallback')
   })
 
-  it('custom serializer/deserializer work', () => {
+  it('custom serialize/deserialize work', () => {
     const date = useStorage('date', new Date('2025-01-01'), {
-      serializer: (d) => d.toISOString(),
-      deserializer: (s) => new Date(s),
+      serialize: (d) => d.toISOString(),
+      deserialize: (s) => new Date(s),
     })
 
     expect(date()).toEqual(new Date('2025-01-01'))

@@ -20,6 +20,7 @@ import { expect, test } from '@playwright/test'
 test.describe('cpa-blog — runtime', () => {
   test('SSR landing renders Blog header + post list', async ({ page }) => {
     const consoleErrors: string[] = []
+    page.on('pageerror', (err) => consoleErrors.push(err.message))
     page.on('console', (msg) => {
       if (msg.type() === 'error') consoleErrors.push(msg.text())
     })

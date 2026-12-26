@@ -49,7 +49,7 @@ describe('i18n devtools', () => {
     expect(snapshot).toBeDefined()
     expect(snapshot!.locale).toBe('en')
     expect(snapshot!.availableLocales).toEqual(expect.arrayContaining(['en', 'de']))
-    expect(snapshot!.isLoading).toBe(false)
+    expect(snapshot!.pending).toBe(false)
   })
 
   test('getI18nSnapshot handles instance with non-function properties', () => {
@@ -59,7 +59,7 @@ describe('i18n devtools', () => {
       locale: 'not-a-function',
       availableLocales: 42,
       loadedNamespaces: null,
-      isLoading: undefined,
+      pending: undefined,
     }
     registerI18n('plain', plainInstance)
     const snapshot = getI18nSnapshot('plain')
@@ -67,7 +67,7 @@ describe('i18n devtools', () => {
     expect(snapshot!.locale).toBeUndefined()
     expect(snapshot!.availableLocales).toEqual([])
     expect(snapshot!.loadedNamespaces).toEqual([])
-    expect(snapshot!.isLoading).toBe(false)
+    expect(snapshot!.pending).toBe(false)
   })
 
   test('getI18nSnapshot reflects locale change', () => {

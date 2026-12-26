@@ -22,7 +22,7 @@ These run in Node/Bun in production, so vitest in Node is production: `@pyreon/r
 
 ### Universal packages
 
-Environment-independent; vitest is sufficient. Examples: `@pyreon/reactivity`, `@pyreon/core` (mostly), `@pyreon/compiler`, `@pyreon/store`, `@pyreon/state-tree`, `@pyreon/form`, `@pyreon/validation`, `@pyreon/query`, `@pyreon/table`, `@pyreon/i18n`, `@pyreon/hotkeys`, `@pyreon/permissions`, `@pyreon/machine`, `@pyreon/rx`, `@pyreon/url-state`, `@pyreon/storage`, `@pyreon/feature`.
+Environment-independent; vitest is sufficient. Examples: `@pyreon/reactivity`, `@pyreon/core` (mostly), `@pyreon/compiler`, `@pyreon/store`, `@pyreon/state-tree`, `@pyreon/form`, `@pyreon/validation`, `@pyreon/query`, `@pyreon/table`, `@pyreon/i18n`, `@pyreon/hotkeys`, `@pyreon/permissions`, `@pyreon/machine`, `@pyreon/rx`, `@pyreon/storage`, `@pyreon/feature`.
 
 Exception — a code path that branches on the environment needs a test in each branch:
 
@@ -34,10 +34,10 @@ Exception — a code path that branches on the environment needs a test in each 
 
 ### Mock-vnode tests as the only coverage for a contract
 
-A hand-built vnode skips the real pipeline (for example, the rocketstyle attrs HOC that moves props). Keep the fast mock test if you like, but always add a real-`h()` test:
+A hand-built vnode skips the real pipeline (for example, the rocketstyle attrs HOC that moves props), and it is not a VNode at all: only JSX and `h()` create one, so the renderers show it as text and the `VNode` type rejects it. Build test VNodes with `h()` (`{ ...h('div', null), props: null }` for an unusual one):
 
 ```ts
-// Mock (not sufficient on its own)
+// Mock: a plain object, which is data
 const vnode = { type: 'div', props: { _documentProps: {...} }, children: [] }
 expect(extractDocumentTree(vnode).props).toEqual({...})
 
@@ -54,6 +54,8 @@ Before merging a PR that adds or changes `*.test.{ts,tsx}`, run it and keep HIGH
 ### happy-dom as a stand-in for a real browser
 
 happy-dom is a partial DOM in Node. It does not model real `IntersectionObserver`/`ResizeObserver`/`requestAnimationFrame` timing, touch/pointer sequencing, CSS rendering (computed style, layout, scroll), browser-context `import.meta.env`, workers, or real network. Use it to check that a component renders some DOM; use a real browser to check it renders the right DOM.
+
+Listeners of `window` are one such case: happy-dom calls the capturing ones first, Chromium calls all of them in the order they were added, so `addEventListener('popstate', fn, true)` does not put `fn` in front of an older listener. Add the listener that has to run first before the others, and check the order in a browser test.
 
 ### Mocking the framework
 

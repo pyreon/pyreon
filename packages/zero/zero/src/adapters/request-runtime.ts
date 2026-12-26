@@ -14,10 +14,7 @@
  * browser's `Origin` header against that origin (the CSRF baseline), so a
  * client-chosen origin turned the check into "Origin equals itself".
  *
- * Dotfile paths: the static servers never serve a path with a segment that
- * starts with `.` (`/.vite/manifest.json`, `/.env`, `/.git/…`), except the
- * standard `/.well-known/` directory. Such a request falls through to the
- * SSR handler (which answers 404 for an unknown route).
+ * How a request PATH becomes a client file is `adapters/static-path.ts`.
  */
 
 /**
@@ -54,41 +51,26 @@ export function requestUrlFromTarget(target: string | undefined, origin: string)
 }
 
 /**
- * Whether a URL pathname names a hidden file or directory (a segment that
- * starts with `.`, checked on both the raw and the percent-decoded path),
- * other than the top-level `/.well-known/`. Static servers skip such paths.
+ * Whether `method` is one a web `Request` cannot represent (`CONNECT`,
+ * `TRACE`, `TRACK`: the constructor throws). A server that turns requests into
+ * `Request`s answers them 501 Not Implemented itself.
  */
-export function isHiddenStaticPath(pathname: string): boolean {
-  let decoded = pathname
-  try {
-    decoded = decodeURIComponent(pathname)
-  } catch {
-    // Malformed escapes: judge the raw path.
-  }
-  const segments = decoded.split(/[\\/]/)
-  for (let i = 0; i < segments.length; i++) {
-    const s = segments[i]!
-    if (s.charCodeAt(0) === 46 && !(i === 1 && s === '.well-known')) return true
-  }
-  return false
+export function isUnsupportedMethod(method: string | undefined): boolean {
+  return /^(?:CONNECT|TRACE|TRACK)$/i.test(method ?? '')
 }
 
 /**
  * The deployment's public origin from the `ORIGIN` environment variable
  * (`https://example.com`), or `null` when it is unset or empty.
  *
- * Without it a self-hosted runner takes the origin from the `Host` header,
- * which any client chooses. Everything server-side that resolves against the
- * request origin then follows the client: a relative `fetch('/api/x')` during
- * SSR (`@pyreon/http`'s `runWithRequest`), a loader that builds
- * `new URL('/api', ctx.url)`, the server-action CSRF baseline. `Host:
- * 127.0.0.1:6379` turned such a fetch into a request to an internal service,
- * rendered back to the caller (and, under ISR, cached for everyone). With
- * `ORIGIN` set, the `Host` header (and `X-Forwarded-Proto`) no longer
- * contribute to the request URL at all.
+ * With it, the request URL has the app's own address, whatever `Host` and
+ * `X-Forwarded-Proto` say, and relative URLs on the server go to that host: a
+ * `fetch('/api/x')` during SSR (`@pyreon/http`'s `runWithRequest`), a
+ * `new URL('/api', ctx.url)` in a loader, the origin a server action compares
+ * with. Without it the origin comes from the `Host` header.
  *
- * A value that is not an absolute http(s) URL throws at startup: a typo
- * must not silently fall back to trusting `Host`.
+ * A value that is not an absolute http(s) URL throws at startup, so a typo is
+ * noticed.
  */
 export function fixedOriginFromEnv(value: string | undefined): string | null {
   const v = value === undefined ? '' : value.trim()
@@ -108,9 +90,9 @@ export function fixedOriginFromEnv(value: string | undefined): string | null {
 }
 
 /**
- * Plain-JavaScript copies of {@link requestUrlFromTarget} and
- * {@link isHiddenStaticPath} for the emitted runners (they are generated
- * source, not bundled). Kept equivalent by a differential test that
+ * Plain-JavaScript copies of {@link requestUrlFromTarget},
+ * {@link isUnsupportedMethod} and {@link fixedOriginFromEnv} for the emitted
+ * runners (they are generated source, not bundled). Kept equivalent by a differential test that
  * evaluates this string against the TypeScript functions.
  */
 export const REQUEST_RUNTIME = `function __pyreonRequestUrl(target, origin) {
@@ -136,17 +118,8 @@ export const REQUEST_RUNTIME = `function __pyreonRequestUrl(target, origin) {
   }
 }
 
-function __pyreonIsHiddenPath(pathname) {
-  let decoded = pathname
-  try {
-    decoded = decodeURIComponent(pathname)
-  } catch {}
-  const segments = decoded.split(/[\\\\/]/)
-  for (let i = 0; i < segments.length; i++) {
-    const s = segments[i]
-    if (s.charCodeAt(0) === 46 && !(i === 1 && s === ".well-known")) return true
-  }
-  return false
+function __pyreonUnsupportedMethod(method) {
+  return /^(?:CONNECT|TRACE|TRACK)$/i.test(method ?? "")
 }
 
 function __pyreonFixedOrigin(value) {

@@ -63,6 +63,8 @@ The `_tpl` hydration path uses a framework-wide correctness-first SWAP: when the
 
 An element the template leaves empty for a structural `{value}` (a VNode, an array, a fragment, a component, an accessor returning one, `a{vNode}b`) is adopted with its server content: the element is claimed by identity, never by position. A `ref` runs after the value is adopted and sees what a fresh render's ref sees. A spread on that element or one of its ancestors runs before the value is set and sees it empty, as on a fresh render; if it puts nodes there, the value mounts fresh after them. (A ref elsewhere that reaches it through the DOM sees the server content, as for any adopted node.) Hydration removes only server content it recorded.
 
+When the browser renders a `style` for an element, it replaces the whole `style` the server sent, also what a script or a library wrote there before hydration. What a `ref`, `onMount` or a library sets afterwards stays as long as your style is an object: an update writes the names the object has and removes the ones it no longer has. A style given as text replaces everything. An element without a `style` in the browser's JSX keeps what it has.
+
 ## applyProp / applyProps
 
 ```ts
@@ -80,25 +82,37 @@ The `class` prop accepts strings, arrays, objects, or any nested mix — normali
 import { sanitizeHtml, setSanitizer } from '@pyreon/runtime-dom'
 
 setSanitizer((html) => DOMPurify.sanitize(html))
-sanitizeHtml('<script>…</script>') // routes through the active sanitizer
+sanitizeHtml('<script>…</script>') // your sanitizer, or the built-in one
 ```
 
-Used by `innerHTML` / `dangerouslySetInnerHTML` paths. Default sanitizer is a conservative pass-through — install `DOMPurify` or equivalent for production.
+| HTML goes through | Sanitized? |
+| --- | --- |
+| the `innerHTML` prop, in the browser | Yes: by your sanitizer if one is registered with `setSanitizer`, else by the browser's Sanitizer API (`el.setHTML()`), else by the built-in one |
+| the `innerHTML` prop, on the server | Not rendered: the server renderers throw, because the sanitizer needs a DOM |
+| `sanitizeHtml(html)` | Yes: by your sanitizer if one is registered, else by the built-in one |
+| `dangerouslySetInnerHTML` | **No.** `__html` is written as it is, in the browser and on the server, and `setSanitizer` does not apply. Sanitize it yourself: `{ __html: sanitizeHtml(html) }` |
+| `<iframe srcdoc>`, `createTemplate(html)`, a write through a `ref` | **No.** |
+
+The built-in sanitizer keeps an allowlist of tags. Attributes go through a denylist: `on*` handlers and URLs the URL guard refuses are removed, every other attribute stays. `@pyreon/vite-plugin` adds the built-in sanitizer to a module that uses the `innerHTML` prop. For `sanitizeHtml()` on its own, or without the plugin, add `import '@pyreon/runtime-dom/sanitizer'` once; `sanitizeHtml()` throws when there is no sanitizer.
 
 ## SVG / MathML / custom elements
 
 - **SVG / MathML** tags (67 detected) are auto-created via `createElementNS` with the correct namespace URI.
 - **SVG attribute application** ALWAYS uses `setAttribute()` (never property assignment) — many SVG properties (`SVGRectElement.x`, `SVGMarkerElement.refX`, etc.) are read-only `SVGAnimatedLength` getters and would crash on property write.
-- **Custom elements** (tag name with hyphen) receive a prop as a property when the value is an object or function or the element has a real property of that name (on its prototype, or an own property its class made, such as a class field; Pyreon deletes only an own property it created itself), and as an attribute otherwise (so `observedAttributes` sees it). Hyphenated names are always attributes, and so is `tabindex` (the property is `tabIndex`). The rule is decided at each write, the same for compiled templates and `h()`.
+- **Custom elements** (tag name with hyphen) receive a prop as a property when the value is an object or function or the element has a real property of that name (on its prototype, or an own property its class made, such as a class field; Pyreon deletes only an own property it created itself), and as an attribute otherwise (so `observedAttributes` sees it). A text, a boolean or `undefined` for an attribute every element has (`title`, `hidden`, `translate`) is written as on every other element, unless the class defines that property itself. Hyphenated names are always attributes, and so is `tabindex` (the property is `tabIndex`). The rule is decided at each write, the same for compiled templates and `h()`.
 
 ## Templates
 
 ```ts
-const template = createTemplate('<div class="card"><h1></h1><p></p></div>')
-const el = template() // cloneNode under the hood
+const row = createTemplate<{ id: number; label: string }>('<li><b></b></li>', (el, item) => {
+  el.firstChild!.textContent = item.label
+  return null // or a cleanup function
+})
+
+// <For each={items()} by={(item) => item.id}>{row}</For>
 ```
 
-`createTemplate(html)` is the user-facing reusable cloneNode factory. The compiler-emitted `_tpl(html)` is the same primitive — emitted automatically for any JSX element tree with ≥1 DOM tag.
+`createTemplate(html, bind)` parses the HTML once. The function it returns clones the element and calls `bind` with the clone and the item. The compiler-emitted `_tpl(html)` is the same primitive — emitted automatically for any JSX element tree with ≥1 DOM tag.
 
 ## Compiler-emitted runtime helpers
 
@@ -133,19 +147,23 @@ import { Transition } from '@pyreon/runtime-dom'
 // or, for explicit tree-shake:
 // import { Transition } from '@pyreon/runtime-dom/transition'
 
-<Transition name="fade" mode="out-in">
-  <Show when={visible()}><div>Content</div></Show>
+<Transition name="fade" show={() => visible()}>
+  <div>Content</div>
 </Transition>
 ```
 
-CSS-class enter/leave animations + JS hooks (`onBeforeEnter`, `onAfterLeave`, etc.). A 5-second timeout fires `transitionend` automatically if no real `transitionend` / `animationend` event arrives — animations never get stuck.
+CSS-class enter/leave animations + JS hooks (`onBeforeEnter`, `onAfterLeave`, etc.). A phase ends when every CSS transition and animation it started, on the element or inside it, has finished. If it started none, it ends in the next frame.
 
 ```tsx
 import { TransitionGroup } from '@pyreon/runtime-dom'
 
-<TransitionGroup name="list" tag="ul">
-  <For each={items} by={i => i.id}>{(item) => <li>{item.name}</li>}</For>
-</TransitionGroup>
+<TransitionGroup
+  name="list"
+  tag="ul"
+  items={items}
+  by={(item) => item.id}
+  render={(item) => <li>{item.name}</li>}
+/>
 ```
 
 `TransitionGroup` adds FLIP-style move animations for keyed lists.

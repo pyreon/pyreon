@@ -8,11 +8,11 @@
  *
  * The memoised-mapping spec (`MemoKeyedList`) closes and reopens a keyed list
  * whose items are the SAME objects both times: the reopened rows must be fresh
- * builds that keep updating. Its node-level bisect (RemountableItem without the
+ * builds that keep updating. Its node-level bisect (LateItem without the
  * dead check in `built()` → stale text) is in `keyed-root-remount.test.tsx`.
  *
  * Bisect-verified (2026-11-24): with the item's key dropped
- * (`RemountableItem.key = null`), the list takes the unkeyed path and re-creates
+ * (`LateItem.key = null`), the list takes the unkeyed path and re-creates
  * every row on each change: both specs fail on node identity (the moved row's
  * `<input>` is a new element; the kept rows are new `<tr>`s). Restored → 2/2.
  */

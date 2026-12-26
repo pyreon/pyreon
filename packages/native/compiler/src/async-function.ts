@@ -7,7 +7,8 @@
 // needs, and all a Promise-returning one cannot offer: a function that RETURNS A VALUE is a Promise the caller may
 // `await`, and there is no equivalent here, so it is named in a warning instead of being silently mis-lowered.
 
-import type { ExprIR, StatementIR } from './types'
+import { nilOnlyKind } from './nil-only'
+import type { ExprIR, StatementIR, TypeIR } from './types'
 
 /**
  * Whether `body` contains a `return <value>` belonging to THIS function. A `return` inside a nested arrow belongs to
@@ -37,6 +38,9 @@ export function bodyReturns(body: readonly StatementIR[]): boolean {
   }
   return walk(body)
 }
+
+/** Whether `body` awaits anything itself — not in a nested arrow. */
+export const bodyAwaits = (body: readonly StatementIR[]): boolean => bodyAwaitsFallible(body, () => true)
 
 /**
  * Whether `body` awaits a FALLIBLE expression belonging to THIS function (`isFallible` says which awaited expressions
@@ -94,4 +98,76 @@ export function asyncValueReturnWarning(name: string): string {
   )
 }
 
+/**
+ * Whether a function returns a function in one of its ways out. `isFunction` judges a returned value; a name the function
+ * declares itself (`isOwn`) is judged by the value it was given.
+ */
+export function returnsFunction(
+  d: { params: readonly { name: string }[]; body: readonly StatementIR[] },
+  isFunction: (value: ExprIR, isOwn: (name: string) => boolean) => boolean,
+): boolean {
+  const own = new Map<string, ExprIR | undefined>(d.params.map((p) => [p.name, undefined]))
+  const returned: ExprIR[] = []
+  const walk = (node: unknown): void => {
+    if (node === null || typeof node !== 'object') return
+    if (Array.isArray(node)) return node.forEach(walk)
+    const n = node as { kind?: string; name?: string; expr?: ExprIR }
+    if (n.kind === 'arrow') return
+    if (n.kind === 'let') own.set(n.name!, n.expr)
+    if (n.kind === 'return' && n.expr !== undefined) returned.push(n.expr)
+    Object.values(node).forEach(walk)
+  }
+  walk(d.body)
+
+  return returned.some((value) => isFunction((value.kind === 'identifier' ? own.get(value.name) : undefined) ?? value, (name) => own.has(name)))
+}
+
+/** The warning for a function whose result is a function of a type nobody stated: the native function needs that type. */
+export const functionResultWarning = (name: string, on: 'iOS' | 'Android'): string =>
+  `function \`${name}\` returns a function, and its result type is not stated, so it does not build on ${on}. State the type: \`function ${name}(…): () => void\`.`
+
 export type { ExprIR }
+
+/**
+ * Is `e` a call to a top-level helper that returns no value (an unannotated body with no `return <value>`, which
+ * emits as a `func` / `fun` with no result)? Such a call in a JSX child renders nothing, as `{undefined}` does on
+ * the web.
+ */
+export function isVoidHelperCall(
+  e: ExprIR,
+  helpers: ReadonlyMap<string, { returnType: TypeIR; body: readonly StatementIR[] }>,
+  infer?: (x: ExprIR) => TypeIR,
+): boolean {
+  // Any other call whose value is always absent, or a list of always-absent values (`xs.map((x) => maybe(x))`): the
+  // web renders each nil as nothing.
+  if (e.kind === 'call' && infer !== undefined) {
+    const t = infer(e)
+    if (nilOnlyKind(t) !== undefined || (t.kind === 'array' && nilOnlyKind(t.element) !== undefined)) return true
+  }
+  if (e.kind !== 'call' || e.callee.kind !== 'identifier') return false
+  const h = helpers.get(e.callee.name)
+  if (h === undefined) return false
+  // A helper whose every return is a nil (`returnType` the union of its nils, `Never?` / `Nothing?`) gives no value
+  // either: the web renders its `null` / `undefined` as nothing.
+  if (nilOnlyKind(h.returnType) !== undefined) return true
+
+  return h.returnType.kind === 'unknown' && !bodyReturnsValue(h.body)
+}
+
+/**
+ * A container child that branches into a call with no result: `{on() && maybe(1)}`, `{on() ? maybe(1) : maybe(2)}`.
+ * It lowers to the `if` form of a conditional view, each such call a statement, never to an interpolated `Text`.
+ */
+export function branchesIntoVoidHelperCall(
+  e: ExprIR,
+  helpers: ReadonlyMap<string, { returnType: TypeIR; body: readonly StatementIR[] }>,
+  infer?: (x: ExprIR) => TypeIR,
+): boolean {
+  let x = e
+  while (x.kind === 'paren') x = x.inner
+  const arm = (a: ExprIR): boolean => isVoidHelperCall(a, helpers, infer) || branchesIntoVoidHelperCall(a, helpers, infer)
+  if (x.kind === 'logical') return x.op === '&&' && arm(x.right)
+  if (x.kind !== 'ternary') return false
+
+  return arm(x.then) || arm(x.otherwise)
+}

@@ -1,3 +1,5 @@
+import { _isVNodeLike } from './vnode-mark'
+
 /**
  * The ONE rule for a JSX child value in a text position, shared by every
  * renderer: the `h()` mount, the compiled template setters and bindings
@@ -9,8 +11,8 @@
  * bigint or a `Date` crashed `renderToString` while the client rendered text.
  *
  * A child value is STRUCTURAL — it is mounted, not stringified — when it is:
- *   - a VNode (`{ type, props, children }`; VNodes carry no brand) or a
- *     NativeItem (`__isNative`, the output of `_tpl()` / `createTemplate()`),
+ *   - a VNode (from JSX or `h()`) or a NativeItem (the output of `_tpl()` /
+ *     `createTemplate()`), known by the mark they carry (`vnode-mark.ts`),
  *   - a function (an accessor: a reactive child),
  *   - an array holding a structural value at any depth.
  *
@@ -21,7 +23,9 @@
  *   - a string → itself; a number or a bigint → `String(v)`,
  *   - an array → its items' text, concatenated (nested arrays flatten),
  *   - any other object (a `Date`, a plain object, a class instance) →
- *     `String(v)`, i.e. its `toString()`.
+ *     `String(v)`, i.e. its `toString()`. A plain object is text whatever its
+ *     keys are: one with `type`, `props` and `children` is still data, and one
+ *     without a callable `toString` renders `[object Object]`, not an error.
  *
  * Hot paths keep their primitive branch inline (`v == null || typeof v ===
  * 'boolean' ? '' : String(v)`) and call `_childText` only for an object, so a string or
@@ -30,14 +34,6 @@
  * Internal: emitted and called by the framework's renderers, not meant for
  * hand-written code.
  */
-
-/** A VNode or NativeItem: the two object shapes a renderer mounts. */
-export function _isVNodeLike(v: object): boolean {
-  return (
-    (v as { __isNative?: boolean }).__isNative === true ||
-    ('type' in v && 'props' in v && 'children' in v)
-  )
-}
 
 /** True when `v` must be MOUNTED rather than rendered as text (see above). */
 export function _isStructuralChild(v: unknown): boolean {
@@ -64,6 +60,31 @@ export function _childText(v: unknown): string {
     for (let i = 0; i < v.length; i++) s += _childText(v[i])
     return s
   }
+  if (typeof v === 'object') {
+    if (process.env.NODE_ENV !== 'production' && !_warnedUnmarkedVNode && hasVNodeKeys(v)) {
+      _warnedUnmarkedVNode = true
+      console.warn(UNMARKED_VNODE)
+    }
+    if (typeof v.toString !== 'function') return '[object Object]'
+  }
 
   return String(v as number)
+}
+
+// Dev only: one report per process is enough to find a hand-built VNode.
+let _warnedUnmarkedVNode = false
+
+const UNMARKED_VNODE =
+  '[Pyreon] A plain object with `type`, `props` and `children` was rendered as text. ' +
+  'Only JSX and h() create a VNode, and one that went through JSON is a plain object again. ' +
+  'If this object is meant to be a VNode, build it with JSX or `h(type, props, ...children)`.'
+
+/** Whether the dev warning is about `v`. It decides nothing else: `v` is text either way. */
+function hasVNodeKeys(v: object): boolean {
+  return 'type' in v && 'props' in v && 'children' in v
+}
+
+/** Test reset for the once-per-process warning above. */
+export function _resetUnmarkedVNodeWarning(): void {
+  _warnedUnmarkedVNode = false
 }

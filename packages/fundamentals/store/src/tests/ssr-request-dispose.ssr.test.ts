@@ -75,7 +75,7 @@ describe('SSR: a request disposes the stores it created', () => {
     })
     const Page = (): VNodeChild => h('p', null, String(useFeed().store.n()))
     for (let i = 0; i < 20; i++) {
-      const reader = renderToStream(h(Page, null)).getReader()
+      const reader = renderToStream(h(Page, null)).pipeThrough(new TextDecoderStream()).getReader()
       while (!(await reader.read()).done) {
         /* drain */
       }

@@ -18,33 +18,33 @@ const note = (body: string): PyreonPushNotification => ({ title: 'T', body, data
 describe('usePush — the web half of PyreonPushNotifications', () => {
   it('starts empty: no token, no notifications, unauthorized, no error', () => {
     const push = usePush()
-    expect(push.token).toBeNull()
-    expect(push.lastNotification).toBeNull()
-    expect(push.notifications).toEqual([])
-    expect(push.isAuthorized).toBe(false)
-    expect(push.error).toBeNull()
-    expect(push.isRegistered).toBe(false)
+    expect(push.token()).toBeNull()
+    expect(push.lastNotification()).toBeNull()
+    expect(push.notifications()).toEqual([])
+    expect(push.isAuthorized()).toBe(false)
+    expect(push.error()).toBeUndefined()
+    expect(push.isRegistered()).toBe(false)
   })
 
   it('tokenReceived records the token AND clears error — the only transition that does', () => {
     const push = usePush()
     push.fail('registration failed')
     push.tokenReceived('tok-1')
-    expect(push.token).toBe('tok-1')
-    expect(push.error).toBeNull()
+    expect(push.token()).toBe('tok-1')
+    expect(push.error()).toBeUndefined()
     // authorize / notificationReceived deliberately do NOT touch error.
     push.fail('later failure')
     push.authorize(true)
     push.notificationReceived(note('hi'))
-    expect(push.error).toBe('later failure')
+    expect(push.error()).toBe('later failure')
   })
 
   it('notificationReceived appends in arrival order and tracks the last', () => {
     const push = usePush()
     push.notificationReceived(note('one'))
     push.notificationReceived(note('two'))
-    expect(push.notifications.map((n) => n.body)).toEqual(['one', 'two'])
-    expect(push.lastNotification?.body).toBe('two')
+    expect(push.notifications().map((n) => n.body)).toEqual(['one', 'two'])
+    expect(push.lastNotification()?.body).toBe('two')
   })
 
   it('fail keeps the prior token and notifications — stale-while-error', () => {
@@ -52,9 +52,9 @@ describe('usePush — the web half of PyreonPushNotifications', () => {
     push.tokenReceived('tok-1')
     push.notificationReceived(note('kept'))
     push.fail('boom')
-    expect(push.error).toBe('boom')
-    expect(push.token).toBe('tok-1')
-    expect(push.notifications).toHaveLength(1)
+    expect(push.error()).toBe('boom')
+    expect(push.token()).toBe('tok-1')
+    expect(push.notifications()).toHaveLength(1)
   })
 
   it('start hands the app handler thunks that drive the pure transitions', () => {
@@ -64,15 +64,15 @@ describe('usePush — the web half of PyreonPushNotifications', () => {
       handlers = h
       return () => {}
     })
-    expect(push.isRegistered).toBe(true)
+    expect(push.isRegistered()).toBe(true)
     handlers!.onToken('tok-9')
     handlers!.onAuthorization(true)
     handlers!.onNotification(note('via edge'))
     handlers!.onError('edge failure')
-    expect(push.token).toBe('tok-9')
-    expect(push.isAuthorized).toBe(true)
-    expect(push.lastNotification?.body).toBe('via edge')
-    expect(push.error).toBe('edge failure')
+    expect(push.token()).toBe('tok-9')
+    expect(push.isAuthorized()).toBe(true)
+    expect(push.lastNotification()?.body).toBe('via edge')
+    expect(push.error()).toBe('edge failure')
   })
 
   it('start is idempotent and stop is safe when not started + safe twice', () => {
@@ -97,14 +97,14 @@ describe('usePush — the web half of PyreonPushNotifications', () => {
     push.stop()
     push.stop()
     expect(unregistered).toBe(1)
-    expect(push.isRegistered).toBe(false)
+    expect(push.isRegistered()).toBe(false)
   })
 
   it('the members are LIVE reactive reads — the load-bearing liveness spec', () => {
     const push = usePush()
     const seen: string[] = []
     const fx = effect(() => {
-      seen.push(`${push.token ?? '-'}:${push.isAuthorized}:${push.notifications.length}`)
+      seen.push(`${push.token() ?? '-'}:${push.isAuthorized()}:${push.notifications().length}`)
     })
     push.tokenReceived('tok')
     push.authorize(true)

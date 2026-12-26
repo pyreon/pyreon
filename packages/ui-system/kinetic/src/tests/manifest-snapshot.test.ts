@@ -24,7 +24,7 @@ describe('gen-docs — kinetic snapshot', () => {
       // returns a new component), so each definition is reusable.
       const FadeBox = kinetic('div').preset(fade)          // transition mode (default)
       const Accordion = kinetic('div').collapse()          // collapse mode (height 0 <-> auto)
-      const StaggerList = kinetic('ul').preset(slideUp).stagger({ interval: 75 })
+      const StaggerList = kinetic('ul').preset(slideUp).stagger({ intervalMs: 75 })
       const AnimatedList = kinetic('ul').preset(fade).group() // keyed-list mode — no show prop
 
       // Inline style-based config (zero-CSS path):

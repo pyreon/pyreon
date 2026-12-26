@@ -62,7 +62,7 @@ public fun RouterProvider(
     // pushed page left the app (the activity's default), so a user could never step back through a Pyreon app on
     // Android. At the root it stays disabled and the system handles Back. A tab-bar router's stacks are popped by
     // each tab's own handler (RouterTabContent), so this one stays out of it.
-    BackHandler(enabled = router.tabs.isEmpty() && router.path.value.isNotEmpty()) {
+    BackHandler(enabled = router.tabs.isEmpty() && router.canGoBack) {
         router.back()
     }
     CompositionLocalProvider(LocalPyreonRouter provides router) {
@@ -89,10 +89,9 @@ public fun PyreonTabStack(
     content: @Composable () -> Unit,
 ) {
     val active = router.activeTab.value == tab
-    val stack = router.tabPath(tab)
     val first = router.tabs.firstOrNull()?.name
-    BackHandler(enabled = active && (stack.isNotEmpty() || (first != null && tab != first))) {
-        if (router.tabPath(tab).isNotEmpty()) {
+    BackHandler(enabled = active && (router.canGoBack || (first != null && tab != first))) {
+        if (router.canGoBack) {
             router.back()
         } else if (first != null) {
             router.selectTab(first)

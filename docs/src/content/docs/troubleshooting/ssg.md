@@ -5,9 +5,9 @@ description: "Common ssg / e2e test-server mistakes in Pyreon and how to fix the
 
 > **Generated** from `.agents/rules/anti-patterns.md` (the same source as MCP `get_anti_patterns`). Each entry is a real mistake + its fix; where a detector code is listed, the linter / `pyreon doctor` / MCP `validate` catches it automatically.
 
-### `vite preview` for SSG e2e gates that read per-route HTML
+### Vite's own SPA fallback in front of a static build
 
-`vite preview` serves `dist/index.html` for any URL without a literal file, so `/cs/posts` returns the home page and tests report phantom framework bugs (missing loader data, missing meta). Use `scripts/serve-ssg.ts`, which rewrites `/cs/posts` → `dist/cs/posts/index.html` like real static hosts. Webserver shape: `bun run --filter=… build && bun scripts/serve-ssg.ts <dist> <port>` (see `e2e-configs/ssg-i18n.config.ts`). The `ssg-subpath` gate is exempt; it only checks link and asset prefixes.
+A plain `vite preview` serves `dist/index.html` for any URL without a literal file, so `/cs/posts` returns the home page with status 200 and tests report phantom framework bugs (missing loader data, missing meta). With `zero({ mode: 'ssg' })` the preview answers like a static host (`static-preview.ts`, #5577): the page's own file, a recorded redirect, else the nearest `404.html` with status 404. For any other `dist/` use `scripts/serve-ssg.ts` (see `e2e-configs/ssg-i18n.config.ts`). "Which file does this path name" has one owner, `adapters/static-path.ts`: the emitted runners carry its text, and `staticPathRule()` runs the same text here. Do not write another.
 
 ---
 
@@ -53,15 +53,34 @@ A loader that reads the request's `Cookie`/`Authorization` can return a plain `2
 
 ---
 
+### Keeping a rendered page because its answer looks complete
+
+A `200` with a full HTML document says neither whose page it is nor that the page is whole. Code that keeps a rendered body for others (a cache, a prerenderer, a coalescing map) asks the RENDER, after the body was read to its end, because a streamed page renders while it is read:
+  - Who answered: the handler that got the request says whether the page is per visitor. A function around a handler can queue the request, copy it, or build its own, so an async scope alone does not find the handler. `_awaitRender` (`packages/core/runtime-server/src/request-scope.ts`) finds it by the request or by a token a copy carries. No handler heard means not stored.
+  - What it was behind: middleware of the app that runs inside the render is not run for the next visitor, who gets the stored page. Code that runs it calls `_noteAppMiddleware()` first (`createHandler`, zero's gate phase, route middleware, locale negotiation), and a cache that waits for the render stores nothing. Middleware in front of the cache runs before the render starts, so it is not heard. A step the framework adds itself does not call it.
+  - Whether it is whole: every way a render ends without a part marks its request (`markIncomplete` in `packages/core/runtime-server/src/index.ts`): a boundary's fallback, a component the stream left out, a `<Suspense>` part past its timeout, an aborted render, a hook that threw. A new way to end a render early calls it too. ISR and `prerender()` read the one mark (`_requestShowedFallback`) and add no rule of their own.
+  - Whose render it is: one that others wait for, or come for later, does not end with the visitor who started it. It gets a signal of the cache (`_awaitRender`'s `signal`; a page handler reads `_renderSignal(request)`, never `request.signal`). With the visitor's own signal, a page slower than its visitors' patience is rendered once for each of them and never stored. Past the time others wait for it, it ends as soon as its visitor is gone, stores nothing and gives its place back, or a page that hangs is held for good. A visitor who left while they waited never starts a render.
+  - Those who wait for a render that nobody may keep never get its answer.
+  - A refresh in the background removes the stored page when the answer says that the page is gone (`404`, `410`, a redirect of its loader: `saysGone` in `isr-gate.ts`), or when a successful answer shows that it can no longer be stored. A `503`, a `429` or a redirect that no handler gave keeps it. A removal also overtakes the renders that started earlier (`overtakeEarlier` in `render-ticket.ts`), or one of them stores the old page again. The answer to a visitor whose own page would not be stored removes nothing.
+  - Locks: `zero/src/tests/{isr-attribution,isr-hidden-middleware,isr-page-gone,isr-whole-page}.test.ts`, `runtime-server/src/tests/handler-scope.test.ts`, `server/src/tests/handler-error-boundary.test.ts`.
+
+---
+
 ### A gate that computes its target differently from the handler it guards, or a cache in front of the gate
 
 Path-keyed middleware is only a gate if it matches the SAME normalised target the handler then serves, and every cache (in-process ISR, a CDN via `public`/`s-maxage`) sits AFTER it. Shapes shipped in zero: the `/_pyreon/data` gate re-parsed `?path=` with `new URL()` (`//admin/report` → host `admin`) while the router dropped empty segments and served `/admin/report`'s serverLoader data; the ISR cache wrapped the whole page handler, so a HIT ran no middleware; `/_zero/og/<page>.png` ran the page's loader but was gated as `/_zero/og/…` and answered `public, s-maxage`. Fix shape: one normaliser both sides call (`dataEndpointTarget`), every endpoint that runs a page's loaders mapped to that page in `routingPathname`, middleware run in front of the cache with its state carried to the render (`isr-gate.ts`), and a shared-cacheable header only on responses no gate admitted. Never re-parse an attacker-supplied path with a different parser than the consumer's (WHATWG `URL` rewrites `\`, resolves `..`, and reads `//x` as a host). An endpoint whose request does not name its page (server-island fragments) gets the page from a server SIGNATURE: the page render signs each marker (HMAC over name + page pathname + props + expiry, `server-island-token.ts`), `routingPathname` gates the fragment as its `page` parameter, and the endpoint verifies the signature over that same value before decoding props — a caller-chosen `page` passes an empty gate and then fails verification (403). A signed value cached in HTML must outlive the cache: ISR re-renders an entry past half its signatures' lifetime instead of serving it. Reference: `packages/zero/zero/src/{pipeline,data-endpoint-middleware,isr-gate,og-route,server-island-token,server-islands-middleware}.ts`; locked by `tests/gate-every-page-path.test.ts` and `tests/server-island-signatures.test.ts`.
 
 ---
 
+### Sending server data to the browser because it is in the cache
+
+TanStack's `dehydrate(client)` serialises every successful query, whoever asked for it, also what no component of the page shows. Rule for the transfer channel (`_provideTransfer`): a producer decides per entry, fail closed. It sends what the page SHOWS (`@pyreon/query` counts a CALL of `data()`, never the property access, and drops a query any component read before it settled), and only when the writer says `page.complete` (200, chain approved, no fallback, no timed-out boundary). A read counts only where the browser runs the same component, and only from a hook the browser calls too (`_runsInBrowser()` from `@pyreon/core/internal`: false inside a `hydrate: 'never'` island and in the route of an islands-only page; the route's result reaches an island through context), because sending more would show what no browser code can fetch. It is registered once per process, so it resolves the ACTIVE request each time it is called and returns nothing without one, never a process default. Data JSON would change (`Date`, `NaN`, a class) is not sent: the browser would render something else than the server did
+
+---
+
 ### Sending a store's WHOLE state into a page that is already live (#5137 review)
 
-A streamed page's late transfer script, or any later writer (a client navigation's data answer), lands after the client entry ran and the visitor may have changed a store. Sending every field of a changed store reset the visitor's `count` to the server's value when only `note` changed on the server. Rule: send per top-level field, only fields whose JSON differs from what the page already carries (the page writer, `createTransferWriter` in `server/src/transfer-script.ts`, which walks the store registry through the `Symbol.for('pyreon.ssr')` contract so the store ships no producer), and apply per field (`hydrateStores` merges the stash per field; `patch` touches only given fields). A writer for a live page with no earlier write (client navigation, #5164) must start from the store's `setup()` values, never send untouched fields. Related: one unserializable store must never drop the others (per-store try/catch), and the writer records a field as written only after the script holds it. The writer reads the registry a store access uses (`__PYREON_STORE_REGISTRY__`: provider map first), never only the request registry, and runs in any request, never gated on `isServer`: a server with a `document` polyfill renders requests too. The writer's identity dirty check is for PRIMITIVES only: an object or array is compared by its JSON every time, because `items().push(x); items.trigger()` keeps the identity and changes the content. In the browser the store consumes the queue itself (`_consumeTransfer` at module load: queued entries, then a wrapped `push`), each entry applied once (`d` mark); the client entries call nothing, so an app without the store pays nothing for the channel. Tests: `store/src/tests/stream-transfer.ssr.test.ts`, `stream-transfer.dom-ssr.test.ts`, `transfer-consume.test.ts`, the slow-stream case in `stream-hydration.browser.test.ts`.
+A streamed page's late transfer script, or any later writer (a client navigation's data answer), lands after the client entry ran and the visitor may have changed a store. Sending every field of a changed store reset the visitor's `count` to the server's value when only `note` changed on the server. Rule: send per top-level field, only fields whose JSON differs from what the page already carries (the page writer, `createTransferWriter` in `server/src/transfer-script.ts`, one rule for every producer a package registers with `_provideTransfer`, so the store's producer is a function that returns its registry), and apply per field (`hydrateStores` merges the stash per field; `patch` touches only given fields). A writer for a live page with no earlier write (client navigation, #5164) must start from the store's `setup()` values, never send untouched fields. Related: one unserializable store must never drop the others (per-store try/catch), and the writer records a field as written only after the script holds it. The store's producer gives the registry a store access uses (provider map first), never only the request registry and never the process default; it registers when the module loads (a store created by middleware in a provider's map exists before the render frame does), never gated on `isServer`: a server with a `document` polyfill renders requests too. The writer's identity dirty check is for PRIMITIVES only: an object or array is compared by its JSON every time, because `items().push(x); items.trigger()` keeps the identity and changes the content. In the browser the store consumes the queue itself (`_consumeTransfer` at module load: queued entries, then a wrapped `push`), each entry applied once (`d` mark); the client entries call nothing, so an app without the store pays nothing for the channel. Tests: `store/src/tests/stream-transfer.ssr.test.ts`, `stream-transfer.dom-ssr.test.ts`, `transfer-consume.test.ts`, the slow-stream case in `stream-hydration.browser.test.ts`.
 
 ---
 
@@ -97,13 +116,25 @@ The router's default loader key was `path + params`, but loaders read `query`, s
 
 ### Committing a route to show an error when a step BEFORE its guards failed
 
-Committing to show an error boundary renders a guarded layout (and, after a later prefetch, its leaf) with no guard run, and on a deep link opens the initial gate. Contract: a failed preparation step (a lazy `validateSearch` chunk) NEVER commits and NEVER opens the initial gate — the navigation is cancelled and reported (`onError`, plus a console error in development only; zero's `createApp` wires a default `onError` that logs in production; on the initial navigation through its one rejection exit, and `RouterView` renders the route's `errorComponent` or a default alert, never a blank page), a retry policy shared with `RouterView` runs first, a stale chunk leaves the SPA through the router's one document-load funnel (`loadDocument`: `replace` honoured, a reload when the URL is already on screen), and the next attempt runs the whole pipeline. Order: blockers → preparation → middleware → guards → loaders → commit. Test: `router/src/tests/lazy-validate-search.test.ts`.
+Committing to show an error boundary renders a guarded layout (and, after a later prefetch, its leaf) with no guard run, and on a deep link opens the initial gate. Contract: a failed preparation step (a lazy `search` chunk) NEVER commits and NEVER opens the initial gate — the navigation is cancelled and reported (`onError`, plus a console error in development only; zero's `createApp` wires a default `onError` that logs in production; on the initial navigation through its one rejection exit, and `RouterView` renders the route's `errorComponent` or a default alert, never a blank page), a retry policy shared with `RouterView` runs first, a stale chunk leaves the SPA through the router's one document-load funnel (`loadDocument`: `replace` honoured, a reload when the URL is already on screen), and the next attempt runs the whole pipeline. Order: blockers → preparation → middleware → guards → loaders → commit. Test: `router/src/tests/lazy-search.test.ts`.
 
 ---
 
 ### A route export the router reads synchronously, while its module is loaded lazily (#5085)
 
-`validateSearch` was read while MATCHING, so it could be neither a `then()` thunk like `loader` nor a static import of the route (a module lives in one chunk: the whole page lands in the entry). Do not slice the route module to extract it: a slice cannot keep the promise that it computes what the full module computes (an import used only by the page carries side effects the validator reads; implicit conversions run code; keeping everything that might, puts `styled(...)` and `defineStore(...)` calls in the entry and runs them twice). Lift the constraint instead: the record carries a lazy resolver (`lazyValidateSearch`), the router resolves it in the async part of a navigation and in `preloadComponents` / RouterView / prefetch, matching stays sync and yields the raw query until then, and a validated value is only read after resolution. Also compare every advertised route export with what the generator emits: `validateSearch` was advertised and never collected (`useValidatedSearch()` was `{}`). Tests: `router/src/tests/lazy-validate-search.test.ts`, `zero/src/tests/fs-router-validate-search.test.ts`, `integration/loader-route-split.test.ts`.
+`search` was read while MATCHING, so it could be neither a `then()` thunk like `loader` nor a static import of the route (a module lives in one chunk: the whole page lands in the entry). Do not slice the route module to extract it: a slice cannot keep the promise that it computes what the full module computes (an import used only by the page carries side effects the validator reads; implicit conversions run code; keeping everything that might, puts `styled(...)` and `defineStore(...)` calls in the entry and runs them twice). Lift the constraint instead: the record carries a lazy resolver (`lazySearch`), the router resolves it in the async part of a navigation and in `preloadComponents` / RouterView / prefetch, matching stays sync and yields the raw query until then, and a validated value is only read after resolution. Also compare every advertised route export with what the generator emits: this one was advertised and never collected (`useSearch()` was `{}`). Tests: `router/src/tests/lazy-search.test.ts`, `zero/src/tests/fs-router-search.test.ts`, `integration/loader-route-split.test.ts`.
+
+---
+
+### Reading a route file's export by a common name without a mark
+
+A file may export its own `search` (a signal, a function, a component) long before the framework gives that name a meaning. Only a value of `defineSearch`/`lazySearch` counts (it carries `_defineSearch`). The other cases differ. What was meant as the check must not pass as "no check": a plain function and the old name `validateSearch` fail the route scan, which sees them in the file; a plain schema (and a function the scan cannot see, `export { search } from`) makes the page not found, and the reason names `defineSearch`. Anything else, a signal too, is ignored with a warning in development. Use the same answers for the next export of that kind. Code: `uncheckedSearchField` (`zero/src/fs-router.ts`), `_exportedSearch` (`router/src/search.ts`). Test: `zero/src/tests/fs-router-search.test.ts`.
+
+---
+
+### Expecting a value back from a validator the app brings
+
+`validate` of a Standard Schema may also throw (a `transform` that calls `JSON.parse`) or return a promise, and that promise may reject. All of it is "refused": catch the throw, and give the promise a handler before you drop it, because a rejection that nobody handles ends a Node process. One place does this for the address, `_checkSearch` (`reactivity/src/address.ts`). Test it in a real Node process and look at the exit code: vitest catches the rejection for you. Test: `url-state/src/tests/untrusted-node.test.ts`.
 
 ---
 
@@ -165,9 +196,15 @@ Vite's config bundler resolves `@pyreon/zero` and `@pyreon/vite-plugin` through 
 
 ---
 
+### CommonJS behind an installed `@pyreon/*` package, on a dev server
+
+Vite converts CommonJS for the browser only when the importing file is outside `node_modules` and not excluded. Every `@pyreon/*` package is excluded, so in an app installed from npm the browser got `bind-event-listener` as it is ("does not provide an export named 'bind'") and the page with `@pyreon/dnd` stayed empty; `@pyreon/document` failed at its Excel, PDF and PowerPoint export. Builds convert everything and the apps in this repository load our packages from `src/`, so neither shows it. What zero excludes and what the plugin names must come from one search, `installedPyreonPackages`: a list made from the app's own `package.json` missed a package that only a workspace package asks for. A package that brings a new CommonJS library to the browser adds it to `CLIENT_COMMONJS` (`packages/tools/vite-plugin/src/client-commonjs.ts`); `client-commonjs.test.ts` follows the dependencies of the packages in `browser-packages.json` and names a missing one.
+
+---
+
 ### Non-atomic writes of manifests read as a set
 
-`_redirects`, `_redirects.json`, `_pyreon-revalidate.json` are read together by deploy adapters, so an interrupted build must not leave a mix. Write to `<target>.tmp.<pid>.<seq>` and `rename` (best-effort unlink of the temp on failure) via `writeFileAtomic` (`packages/zero/zero/src/ssr-build-shared.ts`). Per-page HTML does not need it.
+`_redirects` and `_redirects.json` are read together by deploy adapters, so an interrupted build must not leave a mix. Write to `<target>.tmp.<pid>.<seq>` and `rename` (best-effort unlink of the temp on failure) via `writeFileAtomic` (`packages/zero/zero/src/ssr-build-shared.ts`). Per-page HTML does not need it.
 
 ---
 
@@ -179,13 +216,19 @@ It throws an opaque error on cycles and silently drops functions. All executable
 
 ### Dev-only warnings for missing adapter env vars
 
-`vercelAdapter.revalidate(path)` runs in production webhook handlers, so a warning gated on `NODE_ENV !== 'production'` never reaches the operator and `regenerated: false` returns silently. Warnings about missing required config fire in every environment, deduped per process by a module-level Set. Reference: `packages/zero/zero/src/adapters/warn-missing-env.ts`.
+`vercelAdapter.revalidate(path)` runs in production webhook handlers, so a warning gated on `NODE_ENV !== 'production'` never reaches the operator and `accepted: false` returns silently. Warnings about missing required config fire in every environment, deduped per process by a module-level Set. Reference: `packages/zero/zero/src/adapters/warn-missing-env.ts`.
 
 ---
 
 ### A security-sensitive convention left to hand-written code
 
-Ship a scaffold instead. `vercelRevalidateHandler` (`packages/zero/zero/src/vercel-revalidate-handler.ts`) implements `/api/_pyreon-revalidate`: POST only, secret check (missing env var → 500, not 200), path validated against the revalidate manifest (unknown → 404) so a leaked token cannot revalidate arbitrary URLs.
+Ship it instead. `revalidateHandler` (`packages/zero/zero/src/revalidate-handler.ts`) is the webhook endpoint: POST only, the secret in `Authorization: Bearer` only (missing env var → 500, not 200), and a path passes only when its route exports `revalidate`, by the same function the ISR cache asks (`route-revalidate.ts`).
+
+---
+
+### An answer that claims more than the code knows
+
+`revalidateHandler` answered `{ revalidated: true }` without a callback, and `Adapter.revalidate` answered `regenerated: true` when a host had only taken the request. Require the callback, make it return what happened, and name the field after what is known (`accepted`).
 
 ---
 

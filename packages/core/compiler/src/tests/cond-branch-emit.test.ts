@@ -192,6 +192,25 @@ describe('_cond emit — fallbacks keep _mountSlot', () => {
     keeps(`const App = (props) => <For each={props.rows} by={(r) => r.id}>{(row) => <p>{row.done() ? <Todo id={row.id}/> : null}</p>}</For>`)
   })
 
+  // The one difference between `<Ns.Comp/>` and `<NsComp/>`: reading `Ns.Comp` can
+  // read a signal, wherever in the branch the tag stands. The last two are elements
+  // that `fuzz-equivalence.test.ts` came up with.
+  it.each([
+    ['<ui.Panel/>', '<Panel/>'],
+    ['<ul><ui.Panel/></ul>', '<ul><Panel/></ul>'],
+    ['<ul title="t1" class="c1">text24<><Ns.Comp0 /></></ul>', '<ul title="t1" class="c1">text24<><NsComp0 /></></ul>'],
+    [
+      '<a title="t9"><><Ns.Comp0 class="c9">{`v${"t7"}`}</Ns.Comp0><Comp9>{() => <b onClick={() => on.set(false)}>x</b>}</Comp9></>text80</a>',
+      '<a title="t9"><><NsComp0 class="c9">{`v${"t7"}`}</NsComp0><Comp9>{() => <b onClick={() => on.set(false)}>x</b>}</Comp9></>text80</a>',
+    ],
+  ])('a member tag keeps _mountSlot, a plain one gets _cond: %s', (member, plain) => {
+    const app = (branch: string) => emit(`const on = signal(true)\nconst App = () => <div>{on() ? ${branch} : null}</div>`, ['on'])
+    expect(app(member)).toContain('_mountSlot(() => (on() ? ')
+    expect(app(member)).not.toContain('_cond(')
+    expect(app(plain)).toContain('_cond(on, () => (')
+    expect(app(plain)).not.toContain('_mountSlot(')
+  })
+
   it('literals, operators, locals, function and object literals in an eager position still lower', () => {
     for (const src of [
       `const local = 'x'\nconst App = () => <div>{on() ? <span title={\`t\${local}\`} data-n={1 + 2}>a</span> : null}</div>`,

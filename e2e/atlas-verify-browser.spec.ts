@@ -44,7 +44,7 @@ interface CatalogJson {
   }[]
 }
 
-test('scan → create baselines → compare → merged catalog verdicts', () => {
+test('scan → nothing to compare → record baselines → compare → merged catalog verdicts', () => {
   test.setTimeout(600_000)
 
   // Fresh state: no baselines, fresh catalog from the scan.
@@ -59,8 +59,20 @@ test('scan → create baselines → compare → merged catalog verdicts', () => 
   expect(scan.status, scan.stderr).toBe(1)
   expect(existsSync(CATALOG)).toBe(true)
 
-  // Run 1: every drivable scenario measured, every baseline created.
-  const first = spawnSync('node', [BIN, 'verify-browser', WORKSHOP], {
+  // A fresh machine: nothing is stored, so nothing is compared. Red, and nothing is written.
+  const fresh = spawnSync('node', [BIN, 'verify-browser', WORKSHOP, '--no-axe'], {
+    cwd: ROOT,
+    encoding: 'utf8',
+    timeout: 300_000,
+  })
+  expect(fresh.status, fresh.stdout).toBe(1)
+  expect(fresh.stdout).toContain('0 screenshot(s) compared')
+  expect(fresh.stdout).toContain('27 NOT compared, no baseline stored')
+  expect(fresh.stderr).toContain('--update-snapshots')
+  expect(existsSync(SNAPSHOTS)).toBe(false)
+
+  // Record: every drivable scenario measured, every baseline written.
+  const first = spawnSync('node', [BIN, 'verify-browser', WORKSHOP, '--update-snapshots'], {
     cwd: ROOT,
     encoding: 'utf8',
     timeout: 300_000,
@@ -71,20 +83,21 @@ test('scan → create baselines → compare → merged catalog verdicts', () => 
   // fan one value at a time rather than crossing.
   expect(first.stdout).toContain('27 scenario(s)')
   expect(first.stdout).toContain('coverage measured on 27')
-  expect(first.stdout).toContain('27 baseline(s) created')
+  expect(first.stdout).toContain('27 baseline(s) recorded')
   expect(first.stdout).toContain('0 visual diff(s)')
   // Partial coverage is REPORTED, never silent: workbench-host components
   // (demo-catalog.tsx, workshop.tsx) can't be driven through the dev nav.
   expect(first.stdout).toContain('17 scenario(s) not drivable')
 
-  // Run 2: baselines exist → pure compare, nothing created, nothing diffs.
+  // Compare: baselines exist, nothing is written, nothing differs.
   const second = spawnSync('node', [BIN, 'verify-browser', WORKSHOP], {
     cwd: ROOT,
     encoding: 'utf8',
     timeout: 300_000,
   })
   expect(second.status, second.stderr).toBe(0)
-  expect(second.stdout).toContain('0 baseline(s) created')
+  expect(second.stdout).toContain('27 screenshot(s) compared')
+  expect(second.stdout).not.toContain('recorded')
   expect(second.stdout).toContain('0 visual diff(s)')
 
   // The catalog carries the merged verdicts.
@@ -145,7 +158,7 @@ test('same-named components in different directories merge their browser verdict
 
     const scan = spawnSync('node', [BIN, 'scan', FX], { cwd: ROOT, encoding: 'utf8', timeout: 300_000 })
     expect(scan.status, scan.stderr).toBe(0)
-    const run = spawnSync('node', [BIN, 'verify-browser', FX], {
+    const run = spawnSync('node', [BIN, 'verify-browser', FX, '--update-snapshots'], {
       cwd: ROOT,
       encoding: 'utf8',
       timeout: 300_000,
@@ -161,8 +174,11 @@ test('same-named components in different directories merge their browser verdict
       'example-glyph-one--default',
       'example-glyph-two--default',
     ])
-    // Both verdicts merged: the browser-only snapshot check is no longer a skip.
-    for (const s of scenarios) expect(s.verify?.snapshot.status, s.id).not.toBe('skip')
+    // Both verdicts merged: the scan's "browser-only" is replaced by what this run did.
+    for (const s of scenarios) {
+      expect(s.verify?.reactivityCoverage.status, s.id).not.toBe('skip')
+      expect(s.verify?.snapshot.findings?.[0]?.code, s.id).toBe('baseline-updated')
+    }
     // Snapshot filenames carry no checkout path.
     expect(existsSync(join(FX, 'atlas-snapshots', 'example-glyph-one--default.png'))).toBe(true)
   } finally {

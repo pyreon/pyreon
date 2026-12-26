@@ -144,7 +144,7 @@ describe('auth.error — the field the original pass missed', () => {
     type U = { name: string }
     export function C() {
       const a = useAuth<U>()
-      return (<Stack><Text>{a.error}</Text></Stack>)
+      return (<Stack><Text>{a.error()}</Text></Stack>)
     }
   `
 
@@ -167,7 +167,7 @@ describe('map has NO error field — the phantom entry', () => {
       import { Stack, Text } from '@pyreon/primitives'
       export function C() {
         const m = useMap()
-        return (<Stack><Text>{m.selectedMarkerId}</Text></Stack>)
+        return (<Stack><Text>{m.selectedMarkerId()}</Text></Stack>)
       }
     `
     // The REAL optional field still renders correctly — removing the phantom
@@ -176,4 +176,68 @@ describe('map has NO error field — the phantom entry', () => {
       'pyreonOptionalText(m.selectedMarkerId, "")',
     )
   })
+})
+
+// An absent value turned into text says what the web's value is: `error()` returns `undefined` when there is none, the other
+// optional reads return `null`.
+describe('an absent service value in String(...) and in a template says what the web says', () => {
+  const READS: readonly (readonly [label: string, from: string, call: string, member: string, absent: string])[] = [
+    ['useAuth', '@pyreon/hooks', 'useAuth()', 'error', 'undefined'],
+    ['useFetch', '@pyreon/hooks', "useFetch<{ id: string }>('https://x.dev/a')", 'error', 'undefined'],
+    ['useGeolocation', '@pyreon/hooks', 'useGeolocation()', 'error', 'undefined'],
+    ['useOidc', '@pyreon/auth', "useOidc({ issuer: 'https://idp.example', clientId: 'a', redirectUri: 'com.example.app:/cb' })", 'error', 'undefined'],
+    ['usePayments', '@pyreon/hooks', 'usePayments()', 'error', 'undefined'],
+    ['usePush', '@pyreon/hooks', 'usePush()', 'error', 'undefined'],
+    ['useWebSocket', '@pyreon/hooks', "useWebSocket('wss://x.dev')", 'error', 'undefined'],
+    ['useGeolocation', '@pyreon/hooks', 'useGeolocation()', 'latitude', 'null'],
+    ['useMap', '@pyreon/hooks', 'useMap()', 'selectedMarkerId', 'null'],
+    ['usePayments', '@pyreon/hooks', 'usePayments()', 'purchasing', 'null'],
+    ['useWebSocket', '@pyreon/hooks', "useWebSocket('wss://x.dev')", 'lastMessage', 'null'],
+  ]
+  const source = ([hook, from, call, member]: (typeof READS)[number]) => `import { ${hook} } from '${from}'
+import { Stack, Text } from '@pyreon/primitives'
+export function C() {
+  const x = ${call}
+  return (<Stack><Text>{String(x.${member}())}</Text><Text>{\`a \${x.${member}()}\`}</Text><Text>{x.${member}()}</Text></Stack>)
+}`
+
+  const takenApart = ([hook, from, call, member]: (typeof READS)[number]) => `import { ${hook} } from '${from}'
+import { Stack, Text } from '@pyreon/primitives'
+export function C() {
+  const { ${member} } = ${call}
+  return (<Stack><Text>{String(${member}())}</Text><Text>{${member}()}</Text></Stack>)
+}`
+
+  for (const read of READS) {
+    const [hook, , , member, absent] = read
+    const name = `${hook}().${member}() is "${absent}"`
+
+    it(name, () => {
+      for (const [target, value] of [['swift', `x.${member}`], ['kotlin', `x.${member}.value`]] as const) {
+        const { code } = transform(source(read), { target })
+        // String(...), the template, and the JSX child, which stays empty.
+        expect(code.split(`pyreonOptionalText(${value}, "${absent}")`), `${target}\n${code}`).toHaveLength(3)
+        expect(code.split(`pyreonOptionalText(${value}, "")`), `${target}\n${code}`).toHaveLength(2)
+      }
+    })
+
+    it(`${name}, taken apart too`, () => {
+      for (const target of ['swift', 'kotlin'] as const) {
+        const { code } = transform(takenApart(read), { target })
+        const field = `\\.${member}${target === 'kotlin' ? '\\.value' : ''}`
+        expect(code, target).toMatch(new RegExp(`pyreonOptionalText\\(\\w+${field}, "${absent}"\\)`))
+        expect(code, target).toMatch(new RegExp(`pyreonOptionalText\\(\\w+${field}, ""\\)`))
+      }
+    })
+
+    it.skipIf(!isSwiftcAvailable())(`${name}: type-checks on Swift`, () => {
+      const res = validateSwiftWithStubs(transform(source(read), { target: 'swift' }).code)
+      expect(res.ok, res.error ?? '').toBe(true)
+    })
+
+    it.skipIf(!isKotlincAvailable())(`${name}: type-checks on Kotlin`, () => {
+      const res = validateKotlin(transform(source(read), { target: 'kotlin' }).code)
+      expect(res.ok, res.error ?? '').toBe(true)
+    })
+  }
 })

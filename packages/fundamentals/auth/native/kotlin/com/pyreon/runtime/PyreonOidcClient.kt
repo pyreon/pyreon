@@ -215,8 +215,11 @@ public object PyreonOidcClient {
         meta.jwksUri != null && scope.split(Regex("\\s+")).contains("openid")
 
     /** Exchange the authorization code (PKCE verifier, public client — no secret). */
-    public fun exchangeCode(meta: PyreonOidcMetadata, clientId: String, flow: PyreonAuthFlow, code: String, transport: PyreonAuthTransport): PyreonTokenSet =
-        postToken(
+    public fun exchangeCode(meta: PyreonOidcMetadata, clientId: String, flow: PyreonAuthFlow, code: String, transport: PyreonAuthTransport): PyreonTokenSet {
+        if (flow.clientId != clientId || flow.issuer != meta.issuer) {
+            throw PyreonAuthError("issuer_mismatch", "this pending authorization belongs to another client or issuer")
+        }
+        return postToken(
             meta,
             listOf(
                 "grant_type" to "authorization_code", "code" to code, "redirect_uri" to flow.redirectUri,
@@ -224,6 +227,7 @@ public object PyreonOidcClient {
             ),
             transport,
         )
+    }
 
     /** Exchange a refresh token for fresh tokens. */
     public fun refresh(meta: PyreonOidcMetadata, clientId: String, refreshToken: String, transport: PyreonAuthTransport): PyreonTokenSet =

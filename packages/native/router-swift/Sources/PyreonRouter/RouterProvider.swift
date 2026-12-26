@@ -89,9 +89,11 @@ public struct RouterProvider<Content: View>: View {
                 content()
             }
             .environment(\.pyreonRouter, router)
+            .onAppear { router.claimLinks() }
         } else {
             content()
                 .environment(\.pyreonRouter, router)
+                .onAppear { router.claimLinks() }
         }
     }
 }

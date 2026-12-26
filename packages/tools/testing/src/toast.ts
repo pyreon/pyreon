@@ -9,7 +9,9 @@
  *
  *   expectToast(/saved/)            — assert a matching toast exists NOW
  *   await findToast(/saved/)        — wait for one to appear
- *   clearToasts()                   — reset the store between tests
+ *
+ * `resetScope('test')` clears them between tests; the `@pyreon/testing/vitest`
+ * setup file runs it after each one.
  *
  * For DOM-level assertions (the rendered toast element), the normal queries
  * already work: `render()` binds queries to `document.body`, which contains
@@ -22,7 +24,7 @@
  * Requires the optional peer `@pyreon/toast`.
  */
 import type { Toast, ToastType } from '@pyreon/toast'
-import { _reset, _toasts } from '@pyreon/toast/internal'
+import { _toasts } from '@pyreon/toast/internal'
 import { waitFor } from '@testing-library/dom'
 
 /** A matcher for a toast's `message` (or `description`): substring or RegExp. */
@@ -87,13 +89,4 @@ export function expectToast(match?: ToastMatch, options: ToastQueryOptions = {})
  */
 export function findToast(match?: ToastMatch, options: ToastQueryOptions = {}): Promise<Toast> {
   return waitFor(() => expectToast(match, options))
-}
-
-/**
- * Hard-reset the toast store: clears every toast (+ its timers) and the id
- * counter. Call between tests (an `afterEach`) so auto-dismiss timers and
- * leftover toasts never bleed across tests.
- */
-export function clearToasts(): void {
-  _reset()
 }

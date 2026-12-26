@@ -1,6 +1,6 @@
 {
   "name": "@pyreon/kinetic",
-  "version": "0.59.0",
+  "version": "0.60.1",
   "description": "CSS-transition-based animation components for Pyreon",
   "homepage": "https://github.com/pyreon/pyreon/tree/main/packages/ui-system/kinetic#readme",
   "bugs": {
@@ -58,19 +58,24 @@
     "@pyreon/hooks": "workspace:^",
     "@pyreon/manifest": "workspace:*",
     "@pyreon/native-compiler": "workspace:*",
+    "@pyreon/preact-compat": "workspace:^",
+    "@pyreon/react-compat": "workspace:^",
     "@pyreon/runtime-server": "workspace:^",
+    "@pyreon/solid-compat": "workspace:^",
+    "@pyreon/svelte-compat": "workspace:^",
     "@pyreon/test-utils": "workspace:^",
     "@pyreon/vite-plugin": "workspace:*",
     "@pyreon/tsconfig": "workspace:*",
     "@pyreon/typescript": "workspace:^",
     "@pyreon/vitest-config": "workspace:*",
+    "@pyreon/vue-compat": "workspace:^",
     "@vitest/browser-playwright": "^5.1.0",
     "@vitus-labs/tools-rolldown": "^2.8.0",
     "esbuild": "^0.28.2",
     "motion": "^15.0.1"
   },
   "peerDependencies": {
-    "@pyreon/core": "workspace:^",
+    "@pyreon/core": "workspace:*",
     "@pyreon/native-compiler": "workspace:^",
     "@pyreon/reactivity": "workspace:^",
     "@pyreon/runtime-dom": "workspace:*"

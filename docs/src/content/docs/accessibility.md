@@ -25,22 +25,22 @@ This page is the map: what you get for free, and how to reach for the rest.
 `@pyreon/form`'s `useField` / `<Form>` generate the ARIA relationships every accessible form needs — you don't hand-wire `id` / `for` / `aria-describedby` / `aria-invalid`:
 
 ```tsx
-import { Form, useField } from '@pyreon/form'
+import { useField } from '@pyreon/form'
 
 function EmailField() {
-  // register() returns a stable id + reactive aria-invalid / aria-describedby
-  const { inputProps, labelProps, errorProps, showError } = useField('email')
+  const email = useField<string>('email')
   return (
     <div>
-      <label {...labelProps}>Email</label>
-      <input {...inputProps} />
-      {() => showError() && <span {...errorProps()}>Enter a valid email</span>}
+      <label {...email.labelProps()}>Email</label>
+      {/* register() adds the id and reactive aria-invalid / aria-describedby */}
+      <input {...email.register()} />
+      {() => email.showError() && <span {...email.errorProps()}>Enter a valid email</span>}
     </div>
   )
 }
 ```
 
-The label is associated with the input, the error is linked via `aria-describedby`, and `aria-invalid` flips reactively — all from `useField('email')`.
+The label is associated with the input, the error is linked via `aria-describedby`, and `aria-invalid` flips reactively — all from `useField('email')`. `useField` is web only.
 
 ## Screen-reader announcements
 
@@ -53,7 +53,7 @@ import { announce } from '@pyreon/a11y'
 
 announce('Settings saved')                          // polite (default)
 announce('Connection lost', { politeness: 'assertive' }) // interrupts
-announce('Copied to clipboard', { clearAfter: 1000 })
+announce('Copied to clipboard', { clearAfterMs: 1000 })
 ```
 
 Use it for things sighted users perceive visually but assistive-tech users need spoken: a saved toast, a validation error, a "5 results" count.

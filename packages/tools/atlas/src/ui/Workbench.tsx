@@ -128,8 +128,7 @@ export function Workbench(props: WorkbenchProps) {
           if (!next) m.drawerOpen.set(false)
         })
       },
-      undefined,
-      () => compactQuery,
+      { target: () => compactQuery },
     )
   }
 
@@ -141,7 +140,7 @@ export function Workbench(props: WorkbenchProps) {
   })
   const schemeQuery =
     isClient && typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: light)') : null
-  if (schemeQuery) useEventListener('change', () => m.syncTheme(), undefined, () => schemeQuery)
+  if (schemeQuery) useEventListener('change', () => m.syncTheme(), { target: () => schemeQuery })
 
   // The drawer toggle, so closing the drawer can hand focus back to it.
   let drawerToggle: HTMLElement | null = null

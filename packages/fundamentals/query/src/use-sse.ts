@@ -1,6 +1,7 @@
 import { onUnmount } from '@pyreon/core'
 import type { Signal } from '@pyreon/reactivity'
-import { batch, effect, isClient, signal } from '@pyreon/reactivity'
+import { batch, effect, isClient, isServer, runUntracked, signal } from '@pyreon/reactivity'
+import { _holdsUntil, _lasting } from '@pyreon/reactivity/internal'
 import type { QueryClient } from '@tanstack/query-core'
 import { useQueryClient } from './query-client'
 import { computeReconnectDelay, DEFAULT_MAX_RECONNECT_DELAY } from './reconnect'
@@ -21,9 +22,9 @@ export interface UseSSEOptions<T = string> {
   /** Whether to automatically reconnect — default: true */
   reconnect?: boolean
   /** Initial reconnect delay in ms — doubles on each retry (jittered), default: 1000 */
-  reconnectDelay?: number
+  reconnectDelayMs?: number
   /** Ceiling for the reconnect delay in ms — default: 30000 */
-  maxReconnectDelay?: number
+  maxReconnectDelayMs?: number
   /**
    * Maximum reconnect attempts — default: 10, 0 = unlimited. When they run
    * out, `status()` becomes `'failed'`; a browser `online` event (or
@@ -42,10 +43,11 @@ export interface UseSSEOptions<T = string> {
    * ```ts
    * const lastId = useStorage('chat-last-id', '')
    * const sse = useSSE({
-   *   url: () => `/api/events?lastId=${lastId() || ''}`,
-   *   initialLastEventId: lastId,
-   *   onMessage: (msg) => lastId.set(msg.id),
+   *   // `peek()`: a signal that the URL reads opens a new connection when it changes.
+   *   url: () => `/api/events?lastId=${lastId.peek()}`,
+   *   initialLastEventId: lastId.peek(),
    * })
+   * effect(() => lastId.set(sse.lastEventId()))
    * ```
    *
    * Accepts a string or accessor. Read once at mount; subsequent changes
@@ -61,15 +63,15 @@ export interface UseSSEOptions<T = string> {
 }
 
 export interface UseSSEResult<T> {
-  /** Last received message data */
-  data: Signal<T | null>
+  /** Last received message data, or `undefined` before the first one */
+  data: Signal<T | undefined>
   /** Current connection status */
   status: Signal<SSEStatus>
   /**
    * Last error: the connection's error `Event`, or the `Error` thrown by
    * `parse` for a malformed message. Cleared by the next good message.
    */
-  error: Signal<Event | Error | null>
+  error: Signal<Event | Error | undefined>
   /** Last `id` field received from the server (per SSE spec) */
   lastEventId: () => string
   /** EventSource readyState: 0=CONNECTING, 1=OPEN, 2=CLOSED */
@@ -102,14 +104,19 @@ export interface UseSSEResult<T> {
  * })
  * // sse.data()    — last received message (parsed)
  * // sse.status()  — 'connecting' | 'connected' | 'disconnected' | 'error'
- * // sse.error()   — last error event or null
+ * // sse.error()   — last error event or undefined
  * ```
  */
 export function useSSE<T = string>(options: UseSSEOptions<T>): UseSSEResult<T> {
+  return _lasting(useSSE, options, makeSSE<T>)
+}
+
+function makeSSE<T>(now: () => UseSSEOptions<T>): UseSSEResult<T> {
+  const options = runUntracked(now)
   const queryClient = useQueryClient()
-  const data = signal<T | null>(null)
+  const data = signal<T | undefined>(undefined)
   const status = signal<SSEStatus>('disconnected')
-  const error = signal<Event | Error | null>(null)
+  const error = signal<Event | Error | undefined>(undefined)
   // Seed the lastEventId from `initialLastEventId` so consumers can resume
   // a stream across remount. EventSource has no API to set
   // a Last-Event-ID header on the FIRST connection — server cooperation
@@ -128,9 +135,9 @@ export function useSSE<T = string>(options: UseSSEOptions<T>): UseSSEResult<T> {
   let intentionalClose = false
 
   const reconnectEnabled = options.reconnect !== false
-  const baseDelay = options.reconnectDelay ?? 1000
+  const baseDelay = options.reconnectDelayMs ?? 1000
   const maxAttempts = options.maxReconnectAttempts ?? 10
-  const maxDelay = options.maxReconnectDelay ?? DEFAULT_MAX_RECONNECT_DELAY
+  const maxDelay = options.maxReconnectDelayMs ?? DEFAULT_MAX_RECONNECT_DELAY
   const eventNames = options.events
     ? Array.isArray(options.events)
       ? options.events
@@ -138,12 +145,15 @@ export function useSSE<T = string>(options: UseSSEOptions<T>): UseSSEResult<T> {
     : null
 
   function getUrl(): string {
-    return typeof options.url === 'function' ? options.url() : options.url
+    const { url } = now()
+
+    return typeof url === 'function' ? url() : url
   }
 
   function isEnabled(): boolean {
-    if (options.enabled === undefined) return true
-    return typeof options.enabled === 'function' ? options.enabled() : options.enabled
+    const { enabled = true } = now()
+
+    return typeof enabled === 'function' ? enabled() : enabled
   }
 
   function handleMessage(event: MessageEvent): void {
@@ -154,7 +164,8 @@ export function useSSE<T = string>(options: UseSSEOptions<T>): UseSSEResult<T> {
 
     let parsed: T
     try {
-      parsed = options.parse ? options.parse(event.data as string) : (event.data as T)
+      const last = now()
+      parsed = last.parse ? last.parse(event.data as string) : (event.data as T)
     } catch (err) {
       // A malformed payload is a real, observable failure: surface it on
       // `error()` (keeping the last good `data()`), instead of dropping it.
@@ -163,16 +174,17 @@ export function useSSE<T = string>(options: UseSSEOptions<T>): UseSSEResult<T> {
         // oxlint-disable-next-line no-console
         console.error('[Pyreon] useSSE: parse() threw for an incoming message:', err)
       }
+
       return
     }
 
     batch(() => {
       data.set(parsed)
-      error.set(null)
+      error.set(undefined)
     })
 
     try {
-      options.onMessage?.(parsed, queryClient)
+      now().onMessage?.(parsed, queryClient)
     } catch (err) {
       // A throwing handler must not take the stream down — but swallowing it
       // silently hides real bugs. Report it in dev.
@@ -215,7 +227,7 @@ export function useSSE<T = string>(options: UseSSEOptions<T>): UseSSEResult<T> {
       error.set(event)
       readyState.set(es?.readyState ?? EventSource.CLOSED)
     })
-    options.onError?.(event)
+    now().onError?.(event)
 
     // EventSource auto-reconnects for transient errors, but if readyState is CLOSED
     // the browser has given up and we need to handle reconnection ourselves
@@ -241,6 +253,15 @@ export function useSSE<T = string>(options: UseSSEOptions<T>): UseSSEResult<T> {
   }
 
   function connect(): void {
+    // The browser connects. The server only says what the browser starts with.
+    if (isServer) {
+      const enabled = isEnabled()
+      status.set(enabled ? 'connecting' : 'disconnected')
+      // `EventSource.CONNECTING` and `.CLOSED`: Node has no `EventSource`.
+      readyState.set(enabled ? 0 : 2)
+
+      return
+    }
     // A connect supersedes any pending reconnect — drop the orphan timer.
     clearReconnect()
     // Clean up existing connection
@@ -259,7 +280,7 @@ export function useSSE<T = string>(options: UseSSEOptions<T>): UseSSEResult<T> {
 
     try {
       es = new EventSource(getUrl(), {
-        withCredentials: options.withCredentials ?? false,
+        withCredentials: now().withCredentials ?? false,
       })
       readyState.set(EventSource.CONNECTING)
     } catch {
@@ -279,11 +300,11 @@ export function useSSE<T = string>(options: UseSSEOptions<T>): UseSSEResult<T> {
     es.onopen = (event: Event) => {
       batch(() => {
         status.set('connected')
-        error.set(null)
+        error.set(undefined)
         readyState.set(EventSource.OPEN)
         reconnectAttempts = 0
       })
-      options.onOpen?.(event)
+      now().onOpen?.(event)
     }
 
     attachListeners(es)
@@ -322,7 +343,8 @@ export function useSSE<T = string>(options: UseSSEOptions<T>): UseSSEResult<T> {
       es = null
     }
     status.set('disconnected')
-    readyState.set(EventSource.CLOSED)
+    if (isServer) readyState.set(2)
+    else readyState.set(EventSource.CLOSED)
   }
 
   function manualReconnect(): void {
@@ -337,11 +359,16 @@ export function useSSE<T = string>(options: UseSSEOptions<T>): UseSSEResult<T> {
   // documented pattern) must NOT silently flip the stream back on
   // against their intent. Mirrors useSubscription. Use manualReconnect()
   // to resume after an explicit close.
+  let last = options
+  let url: string | undefined
+  let enabled: boolean | undefined
   effect(() => {
-    if (typeof options.url === 'function') options.url()
-    if (typeof options.enabled === 'function') options.enabled()
-
-    if (intentionalClose) return
+    const next = { options: now(), url: getUrl(), enabled: isEnabled() }
+    // The next run of a React component brings other options, often for the same connection.
+    const same = next.options !== last && next.url === url && next.enabled === enabled
+    last = next.options
+    ;({ url, enabled } = next)
+    if (same || intentionalClose) return
     reconnectAttempts = 0
     connect()
   })
@@ -358,9 +385,25 @@ export function useSSE<T = string>(options: UseSSEOptions<T>): UseSSEResult<T> {
   }
   if (isClient) window.addEventListener('online', onOnline)
 
+  // The stream was opened as the signed-in user: `resetScope()` closes it and
+  // drops what it brought, and where the component stays on the page it opens
+  // again for the next one.
+  const forget = _holdsUntil(() => {
+    const reopen = intentionalClose ? () => {} : manualReconnect
+    close()
+    batch(() => {
+      data.set(undefined)
+      error.set(undefined)
+      lastEventId.set('')
+    })
+
+    return reopen
+  }, 'page')
+
   // Cleanup on unmount
   onUnmount(() => {
     if (isClient) window.removeEventListener('online', onOnline)
+    forget()
     close()
   })
 

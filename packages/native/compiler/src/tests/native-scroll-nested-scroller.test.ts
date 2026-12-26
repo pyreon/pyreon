@@ -148,7 +148,7 @@ const TABLE: [string, string, RegExp | null][] = [
   ['  sized only by width: the height is still unbounded', screen(`<Stack><Scroll style={{ width: 300 }}><Text>h</Text>${FOR}</Scroll></Stack>`), LIST_IN_SCROLL],
   ['a component rendering an eager <For>, in <Scroll>', inScroll('<Rows />', comp('Rows', `<For pyreonEager each={rows} by={(r) => r.id}>{(r) => <Text>{r.id}</Text>}</For>`)), null],
   ['  inline twin: an eager <For> in <Scroll>', inScroll(`<For pyreonEager each={rows} by={(r) => r.id}>{(r) => <Text>{r.id}</Text>}</For>`), null],
-  ['a component rendering an elements <List> (eager), in a <For> row', inRow('<Tags />', comp('Tags', `<List data={rows} component={Tag} itemKey="id" />`) + `\nfunction Tag(props: { id: string }) { return <Text>{props.id}</Text> }`), null],
+  ['a component rendering an elements <List> (eager), in a <For> row', inRow('<Tags />', comp('Tags', `<List data={rows} component={Tag} by="id" />`) + `\nfunction Tag(props: { id: string }) { return <Text>{props.id}</Text> }`), null],
   ['a component whose <Scroll> is bounded inside it, in <Scroll>', inScroll('<Inner />', comp('Inner', `<Stack style={{ height: 64 }}>${INNER_SCROLL}</Stack>`)), null],
   ['  inline twin: the counter example (a <Scroll> under height: 64) in <Scroll>', inScroll(`<Stack style={{ height: 64 }}>${INNER_SCROLL}</Stack>`), null],
   ['a list and a <Scroll> in a <Modal open> (a Dialog: a window of its own) inside <Scroll>', inScroll(`<Modal open={show()}><Text>m</Text>${FOR}${INNER_SCROLL}</Modal>`), null],

@@ -6,7 +6,7 @@ Read this before making, changing, or reviewing any performance claim.
 
 Per-library micro-benchmark detail (router, reactivity, store, http, SSR harness, declined micro-optimizations) is in `.agents/guides/benchmarks/references/core-micro-benchmarks.md`.
 
-## Current standings (summary of `BENCHMARKS.md`: row board, core scenarios, `maplist` and bundle refreshed 2026-11-24; the rest from 2026-11-05)
+## Current standings (summary of `BENCHMARKS.md`: row board, core scenarios, and `maplist` refreshed 2026-11-24, bundle 2026-12-24; the rest from 2026-11-05)
 
 Absolute times are machine-dependent; ratios are the portable signal. 🤝 means the CI95s overlap ("could not distinguish"), not "equal". A **win** needs disjoint CIs in every run measured; CIs are cluster-bootstrapped over page loads (`BENCHMARKS.md` §14). Every browser figure is one machine (Apple M3 Max), Chromium only, on author-written suites. The full per-op table is `BENCHMARKS.md` §12 and the collected losses are §13 — quote those, not this summary.
 
@@ -35,7 +35,8 @@ Absolute times are machine-dependent; ratios are the portable signal. 🤝 means
 - **Library scenarios (2026-11-05):** flow, virtual and charts-vs-ECharts win every op (one run); charts-libs line mounts lose at 10k (uPlot) and 1M rows (Chart.js).
 - **Hydration (2026-11-05):** 1,000-row table — walk tie with Vue, total tie / Vue 1.01×; app page — Pyreon 4.02 ms, React 1.03×, Preact 1.07×, Vue 1.11× (one run).
 - **SSR (overnight run, one run):** compiled SSR leads at 10 / 100 / 1,000 rows (1.21× / 1.35× / 1.14×); `renderToString` 1.64–4.68× over Solid.
-- **Bundle (same app, 2026-11-24):** Pyreon 18.5 KB vs Solid 7.7, Preact 10.1, Svelte 16.1 — a loss.
+- **Server, 0.60.0 against 0.59.1 (2026-12-24, three runs):** up to about 7 % slower on the test pages, one layout page over 20 % faster (`BENCHMARKS.md` §5). The SSR line above is older code and was not repeated: do not call 0.60 faster on the server.
+- **Bundle (same app, 0.60.0, 2026-12-24):** Pyreon 21.7 KB vs Solid 7.7, Preact 10.1, Svelte 18.4 — a loss, and up from 19.7 KB in 0.59.1 and 18.5 KB on 2026-11-24. React's build (69.6 KB) is 3.2× ours.
 
 ### Where Pyreon loses
 
@@ -150,7 +151,7 @@ The one implementation of the A/B protocol; do not hand-roll a queue script. `ru
 - One client-rendered app (list over 5,000 records with search/category/sort/pagination, detail, validated form, routing, app-wide state) specified in `CONTRACT.md`, in six arms under `arms/<id>/`: Pyreon (`@pyreon/router` + `@pyreon/store`), React (React Router + `useReducer`/context), Vue (Vue Router + Pinia), Solid (`@solidjs/router` + `createStore`), Svelte (SvelteKit SPA mode + a `$state` class), Preact (`preact-iso` + `@preact/signals`). Each has exact versions, its own `package-lock.json` (installed with `npm ci` by `bun setup.ts`) and its own Vite build; they are outside the bun workspace and ignored by oxlint/oxfmt.
 - `shared/data.ts` and `shared/app.css` are copied verbatim into every arm (the harness refuses a drifted copy); every visible string, including every number, is produced there, so V8's number-string cache is charged equally.
 - Metrics: first-load JS/CSS/HTML bytes (raw, gzip -9, brotli 11, sized by the harness); time to interactive (fresh context, CPU 4× + 150 ms / 1.6 Mbit/s, navigation start → a probe's search input is reflected in `#count`); retained JS heap after load, after one and after five scripted sessions (DevTools-protocol GC until two readings differ by under 16 KB, net of a blank page on the same server).
-- The pyreon arm has two sources: npm (default; the only one a published result may use) and `--pyreon=workspace`. The npm pin moves by hand after a release, all `@pyreon/*` together in one `npm install --save-exact` (their peer ranges are `^0.x`, so moving them one at a time fails with ERESOLVE), then `npm ci` and `bun setup.ts && bun gate.ts`. On `@pyreon/*@0.53.0` the arm failed the gate (header `RouterLink`s mounted before `RouterProvider` ran and did full page loads; fixed by #4174, `remountable-tpl-owner.test.ts`); from 0.54.0 the published packages pass it.
+- The pyreon arm has two sources: npm (default; the only one a published result may use) and `--pyreon=workspace`. The npm pin moves by hand after a release, all `@pyreon/*` together in one `npm install --save-exact` (their peer ranges are `^0.x`, so moving them one at a time fails with ERESOLVE), then `npm ci` and `bun setup.ts && bun gate.ts`. On `@pyreon/*@0.53.0` the arm failed the gate (header `Link`s mounted before `RouterProvider` ran and did full page loads; fixed by #4174, `remountable-tpl-owner.test.ts`); from 0.54.0 the published packages pass it.
 - `bun gate.ts` is the correctness gate alone and prints no timing; `Real Bench App Smoke` (`.github/workflows/real-bench-app-smoke.yml`) runs setup and the gate on Linux, the pyreon arm from npm and again from the workspace. It must never time anything.
 - `bench.ts` refuses a non-isolated page or a timer coarser than 20 µs and any arm that fails the gate, and its report prints `NOT PUBLISHABLE` for load above 4, a missing arm, lowered knobs, a non-default throttle, a dirty tree, the workspace pyreon source, or a retried probe.
 - A change to an arm follows its framework's docs (named in its `arm.json`), keeps `CONTRACT.md` and passes the gate; no arm-specific tuning, Pyreon included.

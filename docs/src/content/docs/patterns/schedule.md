@@ -9,7 +9,7 @@ seeAlso: [dates-and-times]
 A repeating event is stored once, as a rule: plain data that follows RFC 5545. You ask the rule for the window you need: the occurrences of a month, the next one, whether it happens today. Times stay wall-clock times with a zone name, so "09:00" is 09:00 in summer and in winter. Working time and free slots are computed from a calendar of hours, holidays and busy intervals.
 
 ```ts
-import { addBusinessTime, expandEvents, freeSlots, nextOccurrence } from '@pyreon/schedule'
+import { addBusinessTime, expandEvents, nextOccurrence } from '@pyreon/schedule'
 
 const standup = { id: 'standup', start: '2026-11-16T09:00', end: '2026-11-16T09:15', rule: { every: 'week', on: { weekdays: [1, 3, 5] }, start: '2026-11-16T09:00', timeZone: 'Europe/Prague' } } as const
 

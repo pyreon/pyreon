@@ -37,7 +37,7 @@ function fnv1a(str: string): string {
 }
 
 export interface CollapseImportSpec {
-  /** Imported binding name, e.g. `PyreonUI` / `theme` / `useMode`. */
+  /** Imported binding name, e.g. `PyreonUI` / `theme`. */
   name: string
   /** Module specifier, e.g. `@pyreon/ui-core` / `@pyreon/ui-theme`. */
   source: string
@@ -48,14 +48,11 @@ export interface CollapseConfig {
   provider: CollapseImportSpec
   /** Theme object. Default: theme from @pyreon/ui-theme. */
   theme: CollapseImportSpec
-  /** Live mode accessor — emitted into the collapsed site for dual-emit. */
-  mode: CollapseImportSpec
 }
 
 export const DEFAULT_COLLAPSE_CONFIG: CollapseConfig = {
   provider: { name: 'PyreonUI', source: '@pyreon/ui-core' },
   theme: { name: 'theme', source: '@pyreon/ui-theme' },
-  mode: { name: 'useMode', source: '@pyreon/ui-core' },
 }
 
 export interface ResolveInput {

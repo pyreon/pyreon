@@ -1,5 +1,4 @@
-import { computed, effect, signal } from '@pyreon/reactivity'
-import type { ReadableSignal } from './types'
+import { computed, effect, signal, type ReadonlySignal } from '@pyreon/reactivity'
 import { isSignal } from './types'
 
 /**
@@ -12,9 +11,9 @@ import { isSignal } from './types'
  * setup) call the returned `.dispose()` to release the source subscription.
  */
 export function distinct<T>(
-  source: ReadableSignal<T>,
+  source: ReadonlySignal<T>,
   equals: (a: T, b: T) => boolean = Object.is,
-): ReadableSignal<T> & { dispose: () => void } {
+): ReadonlySignal<T> & { dispose: () => void } {
   const result = signal(source())
 
   const fx = effect(() => {
@@ -27,7 +26,7 @@ export function distinct<T>(
     }
   })
 
-  return Object.assign(result as ReadableSignal<T>, { dispose: () => fx.dispose() })
+  return Object.assign(result as ReadonlySignal<T>, { dispose: () => fx.dispose() })
 }
 
 /**
@@ -49,10 +48,10 @@ export function distinct<T>(
  * else call the returned `.dispose()`.
  */
 export function scan<T, U>(
-  source: ReadableSignal<T>,
+  source: ReadonlySignal<T>,
   reducer: (acc: U, value: T) => U,
   initial: U,
-): ReadableSignal<U> & { dispose: () => void } {
+): ReadonlySignal<U> & { dispose: () => void } {
   const result = signal(initial)
 
   const fx = effect(() => {
@@ -63,7 +62,7 @@ export function scan<T, U>(
     result.set(reducer(result.peek(), val))
   })
 
-  return Object.assign(result as ReadableSignal<U>, { dispose: () => fx.dispose() })
+  return Object.assign(result as ReadonlySignal<U>, { dispose: () => fx.dispose() })
 }
 
 /**
@@ -75,43 +74,43 @@ export function scan<T, U>(
  * ```
  */
 export function combine<A, B, R>(
-  a: ReadableSignal<A>,
-  b: ReadableSignal<B>,
+  a: ReadonlySignal<A>,
+  b: ReadonlySignal<B>,
   fn: (a: A, b: B) => R,
 ): ReturnType<typeof computed<R>>
 export function combine<A, B, C, R>(
-  a: ReadableSignal<A>,
-  b: ReadableSignal<B>,
-  c: ReadableSignal<C>,
+  a: ReadonlySignal<A>,
+  b: ReadonlySignal<B>,
+  c: ReadonlySignal<C>,
   fn: (a: A, b: B, c: C) => R,
 ): ReturnType<typeof computed<R>>
 export function combine<A, B, C, D, R>(
-  a: ReadableSignal<A>,
-  b: ReadableSignal<B>,
-  c: ReadableSignal<C>,
-  d: ReadableSignal<D>,
+  a: ReadonlySignal<A>,
+  b: ReadonlySignal<B>,
+  c: ReadonlySignal<C>,
+  d: ReadonlySignal<D>,
   fn: (a: A, b: B, c: C, d: D) => R,
 ): ReturnType<typeof computed<R>>
 export function combine<A, B, C, D, E, R>(
-  a: ReadableSignal<A>,
-  b: ReadableSignal<B>,
-  c: ReadableSignal<C>,
-  d: ReadableSignal<D>,
-  e: ReadableSignal<E>,
+  a: ReadonlySignal<A>,
+  b: ReadonlySignal<B>,
+  c: ReadonlySignal<C>,
+  d: ReadonlySignal<D>,
+  e: ReadonlySignal<E>,
   fn: (a: A, b: B, c: C, d: D, e: E) => R,
 ): ReturnType<typeof computed<R>>
 export function combine<A, B, C, D, E, F, R>(
-  a: ReadableSignal<A>,
-  b: ReadableSignal<B>,
-  c: ReadableSignal<C>,
-  d: ReadableSignal<D>,
-  e: ReadableSignal<E>,
-  f: ReadableSignal<F>,
+  a: ReadonlySignal<A>,
+  b: ReadonlySignal<B>,
+  c: ReadonlySignal<C>,
+  d: ReadonlySignal<D>,
+  e: ReadonlySignal<E>,
+  f: ReadonlySignal<F>,
   fn: (a: A, b: B, c: C, d: D, e: E, f: F) => R,
 ): ReturnType<typeof computed<R>>
 export function combine(...args: any[]): any {
   const fn = args[args.length - 1] as (...vals: any[]) => any
-  const sources = args.slice(0, -1) as ReadableSignal<any>[]
+  const sources = args.slice(0, -1) as ReadonlySignal<any>[]
   // Arity-specialize the common cases. `combine` recomputes on every input
   // change (e.g. per keystroke for a derived field), and the variadic form
   // allocates a fresh `sources.map(...)` array plus a spread arguments object
@@ -153,26 +152,26 @@ export function combine(...args: any[]): any {
  */
 export function zip<A, B>(a: readonly A[], b: readonly B[]): [A, B][]
 export function zip<A, B>(
-  a: ReadableSignal<readonly A[]> | readonly A[],
-  b: ReadableSignal<readonly B[]> | readonly B[],
+  a: ReadonlySignal<readonly A[]> | readonly A[],
+  b: ReadonlySignal<readonly B[]> | readonly B[],
 ): ReturnType<typeof computed<[A, B][]>>
 export function zip<A, B, C>(a: readonly A[], b: readonly B[], c: readonly C[]): [A, B, C][]
 export function zip<A, B, C>(
-  a: ReadableSignal<readonly A[]> | readonly A[],
-  b: ReadableSignal<readonly B[]> | readonly B[],
-  c: ReadableSignal<readonly C[]> | readonly C[],
+  a: ReadonlySignal<readonly A[]> | readonly A[],
+  b: ReadonlySignal<readonly B[]> | readonly B[],
+  c: ReadonlySignal<readonly C[]> | readonly C[],
 ): ReturnType<typeof computed<[A, B, C][]>>
 export function zip<A, B, C, D>(a: readonly A[], b: readonly B[], c: readonly C[], d: readonly D[]): [A, B, C, D][]
 export function zip<A, B, C, D>(
-  a: ReadableSignal<readonly A[]> | readonly A[],
-  b: ReadableSignal<readonly B[]> | readonly B[],
-  c: ReadableSignal<readonly C[]> | readonly C[],
-  d: ReadableSignal<readonly D[]> | readonly D[],
+  a: ReadonlySignal<readonly A[]> | readonly A[],
+  b: ReadonlySignal<readonly B[]> | readonly B[],
+  c: ReadonlySignal<readonly C[]> | readonly C[],
+  d: ReadonlySignal<readonly D[]> | readonly D[],
 ): ReturnType<typeof computed<[A, B, C, D][]>>
 export function zip(...sources: any[]): any {
   const hasSignal = sources.some(isSignal)
   const resolve = () => {
-    const arrays = sources.map((s) => (isSignal(s) ? (s as ReadableSignal<any>)() : s)) as any[][]
+    const arrays = sources.map((s) => (isSignal(s) ? (s as ReadonlySignal<any>)() : s)) as any[][]
     const minLen = Math.min(...arrays.map((a) => a.length))
     const result: any[][] = []
     for (let i = 0; i < minLen; i++) {
@@ -193,12 +192,12 @@ export function zip(...sources: any[]): any {
  * const all = rx.merge(a, b) // Computed<number[]> → [1, 2, 3, 4]
  * ```
  */
-export function merge<T>(a: ReadableSignal<readonly T[]>, ...rest: (ReadableSignal<readonly T[]> | readonly T[])[]): ReturnType<typeof computed<T[]>>
+export function merge<T>(a: ReadonlySignal<readonly T[]>, ...rest: (ReadonlySignal<readonly T[]> | readonly T[])[]): ReturnType<typeof computed<T[]>>
 export function merge<T>(...sources: (readonly T[])[]): T[]
 export function merge<T>(...sources: any[]): any {
   const hasSignal = sources.some(isSignal)
   const resolve = () => {
-    const arrays = sources.map((s) => (isSignal(s) ? (s as ReadableSignal<any>)() : s)) as T[][]
+    const arrays = sources.map((s) => (isSignal(s) ? (s as ReadonlySignal<any>)() : s)) as T[][]
     return arrays.flat()
   }
   return hasSignal ? computed(resolve) : resolve()

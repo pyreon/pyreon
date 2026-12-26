@@ -1,8 +1,9 @@
 // pyreon-lint-disable-file pyreon/prefer-isserver -- the online and offline listeners live on window, are attached on the first add() and removed by dispose(); tests give a bare window
 // pyreon-lint-disable-file pyreon/no-raw-addeventlistener -- the online and offline listeners live on window, are attached on the first add() and removed by dispose(); tests give a bare window
 import { computed, getCurrentScope } from '@pyreon/reactivity'
+import { _holdsUntil } from '@pyreon/reactivity/internal'
 import { sumProgress } from './progress'
-import { admit, cancelItems, countAccepted, createQ, disposeQ, goOffline, goOnline, makeItem, metaOf, pauseItems, publish, removeItem, resumeItems, retryItems, startItems } from './queue'
+import { admit, cancelItems, clearQ, countAccepted, createQ, disposeQ, goOffline, goOnline, makeItem, metaOf, pauseItems, publish, removeItem, resumeItems, retryItems, settled, startItems } from './queue'
 import type { ResumeStore } from './resume'
 import type { FileRejection, FileRule, Progress, Transport, UploadError } from './types'
 
@@ -22,8 +23,8 @@ export interface UploadFile {
   /** Bytes per second, smoothed; `null` until it can be measured. */
   speed(): number | null
   /** Milliseconds left; `null` when the speed is unknown. */
-  remaining(): number | null
-  error(): UploadError | null
+  remainingMs(): number | null
+  error(): UploadError | undefined
   /** What the transport resolved with. */
   result(): unknown
   /** An object URL for an image or video, when `preview` is on. Revoked when the file is removed or the uploader is disposed. */
@@ -56,7 +57,7 @@ export interface UploaderOptions {
   onError?(file: UploadFile, error: UploadError): void
   onReject?(file: UploadFile, rejections: readonly FileRejection[]): void
   onAllDone?(files: readonly UploadFile[]): void
-  /** Called when a transport saves resume state. */
+  /** Called when a transport saves resume state, and with `undefined` when it drops it because the server no longer has the upload. */
   onResumeState?(file: UploadFile, state: unknown): void
   /** Persist resume state (see `createResumeStore`) so an upload can continue after a page reload: it is loaded when a file is added and cleared when the upload finishes, is cancelled or removed. */
   resume?: ResumeStore
@@ -76,7 +77,7 @@ export interface Uploader {
   retry(id?: string): void
   progress(): Progress
   status(): 'idle' | 'uploading' | 'paused' | 'done' | 'failed'
-  isUploading(): boolean
+  pending(): boolean
   dispose(): void
 }
 
@@ -144,6 +145,12 @@ export function createUploader(options: UploaderOptions): Uploader {
     return added
   }
 
+  // The files are the user's: at a sign-out the uploads stop, and none of the app's callbacks runs. Until `dispose()`: an
+  // upload goes on when the app has let go of the uploader.
+  const release = _holdsUntil(() => {
+    clearQ(q)
+    q.quiet = true
+  })
   const dispose = (): void => {
     if (q.listening && typeof window !== 'undefined') {
       window.removeEventListener('offline', onOffline)
@@ -151,6 +158,7 @@ export function createUploader(options: UploaderOptions): Uploader {
     }
     q.listening = false
     disposeQ(q)
+    release()
   }
   const progress = computed(() => sumProgress(q.list().map((f) => f.progress())))
   const status = computed((): 'idle' | 'uploading' | 'paused' | 'done' | 'failed' => {
@@ -165,11 +173,14 @@ export function createUploader(options: UploaderOptions): Uploader {
 
   getCurrentScope()?.add(dispose)
 
-  return {
+  const uploader: Uploader = {
     files: () => q.list(),
     add,
     remove: (id) => removeItem(q, id),
-    clear: () => [...q.items.keys()].forEach((id) => removeItem(q, id)),
+    clear: () => {
+      clearQ(q)
+      settled(q)
+    },
     start: (id) => startItems(q, id),
     pause: (id) => pauseItems(q, id),
     resume: (id) => resumeItems(q, id),
@@ -177,9 +188,11 @@ export function createUploader(options: UploaderOptions): Uploader {
     retry: (id) => retryItems(q, id),
     progress: () => progress(),
     status: () => status(),
-    isUploading: () => status() === 'uploading',
+    pending: () => status() === 'uploading',
     dispose,
   }
+
+  return uploader
 }
 
 /**

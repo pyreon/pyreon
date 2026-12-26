@@ -17,10 +17,25 @@ reference pages, and `@pyreon/atlas` scenarios.
 
 ## Installation
 
-```bash
-pyreon add @pyreon/lathe
-# or: bun add -d @pyreon/lathe
+:::code-group
+
+```bash [npm]
+npm install -D @pyreon/lathe
 ```
+
+```bash [bun]
+bun add -d @pyreon/lathe
+```
+
+```bash [pnpm]
+pnpm add -D @pyreon/lathe
+```
+
+```bash [yarn]
+yarn add -D @pyreon/lathe
+```
+
+:::
 
 `@pyreon/native-compiler` is an optional peer: install it to have
 `target: 'multiplatform'` verify its own output. `@faker-js/faker` is needed
@@ -74,7 +89,7 @@ lathe generate
 ```
 
 ```ts
-import { keys, useListBooks, type Book } from './gen'
+import { useListBooks } from './gen'
 
 function Books() {
   const query = useListBooks()
@@ -646,10 +661,14 @@ and unique (file names case-insensitively) — and a collision names both sides.
 ### Format the output (`format`)
 
 ```ts
+// pyreon.config.ts
 import { format as prettier } from 'prettier'
 
-lathe: {
-  format: (code, path) => prettier(code, { filepath: path }),
+export default {
+  lathe: {
+    input: './openapi.yaml',
+    format: (code: string, path: string) => prettier(code, { filepath: path }),
+  },
 }
 ```
 
@@ -1052,7 +1071,7 @@ specific match — exact status, then range, then `default` — and whose
 import type { EndpointError } from './gen/client'
 
 const pet = useGetPetById(() => ({ params: { petId: id() } }))
-const err = pet.error() // EndpointError<typeof getPetById> | null
+const err = pet.error() // EndpointError<typeof getPetById> | undefined
 if (err?.matched === '404') show(err.body.message) // NotFound
 else if (err?.matched === 'default') report(err.body.code) // Problem
 
@@ -1140,7 +1159,7 @@ fired with a placeholder.
 
 Every read hook takes the args accessor first, including one for an operation
 with no parameters, where it is optional. It is how per-call request options
-reach the request — `meta` for a middleware, `headers`, `timeout`:
+reach the request — `meta` for a middleware, `headers`, `timeoutMs`:
 
 ```ts
 const things = useListThings(() => ({ meta: { tenant: tenant() }, headers: { 'x-tenant': tenant() } }))
@@ -1283,14 +1302,25 @@ stream would open without the token.
 
 ### Mocks for tests
 
-Every fixture satisfies its own generated schema — values are chosen
+A fixture satisfies its own generated schema — values are chosen
 constraints-first (enum, pattern, length, range) and a spec `example` is used
-only when it conforms. Routes are anchored at the client's base URL and matched
-most-specific first, so `GET /pets?limit=5` is intercepted and `GET /users/me`
-is not answered by `/users/{id}`.
+only when it conforms. A fixture goes as deep as the schema does; where a model
+comes back inside itself, the optional field is left out, the list is empty, or
+the value is `null` or the next member of the union. Where a fixture would grow
+past 2000 values, its innermost lists are emptied.
+
+Two kinds of schema get a fixture the client rejects. A model that requires
+itself has no finite value, and `generate` reports it (`no-finite-value`). A
+`uniqueItems` list with a `minItems` of 2 or more can come out too short when
+its items cannot be told apart: objects with only a boolean or an enum, lists of
+lists, unions, or strings with a pattern or a format. Use `mockOperation` there.
+
+Routes are anchored at the client's base URL and matched most-specific first, so
+`GET /pets?limit=5` is intercepted and `GET /users/me` is not answered by
+`/users/{id}`.
 
 ```ts
-import { installMocks, mockCalls, mockOperation, resetMocks } from './gen/dev'
+import { installMocks, mockOperation, resetMocks } from './gen/dev'
 
 beforeEach(installMocks)
 afterEach(resetMocks)
@@ -1300,7 +1330,7 @@ it('shows the empty state', async () => {
   // …
 })
 it('shows the error state', async () => {
-  mockOperation('getPetById', { status: 500, json: { message: 'down' }, delay: 50 })
+  mockOperation('getPetById', { status: 500, json: { message: 'down' }, delayMs: 50 })
 })
 ```
 
@@ -1775,6 +1805,7 @@ a stable `code`, an RFC 6901 pointer into the spec, and a severity:
 | `unsupported-const` | loss | a `const` whose value is not a JSON scalar — not enforced (a scalar `const` is) |
 | `unsupported-schema` / `unsupported-ref` | loss | a schema or `$ref` that reduces to `unknown` — including a `$ref` into a file that could not be read, or a remote one at generate time — or a degradation (a discriminator that cannot be proven, a contradictory `allOf`) |
 | `cyclic-ref` | loss | a `$ref` cycle through references alone, the cyclic part of an `allOf`, or a path item / response that includes itself across files — contributes nothing |
+| `no-finite-value` | loss | a model that requires itself (`Node { next: Node }`), so no JSON satisfies it — or one whose smallest value is too large to write down; its fixture is `null`. Usually the spec forgot to make a property optional or nullable |
 | `duplicate-key` | loss | a JSON spec writes a key twice in one object — `JSON.parse` keeps the last, so the first definition is gone (a YAML spec with a duplicate key is refused outright) |
 | `unsupported-method` | loss | a `trace` operation — the Fetch standard forbids the method, so `fetch` throws before sending it; no call is generated |
 | `int64-precision` | loss | one note for every `format: int64` number under the default `int64: 'number'` — `JSON.parse` rounds past 2^53 − 1 before validation, so the value arrives rounded; set `int64: 'bigint'` to decode it losslessly (see [64-bit integers](#64-bit-integers)) |

@@ -6,12 +6,38 @@
  * Chromium in its `stream-hydration.browser.test.ts`.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { _consumeTransfer } from '../internal'
+import { _consumeTransfer, _provideTransfer, _transferProducers } from '../internal'
 
-const g = globalThis as Record<string, unknown>
+const g = globalThis as Record<PropertyKey, unknown>
 
 afterEach(() => {
   delete g.__PYREON_TRANSFER__
+  _transferProducers().clear()
+})
+
+describe('_provideTransfer', () => {
+  it('keeps one producer per name: registering it again replaces it', () => {
+    const first = () => []
+    const second = () => []
+    _provideTransfer('a', first)
+    _provideTransfer('b', first)
+    _provideTransfer('a', second)
+    expect([..._transferProducers()]).toEqual([
+      ['a', second],
+      ['b', first],
+    ])
+  })
+
+  it('a second copy of this module registers in the same list', async () => {
+    const produce = () => []
+    _provideTransfer('a', produce)
+    vi.resetModules()
+    const copy = await import('../internal')
+    expect(copy._provideTransfer).not.toBe(_provideTransfer)
+    copy._provideTransfer('b', produce)
+    expect([..._transferProducers().keys()]).toEqual(['a', 'b'])
+    expect(copy._transferProducers()).toBe(_transferProducers())
+  })
 })
 
 describe('_consumeTransfer on the server', () => {

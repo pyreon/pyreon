@@ -56,7 +56,7 @@ describe('hook cleanup paths — coverage', () => {
     const addSpy = vi.spyOn(target, 'addEventListener')
     const removeSpy = vi.spyOn(target, 'removeEventListener')
     const handler = vi.fn()
-    useEventListener('click', handler, undefined, () => target)
+    useEventListener('click', handler, { target: () => target })
     expect(addSpy).toHaveBeenCalledTimes(1)
 
     // Manually fire the captured cleanup callback

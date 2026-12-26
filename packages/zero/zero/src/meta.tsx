@@ -1,46 +1,15 @@
 import type { VNodeChild } from '@pyreon/core'
 import type { UseHeadInput } from '@pyreon/head'
 import { useHead } from '@pyreon/head'
-import { useRoute } from '@pyreon/router'
+import { getActiveRouter, useRoute } from '@pyreon/router'
+import { actionBase } from './action-wire'
+import type { FaviconPluginConfig } from './favicon'
+import { faviconLinks } from './favicon-links'
 import type { I18nRoutingConfig } from './i18n-routing'
 import { extractLocaleFromPath } from './i18n-routing'
-
-// ─── Inline helpers (no node:fs dependency) ─────────────────────────────────
-// These are inlined to avoid importing from favicon.ts/og-image.ts which
-// pull in node:fs at the top level — making Meta unsafe for client bundles.
-
-/** Favicon plugin config shape (type-only). */
-interface FaviconPluginConfig {
-  source: string
-  themeColor?: string
-  manifest?: boolean
-  locales?: Record<string, { source: string; darkSource?: string }>
-  [key: string]: unknown
-}
-
-function faviconLinks(
-  locale: string | undefined,
-  config: FaviconPluginConfig,
-): Array<{ rel: string; type?: string; sizes?: string; href: string }> {
-  const hasLocaleOverride = locale && config.locales?.[locale]
-  const prefix = hasLocaleOverride ? `/${locale}` : ''
-  const isSvg = (hasLocaleOverride ? config.locales![locale]!.source : config.source).endsWith('.svg')
-  const links: Array<{ rel: string; type?: string; sizes?: string; href: string }> = []
-  if (isSvg) links.push({ rel: 'icon', type: 'image/svg+xml', href: `${prefix}/favicon.svg` })
-  links.push(
-    { rel: 'icon', type: 'image/png', sizes: '32x32', href: `${prefix}/favicon-32x32.png` },
-    { rel: 'icon', type: 'image/png', sizes: '16x16', href: `${prefix}/favicon-16x16.png` },
-    { rel: 'apple-touch-icon', sizes: '180x180', href: `${prefix}/apple-touch-icon.png` },
-  )
-  if (config.manifest !== false) links.push({ rel: 'manifest', href: `${prefix}/site.webmanifest` })
-  return links
-}
-
-function ogImagePath(templateName: string, locale?: string, outDir = 'og', format: 'png' | 'jpeg' = 'png'): string {
-  const ext = format === 'jpeg' ? 'jpg' : 'png'
-  const suffix = locale ? `-${locale}` : ''
-  return `/${outDir}/${templateName}${suffix}.${ext}`
-}
+import { registeredI18nConfig } from './i18n-routing-state'
+import { appAddress, pathInApp } from './join-base'
+import { ogImagePath } from './og-image-path'
 
 // ─── Meta component ────────────────────────────────────────────────────────
 
@@ -105,14 +74,17 @@ export interface MetaProps {
   /**
    * I18n routing config — when provided, auto-generates hreflang alternate
    * links for all locales based on the current path.
-   * Also sets og:locale and og:locale:alternate.
+   * Also sets og:locale and og:locale:alternate. Default: the config
+   * `zero({ i18n })` registered, when the page has an `origin`, its canonical
+   * URL is below that origin, `autoCanonical` is on and there are no
+   * `alternateLocales` of its own.
    */
   i18n?: I18nRoutingConfig
-  /** Base URL for building absolute hreflang URLs. e.g. "https://example.com" */
+  /** The site's origin, for absolute canonical and hreflang URLs, e.g. "https://example.com". The app's base is added, unless it is there already. */
   origin?: string
   /**
-   * Auto-derive the canonical URL (and therefore `og:url`) from `origin` +
-   * the current route's path when no explicit `canonical` is given.
+   * Auto-derive the canonical URL (and therefore `og:url`) from `origin`, the
+   * app's base and the current route's path when no explicit `canonical` is given.
    * Default `true` — providing `origin` is the opt-in signal; every page
    * then carries `<link rel="canonical">` without per-route boilerplate
    * (missing canonicals are the classic duplicate-content SEO footgun).
@@ -161,11 +133,8 @@ const resolveStr = (v: string | (() => string) | undefined): string | undefined 
  * ```
  */
 export function Meta(props: MetaProps): VNodeChild {
-  const hasReactiveTitle = typeof props.title === 'function'
-  const hasReactiveDescription = typeof props.description === 'function'
-
   // Auto-canonical: with an `origin` and no explicit `canonical`, derive
-  // `${origin}${route.path}` so every page carries `<link rel="canonical">`
+  // the page's address from both, so every page carries `<link rel="canonical">`
   // (+ `og:url`, which buildMetaTags reads from `canonical`) without
   // per-route boilerplate. Guarded — `useRoute()` throws outside a router
   // context (isolated component tests), where auto-canonical simply
@@ -181,30 +150,11 @@ export function Meta(props: MetaProps): VNodeChild {
   const deriveCanonical = (): string | undefined => {
     if (props.canonical) return props.canonical
     if (!routeAccessor || !props.origin) return undefined
-    // Strip a trailing slash from origin so `https://x.com/` + `/about`
-    // doesn't produce a double slash; route paths always start with `/`.
-    const origin = props.origin.endsWith('/') ? props.origin.slice(0, -1) : props.origin
-    return `${origin}${routeAccessor().path}`
+
+    return appAddress(props.origin, actionBase(getActiveRouter())) + routeAccessor().path
   }
 
-  // If title or description are reactive accessors, pass a getter to useHead
-  // so it re-evaluates when the signals change.
-  if (hasReactiveTitle || hasReactiveDescription) {
-    useHead((): UseHeadInput => {
-      const title = resolveStr(props.title)
-      const description = resolveStr(props.description)
-      const resolved = {
-        ...props,
-        title,
-        description,
-        canonical: deriveCanonical(),
-      } as Parameters<typeof buildMetaTags>[0]
-      const tags = buildMetaTags(resolved)
-      const input: UseHeadInput = { meta: tags.meta, link: tags.link, script: tags.script }
-      if (title) input.title = title
-      return input
-    })
-  } else {
+  const build = (): UseHeadInput => {
     const title = resolveStr(props.title)
     const description = resolveStr(props.description)
     const resolved = {
@@ -216,8 +166,14 @@ export function Meta(props: MetaProps): VNodeChild {
     const tags = buildMetaTags(resolved)
     const input: UseHeadInput = { meta: tags.meta, link: tags.link, script: tags.script }
     if (title) input.title = title
-    useHead(input)
+
+    return input
   }
+
+  // A getter runs again when a signal in it changes: a title or description
+  // that is an accessor, or the theme, which a favicon can follow.
+  const isLive = typeof props.title === 'function' || typeof props.description === 'function' || !!props.favicon
+  useHead(isLive ? build : build())
 
   return props.children ?? null
 }
@@ -275,7 +231,7 @@ export function buildMetaTags(
   // Resolve image: explicit `image` prop takes precedence over `ogTemplate`
   const image = props.image ?? (
     ogTemplate
-      ? ogImagePath(ogTemplate, locale !== 'en_US' ? locale : undefined, ogImageDir, ogImageFormat)
+      ? ogImagePath(ogTemplate, { locale: locale !== 'en_US' ? locale : undefined, outDir: ogImageDir, format: ogImageFormat })
       : undefined
   )
 
@@ -344,11 +300,23 @@ export function buildMetaTags(
 
   if (extra) for (const tag of extra) meta.push(tag)
 
-  // I18n: auto-generate hreflang alternates from the i18n config
-  if (props.i18n) {
-    const i18nConfig = props.i18n
-    const origin = props.origin ?? ''
-    const currentPath = canonical?.replace(origin, '') ?? '/'
+  // I18n: auto-generate hreflang alternates from the page's own `i18n`, else
+  // from the config `zero({ i18n })` registered. The registered one is not the
+  // page's request for alternates, so it applies only where they are certainly
+  // right: absolute (search engines ignore relative hreflang), for a page whose
+  // canonical URL is known, and never next to the page's own.
+  const origin = props.origin ?? ''
+  const base = actionBase(getActiveRouter())
+  const page = canonical ? pathInApp(canonical, origin, base) : '/'
+  const registered = origin !== '' && canonical && page !== undefined && props.autoCanonical !== false && !alternateLocales
+  const i18nConfig = props.i18n ?? (registered ? registeredI18nConfig() : undefined)
+  if (i18nConfig) {
+    const app = appAddress(origin, base)
+    const [currentPath = '/'] = (page ?? '/').split(/[?#]/, 1)
+    // A canonical on another site (a post that was first published there) has no variants in this app.
+    const alternate = (hreflang: string, path: string) => {
+      if (page !== undefined) link.push({ rel: 'alternate', hreflang, href: app + path + page.slice(currentPath.length) })
+    }
     const { pathWithoutLocale } = extractLocaleFromPath(
       currentPath,
       i18nConfig.locales,
@@ -374,11 +342,7 @@ export function buildMetaTags(
 
       if (loc === i18nConfig.defaultLocale) defaultLocalePath = localizedPath
 
-      link.push({
-        rel: 'alternate',
-        hreflang: loc,
-        href: `${origin}${localizedPath}`,
-      })
+      alternate(loc, localizedPath)
 
       // og:locale:alternate for non-current locales
       if (loc !== locale) {
@@ -387,11 +351,7 @@ export function buildMetaTags(
     }
 
     // x-default hreflang pointing to default locale
-    link.push({
-      rel: 'alternate',
-      hreflang: 'x-default',
-      href: `${origin}${defaultLocalePath}`,
-    })
+    alternate('x-default', defaultLocalePath)
   }
 
   // Favicon: inject locale-aware favicon links

@@ -1,6 +1,6 @@
 {
   "name": "@pyreon/preact-compat",
-  "version": "0.59.0",
+  "version": "0.60.1",
   "description": "Preact-compatible API shim for Pyreon — write Preact-style code that runs on Pyreon's reactive engine",
   "license": "MIT",
   "homepage": "https://github.com/pyreon/pyreon/tree/main/packages/tools/preact-compat#readme",
@@ -67,13 +67,18 @@
   },
   "peerDependencies": {
     "@pyreon/core": "workspace:*",
-    "@pyreon/reactivity": "workspace:^",
-    "@pyreon/runtime-dom": "workspace:^"
+    "@pyreon/reactivity": "workspace:*",
+    "@pyreon/runtime-dom": "workspace:*"
   },
   "devDependencies": {
     "@happy-dom/global-registrator": "21.0.4",
+    "@pyreon/attrs": "workspace:^",
+    "@pyreon/rocketstyle": "workspace:^",
+    "@pyreon/router": "workspace:^",
     "@pyreon/runtime-server": "workspace:^",
+    "@pyreon/styler": "workspace:^",
     "@pyreon/test-utils": "workspace:^",
+    "@pyreon/ui-core": "workspace:^",
     "@pyreon/tsconfig": "workspace:*",
     "@pyreon/vitest-config": "workspace:*",
     "@vitest/browser-playwright": "^5.1.0",

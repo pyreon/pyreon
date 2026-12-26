@@ -78,6 +78,71 @@ describe('plural fallback order', () => {
     })
   })
 
+  describe('the category zero', () => {
+    const forms = { n_zero: 'zero', n_one: 'one', n_other: 'other' }
+    const LATVIAN = [
+      [0, 'zero'],
+      [10, 'zero'],
+      [11, 'zero'],
+      [20, 'zero'],
+      [21, 'one'],
+      [1, 'one'],
+      [2, 'other'],
+    ] as const
+
+    it.each(LATVIAN)('Latvian %d takes _%s', (count, form) => {
+      const i18n = make('lv', forms)
+      expect(i18n.t('n', { count })).toBe(form)
+      expect(i18n.exists('n', { count })).toBe(true)
+    })
+
+    it('one instance answers every count the same in any order', () => {
+      const i18n = make('lv', forms)
+      const read = (rows: readonly (readonly [number, string])[]) =>
+        rows.map(([count]) => [count, i18n.t('n', { count })])
+      expect(read(LATVIAN)).toEqual(LATVIAN)
+      expect(read([...LATVIAN].reverse())).toEqual([...LATVIAN].reverse())
+    })
+
+    it('Latvian 10 without a _zero form takes _other, before the bare singular', () => {
+      expect(make('lv', { n: 'bare', n_other: 'other' }).t('n', { count: 10 })).toBe('other')
+      expect(make('lv', { n: 'bare' }).t('n', { count: 10 })).toBe('bare')
+    })
+
+    it('Arabic and Welsh have the category for 0 only', () => {
+      for (const locale of ['ar', 'cy']) {
+        const i18n = make(locale, forms)
+        expect(i18n.t('n', { count: 0 }), locale).toBe('zero')
+        expect(i18n.t('n', { count: 1 }), locale).toBe('one')
+        expect(i18n.t('n', { count: 10 }), locale).toBe('other')
+      }
+    })
+
+    it('English has no such category: _zero is for 0 alone, and optional', () => {
+      const i18n = make('en', forms)
+      expect(i18n.t('n', { count: 0 })).toBe('zero')
+      expect(i18n.t('n', { count: 10 })).toBe('other')
+      expect(make('en', { n_one: 'one', n_other: 'other' }).t('n', { count: 0 })).toBe('other')
+    })
+
+    it('a context form of the category comes before the plain one', () => {
+      const i18n = make('lv', { ...forms, n_male_zero: 'male zero', n_male_other: 'male other' })
+      expect(i18n.t('n', { context: 'male', count: 10 })).toBe('male zero')
+      expect(i18n.t('n', { context: 'male', count: 2 })).toBe('male other')
+      expect(i18n.t('n', { context: 'female', count: 10 })).toBe('zero')
+    })
+
+    it('exists() with a count finds a text that has only the _zero form where t() does', () => {
+      const found = (locale: string) =>
+        [0, 10, 11, 20, 21, 1, 2].filter((count) =>
+          make(locale, { n_zero: 'x' }).exists('n', { count }),
+        )
+      expect(found('lv')).toEqual([0, 10, 11, 20])
+      expect(found('ar')).toEqual([0])
+      expect(found('en')).toEqual([0])
+    })
+  })
+
   describe('with context', () => {
     const msgs = {
       friend: 'a friend',

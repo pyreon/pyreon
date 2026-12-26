@@ -3,7 +3,7 @@
 // A real server: no `document`, so `@pyreon/reactivity`'s `isServer` is true.
 import type { ComponentFn, VNodeChild } from '@pyreon/core'
 import { h } from '@pyreon/core'
-import { createRouter, getActiveRouter, RouterProvider, useParams, useRoute, useSearchParams } from '@pyreon/router'
+import { createRouter, getActiveRouter, RouterProvider, useParams, useRoute, useSearch } from '@pyreon/router'
 import { renderToString, runWithRequestContext } from '@pyreon/runtime-server'
 import { afterEach, describe, expect, it } from 'vitest'
 import { _resetServerIslands, serverIsland } from '../server-island'
@@ -53,13 +53,13 @@ describe('server: router hooks never resolve another request’s router', () => 
     expect(seen).toContain('[Pyreon] No router installed')
   })
 
-  it('useParams / useSearchParams / getActiveRouter outside a provider see no router', async () => {
+  it('useParams / useSearch / getActiveRouter outside a provider see no router', async () => {
     await renderPage('/x?token=secret')
     const results: string[] = []
     const Probe = (): VNodeChild => {
       for (const read of [
         () => JSON.stringify(useParams()),
-        () => JSON.stringify(useSearchParams()[0]()),
+        () => JSON.stringify(useSearch()()),
       ]) {
         try {
           results.push(read())

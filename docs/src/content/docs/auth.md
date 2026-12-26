@@ -102,15 +102,16 @@ Every member of the result is a reactive read. Use it in JSX, `computed`, or `ef
 | Member | Returns | Notes |
 | --- | --- | --- |
 | `status()` | `'signedOut' \| 'signingIn' \| 'signedIn' \| 'error'` | The same strings on web, iOS and Android, so `auth.status() === 'signedIn'` is portable. |
+| `pending()` | `boolean` | `status() === 'signingIn'`. On the web only: a native build names it and asks for the comparison, which works on every target. |
 | `isAuthenticated()` | `boolean` | `status() === 'signedIn'`. |
 | `subject()` | `string \| null` | The verified `sub` — the stable user id to key your data by. |
 | `claim(name)` | `string \| null` | A verified **string** claim of the ID token: `email`, `name`, `picture`, `preferred_username`, … |
 | `accessToken()` | `string \| null` | Send it to **your API** as `Authorization: Bearer …`. Never use it as proof of identity in the client. |
 | `expiresAt()` | `number \| null` | When the access token expires, epoch milliseconds. |
-| `error()` | `string \| null` | The last failure's code — see [Errors](#errors). Cleared by the next successful step. |
+| `error()` | `string \| undefined` | The last failure's code — see [Errors](#errors). Cleared by the next successful step. |
 | `signIn()` | `Promise<void>` | Web: navigates to the provider. Native: opens the system browser. |
 | `refresh()` | `Promise<void>` | Swap the refresh token for fresh tokens. |
-| `signOut(opts?)` | `Promise<{ revoked, error }>` | Local sign-out (immediate) with RFC 7009 token revocation when the provider advertises it, or provider sign-out too with `{ endProviderSession: true }`. |
+| `signOut(opts?)` | `Promise<{ revoked, error }>` | Local sign-out (immediate) with RFC 7009 token revocation when the provider advertises it, or provider sign-out too with `{ endProviderSession: true }`. In a browser it also ends a sign-in of this tab that is still at the provider. |
 | `handleCallback(url)` | `Promise<void>` | Complete a sign-in from a redirect URL. `useOidc` already calls this on the redirect page. |
 
 :::warning[Identity comes from claims, never from a raw token]
@@ -246,7 +247,9 @@ auth.signOut() // forget the session in THIS app
 auth.signOut({ endProviderSession: true }) // also end the session at the provider
 ```
 
-Either way the session is cleared at once and, when the provider advertises a `revocation_endpoint`, its refresh and access tokens are revoked there (RFC 7009), so a copied token stops working. The call resolves to `{ revoked, error }`: a revocation the provider refuses or cannot be reached for still signs out locally, and `error` says why. Pass `revokeTokens: false` to skip it. On iOS and Android sign-out revokes the same way (always, when advertised) and also signs out every other live container over the same stored session (same client, issuer and secure store — a session is defined by where it is persisted; instances over different stores are separate sessions), revoking every token any of them or the stored record holds. `revoked` covers the tokens held when `signOut()` was called; a sign-in or refresh still in flight is not covered: its token response, when it arrives, is discarded and revoked in the background (best effort, not reported).
+In a browser both also clear what the app itself knows of the user: stores, queries, storage, requests in flight, in every Pyreon package and every open tab ([Signing out](/docs/guides/signing-out) says how). Await the call, then navigate. A `signIn()` right after it needs no `await`: it waits until the page is cleared, also after `resetScope('user')` or the `signOut()` of another provider. A sign-in of the same tab that is still at the provider ends as well: its answer, for example after "Back", a sign-out and "Forward", is refused with `unknown_flow`. The tab remembers the sign-out in `sessionStorage`; where a browser refuses that, only the page of the sign-out knows. When something could not be cleared, it rejects and loads the page again, which leaves that behind. When a session ends by itself, because the provider refuses a refresh, call `resetScope('user')` (from `@pyreon/reactivity`) where you send the visitor to sign in.
+
+Either way the session is cleared at once and, when the provider advertises a `revocation_endpoint`, its refresh and access tokens are revoked there (RFC 7009), so a copied token stops working. The call resolves to `{ revoked, error }`: a revocation the provider refuses or cannot be reached for still signs out locally, and `error` says why. Pass `revokeTokens: false` to skip it. On iOS and Android sign-out revokes the same way (always, when advertised) and also signs out every other live container over the same stored session (same client, issuer and secure store — a session is defined by where it is persisted; instances over different stores are separate sessions), revoking every token any of them or the stored record holds. A sign-in of this client that is still in the system browser ends in the app, also in a container that is not signed in yet: an answer that comes later is not used, and one that comes through `handleCallback()` is refused with `unknown_flow`, also when the app was started again in between. `revoked` covers the tokens held when `signOut()` was called; a sign-in or refresh still in flight is not covered: its token response, when it arrives, is discarded and revoked in the background (best effort, not reported).
 
 A local sign-out leaves the provider's own session intact, so the next `signIn()` usually completes **without a password prompt** — the provider still remembers the user. That is right for "switch back later" and wrong for a shared computer. `endProviderSession: true` sends the user to the provider's `end_session_endpoint` (OpenID Connect RP-Initiated Logout) with an `id_token_hint` — after the revocation, which waits at most 5 s — and the provider sends them back to `postLogoutRedirectUri` if you registered one:
 
@@ -303,6 +306,29 @@ export const router = createRouter({
 
 // On /login, after sign-in, go back where the user was heading — safely.
 export const afterLogin = () => router.push(safeReturnTo(new URLSearchParams(location.search).get('returnTo')))
+```
+
+**`session` is synchronous.** It returns the session or `null`, never a Promise. When finding the session takes an `await` (`verifySession` does), await it first and give the guard the result:
+
+```ts
+// @check
+import { createGuard } from '@pyreon/auth'
+
+// Reads and verifies the session cookie: see "Sessions" below.
+declare function currentUser(request: Request): Promise<string | null>
+
+/** The answer for a visitor who is not signed in, or null to continue. */
+export async function requireSignIn(request: Request): Promise<Response | null> {
+  const { pathname, search } = new URL(request.url)
+  // The sign-in itself: add the routes of your passkey sign-in to these.
+  if (pathname === '/login' || pathname === '/auth/callback') return null
+  const user = await currentUser(request)
+  const r = createGuard({ session: () => user, loginPath: '/login' })(pathname + search)
+  if (r === true) return null
+  // Only a page load can come back after the sign-in.
+  if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Sign in first', { status: 401 })
+  return new Response(null, { status: 302, headers: { location: r.redirect, 'cache-control': 'private, no-store' } })
+}
 ```
 
 `returnTo` is attacker-controlled: anyone can send a victim a link to `/login?returnTo=//evil.example`. `safeReturnTo` accepts only a path that stays on your origin under the WHATWG URL parser — the parser browsers use — so it rejects every trick a hand-written prefix check misses (protocol-relative `//`, backslashes, a tab or newline the parser silently removes):
@@ -369,19 +395,21 @@ GitHub and Facebook are OAuth2, not OpenID Connect, so there is no verified iden
 
 ## Errors
 
-`error()` is a short code, identical on web, iOS and Android, so one `switch` handles every platform. `status()` is `'error'` while a code is set.
+`error()` is a short code, identical on web, iOS and Android, so one `switch` handles every platform. `status()` is `'error'` while a code is set; after `cancelled` it is `'signedOut'`.
 
 | Code | When | What to do |
 | --- | --- | --- |
-| `cancelled` | Native: the user closed the browser before finishing. | Nothing — show the sign-in button again. |
+| `cancelled` | Native: the user closed the browser before finishing. Web: `resetScope('user')` ran while the sign-in was on its way. | Nothing — show the sign-in button again. |
 | `provider_error` | The provider redirected back with `error=` (the user clicked Deny, consent was required, …). | Offer to try again. |
 | `network_error` | A request to the provider could not be made (offline, DNS, TLS). | Retry when online. |
 | `timeout` | The provider did not answer a request within `timeoutMs` (default 30 s; on iOS and Android, 30 s without data). | Retry; a refresh keeps the session. Raise `timeoutMs` only for a provider that is slow by design — and for one that rotates refresh tokens, since a refresh it processed after the client gave up spends the held token (see "When a refresh fails"). |
 | `invalid_timeout` | `timeoutMs` is negative, `NaN` or not a number (web). | Pass milliseconds ≥ 0; `0` or `Infinity` for no deadline. |
+| `invalid_option` | Another numeric option (`skew`, `maxAge`, `max`, `window`, `lastUsedStep`, …) is `NaN`, not a number or out of range. `skew` goes up to 600 seconds, the TOTP `window` up to 10 steps. Or `session` or `allow` of a `createGuard` returned a function. | The message names the option. Common causes are `Number(process.env.X)` with `X` unset, and a signal that was not read: `session: () => user()`, not `() => user`. |
+| `async_guard` | `session` or `allow` of a `createGuard` returned a Promise. | Await it first and return the result. |
 | `discovery_failed` | The discovery document was missing, not JSON, or lacked endpoints. | Check the `issuer` value. |
 | `issuer_mismatch` | Discovery or the redirect's `iss` named a different issuer — the IdP mix-up attack. | Check the `issuer`; if it is right, the redirect was not from your provider. |
 | `issuer_missing` | The provider advertises RFC 9207 but the redirect had no `iss`. | A proxy stripped the parameter, or the redirect was forged. |
-| `state_mismatch` / `unknown_flow` | The redirect's `state` matched no pending sign-in that this client started in this browser. | Usually a stale or replayed redirect (back button), or a callback link opened in another browser. Start again. |
+| `state_mismatch` / `unknown_flow` | The redirect's `state` matched no pending sign-in that this client started in this browser. | Usually a stale or replayed redirect (back button), a callback link opened in another browser, or a sign-in that `signOut()` ended while it was on its way. Start again. |
 | `unbound_flow` | Server: the callback request carried no flow-binding cookie (`createFlowBinding`), or a different one. | The sign-in was started in another browser, or more than ten minutes ago. Start again. |
 | `redirect_mismatch` | The redirect arrived somewhere other than the sign-in's own redirect URI. | Another provider answered (mix-up), or the redirect URI registered with the provider differs from the one configured. |
 | `flow_expired` | More than ten minutes passed between `signIn()` and the redirect. | Start again. |
@@ -413,7 +441,7 @@ GitHub and Facebook are OAuth2, not OpenID Connect, so there is no verified iden
 
 ```ts
 // @check
-import { createAuth, createFlowBinding, readFlowBinding } from '@pyreon/auth'
+import { createAuth, createFlowBinding, readFlowBinding, safeReturnTo } from '@pyreon/auth'
 import type { FlowStore, PendingFlow } from '@pyreon/auth'
 
 // e.g. Redis: SET with EX on save, GETDEL on take.
@@ -421,39 +449,51 @@ declare const kv: {
   set(key: string, value: string, ttlSeconds: number): Promise<void>
   getdel(key: string): Promise<string | null>
 }
+// Sets the session cookie and redirects: see "Sessions" below.
+declare function startSession(sub: string, location: string): Promise<Response>
 
-const flows: FlowStore = {
-  save: (key, flow) => kv.set(`oidc:${key}`, JSON.stringify(flow), 600),
+/** One per request: `page.returnTo` is stored with the pending sign-in and comes back with it. */
+const flowStore = (page: { returnTo: string | null }): FlowStore => ({
+  save: (key, flow) => kv.set(`oidc:${key}`, JSON.stringify({ flow, returnTo: page.returnTo }), 600),
   take: async (key) => {
     const raw = await kv.getdel(`oidc:${key}`)
-    return raw ? (JSON.parse(raw) as PendingFlow) : null
+    if (!raw) return null
+    const saved = JSON.parse(raw) as { flow: PendingFlow; returnTo: string | null }
+    page.returnTo = saved.returnTo
+    return saved.flow
   },
-}
+})
 
 const config = {
   issuer: 'https://accounts.example.com',
   client: { clientId: 'bff', redirectUri: 'https://app.example.com/auth/callback' },
-  flows,
 }
 
-// GET /login
+// GET /login?returnTo=/settings
 export async function login(req: Request): Promise<Response> {
   const binding = createFlowBinding(req.headers.get('cookie'))
-  let location = '/'
-  await createAuth({ ...config, binding: binding.value, redirect: (url) => (location = url) }).signIn()
+  const flows = flowStore({ returnTo: new URL(req.url).searchParams.get('returnTo') })
+  let location = ''
+  await createAuth({ ...config, flows, binding: binding.value, redirect: (url) => (location = url) }).signIn()
+  if (!location) return new Response('Sign-in is not available right now', { status: 503 }) // the provider did not answer
   return new Response(null, { status: 302, headers: { location, 'set-cookie': binding.setCookie } })
 }
 
 // GET /auth/callback
 export async function callback(req: Request): Promise<Response> {
-  const auth = createAuth({ ...config, binding: readFlowBinding(req.headers.get('cookie')), redirect: () => {} })
+  const page: { returnTo: string | null } = { returnTo: null }
+  const auth = createAuth({ ...config, flows: flowStore(page), binding: readFlowBinding(req.headers.get('cookie')), redirect: () => {} })
   const { pathname, search } = new URL(req.url)
   await auth.handleCallback(pathname + search) // the path: see "Behind a proxy" below
-  if (auth.status() !== 'signedIn') return new Response('Sign-in failed', { status: 400 })
-  // …create your own session (signSession + sessionCookie) from auth.claims()
-  return new Response(null, { status: 303, headers: { location: '/' } })
+  const claims = auth.claims()
+  if (auth.status() !== 'signedIn' || !claims) return new Response('Sign-in failed', { status: 400 })
+  return startSession(claims.sub, safeReturnTo(page.returnTo))
 }
 ```
+
+**Rate limits.** `/login` and `/auth/callback` answer visitors who are not signed in, and each request can store a pending sign-in or call the provider. Limit both per client address, at your proxy or with a [`createAttemptLimiter`](#limiting-attempts). Its default of 5 attempts in 15 minutes is meant for one account; a whole office can share one address, so give these routes a higher `max`, such as `createAttemptLimiter({ max: 100 })`. Take the address from the connection, or from a header that only your proxy can set: a header the client can send is a new address on every request.
+
+**One process or many.** `memoryFlowStore()` keeps at most 1000 pending sign-ins, in the memory of one process, and drops the oldest first. When more than that start while a visitor is still at the provider, that visitor's callback fails with `unknown_flow` and the sign-in has to be started again. Use it in tests, in development, or for a single small instance. With several instances, or behind a serverless platform, use a shared store with an expiry, as above.
 
 **Behind a proxy.** A server behind a TLS-terminating proxy sees its internal URL (`http://127.0.0.1:3000/auth/callback?…`), not the public one the provider redirected to, and the callback check refuses it (`redirect_mismatch`). Pass `handleCallback` the request's **path and query** (Node's `req.url` is exactly that): it is resolved against the origin of your configured `redirectUri`. `X-Forwarded-*` headers are never read. The low-level `parseCallback` takes only an absolute URL (`invalid_callback` otherwise): build it from your configured public origin.
 
@@ -482,23 +522,37 @@ After a server-side sign-in, give the browser a **signed session cookie** instea
 // @check
 import { sessionCookie, signSession, verifySession } from '@pyreon/auth'
 
-const opts = {
-  // First secret signs; all of them verify — prepend a new one to rotate.
-  secrets: [process.env.SESSION_SECRET ?? '', process.env.SESSION_SECRET_PREVIOUS ?? ''].filter(Boolean),
-  maxAge: 8 * 60 * 60,
-  isRevoked: (jti: string) => revoked.has(jti), // logout everywhere, a stolen device
-}
-const revoked = new Set<string>()
+const maxAge = 8 * 60 * 60
+const revoked = new Set<string>() // logout everywhere, a stolen device
 
-export async function startSession(sub: string): Promise<Response> {
-  const value = await signSession({ sub }, opts)
-  return new Response(null, { status: 303, headers: { location: '/', 'set-cookie': sessionCookie('session', value, opts.maxAge) } })
+/** Read on first use, not on import: a build or prerender that imports this module needs no secret. */
+function secrets(): string[] {
+  const current = process.env.SESSION_SECRET
+  if (!current) throw new Error('SESSION_SECRET is not set') // never run on the previous one alone
+  const previous = process.env.SESSION_SECRET_PREVIOUS
+  return previous ? [current, previous] : [current] // the first signs, all of them verify
+}
+
+/** `location`: a path of your own, such as the result of `safeReturnTo`. */
+export async function startSession(sub: string, location = '/'): Promise<Response> {
+  const value = await signSession({ sub }, { secrets: secrets(), maxAge })
+  return new Response(null, { status: 303, headers: { location, 'set-cookie': sessionCookie('session', value, { maxAge }) } })
+}
+
+/** The first cookie with exactly this name; only spaces and tabs around it are ignored. */
+function readCookie(request: Request, name: string): string | null {
+  for (const part of (request.headers.get('cookie') ?? '').split(';')) {
+    const cookie = /^[ \t]*([^ \t=]+)[ \t]*=[ \t]*(.*)/.exec(part)
+    if (cookie?.[1] === name) return cookie[2] ?? null
+  }
+  return null
 }
 
 export async function currentUser(request: Request): Promise<string | null> {
-  const cookie = request.headers.get('cookie') ?? ''
-  const value = /(?:^|;\s*)__Host-session=([^;]+)/.exec(cookie)?.[1]
-  return value ? ((await verifySession(value, opts))?.sub ?? null) : null
+  const value = readCookie(request, '__Host-session')
+  if (!value) return null
+  const session = await verifySession(value, { secrets: secrets(), isRevoked: (jti) => revoked.has(jti) })
+  return session?.sub ?? null
 }
 ```
 
@@ -510,7 +564,7 @@ Secrets must be at least 32 characters — shorter ones throw at the first call,
 
 `generateTotpSecret`, `totp` and `verifyTotp` implement RFC 6238 — the six-digit codes of Google Authenticator, 1Password, Authy and every other authenticator app.
 
-Enrolment: generate a secret, show it as an `otpauth://` QR code, and ask for one code to confirm the user scanned it. Verification: check the code within ±1 time step (to tolerate clock drift), and **store the matched step** so the same code cannot be used twice:
+Enrolment: generate a secret, show it as an `otpauth://` QR code, and ask for one code to confirm the user scanned it. Verification: check the code within ±1 time step (to tolerate clock drift), and **claim the matched step** so the same code cannot be used twice. Claiming is one conditional write, not a read followed by a save: when two requests bring the same code at the same moment, only one of them changes the row.
 
 ```ts
 // @check
@@ -519,15 +573,18 @@ import { createAttemptLimiter, verifyTotp } from '@pyreon/auth'
 const limiter = createAttemptLimiter({ max: 5, windowMs: 15 * 60_000 })
 
 interface User { id: string; totpSecret: string; lastTotpStep?: number }
-declare function saveUser(user: User): Promise<void>
+
+// One atomic statement; true when it changed a row:
+//   UPDATE users SET last_totp_step = :step
+//   WHERE id = :id AND (last_totp_step IS NULL OR last_totp_step < :step)
+declare function claimTotpStep(userId: string, step: number): Promise<boolean>
 
 export async function checkSecondFactor(user: User, code: string): Promise<'ok' | 'wrong' | 'locked'> {
   const gate = limiter.attempt(user.id)
   if (!gate.allowed) return 'locked'
   const r = await verifyTotp(user.totpSecret, code, { lastUsedStep: user.lastTotpStep })
-  if (!r.ok) return 'wrong'
+  if (!r.ok || !(await claimTotpStep(user.id, r.step))) return 'wrong' // a code is single-use
   limiter.reset(user.id)
-  await saveUser({ ...user, lastTotpStep: r.step }) // a code is single-use
   return 'ok'
 }
 ```
@@ -537,8 +594,11 @@ export async function checkSecondFactor(user: User, code: string): Promise<'ok' 
 A secret must be at least 128 bits. Enrolments from before that rule (80-bit secrets) verify with `verifyTotpWithMigration`, which also hands back `reEnrol` — a fresh 160-bit secret — for them. Show it as a new setup key, and replace the stored secret only once a code from it verifies; until then the old one keeps working:
 
 ```ts
+// In checkSecondFactor, in place of the verifyTotp line and the line below it.
+// The limiter before them, and limiter.reset and return 'ok' after them, stay.
 const r = await verifyTotpWithMigration(user.totpSecret, code, { lastUsedStep: user.lastTotpStep })
-if (r.ok && r.reEnrol) await offerReEnrolment(user, r.reEnrol) // swap after verifyTotp(r.reEnrol, newCode) succeeds
+if (!r.ok || !(await claimTotpStep(user.id, r.step))) return 'wrong'
+if (r.reEnrol) await offerReEnrolment(user, r.reEnrol) // swap after verifyTotp(r.reEnrol, newCode) succeeds
 ```
 
 ## Limiting attempts
@@ -572,33 +632,119 @@ const credential = (await navigator.credentials.create({
 // POST credential.rawId, response.clientDataJSON and response.attestationObject (base64url) to the server.
 ```
 
-On the server, issue a fresh challenge per ceremony with `passkeyChallenge()`, then verify:
+On the server, both ceremonies start with a fresh challenge from `passkeyChallenge()`, stored with a short expiry together with the user it is for. A signed-out visitor has no session to store it under, so `createFlowBinding` gives the browser a cookie of its own. When the response arrives, **take** the challenge — read and delete in one step — so each one is used once:
 
 ```ts
-import { verifyAssertion, verifyRegistration } from '@pyreon/auth'
+// @check
+import { createAttemptLimiter, createFlowBinding, passkeyChallenge, readFlowBinding } from '@pyreon/auth'
 
-// Registration: store the credential on the user.
-const reg = await verifyRegistration(input, {
-  challenge: storedChallenge,
-  origin: 'https://example.com',
-  rpId: 'example.com',
-})
-if (!reg.ok) throw new Error(`passkey registration rejected: ${reg.reason}`)
-await savePasskey(user.id, { credentialId: reg.credentialId, publicKey: reg.publicKey, signCount: reg.signCount })
+// e.g. Redis: SET with EX on save, GETDEL on take.
+declare const kv: {
+  set(key: string, value: string, ttlSeconds: number): Promise<void>
+  getdel(key: string): Promise<string | null>
+}
+// From the connection, or from a header only your proxy can set.
+declare function clientAddress(request: Request): string
 
-// Sign-in: pass back the stored key and signCount, then store the new signCount.
-const assertion = await verifyAssertion(input, {
-  challenge: storedChallenge,
-  origin: 'https://example.com',
-  rpId: 'example.com',
-  publicKey: passkey.publicKey,
-  signCount: passkey.signCount,
-})
-if (!assertion.ok) throw new Error(`passkey sign-in rejected: ${assertion.reason}`)
-await updateSignCount(passkey.credentialId, assertion.signCount)
+export const site = { origin: 'https://example.com', rpId: 'example.com' }
+const cookie = { name: 'passkey' }
+// Every attempt needs a new challenge, so this limit covers both ceremonies.
+const limiter = createAttemptLimiter({ max: 100 })
+
+/** POST. `userId`: the signed-in user who adds a passkey, or null for a sign-in. */
+export async function startCeremony(request: Request, userId: string | null): Promise<Response> {
+  if (!limiter.attempt(clientAddress(request)).allowed) return new Response('Try again later', { status: 429 })
+  const browser = createFlowBinding(request.headers.get('cookie'), cookie)
+  const challenge = passkeyChallenge()
+  await kv.set(`passkey:${browser.value}`, JSON.stringify({ challenge, userId }), 300)
+  return Response.json({ challenge }, { headers: { 'set-cookie': browser.setCookie, 'cache-control': 'no-store' } })
+}
+
+/** The challenge this browser started for this user (null: for a sign-in), once. */
+export async function takeChallenge(request: Request, userId: string | null): Promise<string | null> {
+  const browser = readFlowBinding(request.headers.get('cookie'), cookie)
+  const raw = browser ? await kv.getdel(`passkey:${browser}`) : null
+  if (!raw) return null
+  const started = JSON.parse(raw) as { challenge: string; userId: string | null }
+  return started.userId === userId ? started.challenge : null
+}
+
+/** The reason goes to the log; the browser gets the same answer every time. */
+export function refused(reason: string): Response {
+  console.warn(`passkey refused: ${reason}`)
+  return new Response('That did not work. Please try again.', { status: 400 })
+}
 ```
 
-User verification (biometric or PIN) is required by default (`requireUserVerification: true`). A `signCount` that fails to increase is rejected, because it signals a cloned authenticator. Ceremonies from a cross-origin iframe are refused unless you opt in with `allowCrossOrigin`. Throttle `verifyAssertion` with an attempt limiter like any other check.
+Registration, for a signed-in user, stores the credential:
+
+```ts
+// @check
+import { verifyRegistration } from '@pyreon/auth'
+import type { Jwk, RegistrationInput } from '@pyreon/auth'
+
+// From the block above.
+declare const site: { origin: string; rpId: string }
+declare function takeChallenge(request: Request, userId: string | null): Promise<string | null>
+declare function refused(reason: string): Response
+
+interface Passkey { userId: string; credentialId: string; publicKey: Jwk; signCount: number }
+/** INSERT with a unique index on the credential id; false when the id exists already. */
+declare function insertPasskey(passkey: Passkey): Promise<boolean>
+
+/** `userId` comes from the session, never from the request body. */
+export async function register(request: Request, userId: string, input: RegistrationInput): Promise<Response> {
+  const challenge = await takeChallenge(request, userId)
+  if (!challenge) return refused('no challenge')
+  const reg = await verifyRegistration(input, { ...site, challenge })
+  if (reg.ok === false) return refused(reg.reason)
+  const { credentialId, publicKey, signCount } = reg
+  // A credential id belongs to one account: refuse a known one, never overwrite it.
+  if (!(await insertPasskey({ userId, credentialId, publicKey, signCount }))) return refused('known credential id')
+  return new Response(null, { status: 204 })
+}
+```
+
+Sign-in passes back the stored key and count, then raises the count with one conditional write. Two sign-ins that arrive at the same moment with the same count cannot both change the row, and a slower write cannot lower it:
+
+```ts
+// @check
+import { verifyAssertion } from '@pyreon/auth'
+import type { AssertionInput, Jwk } from '@pyreon/auth'
+
+// From the blocks above.
+declare const site: { origin: string; rpId: string }
+declare function takeChallenge(request: Request, userId: string | null): Promise<string | null>
+declare function refused(reason: string): Response
+declare function startSession(userId: string): Promise<Response>
+
+declare const passkeys: {
+  find(credentialId: string): Promise<{ userId: string; publicKey: Jwk; signCount: number } | null>
+  /**
+   * UPDATE passkeys SET sign_count = :next WHERE credential_id = :id
+   *   AND (sign_count IS NULL OR sign_count < :next);
+   * true when it changed a row.
+   */
+  raiseSignCount(credentialId: string, next: number): Promise<boolean>
+}
+
+export async function signIn(request: Request, credentialId: string, input: AssertionInput): Promise<Response> {
+  const challenge = await takeChallenge(request, null)
+  if (!challenge) return refused('no challenge')
+  const passkey = await passkeys.find(credentialId)
+  if (!passkey) return refused('unknown passkey')
+  const { userId, publicKey, signCount } = passkey
+  const result = await verifyAssertion(input, { ...site, challenge, publicKey, signCount })
+  if (result.ok === false) return refused(result.reason)
+  // Synced passkeys always send 0, which verifyAssertion accepts only while the stored count is 0 too.
+  const counted = result.signCount === 0 || (await passkeys.raiseSignCount(credentialId, result.signCount))
+  return counted ? startSession(userId) : refused('sign count did not go up')
+}
+```
+
+`origin` must match exactly: scheme, host and port. Keep `origin` and `rpId` fixed in your configuration, and never take them from the `Host` header. A later change of `rpId` makes every stored passkey unusable. A browser has one pending challenge at a time; starting again replaces it.
+
+User verification (biometric or PIN) is required by default (`requireUserVerification: true`). A `signCount` that fails to increase is rejected, because it signals a cloned authenticator. Ceremonies from a cross-origin iframe are refused unless you opt in with `allowCrossOrigin`.
 
 ## Native (iOS and Android)
 
@@ -634,7 +780,7 @@ export function Account() {
       <Show when={auth.status() !== 'signedIn'}>
         <Button onPress={() => auth.signIn()}>Sign in</Button>
       </Show>
-      <Show when={auth.error() !== null}>
+      <Show when={auth.error() !== undefined}>
         <Text>{auth.error() ?? ''}</Text>
       </Show>
     </Stack>
@@ -744,26 +890,37 @@ The live demo at the top of this page is built exactly this way — its provider
 - **IdP mix-up defence** ([RFC 9700 §4.4](https://www.rfc-editor.org/rfc/rfc9700#section-4.4)), on web, iOS and Android: one redirect URI per provider, shared only between providers that send RFC 9207 `iss` (enforced process-wide; the compiler warns about a shared `nativeRedirectUri`); the callback must arrive at the flow's own redirect URI, `iss` is checked when present and required on a shared URI, and discovery must name the same issuer.
 - **https only** for the issuer and every endpoint it advertises (loopback http allowed for local development), and no following of redirects on provider calls.
 - **Single-use pending flows** that expire after ten minutes; the authorization code is scrubbed from the URL and history before anything awaits.
-- ID tokens: **RS256 and ES256 only** (no `none`, no HMAC algorithm confusion), keys chosen by `kid`, `alg`, `use` and `key_ops`, RSA keys under 2048 bits ignored, `crit` headers refused, strict canonical base64url, `iss` / `aud` / `azp` / `exp` / `nbf` / `iat` / `sub` / `nonce` all checked.
+- ID tokens: **RS256 and ES256 only** (no `none`, no HMAC algorithm confusion), keys chosen by `kid`, `alg`, `use` and `key_ops`, RSA keys under 2048 bits ignored, `crit` headers refused, other token types of the same provider refused (`typ`, `events`), strict canonical base64url, `iss` / `aud` / `azp` / `exp` / `nbf` / `iat` / `sub` / `nonce` all checked.
 - Refresh: one in flight per session, so a rotating refresh token is never presented twice.
 - Sessions: HMAC-SHA-256 compared without an early exit (only the fixed signature length can leak), ≥ 32-character secrets, `__Host-` + `HttpOnly` + `Secure` + `SameSite=Lax` cookies.
 - `returnTo` validated with the URL parser browsers use, after resolving dot segments and decoding (no `//host` in any spelling).
 
-**Known limits** (accepted for the first release on 2026-11-24, to be fixed after it) — read these before you ship:
+**Known limits: do these before you ship.**
 
-- **L1 — iOS Keychain items survive an uninstall.** The session is stored with `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` (since 0.56; 0.55 and earlier used `AfterFirstUnlock`, which an encrypted backup moved to another device, and such sessions are re-protected in place the next time they are read): it never leaves the device and stays readable while locked after the first unlock, so a background refresh works. After a restore or transfer to a new device the user signs in again. To keep the old behaviour, pass `useOidc({ …, sessionAccessibility: 'afterFirstUnlock' })` (a string literal; any `useSecureStorage` class is accepted; Android always keeps the session on the device and the web ignores it), or in Swift `store: KeychainSecureBackend(service: "com.pyreon.auth", accessibility: .afterFirstUnlock)`. Keychain items still survive an uninstall and reinstall of the app.
-- **L2 — OAuth2-only sign-in.** A plain OAuth 2.0 sign-in (GitHub, Facebook, or a `scope` without `openid`) has no verified identity, and a refresh cannot add one; two such sessions in one app cannot be told apart, so native instances never adopt each other's refresh of one.
-- **Native request deadlines are per-read, not total.** `timeoutMs` is web-only. The default iOS and Android transports time out after 30 s without data, which catches a provider that stalls, but a response that trickles in can take longer; a custom `PyreonAuthTransport` has only the deadline it sets itself.
-- **L3 — a flow for another provider is consumed.** On native, a callback carrying a flow started for another provider is refused but the flow is consumed, so that sign-in has to be retried. (Callback parameters are read by one rule on every target — URLSearchParams': a repeated parameter means its first value, a bad `%` escape stays literal, bytes that are not UTF-8 become U+FFFD — held to the shared vectors in `native/tests/callback-vectors.json`.)
-- **Native is unverified on a device against a real provider.** Native sign-in has never completed against a real provider. The native sources are compiled against the iOS and Android SDKs in CI and the `native-tasks` app runs on a simulator and an emulator, but only to the `network_error` path.
-- **Android custom schemes.** Another installed app can claim the scheme and receive the redirect (PKCE is then the only defence). The exported `PyreonAuthRedirectActivity` forwards only the answer to the sign-in in flight, so other apps can no longer cancel or feed one. Prefer a verified App Link (see the Android setup above).
-- **Sign-out propagation stops at the process.** Native sign-out signs out every live container over the same stored session (same client, issuer and secure store — a session is defined by where it is persisted; instances over different stores are separate sessions) in the process; another process (an app extension sharing the Keychain) keeps its in-memory session until it next reads the store. Token revocation (RFC 7009) happens only when the provider advertises a `revocation_endpoint`.
-- **OAuth mix-up: one redirect URI per provider is the only complete defence.** The registry sees only providers alive together in one process — not per-request servers, separate workers, or a page that builds only the chosen provider. The compiler only warns, one file at a time.
-- **A leaked authorization request still allows login CSRF.** Pushed authorization requests (PAR) are not offered.
-- **Server sign-ins need the public callback path or URL, and HTTPS.** The binding cookie is `__Host-` (Secure): Safari does not set it on `http://localhost`, so a local server sign-in fails with `unbound_flow` — develop over HTTPS (`https()` from `@pyreon/zero/server`). `response_mode=form_post` is not supported. Redirect URIs must be ASCII (punycode hosts), with no `%2e`, backslash or whitespace.
-- **A refresh that cannot reach the provider** keeps the session in `error` until `refresh()` succeeds or the app relaunches. If the response to a rotating refresh is lost in transit, the new refresh token is lost with it and a provider with reuse detection may revoke the family — inherent to rotation.
-- **0.54.0, the first npm version, has no provenance.** It was published by hand from the commit that made the package public (after the `v0.54.0` tag, which does not contain a public auth). 0.55.0 and later publish through CI with npm provenance.
-- **TOTP secrets under 128 bits throw** unless `allowShortSecret: true` is set. Existing 80-bit enrolments need the flag: a behaviour change to announce. `verifyTotpWithMigration(secret, code)` verifies a legacy enrolment and returns a fresh 160-bit `reEnrol` secret to move the user to — replace the stored secret only after `verifyTotp(reEnrol, code)` succeeds.
+- **One redirect URI per provider.** This is the only complete defence against OAuth mix-up: the check in the running app sees only providers alive together in one process (not per-request servers, separate workers, or a page that builds only the chosen provider), and the compiler warns one file at a time.
+- **Android: use a verified App Link, not a custom scheme.** Another installed app can claim the scheme and receive the redirect; PKCE is then the only defence. See the Android setup above.
+- **iOS and Android: test sign-in on a device with your provider.** Native sign-in has never completed against a real provider. CI compiles it and runs the `native-tasks` app on a simulator and an emulator, only as far as `network_error`.
+- **Keep the authorization URL out of logs and analytics.** A leaked authorization request still allows login CSRF. Pushed authorization requests (PAR) are not offered.
+- **On a server, pass the public callback path or URL, and develop over HTTPS.** Use `https()` from `@pyreon/zero/server`: Safari does not set the `__Host-` binding cookie on `http://localhost`, so the sign-in fails with `unbound_flow`. Do not use `response_mode=form_post`; it is not supported.
+- **Write redirect URIs in ASCII.** Use the punycode host, with no `%2e`, backslash or whitespace.
+- **Request `openid` when you need to know who the user is.** A plain OAuth 2.0 sign-in (GitHub, Facebook, or a `scope` without `openid`) has no verified identity, and a refresh cannot add one.
+- **Keep access and refresh tokens short-lived if your provider has no `revocation_endpoint`.** Sign-out can revoke tokens (RFC 7009) only when the provider advertises one; without it, both stay valid after sign-out until they expire.
+- **Handle a failed refresh by its code.** `network_error`, `timeout`, `provider_unavailable`, `discovery_failed` and `jwks_failed` keep the session: call `refresh()` again. Any other refresh error ends it: ask for a new sign-in. A relaunch helps only on iOS and Android; a web reload signs out.
+- **Be ready to ask for a new sign-in after a lost refresh.** If the response to a rotating refresh is lost in transit, the new refresh token is lost with it, and a provider with reuse detection may revoke the whole family.
+- **Move TOTP secrets under 128 bits to new ones.** Secrets of 80 to 127 bits throw unless you pass `allowShortSecret: true`; shorter ones always throw. `verifyTotpWithMigration(secret, code, { lastUsedStep })` checks the old secret and returns a 160-bit `reEnrol`. Claim the matched step as in [Two-factor codes (TOTP)](#two-factor-codes-totp), and replace the stored secret only after `verifyTotp(reEnrol, code)` succeeds.
+- **iOS: sign out on the first launch if a reinstall must start signed out.** Keychain items survive an uninstall and reinstall of the app.
+- **Give a custom `PyreonAuthTransport` its own deadline.** `timeoutMs` is web-only, and a custom transport has only the deadline it sets itself.
+- **Install 0.56.0 or later.** Up to 0.55, an encrypted backup could move the iOS session to another device; 0.56 re-protects a stored session the next time it is read. 0.54.0 also has no npm provenance.
+
+**Known limits: good to know.**
+
+- **iOS and Android request deadlines are per read, not total.** The default transports time out after 30 s without data, so a response that trickles in can take longer.
+- **The iOS session stays on the device.** After a restore or transfer to a new device the user signs in again. It is stored with `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`, so a background refresh works while the device is locked, after the first unlock. To let it move with an encrypted backup, pass `useOidc({ …, sessionAccessibility: 'afterFirstUnlock' })` (a string literal; any `useSecureStorage` class is accepted), or in Swift `store: KeychainSecureBackend(service: "com.pyreon.auth", accessibility: .afterFirstUnlock)`. Android always keeps the session on the device; the web ignores the option.
+- **Native sign-out reaches one process.** It signs out every live container over the same stored session (same client, issuer and secure store; different stores are separate sessions). Another process, such as an app extension sharing the Keychain, keeps its in-memory session until it next reads the store.
+- **Two plain OAuth 2.0 sessions in one app cannot be told apart**, so native instances never adopt each other's refresh of one.
+- **Native: `handleCallback` refuses a callback for another provider's sign-in**, and that sign-in stays pending.
+- **Android: the exported `PyreonAuthRedirectActivity` forwards only the answer to the sign-in in flight**, so other apps cannot cancel or feed one.
+- **Callback parameters are read by one rule on every target**, that of `URLSearchParams`: a repeated parameter means its first value, a bad `%` escape stays literal, and bytes that are not UTF-8 become U+FFFD.
 
 **Your production checklist** — these need storage or policy only your app has:
 
@@ -772,8 +929,10 @@ The live demo at the top of this page is built exactly this way — its provider
 - [ ] On a server, bind every sign-in to the browser: `createFlowBinding` at login, `readFlowBinding` on the callback.
 - [ ] Give each provider its own redirect URI.
 - [ ] With more than one server instance, implement `FlowStore` over a shared store whose `take` is atomic.
-- [ ] Store the passkey `signCount` and pass it back on the next assertion.
-- [ ] Store TOTP `lastUsedStep` so a code cannot be replayed.
+- [ ] Rate-limit the sign-in and callback routes per client address, from a source the client cannot set.
+- [ ] Take each passkey challenge from your store in one step (read and delete), and refuse a credential id you already have.
+- [ ] Raise the stored passkey `signCount` with one conditional write, and pass it back on the next assertion.
+- [ ] Claim the TOTP step with one conditional write, and pass it back as `lastUsedStep`, so a code works once.
 - [ ] Validate access tokens on your API on every request — client-side guards are UX, not security.
 
 ## API overview

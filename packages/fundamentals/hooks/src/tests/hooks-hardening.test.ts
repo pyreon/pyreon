@@ -56,11 +56,11 @@ describe('useGeolocation — a non-fatal error does not orphan the watch', () =>
     const geo = useGeolocation()
     geo.start()
     g.fail(3, 'Timeout expired')
-    expect(geo.error).toContain('Timeout expired')
+    expect(geo.error()).toContain('Timeout expired')
     // The browser keeps watching after a TIMEOUT / POSITION_UNAVAILABLE, so
     // the hook must keep the id — dropping it leaves the GPS running with
     // nothing able to clear it.
-    expect(geo.isTracking).toBe(true)
+    expect(geo.isTracking()).toBe(true)
     geo.start()
     expect(g.watchPosition).toHaveBeenCalledTimes(1)
     geo.stop()
@@ -72,7 +72,7 @@ describe('useGeolocation — a non-fatal error does not orphan the watch', () =>
     const geo = useGeolocation()
     geo.start()
     g.fail(1, 'User denied Geolocation')
-    expect(geo.isTracking).toBe(false)
+    expect(geo.isTracking()).toBe(false)
     expect(g.clearWatch).toHaveBeenCalledWith(42)
     geo.start()
     expect(g.watchPosition).toHaveBeenCalledTimes(2)
@@ -87,7 +87,7 @@ describe('useEventListener — a ref target resolves at MOUNT, not at setup', ()
     const onClick = vi.fn()
     let btn: HTMLButtonElement | null = null
     function Comp() {
-      useEventListener('click', onClick, undefined, () => btn)
+      useEventListener('click', onClick, { target: () => btn })
       return h('button', { ref: (el: HTMLButtonElement | null) => { btn = el } }, 'x')
     }
     const dispose = mount(h(Comp, null), root)
@@ -105,7 +105,7 @@ describe('useEventListener — a ref target resolves at MOUNT, not at setup', ()
   it('accepts an EventTarget directly', () => {
     const el = document.createElement('div')
     const onClick = vi.fn()
-    useEventListener('click', onClick, undefined, el)
+    useEventListener('click', onClick, { target: el })
     el.dispatchEvent(new MouseEvent('click'))
     expect(onClick).toHaveBeenCalledTimes(1)
   })
@@ -115,7 +115,7 @@ describe('useEventListener — a ref target resolves at MOUNT, not at setup', ()
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const onClick = vi.fn()
     function Comp() {
-      useEventListener('click', onClick, undefined, () => null)
+      useEventListener('click', onClick, { target: () => null })
       return h('div', null)
     }
     const dispose = mount(h(Comp, null), root)
@@ -313,7 +313,7 @@ describe('useInfiniteScroll — a first page that does not fill the container', 
       loading.set(true)
     })
     const { ref } = useInfiniteScroll(onLoadMore, {
-      loading,
+      pending: loading,
       hasMore: () => pages < 2,
     })
     ref(document.createElement('div'))
@@ -364,14 +364,14 @@ describe('useLinking — scheme allowlist', () => {
     expect(warn).toHaveBeenCalled()
   })
 
-  it('still opens http(s), mailto, tel and relative URLs', () => {
+  it('still opens http(s), mailto, tel, sms and relative URLs', () => {
     const open = vi.fn()
     vi.spyOn(window, 'open').mockImplementation(open)
     const linking = useLinking()
-    for (const url of ['https://a.dev', 'http://a.dev', 'mailto:a@b.c', 'tel:+100', '/docs']) {
+    for (const url of ['https://a.dev', 'http://a.dev', 'mailto:a@b.c', 'tel:+100', 'sms:+100', '/docs']) {
       linking.openUrl(url)
     }
-    expect(open).toHaveBeenCalledTimes(5)
+    expect(open).toHaveBeenCalledTimes(6)
   })
 })
 
@@ -522,8 +522,8 @@ describe('useWebSocket — maxMessages bounds the history', () => {
     )
     const ws = useWebSocket('ws://x', { maxMessages: 2 })
     for (const m of ['a', 'b', 'c', 'd']) sock.onmessage?.({ data: m })
-    expect(ws.messages).toEqual(['c', 'd'])
-    expect(ws.lastMessage).toBe('d')
+    expect(ws.messages()).toEqual(['c', 'd'])
+    expect(ws.lastMessage()).toBe('d')
   })
 })
 

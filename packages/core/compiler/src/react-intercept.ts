@@ -14,6 +14,7 @@
 
 import ts from 'typescript'
 import { filterSuppressed } from './detector-suppression'
+import { LexicalScopes } from './lexical-scope'
 import { assertClassicTs } from './ts'
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -839,16 +840,16 @@ const REACT_SPECIFIERS: Record<string, SpecifierPlan> = {
   hydrateRoot: { kind: 'same', from: '@pyreon/runtime-dom' },
   useNavigate: { kind: 'same', from: '@pyreon/router' },
   useParams: { kind: 'same', from: '@pyreon/router' },
+  Link: { kind: 'same', from: '@pyreon/router' },
   // Renamed.
-  Link: { kind: 'rename', name: 'RouterLink', from: '@pyreon/router' },
-  NavLink: { kind: 'rename', name: 'RouterLink', from: '@pyreon/router' },
+  NavLink: { kind: 'rename', name: 'Link', from: '@pyreon/router' },
   Outlet: { kind: 'rename', name: 'RouterView', from: '@pyreon/router' },
 }
 
 /** Why a React export without a plan is left alone. */
 const UNSUPPORTED_REASONS: Record<string, string> = {
   useSearchParams:
-    "Pyreon's useSearchParams() returns [get accessor, set(updates)] rather than React Router's [URLSearchParams, setter]",
+    'Pyreon has no useSearchParams(); declare the `search` of the route, read it with useSearch() from @pyreon/router and write a key with useUrlState(search) from @pyreon/url-state',
   useLocation: 'Pyreon has no useLocation(); read the current route from useRoute()()',
 }
 
@@ -897,7 +898,7 @@ class ReactMigrator {
   private refs: Array<{ id: ts.Identifier; decl: ts.Identifier | undefined }> = []
   /** Type-position references (`React.FC`, `ReactNode`) — they keep their React import */
   private typeRefs: Array<{ id: ts.Identifier; decl: ts.Identifier | undefined }> = []
-  private readonly scopeCache = new Map<ts.Node, ts.Identifier[]>()
+  private readonly scopes = new LexicalScopes()
   /** Functions that call a converted state hook (component bodies or custom hooks) */
   private readonly hookFunctions = new Set<ts.FunctionLikeDeclaration>()
   /** Return statements that become `return () => (…)` */
@@ -959,76 +960,7 @@ class ReactMigrator {
     return this.applyRange(node.getStart(this.sf), node.getEnd())
   }
 
-  // ── lexical scope resolution ─────────────────────────────────────────────────
-
-  private static bindingNames(name: ts.BindingName, out: ts.Identifier[]): void {
-    if (ts.isIdentifier(name)) {
-      out.push(name)
-      return
-    }
-    for (const el of name.elements) {
-      if (!ts.isOmittedExpression(el)) ReactMigrator.bindingNames(el.name, out)
-    }
-  }
-
-  /** Identifiers a scope node declares directly. */
-  private declarationsOf(scope: ts.Node): ts.Identifier[] {
-    const cached = this.scopeCache.get(scope)
-    if (cached) return cached
-    const out: ts.Identifier[] = []
-    if (ts.isFunctionLike(scope)) {
-      for (const p of scope.parameters) ReactMigrator.bindingNames(p.name, out)
-      if ((ts.isFunctionExpression(scope) || ts.isClassExpression(scope)) && scope.name) {
-        out.push(scope.name)
-      }
-    }
-    const statements =
-      ts.isSourceFile(scope) || ts.isBlock(scope) || ts.isModuleBlock(scope)
-        ? scope.statements
-        : ts.isCaseClause(scope) || ts.isDefaultClause(scope)
-          ? scope.statements
-          : undefined
-    if (statements) {
-      for (const s of statements) {
-        if (ts.isVariableStatement(s)) {
-          for (const d of s.declarationList.declarations) ReactMigrator.bindingNames(d.name, out)
-        } else if (
-          (ts.isFunctionDeclaration(s) || ts.isClassDeclaration(s) || ts.isEnumDeclaration(s)) &&
-          s.name
-        ) {
-          out.push(s.name)
-        } else if (ts.isImportDeclaration(s) && s.importClause) {
-          const clause = s.importClause
-          if (clause.name) out.push(clause.name)
-          const nb = clause.namedBindings
-          if (nb && ts.isNamespaceImport(nb)) out.push(nb.name)
-          if (nb && ts.isNamedImports(nb)) for (const el of nb.elements) out.push(el.name)
-        }
-      }
-    }
-    if (
-      (ts.isForStatement(scope) || ts.isForInStatement(scope) || ts.isForOfStatement(scope)) &&
-      scope.initializer &&
-      ts.isVariableDeclarationList(scope.initializer)
-    ) {
-      for (const d of scope.initializer.declarations) ReactMigrator.bindingNames(d.name, out)
-    }
-    if (ts.isCatchClause(scope) && scope.variableDeclaration) {
-      ReactMigrator.bindingNames(scope.variableDeclaration.name, out)
-    }
-    this.scopeCache.set(scope, out)
-    return out
-  }
-
-  /** The declaration identifier `id` refers to, or undefined (a global). */
-  private resolve(id: ts.Identifier): ts.Identifier | undefined {
-    let node: ts.Node | undefined = id.parent
-    while (node) {
-      for (const d of this.declarationsOf(node)) if (d.text === id.text) return d
-      node = node.parent
-    }
-    return undefined
-  }
+  // ── references ───────────────────────────────────────────────────────────────
 
   /** True when `id` is a VALUE reference (not a property name, declaration, type, label…). */
   private static isValueReference(id: ts.Identifier): boolean {
@@ -1096,9 +1028,9 @@ class ReactMigrator {
     const visit = (node: ts.Node): void => {
       if (ts.isIdentifier(node)) {
         if (ReactMigrator.isValueReference(node)) {
-          this.refs.push({ id: node, decl: this.resolve(node) })
+          this.refs.push({ id: node, decl: this.scopes.resolve(node) })
         } else if (ReactMigrator.isTypeReference(node)) {
-          const decl = this.resolve(node)
+          const decl = this.scopes.resolve(node)
           if (decl && this.reactImports.has(decl)) this.typeRefs.push({ id: node, decl })
         }
       }
@@ -1172,7 +1104,7 @@ class ReactMigrator {
    * so an UNDECLARED identifier named like a React export (or `React`) counts too.
    */
   private reactBindingOf(id: ts.Identifier): ReactImportBinding | undefined {
-    const decl = this.resolve(id)
+    const decl = this.scopes.resolve(id)
     if (decl) return this.reactImports.get(decl)
     const name = id.text
     if (name !== 'React' && !(name in REACT_SPECIFIERS)) return undefined
@@ -1835,8 +1767,8 @@ class ReactMigrator {
         if (name === 'NavLink' && ts.isJsxOpeningLikeElement(id.parent)) {
           this.note(
             id.parent,
-            'NavLink → RouterLink: RouterLink sets an active class itself; a className/style FUNCTION prop is not supported.',
-            '<RouterLink to="…" activeClass="active">',
+            'NavLink → Link: Link sets an active class itself; a className/style FUNCTION prop is not supported.',
+            '<Link to="…" activeClass="active">',
           )
         }
       }
@@ -1879,7 +1811,7 @@ class ReactMigrator {
   /** `X` in `X.Provider` when X was created by React's createContext. */
   private reactNameOfContext(expr: ts.Expression): boolean {
     if (!ts.isIdentifier(expr)) return false
-    const decl = this.resolve(expr)
+    const decl = this.scopes.resolve(expr)
     const v = decl?.parent
     if (!v || !ts.isVariableDeclaration(v) || !v.initializer || !ts.isCallExpression(v.initializer))
       return false

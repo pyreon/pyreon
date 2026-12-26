@@ -335,7 +335,7 @@ export function jsonLiteral(value: unknown, indent?: number): string {
  * the default mode's output byte-identical.
  */
 function withBigIntLiterals(value: unknown, render: (v: unknown) => string): string {
-  if (!containsBigInt(value, 0)) return render(value)
+  if (!containsBigInt(value)) return render(value)
   let marker = '__lathe_bigint__'
   const plain = JSON.stringify(value, (_k, v: unknown) => (typeof v === 'bigint' ? v.toString() : v))
   while (plain.includes(marker)) marker = `_${marker}_`
@@ -343,10 +343,10 @@ function withBigIntLiterals(value: unknown, render: (v: unknown) => string): str
   return render(swapped).replace(new RegExp(`"${marker}(-?\\d+)"`, 'g'), '$1n')
 }
 
-function containsBigInt(value: unknown, depth: number): boolean {
+function containsBigInt(value: unknown): boolean {
   if (typeof value === 'bigint') return true
-  if (value === null || typeof value !== 'object' || depth > 64) return false
-  return Object.values(value as Record<string, unknown>).some((v) => containsBigInt(v, depth + 1))
+  if (value === null || typeof value !== 'object') return false
+  return Object.values(value as Record<string, unknown>).some(containsBigInt)
 }
 
 /**

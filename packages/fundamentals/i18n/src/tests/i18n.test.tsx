@@ -387,15 +387,15 @@ describe('createI18n namespaces', () => {
       },
     })
 
-    expect(i18n.isLoading()).toBe(false)
+    expect(i18n.pending()).toBe(false)
 
     const loadPromise = i18n.loadNamespace('test')
-    expect(i18n.isLoading()).toBe(true)
+    expect(i18n.pending()).toBe(true)
 
     resolveLoader!({ hello: 'world' })
     await loadPromise
 
-    expect(i18n.isLoading()).toBe(false)
+    expect(i18n.pending()).toBe(false)
   })
 
   it('does not re-fetch already loaded namespaces', async () => {
@@ -448,6 +448,108 @@ describe('createI18n namespaces', () => {
     expect(i18n.loadedNamespaces().has('admin')).toBe(true)
   })
 
+  it('error() is why the last load failed, until that namespace is loaded again', async () => {
+    let fail = true
+    const seen: [pending: boolean, failed: boolean][] = []
+    const i18n = createI18n({
+      locale: 'en',
+      loader: async (_locale, namespace) => {
+        if (namespace === 'auth' && fail) throw new Error('offline')
+
+        return { title: namespace }
+      },
+    })
+    const stop = effect(() => {
+      seen.push([i18n.pending(), i18n.error() !== undefined])
+    })
+    expect(i18n.error()).toBeUndefined()
+
+    await expect(i18n.loadNamespace('auth')).rejects.toThrow('offline')
+    expect(i18n.error()).toEqual(new Error('offline'))
+    // The end of the load and its failure arrive together.
+    expect(seen).toEqual([[false, false], [true, false], [false, true]])
+
+    await i18n.loadNamespace('admin')
+    expect(i18n.error()).toEqual(new Error('offline'))
+
+    fail = false
+    await i18n.loadNamespace('auth')
+    expect(i18n.error()).toBeUndefined()
+    expect(i18n.t('auth:title')).toBe('auth')
+    stop.dispose()
+  })
+
+  it('error() is about what the current locale shows', async () => {
+    const i18n = createI18n({
+      locale: 'de',
+      fallbackLocale: 'en',
+      loader: async (locale, namespace) => {
+        throw new Error(`${locale}:${namespace}`)
+      },
+    })
+    const load = (namespace: string, locale: string) => i18n.loadNamespace(namespace, locale).catch(() => {})
+    await load('shop', 'de')
+    expect(i18n.error()).toEqual(new Error('de:shop'))
+
+    // Another locale has nothing missing; back in this one it is missing still.
+    i18n.locale.set('en')
+    expect(i18n.error()).toBeUndefined()
+    i18n.locale.set('de-AT')
+    expect(i18n.error()).toEqual(new Error('de:shop'))
+
+    // A locale that is loaded in advance does not hide the failure on the page, the fallback is part of it.
+    await load('shop', 'cs')
+    expect(i18n.error()).toEqual(new Error('de:shop'))
+    await load('shop', 'en')
+    expect(i18n.error()).toEqual(new Error('en:shop'))
+  })
+
+  it('messages that arrive through addMessages clear the failure of that namespace, also while it is loading', async () => {
+    let reject!: (reason: Error) => void
+    const i18n = createI18n({
+      locale: 'en',
+      loader: () =>
+        new Promise((_, r) => {
+          reject = r
+        }),
+    })
+    const seen: unknown[] = []
+    const stop = effect(() => {
+      seen.push(i18n.error())
+    })
+    const failure = new Error('offline')
+    const failing = i18n.loadNamespace('shop')
+    reject(failure)
+    await expect(failing).rejects.toBe(failure)
+    i18n.addMessages('en', { title: 'Nav' }, 'nav')
+    expect(i18n.error()).toBe(failure)
+    i18n.addMessages('en', { title: 'Shop' }, 'shop')
+    expect(i18n.error()).toBeUndefined()
+
+    const late = i18n.loadNamespace('cart')
+    i18n.addMessages('en', { title: 'Cart' }, 'cart')
+    reject(failure)
+    await expect(late).rejects.toBe(failure)
+    expect(i18n.error()).toBeUndefined()
+    expect(seen).toEqual([undefined, failure, undefined])
+    stop.dispose()
+  })
+
+  it('a loader that throws at once, or rejects without a reason, is a failed load', async () => {
+    const thrown = createI18n({
+      locale: 'en',
+      loader: () => {
+        throw new Error('no such file')
+      },
+    })
+    await expect(thrown.loadNamespace('auth')).rejects.toThrow('no such file')
+    expect([thrown.pending(), thrown.error()]).toEqual([false, new Error('no such file')])
+
+    const silent = createI18n({ locale: 'en', loader: () => Promise.reject() })
+    await expect(silent.loadNamespace('auth')).rejects.toThrow('[Pyreon]')
+    expect(silent.error()).toBeInstanceOf(Error)
+  })
+
   it('loadNamespace is a no-op without a loader', async () => {
     const i18n = createI18n({
       locale: 'en',
@@ -455,7 +557,7 @@ describe('createI18n namespaces', () => {
     })
 
     await i18n.loadNamespace('test') // Should not throw
-    expect(i18n.isLoading()).toBe(false)
+    expect(i18n.pending()).toBe(false)
   })
 
   it('handles loader returning undefined', async () => {
@@ -477,7 +579,7 @@ describe('createI18n namespaces', () => {
     })
 
     await expect(i18n.loadNamespace('test')).rejects.toThrow('Network error')
-    expect(i18n.isLoading()).toBe(false) // Loading state cleaned up
+    expect(i18n.pending()).toBe(false) // Loading state cleaned up
   })
 
   it('addMessages does not corrupt store when source is mutated', () => {

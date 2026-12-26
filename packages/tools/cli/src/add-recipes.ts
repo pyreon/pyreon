@@ -85,7 +85,7 @@ export const ADD_RECIPES: Record<string, AddRecipe> = {
       setup: `import { createRouter, RouterProvider, RouterView } from '@pyreon/router'\nconst router = createRouter({ routes: [{ path: '/', component: Home }] })`,
       wrap: `<RouterProvider router={router}>\n  <RouterView />\n</RouterProvider>`,
     },
-    usage: `import { useRoute, RouterLink } from '@pyreon/router'\n// <RouterLink to="/about">About</RouterLink>`,
+    usage: `import { useRoute, Link } from '@pyreon/router'\n// <Link to="/about">About</Link>`,
     docs: '/docs/router',
   },
   // The three TOOL packages: nothing to wire into app code, so `usage` is the

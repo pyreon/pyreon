@@ -1,3 +1,5 @@
+import { h } from '@pyreon/core'
+
 /** Resolve a value that may be a function accessor or a plain object. */
 const resolve = (value: any): any =>
   typeof value === 'function' ? value() : value
@@ -11,10 +13,7 @@ export const ThemeCapture: any = ({
   $rocketstate,
   ...rest
 }: any) => ({
-  type: 'div',
-  props: rest,
-  children: [],
-  key: null,
+  ...h('div', rest),
   $rocketstyle: resolve($rocketstyle),
   $rocketstate: resolve($rocketstate),
 })
@@ -32,13 +31,12 @@ export const BaseComponent: any = ({
 }: any) => {
   const rs = resolve($rocketstate)
   return {
-    type: 'div',
-    props: {
+    ...h('div', {
       ...rest,
       'data-hover': String(rs?.pseudo?.hover ?? 'none'),
       'data-focus': String(rs?.pseudo?.focus ?? 'none'),
       'data-pressed': String(rs?.pseudo?.pressed ?? 'none'),
-    },
+    }),
     children,
     $rocketstyle: resolve($rocketstyle),
     $rocketstate: rs,

@@ -1,7 +1,7 @@
 {
   "name": "@pyreon/connector-document",
-  "version": "0.59.0",
-  "description": "Bridge between @pyreon/pyreon styled components and @pyreon/document rendering",
+  "version": "0.60.1",
+  "description": "Bridge between @pyreon/document-primitives components and @pyreon/document rendering",
   "license": "MIT",
   "homepage": "https://github.com/pyreon/pyreon/tree/main/packages/ui-system/connector-document#readme",
   "bugs": {
@@ -42,7 +42,7 @@
     "typecheck": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@pyreon/core": "workspace:^"
+    "@pyreon/core": "workspace:*"
   },
   "dependencies": {
     "@pyreon/document": "workspace:^"

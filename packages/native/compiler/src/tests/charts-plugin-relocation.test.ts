@@ -81,6 +81,8 @@ describe('@pyreon/native-compiler/plugin-api', () => {
       'topLevelDeclarators',
       'unconsumedSlotWarning',
       'unwrapTypeLayers',
+      'updateWarning',
+      'updatedValue',
       'writtenNil',
     ])
     expect(pluginApi.NATIVE_COMPILER_PLUGIN_API_V2).toBe(chartsPlugin.apiVersion)
