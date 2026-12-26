@@ -198,15 +198,81 @@ describe.each(['history', 'hash'] as const)('%s mode: a step that a guard refuse
     router.destroy()
   })
 
-  it('after the browser refused an address: the entry gets the address of the app', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {})
+  /** The steps, one after the other, before the guard answers, and then its answer. */
+  const quickly = async (router: Awaited<ReturnType<typeof open>>['router'], ...steps: Array<'back' | 'forward'>) => {
+    const refuse = router.beforeEach(async () => {
+      await wait(60)
+
+      return false
+    })
+    for (const step of steps) {
+      const told = popped()
+      history[step]()
+      await told
+    }
+    await wait(250)
+    refuse()
+  }
+
+  it('three at once, two of them to one address: the browser goes back to the entry the app shows', async () => {
     const { router, at } = await open()
+    await router.push(`/${b}`)
+    await router.push(`/${b}?x=1`)
+    await router.push(`/${c}`)
     const entry = index()!
+    await quickly(router, 'back', 'back', 'back')
+    expect(at()).toEqual([c, `/${c}`, entry])
+    // Every entry has the address it had.
+    history.go(-2)
+    await vi.waitFor(() => expect(at()).toEqual([b, `/${b}`, entry - 2]))
+    router.destroy()
+  })
+
+  /** The app itself adds to the address of the entry, as `useUrlState` does. */
+  const own = '?tab=2'
+  const write = () => history.replaceState(history.state, '', url(b) + own)
+  const address = () => decodeURIComponent(mode === 'hash' ? location.hash : location.pathname + location.search)
+
+  it('what the app has written into the address stays', async () => {
+    const { router } = await open()
+    const entry = index()!
+    write()
+    await quickly(router, 'back')
+    expect([address(), index()]).toEqual([url(b) + own, entry])
+    await quickly(router, 'back', 'forward')
+    expect([address(), index()]).toEqual([url(b) + own, entry])
+    router.destroy()
+  })
+
+  /** The browser refuses the address `/ü` for the entry on screen. */
+  const refuseAddress = async (router: Awaited<ReturnType<typeof open>>['router']) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
     const refused = vi.spyOn(history, 'replaceState').mockImplementation(() => {
       throw new DOMException('too often', 'SecurityError')
     })
     await router.replace(`/${c}`)
     refused.mockRestore()
+  }
+
+  it('after an address that was refused, and a step that was not: the address of the entry stays', async () => {
+    const { router, at } = await open()
+    history.replaceState(history.state, '', `${url(b)}#part`)
+    const entry = index()!
+    await refuseAddress(router)
+    history.back()
+    await vi.waitFor(() => expect(at()[0]).toBe(a))
+    history.forward()
+    await vi.waitFor(() => expect(index()).toBe(entry))
+    await wait(20)
+    await quickly(router, 'back')
+    expect([decodeURIComponent(location.href).endsWith(`${url(b)}#part`), index()]).toEqual([true, entry])
+    router.destroy()
+  })
+
+  it('after the browser refused an address: the entry gets the address of the app', async () => {
+    const { router, at } = await open()
+    const entry = index()!
+    await refuseAddress(router)
     expect(at()).toEqual([c, `/${b}`, entry])
     router.beforeEach(() => false)
     history.back()
