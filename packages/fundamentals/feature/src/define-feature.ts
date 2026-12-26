@@ -1,5 +1,5 @@
 import { onMount, onUnmount } from '@pyreon/core'
-import type { FieldError, FormState, SchemaValidateFn } from '@pyreon/form'
+import type { FormState, SchemaValidateFn } from '@pyreon/form'
 import { useForm as _useForm } from '@pyreon/form'
 import { _isOnPage } from '@pyreon/form/internal'
 import { createFieldComponent } from './field'
@@ -212,7 +212,7 @@ const ID = 'id'
 /**
  * The schema of a feature for an item whose id nobody can give. The other rules stay, those over several fields too: a schema
  * asks them only when each key is fine, so an error for the id must not come up in the first place.
- * For an object of Zod only. The others have no method for it: they are asked with a stand-in (`errorsWithoutId`).
+ * For an object of Zod only. The others have no method for it: they are asked with a stand-in.
  */
 function schemaWithoutId(schema: unknown): unknown {
   type Extend = (shape: object) => unknown
@@ -238,21 +238,34 @@ function withoutId<TKeyed extends object>(keyed: TKeyed): TKeyed {
 const STAND_INS = ['', '00000000-0000-4000-8000-000000000000', 1]
 
 /**
- * What a schema says about an item without an id. It asks its rules over several fields only when each field is fine, so an
+ * The validator for an item without an id. A schema asks its rules over several fields only when each field is fine, so an
  * answer that is about the id alone does not count: the schema is asked again, with an id that it may accept.
  */
-async function errorsWithoutId<TValues extends Record<string, unknown>>(
-  validate: SchemaValidateFn<TValues>,
-  values: TValues,
-): Promise<Partial<Record<keyof TValues, FieldError>>> {
-  const given = withoutId(values)
-  for (const asked of [given, ...STAND_INS.map((id) => ({ ...given, [ID]: id }))]) {
-    const errors = await validate(asked)
-    const others = withoutId(errors)
-    if (!Object.values(errors).some(Boolean) || Object.values(others).some(Boolean)) return others
-  }
+function createValidatorWithoutId<TValues extends Record<string, unknown>>(
+  schema: unknown,
+  customValidate?: SchemaValidateFn<TValues>,
+): SchemaValidateFn<TValues> {
+  // Made for the first form that has no id: not every feature needs a second schema.
+  let validate: SchemaValidateFn<TValues> | undefined
 
-  return {}
+  return async (values) => {
+    // The app's own function says everything at once.
+    if (customValidate) return withoutId(await customValidate(values))
+    validate ??= createValidator<TValues>(schemaWithoutId(schema))
+    const given = withoutId(values)
+    for (const asked of [given, ...STAND_INS.map((id) => ({ ...given, [ID]: id }))]) {
+      const errors = (await validate?.(asked)) ?? {}
+      const others = withoutId(errors)
+      if (!Object.values(errors).some(Boolean) || Object.values(others).some(Boolean)) return others
+    }
+
+    return {}
+  }
+}
+
+/** No user can give an id that has no field on the page, so a missing one is not asked for and not sent. */
+function isIdMissing(form: object, values: Record<string, unknown>): boolean {
+  return (values[ID] === undefined || values[ID] === '') && !_isOnPage(form, ID)
 }
 
 // ─── Resolve page value ───────────────────────────────────────────────────────
@@ -300,8 +313,7 @@ export function defineFeature<TValues extends Record<string, unknown>>(
   }
 
   const validate = createValidator<TValues>(schema, config.validate)
-  // Made by the first form that has no id: not every feature needs a second schema.
-  let validateWithoutId: SchemaValidateFn<TValues> | undefined
+  const validateWithoutId = createValidatorWithoutId<TValues>(schema, config.validate)
   const dateFields = new Set(fields.filter((f) => f.type === 'date').map((f) => f.name))
 
   // Field introspection (`extractFields`) only understands Zod's shape. A real
@@ -498,23 +510,7 @@ export function defineFeature<TValues extends Record<string, unknown>>(
       const mode = options?.mode ?? 'create'
       const client = useQueryClient()
       const isEdit = mode === 'edit' && options?.id !== undefined
-      const mergedInitial = {
-        ...initialValues,
-        ...options?.initialValues,
-      } as TValues
-      // No user can give an id that has no field on the page, so a missing one is not asked for and not sent.
-      const isIdMissing = (values: TValues): boolean =>
-        (values[ID] === undefined || values[ID] === '') && !_isOnPage(form, ID)
-      const validateForm: SchemaValidateFn<TValues> | undefined =
-        validate &&
-        (async (values) => {
-          if (!isIdMissing(values)) return validate(values)
-          // The app's own function says everything at once.
-          if (config.validate) return withoutId(await config.validate(values))
-          validateWithoutId ??= createValidator<TValues>(schemaWithoutId(schema)) ?? validate
-
-          return errorsWithoutId(validateWithoutId, values)
-        })
+      const mergedInitial = { ...initialValues, ...options?.initialValues } as TValues
       const record = {
         pending: signal(isEdit),
         error: signal<unknown>(undefined),
@@ -523,7 +519,7 @@ export function defineFeature<TValues extends Record<string, unknown>>(
 
       const form: FormState<TValues> = _useForm<TValues>({
         initialValues: mergedInitial,
-        ...(validateForm != null ? { schema: validateForm } : {}),
+        ...(validate && { schema: (values: TValues) => (isIdMissing(form, values) ? validateWithoutId : validate)(values) }),
         validateOn: options?.validateOn ?? 'blur',
         onSubmit: async (submitted) => {
           // Never write a form that does not hold the record. Pre-fix a failed
@@ -543,7 +539,7 @@ export function defineFeature<TValues extends Record<string, unknown>>(
             )
           }
           const keys = writeKeys()
-          const values = isIdMissing(submitted) ? withoutId(submitted) : submitted
+          const values = isIdMissing(form, submitted) ? withoutId(submitted) : submitted
           try {
             let result: unknown
             if (mode === 'edit' && options?.id !== undefined) {

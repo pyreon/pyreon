@@ -17,9 +17,11 @@ const FAILED = 'Could not save.'
 const UUID = '7f8b1c1e-3f0a-4f57-9b53-0d3c8c1f2a11'
 
 const cleanups: (() => void)[] = []
+
 beforeEach(() => {
   vi.spyOn(console, 'warn').mockImplementation(() => {})
 })
+
 afterEach(() => {
   for (const c of cleanups.splice(0)) c()
   vi.restoreAllMocks()
@@ -155,20 +157,22 @@ describe('the id of an item that is not there yet', () => {
       ['with an empty id', { id: '', password: '', again: '' }],
     ]
     for (const [name, schema] of Object.entries(schemas)) {
-      for (const [start, initialValues] of starts) it(`${name}, ${start}`, async () => {
-        const { sent, fetcher } = server()
-        const accounts = defineFeature<Account>({ name: 'accounts', schema: schema as never, initialValues, api: '/accounts', fetcher })
-        const { form } = page(accounts, [])
-        form.setFieldValue('password', 'one')
-        form.setFieldValue('again', 'two')
-        await form.handleSubmit()
-        expect(sent).toEqual([])
-        expect(form.errors()).toEqual({ again: says })
+      for (const [start, initialValues] of starts) {
+        it(`${name}, ${start}`, async () => {
+          const { sent, fetcher } = server()
+          const accounts = defineFeature<Account>({ name: 'accounts', schema: schema as never, initialValues, api: '/accounts', fetcher })
+          const { form } = page(accounts, [])
+          form.setFieldValue('password', 'one')
+          form.setFieldValue('again', 'two')
+          await form.handleSubmit()
+          expect(sent).toEqual([])
+          expect(form.errors()).toEqual({ again: says })
 
-        form.setFieldValue('again', 'one')
-        await form.handleSubmit()
-        expect(sent.map((r) => r.body)).toEqual([{ password: 'one', again: 'one' }])
-      })
+          form.setFieldValue('again', 'one')
+          await form.handleSubmit()
+          expect(sent.map((r) => r.body)).toEqual([{ password: 'one', again: 'one' }])
+        })
+      }
     }
   })
 
@@ -182,23 +186,25 @@ describe('the id of an item that is not there yet', () => {
       ['the title', { title: '' }],
       ['an empty id too', { id: '', title: '' }],
     ]
-    for (const [names, initialValues] of values) it(`the same with ${name}, where the app names ${names}`, async () => {
-      const { sent, fetcher } = server()
-      const tasks = defineFeature<{ id?: string; title: string }>({
-        name: 'tasks',
-        schema: schema as never,
-        initialValues,
-        api: '/tasks',
-        fetcher,
+    for (const [names, initialValues] of values) {
+      it(`the same with ${name}, where the app names ${names}`, async () => {
+        const { sent, fetcher } = server()
+        const tasks = defineFeature<{ id?: string; title: string }>({
+          name: 'tasks',
+          schema: schema as never,
+          initialValues,
+          api: '/tasks',
+          fetcher,
+        })
+        const { form } = page(tasks, [])
+        form.setFieldValue('title', 'F')
+        await form.handleSubmit()
+        expect(sent).toEqual([])
+        form.setFieldValue('title', 'Fix')
+        await form.handleSubmit()
+        expect(sent.map((r) => r.body)).toEqual([{ title: 'Fix' }])
       })
-      const { form } = page(tasks, [])
-      form.setFieldValue('title', 'F')
-      await form.handleSubmit()
-      expect(sent).toEqual([])
-      form.setFieldValue('title', 'Fix')
-      await form.handleSubmit()
-      expect(sent.map((r) => r.body)).toEqual([{ title: 'Fix' }])
-    })
+    }
   }
 
   it('a validate function of the app is not heard about it either', async () => {

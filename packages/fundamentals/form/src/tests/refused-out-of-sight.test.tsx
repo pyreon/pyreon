@@ -15,11 +15,13 @@ const schema = (values: Values) => ({ title: values.title ? undefined : 'No titl
 let host: HTMLElement
 let unmount: (() => void) | undefined
 let warn: ReturnType<typeof vi.spyOn>
+
 beforeEach(() => {
   warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
   host = document.createElement('div')
   document.body.append(host)
 })
+
 afterEach(() => {
   unmount?.()
   unmount = undefined
@@ -28,6 +30,7 @@ afterEach(() => {
 })
 
 type Options = Omit<Parameters<typeof useForm<Values>>[0], 'initialValues'>
+
 function show(options: Options, Fields: (props: { form: FormState<Values> }) => VNodeChild): FormState<Values> {
   let form!: FormState<Values>
   const Page = () => {
@@ -44,6 +47,7 @@ function show(options: Options, Fields: (props: { form: FormState<Values> }) => 
 
   return form
 }
+
 const message = () => host.querySelector('[role=alert]')!.textContent
 const Title = (props: { form: FormState<Values> }) => <input {...props.form.register('title')} />
 
