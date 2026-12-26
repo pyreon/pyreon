@@ -41,10 +41,11 @@ const said = (): string => printed.join('\n')
 /** Polling: a Mac tells late of files that were written before the watcher started. */
 const POLLING = { chokidar: { usePolling: true, interval: 50 } }
 
-/** Watches the app of `NOT_FOUND_FIXTURE` and `trigger`. `listed`: by build, the items in the sitemap when it ended. */
+/** Watches the app of `NOT_FOUND_FIXTURE` and `trigger`. By build, when it ended: `listed`, the items in the sitemap, and `files`. */
 async function watchBuilds(trigger: string, zero: ZeroConfig, onStart = (): void => {}) {
   const out = join(scratch, `dist-${count++}`)
   const listed: (string | undefined)[][] = []
+  const files: string[][] = []
   const failed: string[] = []
   const observer: Plugin = {
     name: 'test-observer',
@@ -60,6 +61,7 @@ async function watchBuilds(trigger: string, zero: ZeroConfig, onStart = (): void
         if (!this.meta.watchMode) return
         const file = join(out, 'sitemap.xml')
         listed.push(sitemapUrls(existsSync(file) ? readFileSync(file, 'utf8') : '').filter((url) => url?.includes('/items/')))
+        files.push(readdirSync(out, { recursive: true, encoding: 'utf8' }))
       },
     },
   }
@@ -72,7 +74,7 @@ async function watchBuilds(trigger: string, zero: ZeroConfig, onStart = (): void
     if (event.code === 'ERROR') failed.push(event.error.message)
   })
 
-  return { listed, failed, close: () => watcher.close() }
+  return { listed, files, failed, close: () => watcher.close() }
 }
 
 async function buildFixture(
@@ -459,6 +461,20 @@ describe('a page that answers "not found"', () => {
       await vi.waitFor(() => expect(builds.listed.length, said()).toBeGreaterThan(1), { timeout: 80_000, interval: 100 })
       expect(order.slice(0, 6), said()).toEqual(['build', 'pages', 'written', 'build', 'pages', 'written'])
       expect(new Set(builds.listed.map(String)), said()).toEqual(new Set(['https://example.com/items/one']))
+      expect(builds.failed, said()).toEqual([])
+    } finally {
+      await builds.close()
+    }
+  }, 180_000)
+
+  it('has its server bundled in watch mode when the build ends', async () => {
+    const trigger = join(scratch, 'server.txt')
+    writeFileSync(trigger, '')
+    const builds = await watchBuilds(trigger, { mode: 'ssr', adapter: 'node' })
+    try {
+      await vi.waitFor(() => expect(builds.files.length, said()).toBeGreaterThan(0), { timeout: 80_000, interval: 100 })
+      // The server, its page template and the copy of the browser files that the adapter makes.
+      expect(builds.files[0], said()).toEqual(expect.arrayContaining(['server/entry-server.js', 'server/template.html', 'client/index.html']))
       expect(builds.failed, said()).toEqual([])
     } finally {
       await builds.close()
