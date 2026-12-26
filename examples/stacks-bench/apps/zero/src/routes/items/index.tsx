@@ -1,8 +1,7 @@
 // /items — follows docs/src/content/docs/zero.md:
 //   "Server Loaders" (index.server.ts sibling), "Server Actions" (route `action` export + <Form>),
 //   "Link" (https://pyreon.dev/docs/zero#link), and the create-zero posts/index.tsx list shape.
-import { redirect } from '@pyreon/router'
-import { useArmLoaderData } from '../../loader-data'
+import { redirect, useLoaderData } from '@pyreon/router'
 import { Link } from '@pyreon/zero/link'
 import { defineAction, fail, Form, useSubmission } from '@pyreon/zero/actions'
 import { Counter } from '../../components/Counter'
@@ -16,7 +15,7 @@ export const action = defineAction(async ({ formData }) => {
 })
 
 export default function ItemsPage() {
-  const data = useArmLoaderData<{ items: ItemSummary[] }>()
+  const data = useLoaderData<{ items: ItemSummary[] }>()
   const submission = useSubmission(action)
   return (
     <main>
@@ -25,7 +24,7 @@ export default function ItemsPage() {
       <ul id="items">
         {data().items.map((item) => (
           <li>
-            <Link href={`/items/${item.id}`}>{item.name}</Link>{' '}
+            <Link to={`/items/${item.id}`}>{item.name}</Link>{' '}
             <span class="price">{formatPrice(item.price)}</span>
           </li>
         ))}

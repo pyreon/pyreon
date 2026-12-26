@@ -1,15 +1,5 @@
-// Ambient types for zero's virtual modules (same declarations as examples/fixtures/ssr-showcase/src/env.d.ts).
+// Ambient types for the virtual module entry-client.ts reads.
 declare module 'virtual:zero/routes' {
   import type { RouteRecord } from '@pyreon/router'
   export const routes: RouteRecord[]
-}
-
-declare module 'virtual:zero/route-middleware' {
-  import type { RouteMiddlewareEntry } from '@pyreon/zero'
-  export const routeMiddleware: RouteMiddlewareEntry[]
-}
-
-declare module 'virtual:zero/api-routes' {
-  import type { ApiRouteEntry } from '@pyreon/zero/api-routes'
-  export const apiRoutes: ApiRouteEntry[]
 }
