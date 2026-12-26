@@ -1,4 +1,5 @@
 /** `createStore`, `setStore`, `produce`, `reconcile` and `unwrap`: the same steps on solid-js 1.9.21 and on this layer. */
+import { runInThisContext } from 'node:vm'
 import * as Solid from 'solid-js/dist/solid.js'
 import * as SolidStore from 'solid-js/store/dist/store.js'
 import * as Layer from '../index'
@@ -42,6 +43,25 @@ const start = (): State => ({
   n: 0,
 })
 
+/**
+ * A store that reads itself can go on without an end. No test runner stops code
+ * that never waits, so `run` gets a limit of its own, and the test fails instead.
+ */
+function limited<T>(run: () => T, seconds = 3): T {
+  let result!: T
+  const slot = globalThis as { __limited?: (() => void) | undefined }
+  slot.__limited = () => {
+    result = run()
+  }
+  try {
+    runInThisContext('__limited()', { timeout: seconds * 1000 })
+  } finally {
+    slot.__limited = undefined
+  }
+
+  return result
+}
+
 const plain = (value: unknown): unknown => JSON.parse(JSON.stringify(value))
 
 /** Everything that `read` gave to a part of the page that follows it, after each step. */
@@ -59,6 +79,14 @@ function follow<T>(api: Api, read: () => T, ...steps: (() => void)[]): T[] {
 
   return seen
 }
+
+it('code without an end is stopped', () => {
+  const spin = (): never => {
+    for (;;);
+  }
+  expect(() => limited(spin, 0.05)).toThrow('timed out')
+  expect(limited(() => 1)).toBe(1)
+})
 
 it('solid-js is its build for the browser here, where a store is followed', () => {
   const [state, set] = solid.createStore({ n: 1 })
@@ -295,7 +323,7 @@ describe('as in Solid', () => {
   }
 
   it.each(Object.entries(patterns))('%s', (_name, run) => {
-    expect(plain(run(layer))).toEqual(plain(run(solid)))
+    expect(limited(() => plain(run(layer)))).toEqual(plain(run(solid)))
   })
 })
 
@@ -350,7 +378,7 @@ describe('not as in Solid: an object that changed is a new one', () => {
   }
 
   it.each(Object.entries(patterns))('%s', (_name, { run, ...expected }) => {
-    expect({ solid: run(solid), layer: run(layer) }).toEqual(expected)
+    expect({ solid: run(solid), layer: limited(() => run(layer)) }).toEqual(expected)
   })
 })
 
@@ -460,7 +488,7 @@ describe('setStore is given values of its own store, three times', () => {
   }
 
   it.each(Object.entries(steps))('%s', (_name, step) => {
-    expect(run(layer, step)).toEqual(run(solid, step))
+    expect(limited(() => run(layer, step))).toEqual(run(solid, step))
   })
 })
 
@@ -500,30 +528,32 @@ function randomStep(random: () => number): (state: any, set: Set, api: Api) => v
   ])
 }
 
-it('300 times twelve random steps leave the state that Solid has, and an effect has seen it', () => {
-  for (let seed = 1; seed <= 300; seed++) {
-    let now = seed
-    const random = (): number => (now = (now * 1664525 + 1013904223) % 2 ** 32) / 2 ** 32
-    const data = { a: { b: { c: 1 } }, 'list': [{ id: 1, n: 1, sub: { z: 1 } }, { id: 2, n: 2 }], 'x.y': 1, 'm': {} }
-    const [theirs, setTheirs] = solid.createStore<any>(structuredClone(data))
-    const [ours, setOurs] = layer.createStore<any>(structuredClone(data))
-    const list = Array.from({ length: 12 }, () => randomStep(random))
-    const seen = follow(layer, () => text(ours), () => {
-      for (const step of list) {
-        // Solid throws for a path through nothing, and may have done a part of the step by then. This layer has not.
-        const before = text(ours)
-        if (!isDone(() => step(theirs, setTheirs, solid))) {
-          expect(isDone(() => step(ours, setOurs, layer)), `seed ${seed}`).toBe(false)
-          expect(text(ours), `seed ${seed}`).toBe(before)
-          break
-        }
-        step(ours, setOurs, layer)
-        expect(text(ours), `seed ${seed}`).toBe(text(theirs))
+function twelveSteps(seed: number): void {
+  let now = seed
+  const random = (): number => (now = (now * 1664525 + 1013904223) % 2 ** 32) / 2 ** 32
+  const data = { a: { b: { c: 1 } }, 'list': [{ id: 1, n: 1, sub: { z: 1 } }, { id: 2, n: 2 }], 'x.y': 1, 'm': {} }
+  const [theirs, setTheirs] = solid.createStore<any>(structuredClone(data))
+  const [ours, setOurs] = layer.createStore<any>(structuredClone(data))
+  const list = Array.from({ length: 12 }, () => randomStep(random))
+  const seen = follow(layer, () => text(ours), () => {
+    for (const step of list) {
+      // Solid throws for a path through nothing, and may have done a part of the step by then. This layer has not.
+      const before = text(ours)
+      if (!isDone(() => step(theirs, setTheirs, solid))) {
+        expect(isDone(() => step(ours, setOurs, layer)), `seed ${seed}`).toBe(false)
+        expect(text(ours), `seed ${seed}`).toBe(before)
+        break
       }
-    })
-    expect(seen.at(-1), `seed ${seed}`).toBe(text(ours))
-  }
-})
+      step(ours, setOurs, layer)
+      expect(text(ours), `seed ${seed}`).toBe(text(theirs))
+    }
+  })
+  expect(seen.at(-1), `seed ${seed}`).toBe(text(ours))
+}
+
+it('300 times twelve random steps leave the state that Solid has, and an effect has seen it', () => {
+  for (let seed = 1; seed <= 300; seed++) limited(() => twelveSteps(seed))
+}, 30_000)
 
 function isDone(step: () => void): boolean {
   try {
