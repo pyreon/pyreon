@@ -59,11 +59,15 @@ export function appearCalls(effect: EmittedEffect, ring: readonly EmittedEffect[
   return `${startCall(effect)}; ${settleCall(ring)}`
 }
 
-/** Compares what an effect reads now with what it read when it last started. */
-export const SWIFT_SAME_READS = `private func pyreonSameReads(_ now: [any Equatable], _ before: [any Equatable]) -> Bool {
-  func same<T: Equatable>(_ a: T, _ b: any Equatable) -> Bool { a == b as? T }
-  for (now, before) in zip(now, before) where !same(now, before) { return false }
-  return true
+/**
+ * Compares what an effect reads now with what it read when it last started. A method, because Swift 6.1 does not take an
+ * `any Equatable` for the `T` of a generic function here.
+ */
+export const SWIFT_SAME_READS = `private extension Equatable {
+  func pyreonIsSame(_ other: any Equatable) -> Bool { self == other as? Self }
+}
+private func pyreonSameReads(_ now: [any Equatable], _ before: [any Equatable]) -> Bool {
+  zip(now, before).allSatisfy { $0.pyreonIsSame($1) }
 }`
 
 export function swiftRingLines(ring: readonly EmittedEffect[]): string[] {

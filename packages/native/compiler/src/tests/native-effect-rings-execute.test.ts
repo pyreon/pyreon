@@ -166,7 +166,7 @@ struct Shown: View {
 }
 func ZStack<V: View>(@ViewBuilder _ content: () -> V) -> Shown { Shown() }
 protocol PyreonStoreProtocol: AnyObject {}
-func isSame<T: Equatable>(_ a: T, _ b: any Equatable) -> Bool { guard let b = b as? T else { return false }; return a == b }
+extension Equatable { func isSame(_ other: any Equatable) -> Bool { self == other as? Self } }
 func show<V: View>(_ name: String, _ view: V) {
   print("== " + name)
   var last = view.body as! Shown
@@ -174,7 +174,7 @@ func show<V: View>(_ name: String, _ view: V) {
   for _ in 0..<1000 {
     let now = view.body as! Shown
     var changed = false
-    for i in now.changes.indices where !isSame(now.changes[i].value, last.changes[i].value) { changed = true; now.changes[i].run() }
+    for i in now.changes.indices where !now.changes[i].value.isSame(last.changes[i].value) { changed = true; now.changes[i].run() }
     last = now
     if !changed { for run in now.disappear { run() }; return }
   }
@@ -271,6 +271,14 @@ describe('effects that start one another', () => {
 
     expect(warnings).toEqual([])
     expect(code.slice(code.indexOf('WritesWithoutReading'), code.indexOf('NeverSettles'))).not.toContain('Settle')
+  })
+
+  // Swift 6.1 refuses such a call, newer versions accept it: only this check sees it with every compiler.
+  it('swift: a value of any type is not given to a generic function', () => {
+    const { code } = emit('swift')
+
+    expect(code).toContain('[any Equatable]')
+    expect(code).not.toMatch(/func \w+<\w+: Equatable>\([^)]*any Equatable/)
   })
 
   it.runIf(isSwiftcAvailable())('compile in Swift, also against the real SwiftUI where it is installed', () => {
