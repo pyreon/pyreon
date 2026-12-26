@@ -197,6 +197,103 @@ describe('Plain Mode — a function above a declaration uses what is declared', 
   })
 })
 
+/** `var` leaves its block: `@USE@` is a function that uses `x` outside of it, `@END@` calls the function. */
+const VAR_PLACES: Record<string, string> = {
+  'an if': '@USE@\nif (one) { @DECLARE@ }\n@END@',
+  'an if without a block': '@USE@\nif (one) @DECLARE@\n@END@',
+  'both arms of an if': '@USE@\nif (one) { @DECLARE@ } else { @DECLARE@ }\n@END@',
+  'a block in a block that uses it too': '{ { @DECLARE@ } log(@READ@) }\n@USE@\n@END@',
+  'a loop': '@USE@\nfor (const i of [1, 2]) { @DECLARE@ }\n@END@',
+  'the head of a loop': '@USE@\nfor (@DECLARE@; ; ) { log(@READ@); break }\n@END@',
+  'a while': '@USE@\nlet times = 0; while (times++ < 2) { @DECLARE@ }\n@END@',
+  'a switch': '@USE@\nswitch (one) { case 1: @DECLARE@ }\n@END@',
+  'a try': '@USE@\ntry { @DECLARE@ } finally { log(@READ@) }\n@END@',
+  'a catch': '@USE@\ntry { throw one } catch { @DECLARE@ }\n@END@',
+  'a label': '@USE@\nhere: { @DECLARE@\nbreak here }\n@END@',
+  'a body that has it twice': '@USE@\n@DECLARE@\n@DECLARE@\n@END@',
+}
+
+describe('Plain Mode — a `var` belongs to the whole function', () => {
+  const kinds = Object.entries(KINDS).filter(([, { declare }]) => /^(?:let|const) /.test(declare))
+  const wrap: Record<string, (body: string) => string> = {
+    'a module': (body) => body,
+    'a function below a state of that name': (body) => `let x = state('outside')\nfunction f() {\n${body}\n}\nf()\nlog(x)`,
+  }
+  for (const [around, program] of Object.entries(wrap)) {
+    for (const [place, body] of Object.entries(VAR_PLACES)) {
+      it.each(kinds)(`${place}, in ${around}: %s`, (_name, { declare, read, writes }) => {
+        for (const use of [...READS.map((r) => r.replaceAll('@', read)), ...writes]) {
+          const { output, javascript } = both(
+            program(
+              body
+                .replaceAll('@DECLARE@', declare.replace(/^(?:let|const) /, 'var '))
+                .replaceAll('@READ@', read)
+                .replace('@USE@', `function use() { ${use} }`)
+                .replace('@END@', `use(); log(${read})`),
+            ),
+          )
+          expect(output, use).toEqual(javascript)
+          expect(output, use).not.toHaveLength(0)
+        }
+      })
+    }
+  }
+
+  it('one that stands once in the body itself is a `const`, as a `let` is', () => {
+    expect(compile(`${HEADER}export function f() { var n = state(1); return () => n }`).code).toContain('const n = signal(1); return () => n()')
+  })
+
+  it('read before its block has run, it throws', () => {
+    const { code } = compile(`${HEADER}function f(on) { if (on) { var n = state(1) } return n }\nlog(f(true))\nf(false)`)
+    expect(() => run(code, COMPILED)).toThrow(/n is not a function/)
+  })
+
+  it('an effect above the block does not run into the missing state', () => {
+    const { code, warnings } = compile(`${HEADER}function f(on) { effect(() => { if (on.now) log(n) }); if (one) { var n = state(1) } on.now = true; n = 2; log(n) }\nf({ now: false })`)
+    expect(warnings).toEqual([])
+    expect(run(code, COMPILED)).toEqual(['2'])
+  })
+
+  it('a local that is named like a marker makes no state of it', () => {
+    const { output, javascript } = both('function f() { { const state = (v) => v + 1\nvar n = state(1) } return n }\nlog(f())')
+    expect(output).toEqual(['2'])
+    expect(output).toEqual(javascript)
+  })
+
+  it('beside a parameter, a function or a plain `var` of that name it stays in its block, with a warning', () => {
+    for (const program of [
+      'function f(n) { if (one > 1) { var n = state(1)\nlog(n) } return n }\nlog(f(5))',
+      'function f() { if (one > 1) { var n = state(1)\nlog(n) } else { var n = 5 } return n }\nlog(f())',
+      'function f() { for (var n of [4, 5]) { log(n) } if (one > 1) { var n = state(1)\nlog(n) } return n }\nlog(f())',
+      'function f() { if (one > 1) { var n = state(1)\nlog(n) } if (one) { var n = derived(5) } return n() }\nlog(one)',
+      'function f() { if (one > 1) { var n = state(1)\nlog(n) } return n()\nfunction n() { return 5 } }\nlog(f())',
+    ]) {
+      const { code, warnings } = compile(HEADER + program)
+      expect(warnings, program).toEqual([expect.stringMatching(/`n` is declared with `var` here, and as something else in the same function: .* Declare it with `let`/)])
+      expect(run(code, COMPILED), program).toEqual(run(program, JAVASCRIPT))
+      expect(diagnoseError(warnings[0]!)?.fix).toContain('with `let`')
+    }
+  })
+
+  it('`var n` alone beside the state declares nothing new', () => {
+    const { output, javascript } = both('function f() { var n\nif (one) { var n = state(1) } var n\nn++\nreturn n }\nlog(f())')
+    expect(output).toEqual(['2'])
+    expect(output).toEqual(javascript)
+  })
+
+  it('a function inside has `var`s of its own', () => {
+    const { output, javascript } = both('function f() { if (one) { var n = state(1) } const inner = () => { var n = 5\nreturn n }\nreturn [n, inner()] }\nlog(f())\nclass K { static { if (one) { var n = state(3) } log(n) } }')
+    expect(output).toEqual(['[1,5]', '3'])
+    expect(output).toEqual(javascript)
+  })
+
+  it('an early return above such a block is checked once, with the warning for a `var`', () => {
+    const { code, warnings } = compile(`${HEADER}export function C() { let loading = state(true)\nconst read = () => n\nif (loading) return <i />\nif (one) { var n = state(1) }\nreturn <p>{read}</p> }`)
+    expect(warnings).toEqual([expect.stringContaining('a hoisted `function`/`var`')])
+    expect(code).not.toContain('return () => {')
+  })
+})
+
 describe('Plain Mode — an effect above a declaration', () => {
   it('does not read the state ahead of its condition: the first run is too early for it', () => {
     const { code, warnings } = compile(`${HEADER}export function C({ on }) {

@@ -51,7 +51,7 @@
  */
 import MagicString, { type SourceMap } from 'magic-string'
 import { parseSync } from 'oxc-parser'
-import { collectPatternNames, FUNCTION_NODE_TYPES, isComponentTag, someNode, unwrapTypeLayers } from './ast'
+import { collectPatternNames, FUNCTION_NODE_TYPES, type HoistedVar, hoistedVars, isComponentTag, patternBinds, someNode, unwrapTypeLayers } from './ast'
 import type { CompilerWarning } from './jsx'
 
 // oxc-parser's ESTree output is consumed untyped, matching jsx.ts.
@@ -715,28 +715,9 @@ function plainPass(
     }
   }
 
-  /**
-   * The \`var\` names a body hoists, from every nested statement (not from
-   * nested functions, classes or namespaces). Only \`var\` leaves a block:
-   * Plain Mode files are ES modules, always strict, where a function
-   * declaration binds in its nearest block (\`enterBody\` binds it there).
-   */
+  /** The names of `hoistedVars`. */
   function hoistScan(stmts: N[], into: Set<string>): void {
-    const visit = (s: N): void => {
-      if (!s || typeof s.type !== 'string') return
-      if (/^(FunctionDeclaration|TSDeclareFunction|ClassDeclaration|TSModuleDeclaration)$/.test(s.type)) return
-      if (s.type === 'VariableDeclaration' && s.kind === 'var') {
-        for (const d of s.declarations ?? []) collectPatternNames(d.id, into)
-      }
-      // Recurse into nested statement containers (blocks, if, loops, try).
-      for (const key of ['body', 'consequent', 'alternate', 'block', 'handler', 'finalizer', 'cases']) {
-        const child = s[key]
-        if (Array.isArray(child)) for (const c of child) visit(c)
-        else if (child && typeof child.type === 'string') visit(child)
-      }
-      if (s.type === 'SwitchCase') for (const c of s.consequent ?? []) visit(c)
-    }
-    for (const s of stmts) visit(s)
+    for (const { d } of hoistedVars(stmts)) collectPatternNames(d.id, into)
   }
 
   /** Does any declaration ANYWHERE inside `node` (nested functions included)
@@ -1123,6 +1104,8 @@ function plainPass(
     }
 
     fnStack.push({ propsVar, isComponent, body })
+    const outerVars = varStates
+    findVarStates(bodyStmts, scopes[scopes.length - 1])
     scopes.push(new Map())
     enterBody(bodyStmts)
 
@@ -1144,6 +1127,7 @@ function plainPass(
     }
 
     fnStack.pop()
+    varStates = outerVars
     scopes.pop()
     scopes.pop()
     funcDepth--
@@ -1170,6 +1154,49 @@ function plainPass(
     }
   }
 
+  /** The `var` names of the current function that are a state in all of it, and whether they have to stay `var` there. */
+  let varStates = new Map<string, { kind: NonNullable<MarkerCall['kind']>; stays: boolean }>()
+
+  /**
+   * A `var` belongs to the whole function, whatever block it stands in. It is a
+   * state everywhere when each declaration of the name makes the same kind of
+   * state (`var n` alone changes nothing). Otherwise a state stays in its block,
+   * with a warning: outside of it the name is something else.
+   */
+  function findVarStates(stmts: N[], params?: Map<string, BindingKind>): void {
+    varStates = new Map()
+    const vars = hoistedVars(stmts)
+    const seen = new Set<string>()
+    for (const first of vars) {
+      const kind = hoistedKind(first)
+      const name = first.d.id.name
+      if (kind === null || seen.has(name)) continue
+      seen.add(name)
+      const all = vars.filter(({ d }) => patternBinds(d.id, name))
+      const isOther =
+        params?.has(name) ||
+        stmts.some((st) => st.type === 'FunctionDeclaration' && st.id?.name === name) ||
+        all.some((v) => (v.d.init || v.isLoopTarget) && hoistedKind(v) !== kind)
+      if (!isOther) varStates.set(name, { kind, stays: all.length > 1 || first.isNested })
+      else {
+        warn(
+          first.d.start,
+          `\`${name}\` is declared with \`var\` here, and as something else in the same function: outside its block it is not this state. Declare it with \`let\`, under a name of its own.`,
+        )
+      }
+    }
+  }
+
+  /** What a hoisted `var` is made by its marker, or null. */
+  function hoistedKind({ d, within }: HoistedVar): MarkerCall['kind'] {
+    const marker = markerCall(d)
+    if (marker === null) return null
+    const callee = marker.init.callee
+    const name = callee.type === 'Identifier' ? callee.name : callee.object.name
+
+    return within.some((stmts) => bodyNames(stmts).has(name)) ? null : marker.kind
+  }
+
   /**
    * Enter a body: declare everything it binds before any of it runs, as JS
    * does. A function above `let count = state(0)` reads the state, and one
@@ -1191,6 +1218,10 @@ function plainPass(
         const kind = markerCall(d)?.kind
         if (kind) declareBinding(d.id.name, { kind })
       }
+    }
+    for (const { d } of varStates.size > 0 ? hoistedVars(stmts) : []) {
+      const state = varStates.get(d.id.name)
+      if (state) declareBinding(d.id.name, { kind: state.kind })
     }
     for (const n of below) ahead.set(`${scopes.length - 1}:${n}`, { depth: funcDepth, usedAt: null })
   }
@@ -1272,6 +1303,7 @@ function plainPass(
         (t) =>
           t.type === 'FunctionDeclaration' ||
           (t.type === 'VariableDeclaration' && t.kind === 'var') ||
+          hoistedVars([t]).some(({ d }) => varStates.has(d.id.name)) ||
           (usedAbove.get(t.start) ?? s.start) < s.start,
       )
       if (bad) {
@@ -1523,6 +1555,7 @@ function plainPass(
   function walkVariableDeclaration(stmt: N, inForHead = false): void {
     const decls: N[] = stmt.declarations ?? []
     let allMarkers = decls.length > 0
+    const staysVar = stmt.kind === 'var' && decls.some((d) => varStates.get(d.id?.name)?.stays)
     const names = new Set<string>()
     collectDeclaredNames(stmt, names)
     noteUsedAbove(stmt, names)
@@ -1584,6 +1617,8 @@ function plainPass(
       }
 
       allMarkers = false
+      // `var n` beside `var n = state(0)` declares nothing new.
+      if (!d.init && stmt.kind === 'var' && varStates.has(d.id?.name)) continue
 
       // Body-level `const { a, b } = props` inside a component → live reads.
       const fnInfo = fnStack[fnStack.length - 1]
@@ -1627,8 +1662,9 @@ function plainPass(
 
     // `let x = state(0)` → `const` (the binding is never reassigned in the
     // OUTPUT — writes went through `.set`). Only when every declarator was a
-    // marker, so a mixed `let a = state(0), b = 1` keeps `let` for `b`.
-    if (allMarkers && stmt.kind !== 'const') {
+    // marker, so a mixed `let a = state(0), b = 1` keeps `let` for `b`. A `var`
+    // that is read outside its block, or stands twice, stays one.
+    if (allMarkers && stmt.kind !== 'const' && !staysVar) {
       const kindEnd = stmt.start + stmt.kind.length
       ms.overwrite(stmt.start, kindEnd, 'const')
     }
@@ -1650,7 +1686,10 @@ function plainPass(
     if (cls.superClass) walkExpr(cls.superClass, true)
     for (const el of cls.body?.body ?? []) {
       if (el.type === 'StaticBlock') {
+        const outerVars = varStates
+        findVarStates(el.body)
         walkBody(el.body)
+        varStates = outerVars
         continue
       }
       walkDecorators(el)
@@ -2296,6 +2335,7 @@ function plainPass(
   }
 
   // ── Run ───────────────────────────────────────────────────────────────────
+  findVarStates(program.body)
   enterBody(program.body)
   for (const stmt of program.body as N[]) walkStmt(stmt)
 

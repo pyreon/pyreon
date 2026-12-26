@@ -2789,6 +2789,18 @@ const geometry = () => props.shape
     }),
   },
   {
+    // One `var` name that is a state in one block and something else in the same
+    // function (`findVarStates` in plain.ts, `find_var_states` in plain.rs).
+    pattern: /is declared with `var` here, and as something else in the same function/,
+    diagnose: () => ({
+      cause:
+        'A `var` belongs to the whole function, whatever block it stands in. So `if (open) { var n = state(1) }` is a state in the whole function, but only when that is all `n` is there. Here the function has another `n`: a parameter, a function, a loop variable, or a `var` with another kind of value. The state stays in its block, and everywhere else `n` is that other value.',
+      fix: 'Declare the state with `let`, and give it a name of its own.',
+      fixCode:
+        "// `n` is the parameter outside the block, and a state inside it:\nfunction setup(n) { if (n > 1) { var n = state(1) } … }\n\n// two names:\nfunction setup(n) { if (n > 1) { let count = state(1) } … }",
+    }),
+  },
+  {
     // Plain Mode could not turn a destructured prop into a live `props.x`
     // read, so it kept the pattern as written (`keptMessage` in plain.ts and
     // plain.rs). One warning, one reason in front of it, one fix behind it.
