@@ -84,6 +84,16 @@ describe('control-flow components with no native lowering', () => {
     }
   })
 
+  it('says it for a Plain Mode tag that is a prop, which compiles like <Dynamic>', () => {
+    const PLAIN = `import { state } from '@pyreon/core/plain'
+import { Stack } from '@pyreon/primitives'
+export function C({ Row }) { return <Stack><Row label="x" /></Stack> }`
+    for (const target of ['swift', 'kotlin'] as const) {
+      const hit = warns(PLAIN, target).find((w) => w.startsWith('A JSX tag that is a prop or state has NO native lowering'))
+      expect(hit, target).toContain('branch explicitly with `<Show>`')
+    }
+  })
+
   it('does NOT warn for the four that lower', () => {
     expect(warns(SHOW).filter((w) => w.includes('NO native lowering'))).toEqual([])
   })

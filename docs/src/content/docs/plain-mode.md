@@ -62,11 +62,26 @@ Classic `signal()` code keeps working unchanged in a plain project — the pre-p
 | `count += n` · `count++` · `count \|\|= x` | `.set(...)` forms with exact JS value semantics (postfix returns the old value) |
 | `const d = derived(count * 2)` | `const d = computed(() => (count() * 2))` |
 | `effect(() => { ... })` | `effect` with **total tracking** (below) |
-| `function C({ name, size = 'm' })` | `(props)` with live `props.name` / `(props.size ?? 'm')` reads |
+| `function C({ name, size = 'm' })` | `(props)` with live `props.name` / `(props.size ?? 'm')` reads ([defaults](#defaults-of-props)) |
 | `function C({ user: { name } })` | live `props.user.name` |
 | `function C({ label, ...rest })` | `const rest = splitProps(props, ['label'])[1]` — `{...rest}` stays reactive |
+| `<Tag>`, `<ui.Row>`, where `Tag` or `ui` is a prop or state | a live tag: another component or element name renders in its place |
 | `[a, b] = [b, a]` | each target written through its signal, with exact JS destructuring semantics |
 | `if (loading) return <Spinner/>` in a component | the statement tail becomes a returned accessor — the branch re-evaluates |
+
+## Defaults of props
+
+A default gives the value JavaScript gives it, and what it reads stays live:
+
+```tsx
+function Field({ id = createId(), label = t('field'), items = [], icon = <Star /> }) { … }
+```
+
+- `id` is made once for each `Field` that is called without one. Every read gets the same value, so a label and its input can share it.
+- `label` follows the locale that `t` reads, like a `derived` value does.
+- `items` is one array for each `Field`: what you push into it is there in the next read.
+- `icon` is made for each place that reads it, because an element has one place in the page.
+- `null` counts as not given: `<Field label={null} />` shows the default. In JavaScript it stays `null`. The rule is the same on the web, in Swift and in Kotlin.
 
 ## Deep state
 
@@ -150,6 +165,7 @@ All three compile to the bare signal — no wrapper, no copy. `signalOf(x)` stay
 - **Compound assignment / `++` on a deep-state binding** (`user += 1`) — mutate a property or assign a full value.
 - **`for (x of …)` heads writing state** — use a local loop variable and assign once.
 - **Rest inside a nested props pattern, computed props keys, and a default on a nested props object** — they have no live form; take `props` and read directly.
+- **A default with `await`, or one that reads a name declared after it** (`{ a = b, b }`): the destructuring stays as you wrote it, so its props are read once.
 - **Assigning to `derived`, to props, or to imported state** (directly or through destructuring).
 
 These are compiler warnings, printed in the Vite terminal. The

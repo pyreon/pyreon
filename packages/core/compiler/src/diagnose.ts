@@ -2751,6 +2751,16 @@ const geometry = () => props.shape
     }),
   },
   {
+    // `<Tag />` in Plain Mode where `Tag` is a prop or state (`_tag` in core).
+    pattern: /A JSX tag that is a prop or state has no value/,
+    diagnose: () => ({
+      cause:
+        'In Plain Mode a JSX tag can be a prop or state (`function Box({ as: Tag }) { return <Tag /> }`). When this one was rendered, it held `undefined`, `null` or an empty string: the parent did not pass the prop, or the state is filled later. The tag renders nothing until it gets a value.',
+      fix: "Give the prop a default (`{ as: Tag = 'div' }`), or the state a first value. If the tag is meant to be missing at times, say so: `{Row ? <Row /> : null}`.",
+      fixCode: "function Box({ as: Tag = 'div', ...rest }) { return <Tag {...rest} /> }",
+    }),
+  },
+  {
     // A Plain Mode signal-bridge marker the pre-pass could not lower. The
     // compiler leaves the call in place (so it throws at runtime) and warns —
     // this entry teaches the warning. `signalOf` needs a binding the pre-pass
@@ -2763,6 +2773,19 @@ const geometry = () => props.shape
       fix: "Pass the plain binding itself: `signalOf(count)`. To expose a derived value as a signal, declare it with `derived(…)` first and pass that binding. To use a library signal in plain code, adopt it once — `let theme = state.from(useStorage('theme', 'light'))` — and read/assign `theme` directly. In a call argument next to arrow siblings, pin the type with `signalOf<typeof x>(x)` if TypeScript infers `unknown`.",
       fixCode:
         "let count = state(0)\nconst doubled = derived(count * 2)\nuseAutosave(signalOf(count))\nregister(signalOf(doubled))\n\nlet theme = state.from(useStorage('theme', 'light'))",
+    }),
+  },
+  {
+    // Plain Mode could not turn a destructured prop into a live `props.x`
+    // read, so it kept the pattern as written (`keptMessage` in plain.ts and
+    // plain.rs). One warning, one reason in front of it, one fix behind it.
+    pattern: /props destructuring kept, read once, not live/,
+    diagnose: () => ({
+      cause:
+        "Plain Mode turns a destructured prop into a live read of `props.x`. Here that would give another value than JavaScript does, so the component keeps its destructuring as written: it works, but its props are read once, when the component is called, and do not follow the parent. The start of the warning names the reason: the prop (or the rest) is assigned, a `var` declares its name again, a name that its default reads means something else where the prop is read, its default is awaited, the default of another parameter reads it, or its default reads a name that is not initialized yet. In the last case JavaScript throws `Cannot access 'x' before initialization` when the prop is missing, and so does the component.",
+      fix: 'Do what the end of the warning says: change a local copy instead of the prop, rename the `var` or the inner binding, await in a statement of its own, read the prop in the body, or declare the name before the default that reads it. Or take `props` whole and read `props.x` where you need it: that is always live.',
+      fixCode:
+        "// `b` is read before it is initialized:\nfunction Field({ a = b, b }) { … }\n// declare it before the default that reads it:\nfunction Field({ b, a = b }) { … }\n\n// `open` is written:\nfunction Panel({ open }) { open = false; … }\n// keep a state of its own:\nfunction Panel(props) { let open = state(props.open); … }",
     }),
   },
   {

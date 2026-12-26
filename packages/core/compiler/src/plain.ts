@@ -25,13 +25,14 @@
  *   3. every WRITE → `.set(...)`: `count = v` → `count.set(v)`,
  *      `count += v` → `count.set(count() + (v))`, `count++` → `count.set(count() + 1)`
  *   4. `const d = derived(expr)` → `const d = computed(() => (expr))`
- *   5. `effect(fn)` → reactivity `effect(fn)` with TOTAL tracking: state the
- *      callback mentions only conditionally (a branch, after an `await`, inside
- *      a nested function) is subscribed via a hoisted prologue read, so a
- *      branch flip or a post-await read can never silently lose its subscription.
+ *   5. `effect(fn)` → reactivity `effect(fn)` with TOTAL tracking: state and
+ *      props the callback reads only conditionally (a branch, after an `await`)
+ *      are subscribed via a hoisted prologue read, so a branch flip or a
+ *      post-await read can never silently lose its subscription.
  *   6. component props destructuring — `function C({ name })` → `(props)` with
  *      body reads rewritten to `props.name`, preserving reactivity through the
  *      existing `_rp` machinery. Also `const { name } = props` in a component body.
+ *      A default that is more than a read is bound once in the component.
  *   7. a component-body `if (<reactive>) return <jsx>` early return wraps the
  *      statement tail in `return () => { ... }` so the branch re-evaluates.
  *
@@ -50,7 +51,7 @@
  */
 import MagicString, { type SourceMap } from 'magic-string'
 import { parseSync } from 'oxc-parser'
-import { collectPatternNames, FUNCTION_NODE_TYPES, someNode, unwrapTypeLayers } from './ast'
+import { collectPatternNames, FUNCTION_NODE_TYPES, isComponentTag, someNode, unwrapTypeLayers } from './ast'
 import type { CompilerWarning } from './jsx'
 
 // oxc-parser's ESTree output is consumed untyped, matching jsx.ts.
@@ -84,8 +85,13 @@ export interface PlainOptions {
   force?: boolean | undefined
   /**
    * The target is Swift or Kotlin (PMTC), not JavaScript. Whatever the pass
-   * does differently there asks this one option: no tracking prologue, because
-   * SwiftUI and Compose are told what an effect depends on by the names in it.
+   * does differently there asks this one option:
+   * - no tracking prologue, because SwiftUI and Compose are told what an effect
+   *   depends on by the names in it;
+   * - every props default is written where the prop is read, also the ones that
+   *   are bound otherwise (`bindDefault`), because a Swift or Kotlin value has no
+   *   identity to keep, and an empty list or a closure takes its type from the
+   *   prop it stands in for.
    */
   native?: boolean | undefined
 }
@@ -145,8 +151,8 @@ type BindingKind =
       propsVar: string
       key: string
       defaultText: string | null
-      /** What its default reads itself, as a tracking prologue writes it (`count()`, `props.label`). */
-      defaultTracks: Set<string>
+      /** What its default reads itself. */
+      defaultTracks: Set<Tracked>
       /** Start of the props pattern that declared it (its identity across passes). */
       owner: number
       /** Where \`propsVar\` resolved when the pattern was declared (-1: the pattern's own, synthetic parameter). */
@@ -159,11 +165,16 @@ type BindingKind =
       defaultReads: DefaultRead[]
     }
 
+type PropBinding = Extract<BindingKind, { kind: 'prop' }>
+
+/** A read as a tracking prologue writes it (`count()`, `props.label`), or a prop that stands for what its default reads. */
+type Tracked = string | PropBinding
+
 interface TrackFrame {
   /** What every run reads (sync, top level, before an `await`), as rewritten: `count()`, `props.label`, `user().name` with each step on the way to it. */
   certain: Set<string>
   /** What a run may not reach: under a condition, after an exit or an `await`. */
-  gated: Set<string>
+  gated: Set<Tracked>
   /** The steps on the way to a gated path: `user()` for `user().name`. */
   within: Set<string>
   /** Function nesting depth at which the frame was opened. */
@@ -178,6 +189,109 @@ interface TrackFrame {
    *  or null for an expression-bodied arrow (wrapped instead). */
   prologueAt: number | null
   exprBody: { start: number; end: number } | null
+}
+
+const ELEMENTS: ReadonlySet<string> = new Set(['JSXElement', 'JSXFragment'])
+const AWAIT: ReadonlySet<string> = new Set(['AwaitExpression'])
+
+/** What does something when it is evaluated, beyond giving a value. */
+const RUNS_CODE: ReadonlySet<string> = new Set([
+  'CallExpression',
+  'NewExpression',
+  'TaggedTemplateExpression',
+  'ImportExpression',
+  'AssignmentExpression',
+  'UpdateExpression',
+])
+
+/** Is a node of `types` evaluated with `root`? What a function in it holds runs later. */
+const evaluates = (root: N, types: ReadonlySet<string>): boolean =>
+  someNode(root, (n) => types.has(n.type) || (FUNCTION_NODE_TYPES.has(n.type) ? false : undefined))
+
+/** A literal, a name, a member, or an operator or template over them: evaluated again, it gives the same and does nothing. */
+function onlyReads(node: N): boolean {
+  const n = unwrapTypeLayers(node)
+  switch (n?.type) {
+    case 'Literal':
+      return !n.regex
+    case 'Identifier':
+      return n.name !== 'arguments'
+    case 'MetaProperty':
+      return n.meta.name === 'import'
+    case 'TemplateLiteral':
+      return n.expressions.every(onlyReads)
+    case 'UnaryExpression':
+      return n.operator !== 'delete' && onlyReads(n.argument)
+    case 'BinaryExpression':
+    case 'LogicalExpression':
+      return onlyReads(n.left) && onlyReads(n.right)
+    case 'ConditionalExpression':
+      return onlyReads(n.test) && onlyReads(n.consequent) && onlyReads(n.alternate)
+    case 'MemberExpression':
+      return onlyReads(n.object) && (!n.computed || onlyReads(n.property))
+    case 'ChainExpression':
+      return onlyReads(n.expression)
+    default:
+      return false
+  }
+}
+
+/** A function, or an array or object of literals and functions: it can be made before anybody asks for it. */
+function isReadyMade(node: N): boolean {
+  const n = unwrapTypeLayers(node)
+  switch (n?.type) {
+    case 'Literal':
+    case 'ArrowFunctionExpression':
+    case 'FunctionExpression':
+      return true
+    case 'ArrayExpression':
+      return n.elements.every(isReadyMade)
+    case 'ObjectExpression':
+      return n.properties.every((p: N) => p.type === 'Property' && !p.computed && isReadyMade(p.value))
+    default:
+      return false
+  }
+}
+
+/**
+ * The functions and names a default only holds: itself, or in an array, an
+ * object, an element (also as its tag) or a branch of it. Evaluating the
+ * default does not run them. Anything else on the way (a call, a member, an operator, a template, a
+ * spread) may, so what is not found here counts as run.
+ */
+function heldBy(node: N, into = new Set<N>()): Set<N> {
+  const n = unwrapTypeLayers(node)
+  const hold = (parts: N[]): void => parts.forEach((part) => heldBy(part, into))
+  switch (n?.type) {
+    case 'Identifier':
+    case 'JSXIdentifier':
+    case 'ArrowFunctionExpression':
+    case 'FunctionExpression':
+      into.add(n)
+      break
+    case 'ArrayExpression':
+      hold(n.elements)
+      break
+    case 'ObjectExpression':
+      hold(n.properties.map((p: N) => p.value))
+      break
+    case 'ConditionalExpression':
+      hold([n.consequent, n.alternate])
+      break
+    case 'LogicalExpression':
+      hold([n.left, n.right])
+      break
+    case 'JSXElement':
+      hold([n.openingElement.name, ...n.openingElement.attributes.map((a: N) => a.value), ...n.children])
+      break
+    case 'JSXFragment':
+      hold(n.children)
+      break
+    case 'JSXExpressionContainer':
+      heldBy(n.expression, into)
+  }
+
+  return into
 }
 
 export function transformPlain(
@@ -389,9 +503,13 @@ function plainPass(
       read += step
     }
     if (certain) frame.certain.add(read)
-    // The default of a prop goes in by what it reads itself, never as written:
-    // the prologue calls nothing. (Read for certain, it follows on its own.)
-    else for (const r of [read, ...(b?.kind === 'prop' ? b.defaultTracks : [])]) frame.gated.add(r)
+    else {
+      frame.gated.add(read)
+      // The default of a prop goes in by what it reads itself, never as
+      // written: the prologue calls nothing. (Read for certain, it follows on
+      // its own.) It may not be rendered yet, so the prop stands for it.
+      if (b?.kind === 'prop') frame.gated.add(b)
+    }
   }
 
   /**
@@ -443,27 +561,39 @@ function plainPass(
   /** The warning for a props pattern kept as written: why, what it costs, how to avoid it. */
   const keptMessage = (why: string, fix: string): string => `${why}: props destructuring kept, read once, not live. ${fix}.`
   /**
-   * While a props default is rendered: the names it reads from outside itself,
-   * and the names not yet initialized where JS evaluates it (`tdz`).
+   * While a props default is rendered: the names it reads from outside itself
+   * (`used`: what they hold may run now; `later`: only once it runs), and the
+   * names not yet initialized where JS evaluates it (`tdz`).
    */
-  let defaultSink: { reads: DefaultRead[]; depth: number; tdz: Set<string>; lazy: number; owner: number } | null = null
+  let defaultSink: {
+    reads: DefaultRead[]
+    used: Set<string>
+    later: Set<string>
+    depth: number
+    tdz: Set<string>
+    held: Set<N>
+    lazy: number
+    owner: number
+  } | null = null
   /** Open functions that run later: a read inside one is deferred. */
   let lazy = 0
-  /** Open calls, \`new\` and tags of the default being rendered: a function in one may run now. */
-  let calls = 0
-  const noteDefaultRead = (name: string): void => {
+  const keepUninitialized = (owner: number, name: string): void =>
+    keepPropsLocal(owner, `\`${name}\` is read before it is initialized`, 'Declare it before that default')
+  const noteDefaultRead = (node: N): void => {
+    const name: string = node.name
+    if (laterParamsOf.size > 0) noteLaterParamRead(name)
     if (defaultSink === null) return
+    const index = scopeIndexOf(name)
+    if (index >= defaultSink.depth) return
+    const { reads, later, tdz, held, owner } = defaultSink
     // A read of a later parameter, or of the pattern's own or a later key or
     // rest, that may run while the default is evaluated (not inside a
     // function that runs later): a TDZ error in JS when the prop is missing.
     // Pasted at a read site it would read the initialized binding, so the
     // pattern is kept and still throws.
-    if (defaultSink.lazy === lazy && defaultSink.tdz.has(name)) {
-      keepPropsLocal(defaultSink.owner, `\`${name}\` is read before it is initialized`, 'Declare it before that default')
-    }
-    const index = scopeIndexOf(name)
-    if (index >= defaultSink.depth) return
-    const reads = defaultSink.reads
+    const now = defaultSink.lazy === lazy
+    if (now && tdz.has(name)) keepUninitialized(owner, name)
+    ;(now && !held.has(node) ? defaultSink.used : later).add(name)
     const add = (n: string, i: number): void => {
       if (!reads.some((r) => r.name === n && r.index === i)) reads.push({ name: n, index: i })
     }
@@ -476,6 +606,17 @@ function plainPass(
       for (const r of b.defaultReads) add(r.name, r.index)
     } else {
       add(name, index)
+    }
+  }
+  /** The props patterns whose later parameters are being walked. */
+  const laterParamsOf = new Set<number>()
+  /** The rest and the bound defaults of a pattern are declared in the body, where the default of a later parameter cannot read them. */
+  const noteLaterParamRead = (name: string): void => {
+    const b = lookup(name)
+    const inBody = b?.kind === 'prop' ? defaultPrefix !== null && b.defaultText?.includes(defaultPrefix) : true
+    const owner = b?.kind === 'prop' ? b.owner : restOwners.get(`${scopeIndexOf(name)}:${name}`)
+    if (inBody && owner !== undefined && laterParamsOf.has(owner)) {
+      keepPropsLocal(owner, `\`${name}\` is read in the default of another parameter`, 'Read it in the body')
     }
   }
   /**
@@ -496,8 +637,19 @@ function plainPass(
 
     return `(${access} ?? ${b.defaultText})`
   }
+  /** What the read `node` becomes where it cannot be edited in place; null for a name that stays. */
+  const readText = (node: N): string | null => {
+    const name: string = node.name
+    noteDefaultRead(node)
+    const b = lookup(name)
+    if (!b || b.kind === 'shadow') return null
+    const read = b.kind === 'prop' ? propText(name, b) : `${name}()`
+    recordRead(name)
+
+    return read
+  }
   const rewriteRead = (node: N): void => {
-    noteDefaultRead(node.name)
+    noteDefaultRead(node)
     const b = lookup(node.name)
     if (!b) return
     const tmp = readOverride !== null && funcDepth === readOverrideDepth ? readOverride.get(node.name) : undefined
@@ -683,47 +835,121 @@ function plainPass(
     splitPropsUsed = true
     return `${splitPropsName}(${propsVar}, [${pattern.topKeys.map((k) => `'${k}'`).join(', ')}])[1]`
   }
-  /** `pending`: the pattern's names and the later parameters' (each key leaves it once its default is behind it). */
-  const declarePropsPattern = (pattern: PropsPattern, propsVar: string, owner: number, pending: Set<string>): void => {
-    const defaulted: Array<{ binding: Extract<BindingKind, { kind: 'prop' }>; node: N; tdz: Set<string> }> = []
+  let defaultPrefix: string | null = null
+  let defaultCount = 0
+  const defaultName = (): string => {
+    if (defaultPrefix === null) {
+      defaultPrefix = '__default'
+      while (code.includes(defaultPrefix)) defaultPrefix += '_'
+    }
+
+    return `${defaultPrefix}${defaultCount++}`
+  }
+  interface BoundDefault {
+    /** What a read of the prop falls back to. */
+    read: string
+    /** Its declarator is `${name} = ${open}${default}${close}`. */
+    name: string
+    open: string
+    close: string
+    /** It holds code that JS runs when the component is called. */
+    runs: boolean
+  }
+  /**
+   * How a default is bound that is more than a read, so that every read of the
+   * prop gets the one value JS gives it. It follows what it reads. A default
+   * that holds an element makes one for each read: an element has one place in
+   * the page.
+   */
+  const bindDefault = (node: N): BoundDefault => {
+    const name = defaultName()
+    const read = `${name}()`
+    if (isReadyMade(node)) return { name, read: name, open: '', close: '', runs: false }
+    if (evaluates(node, ELEMENTS)) return { name, read, open: '() => (', close: ')', runs: false }
+    used.derived = true
+
+    return { name, read, open: `${emitNames.derived}(() => (`, close: '))', runs: evaluates(node, RUNS_CODE) }
+  }
+  /**
+   * Declare a props pattern whose names become reads of `propsVar`. Returns the
+   * statements that take its place in the component: the declaration of its
+   * rest and its bound defaults, and one for each default whose code runs now.
+   * `pending`: the pattern's names and the later parameters' (each key leaves it
+   * once its default is behind it). `bodyStmts`: the body those statements are
+   * put into, when the pattern is a parameter.
+   */
+  const declarePropsPattern = (pattern: PropsPattern, propsVar: string, owner: number, pending: Set<string>, bodyStmts: N[]): string[] => {
+    const defaulted: Array<{ local: string; binding: PropBinding; node: N; bound: BoundDefault | null; tdz: Set<string> }> = []
     for (const entry of pattern.entries) {
+      const node = entry.defaultNode
+      const bound = node && !options.native && !onlyReads(node) ? bindDefault(node) : null
       const binding = {
         kind: 'prop' as const,
         propsVar,
         key: entry.key,
-        defaultText: entry.defaultText,
-        defaultTracks: new Set<string>(),
+        defaultText: bound?.read ?? entry.defaultText,
+        defaultTracks: new Set<Tracked>(),
         owner,
         propsIndex: scopeIndexOf(propsVar),
         defaultReads: [] as DefaultRead[],
       }
       declareBinding(entry.local, binding)
-      if (entry.defaultNode) defaulted.push({ binding, node: entry.defaultNode, tdz: new Set(pending) })
+      if (node) defaulted.push({ local: entry.local, binding, node, bound, tdz: new Set(pending) })
       pending.delete(entry.local)
     }
+    const declared: string[] = []
+    const running: string[] = []
     if (pattern.rest !== null) {
       declareBinding(pattern.rest, { kind: 'shadow' })
       restOwners.set(`${scopes.length - 1}:${pattern.rest}`, owner)
+      declared.push(`${pattern.rest} = ${restInit(propsVar, pattern)}`)
     }
+    const inBody = bodyNames(bodyStmts)
+    for (const stmt of bodyStmts) collectDeclaredNames(stmt, inBody)
     // A default is an expression like any other, so its reads are rewritten
-    // (law 1) — with every prop of the pattern in scope, as JS has them. It is
-    // re-emitted at each read site (`(props.k ?? (default))`), so it is
-    // rewritten on a scratch copy rather than in place.
-    for (const { binding, node, tdz } of defaulted) {
+    // (law 1), with every prop of the pattern in scope, as JS has them, on a
+    // scratch copy. The ones a read repeats (`(props.k ?? (default))`) come
+    // first: a bound function may read a prop that is declared after it.
+    const laterOf = new Map<string, Set<string>>()
+    const ran: Array<{ tdz: Set<string>; now: Set<string> }> = []
+    for (const { local, binding, node, bound, tdz } of [...defaulted.filter((d) => !d.bound), ...defaulted.filter((d) => d.bound)]) {
       const saved = defaultSink
-      const savedCalls = calls
       const reads: DefaultRead[] = []
-      defaultSink = { reads, depth: scopes.length, tdz, lazy, owner }
-      calls = 0
+      const now = new Set<string>()
+      const later = new Set<string>()
+      defaultSink = { reads, used: now, later, depth: scopes.length, tdz, held: heldBy(node), lazy, owner }
       openFrame(funcDepth, null, null)
       condDepth++
-      binding.defaultText = `(${rewrittenText(node)})`
+      const text = rewrittenText(node)
       condDepth--
-      binding.defaultTracks = new Set(unreached(trackStack.pop()!))
-      binding.defaultReads = reads
+      binding.defaultTracks = trackStack.pop()!.gated
       defaultSink = saved
-      calls = savedCalls
+      ran.push({ tdz, now })
+      laterOf.set(local, later)
+      if (!bound) {
+        binding.defaultText = `(${text})`
+        binding.defaultReads = reads
+      } else {
+        const moved = reads.find((r) => inBody.has(r.name))?.name
+        if (moved !== undefined) keepPropsLocal(owner, `\`${moved}\` is re-bound where \`${local}\` is read`, `Rename that inner \`${moved}\``)
+        if (evaluates(node, AWAIT)) keepPropsLocal(owner, `the default of \`${local}\` is awaited`, 'Await the value in a statement of its own')
+        declared.push(`${bound.name} = ${bound.open}${text}${bound.close}`)
+        // A nested prop has its default made at the first read: its parent may still be missing.
+        if (bound.runs && !binding.key.includes('.')) running.push(`'${binding.key}' in ${propsVar} || ${bound.read}`)
+      }
     }
+    // `{ f = () => b, a = f() }, b`: a default that uses `f` may run what `f`
+    // holds, and so on through what that reads (`now` grows on the way).
+    for (const { tdz, now } of ran) {
+      for (const name of now) {
+        for (const read of laterOf.get(name) ?? []) {
+          if (tdz.has(read)) keepUninitialized(owner, read)
+          now.add(read)
+        }
+      }
+    }
+
+    return declared.length > 0 ? [`const ${declared.join(', ')}`, ...running] : []
   }
   /**
    * Why a props pattern cannot be replaced by `props.x` reads, before its body
@@ -783,10 +1009,9 @@ function plainPass(
 
     // Parameter decorators run where the function is DEFINED, outside its scope.
     for (const p of fn.params ?? []) walkDecorators(p)
-    // A function at any depth in the callee or an argument of a call, \`new\`
-    // or tag may be called there and then (an IIFE, \`[1].map(() => b)\`);
-    // any other one runs later (a closure that is the default value).
-    const deferred = calls > 0 ? 0 : 1
+    // A function that a default only holds runs later; any other one in it may
+    // be called there and then (an IIFE, \`[1].map(() => b)\`).
+    const deferred = defaultSink?.held.has(fn) ? 1 : 0
     lazy += deferred
     funcDepth++
     scopes.push(new Map())
@@ -843,13 +1068,12 @@ function plainPass(
           ms.overwrite(p0.start, annStart ?? p0.end, pv)
           // Declared, so a pasted read that it would re-bind is seen (`propText`).
           declareBinding(pv, { kind: 'shadow' })
-          declarePropsPattern(simple, pv, p0.start, names)
-          if (simple.rest !== null) {
-            const decl = `const ${simple.rest} = ${restInit(propsVar, simple)};`
+          const setup = declarePropsPattern(simple, pv, p0.start, names, bodyStmts).join('; ')
+          if (setup !== '') {
             if (body?.type === 'BlockStatement') {
-              ms.appendRight(body.start + 1, ` ${decl}`)
+              ms.appendRight(body.start + 1, ` ${setup};`)
             } else if (body) {
-              ms.appendRight(body.start, `{ ${decl} return (`)
+              ms.appendRight(body.start, `{ ${setup}; return (`)
               ms.appendLeft(body.end, ') }')
             }
           }
@@ -862,10 +1086,12 @@ function plainPass(
         walkParamDefaults(p0)
         declarePatternAsShadow(p0)
       }
+      laterParamsOf.add(p0.start)
       for (const other of params.slice(1)) {
         walkParamDefaults(other)
         declarePatternAsShadow(other)
       }
+      laterParamsOf.delete(p0.start)
     } else {
       for (const p of params) {
         walkParamDefaults(p)
@@ -1081,7 +1307,7 @@ function plainPass(
       case 'ForStatement': {
         scopes.push(new Map())
         if (stmt.init) {
-          if (stmt.init.type === 'VariableDeclaration') walkVariableDeclaration(stmt.init)
+          if (stmt.init.type === 'VariableDeclaration') walkVariableDeclaration(stmt.init, true)
           else walkExpr(stmt.init, false)
         }
         if (stmt.test) walkExpr(stmt.test, true)
@@ -1208,7 +1434,7 @@ function plainPass(
     }
   }
 
-  function walkVariableDeclaration(stmt: N): void {
+  function walkVariableDeclaration(stmt: N, inForHead = false): void {
     const decls: N[] = stmt.declarations ?? []
     let allMarkers = decls.length > 0
 
@@ -1313,15 +1539,14 @@ function plainPass(
         if (simple !== 'complex' && keptReason !== undefined) {
           warnPropsKept(d.id.start, keptReason)
         } else if (simple !== 'complex') {
-          // Up to the declaration, so that the statement keeps its own `;`: the next line may start with `(` or `[`.
-          if (simple.rest !== null) {
-            ms.overwrite(stmt.start, d.end, `const ${simple.rest} = ${restInit(fnInfo.propsVar, simple)}`)
-          } else {
-            ms.remove(stmt.start, d.end)
-          }
           const names = new Set<string>()
           collectPatternNames(d.id, names)
-          declarePropsPattern(simple, fnInfo.propsVar, d.id.start, names)
+          const setup = declarePropsPattern(simple, fnInfo.propsVar, d.id.start, names, [])
+          // A `for` head has room for the declaration alone.
+          const text = inForHead ? (setup[0] ?? '') : setup.join('; ')
+          // Up to the declaration, so that the statement keeps its own `;`: the next line may start with `(` or `[`.
+          if (text === '') ms.remove(stmt.start, d.end)
+          else ms.overwrite(stmt.start, d.end, text)
           continue
         } else {
           warn(
@@ -1384,7 +1609,12 @@ function plainPass(
     trackStack.push({ certain: new Set(), gated: new Set(), within: new Set(), funcDepth: depth, jsxDepth, scopeDepth: scopes.length, prologueAt, exprBody })
   }
   /** The reads a run may miss. */
-  const unreached = (frame: TrackFrame): string[] => [...frame.gated].filter((r) => !frame.certain.has(r) && !frame.within.has(r))
+  const unreached = (frame: TrackFrame): string[] => {
+    const reads = new Set(frame.gated)
+    for (const read of reads) if (typeof read !== 'string') read.defaultTracks.forEach((r) => reads.add(r))
+
+    return [...reads].filter((read) => typeof read === 'string' && !frame.certain.has(read) && !frame.within.has(read)) as string[]
+  }
 
   function walkTrackedCallback(fn: N): void {
     const body = fn.body
@@ -1420,13 +1650,6 @@ function plainPass(
 
   // ── Expressions ───────────────────────────────────────────────────────────
 
-  function walkExpr(node: N, valueUsed: boolean): void {
-    const type = node?.type
-    const call = +(type === 'CallExpression' || type === 'NewExpression' || type === 'TaggedTemplateExpression')
-    calls += call
-    walkNode(node, valueUsed)
-    calls -= call
-  }
   /** `recorded`: the path as a whole is, so its steps are not recorded on their own. */
   function walkMember(node: N, recorded: boolean): void {
     const saved = inPath
@@ -1435,7 +1658,7 @@ function plainPass(
     inPath = saved
     if (node.computed && node.property) walkExpr(node.property, true)
   }
-  function walkNode(node: N, valueUsed: boolean): void {
+  function walkExpr(node: N, valueUsed: boolean): void {
     if (!node || typeof node.type !== 'string') return
     switch (node.type) {
       case 'Identifier':
@@ -1495,15 +1718,8 @@ function plainPass(
           }
           if (p.shorthand && p.value?.type === 'Identifier') {
             // `{ count }` — appending `()` in place would be invalid: expand.
-            noteDefaultRead(p.value.name)
-            const b = lookup(p.value.name)
-            if (b && (b.kind === 'state' || b.kind === 'store' || b.kind === 'derived' || b.kind === 'imported-state')) {
-              ms.appendLeft(p.value.end, `: ${p.value.name}()`)
-              recordRead(p.value.name)
-            } else if (b?.kind === 'prop') {
-              ms.appendLeft(p.value.end, `: ${propText(p.value.name, b)}`)
-              recordRead(p.value.name)
-            }
+            const read = readText(p.value)
+            if (read !== null) ms.appendLeft(p.value.end, `: ${read}`)
           } else if (p.value) {
             if (p.value.type === 'FunctionExpression' || p.value.type === 'ArrowFunctionExpression') {
               walkFunction(p.value, null)
@@ -1638,9 +1854,11 @@ function plainPass(
       case 'JSXElement':
       case 'JSXFragment':
         jsxDepth++
+        if (node.type === 'JSXElement') walkJsxTag(node)
         walkJsxOpening(node.openingElement)
         for (const c of node.children ?? []) walkJsxChild(c)
         jsxDepth--
+
         return
       case 'JSXExpressionContainer':
         walkExpr(node.expression, true)
@@ -1649,6 +1867,26 @@ function plainPass(
         if (node.type.startsWith('TS')) return
         return
     }
+  }
+
+  let tagUsed = false
+  const tagName = moduleScopeNames.has('__plainTag') ? '__plainTag$' : '__plainTag'
+  /**
+   * A tag that names a prop or state is a read of it: `<Tag>` renders through
+   * `_tag` of `@pyreon/core`, which gets that read, so what it renders follows it.
+   * The read stands behind every attribute: a spread cannot choose the tag.
+   */
+  function walkJsxTag(el: N): void {
+    const { name, typeArguments, attributes } = el.openingElement
+    let root = name
+    while (root.type === 'JSXMemberExpression') root = root.object
+    if (root.type !== 'JSXIdentifier' || (root === name && !isComponentTag(root.name))) return
+    const read = readText(root)
+    if (read === null) return
+    tagUsed = true
+    ms.overwrite(name.start, name.end, tagName)
+    if (el.closingElement) ms.overwrite(el.closingElement.name.start, el.closingElement.name.end, tagName)
+    ms.appendLeft((attributes.at(-1) ?? typeArguments ?? name).end, ` _tag={${read}${code.slice(root.end, name.end)}}`)
   }
 
   function walkJsxOpening(opening: N): void {
@@ -2021,11 +2259,15 @@ function plainPass(
   if (used.store && !(emitNames.store === 'createStore' && reactivityImported.has('createStore'))) {
     needed.push(emitNames.store === 'createStore' ? 'createStore' : `createStore as ${emitNames.store}`)
   }
-  if (splitPropsUsed) {
-    // `splitProps` lives in `@pyreon/core` (a plain module already depends on
-    // it via `@pyreon/core/plain`); injected under an internal alias so it can
-    // never collide with a user binding.
-    const coreImport = `import { splitProps as ${splitPropsName} } from '@pyreon/core'; `
+  const fromCore = [
+    ...(splitPropsUsed ? [`splitProps as ${splitPropsName}`] : []),
+    ...(tagUsed ? [`_tag as ${tagName}`] : []),
+  ]
+  if (fromCore.length > 0) {
+    // They live in `@pyreon/core` (a plain module already depends on it via
+    // `@pyreon/core/plain`); injected under internal aliases so they can never
+    // collide with a user binding.
+    const coreImport = `import { ${fromCore.join(', ')} } from '@pyreon/core'; `
     ms.appendLeft(stripRanges.length > 0 ? stripRanges[0]!.start : (program.body[0]?.start ?? 0), coreImport)
   }
   if (needed.length > 0) {
