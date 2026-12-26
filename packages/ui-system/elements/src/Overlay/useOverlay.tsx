@@ -588,7 +588,7 @@ const useOverlay = (props: Partial<UseOverlayProps> = {}) => {
     if (enabledHover) {
       const onTriggerEnter = () => {
         clearHoverTimeout()
-        if (readOpenOn() === 'hover' && !active()) showContent()
+        if (readOpenOn() === 'hover' && !active() && !readDisabled()) showContent()
       }
 
       const onTriggerLeave = () => {
