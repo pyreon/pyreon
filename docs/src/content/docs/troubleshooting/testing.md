@@ -166,7 +166,7 @@ Real browsers don't. happy-dom queues it on a `setTimeout`, so a stale echo from
 
 ### Spawning a JVM toolchain per check
 
-In `@pyreon/native-compiler` the cost of `kotlinc` was JVM start, not compilation. One warm compiler JVM per test run (vitest `globalSetup: src/tests/global-setup-kotlin-daemon.ts`) with stubs pre-compiled to a jar replaces per-check spawns; plain `kotlinc` remains the fallback and a parity spec locks both to identical verdicts. Scope a warm resource to the run: vitest's forks pool starts a process per test file. Check that an "invalid" probe is actually invalid (`String + Int` is legal Kotlin). Measure a toolchain's start against its work before sharding or caching.
+In `@pyreon/native-compiler` the cost of `kotlinc` was JVM start, not compilation. One warm compiler JVM per test run (vitest `globalSetup: src/tests/global-setup-kotlin-daemon.ts`) with stubs pre-compiled to a jar replaces per-check spawns; plain `kotlinc` remains the fallback and a parity spec locks both to identical verdicts. Scope a warm resource to the run: vitest's forks pool starts a process per test file. Check that an "invalid" probe is actually invalid (`String + Int` is legal Kotlin). Measure a toolchain's start against its work before sharding or caching. The Swift twin: a fresh `-module-cache-path` per `swiftc` check rebuilds Foundation's (and SwiftUI's) Clang modules every time, 1.6-3.9 s of a check whose real work takes 0.2 s; share one cache per run (`SWIFT_MODULE_CACHE_ENV`, created and removed by that globalSetup), never the user-level Clang cache. Route a new kind of check (`validateKotlinFiles` once spawned `kotlinc` per call) through the warm path too, and grep a suite's spawn log by kind before concluding where its time goes.
 
 ---
 

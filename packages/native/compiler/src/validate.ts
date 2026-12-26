@@ -19,7 +19,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { compileKotlinViaDaemon } from './kotlin-daemon'
+import { compileKotlinFilesViaDaemon, compileKotlinViaDaemon, kotlinStubsJarViaCli } from './kotlin-daemon'
 import { KOTLIN_COMPOSE_STUBS } from './kotlin-stubs'
 import { SWIFT_UI_STUBS } from './swift-stubs'
 import { execSwiftToolSync, spawnSwiftToolSync } from './swift-tool'
@@ -84,6 +84,35 @@ function processFailure(err: unknown, fallback: string): ValidationResult {
   return isTransientProcessFailure(err)
     ? { ok: false, error, transient: true }
     : { ok: false, error }
+}
+
+/**
+ * Env var naming ONE Swift module cache for every `swiftc` check of a test
+ * run. The native-compiler suite's globalSetup creates the directory, hands it
+ * to every worker through this variable and removes it when the run ends.
+ */
+export const SWIFT_MODULE_CACHE_ENV = 'PYREON_SWIFT_MODULE_CACHE'
+
+/**
+ * The `-module-cache-path` for one `swiftc` check.
+ *
+ * A check's module cache is never the user-level Clang cache: validation must
+ * not depend on (or write to) a cache outside the run, which is what keeps it
+ * hermetic and lets it run sandboxed. On its own, though, a FRESH cache per
+ * check rebuilds the Clang modules of Foundation (and SwiftUI, for a real-SDK
+ * check) every time: measured on macOS, 1.6-2.1 s per Foundation check and
+ * 3.5-3.9 s per SwiftUI check, against 0.17-0.28 s with a warm cache. The
+ * suite makes about 1,600 Swift checks, so that rebuild was the largest single
+ * cost of a cold run. A run-scoped cache (the env var above) keeps the run
+ * hermetic and pays the rebuild once. Concurrent `swiftc` processes sharing
+ * one module cache is the normal case (every parallel Xcode build does it):
+ * Clang builds each module under a lock and installs it by atomic rename. The
+ * cache holds build products only, never a verdict, so sharing it cannot
+ * change one. Without the variable (a CLI, a single test run outside the
+ * suite) each check keeps its own throwaway cache as before.
+ */
+export function swiftModuleCache(tempDir: string): string {
+  return process.env[SWIFT_MODULE_CACHE_ENV] || join(tempDir, 'module-cache')
 }
 
 /**
@@ -187,7 +216,7 @@ function validateSwiftUncached(source: string): ValidationResult {
   try {
     execSwiftToolSync(
       'swiftc',
-      ['-module-cache-path', join(tempDir, 'module-cache'), '-parse', filename],
+      ['-module-cache-path', swiftModuleCache(tempDir), '-parse', filename],
       { stdio: 'pipe', encoding: 'utf8', timeout: COMPILE_TIMEOUT_MS },
     )
 
@@ -234,7 +263,7 @@ export function isSwiftUIAvailable(): boolean {
   try {
     execSwiftToolSync(
       'swiftc',
-      ['-module-cache-path', join(tempDir, 'module-cache'), '-typecheck', filename],
+      ['-module-cache-path', swiftModuleCache(tempDir), '-typecheck', filename],
       { stdio: 'pipe', timeout: PROBE_TIMEOUT_MS },
     )
     _swiftUIAvailable = true
@@ -302,7 +331,7 @@ export function isObservationAvailable(): boolean {
   try {
     execSwiftToolSync(
       'swiftc',
-      ['-module-cache-path', join(tempDir, 'module-cache'), '-typecheck', filename],
+      ['-module-cache-path', swiftModuleCache(tempDir), '-typecheck', filename],
       { stdio: 'pipe', timeout: PROBE_TIMEOUT_MS },
     )
     _observationAvailable = true
@@ -732,7 +761,7 @@ function validateSwiftTypecheckUncached(source: string): ValidationResult {
 
   try {
     return runSwiftcTypecheck(
-      ['-module-cache-path', join(tempDir, 'module-cache'), '-typecheck', filename],
+      ['-module-cache-path', swiftModuleCache(tempDir), '-typecheck', filename],
       'swiftc -typecheck failed with no output',
     )
   } finally {
@@ -960,7 +989,7 @@ function compileSwiftStubs(stub: string, inputText: string): ValidationResult {
     // runs and hermetic CI workers may not be allowed to write the toolchain's
     // default user cache; typechecking must not depend on that ambient path.
     return runSwiftcTypecheck(
-      ['-module-cache-path', join(tempDir, 'ModuleCache'), '-typecheck', stubsPath, inputPath],
+      ['-module-cache-path', swiftModuleCache(tempDir), '-typecheck', stubsPath, inputPath],
       'swiftc -typecheck (stubs) failed with no output',
     )
   } finally {
@@ -1036,7 +1065,7 @@ function compileSwiftFiles(stub: string, inputs: readonly string[]): ValidationR
   })
   try {
     return runSwiftcTypecheck(
-      ['-module-cache-path', join(tempDir, 'ModuleCache'), '-typecheck', stubsPath, ...paths],
+      ['-module-cache-path', swiftModuleCache(tempDir), '-typecheck', stubsPath, ...paths],
       'swiftc -typecheck (stubs, multi-file) failed with no output',
     )
   } finally {
@@ -1182,36 +1211,7 @@ function validateKotlinUncached(
       : { ok: false, error: warm.output.trim() || 'kotlinc failed with no output' }
   }
 
-  // Set up a temp directory containing the stubs + the input. kotlinc
-  // accepts multiple .kt files and compiles them together; the stubs
-  // satisfy Compose API references in the input source.
-  const tempDir = mkdtempSync(join(tmpdir(), 'pyreon-native-validate-kotlin-'))
-  const stubsPath = join(tempDir, 'PyreonStubs.kt')
-  const inputPath = join(tempDir, 'Input.kt')
-  const outDir = join(tempDir, 'out')
-  writeFileSync(stubsPath, KOTLIN_COMPOSE_STUBS + kotlinAugmentation(options, source), 'utf8')
-  writeFileSync(inputPath, source, 'utf8')
-
-  try {
-    execFileSync(
-      'kotlinc',
-      // -nowarn drops style/dep warnings (the emit may use idioms
-      // kotlinc considers improvable but is still valid); -d produces
-      // .class files in the temp dir which we discard via rmSync.
-      ['-nowarn', '-d', outDir, stubsPath, inputPath],
-      { stdio: 'pipe', encoding: 'utf8', timeout: COMPILE_TIMEOUT_MS },
-    )
-
-    return { ok: true }
-  } catch (err) {
-    return processFailure(err, 'kotlinc failed with no output')
-  } finally {
-    try {
-      rmSync(tempDir, { recursive: true, force: true })
-    } catch {
-      // Cleanup best-effort.
-    }
-  }
+  return compileKotlinCli([['Input.kt', source]], augmentation, 'pyreon-native-validate-kotlin-', 'kotlinc failed with no output')
 }
 
 /**
@@ -1239,28 +1239,77 @@ export function validateKotlinFiles(
 
     return { ok: true, skipped: true, skipReason: 'kotlinc not on PATH' }
   }
-  const stubs = KOTLIN_COMPOSE_STUBS + kotlinAugmentation(options, sources.join('\n'))
+  const augmentation = kotlinAugmentation(options, sources.join('\n'))
+  const stubs = KOTLIN_COMPOSE_STUBS + augmentation
 
   return withVerdictCache(
     'kotlin-module' satisfies ValidateKind,
     kotlincVersion(),
     stubs,
     sources.join('\0'),
-    () => compileKotlinFiles(stubs, sources),
+    () => {
+      // The warm path first, as in `validateKotlinUncached`: same verdict, no
+      // cold JVM. Null means the daemon cannot answer and `kotlinc` does.
+      const warm = compileKotlinFilesViaDaemon(
+        sources,
+        KOTLIN_COMPOSE_STUBS,
+        augmentation,
+        kotlincVersion(),
+        COMPILE_TIMEOUT_MS,
+      )
+      if (warm) {
+        return warm.code === 0
+          ? { ok: true }
+          : { ok: false, error: warm.output.trim() || 'kotlinc (multi-file) failed with no output' }
+      }
+
+      return compileKotlinCli(
+        sources.map((text, i) => [`Input${i}.kt`, text] as const),
+        augmentation,
+        'pyreon-native-kotlin-module-',
+        'kotlinc (multi-file) failed with no output',
+      )
+    },
   )
 }
 
-function compileKotlinFiles(stubs: string, sources: readonly string[]): ValidationResult {
-  const tempDir = mkdtempSync(join(tmpdir(), 'pyreon-native-kotlin-module-'))
-  const stubsPath = join(tempDir, 'PyreonStubs.kt')
-  writeFileSync(stubsPath, stubs, 'utf8')
-  const paths = sources.map((text, i) => {
-    const p = join(tempDir, `Input${i}.kt`)
+/**
+ * One `kotlinc` for a check: the inputs (and any per-input stub augmentation,
+ * as source beside them) against the stubs JAR — the same jar the daemon
+ * compiles against, so both paths give one verdict (see
+ * `kotlinStubsJarViaCli`). When there is no jar the stubs are compiled as
+ * source beside the inputs, as before, and kotlinc reports a stub error.
+ */
+function compileKotlinCli(
+  inputs: ReadonlyArray<readonly [name: string, text: string]>,
+  augmentation: string,
+  prefix: string,
+  fallback: string,
+): ValidationResult {
+  const tempDir = mkdtempSync(join(tmpdir(), prefix))
+  const files = inputs.map(([name, text]) => {
+    const p = join(tempDir, name)
     writeFileSync(p, text, 'utf8')
     return p
   })
+  const jar = kotlinStubsJarViaCli(KOTLIN_COMPOSE_STUBS, kotlincVersion(), COMPILE_TIMEOUT_MS)
+  const args = ['-nowarn', '-d', join(tempDir, 'out')]
+  if (jar) {
+    if (augmentation) {
+      const aug = join(tempDir, 'PyreonStubsAugmentation.kt')
+      writeFileSync(aug, augmentation, 'utf8')
+      files.unshift(aug)
+    }
+    args.push('-cp', jar)
+  } else {
+    const stubsPath = join(tempDir, 'PyreonStubs.kt')
+    writeFileSync(stubsPath, KOTLIN_COMPOSE_STUBS + augmentation, 'utf8')
+    files.unshift(stubsPath)
+  }
   try {
-    execFileSync('kotlinc', ['-nowarn', '-d', join(tempDir, 'out'), stubsPath, ...paths], {
+    // -nowarn drops style/dep warnings (the emit may use idioms kotlinc
+    // considers improvable but is still valid); -d output is discarded.
+    execFileSync('kotlinc', [...args, ...files], {
       stdio: 'pipe',
       encoding: 'utf8',
       timeout: COMPILE_TIMEOUT_MS,
@@ -1268,7 +1317,7 @@ function compileKotlinFiles(stubs: string, sources: readonly string[]): Validati
 
     return { ok: true }
   } catch (err) {
-    return processFailure(err, 'kotlinc (multi-file) failed with no output')
+    return processFailure(err, fallback)
   } finally {
     try {
       rmSync(tempDir, { recursive: true, force: true })
