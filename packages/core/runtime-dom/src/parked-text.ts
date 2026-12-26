@@ -1,5 +1,5 @@
 import type { VNodeChild } from '@pyreon/core'
-import { _setAdoptText, _slotHydrator, type SlotHydrator } from './hydration-seam'
+import { _hydration, type SlotHydrator } from './hydration-seam'
 
 /**
  * PARKED server content: what an adoption build has not yet handed to the bind
@@ -23,17 +23,15 @@ import { _setAdoptText, _slotHydrator, type SlotHydrator } from './hydration-sea
  * claims it by identity through the slot hydrator.
  *
  * Carried on the node (leak class C: never a registry), and never on a plain
- * text cell. `_parkedPending` counts marked nodes not yet consumed, so every
+ * text cell. `_hydration.parked` counts marked nodes not yet consumed, so every
  * binding outside hydration pays one integer compare and nothing else.
  */
 export const PARKED: unique symbol = Symbol('pyreon.parked')
 export type Parked = Node & { [PARKED]?: Node | null | undefined }
 
-export let _parkedPending = 0
-
 export function _park(node: Node, server: Node | null): void {
   ;(node as Parked)[PARKED] = server
-  if (_parkedPending++ === 0) _setAdoptText(_adoptParkedText)
+  _hydration.parked++
   ;(_batch ??= []).push(node)
 }
 
@@ -45,7 +43,7 @@ export function _takeParked(node: Node): Node | null | undefined {
   const server = (node as Parked)[PARKED]
   if (server !== undefined) {
     ;(node as Parked)[PARKED] = undefined
-    if (--_parkedPending === 0) _setAdoptText(null)
+    _hydration.parked--
   }
 
   return server
@@ -56,7 +54,7 @@ export function _takeParked(node: Node): Node | null | undefined {
  * directly (the selector-ternary and signal-method emits) never consumes a text
  * mark, and a region the client renders empty is never claimed. The build that
  * parked them settles what is left after its bind (`sweepParkedTexts` in
- * `template-adopt.ts`, and `_parkCloser` for regions, registered by `hydrateRoot`):
+ * `template-adopt.ts`, and `_settleRegions` in `regions.ts`):
  * after a completed bind the unclaimed server content goes (what a clone
  * renders) and the change is reported; after a bind that THREW every mark is
  * released and nothing is removed. Frames nest (a bind hydrates holes and
@@ -80,18 +78,11 @@ export function _endParkBatch(prev: Node[] | null): Node[] | null {
   return mine
 }
 
-/** Settles a closed batch's regions (`_settleRegions` in `regions.ts`), registered by `hydrateRoot`. */
-export let _parkCloser: ((parked: Node[], done: boolean) => void) | null = null
-
-export function _setParkCloser(settle: (parked: Node[], done: boolean) => void): void {
-  _parkCloser = settle
-}
-
 /**
  * If `text` is a parked slot placeholder, remove it and adopt the server content
  * for `child`; returns the slot's cleanup, or `null` for an ordinary text node.
  */
-function _adoptParkedText(text: Text, child: () => VNodeChild): (() => void) | null {
+export function _adoptParkedText(text: Text, child: () => VNodeChild): (() => void) | null {
   const open = _takeParked(text) as Comment | null | undefined
   if (open === undefined) return null
   const parent = text.parentNode as Node
@@ -100,5 +91,5 @@ function _adoptParkedText(text: Text, child: () => VNodeChild): (() => void) | n
   // The binding's accessor IS a reactive child: the hydrator primes it once.
   // A placeholder is only ever parked by an adoption build, and adoption runs
   // under `hydrateRoot`, which registered the hydrator first.
-  return (_slotHydrator as SlotHydrator)(child as unknown as VNodeChild, parent, open)
+  return (_hydration.slot as SlotHydrator)(child as unknown as VNodeChild, parent, open)
 }

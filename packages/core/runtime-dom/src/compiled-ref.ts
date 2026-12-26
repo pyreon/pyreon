@@ -1,5 +1,5 @@
 import { _noopDispose } from '@pyreon/reactivity/internal'
-import { _userCodeHook } from './hydration-seam'
+import { _hydration } from './hydration-seam'
 import { releaseRef } from './teardown'
 
 /**
@@ -26,7 +26,7 @@ import { releaseRef } from './teardown'
 export function _ref(el: Element, ref: unknown): () => void {
   // No ref (a spread without one reaches here through `.r()`): no user code.
   if (ref == null) return _noopDispose
-  _userCodeHook?.(el)
+  _hydration.hide?.(el)
   if (typeof ref === 'function') {
     ;(ref as (el: Element | null) => void)(el)
     return () => releaseRef(ref)

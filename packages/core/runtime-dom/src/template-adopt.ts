@@ -2,14 +2,10 @@ import type { NativeItem, VNodeChild } from '@pyreon/core'
 import { NATIVE_MARK } from '@pyreon/core/internal'
 import { clearContent, isPortalStart } from './portal-targets'
 import { _markServerText, rangeText, reportTextWrite } from './hydration-debug'
-import {
-  _isHydrationActive,
-  _setAdoptHole,
-  _setAdoptTpl,
-  _setWalkActive,
-  type Bind,
-} from './hydration-seam'
-import { _beginParkBatch, _endParkBatch, _park, _parkCloser, _takeParked } from './parked-text'
+import { tplAdoptVerify, type TplHoles } from './hydration-plan'
+import { _hydration, type Bind, type SlotHydrator } from './hydration-seam'
+import { _adoptParkedText, _beginParkBatch, _endParkBatch, _park, _takeParked } from './parked-text'
+import { _hideRegions, _settleRegions } from './regions'
 import { _takeParkedRange, hasParkedRange, isMidSlotText, peekParkedRange } from './slot-brands'
 import { _bindTo, _cloneTpl, type DecoratedItem, ROOT_DECORATED, TPL_BEHIND, TPL_DECORATED } from './template'
 import type { CachedTemplate } from './template-cache'
@@ -17,30 +13,20 @@ import type { CachedTemplate } from './template-cache'
 /**
  * Compiled templates that take over the markup of a server: the half of
  * `template.ts` that only hydration needs. `hydrate.ts` imports it, and it
- * reaches the code that mounts through the hooks of `hydration-seam.ts`.
+ * reaches the code that mounts through the one object in `hydration-seam.ts`.
  */
 
 const _countSink = globalThis as { __pyreon_count__?: (name: string, n?: number) => void }
 
 // One-shot handoff: the <For> hydration-adoption path sets the SSR row root
-// before invoking renderItem; the _tpl call inside consumes it and, when the
-// registered VERIFIER approves, runs its bind against the EXISTING nodes.
+// before invoking renderItem; the _tpl call inside consumes it and, when
+// `tplAdoptVerify` approves, runs its bind against the EXISTING nodes.
 let _tplAdoptTarget: Element | null = null
 let _tplAdoptConsumed = false
 
-/** `_tpl` asks here only while a server node waits or the page is walked, so any other mount pays one comparison. */
-function arm(): void {
-  _setAdoptTpl(_hydrationActive || _tplAdoptTarget !== null ? adoptTpl : null)
-}
-
-function setTarget(el: Element | null): void {
-  _tplAdoptTarget = el
-  arm()
-}
-
 /** Set/clear the one-shot adoption target. */
 export function _setTplAdoptTarget(el: Element | null): void {
-  setTarget(el)
+  _tplAdoptTarget = el
   _tplAdoptConsumed = false
 }
 
@@ -49,32 +35,25 @@ export function _tplAdoptDidConsume(): boolean {
   return _tplAdoptConsumed
 }
 
-/** Verifier hook, registered by hydrateRoot; true = target verified +
- * normalized, the compiled bind may run against it. */
-export type TplAdoptVerifier = (
-  tpl: HTMLTemplateElement,
-  html: string,
-  target: Element,
-  rootDecorated?: boolean,
-) => boolean
+/** Says whether a bind may run on the server node, and has normalized it then: `true`, or the mount holes it has. */
+let _verify: (tpl: HTMLTemplateElement, html: string, target: Element, rootDecorated?: boolean) => TplHoles | boolean = tplAdoptVerify
 
-let _tplAdoptVerifier: TplAdoptVerifier | null = null
-
-export function _setTplAdoptVerifier(v: TplAdoptVerifier): void {
-  _tplAdoptVerifier = v
+/** Test-only: another verifier. Never called by runtime code. */
+export function _setTplAdoptVerifier(verify: typeof _verify): void {
+  _verify = verify
 }
 
 // ─── Hydration-active window ─────────────────────────────────────────────────
 // True for the duration of `hydrateRoot`'s SYNCHRONOUS walk (save/restored
 // around it — never reset to a constant, hydration roots nest via islands).
-// While active, `_tpl` DEFERS its build (see `_tpl` below) so each compiled
+// While active, `_tpl` DEFERS its build (see `adoptTpl` below) so each compiled
 // template region adopts at ITS OWN DOM cursor when `hydrateChild` reaches it,
 // instead of the first `_tpl` in an h()-argument evaluation window consuming
 // the one-shot arm meant for the component root.
 //
-// Deliberately NOT derived from `_tplAdoptVerifier !== null`: the verifier
-// stays registered after hydration completes, and keying deferral on it would
-// defer every post-hydration client render too.
+// Deliberately NOT derived from `_hydration.slot !== null`: that stays set
+// after hydration completes, and keying deferral on it would defer every
+// post-hydration client render too.
 //
 // It is also held while an ASYNC component that the walk met is still pending
 // (#4353). Its body's code after an `await` runs in a later microtask, outside
@@ -90,9 +69,9 @@ let _asyncPending = 0
 /** Set the hydration-active flag; returns the PREVIOUS value so callers can
  *  save/restore (frame discipline — hydration roots can nest via islands). */
 export function _setHydrationActive(v: boolean): boolean {
-  const prev = _setWalkActive(v)
+  const prev = _hydration.walks
+  _hydration.walks = v
   _hydrationActive = v || _asyncPending > 0
-  arm()
 
   return prev
 }
@@ -107,22 +86,20 @@ export function _setHydrationActive(v: boolean): boolean {
 export function _holdTplDeferral(): () => void {
   _asyncPending++
   _hydrationActive = true
-  arm()
   let held = true
 
   return () => {
     if (!held) return
     held = false
     _asyncPending--
-    _hydrationActive = _isHydrationActive() || _asyncPending > 0
-    arm()
+    _hydrationActive = _hydration.walks || _asyncPending > 0
   }
 }
 
 /**
  * Per-hole DOM cursors for the adopting bind currently running, keyed by the
- * TARGET (server) element. Populated by the verifier — which is the only thing
- * that knows a hole verified — and consumed by `_mountChild`.
+ * TARGET (server) element. They come from the verifier — which is the only thing
+ * that knows a hole verified — and are consumed by `_mountChild`.
  *
  * Module-level frame state: SAVED and RESTORED around each adopting bind, never
  * reset to a constant. Holes nest by construction (a hole's component hydrates
@@ -131,33 +108,11 @@ export function _holdTplDeferral(): () => void {
  * remaining holes on the plain mount path — appending a second copy beside the
  * server's.
  */
-let _tplHoleCursors: Map<Element, ChildNode | null> | null = null
-
-function setHoles(holes: typeof _tplHoleCursors): void {
-  _tplHoleCursors = holes
-  _setAdoptHole(holes === null ? null : adoptHole)
-}
-
-function adoptHole(child: VNodeChild | VNodeChild[], el: Element): (() => void) | null {
-  const holes = _tplHoleCursors as Map<Element, ChildNode | null>
-  if (!holes.has(el)) return null
-  const [cleanup, next] = (_tplHoleHydrator as TplHoleHydrator)(child, el, holes.get(el) as ChildNode | null)
-  holes.set(el, next)
-
-  return cleanup
-}
-
-/** Verifier → `_tpl` handoff for the match it just approved (one-shot). */
-let _tplPendingHoles: Map<Element, ChildNode | null> | null = null
-
-export function _setTplHoleCursors(m: Map<Element, ChildNode | null> | null): void {
-  _tplPendingHoles = m
-}
+let _tplHoleCursors: TplHoles | null = null
 
 /**
- * Hydrator seam — registered by `hydrateRoot` (never at module load, so CSR
- * bundles tree-shake all of hydrate.ts). Consumes `cursor` and returns
- * `[cleanup, nextCursor]`, exactly `hydrateChild`'s contract.
+ * Consumes `cursor` and returns `[cleanup, nextCursor]`, exactly
+ * `hydrateChild`'s contract.
  */
 export type TplHoleHydrator = (
   child: VNodeChild | VNodeChild[],
@@ -165,23 +120,23 @@ export type TplHoleHydrator = (
   cursor: ChildNode | null,
 ) => [() => void, ChildNode | null]
 
-let _tplHoleHydrator: TplHoleHydrator | null = null
+let _tplHoleHydrator: TplHoleHydrator
 
 /** What the server sent in a hole and none of its components claimed, from `cursor` on, is nobody's. */
-let _tplHoleCloser: ((el: Element, cursor: ChildNode | null) => void) | null = null
+let _tplHoleCloser: (el: Element, cursor: ChildNode | null) => void
 
-export function _setTplHoleHydrator(h: TplHoleHydrator, close: NonNullable<typeof _tplHoleCloser>): void {
-  _tplHoleHydrator = h
-  _tplHoleCloser = close
-}
+function adoptHole(child: VNodeChild | VNodeChild[], el: Element): (() => void) | null {
+  const holes = _tplHoleCursors
+  if (holes === null || !holes.has(el)) return null
+  const [cleanup, next] = _tplHoleHydrator(child, el, holes.get(el) as ChildNode | null)
+  holes.set(el, next)
 
-/** A hole the bind never touched still holds its start cursor, so all of its content goes: the template element is empty there. */
-function closeHoles(holes: Map<Element, ChildNode | null>): void {
-  for (const [el, cursor] of holes) _tplHoleCloser!(el, cursor)
+  return cleanup
 }
 
 /**
- * The hook of `_tpl` while the markup of the server is walked ({@link _adoptTpl}).
+ * What `_tpl` calls once `hydrateRoot` has run. Outside a hydration it is a clone
+ * after two comparisons.
  *
  * During `hydrateRoot`'s synchronous walk, building here is premature:
  * h()-argument evaluation reaches a child `_tpl` BEFORE the walk knows which
@@ -221,20 +176,35 @@ const takesTarget = (tpl: HTMLTemplateElement, flags: number): boolean =>
 function buildTpl(tpl: CachedTemplate, html: string, bind: Bind, isDecorated: boolean): NativeItem {
   const target = _tplAdoptTarget
   if (target !== null) {
-    setTarget(null) // one-shot, cleared on ANY outcome
-    _tplPendingHoles = null
+    _tplAdoptTarget = null // one-shot, cleared on ANY outcome
     // What this verify and this bind park (#4385, #4599), settled after it.
     const prevPark = _beginParkBatch()
+    const prevHoles = _tplHoleCursors
     // Stays `null` when the target is refused, and when the bind throws.
     let item: NativeItem | null = null
     try {
-      if (_tplAdoptVerifier !== null && _tplAdoptVerifier(tpl, html, target, isDecorated)) item = bindTarget(target, bind)
+      const verified = _verify(tpl, html, target, isDecorated)
+      if (verified !== false) {
+        // Frame state: SAVE the enclosing bind's holes, install ours, RESTORE
+        // on every exit, never reset to a constant. Holes NEST (a hole's
+        // component hydrates into its own template, whose bind has its own
+        // holes), and an exit that cleared this would strand the outer frame's
+        // remaining holes on the plain mount path.
+        const holes = (_tplHoleCursors = verified === true ? null : verified)
+        // Dev: the binders report the server text they correct (#4419).
+        item = _bindTo(target as HTMLElement, bind, false)
+        // A hole the bind never touched still holds its start cursor, so all of its content goes: the template element is
+        // empty there.
+        if (holes !== null) for (const [el, cursor] of holes) _tplHoleCloser(el, cursor)
+      }
     } finally {
+      _tplHoleCursors = prevHoles
       // Settle what this build parked. Not adopted: only released, nothing is bound.
       sweepParkedTexts(prevPark, item !== null)
     }
     if (item !== null) {
       _tplAdoptConsumed = true
+      if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('runtime.tpl.adopt')
 
       return item
     }
@@ -246,30 +216,6 @@ function buildTpl(tpl: CachedTemplate, html: string, bind: Bind, isDecorated: bo
   _tplAdoptConsumed = false
 
   return item
-}
-
-/** Runs a bind on the server node that the verifier approved. `null`: it has holes, and nobody would hydrate them. */
-function bindTarget(target: Element, bind: Bind): NativeItem | null {
-  const holes = _tplPendingHoles
-  _tplPendingHoles = null
-  if (holes !== null && _tplHoleHydrator === null) return null
-  // Frame state: SAVE the enclosing bind's holes, install ours, RESTORE
-  // on every exit, never reset to a constant. Holes NEST (a hole's
-  // component hydrates into its own template, whose bind has its own
-  // holes), and an exit that cleared this would strand the outer frame's
-  // remaining holes on the plain mount path.
-  const prevHoles = _tplHoleCursors
-  setHoles(holes)
-  try {
-    // Dev: the binders report the server text they correct (#4419).
-    const item = _bindTo(target as HTMLElement, bind, false)
-    if (holes !== null) closeHoles(holes)
-    if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('runtime.tpl.adopt')
-
-    return item
-  } finally {
-    setHoles(prevHoles)
-  }
 }
 
 /**
@@ -320,15 +266,12 @@ function deferTpl(tpl: CachedTemplate, html: string, bind: Bind): NativeItem {
       // across this call.
       const prevTarget = _tplAdoptTarget
       const prevConsumed = _tplAdoptConsumed
-      const prevPending = _tplPendingHoles
-      setTarget(domNode)
-      _tplPendingHoles = null
+      _tplAdoptTarget = domNode
       try {
         built = buildTpl(tpl, html, bind, (item as unknown as DecoratedItem)[ROOT_DECORATED] === true)
       } finally {
-        setTarget(prevTarget)
+        _tplAdoptTarget = prevTarget
         _tplAdoptConsumed = prevConsumed
-        _tplPendingHoles = prevPending
       }
 
       return built.el === domNode
@@ -345,7 +288,7 @@ const isRangeOpen = (n: Node): boolean => n.nodeType === 8 && (n as Comment).dat
 const isRangeClose = (n: Node): boolean => n.nodeType === 8 && (n as Comment).data === '/$'
 
 /** The text node a compiled text slot binds into, when the server sent what stands there: see `_textSlot`. */
-export function _findServerText(parent: Node, placeholder: Node): Text | null {
+function serverText(parent: Node, placeholder: Node): Text | null {
   // A MID text slot the verifier already collapsed to its server text node
   // (see `TplSig.midSlots` / `MID_SLOT_TEXT`): the positional ref resolves
   // straight to the text. Adopt it. Unreachable from the clone path, where the
@@ -412,8 +355,7 @@ function clearSlotRange(open: Comment): void {
 }
 
 /**
- * Close a build's park batch and settle it: regions through the hydration side
- * (`_parkCloser`), then every #4385 text placeholder no binding adopted. After a
+ * Close a build's park batch and settle it: regions (`_settleRegions`), then every #4385 text placeholder no binding adopted. After a
  * completed bind (`done`) the placeholder's server content is removed and dev
  * reports the rewrite; after a bind that threw, the mark is only released.
  */
@@ -421,7 +363,7 @@ function sweepParkedTexts(prev: Node[] | null, done: boolean): void {
   const mine = _endParkBatch(prev)
   if (mine === null) return
   // Regions first: what is left marked after that is text placeholders.
-  _parkCloser?.(mine, done)
+  _settleRegions(mine, done)
   for (const text of mine) {
     const open = _takeParked(text) as Comment | null | undefined
     if (open === undefined || !done) continue
@@ -463,7 +405,7 @@ const isCloneSlotPlaceholder = (n: Node | null): boolean =>
  * order is load-bearing): the slot's `<!--$-->` (parked or in place), the text its
  * range was collapsed to, or `null` for a SOLE slot whose markers SSR elided.
  */
-export function _findServerSlot(placeholder: Node, sole: boolean | 0 | 1 | null | undefined): Comment | Text | null | undefined {
+function serverSlot(placeholder: Node, sole: boolean | 0 | 1 | null | undefined): Comment | Text | null | undefined {
   if (isMidSlotText(placeholder)) return placeholder as Text
   if (placeholder != null && isRangeOpen(placeholder) && hasParkedRange(placeholder)) return placeholder as Comment
   // `null`: whoever asks does not know, and only an open marker says that it is not.
@@ -471,4 +413,17 @@ export function _findServerSlot(placeholder: Node, sole: boolean | 0 | 1 | null 
   if (placeholder != null && isRangeOpen(placeholder)) return placeholder as Comment
 
   return undefined
+}
+
+/** Called by every `hydrateRoot`: from here on the code that mounts can adopt. */
+export function _installAdoption(hole: TplHoleHydrator, close: typeof _tplHoleCloser, slot: SlotHydrator): void {
+  _tplHoleHydrator = hole
+  _tplHoleCloser = close
+  _hydration.tpl = adoptTpl
+  _hydration.hole = adoptHole
+  _hydration.slot = slot
+  _hydration.open = serverSlot
+  _hydration.sent = serverText
+  _hydration.text = _adoptParkedText
+  _hydration.hide = _hideRegions
 }

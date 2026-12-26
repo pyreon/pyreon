@@ -69,6 +69,7 @@ import {
   hydrateRoot,
 } from '../index'
 import { bindPolymorphicText } from '../mount'
+import { tplAdoptVerify } from '../hydration-plan'
 import { _setTplAdoptTarget, _setTplAdoptVerifier } from '../template-adopt'
 import { _dispose2, _dispose3, _dispose4, _disposeN } from '../dispose-helpers'
 
@@ -618,10 +619,8 @@ const App = () => <div class="a"><section class="h"><Mid /></section>{() => [1, 
     const Mid = () => h('section', { class: 'mid' }, 'CLIENT')
     let item: unknown
     try {
-      // The verifier is a MODULE-LEVEL singleton with no getter, so a permissive
-      // one installed here would leak into every later `_tpl` in this worker.
-      // `hydrateRoot` re-registers the genuine verifier on each call, so the
-      // restore below is a real restore rather than a hope.
+      // The verifier is a MODULE-LEVEL singleton, so a permissive one would leak
+      // into every later `_tpl` in this worker: the real one is put back below.
       _setTplAdoptVerifier(() => true)
       _setTplAdoptTarget(target)
       item = _tpl('<div class="app"><main class="m"></main></div>', (root) => {
@@ -630,9 +629,7 @@ const App = () => <div class="a"><section class="h"><Mid /></section>{() => [1, 
       })
     } finally {
       _setTplAdoptTarget(null)
-      const scratch = document.createElement('div')
-      scratch.innerHTML = '<i>x</i>'
-      hydrateRoot(scratch, h('i', null, 'x'))() // re-registers `tplAdoptVerify`
+      _setTplAdoptVerifier(tplAdoptVerify)
     }
 
     expect((item as { el: Node }).el).toBe(target) // adopted the SSR node
@@ -645,7 +642,7 @@ const App = () => <div class="a"><section class="h"><Mid /></section>{() => [1, 
   it('the permissive verifier above did NOT leak into later templates', async () => {
     // Guards the restore in the previous spec. The verifier is module-level
     // state; if the permissive one survived, this page would adopt WITHOUT the
-    // hole handoff — `_tplPendingHoles` stays null under a stub verifier — and
+    // hole handoff — the stub verifier names no holes — and
     // come back with the server's `<section class="mid">` PLUS a client copy.
     // Asserting the HTML is what catches that; the adopt count only proves the
     // genuine verifier ran.

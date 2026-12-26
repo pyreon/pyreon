@@ -20,7 +20,7 @@ import {
 import { _tagTextBinding } from './binding-registry'
 import { type Key, Late } from './late-item'
 import { textChanged, textValue, type TextValue } from './text-value'
-import { _adoptHole, _adoptText, _adoptTpl, _serverSlot, _serverText, _slotHydrator, type Bind } from './hydration-seam'
+import { _hydration, type Bind } from './hydration-seam'
 import {
   _adoptingCompiledBind,
   _bindWithAdoption,
@@ -139,7 +139,7 @@ export function _setChild(node: Element, value: unknown): () => void {
   // A #4599 region is claimed there by identity (see `_park`, `regions.ts`),
   // or mounted fresh where user code filled it.
   if (typeof value === 'function' || _isMountableTextValue(value)) {
-    if (!_freshBind && _slotHydrator !== null) return _slotHydrator(value as never, node, null, 1)
+    if (!_freshBind && _hydration.slot !== null) return _hydration.slot(value as never, node, null, 1)
     // The element leaves as a unit with its template, so the mount needs only
     // its effect cleanups (`mountChildAsUnit`): no per-node removers.
     return mountChildAsUnit(value as VNodeChild, node, null)
@@ -222,10 +222,10 @@ export function _setChildAt(parent: Node, placeholder: ChildNode, value: unknown
   // A range the verifier collapsed to its text (`MID_SLOT_TEXT`) is handed over the same way, unless the value is a text too:
   // that one is written in place, below.
   const isContent = typeof value === 'function' || _isMountableTextValue(value)
-  const open = _slotHydrator === null ? undefined : _serverSlot!(placeholder, null)
+  const open = _hydration.slot === null ? undefined : _hydration.open(placeholder, null)
   /** The text a mid range was collapsed to. */
   const sent = open?.nodeType === 3 ? (open as Text) : null
-  if (open !== undefined && (isContent || sent === null)) return _slotHydrator!(value as never, parent as Element, open, 1)
+  if (open !== undefined && (isContent || sent === null)) return _hydration.slot!(value as never, parent as Element, open, 1)
   // A function is an accessor (see `_setChild`) — mount it reactively.
   if (isContent) {
     const cleanup = mountChildAsUnit(value as VNodeChild, parent, placeholder)
@@ -368,8 +368,8 @@ function resolveSlowCaller(
  */
 export function _bindProp(props: object, key: string, node: Text, parent: Node): () => void {
   // A parked slot placeholder (#4385): adopt the server content instead.
-  if (_adoptText !== null) {
-    const adopted = _adoptText(node, () => (props as Record<string, unknown>)[key] as VNodeChild)
+  if (_hydration.parked > 0) {
+    const adopted = _hydration.text(node, () => (props as Record<string, unknown>)[key] as VNodeChild)
     if (adopted !== null) return adopted
   }
   const d = Object.getOwnPropertyDescriptor(props, key)
@@ -466,8 +466,8 @@ export function _bindText(
 ): () => void {
   if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('runtime.bindText')
   // A parked slot placeholder (#4385): adopt the server content instead.
-  if (_adoptText !== null) {
-    const adopted = _adoptText(node, resolveSlowCaller(source, caller, receiver) as () => VNodeChild)
+  if (_hydration.parked > 0) {
+    const adopted = _hydration.text(node, resolveSlowCaller(source, caller, receiver) as () => VNodeChild)
     if (adopted !== null) return adopted
   }
   // Captured for the upgrade path: components mounted by a LATER upgrade run
@@ -725,8 +725,8 @@ export function _mountChild(
   parent: Node,
   anchor: Node | null = null,
 ): () => void {
-  if (_adoptHole !== null && anchor === null) {
-    const adopted = _adoptHole(child, parent as Element)
+  if (_hydration.slot !== null && anchor === null) {
+    const adopted = _hydration.hole(child, parent as Element)
     if (adopted !== null) return adopted
   }
   // An absorbed component child appended into the clone — its DOM leaves with
@@ -804,7 +804,7 @@ export function _tpl(
   // early template before a rarely-used later one, but only once the cache is
   // full; no realistic app approaches 1024 distinct templates, and the worst
   // case is a one-time re-parse.
-  const item = _adoptTpl === null ? _cloneTpl(tpl, bind) : _adoptTpl(tpl, html, bind, flags)
+  const item = _hydration.slot === null ? _cloneTpl(tpl, bind) : _hydration.tpl(tpl, html, bind, flags)
   if (process.env.NODE_ENV !== 'production' && (placed || (flags & TPL_SHOWN_IN_HTML) !== 0)) devBuiltIn(item, (flags >> 1) & 3)
 
   return item
@@ -1239,7 +1239,7 @@ const SLOT_NOOP = (): void => {}
  * refused by the verifier as an ambiguous shape.
  */
 export function _textSlot(parent: Node, placeholder: Node): Text {
-  const sent = _serverText === null ? null : _serverText(parent, placeholder)
+  const sent = _hydration.slot === null ? null : _hydration.sent(parent, placeholder)
   if (sent !== null) return sent
   const t = document.createTextNode('')
   parent.replaceChild(t, placeholder)
@@ -1292,9 +1292,9 @@ export function _mountSlot(
   //
   //   4. The TEXT a mid range was collapsed to (`MID_SLOT_TEXT`), which never
   //      carries `sole`: a mid slot has content after it.
-  if (_slotHydrator !== null) {
-    const open = _serverSlot!(placeholder, sole)
-    if (open !== undefined) return _slotHydrator(children, parent, open)
+  if (_hydration.slot !== null) {
+    const open = _hydration.open(placeholder, sole)
+    if (open !== undefined) return _hydration.slot(children, parent, open)
   }
   if (children == null || children === false || children === true) {
     parent.removeChild(placeholder)

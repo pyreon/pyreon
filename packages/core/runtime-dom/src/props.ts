@@ -22,7 +22,7 @@ import { batch } from '@pyreon/reactivity'
 import { _noopDispose, _rdLabelBinding, _rdNoteTarget, _renderBind } from '@pyreon/reactivity/internal'
 import { _ref } from './compiled-ref'
 import { DELEGATED_EVENTS, delegatedPropName } from './delegate'
-import { _userCodeHook } from './hydration-seam'
+import { _hydration } from './hydration-seam'
 import { releaseRef } from './teardown'
 
 type Cleanup = () => void
@@ -167,11 +167,11 @@ export function applyPropsWithRef(el: Element, props: Props, deferRef?: 1): Defe
   if (props == null && !deferRef) return NOOP_CLEANUP
   // A spread can write content (`dangerouslySetInnerHTML`) at its attribute
   // position, before `_setChild` claims a #4599 region: user code (see
-  // `_userCodeHook`). A nullish source runs nothing. Its ref runs later, from
+  // `_hydration.hide`). A nullish source runs nothing. Its ref runs later, from
   // the ref tail (#4764).
   let cleanup: Cleanup | null = null
   if (props != null) {
-    _userCodeHook?.(el)
+    _hydration.hide?.(el)
     cleanup = applyProps(el, props)
   }
   const ref = (props as { ref?: RefCallback | RefObject } | null)?.ref
@@ -237,7 +237,7 @@ export function bindSpread(el: Element, getProps: () => Props, deferRef?: 1): De
     // Read first: a throw keeps the attributes that are there.
     const props = getProps()
     inner?.()
-    if (props != null) _userCodeHook?.(el)
+    if (props != null) _hydration.hide?.(el)
     const attrs: Props = {}
     copyAttrs(attrs, props ?? {})
     // A name the new object no longer has goes, as `undefined` by name does.

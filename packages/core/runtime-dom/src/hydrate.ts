@@ -98,7 +98,7 @@ import {
 } from './mount'
 import type { LiveFragment } from './live-fragment'
 import { domText, textChanged, textValue } from './text-value'
-import { buildRowPlan, findMatchingClose, replayRowPlan, tplAdoptVerify } from './hydration-plan'
+import { buildRowPlan, findMatchingClose, replayRowPlan } from './hydration-plan'
 import { releaseRef } from './teardown'
 import type { RowPlan } from './hydration-plan'
 import {
@@ -113,17 +113,13 @@ import {
   runRowCallback,
   withRowScope,
 } from './nodes'
-import { _hideRegions, _settleRegions, keepsContent } from './regions'
-import { _setSlots } from './hydration-seam'
-import { _park, _setParkCloser, _takeParked } from './parked-text'
+import { keepsContent } from './regions'
+import { _park, _takeParked } from './parked-text'
 import {
-  _findServerSlot,
-  _findServerText,
   _holdTplDeferral,
+  _installAdoption,
   _setHydrationActive,
   _setTplAdoptTarget,
-  _setTplAdoptVerifier,
-  _setTplHoleHydrator,
   _tplAdoptDidConsume,
 } from './template-adopt'
 import type { DeferredNativeItem } from './template-adopt'
@@ -2704,27 +2700,19 @@ function hydrateComponent(
  * const unmount = hydrateRoot(document.getElementById("app")!, h(App, null))
  */
 export function hydrateRoot(container: Element | ShadowRoot, vnode: VNodeChild): () => void {
-  // Register the compiled-template adoption verifier on FIRST hydration
-  // (idempotent, CALL-time — a module-load call would pin the verify/plan
-  // machinery into CSR bundles that tree-shake hydrateRoot).
-  _setTplAdoptVerifier(tplAdoptVerify)
+  // Compiled templates, slots, holes and texts adopt from here on. Idempotent,
+  // and at CALL time: a module-load call would pin the adopting code into the
+  // bundles of apps that only mount. A compiled text slot whose server content is
+  // elements adopts it through the slot hydrator too (#4385, `parked-text.ts`).
   // Dev: slot and hole content hydrates through THIS walk, which reports its
   // own mismatches — so the compiled binders' adoption-report window is closed
   // for the duration (it would otherwise see h()-path text as compiled).
-  _setTplHoleHydrator(
-    process.env.NODE_ENV !== 'production' ? outsideAdoptionBind(hydrateMountHole) : hydrateMountHole,
+  const isDev = process.env.NODE_ENV !== 'production'
+  _installAdoption(
+    isDev ? outsideAdoptionBind(hydrateMountHole) : hydrateMountHole,
     closeMountHole,
+    isDev ? outsideAdoptionBind(hydrateMountSlot) : hydrateMountSlot,
   )
-  _setSlots(
-    process.env.NODE_ENV !== 'production' ? outsideAdoptionBind(hydrateMountSlot) : hydrateMountSlot,
-    _findServerSlot,
-    _findServerText,
-    _hideRegions,
-  )
-  // (A compiled text slot whose server content is elements adopts it through
-  // this same hydrator: #4385, `parked-text.ts`. A ref or spread in an
-  // adoption build sees `_setChild` regions empty: #4599, `_hideRegions`.)
-  _setParkCloser(_settleRegions)
   // Install the devtools hook on hydration too, not just `mount()` — otherwise
   // the reactive dev overlay (Ctrl+Shift+R) + `__PYREON_DEVTOOLS__` silently
   // don't exist in SSR/hydrated apps, which is most real Pyreon apps. Idempotent
