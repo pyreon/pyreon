@@ -807,8 +807,8 @@ function mountComponent(
           }),
         )
       })
-      .catch((err) => {
-        if (underOwners) asyncFailed(componentName, phase, err, props, hooks, underOwners)
+      .catch((error) => {
+        if (underOwners) asyncFailed({ component: componentName, phase, error, props }, hooks, underOwners)
       })
 
     if (process.env.NODE_ENV !== 'production') {
@@ -949,15 +949,13 @@ export function reportFailure(component: string, phase: 'setup' | 'render', erro
 
 /** The console text for a component that failed and whose error nobody took. */
 export function logFailure(component: string, phase: 'setup' | 'render', error: unknown): void {
+  // pyreon-lint-disable-next-line pyreon/dev-guard-warnings -- the only trace of the failure in a production app without an error handler
   console.error(`[Pyreon] <${component}> threw during ${phase}:`, error)
 }
 
 /** An async component failed. Like a setup that throws: reported once, by name, whoever takes the error. */
 export function asyncFailed(
-  component: string,
-  phase: 'setup' | 'render',
-  error: unknown,
-  props: unknown,
+  { component, phase, error, props }: { component: string; phase: 'setup' | 'render'; error: unknown; props: unknown },
   hooks: LifecycleHooks,
   owners: ReturnType<typeof _captureOwners>,
 ): void {

@@ -2532,9 +2532,9 @@ function hydrateComponent(
             if (!underOwners) runUnmountHooks(mountCleanups, componentName)
           }
         })
-        .catch((err) => {
+        .catch((error) => {
           releaseDeferral()
-          if (underOwners) asyncFailed(componentName, phase, err, vnode.props, hooks, underOwners)
+          if (underOwners) asyncFailed({ component: componentName, phase, error, props: vnode.props }, hooks, underOwners)
         })
 
       if (process.env.NODE_ENV !== 'production') {

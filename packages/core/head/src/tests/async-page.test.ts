@@ -11,6 +11,7 @@ import { HeadProvider, useHead } from '../index'
 import type { UseHeadInput } from '../index'
 
 const settle = (): Promise<void> => new Promise((r) => setTimeout(r, 0))
+
 const robots = (): string | undefined =>
   document.head.querySelector('meta[name=robots]')?.getAttribute('content') ?? undefined
 
