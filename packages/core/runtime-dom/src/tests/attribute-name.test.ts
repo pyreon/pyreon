@@ -19,8 +19,9 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  expect(error).not.toHaveBeenCalled()
+  const reported = error.mock.calls
   vi.restoreAllMocks()
+  if (reported.length > 0) throw new Error(`console.error was called: ${JSON.stringify(reported)}`)
 })
 
 /** `node` in a new container, and how to end it. */
