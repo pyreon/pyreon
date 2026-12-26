@@ -3,7 +3,7 @@ import { _lasting } from '@pyreon/reactivity/internal'
 
 import { browserOnly } from './browser-only'
 import { warnIfInsecureContext } from './secure-context'
-import { onHookCleanup } from './lifecycle'
+import { onHookEnd } from './lifecycle'
 
 /**
  * The slice of `WakeLockSentinel` this hook uses. `addEventListener` is
@@ -137,7 +137,7 @@ export function useWakeLock(): WakeLockControls {
         }
       }
       document.addEventListener('visibilitychange', onVisible)
-      gone = onHookCleanup(() => {
+      gone = onHookEnd(() => {
         document.removeEventListener('visibilitychange', onVisible)
         // A lock outliving its view keeps the user's screen lit with nothing
         // on it — the battery-drain shape of the listener-pile-up leak class.

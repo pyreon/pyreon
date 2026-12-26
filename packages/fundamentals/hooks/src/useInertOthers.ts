@@ -86,7 +86,7 @@ function outside({ el, portals, keep }: Panel): Set<HTMLElement> {
 
 /** Development only: an element came into the page and was disabled, while the user works in the panel. It may be a popup of it. */
 function warnOfPopup(panel: Panel, changes: MutationRecord[]): void {
-  if (panel.warned || !panel.el.contains(document.activeElement)) return
+  if (process.env.NODE_ENV === 'production' || panel.warned || !panel.el.contains(panel.el.ownerDocument.activeElement)) return
   const popup = changes.flatMap(({ addedNodes }) => [...addedNodes]).find((node) => inert.has(node as HTMLElement))
   if (!popup) return
   panel.warned = true
@@ -115,11 +115,13 @@ function apply(): void {
     observer = undefined
   } else if (!observer) {
     // What changes inside the panel does not concern the rest of the page.
+    // pyreon-lint-disable-next-line pyreon/no-window-in-ssr -- client-only: a panel is there only after mount
     observer = new MutationObserver((changes) => {
-      const now = panelInUse()
-      if (changes.every(({ target }) => now?.el.contains(target))) return
+      // It is disconnected with the last panel, so there is one.
+      const now = panelInUse()!
+      if (changes.every(({ target }) => now.el.contains(target))) return
       apply()
-      if (process.env.NODE_ENV !== 'production' && now) warnOfPopup(now, changes)
+      if (process.env.NODE_ENV !== 'production') warnOfPopup(now, changes)
     })
     observer.observe(panel.el.ownerDocument.body, { childList: true, subtree: true })
   }

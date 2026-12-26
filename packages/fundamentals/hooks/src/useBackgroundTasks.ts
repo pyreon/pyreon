@@ -1,6 +1,6 @@
 import { batch, signal } from '@pyreon/reactivity'
 import { _lasting } from '@pyreon/reactivity/internal'
-import { onHookCleanup } from './lifecycle'
+import { onHookEnd } from './lifecycle'
 
 /**
  * Deferred work the platform runs when it allows — the cross-platform
@@ -123,7 +123,7 @@ function makeBackgroundTasks(): UseBackgroundTasksResult {
     })
   }
 
-  const gone = onHookCleanup(() => {
+  const gone = onHookEnd(() => {
     for (const cancel of pending.values()) cancel()
     pending.clear()
   })

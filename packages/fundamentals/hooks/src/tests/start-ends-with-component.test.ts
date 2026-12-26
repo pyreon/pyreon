@@ -10,6 +10,7 @@ import { useCrashReporter } from '../useCrashReporter'
 import { useDeviceMotion } from '../useDeviceMotion'
 import { useGeolocation } from '../useGeolocation'
 import { usePush, type PyreonPushHandlers } from '../usePush'
+import { useScrollLock } from '../useScrollLock'
 import { useSpeech } from '../useSpeech'
 import { useWakeLock } from '../useWakeLock'
 import { useWebSocket } from '../useWebSocket'
@@ -18,12 +19,14 @@ import { useWebSocket } from '../useWebSocket'
 let running: Set<unknown>
 /** How often something was begun. */
 let begun = 0
+
 const begin = <T>(what: T): T => {
   begun++
   running.add(what)
 
   return what
 }
+
 const end = (what: unknown) => void running.delete(what)
 const settle = () => new Promise((resolve) => setTimeout(resolve))
 
@@ -73,6 +76,7 @@ beforeEach(() => {
       constructor() {
         begin(this)
       }
+
       close() {
         end(this)
       }
@@ -83,6 +87,7 @@ beforeEach(() => {
   vi.stubGlobal('SpeechSynthesisUtterance', class {})
   vi.stubGlobal('speechSynthesis', { speak: () => begin('voice'), cancel: () => end('voice') })
 })
+
 afterEach(() => {
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
@@ -94,6 +99,7 @@ const connect = (_handlers: PyreonPushHandlers) => {
   return () => end(connection)
 }
 /** Each hook, as a function that calls it and returns its `start()`. */
+
 const hooks: Record<string, () => () => unknown> = {
   'usePush().start': () => {
     const push = usePush()
@@ -180,6 +186,34 @@ describe('useBluetooth().scan', () => {
     await bluetooth.scan()
     expect(begun).toBe(before)
     expect(bluetooth.scanning()).toBe(false)
+  })
+})
+
+describe('useBackgroundTasks().schedule', () => {
+  it('a task that waits for an idle moment of the browser ends with the component', () => {
+    vi.stubGlobal('requestIdleCallback', () => begin('idle task'))
+    vi.stubGlobal('cancelIdleCallback', end)
+    const { start, remove } = page(() => {
+      const tasks = useBackgroundTasks()
+
+      return () => tasks.schedule('clean up', () => {})
+    }, 'click')
+    expect(running).toEqual(new Set(['idle task']))
+    remove()
+    expect(running).toEqual(new Set())
+    start()
+    expect(running).toEqual(new Set())
+  })
+})
+
+describe('useScrollLock().lock', () => {
+  it('ends with the component, and does not lock the page for one that is gone', () => {
+    const { start, remove } = page(() => useScrollLock().lock, 'click')
+    expect(document.body.style.overflow).toBe('hidden')
+    remove()
+    expect(document.body.style.overflow).toBe('')
+    start()
+    expect(document.body.style.overflow).toBe('')
   })
 })
 

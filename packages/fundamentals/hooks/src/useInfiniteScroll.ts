@@ -53,6 +53,17 @@ export function useInfiniteScroll(
   return _lasting(useInfiniteScroll, { onLoadMore, options }, makeInfiniteScroll)
 }
 
+/** The invisible element at the end of the list that the observer watches. */
+function createSentinel(list: HTMLElement): HTMLDivElement {
+  const sentinel = list.ownerDocument.createElement('div')
+  sentinel.style.height = '1px'
+  sentinel.style.width = '100%'
+  sentinel.style.pointerEvents = 'none'
+  sentinel.setAttribute('aria-hidden', 'true')
+
+  return sentinel
+}
+
 function makeInfiniteScroll(
   now: () => { onLoadMore: () => void | Promise<void>; options: UseInfiniteScrollOptions | undefined },
 ): UseInfiniteScrollResult {
@@ -67,6 +78,10 @@ function makeInfiniteScroll(
   // second, concurrent load of the same page.
   let inFlight = false
 
+  // True from a load that failed until there is a reason to try again: a scroll,
+  // the end that comes back into view, or a load that the app starts itself.
+  let hasFailed = false
+
   // An IntersectionObserver only reports CHANGES. When a page lands but does
   // not fill the container, the sentinel is still visible — no change — so no
   // further callback ever arrives and the list stalls after the first page.
@@ -78,11 +93,17 @@ function makeInfiniteScroll(
     }
   }
 
+  const retry = () => {
+    hasFailed = false
+    recheck()
+  }
+
   // A failed load must not retry in a tight loop, and the sentinel can stay in
   // view, so the observer has nothing to report. The user scrolls to try again.
   const failed = (error: unknown) => {
     inFlight = false
-    containerEl?.addEventListener('scroll', recheck, { once: true, passive: true })
+    hasFailed = true
+    containerEl?.addEventListener('scroll', retry, { once: true, passive: true })
     _errorHandler(error)
   }
 
@@ -92,8 +113,9 @@ function makeInfiniteScroll(
 
     triggered.set(entry.isIntersecting)
 
-    if (entry.isIntersecting) {
-      if (inFlight) return
+    if (!entry.isIntersecting) hasFailed = false
+    else {
+      if (inFlight || hasFailed) return
       const { onLoadMore, options } = now()
       if (options?.pending?.()) return
       if (options?.hasMore && !options.hasMore()) return
@@ -121,12 +143,7 @@ function makeInfiniteScroll(
     containerEl = el
     const { threshold = 100, direction = 'down' } = runUntracked(now).options ?? {}
 
-    // Create an invisible sentinel element at the scroll boundary
-    sentinel = document.createElement('div')
-    sentinel.style.height = '1px'
-    sentinel.style.width = '100%'
-    sentinel.style.pointerEvents = 'none'
-    sentinel.setAttribute('aria-hidden', 'true')
+    sentinel = createSentinel(el)
 
     if (direction === 'down') {
       el.appendChild(sentinel)
@@ -149,14 +166,16 @@ function makeInfiniteScroll(
     loadingWatch = runUntracked(() =>
       _effectOwned(() => {
         const is = now().options?.pending?.() ?? false
-        if (was && !is) runUntracked(recheck)
+        if (is) hasFailed = false
+        else if (was) runUntracked(recheck)
         was = is
       }),
     )
   }
 
   const cleanup = () => {
-    containerEl?.removeEventListener('scroll', recheck)
+    containerEl?.removeEventListener('scroll', retry)
+    hasFailed = false
     loadingWatch?.dispose()
     loadingWatch = null
     if (observer) {

@@ -554,6 +554,8 @@ describe('failure arms of the hardening fixes', () => {
     ref(document.createElement('div'))
     cb!([{ isIntersecting: true } as IntersectionObserverEntry])
     await new Promise((r) => setTimeout(r, 0))
+    // The end of the list leaves the view and comes back.
+    cb!([{ isIntersecting: false } as IntersectionObserverEntry])
     cb!([{ isIntersecting: true } as IntersectionObserverEntry])
     expect(onLoadMore).toHaveBeenCalledTimes(2)
     await new Promise((r) => setTimeout(r, 0))

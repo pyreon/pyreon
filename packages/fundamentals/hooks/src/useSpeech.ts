@@ -1,7 +1,7 @@
 import { isClient, signal } from '@pyreon/reactivity'
 import { _lasting } from '@pyreon/reactivity/internal'
 import { browserOnly } from './browser-only'
-import { onHookCleanup } from './lifecycle'
+import { onHookEnd } from './lifecycle'
 
 export type SpeechControls = {
   /** True when the platform can synthesise speech. */
@@ -62,7 +62,7 @@ function makeSpeech(): SpeechControls {
 
   // Speech outlives the page's DOM on every browser: navigating away with
   // an utterance in flight leaves it talking over the next screen.
-  const gone = onHookCleanup(stop)
+  const gone = onHookEnd(stop)
 
   return {
     supported: browserOnly(supported),

@@ -45,7 +45,7 @@
 
 import { batch, isServer, signal } from '@pyreon/reactivity'
 import { _lasting } from '@pyreon/reactivity/internal'
-import { onHookCleanup } from './lifecycle'
+import { onHookEnd } from './lifecycle'
 
 /** Live socket handle. Mirrors the native `PyreonWebSocket` container. */
 export interface UseWebSocketResult {
@@ -192,7 +192,7 @@ export function useWebSocket(
 
     // Sockets are the textbook leak: without this, a closed component keeps a
     // live connection and its handlers keep writing to signals nothing reads.
-    const gone = onHookCleanup(close)
+    const gone = onHookEnd(close)
     if (options.autoConnect !== false) connect()
 
     return {

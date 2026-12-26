@@ -40,7 +40,7 @@ import { batch, runUntracked, signal } from '@pyreon/reactivity'
 import { _lasting } from '@pyreon/reactivity/internal'
 
 import { warnIfInsecureContext } from './secure-context'
-import { onHookCleanup } from './lifecycle'
+import { onHookEnd } from './lifecycle'
 
 /** `GeolocationPositionError.PERMISSION_DENIED` — a literal so SSR never touches the global. */
 const PERMISSION_DENIED = 1
@@ -195,7 +195,7 @@ function makeGeolocation(now: () => UseGeolocationOptions): UseGeolocationResult
 
   // A watch left running after unmount keeps the GPS active and holds the
   // callback's closure alive — a battery drain the user cannot see.
-  const gone = onHookCleanup(stop)
+  const gone = onHookEnd(stop)
 
   return {
     latitude,

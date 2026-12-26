@@ -48,7 +48,7 @@
 
 import { batch, signal } from '@pyreon/reactivity'
 import { _lasting } from '@pyreon/reactivity/internal'
-import { onHookCleanup } from './lifecycle'
+import { onHookEnd } from './lifecycle'
 
 /**
  * A received push notification — title + body + string payload. Mirrors the
@@ -152,7 +152,7 @@ function makePush(): UsePushResult {
     unregister?.()
     unregister = null
   }
-  const gone = onHookCleanup(stop)
+  const gone = onHookEnd(stop)
 
   return {
     token,

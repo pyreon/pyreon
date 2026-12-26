@@ -751,7 +751,7 @@ function FullScreen(props: { onClose: () => void }) {
 function useScrollLock(): { lock: () => void; unlock: () => void }
 ```
 
-- The lock ends with `unlock()` or when the component is removed.
+- The lock ends with `unlock()` or when the component is removed. A `lock()` after that does nothing.
 - Each call of the hook holds one lock, however often you call `lock()`. The page scrolls again when all locks are gone, so a dialog inside a dialog works.
 
 ## Size and layout

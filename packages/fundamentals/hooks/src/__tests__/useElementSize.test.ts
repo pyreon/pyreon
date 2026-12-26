@@ -87,6 +87,28 @@ describe('useElementSize', () => {
     expect(size().height).toBe(150)
   })
 
+  it.each([
+    ['horizontal-tb', { width: 240, height: 60 }],
+    ['vertical-rl', { width: 60, height: 240 }],
+    ['sideways-lr', { width: 60, height: 240 }],
+  ])('gives the whole element with `border-box`, with text that runs %s', (writingMode, expected) => {
+    const el = document.createElement('div')
+    vi.stubGlobal('getComputedStyle', () => ({ writingMode }))
+    const size = useElementSize(() => el, { box: 'border-box' })
+    mountCallbacks.forEach((cb) => {
+      cb()
+    })
+    expect(observeSpy).toHaveBeenCalledWith(el, { box: 'border-box' })
+    resizeCallback?.([
+      {
+        borderBoxSize: [{ inlineSize: 240, blockSize: 60 }],
+        contentRect: { width: 200, height: 40 },
+      } as unknown as ResizeObserverEntry,
+    ])
+    expect(size()).toEqual(expected)
+    vi.unstubAllGlobals()
+  })
+
   it('does nothing on mount when element is null', () => {
     useElementSize(() => null)
     mountCallbacks.forEach((cb) => {

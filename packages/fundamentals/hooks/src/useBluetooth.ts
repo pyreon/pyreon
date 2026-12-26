@@ -3,7 +3,7 @@ import { _lasting } from '@pyreon/reactivity/internal'
 
 import { browserOnly } from './browser-only'
 import { warnIfInsecureContext } from './secure-context'
-import { onHookCleanup } from './lifecycle'
+import { onHookEnd } from './lifecycle'
 
 /** A device seen during a scan. */
 export interface BluetoothDevice {
@@ -80,7 +80,7 @@ function makeBluetooth(): UseBluetoothResult {
   const stopScan = (): void => {
     scanning.set(false)
   }
-  const gone = onHookCleanup(stopScan)
+  const gone = onHookEnd(stopScan)
 
   const scan = async (): Promise<void> => {
     if (gone()) return

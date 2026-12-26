@@ -12,6 +12,7 @@ const open: (() => void)[] = []
 function use(...args: [...Parameters<typeof useInertOthers>]): () => void {
   return render(() => useInertOthers(...args))
 }
+
 function render(setup: () => void, children?: VNodeChild): () => void {
   const root = document.createElement('div')
   document.body.append(root)
@@ -39,6 +40,7 @@ const unmountAll = () => {
 
 /** The elements that are disabled, by id. */
 const disabled = () => [...document.querySelectorAll('[inert]')].map((el) => el.id).filter(Boolean)
+
 const add = (html: string, to: Element = document.body): HTMLElement => {
   to.insertAdjacentHTML('beforeend', html)
 

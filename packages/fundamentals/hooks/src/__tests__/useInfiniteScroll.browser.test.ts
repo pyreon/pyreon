@@ -18,6 +18,7 @@ beforeEach(() => {
   unregister = registerErrorHandler(({ error }) => void errors.push(error))
   window.addEventListener('error', taken)
 })
+
 afterEach(() => {
   stop()
   unregister()
@@ -37,6 +38,7 @@ function show(load: () => void | Promise<void>): void {
   }
   stop = mountInBrowser(h(Page, null)).unmount
 }
+
 const scroll = async (to: number) => {
   list.scrollTop = to
   await frame()
