@@ -37,6 +37,7 @@ import { type PipelineParts, zeroServerParts } from './server-parts'
 import { resetSsgOutcome } from './ssg-outcome'
 import { writtenOutput } from './written-output'
 import { setZeroPluginConfig } from './zero-plugin-config'
+import { lastStepsPlugin } from './last-steps'
 import { hostHeadersPlugin } from './host-headers-plugin'
 import { matchesProxyContext } from './proxy-context'
 import { _missingRequestHeaders, resolveSecurity } from './security-headers'
@@ -1189,6 +1190,9 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 			),
 		);
 	}
+
+	// In watch mode all of these last steps run before the build ends.
+	plugins.push(lastStepsPlugin());
 
 	return plugins;
 }

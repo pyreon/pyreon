@@ -45,7 +45,7 @@ import {
 import { adoptRouteBase } from './adopt-route-base'
 import { runBeforeAdapter } from './before-adapter'
 import { setPrerenderedList } from './prerendered-list'
-import { lastStep, writtenOutput } from './written-output'
+import { writtenOutput } from './written-output'
 import { resolveConfig } from './config'
 import { joinBase } from './join-base'
 import { collectFileRouteModes, isPageRoute, parseFileRoutes, scanRouteFiles, type FileRouteModeEntry } from './fs-router'
@@ -1470,7 +1470,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
 
     writeBundle: output.written,
 
-    closeBundle: lastStep(async function () {
+    async closeBundle() {
       if (!output.take()) return
       // SERVER-target build (`build.ssr` set) — not the client build;
       // there is no client index.html template to prerender against.
@@ -2517,7 +2517,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
         // pattern (lines 1037 / 1067).
         _resetMkdirCache()
       }
-    }),
+    },
   } satisfies Plugin
 }
 
