@@ -154,8 +154,8 @@ export function isRefusedName(el: Element, key: string): boolean {
 /**
  * Characters that cannot appear in an attribute NAME without breaking out of
  * the attribute list — whitespace, `/`, `>`, `=`, quotes, `<`, and the C0/DEL
- * controls — and the empty name. A name containing one of these lets a spread
- * of a user-keyed object inject SIBLING attributes: `{ 'name x="y" onload': 'z' }` serializes as
+ * controls. A name containing one of these lets a spread of a user-keyed object
+ * inject SIBLING attributes: `{ 'name x="y" onload': 'z' }` serializes as
  * `<meta name x="y" onload="z">`, i.e. two attributes the author never wrote,
  * one of them a handler.
  *
@@ -166,7 +166,7 @@ export function isRefusedName(el: Element, key: string): boolean {
  * the one nobody remembered existed.
  */
 // oxlint-disable-next-line no-control-regex
-export const UNSAFE_ATTR_NAME_RE = /^$|[\s/>="'<\u0000-\u001F\u007F]/
+export const UNSAFE_ATTR_NAME_RE = /[\s/>="'<\u0000-\u001F\u007F]/
 
 /**
  * Matches the `javascript:` / `vbscript:` / `data:` URI prefixes the guard

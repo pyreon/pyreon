@@ -639,7 +639,7 @@ try { load() } catch (err) { return <p>{err.message}</p> }`,
     pattern: /Attribute name ["'`]?.+?["'`]? contains characters that could break HTML/,
     diagnose: () => ({
       cause:
-        "The SSR renderer refused to emit an attribute whose NAME contains a character that could terminate the name token and inject a live event handler — whitespace, '=', '/', '>', '<', or a quote. Attribute VALUES are escaped, but a NAME is never quoted, so an attacker-controlled key (typically a spread of a user-keyed object, `<el {...userKeys}>`) such as `x onmouseover=alert(1)` would break out into a handler. The attribute is dropped instead — React and Preact do the same, and the client leaves it out too.",
+        "The SSR renderer refused to emit an attribute whose NAME contains a character that could terminate the name token and inject a live event handler — whitespace, '=', '/', '>', '<', or a quote. Attribute VALUES are escaped, but a NAME is never quoted, so an attacker-controlled key (typically a spread of a user-keyed object, `<el {...userKeys}>`) such as `x onmouseover=alert(1)` would break out into a handler. The attribute is dropped instead — React and Preact do the same, and the client leaves out a name that the browser refuses.",
       fix: 'If the attribute name comes from user data (a spread of a user-keyed object), validate the keys against an allowlist of expected attribute names before passing them to the element. If the name is your own, use a valid HTML attribute name — no whitespace, `=`, `/`, `>`, `<`, or quotes; use `data-*` for custom keys.',
     }),
   },
@@ -2920,10 +2920,10 @@ const geometry = () => props.shape
     }),
   },
   {
-    // The dev warning of `applyProp` in @pyreon/runtime-dom's props.ts.
-    pattern: /Left out the attribute "(.*)": a name cannot be empty/,
+    // The dev warning of `applyStaticProp` in @pyreon/runtime-dom's props.ts.
+    pattern: /Left out the attribute "(.*)": the browser refuses this name/,
     diagnose: (m) => ({
-      cause: `\`${m[1]}\` is not a name that an attribute can have, so the element is rendered without it. Such a name usually comes from data whose field names are spread onto an element, like the columns of a table export.`,
+      cause: `The browser refuses \`${m[1]}\` as the name of an attribute, so the element is rendered without it. Such a name usually comes from data whose field names are spread onto an element, like the columns of a table export. Older browsers refuse more of them, for example a name that starts with a digit.`,
       fix: 'Pass only the fields that are attributes, or give the value a `data-*` name.',
       fixCode: "const { id, 'first name': firstName } = row\n<li id={id} data-first-name={firstName}>{firstName}</li>",
     }),

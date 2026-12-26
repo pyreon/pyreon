@@ -4,7 +4,6 @@ import {
   isEventHandlerAttr,
   normalizeStyleValue,
   toKebabCase,
-  UNSAFE_ATTR_NAME_RE,
 } from '@pyreon/core'
 import {
   _liveAttr,
@@ -596,7 +595,20 @@ function applyStaticProp(el: Element, key: string, value: unknown): void {
     return
   }
 
-  setStaticProp(el, key, value)
+  // The names of an object arrive here (`h()`, a spread), and data can have a field that is no name for an attribute:
+  // `first name`, or `2024` in the browsers that keep to the names of XML. The browser says which, and the element is
+  // rendered without it. The compiled sinks need no such catch: their names are written in JSX.
+  try {
+    setStaticProp(el, key, value)
+  } catch (error) {
+    if ((error as Error | undefined)?.name !== 'InvalidCharacterError') throw error
+    if (process.env.NODE_ENV !== 'production') {
+      console.warn(
+        `[Pyreon] Left out the attribute "${key}": the browser refuses this name. ` +
+          'Pass only the fields of your data that are attributes, or give the value a name like "data-year".',
+      )
+    }
+  }
 }
 
 // `runtime.applyProp` fires for EVERY prop key including events; `runtime.applyEvent`
@@ -609,19 +621,6 @@ export function applyProp(el: Element, key: string, value: unknown): Cleanup | n
   // Refused NAMES before the binding below, which calls a function value: a
   // handler under a lowercase name (`onclick: fn`) must not run at mount.
   if (isBlockedName(el, key, value)) return null
-  // A name no attribute can have, like `first name` from the columns of a table: `setAttribute` throws on it, and the
-  // server leaves it out. Asked here, where the names of an object arrive (`h()`, a spread). The compiled sinks need not
-  // ask: their names are written in JSX, which knows no such name.
-  if (UNSAFE_ATTR_NAME_RE.test(key)) {
-    if (process.env.NODE_ENV !== 'production') {
-      console.warn(
-        `[Pyreon] Left out the attribute "${key}": a name cannot be empty or have a space, a quote, "=", "/", "<" or ">" in it. ` +
-          'Pass only the fields of your data that are attributes, or use a data-* name.',
-      )
-    }
-
-    return null
-  }
 
   // Reactive prop — a function value is an accessor closure (the JSX compiler
   // emits `prop={someExpr(signal())}` as a thunk so the prop tracks the signal).
