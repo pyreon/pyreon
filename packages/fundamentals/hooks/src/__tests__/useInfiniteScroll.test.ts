@@ -1,4 +1,6 @@
-import { describe, expect, it, vi } from 'vitest'
+import { signal } from '@pyreon/reactivity'
+import { registerErrorHandler } from '@pyreon/core'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useInfiniteScroll } from '../useInfiniteScroll'
 
 describe('useInfiniteScroll', () => {
@@ -116,5 +118,123 @@ describe('useInfiniteScroll', () => {
     } finally {
       globalThis.IntersectionObserver = RealIO
     }
+  })
+})
+
+describe('useInfiniteScroll when a load fails', () => {
+  /** Whether the end of the list is in view, and the observer that tells it, like a browser: at `observe()` and at a change. */
+  let isInView: boolean
+  let report: () => void
+  let errors: unknown[]
+  let unregister: () => void
+  const settle = () => new Promise((done) => setTimeout(done, 5))
+
+  beforeEach(() => {
+    isInView = true
+    errors = []
+    unregister = registerErrorHandler(({ error }) => void errors.push(error))
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        constructor(tell: (entries: { isIntersecting: boolean }[]) => void) {
+          report = () => tell([{ isIntersecting: isInView }])
+        }
+
+        observe() {
+          setTimeout(report)
+        }
+
+        unobserve() {}
+        disconnect() {}
+      },
+    )
+  })
+  afterEach(() => {
+    unregister()
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  /** A list whose load drives `pending` itself, as an app does that shows a spinner, and fails as long as `isOffline`. */
+  function list() {
+    const state = { calls: 0, isOffline: true }
+    const pending = signal(false)
+    const hasMore = signal(true)
+    const load = async () => {
+      state.calls++
+      pending.set(true)
+      try {
+        await Promise.resolve()
+        if (state.isOffline) throw new Error('offline')
+        if (state.calls > 3) hasMore.set(false)
+      } finally {
+        pending.set(false)
+      }
+    }
+    const el = document.createElement('div')
+    const { ref } = useInfiniteScroll(load, { pending, hasMore })
+    ref(el)
+
+    return { state, load, ref, el }
+  }
+
+  it('a load that drives `pending` is not asked for again until the user scrolls', async () => {
+    const { state, el, ref } = list()
+    await settle()
+    expect([state.calls, errors.length]).toEqual([1, 1])
+    el.dispatchEvent(new Event('scroll'))
+    await settle()
+    expect([state.calls, errors.length]).toEqual([2, 2])
+    ref(null)
+  })
+
+  it('it is asked for again when the end of the list comes back into view', async () => {
+    const { state, ref } = list()
+    await settle()
+    isInView = false
+    report()
+    isInView = true
+    report()
+    await settle()
+    expect([state.calls, errors.length]).toEqual([2, 2])
+    ref(null)
+  })
+
+  it('after a load that the app starts itself, with a button for example, the list fills up again', async () => {
+    const { state, load, ref } = list()
+    await settle()
+    state.isOffline = false
+    await load()
+    await settle()
+    // The button, and then the hook until there is no more.
+    expect([state.calls, errors.length]).toEqual([4, 1])
+    ref(null)
+  })
+
+  it('a function that throws is reported once too, and the next scroll tries again', async () => {
+    const load = vi.fn(() => {
+      throw new Error('offline')
+    })
+    const el = document.createElement('div')
+    const { ref } = useInfiniteScroll(load)
+    ref(el)
+    await settle()
+    report()
+    expect([load.mock.calls.length, errors.length]).toEqual([1, 1])
+    el.dispatchEvent(new Event('scroll'))
+    await settle()
+    expect([load.mock.calls.length, errors.length]).toEqual([2, 2])
+    ref(null)
+  })
+
+  it('another container starts without the failure of the one before', async () => {
+    const { state, ref } = list()
+    await settle()
+    ref(null)
+    ref(document.createElement('div'))
+    await settle()
+    expect(state.calls).toBe(2)
+    ref(null)
   })
 })

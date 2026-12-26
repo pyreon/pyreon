@@ -501,9 +501,10 @@ function CreateTask() {
 
 Know what the form sends:
 
-- **Every field of the schema, also those without an input.** A new record is therefore sent with `id: ''`. To leave the id out, call `form.fields.id.disabled.set(true)` after `useForm`. The rule for `id` in the schema must accept the empty text: with `z.uuid()` the form is never valid.
+- **Every field of the schema, also those without an input.** Give a field that is not on the page its value with `initialValues`. If the schema refuses that value, the form is not sent, `form.error()` is set, and the console names the field in development.
+- **No `id` for a new record.** The server makes the id. A create form leaves it out and does not ask for it, whatever rule the schema has for it. To send an id of your own, set it with `initialValues` or `form.setFieldValue('id', …)`, or put an input for it on the page. Then the rule applies. An edit form sends the `id` that the record came with.
 - **Empty inputs.** An empty text input has the value `''`, not `undefined`. An optional e-mail address needs a rule that allows this: `z.email().or(z.literal(''))`. `Field` draws a text input for such a rule, so add `type="email"`.
-- **Start values.** Text starts with `''`, a number with `0`, a boolean with `false`, an array with `[]`, an enum with its first value, a date with `undefined`. A `.default(…)` in the schema wins. Change the start values with `initialValues`, in `defineFeature` or in `useForm`.
+- **Start values.** Text starts with `''`, a number with `0`, a boolean with `false`, an array with `[]`, an enum with its first value, a date and the `id` with `undefined`. A `.default(…)` in the schema wins. Change the start values with `initialValues`, in `defineFeature` or in `useForm`.
 
 ### `Field`
 
@@ -883,6 +884,8 @@ function NewTicket() {
 
 Several components that ask for the same user share one request.
 
+If your own components need to know which feature a field belongs to, write `assigneeId: reference(users)` in the schema. `reference()` accepts a string or a number, also an empty text, and `tickets.fields` then lists the field with `type: 'reference'` and `referenceTo: 'users'`. It works in an object schema of Zod, Valibot and ArkType. For a field that can be empty, wrap it as you wrap any other: `z.optional(reference(users))`.
+
 ## Schemas
 
 ### Validators & introspection
@@ -1012,7 +1015,7 @@ Takes a [`FeatureConfig`](#featureconfig) and returns a [`Feature`](#return-valu
 | `createFieldComponent(fields)` | Makes a component like `tasks.Field` for any list of fields                      |
 | `createTableComponent()`       | Makes a component like `tasks.Table`                                             |
 | `featureTableFeatures`         | The feature set of `useTable`                                                    |
-| `reference(feature)`           | A mark for a field that holds the id of another feature. `extractFields` reports it as `type: 'reference'` with `referenceTo`. It is a mark for your own components. In the schema of a form, use `z.string()` |
+| `reference(feature)`           | [A field that holds the id of a record of another feature](#records-that-belong-together), for an object schema of Zod, Valibot or ArkType. `extractFields` reports it as `type: 'reference'` with `referenceTo` |
 | `isReference(value)`           | Whether a value comes from `reference()`                                         |
 
 ### Exported types

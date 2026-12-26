@@ -1,4 +1,5 @@
-import { onMount } from '@pyreon/core'
+import { onMount, provide, useContext } from '@pyreon/core'
+import { PortalListenerContext } from '@pyreon/core/internal'
 import { isServer, watch } from '@pyreon/reactivity'
 import { _lasting } from '@pyreon/reactivity/internal'
 
@@ -10,129 +11,137 @@ export interface UseInertOthersOptions {
    * dialog that renders only while open needs no explicit `enabled` at all.
    */
   enabled?: boolean | (() => boolean)
+  /**
+   * A CSS selector for elements outside that stay usable: the popup of a library that adds itself to `<body>`, such as a
+   * date picker in the dialog (`'.flatpickr-calendar'`).
+   */
+  keep?: string | undefined
 }
 
-// ---------------------------------------------------------------------------
-// Shared refcount state.
-//
-// Two stacked modals both inert the page behind them, and the INNER modal's
-// subtree overlaps the outer's target set (the outer modal element itself is
-// one of the inner's "others"). A per-element counter (Memory-Leak-Class D
-// refcount shape) makes release order-independent: the inner's cleanup
-// decrements but only the LAST holder actually restores the attribute.
-//
-// `previouslyInert` snapshots elements that were ALREADY `inert` before the
-// first holder touched them — those stay inert after every holder releases
-// (we restore EXACTLY the prior state, never blanket-remove). Both maps hold
-// entries only between acquire and release; instance cleanup on unmount
-// guarantees release, so the maps are bounded by the currently-active
-// overlays (no unbounded Class-C growth).
-// ---------------------------------------------------------------------------
+/** An element that stays usable, and the portals that belong to it. */
+interface Panel {
+  el: HTMLElement
+  /** The comments around the content of each portal that the component of the panel has opened. */
+  readonly portals: ReadonlySet<Node>
+  /** What stays usable outside: the live regions, and what the app names with `keep`. */
+  readonly keep: string
+  /** Development only: the panel has named a popup that was disabled. */
+  warned?: boolean
+}
 
-const inertCounts = new Map<HTMLElement, number>()
-const previouslyInert = new Set<HTMLElement>()
+/** The panels that are open, in the order they were opened. A panel is in here from `open` to `close`, which its component calls. */
+const panels: Panel[] = []
 
-/** Tags that are never rendered content — pointless (and noisy) to inert. */
-const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'TEMPLATE', 'LINK', 'META'])
+/** What is `inert` because of a panel. An element that was `inert` before is not in here, so it stays as it was. */
+let inert = new Set<HTMLElement>()
+
+/** Follows the page while a panel is open. */
+let observer: MutationObserver | undefined
+
+/** Never shown, so there is nothing to disable. */
+const NOT_SHOWN = new Set(['SCRIPT', 'STYLE', 'TEMPLATE', 'LINK', 'META'])
+
+/** What a screen reader speaks when it changes. `inert` would silence it. */
+const LIVE_REGION =
+  '[aria-live]:not([aria-live="off"]),[data-live-announcer],[role="alert"],[role="status"],[role="log"],output'
 
 /**
- * Whether a sibling subtree must be left alone: non-rendered utility tags,
- * and live regions — `inert` removes a subtree from the accessibility tree
- * entirely, so inert-ing an `[aria-live]` announcer (e.g. `@pyreon/a11y`'s
- * `announce()` region on `document.body`) would silence screen-reader
- * announcements for as long as the overlay is open.
+ * The panel that the user works in: the one opened last. When it contains other open panels, the innermost of them, because
+ * panels that open together are mounted from the inside out.
  */
-function shouldSkip(el: Element): boolean {
-  return (
-    SKIP_TAGS.has(el.tagName) ||
-    el.hasAttribute('aria-live') ||
-    el.hasAttribute('data-live-announcer')
+function panelInUse(): Panel | undefined {
+  let last: Panel | undefined
+  for (let i = panels.length - 1; i >= 0; i--) if (!last || last.el.contains(panels[i]!.el)) last = panels[i]
+
+  return last
+}
+
+/** Everything outside of the panel: at each level from it up to `body`, the elements beside it. */
+function outside({ el, portals, keep }: Panel): Set<HTMLElement> {
+  const found = new Set<HTMLElement>()
+  const { body } = el.ownerDocument
+
+  const addChildren = (parent: Node, except?: Node): void => {
+    let isOwnPortal = false
+    for (const node of parent.childNodes) {
+      if (portals.has(node)) isOwnPortal = !isOwnPortal
+      else if (!isOwnPortal && node !== except && node instanceof HTMLElement) add(node)
+    }
+  }
+  const add = (node: HTMLElement): void => {
+    if (NOT_SHOWN.has(node.tagName) || node.matches(keep)) return
+    // `inert` counts for everything inside, so an element around something that stays usable is left out, not its other children.
+    if (node.querySelector(keep) || [...portals].some((mark) => node.contains(mark))) addChildren(node)
+    else found.add(node)
+  }
+
+  let node: Node = el
+  while (node !== body && node.parentElement) {
+    addChildren(node.parentElement, node)
+    node = node.parentElement
+  }
+
+  return found
+}
+
+/** Development only: an element came into the page and was disabled, while the user works in the panel. It may be a popup of it. */
+function warnOfPopup(panel: Panel, changes: MutationRecord[]): void {
+  if (process.env.NODE_ENV === 'production') return
+  if (panel.warned || !panel.el.contains(panel.el.ownerDocument.activeElement)) return
+  const popup = changes.flatMap(({ addedNodes }) => [...addedNodes]).find((node) => inert.has(node as HTMLElement))
+  if (!popup) return
+  panel.warned = true
+  const tag = (popup.cloneNode(false) as HTMLElement).outerHTML.replace(/ inert(="")?|<\/.*$/g, '')
+  console.warn(
+    `[Pyreon] ${tag} was added to the page while a panel is open, so useInertOthers() disabled it. If it belongs to the ` +
+      'panel, such as the popup of a date picker, name it with a CSS selector in the option `keep`: ' +
+      "`useInertOthers(() => panel(), { keep: '.my-popup' })`.",
   )
 }
 
-/**
- * Every element sibling OUTSIDE the ancestor chain of `el`, walking up from
- * `el` to `document.body` (inclusive of body's children). Inert-ing exactly
- * these subtrees makes everything except `el` (and its ancestors) inert.
- */
-function collectOthers(el: HTMLElement): HTMLElement[] {
-  const others: HTMLElement[] = []
-  const body = el.ownerDocument.body
-  let node: HTMLElement = el
-  while (node !== body) {
-    const parent = node.parentElement
-    if (!parent) break
-    for (const sibling of Array.from(parent.children)) {
-      if (sibling === node) continue
-      if (!(sibling instanceof HTMLElement)) continue
-      if (shouldSkip(sibling)) continue
-      others.push(sibling)
-    }
-    node = parent
+/** Give the page the state that belongs to the open panels. */
+function apply(): void {
+  const panel = panelInUse()
+  const next = panel ? outside(panel) : new Set<HTMLElement>()
+  for (const el of inert) if (!next.has(el)) el.removeAttribute('inert')
+  for (const el of next) {
+    if (inert.has(el)) continue
+    if (el.hasAttribute('inert')) next.delete(el)
+    else el.setAttribute('inert', '')
   }
-  return others
-}
+  inert = next
 
-/** Acquire a hold on each target; first holder snapshots + sets `inert`. */
-function acquireInert(targets: HTMLElement[]): void {
-  for (const t of targets) {
-    const count = inertCounts.get(t) ?? 0
-    if (count === 0) {
-      if (t.hasAttribute('inert')) previouslyInert.add(t)
-      else t.setAttribute('inert', '')
-    }
-    inertCounts.set(t, count + 1)
-  }
-}
-
-/** Release a hold; the LAST holder restores the exact prior state. */
-function releaseInert(targets: HTMLElement[]): void {
-  for (const t of targets) {
-    /* v8 ignore next 2 — the no-such-entry pair, and ONLY that pair. `?? 0` and
-       the `count === 0` guard are one defensive shape: a release for a target
-       that was never held. Release paths are idempotent upstream (watch cleanup
-       runs once per application), so neither side is reachable from the public
-       API — the previous ignore covered the guard alone and left its `??`
-       counting. Keep the span at 2: a wider one silently swallows the
-       `count === 1` restore below, which is real logic with real tests. */
-    const count = inertCounts.get(t) ?? 0
-    if (count === 0) continue
-    if (count === 1) {
-      inertCounts.delete(t)
-      if (previouslyInert.has(t)) previouslyInert.delete(t)
-      else t.removeAttribute('inert')
-    } else {
-      inertCounts.set(t, count - 1)
-    }
+  if (!panel) {
+    observer?.disconnect()
+    observer = undefined
+  } else if (!observer) {
+    // What changes inside the panel does not concern the rest of the page.
+    // pyreon-lint-disable-next-line pyreon/no-window-in-ssr -- client-only: a panel is there only after mount
+    observer = new MutationObserver((changes) => {
+      // It is disconnected with the last panel, so there is one.
+      const now = panelInUse()!
+      if (changes.every(({ target }) => now.el.contains(target))) return
+      apply()
+      if (process.env.NODE_ENV !== 'production') warnOfPopup(now, changes)
+    })
+    observer.observe(panel.el.ownerDocument.body, { childList: true, subtree: true })
   }
 }
 
 /**
- * Apply the native `inert` attribute to everything OUTSIDE the element
- * returned by `getEl()` — each ancestor level's sibling subtrees, from the
- * element up to `document.body`. The modal companion `aria-modal="true"` only
- * TELLS assistive tech the background is inert; this hook makes it TRUE: the
- * background becomes unfocusable, unclickable, and hidden from the
- * accessibility tree, for screen readers AND sighted keyboard users.
+ * Apply the native `inert` attribute to everything OUTSIDE the element returned by `getEl()`: the background becomes unfocusable,
+ * unclickable and hidden from screen readers. `aria-modal="true"` only TELLS assistive tech that it is; this hook makes it TRUE.
  *
- * - **Exact restore**: cleanup restores precisely the prior state — an
- *   element that was already `inert` before the hook touched it STAYS inert.
- * - **Nesting-safe**: stacked overlays share a per-element refcount, so the
- *   inner overlay's cleanup never un-inerts what the outer still needs.
- * - **Reactive**: the application follows `getEl()` — pass a signal-backed
- *   getter (`() => dialogRef()`) and the hook applies when the element
- *   mounts, releases when it unmounts (ref → null), and re-applies if the
- *   element identity changes. `enabled` additionally arms/disarms it without
- *   unmounting.
- * - **Skipped subtrees**: `script`/`style`/`template`/`link`/`meta` and live
- *   regions (`[aria-live]`, `[data-live-announcer]`) are left alone — a live
- *   announcer that gets inert-ed would silence screen-reader announcements
- *   while the overlay is open.
- *
- * Siblings that mount AFTER application (a toast portaled to `document.body`
- * while the modal is open) are NOT retroactively inert-ed — that's usually
- * what you want (the toast should announce), but re-open or toggle `enabled`
- * to re-apply if needed.
+ * - **Follows the page**: what is added while the panel is open, a menu or a dialog of another part of the app, is disabled too.
+ * - **Live regions stay active** wherever they are: `aria-live`, `role="alert"`, `"status"` and `"log"`, `<output>` and
+ *   `[data-live-announcer]`. A toast is one, so it can be read and closed.
+ * - **Portals of the panel stay active**: those that a component below the one that calls the hook opens, such as the menu of a
+ *   select in the dialog.
+ * - **The popup of another library** that adds itself to `<body>` is disabled, unless `keep` names it.
+ * - **Several panels**: the last one opened is usable, and when it closes the one before it is.
+ * - **Exact restore**: an element that was `inert` before stays so. All others get back what they had.
+ * - **Reactive**: with a signal behind the getter (`() => dialogRef()`) it applies when the element mounts and ends when it
+ *   unmounts (ref → null). `enabled` switches it without unmounting.
  *
  * SSR-safe (no-op on the server), self-cleaning on unmount.
  *
@@ -164,16 +173,30 @@ export function useInertOthers(
   }
 
   _lasting(useInertOthers, { getEl, opts }, (now) => {
-    let held: HTMLElement | null = null
-    let targets: HTMLElement[] = []
+    const portals = new Set<Node>()
+    const above = useContext(PortalListenerContext)
+    provide(PortalListenerContext, (start, end) => {
+      portals.add(start).add(end)
+      const closing = above?.(start, end)
+
+      return () => {
+        portals.delete(start)
+        portals.delete(end)
+        closing?.()
+      }
+    })
+
+    let panel: Panel | undefined
     const hold = (el: HTMLElement | null): void => {
-      // The same element again keeps what it holds: a dialog that opened meanwhile, further out in the page, stays usable.
-      if (el === held) return
-      held = el
-      const last = targets
-      targets = el ? collectOthers(el) : []
-      acquireInert(targets)
-      releaseInert(last)
+      // The same element again keeps its place: a dialog that opened after it stays usable.
+      if (el === (panel?.el ?? null)) return
+      if (el && panel) panel.el = el
+      else if (el) panels.push((panel = { el, portals, keep: [LIVE_REGION, now().opts.keep].filter(Boolean).join() }))
+      else {
+        panels.splice(panels.lastIndexOf(panel!), 1)
+        panel = undefined
+      }
+      apply()
     }
 
     onMount(() => {

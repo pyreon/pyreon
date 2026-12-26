@@ -161,8 +161,8 @@ describe('gen-docs — hooks snapshot', () => {
     expect(focusTrap.notes).toContain('focusin containment')
 
     const inertOthers = record['hooks/useInertOthers']!
-    expect(inertOthers.mistakes?.split('\n').length).toBe(4)
-    expect(inertOthers.notes).toContain('refcount')
+    expect(inertOthers.mistakes?.split('\n').length).toBe(5)
+    expect(inertOthers.notes).toContain('FOLLOWS THE PAGE')
 
     const infinite = record['hooks/useInfiniteScroll']!
     expect(infinite.mistakes?.split('\n').length).toBe(3)

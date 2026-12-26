@@ -78,7 +78,7 @@ import {
 } from './build-flags'
 import { adoptRouteBase } from './adopt-route-base'
 import { runBeforeAdapter } from './before-adapter'
-import { lastStep, writtenOutput } from './written-output'
+import { writtenOutput } from './written-output'
 import { resolveConfig } from './config'
 import { consoleWarn } from './config-code'
 import { checkEntry, findServerEntry, readSecondCache, reportBundle } from './entry-source'
@@ -282,7 +282,7 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
       }
     },
 
-    closeBundle: lastStep(async function () {
+    async closeBundle() {
       if (!output.take()) return
       // See `postStepSkipReason` for the full gate catalog. All skips
       // are silent EXCEPT a leaked inner-build env flag on what is
@@ -555,7 +555,7 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
       // Per-route mode table (Tier-1 DX): which route ships in which mode,
       // at a glance, on every build.
       for (const line of formatRouteModeTable(modeEntries, tableMode, undefined, term.level)) logInfo(line)
-    }),
+    },
   } satisfies Plugin
 }
 
