@@ -599,7 +599,7 @@ describe('a prop or state as a JSX tag', () => {
     ['beside a spread and a prop named `component`', 'const C = ({ Row, ...rest }) => <Row {...rest} component={X} />', '<D _tag={props.Row} {...rest} component={X} />'],
     ['a state', 'let View = state.raw(Home); const C = () => <main><View /></main>', '<main><D _tag={View()} /></main>'],
     ['a derived', "const V = derived(on ? 'b' : 'i'); const C = () => <V>x</V>", '<D _tag={V()}>x</D>'],
-    ['in the default of another prop', 'const C = ({ Row, icon = <Row /> }) => <p>{icon}</p>', '<p>{(props.icon ?? (<D _tag={props.Row} />))}</p>'],
+    ['in the default of another prop', 'const C = ({ Row, icon = <Row /> }) => <p>{icon}</p>', 'const __default0 = () => (<D _tag={props.Row} />); return (<p>{(props.icon ?? __default0())}</p>)'],
   ]
   it.each(RENDERS)('%s', (_name, source, jsx) => {
     const r = P(HEADER + source)!

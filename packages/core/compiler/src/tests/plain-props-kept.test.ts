@@ -43,6 +43,7 @@ const RUNTIME = `
 const h = (t, p, ...c) => typeof t === 'function' ? t({ ...(p ?? {}), children: c }) : '<' + t + '>' + c.flat().join('');
 const signal = (v) => { const s = () => v; s.set = (n) => { v = n }; s.peek = () => v; return s };
 const computed = (f) => { let c; return () => (c ??= [f()])[0] };
+const __plainTag = ({ _tag, children, ...p }) => h(_tag, p, ...children);
 const __plainSplitProps = (p, keys) => { const r = { ...p }; for (const k of keys) delete r[k]; return [null, r] };
 `
 
@@ -122,6 +123,9 @@ const SHAPES: Array<[string, number, string]> = [
   ['a default reads a later parameter named like the state', 5, `function f(g = () => count, count = 1) { return g() }\n__o.v = f()`],
   ['a module-level props read in a component', 0, `const props = 'm'; function A({ x }) { return x + props }\n__o.v = A({ x: 'a' })`],
   ['a prop read where a catch binds props', 0, `function A({ x }) { try { throw 'e' } catch (props) { return x + props } }\n__o.v = A({ x: 'a' })`],
+  // a prop that is a tag, in the default of another
+  ['a default holds an element whose tag is a prop with a default', 0, `function Comp({ as: Tag = 'b', icon = <Tag>i</Tag> }) { return <p>{icon}<Tag>t</Tag></p> }\n__o.v = Comp({})`],
+  ['a default holds an element whose tag is a prop that is given', 0, `function Comp({ as: Tag = 'b', icon = <Tag>i</Tag> }) { return <p>{icon}<Tag>t</Tag></p> }\n__o.v = Comp({ as: 'i' })`],
   // controls: no collision, rewritten to props reads as before
   ['plain props', 0, `function Comp({ a, b = 'd' }) { return a + b }\n__o.v = Comp({ a: 'x' })`],
   ['default reads state', 5, `function Comp({ a = count }) { return a }\n__o.v = Comp({})`],
@@ -293,6 +297,7 @@ describe('Plain Mode props — the output computes what the source does', () => 
     ['a closure in an object in an earlier default', `function C({ o = { f: () => b }, a = o.f() }, b) { return a }\n__o.v = C({}, 'B')`],
     ['a closure through two more defaults', `function C({ f = () => b, g = () => f(), h = g, a = [h()] }, b) { return a }\n__o.v = C({}, 'B')`],
     ['itself through an earlier default', `function C({ f = () => a, a = f() }) { return a }\n__o.v = C({})`],
+    ['a later key as a tag', `function C({ a = <Tag />, Tag = 'b' }) { return <p>{a}</p> }\n__o.v = C({})`],
     ['a nested component, its own later key', `function A({ x }) { const B = ({ y = z, z }) => <i>{y}{x}</i>; return <B z="Z" /> }\n__o.v = A({ x: 1 })`],
   ]
   for (const [label, body] of TDZ) {
@@ -392,6 +397,11 @@ describe('Plain Mode props — the output computes what the source does', () => 
       'three nested components',
       `export function A({ x }) { const B = ({ y }) => { const C = ({ z }) => <i>{z}{y}{x}</i>; return <C z="c" /> }; return <B y="b" /> }`,
       'const C = (__props2) => <i>{__props2.z}{__props.y}{props.x}</i>',
+    ],
+    [
+      'a default holds an element whose tag is an earlier default: making the element does not run it',
+      `export function C({ Tag = () => <b>{x}</b>, icon = <Tag />, x }) { return <p>{icon}{x}</p> }`,
+      'const __default0 = () => <b>{props.x}</b>, __default1 = () => (<__plainTag _tag={(props.Tag ?? __default0)} />); return <p>{(props.icon ?? __default1())}{props.x}</p>',
     ],
     [
       'a prop read where a closure binds props',

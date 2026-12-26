@@ -120,6 +120,19 @@ export const go = () => { count++ }`)
     expect(root.querySelector('em')).toBe(row)
   })
 
+  it('the default of a prop holds an element whose tag is another prop, and follows it', () => {
+    const { C } = load(`export const C = ({ Row = () => <b>{label}</b>, icon = <Row />, label }) => <p>{icon}, {icon}</p>
+const go = () => {}`)
+    const row = signal<ComponentFn | string | undefined>(undefined)
+    const label = signal('one')
+    show(C, { Row: _rp(() => row()), label: _rp(() => label()) })
+    expect(html()).toBe('<p><b>one</b>, <b>one</b></p>')
+    label.set('two')
+    expect(html()).toBe('<p><b>two</b>, <b>two</b></p>')
+    row.set('hr')
+    expect(html()).toBe('<p><hr>, <hr></p>')
+  })
+
   it.each<[string, ComponentFn | string, string]>([
     ['an element', 'section', '<section class="box">text</section>'],
     ['a component', Home, '<b>home text</b>'],

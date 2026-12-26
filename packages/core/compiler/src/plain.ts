@@ -584,7 +584,7 @@ function plainPass(
     if (defaultSink === null) return
     const index = scopeIndexOf(name)
     if (index >= defaultSink.depth) return
-    const { reads, used, later, tdz, held, owner } = defaultSink
+    const { reads, later, tdz, held, owner } = defaultSink
     // A read of a later parameter, or of the pattern's own or a later key or
     // rest, that may run while the default is evaluated (not inside a
     // function that runs later): a TDZ error in JS when the prop is missing.
@@ -592,7 +592,7 @@ function plainPass(
     // pattern is kept and still throws.
     const now = defaultSink.lazy === lazy
     if (now && tdz.has(name)) keepUninitialized(owner, name)
-    ;(now && !held.has(node) ? used : later).add(name)
+    ;(now && !held.has(node) ? defaultSink.used : later).add(name)
     const add = (n: string, i: number): void => {
       if (!reads.some((r) => r.name === n && r.index === i)) reads.push({ name: n, index: i })
     }
@@ -910,20 +910,20 @@ function plainPass(
     // scratch copy. The ones a read repeats (`(props.k ?? (default))`) come
     // first: a bound function may read a prop that is declared after it.
     const laterOf = new Map<string, Set<string>>()
-    const ran: Array<{ tdz: Set<string>; used: Set<string> }> = []
+    const ran: Array<{ tdz: Set<string>; now: Set<string> }> = []
     for (const { local, binding, node, bound, tdz } of [...defaulted.filter((d) => !d.bound), ...defaulted.filter((d) => d.bound)]) {
       const saved = defaultSink
       const reads: DefaultRead[] = []
-      const used = new Set<string>()
+      const now = new Set<string>()
       const later = new Set<string>()
-      defaultSink = { reads, used, later, depth: scopes.length, tdz, held: heldBy(node), lazy, owner }
+      defaultSink = { reads, used: now, later, depth: scopes.length, tdz, held: heldBy(node), lazy, owner }
       openFrame(funcDepth, null, null)
       condDepth++
       const text = rewrittenText(node)
       condDepth--
       binding.defaultTracks = trackStack.pop()!.gated
       defaultSink = saved
-      ran.push({ tdz, used })
+      ran.push({ tdz, now })
       laterOf.set(local, later)
       if (!bound) {
         binding.defaultText = `(${text})`
@@ -938,12 +938,12 @@ function plainPass(
       }
     }
     // `{ f = () => b, a = f() }, b`: a default that uses `f` may run what `f`
-    // holds, and so on through what that reads (`used` grows on the way).
-    for (const { tdz, used } of ran) {
-      for (const name of used) {
+    // holds, and so on through what that reads (`now` grows on the way).
+    for (const { tdz, now } of ran) {
+      for (const name of now) {
         for (const read of laterOf.get(name) ?? []) {
           if (tdz.has(read)) keepUninitialized(owner, read)
-          used.add(read)
+          now.add(read)
         }
       }
     }
