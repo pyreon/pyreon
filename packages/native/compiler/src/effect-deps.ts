@@ -17,7 +17,7 @@
 // - A function whose body is not in the source (one the component gets as a prop) cannot be looked into. When the effect
 //   uses its answer, that is a warning.
 
-import { EffectNames, Names, OUTSIDE, UNKNOWN, type Bound, type Callable, type EffectFile, type FunctionDecl, type Place } from './effect-names'
+import { EffectNames, memberAt, NOTHING, UNKNOWN, type Bound, type Callable, type EffectFile, type FunctionDecl, type Held, type Holder, type Names, type Place } from './effect-names'
 import { forEachChildExpr } from './expr-walk'
 import type { ComponentIR, DeclIR, ExprIR, ExtModuleItem, StatementIR } from './types'
 
@@ -53,6 +53,21 @@ const LATER_METHODS: ReadonlySet<string> = new Set(['then', 'catch', 'finally', 
 /** These drop what the function they call answers. */
 const DROPS_ANSWER: ReadonlySet<string> = new Set(['batch', 'forEach'])
 
+/** These put what they are given into the list. */
+const STORES: ReadonlySet<string> = new Set(['push', 'unshift', 'splice', 'fill'])
+
+/** What something that is not in the source does with the functions it is given. */
+interface HandedOver {
+  /** It does something with their answers. */
+  readonly used: boolean
+  /** It does not call them now. */
+  readonly later?: boolean
+  /** What it calls them with, where that is known. */
+  readonly each?: readonly Bound[]
+}
+
+const AT_ONCE: HandedOver = { used: true }
+
 /** One run of a function: once an `async` one has awaited, the rest of it runs later. */
 interface Run {
   readonly async: boolean
@@ -69,66 +84,129 @@ function maybe(run: Run, walk: () => void): boolean {
   return after
 }
 
-/** A closure made this many calls deep is not told apart from its next copy, so a function that keeps wrapping its callback ends. */
-const MAX_CALL_DEPTH = 8
-
 /** What the effect whose body is the function `fn` reads and writes while it runs itself. */
 export function effectUse(c: ComponentIR, fn: string, file: EffectFile): EffectUse {
   const effect = c.decls.find((d): d is FunctionDecl => d.kind === 'function' && d.name === fn)
   if (effect === undefined) return { reads: [], inside: [], writes: [], unseen: [] }
   const walk = new EffectWalk(c, new EffectNames(c, file))
-  walk.walkStatements(effect.body, new Names(walk.look.component, OUTSIDE), { async: effect.async === true, over: false }, false)
+  walk.walkEffect(effect)
 
   return walk.use
 }
 
-/** Goes through one effect in the order the web runs it, and records what it finds. */
+/**
+ * Goes through one effect in the order the web runs it, and records what it finds.
+ *
+ * A name can come to hold another function: in the next round of a loop, or in the next call of the same function. So a loop
+ * is walked until no name outside it holds anything new, and a function is walked again when one does.
+ */
 class EffectWalk {
   readonly use: EffectUse = { reads: [], inside: [], writes: [], unseen: [] }
   /** On while the walk is inside a computed the effect reads. */
   private inComputed = false
-  private readonly walked = new Set<string>()
+  /** By call: how much was `learned` when it was walked. */
+  private readonly walked = new Map<string, number>()
+  private readonly recorded = new Set<string>()
+  /** How often a name came to hold something new. */
+  private learned = 0
+  /** The oldest scope with such a name, since {@link newsIn} began. */
+  private news = Infinity
 
   constructor(
     private readonly c: ComponentIR,
-    readonly look: EffectNames,
+    private readonly look: EffectNames,
   ) {}
 
-  readonly asRead = (at: Place): EffectRead => {
-    const expr: CallIR = at.expr.kind === 'call' ? at.expr : { kind: 'call', callee: at.expr, args: [] }
-
-    return at.item === undefined ? { kind: 'expr', expr } : { kind: 'item', item: at.item, expr }
+  walkEffect(effect: FunctionDecl): void {
+    this.walkStatements(effect.body, this.look.blockIn(this.look.component, effect), { async: effect.async === true, over: false }, false)
   }
 
-  read(found: EffectRead): void {
-    const list = this.inComputed ? this.use.inside : this.use.reads
-    list.push(found)
+  // ---- what was found -----------------------------------------------------------------------------------------------
+
+  private record(list: 'reads' | 'inside' | 'writes', held: Held, read: EffectRead): void {
+    const key = `${list} ${this.look.keyOf(held)}`
+    if (this.recorded.has(key)) return
+    this.recorded.add(key)
+    this.use[list].push(read)
   }
 
-  lookInto(d: DeclIR | undefined, names: Names): void {
+  private read(held: Held, read: EffectRead): void {
+    this.record(this.inComputed ? 'inside' : 'reads', held, read)
+  }
+
+  /** `at()`, or a prop. */
+  private readPlace(at: Place, read = asRead(at)): void {
+    this.read({ kind: 'place', at }, read)
+    if (at.expr.kind === 'identifier') {
+      const { name } = at.expr
+      this.lookInto(at.item === undefined ? this.c.decls.find((d) => d.kind === 'computed' && d.name === name) : undefined, this.look.component)
+    } else if (at.expr.kind === 'member') {
+      const member = this.look.memberOf({ ...at, expr: at.expr.object }, at.expr.property)
+      if (member !== undefined) this.lookInto(member.decl, member.names)
+    }
+  }
+
+  private readState(held: Extract<Held, { kind: 'state' }>): void {
+    this.read(held, held)
+    this.lookInto(held.decl, this.look.namesOfFile(held.file))
+  }
+
+  /** Go into a computed the effect reads. */
+  private lookInto(d: DeclIR | undefined, names: Names): void {
     if (d?.kind !== 'computed') return
-    const key = `computed ${this.look.idOf(d)}@${names.call.id}`
-    if (this.walked.has(key)) return
-    this.walked.add(key)
+    const scope = this.look.blockIn(names, d)
+    if (!this.isNew(`computed ${scope.id}`)) return
     const was = this.inComputed
     this.inComputed = true
     const run: Run = { async: false, over: false }
-    if (d.expr !== undefined) this.walkExpr(d.expr, names, run, true)
-    else this.walkStatements(d.body ?? [], new Names(names, OUTSIDE), run, true)
+    if (d.expr !== undefined) this.walkExpr(d.expr, scope, run, true)
+    else this.walkStatements(d.body ?? [], scope, run, true)
     this.inComputed = was
   }
 
-  readState(bound: Extract<Bound, { kind: 'state' }>): void {
-    this.read({ kind: 'state', file: bound.file, decl: bound.decl })
-    this.lookInto(bound.decl, this.look.namesOfFile(bound.file))
-  }
-
-  readonly unseen = (what: string): void => {
+  private unseen(what: string): void {
     if (!this.inComputed && !this.use.unseen.includes(what)) this.use.unseen.push(what)
   }
 
+  // ---- what is walked again -------------------------------------------------------------------------------------------
+
+  /** Is this the first time, or did a name come to hold something new since the last one? */
+  private isNew(key: string): boolean {
+    if (this.walked.get(key) === this.learned) return false
+    this.walked.set(key, this.learned)
+
+    return true
+  }
+
+  /** A name in `scope` holds something new. */
+  private learn(scope: Names | undefined): void {
+    if (scope === undefined) return
+    this.learned++
+    this.news = Math.min(this.news, scope.id)
+  }
+
+  /** The oldest scope that learned something in `walk`, `Infinity` for none. */
+  private newsIn(walk: () => void): number {
+    const before = this.news
+    this.news = Infinity
+    walk()
+    const news = this.news
+    this.news = Math.min(before, news)
+
+    return news
+  }
+
+  /** Something that can happen many times: walk it until no name from before it holds anything new. `walk` says whether the run ended. */
+  private repeat(walk: () => boolean): void {
+    const before = this.look.newest
+    let ended = false
+    while (this.newsIn(() => { ended = walk() }) <= before && !ended);
+  }
+
+  // ---- expressions, in the order the web evaluates them -------------------------------------------------------------
+
   /** `used`: something is done with the answer. */
-  walkExpr(e: ExprIR, names: Names, run: Run, used: boolean): void {
+  private walkExpr(e: ExprIR, names: Names, run: Run, used: boolean): void {
     if (run.over) return
     switch (e.kind) {
       // Only written down here. It is gone into where it is called.
@@ -144,7 +222,7 @@ class EffectWalk {
         return
       case 'await':
         this.walkExpr(e.expr, names, run, true)
-        if (run.async) run.over = true
+        run.over ||= run.async
 
         return
       case 'logical':
@@ -161,15 +239,15 @@ class EffectWalk {
         return
       }
       case 'member': {
-        const at = this.look.placeOf(e, names)
-        if (at !== undefined && this.look.isProp(at)) this.read({ kind: 'expr', expr: at.expr })
-        else this.walkExpr(e.object, names, run, true)
+        const props = this.propsIn(this.look.boundOf(e, names))
+        for (const at of props) this.readPlace(at, { kind: 'expr', expr: at.expr })
+        if (props.length === 0) this.walkExpr(e.object, names, run, true)
 
         return
       }
       // A plugin's own expression runs its callbacks at once (a reducer's arrow).
       case 'ext-expr':
-        this.walkArgs(e.args, names, run, false, true)
+        this.hand(this.walkArgs(e.args, names, run), AT_ONCE)
 
         return
       default:
@@ -177,184 +255,192 @@ class EffectWalk {
     }
   }
 
-  walkCall(e: CallIR, names: Names, run: Run, used: boolean): void {
-    let callee = e.callee
-    while (callee.kind === 'paren') callee = callee.inner
+  private propsIn(bound: Bound): Place[] {
+    return [...bound.values()].flatMap((held) => (held.kind === 'place' && this.look.isProp(held.at) ? [held.at] : []))
+  }
+
+  /** The arguments of a call: what each of them can stand for in the function. None when the run ended in them. */
+  private walkArgs(args: readonly ExprIR[], names: Names, run: Run): Bound[] | undefined {
+    for (const arg of args) this.walkExpr(arg, names, run, true)
+
+    return run.over ? undefined : args.map((arg) => (arg.kind === 'spread' ? this.look.itemsOf(this.look.boundOf(arg.argument, names)) : this.look.boundOf(arg, names)))
+  }
+
+  private walkCall(e: CallIR, names: Names, run: Run, used: boolean): void {
+    const callee = bare(e.callee)
     if (callee.kind === 'member') {
       this.walkMethodCall(e, callee, names, run, used)
 
       return
     }
-    const bound = callee.kind === 'identifier' ? names.find(callee.name) : this.look.boundOf(callee, names)
-    if (bound === undefined) {
-      const { name } = callee as Extract<ExprIR, { kind: 'identifier' }>
+    if (callee.kind === 'identifier' && names.find(callee.name) === undefined) {
+      const { name } = callee
       // `untrack(() => …)` reads without tracking.
-      if (name !== 'untrack') this.walkArgs(e.args, names, run, LATER_FUNCTIONS.has(name), !DROPS_ANSWER.has(name))
+      if (name !== 'untrack') this.hand(this.walkArgs(e.args, names, run), { used: !DROPS_ANSWER.has(name), later: LATER_FUNCTIONS.has(name) })
 
       return
     }
     // Something other than a name is called: `(cond ? f : g)()`, `make()()`.
     if (callee.kind !== 'identifier') this.walkExpr(callee, names, run, true)
-    if (bound.kind === 'state') {
-      if (e.args.length === 0) this.readState(bound)
-
-      return
-    }
-    if (bound.kind === 'place') {
-      this.walkArgs(e.args, names, run, false, true)
-      if (this.look.isProp(bound.at) || callee.kind === 'call' || this.look.holdsUnknown(bound.at)) {
-        if (used) this.unseen(`${textOf(bound.at.expr)}()`)
-      } else if (e.args.length === 0 && !this.look.isItemItself(bound.at)) {
-        this.read(this.asRead({ ...bound.at, expr: bound.at.expr === e.callee ? e : { ...e, callee: bound.at.expr } }))
-        this.lookIntoPlace(bound.at)
-      }
-
-      return
-    }
-    this.callFunctions(bound, e.args, names, run, used)
-    if (bound.open && used) this.unseen(`${textOf(callee)}()`)
+    const given = this.walkArgs(e.args, names, run)
+    if (given !== undefined) this.call(this.look.boundOf(callee, names), callee, given, used)
   }
 
-  /** Go into the computed a place names: the component's, or one of a store or model. */
-  lookIntoPlace(at: Place): void {
-    if (at.expr.kind === 'identifier') {
-      const { name } = at.expr
-      this.lookInto(at.item === undefined ? this.c.decls.find((d) => d.kind === 'computed' && d.name === name) : undefined, this.look.component)
-
-      return
-    }
-    if (at.expr.kind !== 'member') return
-    const { object, property } = at.expr
-    const member = this.look.memberOf({ ...at, expr: object }, property)
-    if (member !== undefined) this.lookInto(member.decl, member.names)
-  }
-
-  walkMethodCall(e: CallIR, callee: Extract<ExprIR, { kind: 'member' }>, names: Names, run: Run, used: boolean): void {
+  private walkMethodCall(e: CallIR, callee: Extract<ExprIR, { kind: 'member' }>, names: Names, run: Run, used: boolean): void {
     const { object, property } = callee
-    const at = this.look.placeOf(object, names)
-    // `props.count.peek()`, `props.open.set(false)`: the signal itself is the prop, not its value.
-    const readObject = (): void => {
-      if (!this.look.isProp(at)) this.walkExpr(object, names, run, true)
-    }
-    if (property === 'peek' && e.args.length === 0) {
-      readObject()
+    const objects = [...this.look.boundOf(object, names).values()]
+    const write = (property === 'set' || property === 'update') && e.args.length === 1
+    if (write || (property === 'peek' && e.args.length === 0)) {
+      // `props.count.peek()`, `props.open.set(false)`: the signal itself is the prop, not its value.
+      if (!objects.some((held) => held.kind === 'place' && this.look.isProp(held.at))) this.walkExpr(object, names, run, true)
+      if (write) this.walkWrite(e, objects, names, run)
 
       return
     }
-    if ((property === 'set' || property === 'update') && e.args.length === 1) {
-      readObject()
-      this.walkWrite(e, object, at, names, run)
+    const own = objects.flatMap((held) => this.methodOf(held, property))
+    if (!own.some((bound) => this.propsIn(bound).length > 0)) this.walkExpr(object, names, run, true)
+    const given = this.walkArgs(e.args, names, run)
+    if (given === undefined) return
+    const how = { used: !DROPS_ANSWER.has(property), later: LATER_METHODS.has(property) }
+    for (const bound of own) this.call(bound, callee, given, used, this.propsIn(bound).length > 0 ? AT_ONCE : how)
+    if (own.length === objects.length && own.length > 0) return
+    // A method of a value: `list().map((x) => …)`, `[a, b].forEach((s) => …)`.
+    const lists = objects.filter((held): held is Holder => held.kind === 'holder')
+    if (STORES.has(property)) for (const list of lists) for (const bound of given) this.learn(this.look.store(list, bound))
+    const items = lists.length > 0 ? this.look.itemsOf(this.look.boundOf(object, names)) : undefined
+    this.hand(given, { ...how, each: items === undefined ? [] : property.startsWith('reduce') ? [UNKNOWN, items] : [items] })
+  }
 
-      return
-    }
-    const whole = this.look.placeOf(callee, names)
-    if (this.look.isProp(whole)) {
-      this.walkArgs(e.args, names, run, false, true)
-      if (used) this.unseen(`${textOf(whole!.expr)}()`)
+  /** What `<held>.<property>` is where the source says it, in an object or behind a place. None for a method of a value. */
+  private methodOf(held: Held, property: string): Bound[] {
+    if (held.kind === 'holder' && held.node.kind === 'object') return [this.look.partsOf(held, property)]
+    if (held.kind !== 'place') return []
+    const at = memberAt(held.at, property)
 
-      return
-    }
-    this.walkExpr(object, names, run, true)
-    const member = at === undefined ? undefined : this.look.memberOf(at, property)
-    if (member?.decl.kind === 'function') {
-      this.callFunctions({ kind: 'functions', of: [this.look.callable(member.decl, member.names)], open: false }, e.args, names, run, used)
-
-      return
-    }
-    this.walkArgs(e.args, names, run, LATER_METHODS.has(property), !DROPS_ANSWER.has(property))
-    if (e.args.length > 0 || whole === undefined || run.over) return
-    this.read(this.asRead({ ...whole, expr: whole.expr === callee ? e : { ...e, callee: whole.expr } }))
-    this.lookIntoPlace(whole)
+    return [new Map([[this.look.keyOf({ kind: 'place', at }), { kind: 'place', at }]])]
   }
 
   /** `count.set(…)`, after the signal itself. */
-  walkWrite(e: CallIR, object: ExprIR, at: Place | undefined, names: Names, run: Run): void {
-    this.walkArgs(e.args, names, run, false, true)
-    const bound = object.kind === 'identifier' ? names.find(object.name) : undefined
-    const written = bound?.kind === 'state' ? bound : at === undefined ? undefined : this.asRead(at)
-    if (written !== undefined && !run.over && !this.inComputed) this.use.writes.push(written)
+  private walkWrite(e: CallIR, objects: readonly Held[], names: Names, run: Run): void {
+    const given = this.walkArgs(e.args, names, run)
+    this.hand(given, AT_ONCE)
+    if (given === undefined || this.inComputed) return
+    for (const held of objects) {
+      if (held.kind === 'state') this.record('writes', held, held)
+      else if (held.kind === 'place') this.record('writes', held, asRead(held.at))
+    }
   }
 
-  /** The arguments of something that is not in the source. A function among them is called at once, unless it is for `later`. */
-  walkArgs(args: readonly ExprIR[], names: Names, run: Run, later: boolean, used: boolean): void {
-    const calledAtOnce = (e: ExprIR): void => {
-      const bound = this.look.boundOf(e, names)
-      if (!later && bound.kind === 'functions') this.callFunctions(bound, [], names, run, used)
+  // ---- functions that are called --------------------------------------------------------------------------------------
+
+  /** Call what `bound` can be, `callee` in the source. `how`: what a function that is not known does with `given`. */
+  private call(bound: Bound, callee: ExprIR, given: readonly Bound[], used: boolean, how = AT_ONCE): void {
+    let elsewhere = false
+    for (const held of bound.values()) {
+      if (held.kind === 'function') this.go(held, given, used)
+      else if (held.kind === 'state' && given.length === 0) this.readState(held)
+      else if (held.kind === 'place') elsewhere = this.callPlace(held.at, given, used) || elsewhere
+      else if (held.kind === 'unknown') {
+        elsewhere = true
+        if (used) this.unseen(`${textOf(callee)}()`)
+      }
     }
-    for (const arg of args) {
-      this.walkExpr(arg, names, run, true)
-      if (run.over) return
-      calledAtOnce(arg)
+    // One that is not known can call what it is given at once.
+    if (elsewhere) this.hand(given, how)
+  }
+
+  /** Says whether the function there is not in the source. */
+  private callPlace(at: Place, given: readonly Bound[], used: boolean): boolean {
+    const method = this.look.functionAt(at)
+    if (method !== undefined) {
+      this.go(method, given, used)
+
+      return false
+    }
+    if (this.look.isProp(at) || at.expr.kind === 'call' || this.look.holdsUnknown(at)) {
+      if (used) this.unseen(`${textOf(at.expr)}()`)
+
+      return true
+    }
+    // `useApp()` is the hook of a store, not one of its values.
+    if (given.length === 0 && (at.item === undefined || at.expr.kind !== 'identifier')) this.readPlace(at)
+
+    return true
+  }
+
+  /** `given` is handed to something that is not in the source. */
+  private hand(given: readonly Bound[] | undefined, how: HandedOver): void {
+    if (given === undefined || how.later === true) return
+    this.repeat(() => {
+      const met = new Set<Held>()
+      for (const bound of given) for (const held of bound.values()) this.callGiven(held, how.each ?? [], how.used, met)
+
+      return false
+    })
+  }
+
+  private callGiven(held: Held, each: readonly Bound[], used: boolean, met: Set<Held>): void {
+    if (met.has(held)) return
+    met.add(held)
+    if (held.kind === 'function') this.go(held, each, used)
+    else if (held.kind === 'state') this.readState(held)
+    else if (held.kind === 'place') {
+      const method = this.look.functionAt(held.at)
+      if (method !== undefined) this.go(method, each, used)
+      else if (this.look.isSignal(held.at)) this.readPlace(held.at)
+    } else if (held.kind === 'holder') {
       // `{ onSuccess: () => … }` answers an event.
-      if (arg.kind === 'object') for (const f of arg.fields) if (!/^on[A-Z]/.test(f.name)) calledAtOnce(f.value)
+      for (const part of this.look.partsOf(held, undefined, (field) => /^on[A-Z]/.test(field)).values()) this.callGiven(part, each, used, met)
     }
   }
 
-  callFunctions(bound: Extract<Bound, { kind: 'functions' }>, args: readonly ExprIR[], names: Names, run: Run, used: boolean): void {
-    const given = args.map((arg) => {
-      this.walkExpr(arg, names, run, true)
-
-      return this.look.boundOf(arg, names)
+  /** Go into `f`, called with `given`. A call that was walked before adds nothing, unless a name holds something new since. */
+  private go(f: Callable, given: readonly Bound[], used: boolean): void {
+    const scope = this.look.callScope(f, given)
+    f.params.forEach((p, i) => { if (i < given.length) this.learn(scope.hold(p.name, given[i]!)) })
+    const key = `${this.inComputed} ${used} ${scope.id} ${given.length}`
+    if (!this.isNew(key)) return
+    const news = this.newsIn(() => {
+      const run: Run = { async: f.async, over: false }
+      for (const p of f.params.slice(given.length)) {
+        if (p.defaultValue !== undefined) this.walkExpr(p.defaultValue, scope, run, true)
+        this.learn(scope.hold(p.name, p.defaultValue === undefined ? UNKNOWN : this.look.boundOf(p.defaultValue, scope)))
+      }
+      if (isStatements(f.body)) this.walkStatements(f.body, scope, run, used)
+      else this.walkExpr(f.body, scope, run, used)
     })
-    if (!run.over) for (const f of bound.of) this.go(f, given, names.call.depth + 1, used)
-  }
-
-  /** Which function a name is bound to, as a word: the same function made by two calls of its maker is two. */
-  readonly signatureOf = (b: Bound): string => {
-    if (b.kind === 'state') return `s${this.look.idOf(b.decl)}`
-    if (b.kind === 'place') return `p${JSON.stringify(b.at.expr)}`
-
-    return `f${b.of.map((f) => `${this.look.idOf(f.node)}@${f.names.call.depth > MAX_CALL_DEPTH ? '' : f.names.call.id}`).join('|')}${b.open ? '?' : ''}`
-  }
-
-  /** Go into `f`, called with `given`. A call that was walked before adds nothing, which also ends a recursion. */
-  go(f: Callable, given: readonly Bound[], depth: number, used: boolean): void {
-    const key = `${this.inComputed} ${used} ${this.signatureOf({ kind: 'functions', of: [f], open: false })}(${given.map(this.signatureOf).join(',')})`
-    if (this.walked.has(key)) return
-    this.walked.add(key)
-    const names = new Names(f.names, { id: this.look.idOf(key), depth })
-    const run: Run = { async: f.async, over: false }
-    f.params.forEach((p, i) => {
-      if (i < given.length) return names.declare(p.name, given[i]!)
-      if (p.defaultValue !== undefined) this.walkExpr(p.defaultValue, names, run, true)
-      names.declare(p.name, p.defaultValue === undefined ? UNKNOWN : this.look.boundOf(p.defaultValue, names))
-    })
-    if (isStatements(f.body)) this.walkStatements(f.body, names, run, used)
-    else this.walkExpr(f.body, names, run, used)
+    // What only its own names learned is nothing new for another call.
+    if (news >= scope.id) this.walked.set(key, this.learned)
   }
 
   // ---- statements ---------------------------------------------------------------------------------------------------
 
   /** `used`: the answer of the function they belong to is used. */
-  walkStatements(list: readonly StatementIR[], names: Names, run: Run, used: boolean): void {
+  private walkStatements(list: readonly StatementIR[], names: Names, run: Run, used: boolean): void {
     for (const s of list) {
       if (run.over) return
       this.walkStatement(s, names, run, used)
     }
   }
 
-  walkStatement(s: StatementIR, names: Names, run: Run, used: boolean): void {
+  private walkStatement(s: StatementIR, names: Names, run: Run, used: boolean): void {
     const expr = (e: ExprIR): void => this.walkExpr(e, names, run, true)
-    const block = (list: readonly StatementIR[], ...locals: (string | undefined)[]): boolean => {
-      const inner = new Names(names, names.call)
-      for (const name of locals) if (name !== undefined) inner.declare(name, UNKNOWN)
+    const block = (list: readonly StatementIR[], local?: string, holds = UNKNOWN): boolean => {
+      const inner = this.look.blockIn(names, list)
+      if (local !== undefined) this.learn(inner.hold(local, holds))
 
       return maybe(run, () => this.walkStatements(list, inner, run, used))
     }
     switch (s.kind) {
-      case 'let': {
+      case 'let':
         expr(s.expr)
-        const bound = this.look.boundOf(s.expr, names)
-        names.declare(s.name, s.mutable === true && bound.kind !== 'functions' ? UNKNOWN : bound)
+        this.learn(names.hold(s.name, this.look.boundOf(s.expr, names)))
         break
-      }
       case 'declare':
-        names.declare(s.name, { kind: 'functions', of: [], open: false })
+        this.learn(names.hold(s.name, NOTHING))
         break
       case 'assign':
-        if (s.target.kind !== 'identifier') expr(s.target)
-        expr(s.value)
-        if (s.target.kind === 'identifier') names.assign(s.target.name, this.look.boundOf(s.value, names))
+        this.walkAssignment(s, names, run)
         break
       case 'expr':
         this.walkExpr(s.expr, names, run, false)
@@ -373,22 +459,33 @@ class EffectWalk {
         break
       }
       case 'while':
-        expr(s.cond)
-        block(s.body)
+        this.repeat(() => {
+          expr(s.cond)
+
+          return block(s.body)
+        })
         break
       case 'do-while':
-        run.over = block(s.body)
-        expr(s.cond)
+        this.repeat(() => {
+          run.over = block(s.body)
+          expr(s.cond)
+
+          return run.over
+        })
         break
-      case 'for-of':
+      case 'for-of': {
         expr(s.iterable)
-        block(s.body, s.item)
+        const items = this.look.itemsOf(this.look.boundOf(s.iterable, names))
+        this.repeat(() => block(s.body, s.item, items))
         break
+      }
       case 'for-range':
         expr(s.from)
-        expr(s.to)
-        if (s.step) expr(s.step)
-        block(s.body, s.item)
+        this.repeat(() => {
+          expr(s.to)
+
+          return block(s.body, s.item, NOTHING)
+        })
         break
       case 'switch': {
         expr(s.discriminant)
@@ -418,6 +515,31 @@ class EffectWalk {
       }
     }
   }
+
+  /** `f = () => …`, `actions.save = () => …`. */
+  private walkAssignment(s: Extract<StatementIR, { kind: 'assign' }>, names: Names, run: Run): void {
+    const { target } = s
+    if (target.kind !== 'identifier') this.walkExpr(target, names, run, true)
+    this.walkExpr(s.value, names, run, true)
+    const value = this.look.boundOf(s.value, names)
+    if (target.kind === 'identifier') this.learn(names.assign(target.name, value))
+    if (target.kind !== 'member' && target.kind !== 'index') return
+    for (const held of this.look.boundOf(target.object, names).values()) if (held.kind === 'holder') this.learn(this.look.store(held, value))
+  }
+}
+
+/** The read of `at`: `at()`. */
+function asRead(at: Place): EffectRead {
+  const expr: CallIR = at.expr.kind === 'call' ? at.expr : { kind: 'call', callee: at.expr, args: [] }
+
+  return at.item === undefined ? { kind: 'expr', expr } : { kind: 'item', item: at.item, expr }
+}
+
+/** Without what TypeScript adds: `(f)()`, `f!()`. */
+function bare(e: ExprIR): ExprIR {
+  if (e.kind === 'paren') return bare(e.inner)
+
+  return e.kind === 'unary' && e.op === 'non-null' ? bare(e.argument) : e
 }
 
 function isStatements(body: readonly StatementIR[] | ExprIR): body is readonly StatementIR[] {

@@ -11,7 +11,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { batch, computed, effect, signal, untrack } from '../../../../core/reactivity/src/index'
 import { model } from '../../../../fundamentals/state-tree/src/index'
 import { defineStore } from '../../../../fundamentals/store/src/index'
-import { transform } from './first-party-plugins'
+import { effectUse } from '../effect-deps'
+import { NO_FILE } from '../effect-names'
+import { parsePyreon, transform } from './first-party-plugins'
 
 const HEAD = `import { Text } from '@pyreon/primitives'
 import { batch, computed, effect, signal, untrack } from '@pyreon/reactivity'
@@ -89,7 +91,7 @@ async function runsAgainOnTheWeb(shape: Shape): Promise<boolean> {
   const App = load('App.tsx', sourceOf(shape)).App as (props: object) => void
   const given = shape.props === undefined ? undefined : made(1)
   // A prop the parent feeds from a signal is a getter, as the compiler writes it.
-  App({ get n() { return given!() }, get items() { return [given!()] }, get name() { return `${given!()}` }, get open() { return given!() }, get: () => given!(), start() {} })
+  App({ get n() { return given!() }, get items() { return [given!()] }, get name() { return `${given!()}` }, get open() { return given!() }, get: () => given!(), start() {}, run: (f: () => number) => f(), all: (list: (() => number)[]) => list.map((f) => f()) })
   await sleep(5)
   const before = runs
   if (mounts.length > 0) for (const run of mounts) run()
@@ -117,7 +119,7 @@ function nativelyOf(files: Record<string, string>, target: 'swift' | 'kotlin'): 
   const { code, warnings } = compiled[0]!
   const found =
     target === 'swift'
-      ? [...code.matchAll(/\.onChange\(of: (.+?)\) \{ __pyEffect\d/g)].map((m) => m[1]!)
+      ? [...code.matchAll(/\.onChange\(of: (.+?)\) \{ (?:try! )?__pyEffect\d/g)].map((m) => m[1]!)
       : [...code.matchAll(/DisposableEffect\((.+?)\) \{\n\s*__pyEffect\d/g)].flatMap((m) => m[1]!.split(', ')).filter((key) => key !== 'Unit')
   expect(code, 'the effect is in the output').toMatch(/fun(?:c)? __pyEffect\d\(\)/)
   // A word of the target language stands in backticks.
@@ -135,6 +137,8 @@ function nativelyOf(files: Record<string, string>, target: 'swift' | 'kotlin'): 
 }
 
 const LOAD = 'const load = async () => 1'
+
+const RUN = '{ run: (f: () => number) => void }'
 
 /** The effect reads it while it runs itself. */
 const RUNS_AGAIN: Record<string, Shape> = {
@@ -195,6 +199,55 @@ const RUNS_AGAIN: Record<string, Shape> = {
     effect: 'log.set(cart.store.twice())',
     triggers: ['PyreonStore_triggers_cart.n'],
   },
+  'a callback for a prop that was taken apart': { props: `{ run }: ${RUN}`, before: 'const n = signal(1)', effect: 'run(() => n())' },
+  'a callback for a function that can be such a prop': {
+    props: `{ run }: ${RUN}`,
+    before: 'const n = signal(1); const mine = (f: () => number) => { other.set(f()) }',
+    effect: 'const go = on() ? mine : run; go(() => n())',
+    triggers: ['on', 'n'],
+  },
+  'a callback for a parameter that holds such a prop': {
+    props: `{ run }: ${RUN}`,
+    before: 'const n = signal(1); const twice = (g: (f: () => number) => void) => { g(() => n()) }',
+    effect: 'twice(run)',
+  },
+  'callbacks in a list, for such a prop': { props: '{ all }: { all: (list: (() => number)[]) => void }', before: 'const n = signal(1)', effect: 'all([() => 2, () => n()])' },
+  'a signal given to such a prop': { props: `{ run }: ${RUN}`, before: 'const n = signal(1)', effect: 'run(n)' },
+  'a function that the next round calls, for-of': { effect: 'let f = () => other(); for (const x of [1, 2]) { log.set(f() + x); f = () => n() }', triggers: ['other', 'n'] },
+  'a function that the next round calls, for': { effect: 'let f = () => other(); for (let i = 0; i < 2; i++) { log.set(f() + i); f = () => n() }', triggers: ['other', 'n'] },
+  'a function that the next round calls, while': { effect: 'let f = () => other(); let k = 0; while (k < 2) { log.set(f()); f = () => n(); k = k + 1 }', triggers: ['other', 'n'] },
+  'a function that the next round calls, do-while': { effect: 'let f = () => other(); let k = 0; do { log.set(f()); f = () => n(); k = k + 1 } while (k < 2)', triggers: ['other', 'n'] },
+  'a function that the next round calls, forEach': { effect: 'let f = () => other(); [1, 2].forEach((x) => { log.set(f() + x); f = () => n() })', triggers: ['other', 'n'] },
+  'a function that the condition of the next round calls': { effect: 'let f = () => other(); while (f() < 1) { f = () => n() }', triggers: ['other', 'n'] },
+  'a function that comes around in two rounds': { effect: 'let f = () => 0; let g = () => 0; for (const x of [1, 2, 3]) { log.set(f() + x); f = g; g = () => n() }' },
+  'a function that keeps what a round had': { effect: 'let f = () => 0; let h = () => 0; for (const x of [1, 2, 3]) { const g = h; log.set(f() + x); f = () => g(); h = () => n() }' },
+  'a function that the next call calls': { effect: 'let f = () => other(); const step = () => { log.set(f()); f = () => n() }; step(); step()', triggers: ['other', 'n'] },
+  'a function that the next call of itself calls': {
+    effect: 'let f = () => other(); const step = (k: number) => { log.set(f()); f = () => n(); if (k > 0) step(k - 1) }; step(1)',
+    triggers: ['other', 'n'],
+  },
+  'functions in a list': { effect: 'for (const f of [() => 2, () => n()]) log.set(f())' },
+  'signals in a list': { effect: '[other, n].forEach((s) => { log.set(s()) })', triggers: ['other', 'n'] },
+  'signals in a list of the component': { before: 'const both = [other, n]', effect: 'both.forEach((s) => { log.set(s()) })', triggers: ['other', 'n'] },
+  'a function put into a list': { effect: 'const all: (() => number)[] = []; all.push(() => n()); for (const f of all) log.set(f())' },
+  'a list that is copied into itself': { effect: 'let all = [() => 2]; for (const x of [1, 2]) { all = [...all, () => n() + x] } for (const f of all) log.set(f())' },
+  'a function set after its declaration': { effect: 'let f: () => number; f = () => n(); log.set(f())' },
+  'a function that is there for sure': { effect: 'const f: (() => number) | undefined = () => n(); log.set(f!())' },
+  'signals in a list, in a sum': { effect: 'log.set([other, n].reduce((sum, s) => sum + s(), 0))', triggers: ['other', 'n'] },
+  'a signal of the file given to such a prop': { top: 'const n = signal(1)', props: `{ run }: ${RUN}`, effect: 'run(n)', triggers: ['state.n'] },
+  'an action of a store given to such a prop': {
+    top: "const useTill = defineStore('triggers-till', () => { const n = signal(1); const twice = () => n() * 2; return { n, twice } })",
+    props: `{ run }: ${RUN}`,
+    before: 'const till = useTill()',
+    effect: 'run(till.store.twice)',
+    triggers: ['PyreonStore_triggers_till.n'],
+  },
+  'a signal under a name in brackets': { effect: "const o = { a: n, b: other }; log.set(o['a']())" },
+  'a signal put into an object later': { effect: 'const o = { a: other }; o.a = n; log.set(o.a())', triggers: ['n', 'other'] },
+  'a signal next to a spread': { effect: 'const base = { a: other, b: n }; const o = { ...base, a: log }; other.set(o.b())' },
+  'a signal in an object': { effect: 'const o = { a: n, b: other }; log.set(o.a())' },
+  'a signal that a condition picks': { effect: 'const s = on() ? other : n; log.set(s())', triggers: ['on', 'other', 'n'] },
+  'a signal that a condition picks in the component': { before: 'const s = log.peek() > 0 ? other : n', effect: 'log.set(s())', triggers: ['other', 'n'] },
   'a store taken apart': {
     top: "const useBag = defineStore('triggers-bag', () => { const n = signal(1); const twice = () => n() * 2; return { n, twice } })",
     before: 'const { store } = useBag()',
@@ -255,6 +308,13 @@ const DOES_NOT: Record<string, Shape> = {
     effect: 'g()',
   },
   'a function that is only defined there': { effect: 'const f = () => { log.set(n()) }; other.set(1)' },
+  'a function in a list that nobody calls': { effect: 'const all = [() => n()]; log.set(all.length)' },
+  'a function that each round has for itself': { effect: 'for (const x of [1, 2]) { let f = () => 0; log.set(f() + x); f = () => n() }' },
+  'a function that each call has for itself': { effect: 'const step = () => { let f = () => 0; log.set(f()); f = () => n() }; step(); step()' },
+  'a callback that is kept, next to one that is called': {
+    before: 'const both = (now: () => number, later: () => void) => { log.set(now()); setTimeout(later, 1) }',
+    effect: 'both(() => 2, () => { log.set(n()) }); both(() => 3, () => { other.set(n()) })',
+  },
   'a function that is kept for later': { before: 'let later: (() => void) | null = null', effect: 'later = () => { log.set(n()) }' },
   'an event listener': { effect: "window.addEventListener('resize', () => { log.set(n()) })" },
   'the answer to an event, in options': {
@@ -286,6 +346,7 @@ const ONLY_NATIVELY: Record<string, Shape> = {
   'behind a switch': { effect: 'switch (log.peek()) { case 5: other.set(n()); break; default: break }' },
   'in a function behind if': { before: 'const f = () => { if (on()) log.set(n()) }', effect: 'f()', triggers: ['on', 'n'] },
   'a prop behind if': { props: 'props: { n: number }', effect: 'if (on()) log.set(props.n)', triggers: ['on', 'n'] },
+  'in the message of an error': { effect: 'if (on()) throw new Error(`${n()}`)', triggers: ['on', 'n'] },
   'in a list that is empty': { before: 'const none: number[] = []', effect: 'none.forEach((x) => { log.set(n() + x) })' },
 }
 
@@ -358,5 +419,39 @@ describe('a function whose body is not known here', () => {
 
     expect(natively(shape, target)).toEqual({ triggers: ['m'], warnings: [] })
     expect(natively(renamed, target)).toEqual({ triggers: ['m'], warnings: [] })
+  })
+})
+
+describe('an effect that writes the signal of the file that it reads', () => {
+  it.each(TARGETS)('%s: settles in one step', (target) => {
+    const { code, warnings } = transform(sourceOf({ top: 'const n = signal(1)', effect: 'if (n() < 3) n.set(n() + 1)' }), { target })
+
+    expect(warnings).toEqual([])
+    expect(code).toContain('Settle()')
+  })
+})
+
+describe('a function that calls itself with a new callback at many places', () => {
+  /** How often its body is gone through, and what the effect reads. */
+  function walks(places: number): { readonly count: number; readonly reads: string } {
+    const calls = Array.from({ length: places }, (_, i) => `visit(k - 1, () => { cb(); other.set(${i}) })`).join('; ')
+    const source = sourceOf({ before: `const visit = (k: number, cb: () => void) => { if (k > 0) { ${calls} } else { cb() } }`, effect: 'visit(3, () => { log.set(n()) })' })
+    const [app] = parsePyreon(source).components
+    const visit = app!.decls.find((d) => d.kind === 'function' && d.name === 'visit')
+    const run = app!.decls.find((d) => d.kind === 'effect')
+    if (visit?.kind !== 'function' || run?.kind !== 'effect') throw new Error('The component has other declarations.')
+    const [first] = visit.body
+    let count = 0
+    Object.defineProperty(visit.body, 0, { get: () => { count++; return first } })
+
+    return { reads: JSON.stringify(effectUse(app!, run.fn, NO_FILE).reads), count }
+  }
+
+  // One more place adds the same few walks, however deep the calls go.
+  it.each([2, 4, 8, 16])('is gone through a few times for each: %i', (places) => {
+    const { count, reads } = walks(places)
+
+    expect(reads).toContain('"name":"n"')
+    expect(count).toBeLessThanOrEqual(3 * places)
   })
 })
