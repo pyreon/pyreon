@@ -15601,7 +15601,7 @@ t.disconnect()            // close + stop reconnecting`,
 const persist = persistViaIndexedDB(doc, "my-app-doc")
 await persist.whenSynced  // load persisted state FIRST
 const title = syncedSignal({ doc, key: "title", initial: "Untitled" })`,
-    notes: 'Persist a YjsCrdtDoc to IndexedDB so edits survive a reload and the app works offline (thin wrapper over y-indexeddb). Browser-only — it opens the IndexedDB connection eagerly. AWAIT `.whenSynced` BEFORE creating syncedSignals so create-if-missing adopts the persisted value instead of racing the async load against a fresh seed. See also: createYjsDoc, syncedSignal.',
+    notes: 'Persist a YjsCrdtDoc to IndexedDB so edits survive a reload and the app works offline. The database layout is the one y-indexeddb uses, so data stored by either is read by the other. Browser-only — it opens the IndexedDB connection eagerly. AWAIT `.whenSynced` BEFORE creating syncedSignals so create-if-missing adopts the persisted value instead of racing the async load against a fresh seed. `whenSynced` rejects when IndexedDB cannot be opened or when `dispose()` or a sign-out comes before the load finished; the doc then keeps working in memory. See also: createYjsDoc, syncedSignal.',
     mistakes: `- Creating syncedSignals before awaiting \`.whenSynced\` — the fresh seed can race the async load and clobber the persisted value
 - Calling it under Node/SSR — it constructs an IndexedDB connection eagerly; importing is safe, calling is browser-only`,
   },
