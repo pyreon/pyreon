@@ -843,7 +843,7 @@ jobs:
           exit 1
       - name: Secrets Scan (trufflehog, verified only)
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        uses: trufflesecurity/trufflehog@3bd2b5887eb0efb8fa18bfd1d296032924e4ffdc # v3.99.9
+        uses: trufflesecurity/trufflehog@1b6c76a75e7c73c7b84fab503cc15fe4d3b1a821 # v3.100.2
         with:
           # Pinned to the action's own release — the default is `latest`.
           version: 3.97.0
@@ -1701,7 +1701,7 @@ jobs:
       # On a pull request or merge group the binary was usually restored by its
       # inputs' hash before setup-pyreon (top of this job); then the
       # toolchain, the registry and the cargo build below are skipped.
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master — pinned (OpenSSF Pinned-Dependencies)
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master — pinned (OpenSSF Pinned-Dependencies)
         if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.native-bin.outputs.cache-hit != 'true' }}
         with:
           toolchain: stable

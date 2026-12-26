@@ -110,7 +110,7 @@ jobs:
       # Miss (a Rust source changed): install the toolchain the Build job
       # uses, so the bootstrap in setup-pyreon builds it; the explicit build
       # below is a no-op when that worked and the real attempt when not.
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master — pinned (OpenSSF Pinned-Dependencies)
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master — pinned (OpenSSF Pinned-Dependencies)
         if: steps.native-bin.outputs.cache-hit != 'true'
         with:
           toolchain: stable
@@ -193,7 +193,7 @@ jobs:
       - name: Mark restored binary fresh
         if: steps.native-bin.outputs.cache-hit == 'true'
         run: touch -d '+1 minute' packages/core/compiler/native/pyreon-compiler.node
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master — pinned (OpenSSF Pinned-Dependencies)
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master — pinned (OpenSSF Pinned-Dependencies)
         if: steps.native-bin.outputs.cache-hit != 'true'
         with:
           toolchain: stable
