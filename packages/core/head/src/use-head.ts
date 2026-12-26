@@ -1,8 +1,8 @@
 import { onMount, onUnmount, useContext } from '@pyreon/core'
-import { effect, isClient } from '@pyreon/reactivity'
-import { _lasting } from '@pyreon/reactivity/internal'
-import type { HeadEntry, HeadTag, UseHeadInput } from './context'
-import { HeadContext } from './context'
+import { effect, getContextOwner, isClient } from '@pyreon/reactivity'
+import { _address, _lasting } from '@pyreon/reactivity/internal'
+import type { HeadContextValue, HeadEntry, HeadTag, UseHeadInput } from './context'
+import { createHeadContext, HeadContext } from './context'
 import { syncDom } from './dom'
 
 /**
@@ -156,6 +156,30 @@ function buildEntry(o: UseHeadInput): HeadEntry {
 }
 
 /**
+ * The head of an app with a router, for a call in the browser with no `<HeadProvider>` above it. The first call puts it
+ * on the root of the app, where every later one finds it, and a `<HeadProvider>` too. An island on a static page has no
+ * router: the tags of its page stay as they are.
+ */
+function appHead(): HeadContextValue | undefined {
+  let app = getContextOwner()
+  if (!isClient || !app || !_address.peek()?.()) return
+  while (app._parent) app = app._parent
+  const root = app
+  const ctx = createHeadContext()
+  root.provideContext(HeadContext.id, ctx)
+  // A page mounts in one go. Before all of it has registered, a tag of the server that belongs to a later component
+  // looks stale: it would be removed and written again, and an inline script would run twice.
+  ctx.waits = true
+  queueMicrotask(() => {
+    ctx.waits = undefined
+    // An effect: a `titleTemplate` may read a signal, and only the write calls it.
+    if (root._isLive()) root.runInScope(() => effect(() => syncDom(ctx)))
+  })
+
+  return ctx
+}
+
+/**
  * Register head tags (title, meta, link, script, style, noscript, base, jsonLd)
  * for the current component.
  *
@@ -164,11 +188,12 @@ function buildEntry(o: UseHeadInput): HeadEntry {
  *   useHead(() => ({ title: `${count()} items` }))  // updates when signal changes
  *
  * Tags are deduplicated by key — innermost component wins.
- * Requires a <HeadProvider> (CSR) or renderWithHead() (SSR) ancestor.
+ * In the browser it needs a <RouterProvider> above it (`startClient()` brings one) or a <HeadProvider>. On the server
+ * `createHandler()` or `renderWithHead()` collects the tags. Anywhere else the call does nothing.
  */
 export function useHead(input: UseHeadInput | (() => UseHeadInput)): void {
-  const ctx = useContext(HeadContext)
-  if (!ctx) return // no HeadProvider — silently no-op
+  const ctx = useContext(HeadContext) ?? appHead()
+  if (!ctx) return
 
   const id = Symbol()
   const place = _lasting(useHead, input, () => ({}))
@@ -186,7 +211,7 @@ export function useHead(input: UseHeadInput | (() => UseHeadInput)): void {
     }
   } else {
     ctx.add(id, buildEntry(input), place)
-    // The mount hook of an async component never runs: `HeadProvider` has to know that there is something to write.
+    // The mount hook of an async component never runs: whoever ends the wait has to know that there is something to write.
     if (ctx.waits) syncDom(ctx)
     onMount(() => {
       syncDom(ctx)
