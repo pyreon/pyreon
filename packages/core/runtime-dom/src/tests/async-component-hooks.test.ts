@@ -602,6 +602,28 @@ describe('the hooks of an async component on hydration', () => {
     expect(log).toEqual(['mount', 'effect 0', ...ENDED])
   })
 
+  it.each([
+    ['another element, without marks', '<main><b>old</b></main>'],
+    ['nothing', '<main></main>'],
+    ['another element in the marks', '<main><!--$pas--><b>old</b><!--$pae--></main>'],
+  ])('the server sent %s: onMount runs when the content of the browser is there', async (_sent, html) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    host.innerHTML = html
+    const { promise, give } = answer()
+    const stop = hydrateRoot(host, h('main', null, h(either(false, () => promise), null)))
+    await settle()
+    expect(log).toEqual([])
+    give('page')
+    await settle()
+    expect(host.textContent).toBe('page')
+    expect(log).toEqual(MOUNTED)
+    host.querySelector('p')!.click()
+    stop()
+    expect(log).toEqual([...MOUNTED, 'click', ...ENDED])
+    expect(host.textContent).toBe('')
+    expectStopped()
+  })
+
   it('an onMount that unmounts the page: everything ends once', async () => {
     let stop = (): void => {}
     const { promise, give } = answer()
