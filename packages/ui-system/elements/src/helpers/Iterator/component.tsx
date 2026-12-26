@@ -8,12 +8,13 @@
  */
 
 import type { VNodeChild } from '@pyreon/core'
-import { Fragment } from '@pyreon/core'
+import { Fragment, h } from '@pyreon/core'
 import { _appComponent, _isVNode } from '@pyreon/core/internal'
 import { isEmpty, render } from '@pyreon/ui-core'
 import { hasGetterProps } from '../../utils'
 import type {
   ChildrenProps,
+  ElementType,
   ExtendedProps,
   LooseProps,
   ObjectProps,
@@ -51,6 +52,7 @@ const classifyData = (data: unknown[]): ClassifiedData => {
 
   if (isSimple) return { type: 'simple', data: items as SimpleValue[] }
   if (isComplex) return { type: 'complex', data: items as ObjectValue[] }
+
   return null
 }
 
@@ -78,6 +80,15 @@ const attachItemProps: AttachItemProps = ({ i, length }: { i: number; length: nu
     even: position % 2 === 0,
     position,
   }
+}
+
+/** One item: `component`, or the element of that name. To `render` a string is text, as it is among the children. */
+const renderItemAs = (component: ElementType | undefined, props: Record<string, unknown>): VNodeChild => {
+  if (typeof component !== 'string') return render(component, props)
+  // No `key` on the element, see renderChild.
+  const { key: _key, children, ...attributes } = props
+
+  return children === undefined ? h(component, attributes) : h(component, attributes, children as VNodeChild)
 }
 
 const Component = (props: LooseProps) => {
@@ -227,10 +238,10 @@ const Component = (props: LooseProps) => {
 
           // No vnode `key` — see renderChild's note (keyed reuse = frozen rows
           // under the reactive path; whole-list replacement is correct).
-          return <Wrapper {...finalWrapProps}>{render(component, finalItemProps)}</Wrapper>
+          return <Wrapper {...finalWrapProps}>{renderItemAs(component, finalItemProps)}</Wrapper>
         }
 
-        return render(component, { key, ...finalItemProps })
+        return renderItemAs(component, { key, ...finalItemProps })
       })
     }
 
@@ -273,10 +284,10 @@ const Component = (props: LooseProps) => {
 
           // No vnode `key` — see renderChild's note (keyed reuse = frozen rows
           // under the reactive path; whole-list replacement is correct).
-          return <Wrapper {...finalWrapProps}>{render(renderItem, finalItemProps)}</Wrapper>
+          return <Wrapper {...finalWrapProps}>{renderItemAs(renderItem, finalItemProps)}</Wrapper>
         }
 
-        return render(renderItem, { key, ...finalItemProps })
+        return renderItemAs(renderItem, { key, ...finalItemProps })
       })
     }
 
@@ -292,6 +303,7 @@ const Component = (props: LooseProps) => {
         const classified = classifyData(data)
         if (!classified) return null
         if (classified.type === 'simple') return renderSimpleArray(classified.data) as VNodeChild
+
         return renderComplexArray(classified.data) as VNodeChild
       }
 

@@ -34,7 +34,7 @@ export type ExtendedProps = {
  */
 export type SimpleProps<T extends SimpleValue> = {
   data: Array<T | MaybeNull>
-  /** A component to be rendered per item. */
+  /** What is rendered per item: a component, or a tag name such as `'li'`. */
   component: ElementType
   /**
    * Key under which each primitive value is exposed to `component` and
@@ -60,7 +60,7 @@ export type SimpleProps<T extends SimpleValue> = {
  */
 export type ObjectProps<T extends ObjectValue> = {
   data: Array<T | MaybeNull>
-  /** Default component to be rendered per item (item-level `component` overrides). */
+  /** What is rendered per item: a component, or a tag name that gets the fields as attributes (item-level `component` overrides). */
   component: ElementType
   /** `valueName` is meaningless when iterating objects — TS forbids it. */
   valueName?: never
