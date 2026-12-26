@@ -10,7 +10,7 @@
 import type { VNodeChild } from '@pyreon/core'
 import { Fragment, h } from '@pyreon/core'
 import { _appComponent, _isVNode } from '@pyreon/core/internal'
-import { isEmpty, render } from '@pyreon/ui-core'
+import { isEmpty, omit, render } from '@pyreon/ui-core'
 import { hasGetterProps } from '../../utils'
 import type {
   ChildrenProps,
@@ -90,6 +90,29 @@ const renderItemAs = (component: ElementType | undefined, props: Record<string, 
 
   // door: `component` is a tag name
   return children === undefined ? h(component, attributes) : h(component, attributes, children as VNodeChild)
+}
+
+/** The fields that an element takes as HTML, in any spelling. */
+const HTML_FIELD = /^(?:innerhtml|dangerouslysetinnerhtml|srcdoc)$/i
+
+/** Development only: the warnings already printed, so that a long list prints one. */
+let told: Set<string> | undefined
+
+/** What an item gives to `component`: to a component all its fields, to an element only text and attributes. */
+const fieldsFor = (component: ElementType | undefined, item: ObjectValue): ObjectValue => {
+  const html = typeof component === 'string' ? Object.keys(item).filter((name) => HTML_FIELD.test(name)) : []
+  if (html.length === 0) return item
+  if (process.env.NODE_ENV !== 'production') {
+    const message =
+      `[Pyreon] <List component="${component as string}"> left out \`${html.join('`, `')}\` of an item: with a tag name, the ` +
+      'fields of an item are text and attributes, not HTML. Pass it in `itemProps`, or use a component.'
+    told ??= new Set()
+    // oxlint-disable-next-line no-console
+    if (!told.has(message)) console.warn(message)
+    told.add(message)
+  }
+
+  return omit(item, html) as ObjectValue
 }
 
 const Component = (props: LooseProps) => {
@@ -267,9 +290,12 @@ const Component = (props: LooseProps) => {
       if (length === 0) return null
 
       return complexData.map((item, i) => {
-        const { component: itemComponent, ...restItem } = item
+        const { component: own, ...rest } = item
+        // Only a component. A text there is data, and a field like the others.
+        const itemComponent = typeof own === 'function' ? own : undefined
         const renderItem = itemComponent ?? component
-        const key = getObjectKey(restItem, i)
+        const fields = fieldsFor(renderItem, itemComponent ? rest : item)
+        const key = getObjectKey(fields, i)
         const extendedProps = attachItemProps({
           i,
           length,
@@ -277,7 +303,7 @@ const Component = (props: LooseProps) => {
 
         const finalItemProps = {
           ...(itemProps ? injectItemProps(item, extendedProps) : {}),
-          ...restItem,
+          ...fields,
         }
 
         if (Wrapper && !itemComponent) {

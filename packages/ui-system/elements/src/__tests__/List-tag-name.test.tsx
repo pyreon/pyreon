@@ -4,7 +4,7 @@ import type { VNodeChild } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
 import { renderToString } from '@pyreon/runtime-server'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { h } from '@pyreon/core'
 import { Iterator, List } from '../index'
 
@@ -51,9 +51,61 @@ it('makes elements that have no content', () => {
   expect(html(<List data={[{ src: '/a.png', alt: 'A' }]} component="img" />)()).toBe('<img src="/a.png" alt="A">')
 })
 
-it('an item can name its own', () => {
-  const data = [{ children: 'Title', component: 'h2' as const }, { children: 'Text' }]
-  expect(html(<List data={data} component="p" />)()).toBe('<h2>Title</h2><p>Text</p>')
+describe('a tag name is written in the code, a text in the data stays data', () => {
+  /** The same page mounted, and as the server renders it. */
+  const both = async (page: () => VNodeChild): Promise<string[]> => {
+    const mounted = html(page())()
+    end()
+
+    return [mounted, (await renderToString(page() as never)).replace(/<!--.*?-->/g, '')]
+  }
+
+  const twice = (expected: string): string[] => [expected, expected]
+
+  it('a text in the field `component` is a field like the others', async () => {
+    const parts = [{ component: 'Engine', name: 'Pump' }] as never[]
+    const Row = (props: { name?: string; component?: string }) => <li>{`${props.name}: ${props.component}`}</li>
+    expect(await both(() => <List data={parts} component={Row} />)).toEqual(twice('<li>Pump: Engine</li>'))
+    expect(await both(() => <List data={parts} component="li" />)).toEqual(twice('<li component="Engine" name="Pump"></li>'))
+    // The wrapper stays around it.
+    expect(await both(() => <List data={parts} component={Row} wrapComponent="ul" />)).toEqual(twice('<ul><li>Pump: Engine</li></ul>'))
+  })
+
+  it('an item can bring a component, which stands without the wrapper', async () => {
+    const Title = (props: { children?: VNodeChild }) => <h2>{props.children}</h2>
+    const data = [{ children: 'Title', component: Title }, { children: 'Text' }]
+    expect(await both(() => <List data={data} component="p" wrapComponent="div" />)).toEqual(twice('<h2>Title</h2><div><p>Text</p></div>'))
+  })
+
+  it('the fields of an item are text and attributes, never HTML', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const raw = { __html: '<i>raw</i>' }
+    const data = [
+      { title: 'a', dangerouslySetInnerHTML: raw },
+      { title: 'b', innerHTML: '<i>raw</i>', srcdoc: '<i>raw</i>', srcDoc: '<i>raw</i>' },
+      { title: 'c', children: '<i>text</i>' },
+    ]
+    const expected = '<li title="a"></li><li title="b"></li><li title="c">&lt;i&gt;text&lt;/i&gt;</li>'
+    expect(await both(() => <List data={data} component="li" />)).toEqual(twice(expected))
+    // One warning for each, however long the list is and however often it renders.
+    expect(warn.mock.calls.map(([message]) => /left out (.*?) of an item/.exec(message as string)?.[1])).toEqual([
+      '`dangerouslySetInnerHTML`',
+      '`innerHTML`, `srcdoc`, `srcDoc`',
+    ])
+    expect(warn.mock.calls[0]?.[0]).toMatch(/<List component="li">.*Pass it in `itemProps`, or use a component/)
+    warn.mockRestore()
+  })
+
+  it('HTML can come from `itemProps`, and a component gets every field', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const data = [{ title: 'a', srcdoc: 'data' }]
+    const page = () => <List data={data} component={(p: { srcdoc?: string }) => <b>{p.srcdoc}</b>} />
+    expect(await both(page)).toEqual(twice('<b>data</b>'))
+    expect(warn).not.toHaveBeenCalled()
+    const code = () => <List data={data} component="li" itemProps={{ dangerouslySetInnerHTML: { __html: '<i>code</i>' } }} />
+    expect(await both(code)).toEqual(twice('<li title="a"><i>code</i></li>'))
+    warn.mockRestore()
+  })
 })
 
 it('follows a list that changes', () => {

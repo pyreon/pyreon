@@ -135,10 +135,10 @@ const Grid = BaseGrid.multiple({ threeUp: { gridTemplateColumns: { md: 'repeat(3
 | Prop | Type | Notes |
 |---|---|---|
 | `data` | `Array<string \| number \| object>` | Source data |
-| `component` | `ComponentFn \| HTMLTags` | Renders per item. A tag name makes one element: `component="li"` |
+| `component` | `ComponentFn \| HTMLTags` | Renders per item. A tag name makes one element, with the fields as text and attributes: `component="li"`. An item can bring a component (not a tag name) in its own field `component` |
 | `valueName` | `string` | Prop name for scalar values (default `'children'`) |
 | `by` | `string \| (item) => Key` | Key extractor |
-| `itemProps` | `object \| (item, meta) => object` | Extra props injected per item |
+| `itemProps` | `object \| (item, meta) => object` | Extra props injected per item. With a tag name, `innerHTML`, `dangerouslySetInnerHTML` and `srcdoc` come from here, not from the item |
 | `wrapComponent` | `ComponentFn \| HTMLTags` | Wrapper around each item |
 | `rootElement` | `boolean` | Wrap in an `Element` (enables `direction` / `gap` / `align`) |
 

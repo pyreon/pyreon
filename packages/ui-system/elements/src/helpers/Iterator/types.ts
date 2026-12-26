@@ -8,7 +8,8 @@ export type ObjectValue = Partial<{
   id: SimpleValue
   key: SimpleValue
   itemId: SimpleValue
-  component: ElementType
+  /** A component for this item alone. A tag name is written in the list's `component`; a text here is data. */
+  component: ComponentFn<any>
 }> &
   Record<string, unknown>
 
@@ -60,7 +61,7 @@ export type SimpleProps<T extends SimpleValue> = {
  */
 export type ObjectProps<T extends ObjectValue> = {
   data: Array<T | MaybeNull>
-  /** What is rendered per item: a component, or a tag name that gets the fields as attributes (item-level `component` overrides). */
+  /** What is rendered per item: a component, or a tag name that gets the fields as attributes. An item can bring a component of its own. */
   component: ElementType
   /** `valueName` is meaningless when iterating objects — TS forbids it. */
   valueName?: never
