@@ -456,7 +456,7 @@ transport.disconnect() // close + stop reconnecting (idempotent)
 
 URLs are commonly written to server and proxy access logs, so **do not send your session token there**. Pass a function that fetches a separate token for this one room, valid for about a minute: it is called for the first attempt and for every reconnect. `authorize` runs once per connection, so an expired token does not close a socket that is already open.
 
-A function that throws or rejects is a failed attempt: `onDisconnect` runs, and the next attempt follows with the same backoff. `disconnect()` while it is pending opens no socket.
+A function that throws or rejects is a failed attempt: `onDisconnect` runs, and the next attempt follows with the same backoff. `disconnect()` while it is pending opens no socket. The transport waits for the function as long as it takes, so give the request in it a time limit, for example `signal: AbortSignal.timeout(10_000)`.
 
 With a plain string every attempt uses the same URL, so its token has to stay valid for as long as the client may reconnect. A token that has expired by then is refused with `4401`, after which the transport stops.
 :::
@@ -666,7 +666,7 @@ Sync is a powerful capability, but be precise about what it does and doesn't gua
 - **CRDTs prevent lost *updates*, not semantic conflicts.** Never market this as "never lose data." Scalar `syncedSignal` is last-writer-wins — the loser's value is silently dropped. `syncedText` / `syncedList` keep both peers' operations, but the merged result can be semantically nonsensical (two sentences interleaved). Real apps still need conflict UX: presence, change indicators, optional field locking.
 - **It is not free weight.** A synced app ships `yjs` (~40KB min+gz) + `y-protocols` + the WebSocket client on top of the runtime — realistically **~60KB+ gzipped**. It is off the core hot path (an opt-in `/yjs` import) and justified by the capability, but a synced Pyreon app is not a "smaller than Solid" app.
 - **Presence is O(N) in peer count.** Every awareness change rebuilds the full peers snapshot and re-runs each `others()` consumer — fine for dozens of collaborators, but throttle cursor publishes for large swarms (a v1 limit).
-- **Authorization is table-stakes.** The relay's default allows everything; production must gate per room/doc. Whole-document CRDTs make partial access hard — use per-doc rooms or permission-scoped sub-docs.
+- **Authorization is table-stakes.** The relay does not start without `authorize`; production must gate per room/doc. Whole-document CRDTs make partial access hard — use per-doc rooms or permission-scoped sub-docs.
 - **Native (PMTC) sync covers scalars.** On iOS and Android, `syncedSignal({ doc, key, initial })` over a `PyreonCrdtDoc` lowers to the native `PyreonSyncedSignal` (String / Double / Bool, create-if-missing, remote-op reactivity). `syncedText` / `syncedList` / awareness and the Yjs transports stay web; native cross-device transport is tracked.
 
 ## API reference

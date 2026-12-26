@@ -16,3 +16,5 @@ await createSyncServer({ port: 1234, authorize: 'everyone' })
 **Breaking:** `maxPayload` defaults to 16 MiB (before: 100 MiB). A client that joins a room which lacks its document sends the whole document in one frame, so set `maxPayload` when your documents are larger. The client warns in development when the relay closes it for this (1009).
 
 **Breaking:** `authorize` that throws or rejects closes the connection with 1013 (before: 4401) and is logged, and the client tries again. Return `false` to refuse for good.
+
+Upgrade: manual — pass `authorize` to `createSyncServer`, where `authorize: 'everyone'` keeps a relay open to everybody. Return `false` where your `authorize` throws to refuse somebody. Set `maxPayload` if a document can be larger than 16 MiB. With `reconnect: false`, handle the rejection of `whenSynced()`.

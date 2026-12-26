@@ -105,7 +105,8 @@ export interface WebSocketTransport {
  * the token goes into the URL's query, where the relay's `authorize` hook reads
  * it. URLs end up in access logs: pass a function that fetches a short-lived
  * token for the room, and it is called for every attempt. A function that throws
- * or rejects is a failed attempt, retried with the same backoff.
+ * or rejects is a failed attempt, retried with the same backoff. The transport
+ * waits for it as long as it takes: give a request in it a time limit.
  *
  * @example
  * connectViaWebSocket(doc, async () => {

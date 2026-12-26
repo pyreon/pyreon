@@ -2,6 +2,7 @@
 // `connectViaWebSocket(doc, url)` with a function for `url`: called for every
 // attempt, so each one can carry a fresh token. Driven through a manual socket
 // and fake timers, so "no socket was opened" is a fact and not a short wait.
+import { resetScope } from '@pyreon/reactivity'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createYjsDoc } from '../crdt/yjs-adapter'
 import { connectViaWebSocket, type WebSocketTransportOptions, type WebSocketTransportUrl } from '../crdt/yjs-ws-transport'
@@ -139,6 +140,19 @@ describe('a function as the URL', () => {
       expect(onDisconnect).not.toHaveBeenCalled()
     }
     expect(warn).not.toHaveBeenCalled()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('opens no socket for a user who signed out while the token was on its way', async () => {
+    const pending = Promise.withResolvers<string>()
+    const transport = connect(() => pending.promise)
+    const synced = transport.whenSynced().catch((err: Error) => err.message)
+    await vi.advanceTimersByTimeAsync(0)
+    await resetScope('user')
+    pending.resolve('ws://relay/room?token=of-the-last-user')
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(ManualWS.opened).toEqual([])
+    expect(await synced).toContain('disconnected before it synced')
     expect(vi.getTimerCount()).toBe(0)
   })
 
