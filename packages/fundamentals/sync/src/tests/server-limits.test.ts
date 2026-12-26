@@ -68,6 +68,8 @@ describe('sync relay — limits', { timeout: TEST_TIMEOUT_MS }, () => {
     let answer = (_: boolean): void => {}
     const port = await start({
       authorizeTimeoutMs: 0,
+      // All of it reaches the reader at once. This test is not about a reader that falls behind.
+      maxBufferedBytes: 64 * MIB,
       authorize: async ({ token, req }) => {
         if (token !== 'waits') return true
         const access = await new Promise<boolean>((resolve) => {
@@ -87,7 +89,9 @@ describe('sync relay — limits', { timeout: TEST_TIMEOUT_MS }, () => {
     expect(server!.rooms).toBe(0)
     answer(true)
     const reader = await join(port)
-    await waitFor('everything to arrive', () => reader.text().length === 20 * MIB + 400)
+    await waitFor('everything to arrive', () => reader.text().length === 20 * MIB + 400, {
+      describe: () => `${reader.text().length} characters, closed with ${reader.closed()}`,
+    })
     expect(read).toBeGreaterThanOrEqual(0)
     expect(read).toBeLessThan(MIB)
   })
