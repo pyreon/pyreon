@@ -167,6 +167,14 @@ type BindingKind =
 
 type PropBinding = Extract<BindingKind, { kind: 'prop' }>
 
+/** A declarator's marker call: its form, and the kind of binding it makes. */
+interface MarkerCall {
+  form: 'call' | 'from'
+  role: 'state' | 'derived'
+  init: N
+  kind: 'state' | 'store' | 'derived' | null
+}
+
 /** A read as a tracking prologue writes it (`count()`, `props.label`), or a prop that stands for what its default reads. */
 type Tracked = string | PropBinding
 
@@ -177,8 +185,10 @@ interface TrackFrame {
   gated: Set<Tracked>
   /** The steps on the way to a gated path: `user()` for `user().name`. */
   within: Set<string>
-  /** Function nesting depth at which the frame was opened. */
+  /** Function nesting depth of what the frame tracks. */
   funcDepth: number
+  /** Function nesting depth of the code that opened the frame. */
+  openedIn: number
   /** Open JSX expressions when the frame was opened. */
   jsxDepth: number
   /** `scopes.length` when the frame opened — a binding resolved at an index
@@ -423,13 +433,26 @@ function plainPass(
   for (const name of options.knownSignals ?? []) {
     scopes[0]!.set(name, { kind: 'imported-state' })
   }
+  /**
+   * The names an open body declares further down than the walk is, by
+   * `<scope index>:<name>`: the function depth of the body, and the statement
+   * that used the name first. `declareBinding` takes a name out.
+   */
+  const ahead = new Map<string, { depth: number; usedAt: number | null }>()
+  /** Start of the statement the walk entered last. */
+  let walkedAt = 0
+  /** Index of the scope that resolves `name`, or -1. */
+  const scopeIndexOf = (name: string): number => {
+    for (let i = scopes.length - 1; i >= 0; i--) if (scopes[i]!.has(name)) return i
+    return -1
+  }
   const lookup = (name: string): BindingKind | null => {
-    for (let i = scopes.length - 1; i >= 0; i--) {
-      const b = scopes[i]!.get(name)
-      if (b) return b
-    }
+    const index = scopeIndexOf(name)
+    if (index === -1) return null
+    const later = ahead.get(`${index}:${name}`)
+    if (later) later.usedAt ??= walkedAt
 
-    return null
+    return scopes[index]!.get(name)!
   }
   // Named `declareBinding`, NOT `declare` — `declare` is a TS contextual
   // keyword, and Bun 1.3.14's TypeScript parser treats statement-position
@@ -440,6 +463,7 @@ function plainPass(
   const declareBinding = (name: string, b: BindingKind): void => {
     scopes[scopes.length - 1]!.set(name, b)
     restOwners.delete(`${scopes.length - 1}:${name}`)
+    ahead.delete(`${scopes.length - 1}:${name}`)
   }
   const isMarker = (name: string): 'state' | 'derived' | 'effect' | 'signalOf' | null => {
     if (!markers.has(name)) return null
@@ -462,14 +486,8 @@ function plainPass(
   // and a first run that takes the branch would never subscribe to it.
   let exitSeen = 0
 
-  /** Index of the scope that resolves `name`, or -1. */
-  const scopeIndexOf = (name: string): number => {
-    for (let i = scopes.length - 1; i >= 0; i--) if (scopes[i]!.has(name)) return i
-    return -1
-  }
-
   /**
-   * Is a read of `name` one the prologue may hoist at all? Three shapes are
+   * Is a read of `name` one the prologue may hoist at all? Four shapes are
    * not, whatever condition they are under:
    *
    * - a read inside a NESTED function (`setTimeout(() => log(b))`, a
@@ -482,13 +500,19 @@ function plainPass(
    *   body) — hoisting it above its own declaration is a TDZ
    *   ReferenceError on every run, from mount, so the effect never
    *   subscribed to anything;
+   * - a binding that the body which opens the frame declares below it: the
+   *   first run comes before the declaration, so it reads nothing there;
    * - a read inside JSX: the element follows it, not the effect that makes the
    *   element.
    *
    * All leave the read where it is: classic semantics, no prologue entry.
    */
-  const hoistable = (frame: TrackFrame, name: string): boolean =>
-    funcDepth === frame.funcDepth && jsxDepth === frame.jsxDepth && scopeIndexOf(name) < frame.scopeDepth
+  const hoistable = (frame: TrackFrame, name: string): boolean => {
+    const index = scopeIndexOf(name)
+    if (funcDepth !== frame.funcDepth || jsxDepth !== frame.jsxDepth || index >= frame.scopeDepth) return false
+
+    return ahead.get(`${index}:${name}`)?.depth !== frame.openedIn
+  }
 
   /** Record a read of `name`, or of the static member path that starts with it (`user.name`, `todos[0].done`). */
   const recordRead = (name: string, path: string[] = []): void => {
@@ -905,7 +929,6 @@ function plainPass(
       declared.push(`${pattern.rest} = ${restInit(propsVar, pattern)}`)
     }
     const inBody = bodyNames(bodyStmts)
-    for (const stmt of bodyStmts) collectDeclaredNames(stmt, inBody)
     // A default is an expression like any other, so its reads are rewritten
     // (law 1), with every prop of the pattern in scope, as JS has them, on a
     // scratch copy. The ones a read repeats (`(props.k ?? (default))`) come
@@ -1148,24 +1171,43 @@ function plainPass(
   }
 
   /**
-   * Enter a body: declare everything it binds before any of it runs — the
-   * functions at its own level (body-less \`declare\` / overload signatures
-   * included; strict code binds a function in its nearest block, never
-   * further out) and every \`var\` it hoists. EVERY statement list is walked
-   * after this one step (\`walkBody\`, a function body, a switch body, the
-   * module); \`plain-walk-structure.test.ts\` checks there is no other path.
+   * Enter a body: declare everything it binds before any of it runs, as JS
+   * does. A function above `let count = state(0)` reads the state, and one
+   * above an inner `const count = 1` reads that, never an outer state. EVERY
+   * statement list is walked after this one step (`walkBody`, a function
+   * body, a switch body, the module); `plain-walk-structure.test.ts` checks
+   * there is no other path.
    */
   function enterBody(stmts: N[]): void {
     for (const n of bodyNames(stmts)) declareBinding(n, { kind: 'shadow' })
+    // Only now what each one is: a local named `state` hides the marker.
+    const below = new Set<string>()
+    for (const st of stmts) {
+      const decl = st.type === 'ExportNamedDeclaration' && st.declaration ? st.declaration : st
+      if (decl.type === 'ClassDeclaration') collectDeclaredNames(decl, below)
+      if (decl.type !== 'VariableDeclaration') continue
+      collectDeclaredNames(decl, below)
+      for (const d of decl.declarations) {
+        const kind = markerCall(d)?.kind
+        if (kind) declareBinding(d.id.name, { kind })
+      }
+    }
+    for (const n of below) ahead.set(`${scopes.length - 1}:${n}`, { depth: funcDepth, usedAt: null })
   }
 
-  /** The names `enterBody` binds: the body's level functions and its `var`s. */
+  /**
+   * The names `enterBody` binds: the body's `var`s, and what its own level
+   * declares (body-less `declare` / overload signatures included; strict code
+   * binds a function in its nearest block, never further out). An import is
+   * known already, as a marker or a signal of another file.
+   */
   function bodyNames(stmts: N[]): Set<string> {
     const names = new Set<string>()
     hoistScan(stmts, names)
     for (const st of stmts) {
       const d = st.type === 'ExportNamedDeclaration' && st.declaration ? st.declaration : st
-      if ((d.type === 'FunctionDeclaration' || d.type === 'TSDeclareFunction') && d.id) names.add(d.id.name)
+      if (d.type === 'TSDeclareFunction' || d.type === 'TSEnumDeclaration') names.add(d.id.name)
+      else if (d.type !== 'ImportDeclaration') collectDeclaredNames(d, names)
     }
 
     return names
@@ -1229,12 +1271,13 @@ function plainPass(
       const bad = tail.some(
         (t) =>
           t.type === 'FunctionDeclaration' ||
-          (t.type === 'VariableDeclaration' && t.kind === 'var'),
+          (t.type === 'VariableDeclaration' && t.kind === 'var') ||
+          (usedAbove.get(t.start) ?? s.start) < s.start,
       )
       if (bad) {
         warn(
           s.start,
-          'a reactive early return could not be made live: the statement tail declares a hoisted `function`/`var`. Move those above the conditional, or the branch is evaluated ONCE.',
+          'a reactive early return could not be made live: the statement tail declares a hoisted `function`/`var`, or a name that is used above the conditional. Move those above it, or the branch is evaluated ONCE.',
         )
 
         return null
@@ -1265,8 +1308,20 @@ function plainPass(
     })
   }
 
+  /** Where the current body used `name` first, when the walk has not come to its declaration yet. */
+  const usedAt = (name: string): number | null => ahead.get(`${scopes.length - 1}:${name}`)?.usedAt ?? null
+  /** The declarations that were used above themselves: their start, and where they were used first. */
+  const usedAbove = new Map<number, number>()
+  function noteUsedAbove(stmt: N, names: Iterable<string>): void {
+    for (const name of names) {
+      const at = usedAt(name)
+      if (at !== null) usedAbove.set(stmt.start, Math.min(at, usedAbove.get(stmt.start) ?? at))
+    }
+  }
+
   function walkStmt(stmt: N): void {
     if (!stmt || typeof stmt.type !== 'string') return
+    walkedAt = stmt.start
     switch (stmt.type) {
       case 'ExpressionStatement': {
         if (stmt.directive === 'use plain') return // stripped
@@ -1282,7 +1337,10 @@ function plainPass(
         return
       }
       case 'ClassDeclaration': {
-        if (stmt.id?.name) declareBinding(stmt.id.name, { kind: 'shadow' })
+        if (stmt.id?.name) {
+          noteUsedAbove(stmt, [stmt.id.name])
+          declareBinding(stmt.id.name, { kind: 'shadow' })
+        }
         walkClass(stmt)
         return
       }
@@ -1434,56 +1492,62 @@ function plainPass(
     }
   }
 
+  /**
+   * The marker call that a declarator is initialized with, and what it makes
+   * of the name (null for a `.from()` without its one argument, which is left
+   * as written). Both `enterBody` and the declaration itself ask here.
+   */
+  function markerCall(d: N): MarkerCall | null {
+    const init = d.init ? unwrapTs(d.init) : null
+    if (init?.type !== 'CallExpression' || d.id?.type !== 'Identifier') return null
+    const { callee } = init
+    const args: N[] = init.arguments ?? []
+    if (callee?.type === 'Identifier') {
+      const role = isMarker(callee.name)
+      if (role === 'derived') return { form: 'call', role, init, kind: role }
+      if (role !== 'state') return null
+      const first = args[0] ? unwrapTs(args[0]).type : null
+
+      return { form: 'call', role, init, kind: first === 'ObjectExpression' || first === 'ArrayExpression' ? 'store' : 'state' }
+    }
+    if (callee?.type !== 'MemberExpression' || callee.computed || callee.object?.type !== 'Identifier') return null
+    const role = isMarker(callee.object.name)
+    // `state.raw(v)` — explicit opt-out to a SHALLOW signal (replace-the-
+    // value semantics) even for a literal object/array initializer.
+    if (callee.property?.name === 'raw') return role === 'state' ? { form: 'call', role, init, kind: role } : null
+    if (callee.property?.name !== 'from' || (role !== 'state' && role !== 'derived')) return null
+
+    return { form: 'from', role, init, kind: args.length === 1 && args[0].type !== 'SpreadElement' ? role : null }
+  }
+
   function walkVariableDeclaration(stmt: N, inForHead = false): void {
     const decls: N[] = stmt.declarations ?? []
     let allMarkers = decls.length > 0
+    const names = new Set<string>()
+    collectDeclaredNames(stmt, names)
+    noteUsedAbove(stmt, names)
 
     for (const d of decls) {
-      const init = d.init ? unwrapTs(d.init) : null
-      const markerRole =
-        init?.type === 'CallExpression' && init.callee?.type === 'Identifier'
-          ? isMarker(init.callee.name)
-          : null
-      // `state.raw(v)` — explicit opt-out to a SHALLOW signal (replace-the-
-      // value semantics) even for a literal object/array initializer.
-      const isStateRaw =
-        init?.type === 'CallExpression' &&
-        init.callee?.type === 'MemberExpression' &&
-        !init.callee.computed &&
-        init.callee.object?.type === 'Identifier' &&
-        isMarker(init.callee.object.name) === 'state' &&
-        init.callee.property?.name === 'raw'
-
+      const marker = markerCall(d)
       // `state.from(sig)` / `derived.from(sig)` — ADOPT an existing signal (a
       // hook result, a store field, a library value) as a plain binding. The
       // declaration becomes the bare expression; reads/writes rewrite exactly
       // like a declared binding. The inverse of `signalOf`.
-      const adoptRole =
-        init?.type === 'CallExpression' &&
-        init.callee?.type === 'MemberExpression' &&
-        !init.callee.computed &&
-        init.callee.object?.type === 'Identifier' &&
-        init.callee.property?.name === 'from'
-          ? isMarker(init.callee.object.name)
-          : null
-      if ((adoptRole === 'state' || adoptRole === 'derived') && d.id?.type === 'Identifier') {
-        const args: N[] = init.arguments ?? []
-        if (args.length === 1 && args[0].type !== 'SpreadElement') {
-          ms.remove(init.start, args[0].start)
-          ms.remove(args[0].end, init.end)
-          walkExpr(args[0], true)
-          declareBinding(d.id.name, { kind: adoptRole === 'state' ? 'state' : 'derived' })
+      if (marker?.form === 'from') {
+        const { init, kind } = marker
+        if (kind !== null) {
+          const [arg] = init.arguments
+          ms.remove(init.start, arg.start)
+          ms.remove(arg.end, init.end)
+          walkExpr(arg, true)
+          declareBinding(d.id.name, { kind })
           continue
         }
-        warn(init.start, `${adoptRole}.from() takes exactly one signal argument.`)
-      }
-      if ((markerRole === 'state' || isStateRaw) && d.id?.type === 'Identifier') {
-        const firstArg = init.arguments?.[0] ? unwrapTs(init.arguments[0]) : null
-        const deep =
-          !isStateRaw &&
-          (firstArg?.type === 'ObjectExpression' || firstArg?.type === 'ArrayExpression')
+        warn(init.start, `${marker.role}.from() takes exactly one signal argument.`)
+      } else if (marker?.role === 'state') {
+        const { init, kind } = marker
         used.state = true
-        if (deep) {
+        if (kind === 'store') {
           // DEEP state: `signal(createStore(<literal>))`. The outer signal
           // makes the root read a tracked CALL (so the existing downstream
           // JSX machinery keeps every position live); the store proxy gives
@@ -1491,16 +1555,14 @@ function plainPass(
           used.store = true
           ms.overwrite(init.callee.start, init.callee.end, `${emitNames.state}(${emitNames.store}`)
           ms.appendLeft(init.end, ')')
-          for (const arg of init.arguments ?? []) walkExpr(arg, true)
-          declareBinding(d.id.name, { kind: 'store' })
         } else {
           ms.overwrite(init.callee.start, init.callee.end, emitNames.state)
-          for (const arg of init.arguments ?? []) walkExpr(arg, true)
-          declareBinding(d.id.name, { kind: 'state' })
         }
+        for (const arg of init.arguments ?? []) walkExpr(arg, true)
+        declareBinding(d.id.name, { kind: kind! })
         continue
-      }
-      if (markerRole === 'derived' && d.id?.type === 'Identifier') {
+      } else if (marker?.role === 'derived') {
+        const { init } = marker
         used.derived = true
         ms.overwrite(init.callee.start, init.callee.end, emitNames.derived)
         const arg = init.arguments?.[0]
@@ -1535,12 +1597,11 @@ function plainPass(
         decls.length === 1
       ) {
         const simple = analyzePropsPattern(d.id)
-        const keptReason = kept.get(d.id.start)
+        const above = simple === 'complex' ? undefined : [...simple.entries.map((e) => e.local), simple.rest].find((n) => n !== null && usedAt(n) !== null)
+        const keptReason = above === undefined ? kept.get(d.id.start) : keptMessage(`\`${above}\` is used above its declaration`, 'Move the destructuring up')
         if (simple !== 'complex' && keptReason !== undefined) {
           warnPropsKept(d.id.start, keptReason)
         } else if (simple !== 'complex') {
-          const names = new Set<string>()
-          collectPatternNames(d.id, names)
           const setup = declarePropsPattern(simple, fnInfo.propsVar, d.id.start, names, [])
           // A `for` head has room for the declaration alone.
           const text = inForHead ? (setup[0] ?? '') : setup.join('; ')
@@ -1606,7 +1667,7 @@ function plainPass(
   // ── Tracked-callback machinery (effect / derived) ─────────────────────────
 
   const openFrame = (depth: number, prologueAt: number | null, exprBody: TrackFrame['exprBody']): void => {
-    trackStack.push({ certain: new Set(), gated: new Set(), within: new Set(), funcDepth: depth, jsxDepth, scopeDepth: scopes.length, prologueAt, exprBody })
+    trackStack.push({ certain: new Set(), gated: new Set(), within: new Set(), funcDepth: depth, openedIn: funcDepth, jsxDepth, scopeDepth: scopes.length, prologueAt, exprBody })
   }
   /** The reads a run may miss. */
   const unreached = (frame: TrackFrame): string[] => {

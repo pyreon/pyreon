@@ -86,6 +86,7 @@ const SHAPES: Array<[string, number, string]> = [
   ['default reads state, body var of that name', 5, `function Comp({ a = count }) { var count = 1; return a }\n__o.v = Comp({})`],
   ['default reads state, body let of that name', 5, `function Comp({ a = count }) { let count = 1; return a }\n__o.v = Comp({})`],
   ['default reads state, body function of that name', 5, `function Comp({ a = count }) { function count() { return 2 } return a }\n__o.v = Comp({})`],
+  ['default reads state, body let of that name below a function that reads it', 5, `function Comp({ a = count }) { const f = () => count; let count = 1; return [a, f()] }\n__o.v = Comp({})`],
   ['default reads state, nested block let of that name', 5, `function Comp({ a = count }) { let r; { const count = 1; r = a } return r }\n__o.v = Comp({})`],
   ['default reads state, closure param of that name', 5, `function Comp({ a = count }) { const f = (count) => a; return f(9) }\n__o.v = Comp({})`],
   ['wrapped write to a prop', 0, `function Comp({ a }) { (a as any) = 2; return a }\n__o.v = Comp({ a: 1 })`],
@@ -227,6 +228,7 @@ describe('Plain Mode props — the output computes what the source does', () => 
     ['is awaited', `async function C(props) { const { a = await 1 } = props; return a }`],
     ['is read in the default of another parameter', `function C({ a = [] }, b = a) { return b }`],
     ['is read before it is initialized', `function C({ a = b, b }) { return a }`],
+    ['is used above its declaration', `function C(props) { const f = () => a; const { a } = props; return f() }`],
   ])('the diagnose catalog explains a pattern that is kept: a name %s', (reason, body) => {
     const { message } = transformPlain(plain(0, body), 'c.tsx')!.warnings[0]!
     expect(message).toContain(reason)

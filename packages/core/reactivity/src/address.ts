@@ -1,4 +1,5 @@
 import { signal } from './signal'
+import { _isUnsafeKey } from './unsafe-key'
 
 /**
  * What `@pyreon/router` and `@pyreon/url-state` share about the address,
@@ -69,10 +70,6 @@ interface Issue {
   /** The keys a strict schema does not know: Zod names them here, for the object at `path`. */
   keys?: readonly unknown[] | undefined
 }
-
-/** The keys that never get from an address into an object. */
-export const _isUnsafeKey = (key: string): boolean =>
-  key === '__proto__' || key === 'constructor' || key === 'prototype'
 
 /** The keys the issues are about, with `undefined` for one that names none. */
 const issueKeys = (issues: readonly Issue[]): unknown[] =>
