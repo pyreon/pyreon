@@ -117,6 +117,11 @@ export interface ResolvedRoute<
    */
   _loaderNotFound?: boolean | undefined
   /**
+   * @internal Set in a `revalidate()`: what failed. One that fails stops
+   * nothing there, and the page keeps its data.
+   */
+  _failures?: unknown[] | undefined
+  /**
    * @internal The path a navigation was asked for (query as written), so a
    * document load of it keeps repeated keys and spelling the parsed `query`
    * cannot.
@@ -960,8 +965,11 @@ export interface Router<TNames extends string = string> {
   /** True while a navigation (guards + loaders) is in flight */
   readonly pending: () => boolean
   /**
-   * Promise that resolves once the initial navigation is complete.
-   * Useful for SSR and for delaying rendering until the first route is resolved.
+   * Promise that resolves once the first page is ready: its guards have
+   * settled and, in a browser, its loaders have answered (one whose data came
+   * with the page does not run again; on a server none runs, see
+   * `preloadRoute`). Useful for delaying rendering until then, and in tests.
+   * Do not await it in a guard or a loader: on the first page it waits for them.
    * It never rejects: a FAILED initial navigation (a lazy `search`
    * that cannot load) resolves it too, reports through `onError`, and
    * `RouterView` renders the route's `errorComponent` (else a default alert).
@@ -1006,11 +1014,14 @@ export interface Router<TNames extends string = string> {
    *
    * - drops the current chain's cached loader entries, then re-runs its
    *   loaders through the normal pipeline (server-loader records re-fetch
-   *   from the data endpoint; `staleWhileRevalidate` records refresh in the
-   *   background per their contract);
+   *   from the data endpoint) and waits for all of them;
+   * - a loader that fails keeps its data on the page, and the others bring
+   *   theirs. `onError` hears of each failure once (its `false` cancels
+   *   nothing here), then the call REJECTS with the first one: add a
+   *   `.catch()` where you do not await it;
    * - a loader that throws `redirect()` navigates (replace semantics);
-   * - a real navigation starting mid-revalidate supersedes it (the fresh
-   *   navigation's loaders win — no torn state);
+   * - overtaken by a navigation, a sign-out or `destroy()`, it resolves and
+   *   nothing of it is used;
    * - before the first navigation's guards have passed it runs no `loader`:
    *   `await router.isReady()` first.
    *
@@ -1143,6 +1154,8 @@ export interface RouterInstance extends Router {
    * initial path, or on the microtask after `createRouter`, whichever is first.
    */
   _startInitialNavigation: () => Promise<InitialNavigationOutcome>
+  /** Run the initial navigation, then load what the page on screen came without (a browser only). Never rejects. */
+  _loadFirst: () => Promise<void>
   /**
    * Whether the initial navigation approved `path`. `true` when `path` is not
    * the router's initial path (nothing to gate). On the server a guard
@@ -1192,8 +1205,6 @@ export interface RouterInstance extends Router {
   _destroyed?: boolean
   /** Resolves the isReady() promise after initial navigation completes */
   _readyResolve: (() => void) | null
-  /** The isReady() promise instance */
-  _readyPromise: Promise<void>
   /**
    * When the last navigation started. `resetScope()` sets it to `0` until the
    * next one does: meanwhile, where a step of an ended navigation says to go is

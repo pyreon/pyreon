@@ -118,7 +118,7 @@ interface RouterOptions {
 | `scrollBehavior` | `ScrollBehaviorFn \| "top" \| "restore" \| "none"` | `"top"`   | Scroll behavior on navigation                                                                                                                      |
 | `trailingSlash`  | `"strip" \| "add" \| "ignore"`                     | `"strip"` | Trailing slash handling: `"strip"` removes trailing slashes before matching, `"add"` ensures paths end with `/`, `"ignore"` does no normalization. |
 | `url`            | `string`                                           | -         | Initial URL for SSR (when `window.location` is unavailable)                                                                                        |
-| `onError`        | `(err, route) => undefined \| false`               | -         | Global loader error handler. Return `false` to cancel navigation.                                                                                  |
+| `onError`        | `(err, route) => undefined \| false`               | -         | Called when a loader or a navigation fails. Return `false` to cancel the navigation of a loader that failed.                                      |
 | `maxCacheSize`   | `number`                                           | `100`     | Max number of resolved lazy components to cache (LRU eviction)                                                                                     |
 | `links`          | `LinkConfig`                                       | -         | `<Link>` external-link behaviour — `sameOriginAbsolute` (`'internal'` \| `'external'`), `externalNewTab`, `externalRel`. See [External links](#external-links). |
 | `tabs`           | `RouterTabs` (from `routerTabs([{ name, root }])`) | -         | One back stack per tab for a tab-bar app. See [Tab stacks](#tab-stacks). |
@@ -200,7 +200,7 @@ const router = createRouter({
   onError: (err, route) => {
     console.error(`Loader failed for ${route.path}:`, err)
     // Return false to cancel the navigation
-    // Return undefined to continue with undefined loader data
+    // Return undefined to go on: the route shows its errorComponent, or the page with undefined data
     return false
   },
 })
@@ -318,7 +318,7 @@ interface RouteRecord<TPath extends string = string> {
 | `gcTime` | `number` | Time in ms to keep cached loader data before GC. Default `300000` (5 min); `0` disables caching |
 | `errorComponent` | `ComponentFn` | Component shown when the loader fails (also catches render errors; a server render that shows it answers HTTP 500) |
 | `notFoundComponent` | `ComponentFn` | Component rendered for unmatched URLs under this layout (the `_404.tsx` "404 within layout" pattern) |
-| `pendingComponent` | `ComponentFn` | Component shown while this route's loader is running |
+| `pendingComponent` | `ComponentFn` | Component shown on the first page of an app while its loader is running. See [Pending Components](#pending-components) |
 | `pendingMs` | `number` | Delay in ms before showing `pendingComponent` (default `0`) — prevents flash on fast loaders |
 | `pendingMinMs` | `number` | Minimum display time in ms for `pendingComponent` once shown (default `200`) — prevents flicker |
 | `search` | Standard Schema or `(raw) => object` | What the query may hold, read once for guards, loader and component. See [Search](#search) |
@@ -720,11 +720,17 @@ await api.deletePost(id)
 await router.revalidate()
 ```
 
-`revalidate()` drops the current chain's cached loader entries and re-runs its loaders through the normal pipeline: server-loader records re-fetch from the data endpoint, `staleWhileRevalidate` records refresh in the background per their contract, and a loader that throws `redirect()` navigates (replace semantics). A real navigation starting mid-revalidate supersedes it. On a guarded route, a call made before the first navigation's guards have passed (right after `createRouter`, say) starts those guards and runs no `loader`: `await router.isReady()` first.
+`revalidate()` drops the current chain's cached loader entries and re-runs its loaders through the normal pipeline: server-loader records re-fetch from the data endpoint, and a loader that throws `redirect()` navigates (replace semantics). It waits for all of them, also for a `staleWhileRevalidate` one. When a navigation, a sign-out or `destroy()` overtakes it, the call resolves and nothing of it is used. On a guarded route, a call made before the first navigation's guards have passed (right after `createRouter`, say) starts those guards and runs no `loader`: `await router.isReady()` first.
 
 When the server REFUSES a revalidate, the router does not keep the old data on screen. A refusal is any answer without the route's data that is not a server failure: a guard denial (403 or 404, after a logout say), a guard or route middleware that threw (the endpoint fails closed), a server middleware's `{ document: true }` envelope (its 401 or 403), or an HTML page instead of data (a sign-in page, a `fetch` redirected to one, an SPA fallback). The router reloads the page, so the server answers the URL exactly as on a full page load (the login redirect, its 403 or error page). A reload is the one outcome that cannot show the old data; re-running the navigation would not be (a client guard that passes would leave the route on screen when the server refuses again). The reload happens at most once per URL per minute and never over a navigation in flight; when it cannot happen (a hash or memory router, a navigation is in flight, or the reloaded app was refused again straight away), the route is replaced by its error state, reported through `onError`, until data comes back (a later successful `revalidate()`) or the next navigation commits.
 
-A server FAILURE keeps the data on screen: the loader failed after the guards approved (zero's endpoint answers `500` with `failed: "loader"`; a guard or middleware failure says `failed: "guard"`, a refusal), a `5xx` that names no failed step (a proxy's HTML error page, a gateway's JSON error such as `502 { "message": … }`), or the network failed. `revalidate()` rejects and `onError` hears of it (once). A guard redirect on the server is followed as before.
+A FAILURE keeps the data on screen. The route's `loader` failed, or for a server loader: it failed after the guards approved (zero's endpoint answers `500` with `failed: "loader"`; a guard or middleware failure says `failed: "guard"`, a refusal), a `5xx` that names no failed step (a proxy's HTML error page, a gateway's JSON error such as `502 { "message": … }`), or the network failed. The loaders that worked bring their new data, `onError` hears of each failure once, and `revalidate()` rejects with the first one. Returning `false` from `onError` changes nothing here: there is no navigation to cancel. So handle the rejection, above all where you do not await the call:
+
+```ts
+router.revalidate().catch(() => toast('The list could not be refreshed'))
+```
+
+A guard redirect on the server is followed as before.
 
 After invalidation the next navigation to the affected route re-runs the loader instead of serving the stale entry.
 
@@ -747,7 +753,7 @@ export function Layout() {
 }
 ```
 
-`pendingComponent` is for the moment when there is no page to stay on: the app opens on a route whose data is not there yet.
+`pendingComponent` is for the moment when there is no page to stay on: the app opens on a route, and its loader runs. Without one, the place of the route stays empty until then; a layout around it shows at once. The page itself is built when its data is there.
 
 ```ts
 const routes = [
@@ -1544,7 +1550,7 @@ The first URL a router resolves — a deep link, a reload, the URL an SSR reques
 - A redirect REPLACES the deep link (it never adds a history entry). On the server it becomes an HTTP redirect: `preloadRoute(router, url)`, which every SSR/SSG host calls before rendering, throws the same `redirect()` a loader does.
 - While the guards are pending, and after they cancel, `<RouterView>` renders nothing, so guarded content never reaches the DOM. `currentRoute()` (and `useRoute()`) then exposes the URL (path, params, query) but no `matched` records and no `meta`, so an app shell outside `<RouterView>` (a document title, a breadcrumb) never shows a refused route's title. A route with guards, middleware, a `redirect` or a lazy `search` is hidden this way from the moment the router is created; guards added with `router.beforeEach()` afterwards hide it once the initial navigation starts. When a navigation commits, the gate opens in the same update that moves the path, so no reader sees the gate open on a refused route. A cancelled deep link has no previous route to stay on, so return a path (`'/login'`) rather than `false` when you want the user to land somewhere.
 - The guards run on the server **and** on the client. A guard that returns `false` or a path on the server gates the SSR HTML.
-- A guard or route `middleware` that **throws** on the server **fails closed**. The request answers with the host's error response (HTTP 500 with a generic body and `Cache-Control: no-store`, reported to `onError`). No loader runs, and neither the route's markup, its head tags nor its loader data is sent. A throw says nothing about the visitor: the auth service may be down, or the guard has a bug. On the client a throw cancels the navigation and is reported through `onError` (and the dev console), once; on the first navigation the route shows its error state (never a blank page). A stale chunk is the exception: zero emits a lazy page's `guard` export as a thunk over the page's dynamic import, and after a deploy that chunk is gone, so the target loads as a document instead (the server serves the new build and gates the URL itself); on the first navigation the page reloads once per path per minute. A lazy `loader` whose chunk is stale takes the same document load (a `revalidate()` reports it and keeps the data on screen); any other loader error is reported and the route commits without that data, as before. A route `middleware` throw is handled the same way on the client (a stale chunk loads the document, any other throw is reported and cancels).
+- A guard or route `middleware` that **throws** on the server **fails closed**. The request answers with the host's error response (HTTP 500 with a generic body and `Cache-Control: no-store`, reported to `onError`). No loader runs, and neither the route's markup, its head tags nor its loader data is sent. A throw says nothing about the visitor: the auth service may be down, or the guard has a bug. On the client a throw cancels the navigation and is reported through `onError` (and the dev console), once; on the first navigation the route shows its error state (never a blank page). A stale chunk is the exception: zero emits a lazy page's `guard` export as a thunk over the page's dynamic import, and after a deploy that chunk is gone, so the target loads as a document instead (the server serves the new build and gates the URL itself); on the first navigation the page reloads once per path per minute. A lazy `loader` whose chunk is stale takes the same document load (a `revalidate()` reports it, keeps the data on screen and rejects); any other loader error is reported and the route commits without that data, as before. A route `middleware` throw is handled the same way on the client (a stale chunk loads the document, any other throw is reported and cancels).
 - **The guard's SERVER answer gates both the page and its data.** The server runs a route's guards for a deep link (the SSR render) and for every client navigation to a route with a `serverLoader` (the data request to `/_pyreon/data`). What a guard returns on the server decides both:
   - `false` on the server: the answer is a 403 that no cache stores, with the app around an empty view, and the data request answers 403. The status of a stream is fixed when its first bytes leave: a boundary that fails later shows its fallback in a page that says 200. The client navigation is then cancelled **every time**, even for a visitor the client-side check would admit.
   - a path on the server: an HTTP redirect, and a redirect envelope for the data request.
@@ -1718,14 +1724,7 @@ type AfterEachHook = (to: ResolvedRoute, from: ResolvedRoute) => void
 
 Route loaders run before navigation commits, in parallel with sibling loaders. The result is accessible via `useLoaderData()` inside the route component.
 
-A loader runs on every navigation. In an app without a server, make opening the app a navigation too, so that the first page gets its data ([#5466](https://github.com/pyreon/pyreon/issues/5466)):
-
-```tsx
-await router.replace(location.pathname + location.search + location.hash)
-mount(<App />, document.getElementById('app')!)
-```
-
-Leave out the `base` if you set one, and pass `location.hash.slice(1) || '/'` in hash mode. `@pyreon/zero` does this for you.
+A loader runs on every navigation, and for the page the app opens on: first the guards, then the loaders, then the page. When a server rendered that page, its data came with it, and the loaders do not run again in the browser.
 
 ```ts
 const routes = [
@@ -1815,7 +1814,8 @@ loader: ({ request }) => {
 - **Parallel execution:** All loaders in the matched route stack run in parallel via `Promise.allSettled`.
 - **Cancellation:** When a new navigation starts, the previous navigation's AbortController is aborted. Loaders that check `signal.aborted` or pass `signal` to `fetch()` will be cancelled.
 - **A failed preparation step never commits:** a route's lazy `search` is retried like a lazy component (3 retries, 500 ms / 1 s / 2 s); when it still fails, the navigation is cancelled, the route on screen stays and `onError` is called. When the FIRST navigation of a document fails this way before anything is on screen — the router's initial navigation, or a navigation that replaces it (zero's cold-start replay of the URL) — the initial gate stays shut and SSR answers with an error. On the client the app hears of it exactly once, `isReady()` resolves, and `RouterView` renders the route's `errorComponent` (route props, `error`, and a `reset` that reloads), else a default alert asking to reload, until a route commits: never a blank page and never the guarded content. A stale chunk after a deploy leaves the SPA instead: on a navigation the target loads as a document (a reload when the URL is already on screen, fragment kept); on the first navigation the page reloads once per path per minute, and a reloaded page that still fails reports as above. Blockers run before the preparation step, when a lazy `search` has not read the address yet.
-- **Error handling:** If a loader throws and the route has an `errorComponent`, it is rendered instead of the route component. If no `errorComponent` is defined, the route component renders with `undefined` data.
+- **What the route shows:** Its page when the loader has loaded, also when it returned nothing (`data()` is `undefined` then). Its `errorComponent` when the loader failed; without one, the page with `undefined` data. Its `pendingComponent` only while the loader of the first page runs.
+- **A page from the server without its data:** When the inline script with the data was blocked or dropped on the way, the router loads the data in the browser. With `startClient` the server's markup stays on screen meanwhile and hydrates then. It does not react before that, so give a loader that can hang a time limit: `signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)])`.
 - **Data cleanup:** Loader data for routes no longer in the matched stack is pruned after each navigation.
 - **Remounting:** the page is remounted when its matched route, its params or its explicit `loaderKey` change (without one: path + params; the default CACHE key's search part does not remount). A query- or hash-only navigation keeps it mounted and, under the default key, re-runs only the loaders that read a parameter that changed. Data that changes while the page stays mounted (a query-only navigation, `router.revalidate()`, `staleWhileRevalidate`, `gcTime: 0`, a server loader) reaches the page in place: `useLoaderData()` returns an accessor, so read `data()` inside JSX, an `effect` or a `computed`. A value read once in the component body does not update.
 
@@ -1981,7 +1981,7 @@ hydrateLoaderData(router, window.__PYREON_LOADER_DATA__)
 mount(<App />, document.getElementById('app')!)
 ```
 
-`serializeLoaderData` uses route path patterns as keys (stable across server and client). `hydrateLoaderData` populates the router's internal `_loaderData` map so the initial render uses server-fetched data without re-running loaders. Pass the global as it is: `hydrateLoaderData` applies only an object literal and returns `false` otherwise, so run the loaders then (`router.replace(location.pathname)`). On a page whose inline script was not written, markup with `id="__PYREON_LOADER_DATA__"` makes the global that element (named access on Window), which `?? {}` does not catch.
+`serializeLoaderData` uses route path patterns as keys (stable across server and client). `hydrateLoaderData` populates the router's internal `_loaderData` map so the initial render uses server-fetched data without re-running loaders. Pass the global as it is: `hydrateLoaderData` applies only an object literal and returns `false` otherwise; the router then loads the data in the browser. On a page whose inline script was not written, markup with `id="__PYREON_LOADER_DATA__"` makes the global that element (named access on Window), which `?? {}` does not catch.
 
 ### Server loaders + single-fetch
 
@@ -2339,7 +2339,7 @@ function App() {
 
 **The `isReady` method:**
 
-`isReady()` returns a promise that resolves once the initial navigation's guards — and any redirect they trigger — have settled. It never rejects: when the initial navigation FAILS (a lazy `search` that cannot load), it still resolves, the failure goes to `onError`, and `RouterView` renders the error state; check `onError`, not `isReady()`, to learn of it. The initial route's loaders run through `preloadRoute()` (what SSR hosts call) or come from hydrated loader data. Use it to delay rendering until the router is fully initialized:
+`isReady()` returns a promise that resolves once the first page is ready: its guards, and any redirect they trigger, have settled, and in a browser its loaders have answered. It never rejects: when the initial navigation FAILS (a lazy `search` that cannot load), it still resolves, the failure goes to `onError`, and `RouterView` renders the error state; check `onError`, not `isReady()`, to learn of it. A loader does not run again when its data came with the page. On a server `isReady()` runs none: `preloadRoute()` does (what SSR hosts call). Use it to show the app only when the first page has its data, and in a test before you look at the page. Do not await it in a guard or a loader: on the first page it waits for them, so they would wait for themselves.
 
 ```tsx
 const router = createRouter({ routes })
