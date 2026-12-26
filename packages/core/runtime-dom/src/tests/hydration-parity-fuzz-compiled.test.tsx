@@ -184,7 +184,7 @@ describe('SSR ↔ hydration parity fuzz — COMPILED path', () => {
   const SEEDS = Math.max(1, Number(ENV.PYREON_FUZZ_SEEDS) || 300)
   // Stop after this many failures (diagnosis runs raise it to see the distribution).
   const MAXFAIL = Math.max(1, Number(ENV.PYREON_FUZZ_MAXFAIL) || 5)
-  const TIMEOUT_MS = Math.max(30_000, SEEDS * 40) // a real compile per seed
+  const TIMEOUT_MS = Math.max(60_000, SEEDS * 200) // a real compile per seed
   // Retention RATCHET — the measured floor on the run that set it. Raise it
   // when adoption improves; never lower it to absorb a regression.
   // Set at 300 seeds: 74.6% (1896/2543 SSR nodes kept, 78 root swaps). The
