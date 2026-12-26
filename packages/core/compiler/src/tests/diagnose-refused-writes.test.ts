@@ -12,6 +12,12 @@ describe('diagnose: a write the renderer refuses', () => {
     expect(d?.fix).toContain('textContent')
   })
 
+  it.each(['first name', ''])('a name no attribute can have (%j) points at a data-* name', (name) => {
+    const d = diagnoseError(`[Pyreon] Left out the attribute "${name}": a name cannot be empty or have a space, a quote, "=", "/", "<" or ">" in it.`)
+    expect(d?.cause).toContain(`\`${name}\` is not a name`)
+    expect(d?.fix).toContain('data-*')
+  })
+
   it('a handler name points at the camelCase prop', () => {
     expect(diagnoseError('[Pyreon] Refused to write event-handler attribute "onclick" (string).')?.fix).toContain('onClick')
   })
