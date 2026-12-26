@@ -60,5 +60,9 @@ export default defineNodeConfig({
   overrides: {
     // @ts-expect-error vitest's UserConfig type doesn't know about oxc plugin opts
     oxc: { jsx: { runtime: 'automatic', importSource: '@pyreon/solid-compat' } },
+    // `solid-js/store` imports `solid-js`, which Node resolves to its server build. Nothing
+    // reacts there, so a comparison with it would be one with a store that nobody follows.
+    resolve: { alias: [{ find: /^solid-js$/, replacement: 'solid-js/dist/solid.js' }] },
+    test: { server: { deps: { inline: [/solid-js/] } } },
   },
 })

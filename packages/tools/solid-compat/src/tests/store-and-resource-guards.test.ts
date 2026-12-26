@@ -229,22 +229,17 @@ describe('a store-wrapped ARRAY behaves like an array', () => {
   })
 })
 
-describe('store proxy traps when the path no longer resolves', () => {
-  test('a held sub-proxy reports empty rather than throwing once its value is gone', () => {
-    // A component can hold `store.user` across an update that sets `user` to
-    // null. The traps resolve the CURRENT value on every call, so they have to
-    // answer for "there is nothing there" — `in`, `Object.keys` and
-    // `getOwnPropertyDescriptor` all reach that arm.
+describe('an object of a store that is held after it left', () => {
+  test('keeps its keys and values, as in Solid', () => {
     const [store, setStore] = createStore<{ user: { name: string } | null }>({
       user: { name: 'a' },
     })
-    const held = store.user as object
-    expect('name' in held).toBe(true)
+    const held = store.user as { name: string }
 
     setStore('user', null)
-    expect('name' in held, 'a vanished value has no keys').toBe(false)
-    expect(Object.keys(held)).toEqual([])
-    expect(Object.getOwnPropertyDescriptor(held, 'name')).toBeUndefined()
+    expect('name' in held).toBe(true)
+    expect(Object.keys(held)).toEqual(['name'])
+    expect(held.name).toBe('a')
   })
 })
 
