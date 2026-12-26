@@ -10801,11 +10801,19 @@ Posts.useTable(() => items() ?? [], { columns: ['title'] })`,
   api: '/api/users',
 })
 
-const authorRef = reference(Users)            // FK to the users feature
-authorRef.safeParse('user-42').success         // true (string id)
-reference({ name: 'categories' })             // or pass a plain { name }`,
-    notes: 'Mark a schema field as a foreign-key reference to another feature. Pass a Feature object (it has a `name`) or a plain `{ name: "…" }` — NOT a string. Returns a `ReferenceSchema`: a Zod-string-compatible marker (`safeParse` / `safeParseAsync` accept string or number ids, reject everything else) carrying a `Symbol.for(...)` tag invisible to `JSON.stringify` but detected by `isReference()` and `extractFields()`. Use it for the id-bearing field of a relationship; the generated form / table hooks can then render reference-aware UI. See also: defineFeature, isReference.',
-    mistakes: `- Passing a plain string instead of a Feature ref — \`reference("users")\` will not typecheck; pass the Feature object or \`{ name: "users" }\`.
+const Posts = defineFeature({
+  name: 'posts',
+  schema: z.object({
+    title: z.string(),
+    authorId: reference(Users),                     // string | number
+    categoryId: z.optional(reference({ name: 'categories' })), // or a plain { name }
+  }),
+  api: '/api/posts',
+})
+Posts.fields[1] // { name: 'authorId', type: 'reference', referenceTo: 'users', … }`,
+    notes: 'Mark a schema field as a foreign-key reference to another feature. Pass a Feature object (it has a `name`) or a plain `{ name: "…" }` — NOT a string. Returns a `ReferenceSchema` that accepts a string or a number and goes into an object schema of Zod (3 and 4), Valibot or ArkType; the field has the type `string | number`. It carries a `Symbol.for(...)` tag that `isReference()` and `extractFields()` detect, so with Zod `feature.fields` lists the field as `type: "reference"` with `referenceTo`. Wrap it with the library to make it optional: `z.optional(reference(Users))`. See also: defineFeature, isReference.',
+    mistakes: `- Relying on it to make a choice required: it accepts an empty text too. For a required choice write \`z.string().min(1, "Please choose")\`.
+- Passing a plain string instead of a Feature ref — \`reference("users")\` will not typecheck; pass the Feature object or \`{ name: "users" }\`.
 - Forgetting that the referenced Feature must ALSO be defined via defineFeature — the FK only works end-to-end when both sides are real Features sharing the same QueryClient.
 - Expecting reference() to enforce schema validation at the foreign side — it only marks the field. Cascade behaviour (deleting a user → orphaning posts) is the consumer's concern.`,
   },
@@ -10898,8 +10906,8 @@ const initial = defaultInitialValues(fields)
 // { title: '', views: 0, status: 'draft' }
 
 const form = useForm({ initialValues: initial, ... })`,
-    notes: 'Generate sensible default initial values from extracted field info. Returns `{ stringField: "", numberField: 0, booleanField: false, enumField: <first enumValue>, dateField: "", arrayField: [], objectField: {}, referenceField: null }`. Used by `Posts.useForm()` to seed an empty form in create mode (no `id`). Exposed for consumers building their own form initial-value seeding logic. See also: extractFields, defineFeature.',
-    mistakes: `- Expecting defaults to come from Zod's \`.default()\` modifier — defaultInitialValues uses the FIELD TYPE only. Zod-level defaults flow through Zod's own parse, not this helper.
+    notes: 'Generate sensible default initial values from extracted field info. Returns `{ stringField: "", numberField: 0, booleanField: false, enumField: <first enumValue>, dateField: undefined, arrayField: [], referenceField: "" }`; a `.default(…)` of the schema wins. `Posts.useForm()` starts a create form with them, but without an `id`: the server makes that one. Exposed for consumers building their own form initial-value seeding logic. See also: extractFields, defineFeature.',
+    mistakes: `- Expecting every blank value to pass the schema: a required e-mail address starts as \`""\`, which the schema refuses until the user fills it in.
 - Using these defaults for create-or-update forms — these are CREATE-mode seeds. For edit mode, fetch the existing record and use those values.`,
   },
   // <gen-docs:api-reference:end @pyreon/feature>
