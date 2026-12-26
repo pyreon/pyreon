@@ -812,7 +812,7 @@ function Greeting() {
     // renders fine.
     //
     // Keyed on the warning text rather than a thrown message — nothing throws.
-    pattern: /(onMount|onUnmount|onUpdate|onErrorCaptured)\(\) called outside component setup/,
+    pattern: /(?<!\w)(\w*)\(\) called outside component setup/,
     diagnose: (m) => ({
       cause: `\`${m[1]}()\` ran when no component setup frame was open, so the callback was DROPPED — it will never fire. Lifecycle hooks register into the frame that is open while a component's body is executing, and that body runs exactly once, synchronously.`,
       fix: 'Call the hook synchronously in the component body — not inside an effect, an event handler, a `.then()`, a `setTimeout`, or after an `await`. To do work when a dependency changes, register the hook at setup and put the reactive read inside it.',
@@ -3311,6 +3311,18 @@ export const collections = {
       cause: `\`<${m[1]}>\` threw while its server-rendered subtree was being hydrated: in a reactive accessor, a child component or a compiled template binding. Hydration contained it like a mount-time throw: the component's effects were disposed, the error went to the nearest <ErrorBoundary> (or this log), and the rest of the page hydrated. The component's server HTML stays in place but is not interactive.`,
       fix: 'Read the logged error and its stack: it names the accessor or child that threw. A value that exists on the server but not yet on the client (a browser-only API, data loaded after hydration) is the usual cause; guard it, or wrap the subtree in <ErrorBoundary> to show a fallback.',
       fixCode: '<ErrorBoundary fallback={(err) => <p>Could not load: {String(err)}</p>}>\n  <Widget />\n</ErrorBoundary>',
+    }),
+  },
+  {
+    // @pyreon/runtime-dom `logFailure`: a component failed on mount, and no boundary and no `onErrorCaptured` took the error.
+    pattern: /\[Pyreon\] <([^<>]*)> threw during (?!hydration)([^:]*):/,
+    diagnose: (m) => ({
+      cause:
+        `\`<${m[1]}>\` threw ${m[2] === 'render' ? 'while its content was built' : 'in its body'}, and nothing took the error. An \`async\` component whose promise is rejected fails the same way. ` +
+        'The component shows nothing, and the rest of the page goes on. The handlers of `registerErrorHandler` got the error too.',
+      fix: 'Read the logged error and its stack. Wrap the component in an `<ErrorBoundary>` to show something in its place. If the logged value is a `notFound()` or a `redirect()`, call it where a `<NotFoundBoundary>` or the router can take it.',
+      fixCode: '<ErrorBoundary fallback={(err) => <p>Could not load: {String(err)}</p>}>\n  <Widget />\n</ErrorBoundary>',
+      related: 'https://pyreon.dev/docs/core#errorboundary',
     }),
   },
   {

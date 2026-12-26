@@ -859,6 +859,8 @@ Its page also follows a sign-out in another tab. See [Signing out](/docs/guides/
 
 Call hooks in the body of the component, not in an event handler and not after an `await`. The body also runs on the server. `onMount` and `onUnmount` callbacks run only in the browser, so they are the place for `window`, `document` and timers.
 
+In an async component, call hooks before the first `await`. Its `onMount` runs when the promise has answered and the elements exist. When the component is removed before that, `onMount` does not run, and `onUnmount` does.
+
 ### onMount
 
 Runs once, in the browser, when the elements of the component exist. It can return a function that runs when the component is removed:
@@ -1562,6 +1564,7 @@ registerErrorHandler((context) => {
 ```
 
 - The handler gets errors from components, lifecycle hooks and effects, also those that an `<ErrorBoundary>` caught. It does not get errors from event handlers.
+- `redirect()` and `notFound()` from `@pyreon/router` are not errors, so the handler does not get them.
 - You can register more than one handler. If a handler fails, the app and the other handlers go on.
 - `registerErrorHandler` returns a function that removes the handler.
 - On a server, a handler that you register while a request is handled gets only the errors of that request, and is removed when the request ends.

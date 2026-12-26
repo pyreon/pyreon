@@ -120,7 +120,8 @@ function warnOutsideSetup(hookName: string): void {
     // oxlint-disable-next-line no-console
     console.warn(
       `[Pyreon] ${hookName}() called outside component setup. ` +
-        "Lifecycle hooks must be called synchronously during a component's setup function." +
+        "Lifecycle hooks must be called synchronously during a component's setup function. " +
+        'In an async component, call them before the first `await`.' +
         callSiteSuffix +
         '\n  A function child (`<Provider>{() => { useQuery(…); … }}</Provider>`) is no component: it runs again when what it reads changes, ' +
         'and it has no mount and no unmount, so nothing ends what the hook started. Move the hooks into a component and render that: `<Provider><Page /></Provider>`.' +

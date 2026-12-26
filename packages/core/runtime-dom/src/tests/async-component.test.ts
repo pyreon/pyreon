@@ -87,7 +87,7 @@ describe('async function component support', () => {
     await new Promise((r) => setTimeout(r, 0))
 
     expect(errSpy).toHaveBeenCalledWith(
-      expect.stringContaining('async render rejected'),
+      expect.stringContaining('threw during setup'),
       expect.any(Error),
     )
     errSpy.mockRestore()

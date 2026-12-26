@@ -245,7 +245,7 @@ describe.each(writings)('%s', (writing, compile) => {
     const r = await hydrate(compile, 'const App = () => <main>{C ? <Fails /> : <i>x</i>}<s>s</s></main>')
     await r.arrive('Fails')
     expect(r.page()).toBe('<main><i>x</i><s>s</s></main>')
-    expect(r.errors.join()).toContain('<Fails> async hydration rejected')
+    expect(r.errors.join()).toContain('<Fails> threw during setup')
     expect(r.errors.join()).toContain('no answer')
     expect(r.kept()).toEqual(['main', 'i', 's'])
     expect(r.end()).toBe('')
