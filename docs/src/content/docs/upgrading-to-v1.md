@@ -4459,7 +4459,7 @@ An `onError` that returns `false` does not cancel a refresh: the call rejects al
 
 #### Getters in a store follow their data
 
-A getter in `createStore` or `shallowReactive` runs with the store as `this`. `cart.total` updates when `cart.items` changes, also when it is the getter of a class.
+A getter in `createStore` or `shallowReactive` runs with the store as `this`. `cart.total` updates when `cart.items` changes, also when it is the getter of a class. Only a getter that uses a private field (`#count`) is not followed, and a warning in development says so.
 
 So a getter that returns a part of the store returns the store of that part, and not the bare object. **By hand,** only for an instance of a class that is not yours and that compares its parts by identity: store it as `markRaw(instance)`.
 
