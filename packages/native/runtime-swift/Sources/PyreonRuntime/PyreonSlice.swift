@@ -55,6 +55,26 @@ public func pyreonSubstring(_ s: String, _ start: Int, _ end: Int? = nil) -> Str
     return String(decoding: units[min(a, b)..<max(a, b)], as: UTF16.self)
 }
 
+/// The pad `padStart` / `padEnd` add: `pad` repeated and cut to `length - s.length` UTF-16 units. Nothing when the
+/// string is already that long or the pad is empty. The web throws a `RangeError` past its longest string (2^29
+/// units); here nothing is added.
+func pyreonPadFill(_ s: String, _ length: Int, _ pad: String) -> String {
+    let gap = length - s.utf16.count
+    let unit = pad.utf16.count
+    if gap <= 0 || unit == 0 || length > 536_870_888 { return "" }
+    return String(decoding: Array(String(repeating: pad, count: gap / unit + 1).utf16.prefix(gap)), as: UTF16.self)
+}
+
+/// JavaScript's `str.padStart(length, pad?)`.
+public func pyreonPadStart(_ s: String, _ length: Int, _ pad: String = " ") -> String {
+    return pyreonPadFill(s, length, pad) + s
+}
+
+/// JavaScript's `str.padEnd(length, pad?)`.
+public func pyreonPadEnd(_ s: String, _ length: Int, _ pad: String = " ") -> String {
+    return s + pyreonPadFill(s, length, pad)
+}
+
 /// JavaScript's `xs[i]` where the code tests the result for `undefined`: the element, or `nil` out of range (a
 /// negative index included) instead of a trap. The single-evaluation form of `xs.indices.contains(i) ? xs[i] : nil`,
 /// for a receiver or index the emit cannot name twice.

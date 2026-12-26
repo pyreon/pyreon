@@ -175,20 +175,12 @@ describe('Swift member-call lowering — arity and receiver-type guards', () => 
     expect(neg).toContain('pyreonSubstring(s, -1)')
   })
 
-  it('padStart / padEnd: omitted pad → " "; a 1-char literal pad; a MULTI-char pad falls through', () => {
-    const dflt = sw(`  const a = computed(() => s().padStart(8))`)
-    // The target length is in UTF-16 units, like `.length`.
-    expect(dflt).toContain('String(repeating: " ", count: max(0, (8) - s.utf16.count))')
-    expect(dflt).toMatch(/\(String\(repeating: " ".*\) \+ s\)/)
-
-    const end = sw(`  const a = computed(() => s().padEnd(8, '0'))`)
-    expect(end).toMatch(/\(s \+ String\(repeating: "0"/)
-
-    // Multi-char pad: JS truncates the pad to fit, Swift's
-    // String(repeating:count:) repeats the WHOLE string — so it must not lower.
+  it('padStart / padEnd: every pad goes through the runtime helper (UTF-16 units, repeated and cut to the gap)', () => {
+    expect(sw(`  const a = computed(() => s().padStart(8))`)).toContain('pyreonPadStart(s, 8)')
+    expect(sw(`  const a = computed(() => s().padEnd(8, '0'))`)).toContain('pyreonPadEnd(s, 8, "0")')
     const multi = sw(`  const a = computed(() => s().padStart(8, 'ab'))`)
-    expect(multi).not.toContain('String(repeating:')
-    expect(multi).toContain('s.padStart(8, "ab")')
+    expect(multi).toContain('pyreonPadStart(s, 8, "ab")')
+    expect(multi).not.toContain('s.padStart(8, "ab")')
   })
 
   it('padStart with ZERO args falls through (the `>= 1` guard)', () => {
@@ -291,9 +283,11 @@ describe('Swift member-call lowering — arity and receiver-type guards', () => 
     expect(withArg).not.toContain('s.toUpperCase("x")')
   })
 
-  it('sort with NO comparator warns `no-comparator`; a non-arrow comparator warns `shape`', () => {
-    const none = warnings(`  const a = computed(() => nums().sort())`)
-    expect(none.some((x) => x.toLowerCase().includes('sort'))).toBe(true)
+  it('sort with NO comparator compares the JS text; a non-arrow comparator warns `shape`', () => {
+    expect(warnings(`  const a = computed(() => nums().sort())`)).toEqual([])
+    expect(sw(`  const a = computed(() => nums().sort())`)).toContain(
+      'nums.sorted(by: { String($0).utf16.lexicographicallyPrecedes(String($1).utf16) })',
+    )
 
     const shape = warnings(`  const cmp = (x: number, y: number) => x - y
   const a = computed(() => nums().sort(cmp))`)
