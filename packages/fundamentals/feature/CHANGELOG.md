@@ -1,5 +1,16 @@
 # @pyreon/feature
 
+## 0.60.1
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @pyreon/query@0.60.1
+  - @pyreon/form@0.60.1
+  - @pyreon/http@0.60.1
+  - @pyreon/table@0.60.1
+  - @pyreon/validation@0.60.1
+
 ## 0.60.0
 
 ### Minor Changes

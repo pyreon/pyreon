@@ -134,7 +134,7 @@ const merged = Object.assign({}, props, { class: 'field' })
 const copied = { ...props, class: 'field' }
 
 // ✓ copy property descriptors instead
-const merged = mergeProps({ class: 'field' }, props)   // later sources win
+const merged = mergeProps({ class: 'field' }, props)   // later sources win; an undefined one keeps 'field'
 ```
 
 JSX spread is handled by the compiler and the runtime. A hand-written copy is ordinary JavaScript: it reads each getter once and stores the result. `mergeProps` and `splitProps` from `@pyreon/core` copy descriptors instead. Writing your own helper? Use `Object.getOwnPropertyDescriptors` plus `Object.defineProperty` with `configurable: true`.
