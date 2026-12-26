@@ -63,7 +63,7 @@ In 0.60 the field was built again below the new line, and the text was gone. In 
 
 Styles follow the same rule. A panel with `style={isOpen() ? undefined : 'display: none'}` that the server sent closed and the browser wants open used to stay hidden. It is visible now, and so is an animated element.
 
-And when your JSX shows a value from `useStorage`, or from a hook that asks the browser, such as `useOnline`, that is no longer reported as a mismatch. Nobody made a mistake there.
+And a value from `useStorage`, or from a hook that asks the browser, such as `useOnline`, is no longer reported as a mismatch. Nobody made a mistake there.
 
 ## What a hook started ends with its component
 
@@ -170,7 +170,20 @@ Our native output is still marked experimental. In 0.61 `effect()` has the same 
 
 ## Builds
 
-`vercelAdapter()` deploys the files of this build and none of an earlier one. `vite build --watch` finishes a build before it starts the next. A package linked from your workspace is read from its source everywhere, so you need not build it before the app. And `@pyreon/sync` brings its own IndexedDB storage instead of `y-indexeddb`. What is stored already loads as before.
+`vercelAdapter()` deploys the files of this build and none of an earlier one. `vite build --watch` finishes a build before it starts the next. A package of your workspace that exports its source is read from it everywhere, on the server too. And `@pyreon/sync` brings its own IndexedDB storage instead of `y-indexeddb`. What is stored already loads as before.
+
+## What it costs
+
+All of this takes some code. The small production builds from the post about 0.60, gzipped:
+
+| | 0.60.1 | 0.61.0 |
+| --- | ---: | ---: |
+| an app that mounts | 16,447 B | 16,637 B |
+| an app that hydrates | 22,930 B | 23,897 B |
+| a small Zero app, what its first page loads | 37,720 B | 38,016 B |
+| a counter in React mode | 24,733 B | 24,957 B |
+
+Hydration does more than before, so an app that hydrates grows most, by 4%. Everything else we measured grows by about 1%, the other compat layers and the table app of our [benchmark](https://pyreon.dev/docs/benchmarks) included. There are no new speed numbers: we have not run the comparison with other frameworks again since 0.60.
 
 ## How to upgrade
 
@@ -185,7 +198,6 @@ The [upgrade guide](https://pyreon.dev/docs/upgrading-to-v1#upgrading-from-060-t
 1. **Props that move now.** If you kept a first value on purpose, read the prop into a `let`.
 2. **Loaders.** `router.revalidate()` can reject. A page with a loader is built when its data is there, so a loading state inside it moves to the `pendingComponent`.
 3. **Tests of a route with a loader** wait for `await router.isReady()`.
-4. **`useElementSize`** gives the room inside the padding from the first value on. For the whole element, pass `{ box: 'border-box' }`.
-5. **An element that your own script fills** before the page is hydrated is emptied, if your component renders it empty. Fill it in `onMount`.
+4. **An element that your own script fills** before the page is hydrated is emptied, if your component renders it empty. Fill it in `onMount`.
 
 If your code says one thing and the page still does another, [tell us](https://github.com/pyreon/pyreon/issues). That is the kind of bug this release was made of.
