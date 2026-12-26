@@ -47,20 +47,8 @@ export interface LinkedSource {
   forget(): void
 }
 
-/**
- * A package that is linked from a workspace gives the file that it exports under `bun`, its source by convention:
- *
- *     "exports": { "bun": "./src/index.ts", "import": "./dist/index.js" }
- *
- * `bun` cannot be a condition of the whole app. An installed package (its real path is in `node_modules`) keeps files under
- * it that need the Bun runtime, as `react-dom/server` does, and would give them to a browser or to Node. So no environment
- * has the condition, and only a linked package is asked a second time, with it. That holds for the browser, the dev server
- * and each server bundle alike: all of them read one and the same file.
- *
- * Two files under `bun` are no source, but for the Bun runtime: one with a `node` beside it, and one that the root package of
- * the build has under a name of its own (`"imports": { "#db": { "bun": … } }`), because the app is not a linked package.
- */
-export function linkedSource(): LinkedSource {
+/** Finds the source of a linked package. It remembers what it has looked up until `forget`. */
+function sourceLookup() {
   type Pair = { plain: Resolver; source: Resolver }
   let resolvers = new WeakMap<Environment, Partial<Record<Kind, Pair>>>()
 
@@ -122,6 +110,24 @@ export function linkedSource(): LinkedSource {
     return { file: isSource ? found : undefined, usual, found }
   }
 
+  return { ownerOf, sourceOf, forget }
+}
+
+/**
+ * A package that is linked from a workspace gives the file that it exports under `bun`, its source by convention:
+ *
+ *     "exports": { "bun": "./src/index.ts", "import": "./dist/index.js" }
+ *
+ * `bun` cannot be a condition of the whole app. An installed package (its real path is in `node_modules`) keeps files under
+ * it that need the Bun runtime, as `react-dom/server` does, and would give them to a browser or to Node. So no environment
+ * has the condition, and only a linked package is asked a second time, with it. That holds for the browser, the dev server
+ * and each server bundle alike: all of them read one and the same file.
+ *
+ * Two files under `bun` are no source, but for the Bun runtime: one with a `node` beside it, and one that the root package of
+ * the build has under a name of its own (`"imports": { "#db": { "bun": … } }`), because the app is not a linked package.
+ */
+export function linkedSource(): LinkedSource {
+  const { ownerOf, sourceOf, forget } = sourceLookup()
   const named = new Set<string>()
   /** `usual` is taken because the look-up of the source found no file. */
   const warnOfMissing = (context: Context, usual: string): void => {
