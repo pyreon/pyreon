@@ -86,7 +86,8 @@ function outside({ el, portals, keep }: Panel): Set<HTMLElement> {
 
 /** Development only: an element came into the page and was disabled, while the user works in the panel. It may be a popup of it. */
 function warnOfPopup(panel: Panel, changes: MutationRecord[]): void {
-  if (process.env.NODE_ENV === 'production' || panel.warned || !panel.el.contains(panel.el.ownerDocument.activeElement)) return
+  if (process.env.NODE_ENV === 'production') return
+  if (panel.warned || !panel.el.contains(panel.el.ownerDocument.activeElement)) return
   const popup = changes.flatMap(({ addedNodes }) => [...addedNodes]).find((node) => inert.has(node as HTMLElement))
   if (!popup) return
   panel.warned = true
