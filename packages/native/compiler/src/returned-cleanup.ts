@@ -8,6 +8,7 @@
 import { withoutReturnedValues } from './callback-body'
 import { forEachNestedStatement, mapNestedStatementLists } from './statement-lists'
 import { unparenExpr } from './render-slots'
+import { recordSourceLocation } from './source-location'
 import { isFunctionNode } from './request-scope'
 import { plainValue, readName, resultsOf, returnedBy, type AnyNode, type RouteSource } from './route-source'
 import type { DeclIR, ExprIR, StatementIR, TypeIR } from './types'
@@ -36,6 +37,8 @@ export interface PendingRun {
   readonly isAsync: boolean
   /** The body of the one closure at the end of an `onMount`, when it reads nothing the callback declared. */
   readonly closure?: StatementIR[] | undefined
+  /** Where it is written: `App.tsx:12:3`. */
+  readonly at?: string | undefined
 }
 
 const strongest = (all: readonly Gives[]): Gives => (all.includes('cleanup') ? 'cleanup' : all.includes('unknown') ? 'unknown' : 'nothing')
@@ -241,7 +244,7 @@ export function runDecls(run: PendingRun, index: number, scope: CleanupScope, lo
     return [{ kind: 'on-mount', body: body.slice(0, -1), cleanup: withoutReturnedValues(run.closure) }]
   }
 
-  return effectDecls(body, index, hasCleanup, run.tracked)
+  return effectDecls(body, index, hasCleanup, run)
 }
 
 /**
@@ -253,7 +256,7 @@ export function runDecls(run: PendingRun, index: number, scope: CleanupScope, lo
  * — the web's closure semantics, which `onMount`'s split mount/cleanup hooks cannot give. The `effect` decl beside it
  * names the function; the emitters derive the re-run triggers from the body's reactive reads (`effect-deps.ts`).
  */
-function effectDecls(body: StatementIR[], index: number, cleanup: boolean, tracked: boolean): DeclIR[] {
+function effectDecls(body: StatementIR[], index: number, cleanup: boolean, { tracked, at }: PendingRun): DeclIR[] {
   const fn = `__pyEffect${index}`
   const returnType: TypeIR = cleanup
     ? {
@@ -264,10 +267,10 @@ function effectDecls(body: StatementIR[], index: number, cleanup: boolean, track
   // With a cleanup, every exit returns one: a bare `return` returns none, and so does falling off the end.
   const finalBody = cleanup ? withExplicitUndefinedReturns(body) : body
 
-  return [
-    { kind: 'function', name: fn, params: [], returnType, body: finalBody },
-    { kind: 'effect', fn, cleanup, tracked },
-  ]
+  const effect: DeclIR = { kind: 'effect', fn, cleanup, tracked }
+  if (at !== undefined) recordSourceLocation(effect, at)
+
+  return [{ kind: 'function', name: fn, params: [], returnType, body: finalBody }, effect]
 }
 
 /** Every value-less `return` becomes `return undefined`, and a body that can fall off its end gains one. */
