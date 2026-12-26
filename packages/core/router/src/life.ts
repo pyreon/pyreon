@@ -17,3 +17,21 @@ export function _lifeOf(router: Router | RouterInstance): () => boolean {
   // `_cancel` replaces the map and nothing else does.
   return () => flights === (router as RouterInstance)._loaderInflight
 }
+
+/**
+ * @internal What a client waits for before it hydrates the page the server
+ * sent: the guards have decided, the code of the route is there, and a loader
+ * whose data did not come along has answered (`hasData`: the data is another
+ * address's, so nothing is asked for). A failure ends the wait, too: the
+ * router shows it.
+ *
+ * `false`: the markup is not the page's any more, because the visitor signed
+ * out or went elsewhere, or the app is gone. Mount afresh.
+ */
+export async function _beforeHydration(router: RouterInstance, hasData: boolean): Promise<boolean> {
+  const isAlive = _lifeOf(router)
+  const at = router._currentPath.peek()
+  await Promise.allSettled([router.preloadComponents(at), hasData || router._loadFirst()])
+
+  return isAlive() && router._currentPath.peek() === at
+}

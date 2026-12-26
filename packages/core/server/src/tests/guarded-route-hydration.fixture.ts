@@ -105,7 +105,7 @@ export const routes: RouteRecord[] = [
     path: '/loaded',
     component: Loaded,
     beforeEnter: guard('loaded', () => true),
-    loader: async () => (ran.push('loaded-loader'), 'from the loader'),
+    loader: () => (ran.push('loaded-loader'), later(isServer ? 0 : 40, 'from the loader')),
   },
   { path: '/lazy', component: lazy(() => Promise.resolve({ default: page('lazy') })), beforeEnter: guard('lazy', () => true) },
   { path: '/open', component: page('open') },
