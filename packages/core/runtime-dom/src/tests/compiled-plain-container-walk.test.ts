@@ -57,7 +57,7 @@ const MODULES: Record<string, Record<string, unknown>> = {
 }
 
 const SOURCE = `'use plain'
-import { state } from '@pyreon/core/plain'
+import { derived, state } from '@pyreon/core/plain'
 
 let count = state(0)
 export const setCount = (n) => {
@@ -76,9 +76,25 @@ export class Holder {
   }
   accessor label = 'v' + count
 }
+
+let cart = state({ items: [{ price: 1 }], rate: 2, get sum() { return this.items.reduce((all, item) => all + item.price, 0) }, get total() { return this.sum * this.rate } })
+export const buy = (price) => {
+  cart.items.push({ price })
+}
+export const setRate = (rate) => {
+  cart.rate = rate
+}
+
+export function Total() {
+  const twice = derived(cart.total * 2)
+  return <b title={cart.total}>{cart.total} {twice}</b>
+}
 `
 
 type Loaded = {
+  buy: (price: number) => void
+  setRate: (rate: number) => void
+  Total: () => unknown
   setCount: (n: number) => void
   Card: (props: Record<string, unknown>) => unknown
   Holder: (new () => { label: string }) & { first: string }
@@ -107,7 +123,7 @@ function load(compile: Backend): Loaded {
   }).code
   const names = Object.keys(bindings)
 
-  return new Function(...names, `${code}\nreturn { setCount, Card, Holder }`)(...Object.values(bindings)) as Loaded
+  return new Function(...names, `${code}\nreturn { setCount, Card, Holder, buy, setRate, Total }`)(...Object.values(bindings)) as Loaded
 }
 
 afterEach(() => {
@@ -139,6 +155,19 @@ describe('a Plain Mode read in a skipped container yields the value', () => {
         expect(new m.Holder().label).toBe('v0')
         m.setCount(5)
         expect(new m.Holder().label).toBe('v5')
+      })
+
+      it('a getter in the state follows what it reads, another getter too', () => {
+        const m = load(compile)
+        const host = document.createElement('div')
+        document.body.appendChild(host)
+        dom.mountChild(core.h(m.Total as never, {}), host)
+        const shown = () => [host.querySelector('b')!.title, host.textContent]
+        expect(shown()).toEqual(['2', '2 4'])
+        m.buy(4)
+        expect(shown()).toEqual(['10', '10 20'])
+        m.setRate(3)
+        expect(shown()).toEqual(['15', '15 30'])
       })
     })
   }

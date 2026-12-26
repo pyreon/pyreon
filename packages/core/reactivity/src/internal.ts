@@ -105,7 +105,6 @@ export { _frameReads, _replayReads, _sampleReads, _t, runVerify as _runVerify } 
 export {
   _address,
   _checkSearch,
-  _isUnsafeKey,
   _MAX_PARAM,
   _readSearch,
   _requiredSearchKeys,
@@ -117,6 +116,7 @@ export {
   type SearchReader,
   type SearchSchema,
 } from './address'
+export { _isUnsafeKey } from './unsafe-key'
 // How a package joins `resetScope()`. See ./reset-registry and ./reset-kit.
 export { _resetBeforeStart, _resetUser } from './reset'
 export {
