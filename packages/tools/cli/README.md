@@ -240,7 +240,7 @@ Self-contained — reads the project's `package.json` + `node_modules/@pyreon/*`
 pyreon upgrade              # dry-run: show how to align @pyreon/* to one version
 pyreon upgrade --write      # rewrite package.json ranges, and print the step that installs them
 pyreon upgrade --to 0.60.0  # target a specific version
-pyreon upgrade --exact      # pin without the caret (0.60.0, not ^0.60.0)
+pyreon upgrade --exact      # pin every one (0.60.0, not ^0.60.0)
 ```
 
 The fix for the skew `pyreon info` detects. Rewrites every `@pyreon/*` range in `package.json` to one target — by default the **highest** version already present (aligning laggards up), or an explicit `--to`. **Dry-run by default**:
@@ -250,6 +250,8 @@ The fix for the skew `pyreon info` detects. Rewrites every `@pyreon/*` range in 
 
     @pyreon/core  ^0.59.1 → ^0.60.0
 ```
+
+Each dependency keeps the form it has: `0.59.1` becomes `0.60.0`, `^0.59.1` becomes `^0.60.0`, and `~0.59.1` becomes `~0.60.0`. Any other range becomes `^0.60.0`. With `--exact` every one becomes `0.60.0`.
 
 In a workspace, run it in each package: it changes the versions and the code of one `package.json`, and names the packages below that need a run of their own.
 

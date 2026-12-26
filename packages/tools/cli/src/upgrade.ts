@@ -37,7 +37,7 @@ export interface UpgradeChange {
   name: string
   /** Current declared range, e.g. `^0.30.0`. */
   from: string
-  /** New declared range, e.g. `^0.37.0` (or `0.37.0` with --exact). */
+  /** New declared range in the form of `from`, e.g. `^0.37.0`; `0.37.0` with --exact. */
   to: string
 }
 
@@ -94,21 +94,32 @@ export function resolveTarget(versions: string[], explicit?: string): string | n
   return cleaned.reduce((max, v) => (compareVersions(v, max) > 0 ? v : max))
 }
 
+/** A pin: one whole version, as in `0.59.1`, `=0.59.1` or `v0.59.1`. */
+const PIN = /^[=v\s]*\d+\.\d+\.\d+(?:[-+][\w.+-]+)?$/
+
+/** `target` in the form `range` has: a pin stays a pin and `~` stays `~`. Every other range becomes `^`. */
+function inFormOf(range: string, target: string): string {
+  const text = range.trim()
+  if (PIN.test(text)) return target
+
+  return `${text.startsWith('~') ? '~' : '^'}${target}`
+}
+
 /**
  * Compute which declared `@pyreon/*` deps need rewriting to reach `target`.
- * Skips deps already at the target range; preserves the caret unless `exact`.
+ * Skips deps already at the target; each keeps its form, unless `exact` pins them all.
  */
 export function computeUpgradePlan(
   declared: Record<string, string>,
   target: string,
   exact: boolean,
 ): UpgradeChange[] {
-  const want = exact ? target : `^${target}`
   const changes: UpgradeChange[] = []
   for (const [name, range] of Object.entries(declared)) {
     if (!name.startsWith('@pyreon/')) continue
     // Leave non-version specifiers (workspace:, link:, file:, git, npm:alias) alone, and what takes any version (`latest`, `*`).
     if (rangeStart(range) === null || followsInstall(range)) continue
+    const want = exact ? target : inFormOf(range, target)
     if (range === want) continue
     changes.push({ name, from: range, to: want })
   }

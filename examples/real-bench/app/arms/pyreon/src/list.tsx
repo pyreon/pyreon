@@ -1,5 +1,5 @@
 import { For } from '@pyreon/core'
-import { RouterLink } from '@pyreon/router'
+import { Link } from '@pyreon/router'
 import {
   CATEGORIES,
   type Category,
@@ -60,7 +60,7 @@ export function ProductList() {
             {(p) => (
               <tr data-id={p.id}>
                 <td>
-                  <RouterLink to={`/products/${p.id}`}>{p.name}</RouterLink>
+                  <Link to={`/products/${p.id}`}>{p.name}</Link>
                 </td>
                 <td>{p.category}</td>
                 <td>{formatPrice(p.priceCents)}</td>

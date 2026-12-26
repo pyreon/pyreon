@@ -12,6 +12,7 @@
 import { cx, h, onMount, Show, type VNode } from '@pyreon/core'
 import { useEventListener, useMediaQuery } from '@pyreon/hooks'
 import { batch, computed, effect, isServer } from '@pyreon/reactivity'
+import { _writeHistory } from '@pyreon/reactivity/internal'
 import { PyreonUI } from '@pyreon/ui-core'
 import type { LoomReport } from '../core/types'
 import * as C from './chrome'
@@ -137,7 +138,7 @@ export function Observatory(props: {
     const offSel = m.selId.subscribe(() => {
       const id = m.selId()
       // No selection = no hash: the URL of the overview is the bare page.
-      history.replaceState(history.state, '', id ? hashForSel(id) : location.pathname + location.search)
+      _writeHistory('replaceState', history.state, id ? hashForSel(id) : location.pathname + location.search)
       revealRow()
     })
     // Each view starts at its top-left — the canvas element is shared, so a

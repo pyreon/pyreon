@@ -1264,6 +1264,10 @@ export function createRouter<TNames extends string = string>(
   // half -- the router's own state must follow the browser to the final entry.)
   let _pendingBrowserTarget: string | null = null
   let _pendingBrowserTab: string | undefined
+  /** The index of the entry the app shows, while a traversal away from it is in flight. */
+  let _shownIdx = 0
+  /** The address on screen after the router's last write, accepted or refused. Empty after a step of the browser. */
+  let _ownHref = ''
 
   const handleBrowserNav = (): void => {
     // Client-only: wired solely to the popstate/hashchange listeners, which
@@ -1280,23 +1284,32 @@ export function createRouter<TNames extends string = string>(
         _suppressTimer = undefined
       }
       if (poppedIdx !== null) _histIdx = poppedIdx
+      // The router's write for this entry may have been refused: again. Another
+      // address stays, somebody has written more into it (`useUrlState`).
+      if (window.location.href === _ownHref) syncBrowserUrl(currentPath.peek(), true)
 
       return
     }
     const target = normalizeTrailingSlash(getCurrentLocation(), trailingSlash)
-    const prevIdx = _histIdx
+    // A second step while the first is in flight: the app is still where it was before both.
+    if (_pendingBrowserTarget === null) _shownIdx = _histIdx
+    const samePlace = poppedIdx === _histIdx
     if (poppedIdx !== null) _histIdx = poppedIdx
     traverse(target, tabCtl?.parseStamp(window.history.state) ?? null, () => {
       // Guard / blocker / middleware refused the traversal — the app state
       // never changed, so put the BROWSER back where the app is. Only the
       // OWNING router writes the shared URL back (a stale instance that
       // missed its destroy() must not fight the live one over the stack).
-      _histIdx = prevIdx
+      _histIdx = _shownIdx
       if (_navOwner !== router) return
-      if (poppedIdx !== null && poppedIdx !== prevIdx) {
+      // Where the browser is now: a step to the same address was not told here.
+      const at = readHistoryIdx()
+      if (at !== null && at !== _shownIdx) {
         expectRestorePop()
-        window.history.go(prevIdx - poppedIdx)
-      } else {
+        window.history.go(_shownIdx - at)
+      } else if (at === null || samePlace || window.location.href === _ownHref) {
+        // An entry of somebody else, or another address in the entry of the
+        // app. After Back and Forward the entry is as it was.
         syncBrowserUrl(currentPath.peek(), true)
       }
     })
@@ -1365,10 +1378,27 @@ export function createRouter<TNames extends string = string>(
   // primitive — a recognized guard name) so the lint rule can trace these to an
   // SSR-safe shape without needing `if (isClient && handler)` contortions at
   // every use site.
-  const _popstateHandler: (() => void) | null = isClient && !memory && mode === 'history' ? handleBrowserNav : null
+  // Hash mode listens to both: `hashchange` alone says nothing of a step to an
+  // entry with the hash that is on screen (after a write the browser refused),
+  // and a tool that sets `location.hash` without a browser may tell only of
+  // that one. A browser tells of a step with both, `popstate` first: the
+  // `hashchange` for an address that is handled is no other step.
+  let _told = ''
+  const _popstateHandler: (() => void) | null =
+    isClient && !memory
+      ? () => {
+          _told = window.location.href
+          handleBrowserNav()
+        }
+      : null
   let _stopPopstate: (() => void) | null = null
   const _hashchangeHandler: (() => void) | null =
-    isClient && mode === 'hash' ? handleBrowserNav : null
+    isClient && mode === 'hash'
+      ? () => {
+          if (_told !== window.location.href) handleBrowserNav()
+          _told = ''
+        }
+      : null
 
   // Stamp the INITIAL history entry with index 0 (merging any pre-existing
   // state) so a later Back to it carries a readable index. Entries stamped
@@ -1626,6 +1656,7 @@ export function createRouter<TNames extends string = string>(
       // Chrome drops a push over its limit without an error.
       _histIdx = readHistoryIdx() ?? _histIdx
     }
+    _ownHref = window.location.href
   }
 
   function resolveRedirect(to: ResolvedRoute): string | null {
@@ -2250,7 +2281,8 @@ export function createRouter<TNames extends string = string>(
       //
       // Cancellation is the only case where the router legitimately writes a
       // browser-initiated URL, and `handleBrowserNav` owns that path.
-      if (!fromBrowser) syncBrowserUrl(path, replace)
+      if (fromBrowser) _ownHref = ''
+      else syncBrowserUrl(path, replace)
       memShown = memIdx
 
       // The page's title belongs to the page, not to a memory router in it.

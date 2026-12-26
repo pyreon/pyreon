@@ -31,6 +31,9 @@ import { Mermaid } from '../components/Mermaid'
 
 const flush = (ms = 30) => new Promise<void>((r) => setTimeout(r, ms))
 
+/** For what must come. A library is imported when the component first needs it: some milliseconds, on a busy machine far more. */
+const SOON = { timeout: 10_000, interval: 5 }
+
 function render(node: unknown): { host: HTMLElement; unmount: () => void } {
   const host = document.createElement('div')
   document.body.appendChild(host)
@@ -48,22 +51,31 @@ afterEach(() => {
 
 describe('the console says why a page shows a source', () => {
   // First in this file: each library is named once for as long as the page lives.
-  it('names a missing library once, with the line that installs it, and only in development', async () => {
+  it('names the library that each component misses, with the line that installs it', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    vi.stubEnv('NODE_ENV', 'production')
+    vi.stubEnv('NODE_ENV', 'development')
     render(<MathComponent>{'x'}</MathComponent>)
-    await flush()
+    render(<Mermaid>{'graph TD'}</Mermaid>)
+    await vi.waitFor(() => expect(warn.mock.calls.map(([message]) => message).sort()).toEqual([
+      '[Pyreon] <Math> shows its source, because "katex" could not be loaded. Install it: bun add katex (or npm/pnpm/yarn)',
+      '[Pyreon] <Mermaid> shows its source, because "mermaid" could not be loaded. Install it: bun add mermaid (or npm/pnpm/yarn)',
+    ]), SOON)
+  })
+
+  it('names a missing library once, and only in development', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.resetModules()
+    const { loadOptionalLibrary } = await import('../_shared/optional-library')
+    const missing = () => loadOptionalLibrary('Math', 'katex', () => Promise.reject(new Error('not installed')))
+
+    vi.stubEnv('NODE_ENV', 'production')
+    await missing()
     expect(warn).not.toHaveBeenCalled()
 
     vi.stubEnv('NODE_ENV', 'development')
-    render(<MathComponent>{'x'}</MathComponent>)
-    render(<MathComponent>{'y'}</MathComponent>)
-    render(<Mermaid>{'graph TD'}</Mermaid>)
-    await flush()
-    expect(warn.mock.calls.map(([message]) => message).sort()).toEqual([
-      '[Pyreon] <Math> shows its source, because "katex" could not be loaded. Install it: bun add katex (or npm/pnpm/yarn)',
-      '[Pyreon] <Mermaid> shows its source, because "mermaid" could not be loaded. Install it: bun add mermaid (or npm/pnpm/yarn)',
-    ])
+    await missing()
+    await missing()
+    expect(warn).toHaveBeenCalledTimes(1)
   })
 
   it('passes on what Mermaid says about a diagram', async () => {
@@ -71,8 +83,7 @@ describe('the console says why a page shows a source', () => {
     const error = new Error('Parse error on line 2')
     vi.doMock('mermaid', () => ({ default: { initialize: () => {}, render: () => Promise.reject(error) } }))
     const { host } = render(<Mermaid>{'graph TD\n  A -> '}</Mermaid>)
-    await flush()
-    expect(warn).toHaveBeenCalledWith('[Pyreon] <Mermaid> shows its source, because Mermaid could not draw it:', error)
+    await vi.waitFor(() => expect(warn).toHaveBeenCalledWith('[Pyreon] <Mermaid> shows its source, because Mermaid could not draw it:', error), SOON)
     expect(host.querySelector('.pyreon-mermaid__source')?.textContent).toContain('A ->')
   })
 })
@@ -203,11 +214,10 @@ describe('KaTeX is called with trust DISABLED', () => {
     vi.doMock('katex', () => ({ default: { renderToString } }))
     const { host } = render(<MathComponent>{'a^2'}</MathComponent>)
     render(<MathComponent inline>{'b^2'}</MathComponent>)
-    await flush()
-    expect(host.querySelector('.pyreon-math__rendered b')?.textContent).toBe('formula')
-    expect(renderToString.mock.calls).toEqual([
+    await vi.waitFor(() => expect(renderToString.mock.calls).toEqual([
       ['a^2', { displayMode: true, throwOnError: false, trust: false }],
       ['b^2', { displayMode: false, throwOnError: false, trust: false }],
-    ])
+    ]), SOON)
+    expect(host.querySelector('.pyreon-math__rendered b')?.textContent).toBe('formula')
   })
 })

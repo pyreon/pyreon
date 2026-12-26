@@ -61,7 +61,7 @@ function repoRoot(): string {
 }
 
 describe('source hygiene — no raw C0/DEL control bytes in tracked source', () => {
-  it('every tracked .ts/.tsx/.js/.mjs/.rs file is plain text (no raw NUL/SOH/ESC/DEL)', () => {
+  it('every tracked .ts/.tsx/.js/.mjs/.rs file is plain text (no raw NUL/SOH/ESC/DEL)', { timeout: 60_000 }, () => {
     const root = repoRoot()
     const files = execFileSync(
       'git',

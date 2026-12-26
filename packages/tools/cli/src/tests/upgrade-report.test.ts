@@ -220,7 +220,7 @@ describe('a file that cannot be written', () => {
     expect(run([rename], { write: true, json: isJson }).code).toBe(0)
     expect(readFileSync(join(root, 'src/a.ts'), 'utf8')).toBe('// migrated\nnext()\n')
     expect(readFileSync(join(root, 'src/b.ts'), 'utf8')).toBe('// migrated\nnext()\n')
-    expect(readFileSync(join(root, 'package.json'), 'utf8')).toContain('^0.55.0')
+    expect(readFileSync(join(root, 'package.json'), 'utf8')).toContain('"@pyreon/core": "0.55.0"')
   })
 })
 

@@ -173,17 +173,26 @@ describe('the plan lists only what actually changes', () => {
     expect(names).toEqual(['@pyreon/a', '@pyreon/z'])
   })
 
-  it('writes a CARET range by default, and an exact one on request', () => {
-    // The two policies the flag selects. Pinning by accident freezes
-    // every consumer of that manifest to one patch.
-    expect(plan()[0]!.to.startsWith('^')).toBe(true)
-    expect(plan(DECLARED, '0.50.0', true)[0]!.to).toBe('0.50.0')
+  it.each([
+    ['a pin', '0.49.0', '0.50.0'],
+    ['a pin written with `=`', '=0.49.0', '0.50.0'],
+    ['a pin of a prerelease', '0.49.0-rc.1', '0.50.0'],
+    ['a caret', '^0.49.0', '^0.50.0'],
+    ['a caret without a patch', '^0.49', '^0.50.0'],
+    ['a tilde', '~0.49.0', '~0.50.0'],
+    ['a tilde without a patch', '~0.49', '~0.50.0'],
+    ['any other range', '>=0.48.0 <0.50.0', '^0.50.0'],
+    ['a version with parts left open', '0.49.x', '^0.50.0'],
+    ['a choice that starts with a pin', '0.48.0-rc.1 || 0.49.0', '^0.50.0'],
+  ])('keeps the form that is there: %s', (_form, from, to) => {
+    expect(plan({ '@pyreon/core': from })).toEqual([{ name: '@pyreon/core', from, to }])
+    expect(plan({ '@pyreon/core': from }, '0.50.0', true), '--exact').toEqual([{ name: '@pyreon/core', from, to: '0.50.0' }])
   })
 
-  it('normalises a tilde range to the target policy', () => {
-    // `~0.49.0` becomes `^0.50.0`, not `~0.50.0` — alignment means one
-    // policy across the repo, which is the point of the command.
-    expect(plan({ '@pyreon/core': '~0.49.0' })[0]!.to).toBe('^0.50.0')
+  it('has nothing to do for a pin or a tilde on the target, and `--exact` turns the tilde into a pin', () => {
+    const declared = { '@pyreon/a': '0.50.0', '@pyreon/b': '~0.50.0' }
+    expect(plan(declared)).toEqual([])
+    expect(plan(declared, '0.50.0', true)).toEqual([{ name: '@pyreon/b', from: '~0.50.0', to: '0.50.0' }])
   })
 
   it('applies the plan to deps and devDeps without touching anything else', () => {

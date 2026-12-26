@@ -29,7 +29,7 @@ const steps = (write: boolean): string[] => {
   return lines.slice(lines.findIndex((line) => line.includes(write ? 'Wrote package.json' : 'Dry run'))).filter((line) => line !== '').slice(write ? 1 : 2)
 }
 
-const NOTE = 'This also raises your other packages within their ranges.'
+const NOTE = '`npm update` also raises your other packages within their ranges. `npm install` can stop with ERESOLVE here.'
 
 describe('the step after pyreon upgrade', () => {
   it.each([

@@ -1,4 +1,4 @@
-import { RouterLink, useRoute } from '@pyreon/router'
+import { Link, useRoute } from '@pyreon/router'
 import { favButtonLabel, findProduct, formatPrice, formatRating, formatStock, parseId } from './data'
 import { NotFound } from './not-found'
 import { useCatalog } from './store'
@@ -34,9 +34,9 @@ export function ProductDetail() {
         >
           {favButtonLabel(on())}
         </button>
-        <RouterLink id="back" to="/products">
+        <Link id="back" to="/products">
           Back to products
-        </RouterLink>
+        </Link>
       </article>
     )
   }

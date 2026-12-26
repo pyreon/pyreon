@@ -214,6 +214,14 @@ describe('what upgrade must never rewrite', () => {
     expect((readPkg().dependencies as Record<string, string>)['@pyreon/core']).toBe('0.37.0')
   })
 
+  it('a pinned project stays pinned, and the command to copy is the one that does it', () => {
+    writePkg({ dependencies: { '@pyreon/core': '0.35.0', '@pyreon/router': '~0.35.0' } })
+    upgrade({ cwd, to: '0.37.0' })
+    expect(logs.join('\n')).toContain('upgrade --to 0.37.0 --write')
+    upgrade({ cwd, to: '0.37.0', write: true })
+    expect(readPkg().dependencies).toEqual({ '@pyreon/core': '0.37.0', '@pyreon/router': '~0.37.0' })
+  })
+
   it('a missing package.json is a clean failure, not a crash', () => {
     // `pyreon upgrade` run from the wrong directory.
     expect(() => upgrade({ cwd })).not.toThrow()
