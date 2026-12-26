@@ -1813,7 +1813,7 @@
       "name": "@pyreon/feature",
       "version": "0.59.1",
       "dependencies": {
-        "@pyreon/form": "workspace:^",
+        "@pyreon/form": "workspace:*",
         "@pyreon/http": "workspace:^",
         "@pyreon/query": "workspace:^",
         "@pyreon/table": "workspace:^",
@@ -1948,7 +1948,7 @@
         "@vitus-labs/tools-rolldown": "^2.8.0",
       },
       "peerDependencies": {
-        "@pyreon/core": "workspace:^",
+        "@pyreon/core": "workspace:*",
         "@pyreon/native-compiler": "workspace:^",
         "@pyreon/reactivity": "workspace:*",
       },

@@ -191,7 +191,7 @@ Certain props are always excluded from wrapping regardless of their content:
 | ----------------------------------------- | --------------------------------------------------------------------------- |
 | `key`                                     | Used for reconciliation identity, not a DOM attribute                       |
 | `ref`                                     | A callback ref or ref object, not a reactive value                          |
-| `onClick`, `onInput`, `onMouseEnter`, ... | Event handlers (any prop matching `/^on[A-Z]/`) are callbacks, not reactive |
+| `onClick`, `onInput`, `onMouseEnter`, ... | Event handlers (any prop matching `/^on[A-Z]/`) are callbacks: nothing subscribes, a handler that can change is read when the event fires |
 
 ```tsx
 // These are NEVER wrapped:
@@ -280,7 +280,7 @@ So for a value that is there only when the content is shown, write a function. I
 
 Call a hook in the setup of the component and spread its result: in `<Card><a {...useLink()}>…</a></Card>` it would run inside `Card`.
 
-**Handlers.** A handler written by name is evaluated once, when the element is created, so `onClick={debounce(save)}` keeps its one debounced function. A handler from a spread follows its source: when the getter or the call returns another function, the next event runs that one.
+**Handlers.** A handler that is read from a prop or a signal, or chosen by one, is read when the event fires: `onClick={props.onSave}` becomes `(__ev) => ((props.onSave) || undefined)?.(__ev)`, and `onClick={on() ? save : undefined}` follows `on`. A component gets such a handler as a live prop. A handler that a call makes is evaluated once, when the element is created, so `onClick={debounce(save)}` keeps its one debounced function, also inside a condition: `on() ? debounce(save) : undefined` is one value, taken once. So is a handler that reads a variable with changing values, such as the counter of a loop (`props.actions[n]`): each row keeps its own. A handler from a spread follows its source: when the getter or the call returns another function, the next event runs that one.
 
 ### Object and Array Literal Props
 
@@ -1057,11 +1057,32 @@ A `const` whose initializer contains JSX anywhere (an element, a fragment, a ter
 
 The one thing a `const` cannot do is choose a different element later. `const el = props.f ? <b /> : <i />` picks its branch at setup. When the choice must follow the prop, put it where it is used, `{() => (props.f ? <b /> : <i />)}` or `<Show when={() => props.f}>`, or make the `const` a function and call it: `const el = () => (props.f ? <b /> : <i />)` with `{el()}`.
 
+### A function stays one function
+
+A `const` that holds a function reads the props when it is called, so it is live as it is: `const save = () => props.onSave(props.id)` is emitted once, and `onClick={save}` passes that same function everywhere. A function that uses another `const` from the props is inlined, because that is what makes the other `const` live: with `const id = props.id`, `const save = () => store(id)` is put in as `() => store((props.id))`.
+
 ### Every use site, the same rule
 
 An inlinable `const` is inlined wherever JSX uses it: text, attributes, component props and children, and inside handlers, `ref` callbacks, render props and function children on any element (template element, component, childless or spread-carrying element), so a handler reads the current prop, not the value at setup.
 
 A use where inlining would change what a name means keeps the `const`: if the initializer mentions a name that a binding between the declaration and the use re-binds (`const lbl = props.label + tag` used inside `items.map((tag) => …)`), the inlined text would read that binding, so the `const`'s captured value is used there instead.
+
+### Work that rows share is done once
+
+When a `const` calls something and a function in JSX reads it (a `.map()` callback, a render prop, a helper that returns an element), all reads in JSX share one value. It is evaluated once when the component is created, and once per change of what it reads:
+
+```tsx
+function Ranking(props: { items: Item[] }) {
+  const ranked = rank(props.items) // once per change of `items`, however many rows
+  const best = Math.max(...ranked.map((item) => item.score))
+
+  return <ol>{ranked.map((item) => <li>{item.score / best}</li>)}</ol>
+}
+```
+
+The compiler writes `const __const0 = _propConst(() => (rank(props.items))), ranked = __const0()` and puts `__const0()` in where JSX reads `ranked`. A member, a condition, a template string, `props.accessor()` or a signal costs nothing to read again and stays inlined, and so does a `const` that only plain places or handlers read.
+
+It needs a component that the compiler knows: by its capitalized name, as the default export, by `defineComponent`, or by a call around it. In an `async` component, write such a `const` before the first `await`: behind it, it is evaluated at each read.
 
 ### Non-JSX Usage
 
@@ -1272,7 +1293,7 @@ The compiler uses a **dual-backend architecture**:
 - **Rust native binary** (`native/src/lib.rs`): the primary path, 3.7-8.9x faster. Uses `oxc_parser`/`oxc_ast` Rust crates for zero-copy AST traversal. Compiled to a platform-specific `.node` binary via napi-rs.
 - **JS fallback** (`src/jsx.ts`): uses `oxc-parser` (Rust NAPI binding) for parsing + a JS reactive pass. Activated automatically when the native binary isn't available (CI, WASM environments, unsupported platforms).
 
-Both backends collect positional string replacements, then apply them in a single left-to-right O(n) pass. Prop-derived variable resolution is fully AST-based — `collect_prop_derived_idents` walks `IdentifierReference` nodes in the expression subtree, never scanning source text. This prevents false matches inside string literals, comments, or template literal quasis.
+Both backends collect positional string replacements, then apply them in a single left-to-right O(n) pass. Prop-derived variable resolution is fully AST-based: `free_names` (`freeNames` in the JS fallback) walks the expression and finds the variables it uses, never scanning source text. A string, a comment, a property, a key, a label or a name that an inner scope declares is never taken for the variable.
 
 The implementation is a single recursive walk that visits every node in the source file. Template emission is checked first to avoid double-processing elements that get compiled to `_tpl()` calls. When a template-eligible subtree is found, the entire subtree is replaced with a single `_tpl()` call and the walker does not recurse into it.
 

@@ -126,6 +126,17 @@ describe('_cond emit — encodings', () => {
   })
 })
 
+describe('_cond emit — a handler that is read when the event fires', () => {
+  it.each([
+    ['<button onClick={props.save}>b</button>', 'props.save'],
+    ['<button onClick={x() ? save : undefined}>b</button>', 'x() ? save : undefined'],
+  ])('%s is no eager read', (arm, handler) => {
+    const out = emit(`const App = (props) => <div>{on() ? ${arm} : null}</div>`, ['on', 'x'])
+    expect(condLine(out)).toContain('_cond(on, () => (_tpl("<button>b</button>"')
+    expect(out).toContain(`__ev_click = (__ev) => ((${handler}) || undefined)?.(__ev);`)
+  })
+})
+
 describe('_cond emit — fallbacks keep _mountSlot', () => {
   const keeps = (src: string, known: string[] = ['on', 'x']) => {
     const out = emit(`const on = signal(true)\nconst x = signal(1)\n${src}`, known)

@@ -294,7 +294,7 @@ function withLogging<P extends object>(Inner: ComponentFn<P>): ComponentFn<P> {
 
 ### defineComponent
 
-`defineComponent(fn)` returns `fn` unchanged, and you do not need it. Write a component as a function of its own, as on this page: that is how the compiler recognizes it and keeps `{props.name}` live. In a function that stands inside a call, such as `defineComponent((props) => …)`, `{props.name}` is read once.
+`defineComponent(fn)` returns `fn` unchanged, and you do not need it: a component is a function. `{props.name}` is live in both. The same is true for a function inside another call, when what the call gives is a component: it gets a capitalized name (`const Card = withFrame((props) => …)`) or is the default export.
 
 ## JSX
 
@@ -858,6 +858,8 @@ Its page also follows a sign-out in another tab. See [Signing out](/docs/guides/
 ## Lifecycle Hooks
 
 Call hooks in the body of the component, not in an event handler and not after an `await`. The body also runs on the server. `onMount` and `onUnmount` callbacks run only in the browser, so they are the place for `window`, `document` and timers.
+
+In an async component, call hooks before the first `await`. Its `onMount` runs when the promise has answered and the elements exist. When the component is removed before that, `onMount` does not run, and `onUnmount` does.
 
 ### onMount
 
@@ -1562,6 +1564,7 @@ registerErrorHandler((context) => {
 ```
 
 - The handler gets errors from components, lifecycle hooks and effects, also those that an `<ErrorBoundary>` caught. It does not get errors from event handlers.
+- `redirect()` and `notFound()` from `@pyreon/router` are not errors, so the handler does not get them.
 - You can register more than one handler. If a handler fails, the app and the other handlers go on.
 - `registerErrorHandler` returns a function that removes the handler.
 - On a server, a handler that you register while a request is handled gets only the errors of that request, and is removed when the request ends.

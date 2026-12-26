@@ -12,5 +12,4 @@ export default defineConfig({
     pyreon(),
     zero({ mode: 'ssr', adapter: 'node', port: 5203 }),
   ],
-  resolve: { conditions: ['bun'] },
 })

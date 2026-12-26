@@ -2,7 +2,8 @@ import { QueryClient, QueryClientProvider } from '@pyreon/query'
 import { mount } from '@pyreon/runtime-dom'
 import { z } from 'zod'
 import { defineFeature } from '../define-feature'
-import { defaultInitialValues, extractFields, isReference, reference } from '../schema'
+import { isReference, reference } from '../reference'
+import { defaultInitialValues, extractFields } from '../schema'
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 

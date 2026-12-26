@@ -54,7 +54,7 @@
     }
   },
   "dependencies": {
-    "@pyreon/form": "workspace:^",
+    "@pyreon/form": "workspace:*",
     "@pyreon/http": "workspace:^",
     "@pyreon/query": "workspace:^",
     "@pyreon/table": "workspace:^",

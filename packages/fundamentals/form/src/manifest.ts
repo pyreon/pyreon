@@ -443,6 +443,10 @@ function focusField(name: FieldNames<typeof form>) { /* … */ }`,
       note: '`formEcho(form, source)` alone echoes nothing: a field takes its posted value back only when bound through the binder it returns (text, number, textarea, select). Bind every field of the form with it: it also writes the `name`. A checkbox, a file and a secret get their name only. A secret is what the page writes as `<input type="password">`, a field bound with `{ type: "password" }`, a name that reads like one (`password`, `pin`, `token`, `heslo`), and what the action declares (`defineAction(handler, { secrets: ["iban"] })` in `@pyreon/zero/actions`). The form needs `method="post"`. When several rows post one action, pass the submission only to the row it belongs to: `formEcho(form, sub.echo("id") === props.id ? sub : undefined)`.',
     },
     {
+      label: 'A field that is not on the page can refuse a submit',
+      note: 'Then `form.error()` is set and `formMessage(form, failed)` returns `failed`, so the user gets an answer; the console names the field in development. What the server says about such a field becomes the message of the form. On the page means: bound with `register()`, `errorProps()` or `labelProps()`, or its `error` read through `useField()` or `form.fields.x.error`. Reading `form.errors()` does not count. A form that binds none of its fields is left alone.',
+    },
+    {
       label: 'File inputs are value-less',
       note: '`register(field, { type: "file" })` returns a bag WITHOUT `value` or `checked` — a file input can\'t be value-controlled (`<input type="file" value=…>` is rejected). Its `onInput` writes the input\'s `FileList` (`target.files`) to the field, so `field.value()` is `FileList | null` — read `files?.[0]` for a single file, or iterate for a `multiple` input. The value flows into `values()` / `onSubmit` like any field.',
     },

@@ -875,7 +875,7 @@ h(Fragment, null, h("h1", null, "Title"), h("p", null, "Content"))`,
 
   return <div>{count()}</div>
 }`,
-    notes: 'Register a callback that runs once, in the browser, when the elements of the component exist. Its parent may not have inserted them into the page yet, so focus and measure one microtask later. The callback can optionally return a cleanup function that runs on unmount — this is the idiomatic pattern for event listeners, timers, and subscriptions. Must be called during component setup (the synchronous function body), not inside effects or async callbacks. See also: onUnmount, onUpdate.',
+    notes: 'Register a callback that runs once, in the browser, when the elements of the component exist. Its parent may not have inserted them into the page yet, so focus and measure one microtask later. The callback can optionally return a cleanup function that runs on unmount — this is the idiomatic pattern for event listeners, timers, and subscriptions. Must be called during component setup (the synchronous function body), not inside effects or async callbacks. In an async component, call it before the first `await`: it runs when the promise has answered and the elements exist, and not at all when the component is removed before that. See also: onUnmount, onUpdate.',
     mistakes: `- Forgetting cleanup: \`onMount(() => { const id = setInterval(...) })\` leaks the interval. Return cleanup: \`return () => clearInterval(id)\`
 - Using \`onMount\` + separate \`onUnmount\` for paired setup/teardown — prefer returning cleanup from \`onMount\` instead
 - Calling \`onMount\` inside an \`effect()\` or async callback — it only works during synchronous component setup
@@ -1338,7 +1338,7 @@ registerErrorHandler((ctx) => {
     extra: { component: ctx.component, phase: ctx.phase, reactiveTrace: ctx.reactiveTrace },
   })
 })`,
-    notes: `\`registerErrorHandler\` is the telemetry hook for Sentry/Datadog/custom error reporting — called whenever a component throws in ANY lifecycle phase (setup/render/mount/unmount) OR an \`effect()\` of \`@pyreon/reactivity\` throws, or a computed, a binding or a \`subscribe()\` listener throws in an update (bridged via a \`globalThis.__pyreon_report_error__\` sink, since reactivity can't depend on core). Returns an unregister function; multiple handlers can be registered simultaneously (all fire). The \`ErrorContext\` passed to your handler carries \`component\`/\`phase\`/\`error\`/\`timestamp\`/\`props\`, plus (dev-only, tree-shaken in production) \`reactiveTrace\` — the last ~50 signal writes leading up to the error, answering "what reactive state changed in the run-up?" for free. \`reportError\` is the lower-level function the RUNTIME calls to dispatch a caught error through the registered handlers — call it directly only from custom framework-adjacent code (a hand-rolled error boundary, a compat-layer bridge) that catches an error the normal mount pipeline won't see. See also: ErrorBoundary, onErrorCaptured.`,
+    notes: `\`registerErrorHandler\` is the telemetry hook for Sentry/Datadog/custom error reporting — called whenever a component throws in ANY lifecycle phase (setup/render/mount/unmount) OR an \`effect()\` of \`@pyreon/reactivity\` throws, or a computed, a binding or a \`subscribe()\` listener throws in an update (bridged via a \`globalThis.__pyreon_report_error__\` sink, since reactivity can't depend on core). Returns an unregister function; multiple handlers can be registered simultaneously (all fire). \`redirect()\` and \`notFound()\` from \`@pyreon/router\` are answers of a page, not errors: no handler gets them. The \`ErrorContext\` passed to your handler carries \`component\`/\`phase\`/\`error\`/\`timestamp\`/\`props\`, plus (dev-only, tree-shaken in production) \`reactiveTrace\` — the last ~50 signal writes leading up to the error, answering "what reactive state changed in the run-up?" for free. \`reportError\` is the lower-level function the RUNTIME calls to dispatch a caught error through the registered handlers — call it directly only from custom framework-adjacent code (a hand-rolled error boundary, a compat-layer bridge) that catches an error the normal mount pipeline won't see. See also: ErrorBoundary, onErrorCaptured.`,
     mistakes: `- Registering more than one handler and expecting only the LAST one to run — every registered handler fires for every error; deduplicate reporting inside your own handler if you register from multiple places
 - Expecting \`ctx.reactiveTrace\` to be populated in production — it is dev-only by design (the recorder tree-shakes out of prod bundles for zero cost); do not branch production telemetry logic on its presence
 - Calling \`reportError\` from ordinary application code instead of just throwing — a thrown error inside a component/effect ALREADY reaches every registered handler via the normal mount/effect error paths; \`reportError\` is for framework-adjacent code catching an error OUTSIDE those paths`,
@@ -6812,10 +6812,12 @@ useEventListener('click', onDocClick, { target: () => document })`,
   },
 
   'hooks/useElementSize': {
-    signature: '(ref: () => HTMLElement | null) => Signal<{ width: number; height: number }>',
+    signature: `(getEl: () => HTMLElement | null, options?: { box?: 'content-box' | 'border-box' }) => () => { width: number; height: number }`,
     example: `const size = useElementSize(() => boxRef())
 effect(() => console.log('Box is', size().width, 'x', size().height))`,
-    notes: 'Reactive element size via `ResizeObserver`. Returns `Signal<{ width, height }>` that updates whenever the observed element resizes. SSR-safe (returns `{ width: 0, height: 0 }` until mount). See also: useWindowResize.',
+    notes: 'Reactive element size via `ResizeObserver`. Returns an accessor that updates whenever the observed element resizes. It gives the CONTENT box, the room for the children without padding and border, from the first value on; `box: "border-box"` gives the whole element. `{ width: 0, height: 0 }` on the server and until the observer reports for the first time, which is before the browser paints the element. See also: useWindowResize.',
+    mistakes: `- Reading the size in \`onMount\` and expecting a number — the observer has not reported yet, so it is 0 × 0. Read it in JSX or in an effect, which run again when the size is there
+- Using the default for something that contains the whole element (a clip, a placeholder of the same size) — padding and border are missing from the content box; pass \`{ box: "border-box" }\``,
   },
 
   'hooks/useFocusTrap': {
@@ -6835,18 +6837,19 @@ useFocusTrap(() => modalRef())`,
   },
 
   'hooks/useInertOthers': {
-    signature: '(getEl: () => HTMLElement | null, options?: { enabled?: boolean | (() => boolean) } | boolean | (() => boolean)) => void',
+    signature: '(getEl: () => HTMLElement | null, options?: { enabled?: boolean | (() => boolean); keep?: string } | boolean | (() => boolean)) => void',
     example: `const dialogRef = signal<HTMLElement | null>(null)
 
 // The dialog renders only while open, so the ref IS the lifecycle:
 useInertOthers(() => dialogRef())
 useFocusTrap(() => dialogRef(), { enabled: () => isOpen() })
 useFocusReturn(() => isOpen())`,
-    notes: `Apply the native \`inert\` attribute to everything OUTSIDE the element returned by \`getEl()\` — each ancestor level's sibling subtrees, from the element up to \`document.body\`. \`aria-modal="true"\` only TELLS assistive tech the background is inert; this makes it TRUE: the background becomes unfocusable, unclickable, and hidden from the accessibility tree for screen readers AND sighted keyboard users. Cleanup restores EXACTLY the prior state (an element that was already \`inert\` stays inert), and stacked overlays share a per-element refcount so an inner overlay's cleanup never un-inerts what the outer still needs. Application follows \`getEl()\` reactively — pass a signal-backed getter and it applies on mount, releases on unmount (ref → null), re-applies on identity change; \`enabled\` additionally arms/disarms without unmounting. \`script\`/\`style\`/\`template\`/\`link\`/\`meta\` and live regions (\`[aria-live]\`, \`[data-live-announcer]\`) are skipped so screen-reader announcements keep working while the overlay is open. Siblings mounted AFTER application (a toast portaled to body) are not retroactively inert-ed. SSR-safe, self-cleaning. See also: useFocusTrap, useFocusReturn, useScrollLock, useDialog.`,
+    notes: `Apply the native \`inert\` attribute to everything OUTSIDE the element returned by \`getEl()\` — each ancestor level's sibling subtrees, from the element up to \`document.body\`. \`aria-modal="true"\` only TELLS assistive tech the background is inert; this makes it TRUE: the background becomes unfocusable, unclickable, and hidden from the accessibility tree for screen readers AND sighted keyboard users. It FOLLOWS THE PAGE: an element that is added while the panel is open is disabled too. Three things stay active wherever they are: LIVE REGIONS (\`aria-live\` other than \`off\`, \`role="alert"\` / \`"status"\` / \`"log"\`, \`<output>\`, \`[data-live-announcer]\`), so a toast is announced and can be closed, PORTALS OF THE PANEL, those opened by a component below the one that calls the hook (the menu of a select in the dialog), and what the CSS selector \`keep\` names (the popup of a date picker that adds itself to \`body\`). Of several open panels the one opened last is usable, and the one before it when that closes. Cleanup restores EXACTLY the prior state (an element that was already \`inert\` stays inert). Application follows \`getEl()\` reactively — pass a signal-backed getter and it applies on mount, releases on unmount (ref → null), re-applies on identity change; \`enabled\` additionally arms/disarms without unmounting. SSR-safe, self-cleaning. See also: useFocusTrap, useFocusReturn, useScrollLock, useDialog.`,
     mistakes: `- Passing a plain \`let\` ref captured once instead of a signal-backed getter for a conditionally-rendered element — the hook watches the getter reactively; a non-reactive getter is only sampled at mount / \`enabled\` flips, so the application never follows the element. Store the ref in a signal (\`ref={el => dialogRef.set(el)}\`)
 - Restoring focus to the trigger SYNCHRONOUSLY in the same flush that closes the overlay — the trigger may still be inert at that point and \`.focus()\` silently no-ops; defer the restore a microtask (or use useFocusReturn, and let the element unmount first)
 - Expecting it to also trap Tab — \`inert\` makes the background unfocusable but the trap semantics (edge wrapping, recapture) are useFocusTrap; use both for a modal
-- Manually removing \`inert\` from a background element while an overlay is open — the hook's refcount still holds it and the cleanup bookkeeping will disagree; drive visibility through the hook's lifecycle instead`,
+- Opening the popup of a library that does not use \`<Portal>\` (a date picker that appends to \`body\`) from inside the panel — nothing says that it belongs to the panel, so it is disabled, and a warning in development names it. Name it with a CSS selector: \`useInertOthers(() => panel(), { keep: ".flatpickr-calendar" })\`
+- Calling the hook in the root component of the app — every portal of the app is then below it and stays active. Call it in the component that renders the panel`,
   },
 
   'hooks/useFocusReturn': {
@@ -6923,7 +6926,7 @@ const quotes = useFetch<Quote[]>('/api/quotes.json')
 <div ref={ref} style={{ overflowY: 'auto', height: '400px' }}>
   <For each={items()} by={(i) => i.id}>{(item) => <Row data={item} />}</For>
 </div>`,
-    notes: '`IntersectionObserver`-based infinite loading. Attach the returned `ref` to the SCROLL CONTAINER — the hook injects an invisible sentinel at the boundary; when it scrolls into view, `onLoadMore` fires. `triggered()` reflects whether the sentinel is currently visible. `pending` (skip while a load is in flight) and `hasMore` (stop once the last page is reached) are accessor guards; `threshold` is the px distance from the edge (default 100), `direction` picks the top/bottom boundary (default `down`). See also: useIntersection, useWindowScroll.',
+    notes: '`IntersectionObserver`-based infinite loading. Attach the returned `ref` to the SCROLL CONTAINER — the hook injects an invisible sentinel at the boundary; when it scrolls into view, `onLoadMore` fires. `triggered()` reflects whether the sentinel is currently visible. `pending` (skip while a load is in flight) and `hasMore` (stop once the last page is reached) are accessor guards; `threshold` is the px distance from the edge (default 100), `direction` picks the top/bottom boundary (default `down`). A load that throws or rejects is reported once, where the error of an effect goes (`registerErrorHandler`), and the next scroll near the end tries again. See also: useIntersection, useWindowScroll.',
     mistakes: `- Attaching \`ref\` to the sentinel instead of the scroll CONTAINER — the hook creates its own sentinel; \`ref\` goes on the scrollable element
 - A container with \`overflow: hidden\` and no scroll — the injected sentinel is always clipped, so IntersectionObserver never fires
 - Forgetting \`hasMore: () => hasMore()\` — the hook keeps calling \`onLoadMore\` even after the last page`,
@@ -7434,16 +7437,19 @@ const signIn = async () => {
   },
 
   'hooks/usePush': {
-    signature: '() => { token: () => string | null; lastNotification: () => PyreonPushNotification | null; notifications: () => PyreonPushNotification[]; isAuthorized: () => boolean; isRegistered: () => boolean; error: () => string | undefined; tokenReceived(t): void; notificationReceived(n): void; authorize(ok): void; fail(err): void; start(register): () => void; stop(): void }',
+    signature: '() => { token: () => string | null; lastNotification: () => PyreonPushNotification | null; notifications: () => PyreonPushNotification[]; isAuthorized: () => boolean; isRegistered: () => boolean; error: () => string | undefined; tokenReceived(t): void; notificationReceived(n): void; authorize(ok): void; fail(err): void; start(register: (handlers: PyreonPushHandlers) => () => void): void; stop(): void }',
     example: `const push = usePush()
 onMount(() => push.start((handlers) => {
-  Notification.requestPermission().then((p) => handlers.authorize(p === 'granted'))
-  // subscribe via your service worker, then: handlers.tokenReceived(subscription)
-  return () => {} // teardown
+  const onMessage = (e: MessageEvent) => handlers.onNotification(e.data)
+  navigator.serviceWorker.addEventListener('message', onMessage)
+  Notification.requestPermission().then((p) => handlers.onAuthorization(p === 'granted'))
+  // Runs when the component is removed, or at push.stop()
+  return () => navigator.serviceWorker.removeEventListener('message', onMessage)
 }))
 <Show when={() => push.isAuthorized()}><span>{push.lastNotification()?.title}</span></Show>`,
-    notes: 'Push-notification STATE + INJECTED REGISTRATION, shared across web / iOS / Android, mirroring the native `PyreonPushNotifications` container. The device token cannot arrive through anything the container owns — natively it lands in the AppDelegate/FirebaseMessagingService, on web it comes out of a service-worker `PushManager.subscribe()` flow your app orchestrates — so `start(register)` hands your app a set of handler thunks (`onToken`, `onAuthorization`, `onNotification`) that drive the pure transitions; your code wires the actual SDK/permission-prompt call. `start` is IDEMPOTENT (a second call while registered does not re-invoke `register`); `stop` is safe when never started and safe to call twice. Transition rules to know: `tokenReceived` clears `error`; `notificationReceived`/`authorize` do NOT touch it; `fail` keeps the prior `token`/`notifications` (stale-while-error). See also: useNotifications, useAuth.',
+    notes: 'Push-notification STATE + INJECTED REGISTRATION, shared across web / iOS / Android, mirroring the native `PyreonPushNotifications` container. The device token cannot arrive through anything the container owns — natively it lands in the AppDelegate/FirebaseMessagingService, on web it comes out of a service-worker `PushManager.subscribe()` flow your app orchestrates — so `start(register)` hands your app a set of handler thunks (`onToken`, `onAuthorization`, `onNotification`) that drive the pure transitions; your code wires the actual SDK/permission-prompt call. `start` is IDEMPOTENT (a second call while registered does not re-invoke `register`); `stop` is safe when never started and safe to call twice. The registration ENDS WITH THE COMPONENT on every target: the function that `register` returned runs once when the component is removed, or at an earlier `stop()`; a `start` after that does nothing. Transition rules to know: `tokenReceived` clears `error`; `notificationReceived`/`authorize` do NOT touch it; `fail` keeps the prior `token`/`notifications` (stale-while-error). See also: useNotifications, useAuth.',
     mistakes: `- Expecting \`start()\` to request permission or subscribe for you — it only wires the STATE transitions; the app supplies the real SDK calls inside the \`register\` callback
+- Calling the hook in a component that is shown only sometimes and expecting the connection to stay — it ends with that component; call it in the root component of the app and pass the result down
 - Calling \`start(register)\` a second time expecting it to re-register — it is idempotent while already registered; call \`stop()\` first if you genuinely need to re-run the registration flow
 - Reading \`token\` before \`authorize(true)\`/\`tokenReceived\` have fired — both start \`null\`/empty until your registration callback reports them`,
   },
@@ -7538,7 +7544,7 @@ onMount(() => crash.start())
 </Show>
 // Elsewhere, in a top-level catch:
 crash.recordError(String(err))`,
-    notes: `The web half of the cross-platform crash-reporter container (\`PyreonCrashReporter\` natively). Captures via \`window.onerror\` + \`unhandledrejection\`, persists to \`localStorage\` (the durable, cross-reload analogue of the native file/Keychain backing), and rehydrates the previous session's report on \`start()\`. \`start()\` installs the global-error hooks and is auto-called by the native emit on mount; on web call it once yourself (typically in \`onMount\`) — or skip it entirely if you only use \`recordError\` for manual capture. \`breadcrumb(message)\` maintains a ring buffer capped at 32 entries, attached to the next report. The vendor transport (actually uploading a report) is app-wired via \`setCrashTransport\`, mirroring the native transport registry — the hook itself only captures + persists, never fakes an upload. SSR-safe: every read returns the empty state and \`start()\` no-ops without \`window\`. \`lastCrash\` is a JSON-encoded \`CrashReport\` with the same shape on every platform (\`platform\`, \`message\`, \`stack\`, \`breadcrumbs\`, \`timestamp\`); native reports add the build identity a release stack needs to be read: \`build\` (\`appId\`, \`version\`, \`buildNumber\`, and on Android \`mappingId\` — the R8 map id the minified frames name), and on iOS \`image\` (the executable's LC_UUID, load address, arch) plus the raw return \`addresses\`. \`pyreon-native symbolicate <report.json> --symbols=symbols\` uses those to pick the release build's retained R8 \`mapping.txt\` / dSYM and run \`retrace\` / \`atos\`. See also: useOnline, setCrashTransport.`,
+    notes: `The web half of the cross-platform crash-reporter container (\`PyreonCrashReporter\` natively). Captures via \`window.onerror\` + \`unhandledrejection\`, persists to \`localStorage\` (the durable, cross-reload analogue of the native file/Keychain backing), and rehydrates the previous session's report on \`start()\`. \`start()\` installs the global-error hooks and is auto-called by the native emit on mount; on web call it once yourself (typically in \`onMount\`; the listeners end with the component, wherever \`start()\` was called) — or skip it entirely if you only use \`recordError\` for manual capture. \`breadcrumb(message)\` maintains a ring buffer capped at 32 entries, attached to the next report. The vendor transport (actually uploading a report) is app-wired via \`setCrashTransport\`, mirroring the native transport registry — the hook itself only captures + persists, never fakes an upload. SSR-safe: every read returns the empty state and \`start()\` no-ops without \`window\`. \`lastCrash\` is a JSON-encoded \`CrashReport\` with the same shape on every platform (\`platform\`, \`message\`, \`stack\`, \`breadcrumbs\`, \`timestamp\`); native reports add the build identity a release stack needs to be read: \`build\` (\`appId\`, \`version\`, \`buildNumber\`, and on Android \`mappingId\` — the R8 map id the minified frames name), and on iOS \`image\` (the executable's LC_UUID, load address, arch) plus the raw return \`addresses\`. \`pyreon-native symbolicate <report.json> --symbols=symbols\` uses those to pick the release build's retained R8 \`mapping.txt\` / dSYM and run \`retrace\` / \`atos\`. See also: useOnline, setCrashTransport.`,
     mistakes: `- Forgetting to call \`start()\` on web — unlike native (auto-called by the emit), the web half needs an explicit \`start()\` call (typically in \`onMount\`) to install the global-error hooks and rehydrate
 - Expecting \`recordError\`/\`breadcrumb\` to upload anywhere — capture + persist is all this hook does; wire \`setCrashTransport\` separately to actually send reports
 - Calling \`clear()\` before the user has seen \`hadCrash\` — it wipes both the in-memory state AND the persisted entry, so the banner cannot be shown again after a reload
@@ -10801,11 +10807,19 @@ Posts.useTable(() => items() ?? [], { columns: ['title'] })`,
   api: '/api/users',
 })
 
-const authorRef = reference(Users)            // FK to the users feature
-authorRef.safeParse('user-42').success         // true (string id)
-reference({ name: 'categories' })             // or pass a plain { name }`,
-    notes: 'Mark a schema field as a foreign-key reference to another feature. Pass a Feature object (it has a `name`) or a plain `{ name: "…" }` — NOT a string. Returns a `ReferenceSchema`: a Zod-string-compatible marker (`safeParse` / `safeParseAsync` accept string or number ids, reject everything else) carrying a `Symbol.for(...)` tag invisible to `JSON.stringify` but detected by `isReference()` and `extractFields()`. Use it for the id-bearing field of a relationship; the generated form / table hooks can then render reference-aware UI. See also: defineFeature, isReference.',
-    mistakes: `- Passing a plain string instead of a Feature ref — \`reference("users")\` will not typecheck; pass the Feature object or \`{ name: "users" }\`.
+const Posts = defineFeature({
+  name: 'posts',
+  schema: z.object({
+    title: z.string(),
+    authorId: reference(Users),                     // string | number
+    categoryId: z.optional(reference({ name: 'categories' })), // or a plain { name }
+  }),
+  api: '/api/posts',
+})
+Posts.fields[1] // { name: 'authorId', type: 'reference', referenceTo: 'users', … }`,
+    notes: 'Mark a schema field as a foreign-key reference to another feature. Pass a Feature object (it has a `name`) or a plain `{ name: "…" }` — NOT a string. Returns a `ReferenceSchema` that accepts a string or a number and goes into an object schema of Zod (3 and 4), Valibot or ArkType; the field has the type `string | number`. It carries a `Symbol.for(...)` tag that `isReference()` and `extractFields()` detect, so with Zod `feature.fields` lists the field as `type: "reference"` with `referenceTo`. Wrap it with the library to make it optional: `z.optional(reference(Users))`. See also: defineFeature, isReference.',
+    mistakes: `- Relying on it to make a choice required: it accepts an empty text too. For a required choice write \`z.string().min(1, "Please choose")\`.
+- Passing a plain string instead of a Feature ref — \`reference("users")\` will not typecheck; pass the Feature object or \`{ name: "users" }\`.
 - Forgetting that the referenced Feature must ALSO be defined via defineFeature — the FK only works end-to-end when both sides are real Features sharing the same QueryClient.
 - Expecting reference() to enforce schema validation at the foreign side — it only marks the field. Cascade behaviour (deleting a user → orphaning posts) is the consumer's concern.`,
   },
@@ -10898,8 +10912,8 @@ const initial = defaultInitialValues(fields)
 // { title: '', views: 0, status: 'draft' }
 
 const form = useForm({ initialValues: initial, ... })`,
-    notes: 'Generate sensible default initial values from extracted field info. Returns `{ stringField: "", numberField: 0, booleanField: false, enumField: <first enumValue>, dateField: "", arrayField: [], objectField: {}, referenceField: null }`. Used by `Posts.useForm()` to seed an empty form in create mode (no `id`). Exposed for consumers building their own form initial-value seeding logic. See also: extractFields, defineFeature.',
-    mistakes: `- Expecting defaults to come from Zod's \`.default()\` modifier — defaultInitialValues uses the FIELD TYPE only. Zod-level defaults flow through Zod's own parse, not this helper.
+    notes: 'Generate sensible default initial values from extracted field info. Returns `{ stringField: "", numberField: 0, booleanField: false, enumField: <first enumValue>, dateField: undefined, arrayField: [], referenceField: "" }`; a `.default(…)` of the schema wins. `Posts.useForm()` starts a create form with them, but without an `id`: the server makes that one. Exposed for consumers building their own form initial-value seeding logic. See also: extractFields, defineFeature.',
+    mistakes: `- Expecting every blank value to pass the schema: a required e-mail address starts as \`""\`, which the schema refuses until the user fills it in.
 - Using these defaults for create-or-update forms — these are CREATE-mode seeds. For edit mode, fetch the existing record and use those values.`,
   },
   // <gen-docs:api-reference:end @pyreon/feature>

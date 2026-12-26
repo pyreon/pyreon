@@ -1,37 +1,11 @@
 /**
- * Compiler hardening — Round 7 (cross-backend bug, FIXED + bisect-verified).
- *
- * The JS and native (Rust) backends MUST emit byte-identical output (the
- * `native-equivalence.test.ts` contract — 180 such tests). This file pinned a
- * GAP that suite missed: prop-derived const inlining inside callback-nested
- * JSX.
+ * A const made from the props is put in inside JSX that a callback returns:
  *
  *   const cls = props.theme + '-btn'
  *   <ul>{props.items.map(i => <li class={cls}>{i}</li>)}</ul>
  *
- * Pre-fix: JS emitted `class={(props.theme + '-btn')}` (reactive); the native
- * backend — PREFERRED in production — emitted `class={cls}` (the const is
- * captured once → reactivity SILENTLY LOST in real builds for a ubiquitous
- * pattern). Root cause: `collect_prop_derived_idents` (native/src/lib.rs)
- * had `ArrowFunctionExpression | FunctionExpression => {}` (deliberately
- * skipped "to avoid new scope") and NO JSX arm, so it never descended into a
- * `.map(i => <li>{cls}</li>)` callback body. The JS pass walks the whole
- * program AST so it substituted.
- *
- * Fix (native/src/lib.rs): the arrow/function arms now recurse into the body
- * and JSX arms were added, with a `pd_filter` that removes names a scope
- * binds (params / nested const-let / catch / loop) from the prop-derived map
- * for that scope's subtree — byte-equivalent to the JS pass's enter/leave
- * `shadowed` set (R2 parity), so recursing does NOT re-introduce the
- * over-substitution clobber R2 fixed in JS. Validated against all 180
- * native-equivalence tests (still byte-identical) + the full suite.
- *
- * Bisect: in native/src/lib.rs replace the new
- * `Expression::ArrowFunctionExpression(arrow) => { … }` /
- * `Expression::FunctionExpression(func) => { … }` arms with `=> {}` and
- * rebuild (`bun scripts/build-native.ts`) → the cross-backend specs below
- * fail (Rust reverts to `class={cls}`); the DIRECT spec stays green (it was
- * never affected). Restore + rebuild → all pass.
+ * `class` follows `props.theme` in each row, and the two backends write the same
+ * code (`free_names` in native/src/lib.rs, `freeNames` in jsx.ts).
  */
 import { describe, expect, it } from 'vitest'
 import { transformJSX, transformJSX_JS } from '../jsx'

@@ -135,8 +135,8 @@ export function _isUnaliasedFrameworkImport(compat: CompatFramework, id: string)
 
 /**
  * Detect whether a file id resolves to a `@pyreon/*` framework-package source
- * (i.e. a published Pyreon package whose .tsx is being pulled in via the
- * `bun` condition workspace-link, NOT user code, NOT an example app).
+ * (i.e. a Pyreon package that is linked from a workspace and read from its
+ * .tsx, NOT user code, NOT an example app).
  *
  * Why this exists: in compat mode, OXC's per-project `importSource` is set
  * to `@pyreon/core` and the resolveId hook redirects `@pyreon/core/jsx-runtime`
