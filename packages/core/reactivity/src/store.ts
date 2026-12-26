@@ -203,6 +203,9 @@ function inherited(raw: object, key: string, store: unknown, signals: Signals): 
 /** Nested objects and arrays are stores as well. */
 const deep = (value: unknown): unknown => (value !== null && typeof value === 'object' ? wrap(value, false) : value)
 
+/** Whether what JavaScript checks against `target` is checked against `raw` itself. */
+const isFixed = (target: object, raw: object): boolean => target === raw || !Object.isExtensible(target)
+
 /** So many signals a store object holds before it looks for ones that nobody needs. */
 const SWEEP_FLOOR = 64
 
@@ -295,7 +298,7 @@ function wrap(raw: object, shallow: boolean): object {
         else {
           // A constant, or only a setter: there is nothing to follow. A proxy may not
           // return another value than the one that is fixed for good in its target.
-          if (target === raw && !own.configurable) return own.value
+          if (isFixed(target, raw) && !own.configurable) return own.value
           value = own.value
         }
       }
@@ -365,11 +368,8 @@ function wrap(raw: object, shallow: boolean): object {
       writes++
       delete values[key]
       // Its readers get `undefined`, and the signal stays: they still follow it when
-      // the key is set again. Once nobody does, `sweep` takes it.
-      if (typeof key !== 'symbol') {
-        // Single lookup (was has()+get()) — same invariant as the get/set traps.
-        propSignals.get(key)?.set(undefined)
-      }
+      // the key is set again. Once nobody does, `sweep` takes it. A symbol has none.
+      propSignals.get(key)?.set(undefined)
       if (isArray) lengthSig?.set(raw.length)
 
       return true
@@ -388,8 +388,12 @@ function wrap(raw: object, shallow: boolean): object {
       return done
     },
 
-    // A stand-in stays open: it could not list the keys of `raw` any more.
-    preventExtensions: (target) => target === raw && Reflect.preventExtensions(raw),
+    // `Object.freeze` on a part that is frozen already. The stand-in becomes what it stands for.
+    preventExtensions(target) {
+      if (target !== raw) Object.defineProperties(target, Object.getOwnPropertyDescriptors(raw))
+
+      return Reflect.preventExtensions(raw) && Reflect.preventExtensions(target)
+    },
 
     has: (_, key) => key in raw,
 
@@ -399,7 +403,7 @@ function wrap(raw: object, shallow: boolean): object {
       const own = Object.getOwnPropertyDescriptor(raw, key)
       // A proxy may not call fixed what its target does not have. The `length` of an
       // array is always there, and may only be called writable.
-      if (own !== undefined && target !== raw) own[isArray && key === 'length' ? 'writable' : 'configurable'] = true
+      if (own !== undefined && !isFixed(target, raw)) own[isArray && key === 'length' ? 'writable' : 'configurable'] = true
 
       return own
     },

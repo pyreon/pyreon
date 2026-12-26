@@ -115,6 +115,36 @@ describe.each(['development', 'production'])('frozen, in %s', (mode) => {
     expect([store.a.b, store.list[0]!.c, Object.isFrozen(store), Object.isFrozen(store.list)]).toEqual([1, 1, true, true])
   })
 
+  it('a part that is frozen already can be frozen again, or sealed, read or not', () => {
+    const make = () => createStore({ part: Object.freeze({ a: { b: 1 }, list: Object.freeze([1, { c: 2 }] as const) }) })
+    const store = make()
+    expect(store.part.a.b).toBe(1)
+    for (const { part } of [store, make()]) {
+      expect(Object.freeze(part)).toBe(part)
+      expect(Object.freeze(part.list)).toEqual([1, { c: 2 }])
+      expect([Object.isFrozen(part), Object.isFrozen(part.list), part.a.b, part.list.length]).toEqual([true, true, 1, 2])
+      expect(Object.keys(part)).toEqual(['a', 'list'])
+      expect(JSON.stringify({ ...part })).toBe('{"a":{"b":1},"list":[1,{"c":2}]}')
+    }
+    const { part } = make()
+    Object.seal(part.list)
+    Object.preventExtensions(part)
+    expect(part.list[1].c).toBe(2)
+    expect([Object.isExtensible(part), errorOf(() => { (part as Loose).a = 2 }).startsWith('TypeError')]).toEqual([false, true])
+  })
+
+  it('a helper that freezes everything goes through a store', () => {
+    const deepFreeze = (value: unknown): void => {
+      if (value === null || typeof value !== 'object' || Object.isFrozen(value)) return
+      Object.freeze(value)
+      for (const key of Reflect.ownKeys(value)) deepFreeze((value as Record<PropertyKey, unknown>)[key])
+    }
+    const store = createStore({ part: Object.freeze({ a: { b: 1 }, list: Object.freeze([1, { c: 2 }] as const) }) })
+    deepFreeze(store.part)
+    deepFreeze(store)
+    expect([store.part.a.b, store.part.list[1].c, Object.isFrozen(store.part.a)]).toEqual([1, 2, true])
+  })
+
   it('snapshot copies a frozen part into one that can change', () => {
     const copy = snapshot(createStore({ part: Object.freeze({ a: { b: 1 }, list: Object.freeze([1]) }) }))
     expect(copy).toEqual({ part: { a: { b: 1 }, list: [1] } })

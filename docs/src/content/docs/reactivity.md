@@ -1055,7 +1055,7 @@ state.config.theme = 'light' // TypeError
 state.config = Object.freeze({ theme: 'light' }) // its readers run again
 ```
 
-`Object.isFrozen(state.config)` is `false`: the store around the object is not frozen, the object in it is.
+`Object.isFrozen(state.config)` is `false`: the store around the object is not frozen, the object in it is. `Object.freeze(state.config)` freezes the store too. From then on it gives you what is nested in it as it is, and nobody follows that.
 
 ### Store with Effects
 
