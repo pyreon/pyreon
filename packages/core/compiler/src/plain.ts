@@ -1874,9 +1874,10 @@ function plainPass(
   /**
    * A tag that names a prop or state is a read of it: `<Tag>` renders through
    * `_tag` of `@pyreon/core`, which gets that read, so what it renders follows it.
+   * The read stands behind every attribute: a spread cannot choose the tag.
    */
   function walkJsxTag(el: N): void {
-    const { name, typeArguments } = el.openingElement
+    const { name, typeArguments, attributes } = el.openingElement
     let root = name
     while (root.type === 'JSXMemberExpression') root = root.object
     if (root.type !== 'JSXIdentifier' || (root === name && !isComponentTag(root.name))) return
@@ -1885,7 +1886,7 @@ function plainPass(
     tagUsed = true
     ms.overwrite(name.start, name.end, tagName)
     if (el.closingElement) ms.overwrite(el.closingElement.name.start, el.closingElement.name.end, tagName)
-    ms.appendLeft((typeArguments ?? name).end, ` _tag={${read}${code.slice(root.end, name.end)}}`)
+    ms.appendLeft((attributes.at(-1) ?? typeArguments ?? name).end, ` _tag={${read}${code.slice(root.end, name.end)}}`)
   }
 
   function walkJsxOpening(opening: N): void {

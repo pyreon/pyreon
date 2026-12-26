@@ -81,6 +81,7 @@ function Field({ id = createId(), label = t('field'), items = [], icon = <Star /
 - `label` follows the locale that `t` reads, like a `derived` value does.
 - `items` is one array for each `Field`: what you push into it is there in the next read.
 - `icon` is made for each place that reads it, because an element has one place in the page.
+- `null` counts as not given: `<Field label={null} />` shows the default. In JavaScript it stays `null`. The rule is the same on the web, in Swift and in Kotlin.
 
 ## Deep state
 

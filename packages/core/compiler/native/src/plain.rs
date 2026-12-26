@@ -2991,7 +2991,8 @@ impl<'a> P<'a> {
             let sp = closing.name.span();
             self.ms.overwrite(sp.start, sp.end, self.tag_name.clone());
         }
-        let at = opening.type_arguments.as_ref().map_or(name.end, |t| t.span.end);
+        let type_end = opening.type_arguments.as_ref().map_or(name.end, |t| t.span.end);
+        let at = opening.attributes.last().map_or(type_end, |a| a.span().end);
         let member = self.slice(root_end, name.end);
         self.ms.append_left(at, format!(" _tag={{{read}{member}}}"));
     }

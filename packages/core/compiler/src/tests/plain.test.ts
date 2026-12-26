@@ -595,8 +595,10 @@ describe('a prop or state as a JSX tag', () => {
   // mounted in `@pyreon/runtime-dom` `src/tests/compiled-plain-tags.test.ts`
   const RENDERS: Array<[string, string, string]> = [
     ['a prop with a default', "const C = ({ as: Tag = 'div' }) => <Tag>x</Tag>", "<D _tag={(props.as ?? ('div'))}>x</D>"],
-    ['a member of a prop', 'const C = ({ ui }) => <ui.list.Row a={1} />', '<D _tag={props.ui.list.Row} a={1} />'],
-    ['beside a spread and a prop named `component`', 'const C = ({ Row, ...rest }) => <Row {...rest} component={X} />', '<D _tag={props.Row} {...rest} component={X} />'],
+    ['a member of a prop', 'const C = ({ ui }) => <ui.list.Row a={1} />', '<D a={1} _tag={props.ui.list.Row} />'],
+    ['beside a spread and a prop named `component`', 'const C = ({ Row, ...rest }) => <Row {...rest} component={X} />', '<D {...rest} component={X} _tag={props.Row} />'],
+    ['behind a spread, an element as an attribute and type arguments', 'const C = ({ Row, icon, ...rest }) => <Row<string> icon=<b title={icon}>i</b> {...rest}>x</Row>', '<D<string> icon=<b title={props.icon}>i</b> {...rest} _tag={props.Row}>x</D>'],
+    ['behind an attribute that ends with a tag of its own', 'const C = ({ Row, Icon }) => <Row icon=<Icon />>x</Row>', '<D icon=<D _tag={props.Icon} /> _tag={props.Row}>x</D>'],
     ['a state', 'let View = state.raw(Home); const C = () => <main><View /></main>', '<main><D _tag={View()} /></main>'],
     ['a derived', "const V = derived(on ? 'b' : 'i'); const C = () => <V>x</V>", '<D _tag={V()}>x</D>'],
     ['in the default of another prop', 'const C = ({ Row, icon = <Row /> }) => <p>{icon}</p>', 'const __default0 = () => (<D _tag={props.Row} />); return (<p>{(props.icon ?? __default0())}</p>)'],

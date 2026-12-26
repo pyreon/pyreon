@@ -6,7 +6,7 @@
 import { _rp, type ComponentFn, h, type Props } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { renderToString } from '@pyreon/runtime-server'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { onHydrationMismatch } from '../hydration-debug'
 import { hydrateRoot, mount } from '../index'
 import { compilePlainModule } from './plain-harness'
@@ -84,6 +84,39 @@ export const go = () => { count++ }`)
     level.set(3)
     go()
     expect(html()).toBe('<main><b>home <input><b>2</b></b></main>')
+  })
+
+  it('only the code chooses the tag, whatever a spread holds', async () => {
+    const row = { _tag: 'h1', id: 'r' }
+    const forms: Array<[string, Props]> = [
+      ["({ as: Tag = 'div', ...rest }) { return <Tag {...rest}>x</Tag> }", row],
+      ["({ as: Tag = 'div', row }) { return <Tag {...row}>x</Tag> }", { row }],
+      ["({ as: Tag = 'div', row }) { return <Tag id=\"r\" {...row} title={undefined}>x</Tag> }", { row }],
+    ]
+    for (const [form, props] of forms) {
+      const source = `export function C${form}\nconst go = () => {}`
+      const expected = '<div id="r">x</div>'
+      show(load(source).C, props)
+      expect(html()).toBe(expected)
+      unmount!()
+      const served = await renderToString(h(load(source, true).C, props))
+      expect(html(served)).toBe(expected)
+      root.innerHTML = served
+      const element = root.querySelector('div')
+      unmount = hydrateRoot(root, h(load(source).C, props))
+      expect(html()).toBe(expected)
+      expect(root.querySelector('div')).toBe(element)
+      unmount()
+    }
+  })
+
+  it('a tag without a value renders nothing, also when a spread holds one', () => {
+    const { C } = load('export function C({ Row, ...rest }) { return <p><Row {...rest}>x</Row></p> }\nconst go = () => {}')
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    show(C, { _tag: 'h1' })
+    expect(html()).toBe('<p></p>')
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('A JSX tag that is a prop or state has no value'))
+    warn.mockRestore()
   })
 
   it('a prop named `component` arrives', () => {
