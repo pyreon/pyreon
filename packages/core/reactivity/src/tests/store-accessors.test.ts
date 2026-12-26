@@ -167,6 +167,16 @@ describe('the getters and setters of a class', () => {
     expect(follow(() => cart.add === own, () => { cart.add = () => {} })).toEqual([true, false])
   })
 
+  it('an object that inherits from a store follows that store', () => {
+    const base = createStore({ n: 1, part: { x: 1 }, get double() { return this.n * 2 } })
+    const child = createStore(Object.create(base) as typeof base)
+    expect(follow(() => [child.n, child.part.x, child.double], () => { base.n = 5 }, () => { base.part.x = 7 })).toEqual([
+      [1, 1, 2],
+      [5, 1, 10],
+      [5, 7, 10],
+    ])
+  })
+
   it('with a private field run on the instance, and say so once', () => {
     const account = createStore(new Account())
     expect(follow(() => account.balance, () => { account.balance = 5 })).toEqual([1])

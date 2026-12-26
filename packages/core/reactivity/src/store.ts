@@ -190,8 +190,50 @@ function runAccessor(accessor: Accessor, raw: object, store: unknown, value?: un
   return result
 }
 
+/** What the prototype has: a method (forEach, map, push, …), a getter, or nothing. */
+function inherited(raw: object, key: string, store: unknown, signals: Signals): unknown {
+  const property = Array.isArray(raw) ? undefined : propertyOf(Object.getPrototypeOf(raw), key)
+  if (property?.get !== undefined) return runAccessor(property.get, raw, store)
+  if (property !== undefined) signals.set(key, null)
+
+  // Not `property.value`: the prototype may be a store, which wants to be asked.
+  return (raw as Record<string, unknown>)[key]
+}
+
+/** Nested objects and arrays are stores as well. */
+const deep = (value: unknown): unknown => (value !== null && typeof value === 'object' ? wrap(value, false) : value)
+
 /** So many signals a store object holds before it looks for ones that nobody needs. */
 const SWEEP_FLOOR = 64
+
+/** By key. `null` stands for a method of the class: it is looked up once, not with each call. */
+type Signals = Map<PropertyKey, Signal<unknown> | null>
+
+/**
+ * A key that is not there keeps its signal while somebody waits for it. Without this, a
+ * store that is asked for ever new ids would keep one for each of them. The bound for the
+ * next time doubles with what is left, so a new key pays a constant share.
+ */
+function sweep(signals: Signals, raw: object): number {
+  for (const [key, held] of signals) if (!(key in raw) && (held === null || !_hasSubscribers(held))) signals.delete(key)
+
+  return Math.max(SWEEP_FLOOR, signals.size * 2)
+}
+
+/**
+ * The entries that are cut off an array are gone for their readers too. The shorter way:
+ * the array can have a million holes, or a thousand readers and one entry less.
+ */
+function cutOff(signals: Signals, length: number, before: number): void {
+  if (before - length <= signals.size) {
+    for (let i = length; i < before; i++) signals.get(`${i}`)?.set(undefined)
+  } else {
+    for (const [name, sig] of signals) {
+      const i = Number(name) >>> 0
+      if (i >= length && `${i}` === name) sig?.set(undefined)
+    }
+  }
+}
 
 function wrap(raw: object, shallow: boolean): object {
   // Cache lookup FIRST — the dominant path. A deep store's `get` trap calls
@@ -220,13 +262,11 @@ function wrap(raw: object, shallow: boolean): object {
   if (isMarkedRaw(raw)) return raw
 
   // Per-property signals. Lazily created on first access.
-  const propSignals = new Map<PropertyKey, Signal<unknown>>()
+  const propSignals: Signals = new Map()
   // For arrays: track length changes separately (push/pop/splice affect length)
   const isArray = Array.isArray(raw)
   const lengthSig = isArray ? signal((raw as unknown[]).length) : null
   let sweepAt = SWEEP_FLOOR
-  // Names that were read and are methods of the class: looked up once, not with each call.
-  let methods: Set<string> | undefined
   const values = raw as Record<PropertyKey, unknown>
   const proxy = new Proxy(shallow || Object.isExtensible(raw) ? raw : standIn(raw), {
     get(target, key, receiver) {
@@ -235,64 +275,42 @@ function wrap(raw: object, shallow: boolean): object {
       if (typeof key === 'symbol') return key === RAW_TARGET ? raw : values[key]
 
       // Array length — tracked via dedicated signal for push/pop/splice reactivity
-      if (isArray && key === 'length') return lengthSig?.()
+      if (lengthSig !== null && key === 'length') return lengthSig()
 
       let sig = propSignals.get(key)
       let value: unknown
+      if (sig === null) return values[key]
       if (sig === undefined) {
-        if (methods?.has(key)) return values[key]
         const own = Object.getOwnPropertyDescriptor(raw, key)
-        // A key that is not there: `undefined`, or what the prototype has, a method
-        // (forEach, map, push, …) or a getter. When somebody follows this read of a key
-        // that is nowhere, it gets a signal: adding the property has to reach him.
-        // Nobody does: no signal, or probing a store for keys would fill it.
-        if (own === undefined && (_t.e === null || key in raw)) {
-          if (isArray) return values[key]
-          const inherited = propertyOf(Object.getPrototypeOf(raw), key)
-          if (inherited?.get !== undefined) return runAccessor(inherited.get, raw, receiver)
-          if (inherited !== undefined) (methods ??= new Set()).add(key)
-
-          return inherited?.value
-        }
-        if (own?.get !== undefined) value = runAccessor(own.get, raw, receiver)
-        else if (own !== undefined && !own.writable) {
-          // A constant, or only a setter: there is nothing to follow. A proxy may not
-          // return another value than the one that is fixed for good in its target.
-          value = own.value
-          if (target === raw && !own.configurable) return value
-        } else {
-          // The first read. A key that is not there keeps its signal while somebody waits
-          // for it. Without this, a store that is asked for ever new ids would keep one
-          // for each of them. The bound doubles with what is left, so a new key pays a
-          // constant share.
-          if (propSignals.size >= sweepAt) {
-            for (const [name, old] of propSignals) if (!(name in raw) && !_hasSubscribers(old)) propSignals.delete(name)
-            sweepAt = Math.max(SWEEP_FLOOR, propSignals.size * 2)
-          }
+        // A key that is not there: `undefined`, or what the prototype has. When somebody
+        // follows this read of a key that is nowhere, it gets a signal: adding the
+        // property has to reach him. Nobody does: no signal, or probing a store for keys
+        // would fill it.
+        if (own === undefined && (_t.e === null || key in raw)) return inherited(raw, key, receiver, propSignals)
+        if (own === undefined || own.writable) {
+          if (propSignals.size >= sweepAt) sweepAt = sweep(propSignals, raw)
           sig = signal(own?.value)
           propSignals.set(key, sig)
+        } else if (own.get !== undefined) value = runAccessor(own.get, raw, receiver)
+        else {
+          // A constant, or only a setter: there is nothing to follow. A proxy may not
+          // return another value than the one that is fixed for good in its target.
+          if (target === raw && !own.configurable) return own.value
+          value = own.value
         }
       }
       if (sig !== undefined) value = sig()
 
-      // Deep reactivity: wrap nested objects/arrays transparently. Shallow
-      // mode skips this — nested objects are returned raw so consumers can
-      // mutate them outside the proxy without triggering effects.
-      if (!shallow && value !== null && typeof value === 'object') {
-        return wrap(value as object, false)
-      }
-
-      return value
+      // Nested objects and arrays are stores as well. Shallow mode returns them raw, so
+      // consumers can mutate them without triggering effects.
+      return shallow ? value : deep(value)
     },
 
     // One write tells each reader once: where two signals change, it batches.
     // pyreon-lint-disable-next-line pyreon/no-unbatched-updates
     set(_, key, value, receiver) {
       writes++
-      if (typeof key === 'symbol') {
-        values[key] = value
-        return true
-      }
+      if (typeof key === 'symbol') return Reflect.set(raw, key, value)
 
       // Defense-in-depth against prototype pollution: a bare
       // `target.__proto__ = obj` here would mutate the store object's
@@ -307,32 +325,22 @@ function wrap(raw: object, shallow: boolean): object {
 
       // A key without a signal gets it with its first read. It may be a setter.
       const existing = propSignals.get(key)
-      const setter = isArray || existing !== undefined ? undefined : propertyOf(raw, key)?.set
+      const setter = isArray || existing ? undefined : propertyOf(raw, key)?.set
       if (setter !== undefined) {
         batch(() => runAccessor(setter, raw, receiver, value))
 
         return true
       }
 
-      methods?.delete(key)
+      if (existing === null) propSignals.delete(key)
       const prevLength = isArray ? raw.length : 0
       values[key] = value
 
       // Array length set directly (e.g. arr.length = 0)
       if (isArray && key === 'length') {
-        const cut = value as number
         batch(() => {
-          // The entries that are cut off are gone for their readers too. The shorter way:
-          // the array can have a million holes, or a thousand readers and one entry less.
-          if (prevLength - cut <= propSignals.size) {
-            for (let i = cut; i < prevLength; i++) propSignals.get(`${i}`)?.set(undefined)
-          } else {
-            for (const [name, sig] of propSignals) {
-              const i = Number(name) >>> 0
-              if (i >= cut && `${i}` === name) sig.set(undefined)
-            }
-          }
-          lengthSig?.set(cut)
+          cutOff(propSignals, value as number, prevLength)
+          lengthSig?.set(value as number)
         })
 
         return true
@@ -341,7 +349,7 @@ function wrap(raw: object, shallow: boolean): object {
       // An array that grew (push, splice, an index past the end).
       const length = isArray ? raw.length : 0
       if (length === prevLength) existing?.set(value)
-      else if (existing === undefined) lengthSig?.set(length)
+      else if (!existing) lengthSig?.set(length)
       // Somebody waits for this entry: he may read the length as well.
       else {
         batch(() => {
@@ -374,7 +382,7 @@ function wrap(raw: object, shallow: boolean): object {
       const done = Reflect.defineProperty(raw, key, property)
       // Fixed, or a getter: the next read asks again what the key is. The readers of a key
       // that became a getter read it anew, also when it gives the value they have.
-      if (!Object.getOwnPropertyDescriptor(raw, key)?.writable) propSignals.delete(key)
+      if (sig === null || !Object.getOwnPropertyDescriptor(raw, key)?.writable) propSignals.delete(key)
       if (done) sig?.set(property.get ?? values[key])
 
       return done
