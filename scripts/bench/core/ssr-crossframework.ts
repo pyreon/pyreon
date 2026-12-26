@@ -114,7 +114,7 @@ if (!scenarioArg && !process.argv.includes('--no-isolate')) {
 }
 
 // ─── Dynamic imports (prod-env child only) ────────────────────────────────────
-const { h, _rp } = await import('../../../packages/core/core/src/index')
+const { h, _child, _rp } = await import('../../../packages/core/core/src/index')
 const pyreonRuntime = await import('../../../packages/core/runtime-server/src/index')
 const { renderToString: pyreonRenderToString } = pyreonRuntime
 const { transformJSX_JS } = await import('../../../packages/core/compiler/src/index')
@@ -720,7 +720,7 @@ function evalPyreonFast(src: string, file: string): Record<string, (arg: never) 
   // the gap was in the harness evaluating it. So scan for every framework
   // helper the code actually references and resolve each one, failing with the
   // NAME of anything unresolvable instead of a bare ReferenceError at call time.
-  const referenced = new Set(lowered.match(/\b(?:_ssr[A-Za-z]*|_esc[A-Za-z]*|_rp)\b/g) ?? [])
+  const referenced = new Set(lowered.match(/\b(?:_ssr[A-Za-z]*|_esc[A-Za-z]*|_child|_rp)\b/g) ?? [])
   const names = ['h', ...[...referenced].sort()]
   // TOP-LEVEL declarations only (anchored with ^ + the m flag). An unanchored
   // scan also picks up bindings inside nested scopes — the compiler's fused
@@ -731,9 +731,9 @@ function evalPyreonFast(src: string, file: string): Record<string, (arg: never) 
   const bindings = body.match(/^(?:const|function)\s+(\w+)/gm)?.map((m) => m.split(/\s+/)[1]) ?? []
   // eslint-disable-next-line no-new-func
   const fn = new Function(...names, `${body}\nreturn { ${bindings.join(', ')} }`)
-  // `h`/`_rp` come from @pyreon/core (the bailed-to-h() half); the rest from
+  // `h`/`_child`/`_rp` come from @pyreon/core (the bailed-to-h() half); the rest from
   // the SSR runtime. Same two modules a real build links against.
-  const core: Record<string, unknown> = { h, _rp }
+  const core: Record<string, unknown> = { h, _child, _rp }
   const values = names.map((n) => {
     const v = core[n] ?? (pyreonRuntime as Record<string, unknown>)[n]
     if (v === undefined) {

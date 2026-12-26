@@ -745,6 +745,11 @@ function meaningfulChildren(node: N): N[] {
   return jsxChildren(node).filter((c) => c.type !== 'JSXText' || cleanJsxText(c.value ?? c.raw ?? ''))
 }
 
+/** Is `child` all that JSX gives `parent` as children? A comment (`{/* … *\/}`) is not a child. */
+function isOnlyChild(child: N, parent: N): boolean {
+  return meaningfulChildren(parent).every((c) => c === child || c.expression?.type === 'JSXEmptyExpression')
+}
+
 /**
  * A collapsible call site found by {@link scanCollapsibleSites}.
  * `componentName` is the LOCAL JSX tag (post-import-alias) — it MUST be
@@ -1768,6 +1773,7 @@ export function transformJSX_JS(
   let needsRpdImport = false
   let needsPkImport = false
   let needsPpImport = false
+  let needsChildImport = false
   let needsFuseImport = false
   // `_slot` (`@pyreon/core`): the SSR emit's range for a fixed child the client
   // lowers to a `<!>` placeholder (see `ssrEnterElement`).
@@ -2139,11 +2145,11 @@ export function transformJSX_JS(
     return null
   }
 
-  function wrap(expr: N): void {
+  function wrap(expr: N, [before, after]: readonly [string, string] = ['', '']): void {
     const start = expr.start as number
     const end = expr.end as number
     if (containsJsx(expr)) {
-      wrapWalked(expr, '() => (', ')')
+      wrapWalked(expr, `${before}() => (`, `)${after}`)
       lens(start, end, 'reactive', 'live — re-evaluates whenever its signals change')
 
       return
@@ -2154,8 +2160,52 @@ export function transformJSX_JS(
     // the emitted text, which is exact: the leading token is `{` iff the
     // expression starts with an object literal (a leading `(` is user parens).
     const text = sliced.startsWith('{') ? `() => (${sliced})` : `() => ${sliced}`
-    replacements.push({ start, end, text })
+    replacements.push({ start, end, text: `${before}${text}${after}` })
     lens(start, end, 'reactive', 'live — re-evaluates whenever its signals change')
+  }
+
+  /**
+   * What goes around the accessor of a component's child: nothing, or `_child(…)`
+   * when it is the only child and can be a function. The component may call that
+   * function with arguments (`<Async>{props.children}</Async>`), and a bare
+   * accessor would drop them. Several children are a list, which nobody calls.
+   * Mirrored by `child_accessor` in `native/src/lib.rs`.
+   */
+  function childAccessor(child: N, parent: N, expr: N): readonly [string, string] {
+    if (!isComponentElement(parent) || !canBeFunction(expr) || !isOnlyChild(child, parent)) return ['', '']
+    needsChildImport = true
+
+    return ['_child(', ')']
+  }
+
+  /**
+   * Can the value be a function without a call that made it? A name, a member, a
+   * written function, or a condition with such a branch. A CALL is not one, on
+   * purpose: nearly every child that changes is a call that gives text
+   * (`{count()}`, `{t('title')}`), and each would carry the helper. A component
+   * hands on what a call returns with `children={render()}`. Mirrored by
+   * `can_be_function` in `native/src/lib.rs`.
+   */
+  function canBeFunction(node: N): boolean {
+    const n = unwrapTypeLayers(node)
+    switch (n.type) {
+      case 'Identifier':
+        // A signal's name is written as its call.
+        return n.name !== 'undefined' && !isSignalRead(n)
+      case 'MemberExpression':
+      case 'ArrowFunctionExpression':
+      case 'FunctionExpression':
+        return true
+      case 'ChainExpression':
+        return canBeFunction(n.expression)
+      case 'ConditionalExpression':
+        return canBeFunction(n.consequent) || canBeFunction(n.alternate)
+      case 'LogicalExpression':
+        // What `&&` gives from its left side is falsy, so it is no function.
+        return canBeFunction(n.right) || (n.operator !== '&&' && canBeFunction(n.left))
+      default:
+        return false
+    }
   }
 
   /**
@@ -4645,7 +4695,8 @@ export function transformJSX_JS(
           const end = expr.end as number
           const unwrapped = unwrapTypeLayers(expr)
           const sliced = sliceExpr(unwrapped)
-          replacements.push({ start, end, text: `() => ${sliced}` })
+          const [open, close] = childAccessor(node, parentJsx, expr)
+          replacements.push({ start, end, text: `${open}() => ${sliced}${close}` })
           lens(start, end, 'reactive', 'live — re-evaluates whenever its signals change')
 
           return
@@ -4679,7 +4730,7 @@ export function transformJSX_JS(
 
         return
       }
-      wrap(expr)
+      wrap(expr, parentJsx && childAccessor(node, parentJsx, expr))
       return
     }
     if (marks) {
@@ -6657,12 +6708,13 @@ export function transformJSX_JS(
     preamble = `import { ${ssrImports.join(', ')} } from "@pyreon/runtime-server";\n` + preamble
   }
 
-  if (needsRpImport || needsRpdImport || needsPkImport || needsPpImport || needsFuseImport || needsSlotImport || needsWrapSpreadImport || needsCxImportGlobal) {
+  if (needsRpImport || needsRpdImport || needsPkImport || needsPpImport || needsChildImport || needsFuseImport || needsSlotImport || needsWrapSpreadImport || needsCxImportGlobal) {
     const coreImports: string[] = []
     // Alias to an internal name — `cx` is a PUBLIC export users import
     // directly (e.g. a hand-written component that also uses `class={…}`),
     // so injecting a bare `cx` import would collide ("already declared").
     if (needsCxImportGlobal) coreImports.push('cx as _cx')
+    if (needsChildImport) coreImports.push('_child')
     if (needsFuseImport) coreImports.push('_fuse')
     if (needsPkImport) coreImports.push('_pk')
     if (needsPpImport) coreImports.push('_pp')
