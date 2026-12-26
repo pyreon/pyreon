@@ -16,6 +16,7 @@
 import { _t } from './tracking'
 import { batch } from './batch'
 import { _hasSubscribers, type Signal, signal } from './signal'
+import { _isUnsafeKey } from './unsafe-key'
 
 // WeakMap: raw object → its reactive proxy (ensures each raw object gets one proxy)
 const proxyCache = new WeakMap<object, object>()
@@ -315,14 +316,8 @@ function wrap(raw: object, shallow: boolean): object {
       writes++
       if (typeof key === 'symbol') return Reflect.set(raw, key, value)
 
-      // Defense-in-depth against prototype pollution: a bare
-      // `target.__proto__ = obj` here would mutate the store object's
-      // prototype rather than set a property. `reconcile()` already
-      // filters these, but the proxy is the public write surface
-      // (`store.__proto__ = …`, spread of untrusted data) so guard here
-      // too. Silently ignore — assigning these through a store is never
-      // a legitimate operation.
-      if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
+      // As in `reconcile`: these are no fields, so a write is ignored.
+      if (_isUnsafeKey(key)) {
         return true
       }
 
