@@ -49,6 +49,7 @@ In 0.60 the button kept the first handler it got, and never heard of `update`. I
 
 - a key or a type: `{props['data-id']}`, `{(props as CardProps).title}`
 - another name: `const p = props`, and then `{p.title}`
+- a `const` that only a callback reads: `const tag = props.tag`, and then `{items().filter((item) => item.tag === tag).length}`
 - a component inside a call: `const Card = withFrame((props) => <h2>{props.title}</h2>)`
 - a handler, as above
 
@@ -87,7 +88,7 @@ export function LivePrices() {
 }
 ```
 
-Somebody presses the button, leaves the page, and the answer comes after that. In 0.60 the connection opened anyway, and nothing was left to close it. Now a hook starts nothing once its component is gone: no socket, no recording, no speech, and the same for eight more. If something should go on, call its hook in your top component.
+Somebody presses the button, leaves the page, and the answer comes after that. In 0.60 the connection opened anyway, and nothing was left to close it. Now a hook starts nothing once its component is gone: no socket, no recording, no speech, and the same goes for eight more hooks. If something should go on, call its hook in your top component.
 
 ## A table you can type in
 
