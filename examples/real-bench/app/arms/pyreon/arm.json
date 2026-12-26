@@ -7,7 +7,7 @@
     "MCP get_pattern routing-setup / state-management / keyed-lists (packages/tools/mcp)"
   ],
   "packages": ["@pyreon/core", "@pyreon/reactivity", "@pyreon/runtime-dom", "@pyreon/router", "@pyreon/store", "@pyreon/vite-plugin", "vite"],
-  "router": "@pyreon/router, createRouter({ mode: 'history' }), RouterProvider + RouterView + RouterLink",
+  "router": "@pyreon/router, createRouter({ mode: 'history' }), RouterProvider + RouterView + Link",
   "state": "@pyreon/store defineStore: signals for products, filters, page and favourites; computeds for the filtered list, page rows, page count and summary",
   "codeSplitting": "none",
   "build": ["npm", "run", "build"],

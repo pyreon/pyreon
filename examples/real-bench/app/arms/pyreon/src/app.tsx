@@ -1,4 +1,4 @@
-import { createRouter, RouterLink, RouterProvider, RouterView } from '@pyreon/router'
+import { createRouter, Link, RouterProvider, RouterView } from '@pyreon/router'
 import { favouritesLabel } from './data'
 import { ProductDetail } from './detail'
 import { NewProduct } from './form'
@@ -22,12 +22,12 @@ export function App() {
     <RouterProvider router={router}>
       <header>
         <nav>
-          <RouterLink id="nav-products" to="/products">
+          <Link id="nav-products" to="/products">
             Products
-          </RouterLink>
-          <RouterLink id="nav-new" to="/products/new">
+          </Link>
+          <Link id="nav-new" to="/products/new">
             New product
-          </RouterLink>
+          </Link>
         </nav>
         <span id="fav-count">{favouritesLabel(catalog.favourites().size)}</span>
       </header>
