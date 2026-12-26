@@ -1,4 +1,5 @@
 import { computed, isServer, signal } from '@pyreon/reactivity'
+import { _writeHistory } from '@pyreon/reactivity/internal'
 import { cx, onMount } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
 import type { Heading } from '../types'
@@ -75,9 +76,7 @@ export function Toc(props: TocProps): VNodeChild {
     // Update history hash WITHOUT triggering the browser's native jump. Keep
     // the entry's state: it belongs to whoever created the entry (the
     // router's `__pyreonIdx` stamp), and `null` would erase it (#4388).
-    if (typeof history !== 'undefined' && history.replaceState) {
-      history.replaceState(history.state, '', `#${slug}`)
-    }
+    _writeHistory('replaceState', history.state, `#${slug}`)
   }
 
   // Internal scroll-spy state. Used only when no external `activeSlug`
