@@ -25,7 +25,7 @@ const shallowProxyCache = new WeakMap<object, object>()
 
 const IS_STORE = Symbol('pyreon.store')
 const IS_RAW = Symbol('pyreon.raw')
-// Read through a store proxy, returns its raw target (see `snapshot`).
+// Read through a store proxy, returns the raw object it stands for (see `snapshot`).
 const RAW_TARGET = Symbol('pyreon.rawTarget')
 
 /**
@@ -48,6 +48,7 @@ export function markRaw<T extends object>(value: T): T {
     configurable: true,
     writable: false,
   })
+
   return value
 }
 
@@ -116,6 +117,79 @@ export function shallowReactive<T extends object>(initial: T): T {
   return wrap(initial, true) as T
 }
 
+/**
+ * Whether the store can take whatever comes: not when its object is frozen, or takes no
+ * new keys. The proxy cannot say so itself (`standIn`).
+ */
+export function _isExtensible(store: object): boolean {
+  return Object.isExtensible((store as Record<symbol, object>)[RAW_TARGET] ?? store)
+}
+
+/**
+ * What the proxy of a frozen object stands on. A proxy may not return another value than
+ * a fixed property of its target holds, so on the frozen object it could not return a
+ * nested store. The traps ask `raw` for everything, so the target can be empty: wrapping
+ * an answer with 100,000 rows costs nothing.
+ */
+function standIn(raw: object): object {
+  const target: object = Array.isArray(raw) ? [] : Object.create(Object.getPrototypeOf(raw))
+  if (process.env.NODE_ENV !== 'production') {
+    // The console shows the target of a proxy, not what the traps say.
+    if (Array.isArray(raw)) return raw.slice()
+    for (const key of Reflect.ownKeys(raw)) {
+      Object.defineProperty(target, key, { ...Object.getOwnPropertyDescriptor(raw, key), configurable: true })
+    }
+  }
+
+  return target
+}
+
+/** The property that `key` names in `raw` or in what it inherits from. */
+function propertyOf(from: object | null, key: string): PropertyDescriptor | undefined {
+  for (let at = from; at !== null; at = Object.getPrototypeOf(at)) {
+    const property = Object.getOwnPropertyDescriptor(at, key)
+    if (property !== undefined) return property
+  }
+
+  return undefined
+}
+
+/** How often anything was written through a store. */
+let writes = 0
+/** Accessors that a store cannot stand in for (`runAccessor`). */
+const needItself = new WeakSet<Accessor>()
+
+type Accessor = (this: unknown, value?: unknown) => unknown
+
+/**
+ * Runs a getter or setter with the store as `this`, as a method runs, so that it reads
+ * and writes what others follow. A private field and a built-in object (a DOM node, a
+ * `URL`) are not to be had through a proxy: there it throws a TypeError, and runs on the
+ * object itself. Only when it has written nothing until then, or it would do so twice.
+ */
+function runAccessor(accessor: Accessor, raw: object, store: unknown, value?: unknown): unknown {
+  const before = writes
+  if (!needItself.has(accessor)) {
+    try {
+      return accessor.call(store, value)
+    } catch (error) {
+      if (!(error instanceof TypeError) || writes !== before) throw error
+    }
+  }
+  // Throws as well when the error is the program's own. Then the store is asked again next time.
+  const result = accessor.call(raw, value)
+  // Not for a built-in object, which has a tag of its own: nobody can change its class.
+  if (process.env.NODE_ENV !== 'production' && !needItself.has(accessor) && Object.prototype.toString.call(raw) === '[object Object]') {
+    // oxlint-disable-next-line no-console
+    console.warn(
+      `[Pyreon] \`${accessor.name}\` runs on the class instance itself, not on the store around it: it uses a private field or a built-in object, which a store cannot stand in for. What reads it is not updated when it changes. Use an ordinary field instead of the private one, or keep the instance out of the store with \`markRaw()\`.`,
+    )
+  }
+  needItself.add(accessor)
+
+  return result
+}
+
 /** So many signals a store object holds before it looks for ones that nobody needs. */
 const SWEEP_FLOOR = 64
 
@@ -151,47 +225,55 @@ function wrap(raw: object, shallow: boolean): object {
   const isArray = Array.isArray(raw)
   const lengthSig = isArray ? signal((raw as unknown[]).length) : null
   let sweepAt = SWEEP_FLOOR
-
-  function getOrCreateSignal(key: PropertyKey): Signal<unknown> {
-    // Single Map lookup (was has()+get()): `undefined` is never a stored value
-    // — every entry is a real Signal — so a missing key is unambiguous.
-    let sig = propSignals.get(key)
-    if (sig === undefined) {
-      // A key that is not there keeps its signal while somebody waits for it. Without
-      // this, a store that is asked for ever new ids would keep one for each of them.
-      // The bound doubles with what is left, so a new key pays a constant share.
-      if (propSignals.size >= sweepAt) {
-        for (const [name, old] of propSignals) if (!(name in raw) && !_hasSubscribers(old)) propSignals.delete(name)
-        sweepAt = Math.max(SWEEP_FLOOR, propSignals.size * 2)
-      }
-      sig = signal((raw as Record<PropertyKey, unknown>)[key])
-      propSignals.set(key, sig)
-    }
-    return sig
-  }
-
-  const proxy = new Proxy(raw, {
-    get(target, key) {
+  // Names that were read and are methods of the class: looked up once, not with each call.
+  let methods: Set<string> | undefined
+  const values = raw as Record<PropertyKey, unknown>
+  const proxy = new Proxy(shallow || Object.isExtensible(raw) ? raw : standIn(raw), {
+    get(target, key, receiver) {
       // Pass through the identity marker and non-string/number keys (symbols, etc.)
       if (key === IS_STORE) return true
-      if (typeof key === 'symbol') {
-        return key === RAW_TARGET ? target : (target as Record<symbol, unknown>)[key]
-      }
+      if (typeof key === 'symbol') return key === RAW_TARGET ? raw : values[key]
 
       // Array length — tracked via dedicated signal for push/pop/splice reactivity
       if (isArray && key === 'length') return lengthSig?.()
 
-      // A key that is not there: `undefined`, or a method of the prototype (forEach,
-      // map, push, …), which is returned untracked. With a signal the key was there
-      // before, or somebody waits for it. Without one it gets one when somebody
-      // follows this read: adding the property has to reach him. Nobody does: no
-      // signal, or probing a store for keys would fill it.
-      if (!Object.hasOwn(target, key) && !propSignals.has(key) && (_t.e === null || key in target)) {
-        return (target as Record<PropertyKey, unknown>)[key]
-      }
+      let sig = propSignals.get(key)
+      let value: unknown
+      if (sig === undefined) {
+        if (methods?.has(key)) return values[key]
+        const own = Object.getOwnPropertyDescriptor(raw, key)
+        // A key that is not there: `undefined`, or what the prototype has, a method
+        // (forEach, map, push, …) or a getter. When somebody follows this read of a key
+        // that is nowhere, it gets a signal: adding the property has to reach him.
+        // Nobody does: no signal, or probing a store for keys would fill it.
+        if (own === undefined && (_t.e === null || key in raw)) {
+          if (isArray) return values[key]
+          const inherited = propertyOf(Object.getPrototypeOf(raw), key)
+          if (inherited?.get !== undefined) return runAccessor(inherited.get, raw, receiver)
+          if (inherited !== undefined) (methods ??= new Set()).add(key)
 
-      // Track via per-property signal
-      const value = getOrCreateSignal(key)()
+          return inherited?.value
+        }
+        if (own?.get !== undefined) value = runAccessor(own.get, raw, receiver)
+        else if (own !== undefined && !own.writable) {
+          // A constant, or only a setter: there is nothing to follow. A proxy may not
+          // return another value than the one that is fixed for good in its target.
+          value = own.value
+          if (target === raw && !own.configurable) return value
+        } else {
+          // The first read. A key that is not there keeps its signal while somebody waits
+          // for it. Without this, a store that is asked for ever new ids would keep one
+          // for each of them. The bound doubles with what is left, so a new key pays a
+          // constant share.
+          if (propSignals.size >= sweepAt) {
+            for (const [name, old] of propSignals) if (!(name in raw) && !_hasSubscribers(old)) propSignals.delete(name)
+            sweepAt = Math.max(SWEEP_FLOOR, propSignals.size * 2)
+          }
+          sig = signal(own?.value)
+          propSignals.set(key, sig)
+        }
+      }
+      if (sig !== undefined) value = sig()
 
       // Deep reactivity: wrap nested objects/arrays transparently. Shallow
       // mode skips this — nested objects are returned raw so consumers can
@@ -205,9 +287,10 @@ function wrap(raw: object, shallow: boolean): object {
 
     // One write tells each reader once: where two signals change, it batches.
     // pyreon-lint-disable-next-line pyreon/no-unbatched-updates
-    set(target, key, value) {
+    set(_, key, value, receiver) {
+      writes++
       if (typeof key === 'symbol') {
-        ;(target as Record<symbol, unknown>)[key] = value
+        values[key] = value
         return true
       }
 
@@ -222,8 +305,18 @@ function wrap(raw: object, shallow: boolean): object {
         return true
       }
 
-      const prevLength = isArray ? (target as unknown[]).length : 0
-      ;(target as Record<PropertyKey, unknown>)[key] = value
+      // A key without a signal gets it with its first read. It may be a setter.
+      const existing = propSignals.get(key)
+      const setter = isArray || existing !== undefined ? undefined : propertyOf(raw, key)?.set
+      if (setter !== undefined) {
+        batch(() => runAccessor(setter, raw, receiver, value))
+
+        return true
+      }
+
+      methods?.delete(key)
+      const prevLength = isArray ? raw.length : 0
+      values[key] = value
 
       // Array length set directly (e.g. arr.length = 0)
       if (isArray && key === 'length') {
@@ -245,10 +338,8 @@ function wrap(raw: object, shallow: boolean): object {
         return true
       }
 
-      // A key without a signal gets it with its first read.
-      const existing = propSignals.get(key)
       // An array that grew (push, splice, an index past the end).
-      const length = isArray ? (target as unknown[]).length : 0
+      const length = isArray ? raw.length : 0
       if (length === prevLength) existing?.set(value)
       else if (existing === undefined) lengthSig?.set(length)
       // Somebody waits for this entry: he may read the length as well.
@@ -262,32 +353,52 @@ function wrap(raw: object, shallow: boolean): object {
       return true
     },
 
-    deleteProperty(target, key) {
-      delete (target as Record<PropertyKey, unknown>)[key]
+    deleteProperty(_, key) {
+      writes++
+      delete values[key]
       // Its readers get `undefined`, and the signal stays: they still follow it when
       // the key is set again. Once nobody does, `sweep` takes it.
       if (typeof key !== 'symbol') {
         // Single lookup (was has()+get()) — same invariant as the get/set traps.
         propSignals.get(key)?.set(undefined)
       }
-      if (isArray) lengthSig?.set((target as unknown[]).length)
+      if (isArray) lengthSig?.set(raw.length)
+
       return true
     },
 
-    has(target, key) {
-      return Reflect.has(target, key)
+    // `Object.freeze(store)` comes here with every key.
+    defineProperty(_, key, property) {
+      writes++
+      const sig = propSignals.get(key)
+      const done = Reflect.defineProperty(raw, key, property)
+      // Fixed, or a getter: the next read asks again what the key is. The readers of a key
+      // that became a getter read it anew, also when it gives the value they have.
+      if (!Object.getOwnPropertyDescriptor(raw, key)?.writable) propSignals.delete(key)
+      if (done) sig?.set(property.get ?? values[key])
+
+      return done
     },
 
-    ownKeys(target) {
-      return Reflect.ownKeys(target)
-    },
+    // A stand-in stays open: it could not list the keys of `raw` any more.
+    preventExtensions: (target) => target === raw && Reflect.preventExtensions(raw),
+
+    has: (_, key) => key in raw,
+
+    ownKeys: () => Reflect.ownKeys(raw),
 
     getOwnPropertyDescriptor(target, key) {
-      return Reflect.getOwnPropertyDescriptor(target, key)
+      const own = Object.getOwnPropertyDescriptor(raw, key)
+      // A proxy may not call fixed what its target does not have. The `length` of an
+      // array is always there, and may only be called writable.
+      if (own !== undefined && target !== raw) own[isArray && key === 'length' ? 'writable' : 'configurable'] = true
+
+      return own
     },
   })
 
   cache.set(raw, proxy)
+
   return proxy
 }
 
@@ -327,6 +438,7 @@ function copyPlain(value: unknown, seen: Map<object, unknown>): unknown {
     const out: unknown[] = []
     seen.set(raw, out)
     for (let i = 0; i < raw.length; i++) out.push(copyPlain(raw[i], seen))
+
     return out
   }
   const out: Record<string, unknown> = proto === null ? Object.create(null) : {}
@@ -337,5 +449,6 @@ function copyPlain(value: unknown, seen: Map<object, unknown>): unknown {
     // prototype instead of a property.
     if (key !== '__proto__') out[key] = copyPlain((raw as Record<string, unknown>)[key], seen)
   }
+
   return out
 }

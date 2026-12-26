@@ -8,7 +8,7 @@ import {
   Suspense,
   useContext,
 } from '@pyreon/core'
-import { signal } from '@pyreon/reactivity'
+import { computed, createStore, signal } from '@pyreon/reactivity'
 import { renderToStream, renderToString, runWithRequestContext } from '../index'
 
 async function collectStream(stream: ReadableStream<Uint8Array<ArrayBuffer>>): Promise<string> {
@@ -36,6 +36,23 @@ describe('SSR integration — renderToString', () => {
     const Counter = () => h('span', null, () => count())
     const html = await renderToString(h(Counter, null))
     expect(html).toBe('<span>42</span>')
+  })
+
+  test('the getter of a store and its frozen part are in the HTML, each render with its own', async () => {
+    const Cart = (props: { price: number }) => {
+      const cart = createStore({
+        config: Object.freeze({ shop: { name: 'Pyreon' } }),
+        items: [{ price: props.price }],
+        get sum(): number { return this.items.reduce((all, item) => all + item.price, 0) },
+        get text(): string { return `${this.config.shop.name}: ${this.sum}` },
+      })
+      cart.items.push({ price: 1 })
+      const twice = computed(() => cart.sum * 2)
+
+      return h('p', { title: () => cart.text }, () => cart.sum, ' ', () => twice())
+    }
+    const pages = await Promise.all([2, 4].map((price) => renderToString(h(Cart, { price }))))
+    expect(pages.map((html) => html.replace(/<!--.*?-->/g, ''))).toEqual(['<p title="Pyreon: 3">3 6</p>', '<p title="Pyreon: 5">5 10</p>'])
   })
 
   test('nested components render correct nesting in output', async () => {

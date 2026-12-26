@@ -21,8 +21,8 @@
  * JSX in either side is one value: it is replaced, never diffed into.
  */
 
-import { _isMergeable } from './mergeable'
-import { isStore } from './store'
+import { _isMergeable, _isPlainRecord } from './mergeable'
+import { _isExtensible, isStore } from './store'
 
 type AnyObject = Record<PropertyKey, unknown>
 
@@ -60,7 +60,8 @@ function _reconcileInner(source: object, target: object, seen: WeakSet<object>):
 
 /**
  * Whether both are objects to walk in parallel. What is no store is replaced: nobody
- * hears a change in a row of a `shallowReactive` list, in a `Date` or in a `Map`.
+ * hears a change in a row of a `shallowReactive` list, in a `Date` or in a `Map`. So is
+ * what cannot take the change: a frozen object, or one that takes no new keys.
  */
 function canDiff(sv: unknown, tv: unknown): boolean {
   return (
@@ -70,8 +71,18 @@ function canDiff(sv: unknown, tv: unknown): boolean {
     typeof tv === 'object' &&
     _isMergeable(sv) &&
     _isMergeable(tv) &&
-    isStore(tv)
+    isStore(tv) &&
+    _isExtensible(tv)
   )
+}
+
+/** Frozen data could not take the next change, so the store gets a copy of it. */
+function unfrozen(value: unknown, seen: WeakSet<object>): unknown {
+  if (Object.isExtensible(value) || !(Array.isArray(value) || _isPlainRecord(value)) || seen.has(value)) return value
+  const copy = Array.isArray(value) ? [] : {}
+  _reconcileInner(value, copy, seen)
+
+  return copy
 }
 
 function _reconcileArray(source: unknown[], target: unknown[], seen: WeakSet<object>): void {
@@ -88,7 +99,7 @@ function _reconcileArray(source: unknown[], target: unknown[], seen: WeakSet<obj
       _reconcileInner(sv as object, tv as object, seen)
     } else {
       // Scalar, new entry, or an object that is no store — write directly (signal will skip if equal via Object.is)
-      ;(target as unknown[])[i] = sv
+      ;(target as unknown[])[i] = unfrozen(sv, seen)
     }
   }
 
@@ -96,6 +107,13 @@ function _reconcileArray(source: unknown[], target: unknown[], seen: WeakSet<obj
   if (targetLen > sourceLen) {
     target.length = sourceLen
   }
+}
+
+/** Whether `key` is a getter of the store and nothing else: the store makes that value itself. */
+function isDerived(target: AnyObject, key: string): boolean {
+  const own = Object.getOwnPropertyDescriptor(target, key)
+
+  return own?.get !== undefined && own.set === undefined
 }
 
 function _reconcileObject(source: AnyObject, target: AnyObject, seen: WeakSet<object>): void {
@@ -110,10 +128,9 @@ function _reconcileObject(source: AnyObject, target: AnyObject, seen: WeakSet<ob
     if (canDiff(sv, tv)) {
       // Both objects — recurse into the store node
       _reconcileInner(sv as object, tv as object, seen)
-    } else {
-      // Scalar, JSX, or a raw object that is not proxied yet: assign (store
-      // proxy's set trap skips if Object.is equal)
-      target[key] = sv
+    } else if ((!Object.is(sv, tv) || sv === undefined) && !isDerived(target, key)) {
+      // Scalar, JSX, or a raw object that is not proxied yet: assign
+      target[key] = unfrozen(sv, seen)
     }
 
     targetKeys.delete(key)
@@ -121,7 +138,7 @@ function _reconcileObject(source: AnyObject, target: AnyObject, seen: WeakSet<ob
 
   // Remove keys that no longer exist in source
   for (const key of targetKeys) {
-    if (DANGEROUS_KEYS.has(key)) continue
+    if (DANGEROUS_KEYS.has(key) || Object.getOwnPropertyDescriptor(target, key)?.get) continue
     delete target[key]
   }
 }

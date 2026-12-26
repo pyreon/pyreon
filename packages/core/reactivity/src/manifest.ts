@@ -488,7 +488,7 @@ label.listen(() => console.log('changed'))`,
       kind: 'function',
       signature: '<T extends object>(initial: T) => T',
       summary:
-        'Create a deeply reactive proxy-based object. Mutations at any depth trigger fine-grained updates — `store.todos[0].done = true` only re-runs effects that read `store.todos[0].done`, not effects that read `store.todos.length` or other items. No immer, no spread-copy, no `produce()` — just mutate. Works with nested plain objects and arrays. A value that is a store already comes back as it is, so `createStore({ ...store, n: 1 })` shares the nested objects of `store`, as a spread of a plain object does. Built-in types with internal slots (`Map`, `Set`, `WeakMap`, `WeakSet`, `Date`, `RegExp`, `Promise`, `Error`) are returned raw and are NOT deeply reactive — they fail the Proxy internal-slot check on every method call. Replace the whole field (`store.users = new Map(store.users)`) to trigger reactivity for these.',
+        'Create a deeply reactive proxy-based object. Mutations at any depth trigger fine-grained updates — `store.todos[0].done = true` only re-runs effects that read `store.todos[0].done`, not effects that read `store.todos.length` or other items. No immer, no spread-copy, no `produce()` — just mutate. Works with nested plain objects and arrays, also with frozen ones: what is nested in them is followed, and a write to the frozen object itself throws a `TypeError`. A getter (`get total() { return this.items.length }`, in the object or in its class) follows what it reads, and a setter tells the readers of what it writes. A value that is a store already comes back as it is, so `createStore({ ...store, n: 1 })` shares the nested objects of `store`, as a spread of a plain object does. Built-in types with internal slots (`Map`, `Set`, `WeakMap`, `WeakSet`, `Date`, `RegExp`, `Promise`, `Error`) are returned raw and are NOT deeply reactive — they fail the Proxy internal-slot check on every method call. Replace the whole field (`store.users = new Map(store.users)`) to trigger reactivity for these.',
       example: `const store = createStore({
   todos: [{ text: 'Learn Pyreon', done: false }],
   filter: 'all',
@@ -499,6 +499,7 @@ store.todos.push({ text: 'Build app', done: false })  // array methods work`,
         'Replacing the entire store object — `store = { ... }` replaces the variable, not the proxy. Mutate properties instead: `store.filter = "active"`',
         'Destructuring store properties at setup — `const { filter } = store` captures the value once, losing reactivity. Read `store.filter` inside reactive scopes',
         'Using `createStore` for simple scalar state — use `signal()` for primitives; `createStore` adds proxy overhead that only pays off for nested objects',
+        'A class with a private field (`#count`) in a store — a getter that reads it runs on the instance and is not followed (a warning in development names it), and a method that uses it throws. Use an ordinary field, or keep the instance out with `markRaw(instance)`',
         "Expecting fine-grained reactivity inside Map/Set/Date/RegExp/Promise — these are returned raw because Proxy can't intercept methods that rely on internal slots. Mutating the raw instance (`store.users.set(...)`) does NOT notify subscribers. Replace the whole field (`store.users = new Map(store.users)`) to trigger reactivity",
       ],
       seeAlso: ['signal'],
@@ -537,7 +538,7 @@ user.dispose()           // stop tracking, discard in-flight response`,
       kind: 'function',
       signature: '<T extends object>(source: T, target: T) => void',
       summary:
-        'Surgically diff a new value into an existing `createStore` proxy. Walks both trees in parallel and only calls `.set()` on signals whose value actually changed — unchanged subtrees do NOT re-run their effects. Ideal for applying API responses to a long-lived store: only the truly-changed fields trigger updates, even if you receive a fully-replacement payload from the server. Arrays reconcile by index; excess elements are removed.',
+        'Surgically diff a new value into an existing `createStore` proxy. Walks both trees in parallel and only calls `.set()` on signals whose value actually changed — unchanged subtrees do NOT re-run their effects. Ideal for applying API responses to a long-lived store: only the truly-changed fields trigger updates, even if you receive a fully-replacement payload from the server. Arrays reconcile by index; excess elements are removed. Frozen plain objects and arrays in the new value are copied, so that the next one can be compared with them, and a property of the store that has only a getter is left alone.',
       example: `const state = createStore({ user: { name: 'Alice', age: 30 }, items: [] })
 
 // API response arrives — pure replacement payload:
