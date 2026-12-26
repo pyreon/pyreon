@@ -171,7 +171,7 @@
   },
   {
    "title": "Budget about 60 KB gzipped",
-   "text": "Yjs, `y-indexeddb`, `y-protocols` and the WebSocket client come with the `/yjs` entry. It stays out of apps that never import it."
+   "text": "Yjs, `y-protocols` and the WebSocket client come with the `/yjs` entry. It stays out of apps that never import it."
   },
   {
    "title": "Write your `authorize` hook",
@@ -299,7 +299,7 @@
    "path": "BENCHMARKS.md §11 sync (overnight)"
   },
   {
-   "claim": "yjs, y-indexeddb, y-protocols are dependencies (no separate install)",
+   "claim": "yjs, y-protocols are dependencies (no separate install)",
    "path": "packages/fundamentals/sync/package.json dependencies"
   },
   {

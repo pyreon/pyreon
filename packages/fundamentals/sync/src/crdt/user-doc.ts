@@ -4,7 +4,7 @@
  * to it ends, and then it starts over, empty: deleting its content instead
  * would be an edit, which the next connection would send to every peer.
  */
-import { _claimUserData, _holdsInstance, _localStorage, _userStamp, type Holder } from '@pyreon/reactivity/internal'
+import { _claimUserData, _holdsInstance, _localStorage, _noteName, _userStamp, type Holder } from '@pyreon/reactivity/internal'
 
 const nothing = (): void => {}
 
@@ -74,4 +74,15 @@ export function databaseFor(doc: UserDoc, name: string): string | null {
   if (own !== name) indexedDB.deleteDatabase(name)
 
   return own
+}
+
+/**
+ * Whether the database {@link databaseFor} named may be made again after it was
+ * deleted. Its note stands until a sign-out on any page, or until the storage is
+ * cleared, which an app may do right after one.
+ */
+export function isStillNoted(doc: UserDoc, own: string): boolean {
+  const local = _localStorage()
+
+  return doc.perUser === false || local === null || local.getItem(_noteName(['db', own])) === _userStamp(local)
 }
