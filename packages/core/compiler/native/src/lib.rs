@@ -2261,18 +2261,8 @@ fn collect_statement_binding<'a, 'b>(stmt: &'b Statement<'a>, out: &mut Vec<Func
     }
 }
 
-/// Find declarations/params in a function that shadow signal names — a
-/// same-named re-declaration that is ITSELF `signal(...)` is not a shadow.
-/// Mirrors JS `findShadowingNames`.
-fn find_shadowing_names(node: &oxc_ast::ast::Function, ctx: &Ctx) -> Vec<String> {
-    shadowing_signal_names(collect_function_bindings(&node.params, node.body.as_deref()), ctx)
-}
-
-/// Arrow function variant of find_shadowing_names.
-fn find_shadowing_names_arrow(node: &ArrowFunctionExpression, ctx: &Ctx) -> Vec<String> {
-    shadowing_signal_names(collect_function_bindings(&node.params, node.get_function_body()), ctx)
-}
-
+/// The bindings that shadow a signal of their name. A name declared again as
+/// `signal(...)` is a signal itself. Mirrors JS `scopeBoundSignals`.
 fn shadowing_signal_names(bindings: Vec<FunctionBinding>, ctx: &Ctx) -> Vec<String> {
     let mut shadows = Vec::new();
     for b in bindings {
@@ -2442,9 +2432,9 @@ fn maybe_register_jsx_fn_decl(func: &oxc_ast::ast::Function, ctx: &mut Ctx) {
     }
 }
 
-/// `find_shadowing_names` applied to `jsx_fn_vars` — a same-named re-decl
-/// that is ITSELF a JSX-returning fn is not a shadow (mirrors the
-/// `is_signal_call_expr` carve-out). Mirrors JS `findShadowingJsxFnNames` (PZ-02).
+/// Find declarations/params in a function that shadow JSX-returning fn names —
+/// a same-named re-decl that is ITSELF a JSX-returning fn is not a shadow, like
+/// a signal in `shadowing_signal_names`. Mirrors JS `findShadowingJsxFnNames` (PZ-02).
 fn find_shadowing_jsx_fn_names(node: &oxc_ast::ast::Function, ctx: &Ctx) -> Vec<String> {
     shadowing_jsx_fn_names(collect_function_bindings(&node.params, node.body.as_deref()), ctx)
 }
@@ -3402,8 +3392,8 @@ fn resolve_expr_with_props(expr: &Expression, ctx: &mut Ctx) -> String {
         let mut signals = Vec::new();
         collect_signal_idents(expr, ctx, &mut signals, span.start, span.end, &mut Vec::new());
         for (start, end) in signals {
-            let suffix = signal_edit_suffix(&ctx.source, start, end);
-            edits.push((start, end, format!("{}{}", &ctx.source[start as usize..end as usize], suffix)));
+            let (before, after) = signal_edit(&ctx.source, start, end);
+            edits.push((start, end, format!("{before}{}{after}", &ctx.source[start as usize..end as usize])));
         }
     }
     splice_source(&ctx.source, span, edits)
@@ -4070,8 +4060,11 @@ fn auto_call_signals(text: &str, expr: &Expression, ctx: &Ctx) -> String {
     let mut result = String::new();
     let mut last = base;
     for &(start, end) in &idents {
-        result.push_str(&ctx.source[last as usize..end as usize]);
-        result.push_str(&signal_edit_suffix(&ctx.source, start, end));
+        let (before, after) = signal_edit(&ctx.source, start, end);
+        result.push_str(&ctx.source[last as usize..start as usize]);
+        result.push_str(before);
+        result.push_str(&ctx.source[start as usize..end as usize]);
+        result.push_str(&after);
         last = end;
     }
     result.push_str(&ctx.source[last as usize..end_offset as usize]);
@@ -4215,9 +4208,10 @@ fn collect_signal_body_idents(
     shadows.truncate(mark);
 }
 
-fn push_signal_body_shadows(body: &[Statement], ctx: &Ctx, shadows: &mut Vec<String>) {
+/// What the statements of one block declare in it, with the values.
+fn block_bindings<'b, 'a: 'b>(stmts: impl IntoIterator<Item = &'b Statement<'a>>) -> Vec<FunctionBinding<'a, 'b>> {
     let mut bindings = Vec::new();
-    for stmt in body {
+    for stmt in stmts {
         match stmt {
             Statement::VariableDeclaration(decl) => {
                 collect_variable_declaration(decl, &mut bindings)
@@ -4228,7 +4222,11 @@ fn push_signal_body_shadows(body: &[Statement], ctx: &Ctx, shadows: &mut Vec<Str
             _ => {}
         }
     }
-    for name in shadowing_signal_names(bindings, ctx) {
+    bindings
+}
+
+fn push_signal_body_shadows(body: &[Statement], ctx: &Ctx, shadows: &mut Vec<String>) {
+    for name in shadowing_signal_names(block_bindings(body), ctx) {
         if !shadows.contains(&name) {
             shadows.push(name);
         }
@@ -4775,8 +4773,7 @@ fn collect_signal_callee_idents(
 }
 
 /// Statement walker for function bodies reached inside a sliced expression.
-/// Mirrors the JS generic child walk over statements; block-level shadow
-/// names are installed by the enclosing function via `find_shadowing_names*`.
+/// Mirrors the JS generic child walk over statements.
 fn collect_signal_idents_stmt(
     stmt: &Statement,
     ctx: &Ctx,
@@ -5009,7 +5006,7 @@ fn is_signal_method_ref(m: &StaticMemberExpression, ctx: &Ctx, shadows: &[String
 }
 
 /// Record a `sig.<method>` reference over the WHOLE member — from the signal
-/// identifier to the end of the property — so `signal_edit_suffix` binds it.
+/// identifier to the end of the property — so `signal_edit` binds it.
 fn push_signal_method_ref(m: &StaticMemberExpression, out: &mut Vec<(u32, u32)>, range_start: u32, range_end: u32) {
     let mut cur = &m.object;
     loop {
@@ -5029,13 +5026,14 @@ fn push_signal_method_ref(m: &StaticMemberExpression, out: &mut Vec<(u32, u32)>,
     }
 }
 
-/// The text an auto-call edit appends at the end of its range: `()` for a
-/// signal read, `.bind(sig)` for a signal-method reference (recorded over the
-/// whole member, so its range is longer than the identifier it starts with).
-/// Signal methods read `this`; a bound reference survives being called
-/// detached (`ref`, `on*`, a callback prop). Mirrors `signalEditSuffix` in
-/// src/jsx.ts (#4356).
-fn signal_edit_suffix(source: &str, start: u32, end: u32) -> String {
+/// The text an auto-call edit puts before and after its range: `()` for a
+/// signal read, in parentheses after `new`, which would take that call for its
+/// own (`new kinds.Row()` is `new (kinds()).Row()`); `.bind(sig)` for a
+/// signal-method reference (recorded over the whole member, so its range is
+/// longer than the identifier it starts with). Signal methods read `this`; a
+/// bound reference survives being called detached (`ref`, `on*`, a callback
+/// prop). Mirrors `signalEdit` in src/jsx.ts (#4356).
+fn signal_edit(source: &str, start: u32, end: u32) -> (&'static str, String) {
     let text = &source[start as usize..end as usize];
     let name_len = text
         .char_indices()
@@ -5043,11 +5041,18 @@ fn signal_edit_suffix(source: &str, start: u32, end: u32) -> String {
         // `.` / `?.` / `)` / `!` / a comment or whitespace before `as`.
         .find(|&(_, c)| matches!(c, '.' | '?' | ')' | '!' | '/') || c.is_whitespace())
         .map_or(text.len(), |(i, _)| i);
-    if name_len == text.len() {
-        "()".to_string()
-    } else {
-        format!(".bind({})", &text[..name_len])
+    if name_len != text.len() {
+        return ("", format!(".bind({})", &text[..name_len]));
     }
+    let head = &source[..start as usize];
+    let word = head.trim_end();
+    let after_new = word.len() < head.len()
+        && word.strip_suffix("new").is_some_and(|rest| {
+            // In `o.new` it is a name. The last dot of a spread is none of a member.
+            rest.ends_with("...")
+                || rest.chars().next_back().is_some_and(|c| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '$' | '.')))
+        });
+    if after_new { ("(", "())".to_string()) } else { ("", "()".to_string()) }
 }
 
 fn is_bare_active_signal(expr: &Expression, ctx: &Ctx, shadows: &[String]) -> bool {
@@ -5277,16 +5282,44 @@ fn walk_block_stmts(stmts: &[Statement], ctx: &mut Ctx) {
     // re-registered at its own declaration if it is itself prop-derived.
     let mut names = Vec::new();
     block_decl_names(stmts, &mut names);
-    pd_hide(ctx, &names);
+    hide_declared(ctx, &names, || block_bindings(stmts));
     for stmt in stmts {
         walk_statement(stmt, ctx);
     }
     pop_prop_derived_scope(ctx, mark);
 }
 
-/// Hide each named alias for the current lexical scope (un-done by
+/// Hide each named alias and signal for the current lexical scope (un-done by
 /// `pop_prop_derived_scope`). Mirrors JS `enterPropDerivedScope`.
 fn pd_hide(ctx: &mut Ctx, names: &[String]) {
+    hide_aliases(ctx, names);
+    let signals = names.iter().filter(|n| is_active_signal(n, ctx)).cloned().collect();
+    hide_signals(ctx, signals);
+}
+
+/// `pd_hide` for names that declarations give: one that is declared as a signal
+/// again stays a signal. `bindings` is asked only when a name is one.
+fn hide_declared<'b, 'a: 'b>(
+    ctx: &mut Ctx,
+    names: &[String],
+    bindings: impl FnOnce() -> Vec<FunctionBinding<'a, 'b>>,
+) {
+    hide_aliases(ctx, names);
+    if names.iter().any(|n| is_active_signal(n, ctx)) {
+        let signals = shadowing_signal_names(bindings(), ctx);
+        hide_signals(ctx, signals);
+    }
+}
+
+fn hide_signals(ctx: &mut Ctx, names: Vec<String>) {
+    for name in names {
+        if ctx.shadowed_signals.insert(name.clone()) {
+            ctx.prop_derived_log.push(ScopeLog::Hidden(name));
+        }
+    }
+}
+
+fn hide_aliases(ctx: &mut Ctx, names: &[String]) {
     for name in names {
         if let Some(prev) = ctx.prop_derived_vars.remove(name.as_str()) {
             ctx.prop_derived_log.push(ScopeLog::Alias(name.clone(), Some(prev)));
@@ -5344,6 +5377,10 @@ enum ScopeLog {
     Fold(String),
     /// A newly-registered signal / selector variable; undo removes it.
     Signal(String),
+    /// A signal that another binding of its name hides, and one declared again
+    /// under such a name (`shadowed_signals`); undo restores it.
+    Hidden(String),
+    Shown(String),
     Selector(String),
     /// A change to `prop_derived_fn_inits` membership; carries the PREVIOUS
     /// membership so undo restores it (a nested shadow must not leak outward).
@@ -5396,7 +5433,7 @@ fn walk_fn_body(own: Option<&BindingIdentifier>, params: &FormalParameters, stmt
     let mark = ctx.prop_derived_log.len();
     pd_hide(ctx, &function_names(own, params));
     walk_params(params, ctx);
-    if !ctx.prop_derived_vars.is_empty() {
+    if !ctx.prop_derived_vars.is_empty() || !ctx.signal_vars.is_empty() {
         pd_hide(ctx, &collect_hoisted_var_names(stmts));
     }
     walk_block_stmts(stmts, ctx);
@@ -5414,6 +5451,12 @@ fn pop_prop_derived_scope(ctx: &mut Ctx, mark: usize) {
             }
             ScopeLog::Signal(name) => {
                 ctx.signal_vars.remove(name.as_str());
+            }
+            ScopeLog::Hidden(name) => {
+                ctx.shadowed_signals.remove(name.as_str());
+            }
+            ScopeLog::Shown(name) => {
+                ctx.shadowed_signals.insert(name);
             }
             ScopeLog::Selector(name) => {
                 ctx.selector_vars.remove(name.as_str());
@@ -5593,7 +5636,11 @@ fn walk_statement_inner(stmt: &Statement, ctx: &mut Ctx) {
         // A for-head's declarations shadow for the whole loop (head included).
         Statement::ForStatement(for_stmt) => {
             if let Some(ForStatementInit::VariableDeclaration(d)) = &for_stmt.init {
-                pd_hide(ctx, &declared_names(d));
+                hide_declared(ctx, &declared_names(d), || {
+                    let mut bindings = Vec::new();
+                    collect_variable_declaration(d, &mut bindings);
+                    bindings
+                });
             }
             walk_statement_children(stmt, ctx);
         }
@@ -5612,7 +5659,7 @@ fn walk_statement_inner(stmt: &Statement, ctx: &mut Ctx) {
             for case in &s.cases {
                 block_decl_names(&case.consequent, &mut names);
             }
-            pd_hide(ctx, &names);
+            hide_declared(ctx, &names, || block_bindings(s.cases.iter().flat_map(|case| &case.consequent)));
             for case in &s.cases {
                 if let Some(test) = &case.test {
                     walk_expression(test, ctx);
@@ -5632,9 +5679,14 @@ fn walk_statement_inner(stmt: &Statement, ctx: &mut Ctx) {
 /// Expression walker. A function expression is a scope boundary for the
 /// `props_names` / alias registries (its component-props registration must not
 /// outlive it — see `ScopeLog`).
+///
+/// JSX in an expression is no direct child of the element around it, whatever holds
+/// the expression (`{…}`, `{...…}`, an attribute): what replaces it gets no braces.
 fn walk_expression(expr: &Expression, ctx: &mut Ctx) {
     let mark = ctx.prop_derived_log.len();
+    let parent_is_jsx = std::mem::replace(&mut ctx.parent_is_jsx, false);
     walk_expression_inner(expr, ctx);
+    ctx.parent_is_jsx = parent_is_jsx;
     pop_prop_derived_scope(ctx, mark);
 }
 
@@ -5697,14 +5749,6 @@ fn walk_arrow(arrow: &ArrowFunctionExpression, ctx: &mut Ctx) {
     if !is_jsx_child_cb && !is_callback_arg && maybe_register_component_props_arrow(arrow, ctx) {
         ctx.component = is_component.then_some(arrow.span);
     }
-    let old = ctx.parent_is_jsx;
-    ctx.parent_is_jsx = false;
-    // Track signal name shadowing for scope awareness
-    let shadows = if !ctx.signal_vars.is_empty() {
-        let s = find_shadowing_names_arrow(arrow, ctx);
-        for name in &s { ctx.shadowed_signals.insert(name.clone()); }
-        s
-    } else { vec![] };
     let jsx_fn_shadows = if !ctx.jsx_fn_vars.is_empty() {
         let s = find_shadowing_jsx_fn_names_arrow(arrow, ctx);
         for name in &s { ctx.shadowed_jsx_fns.insert(name.clone()); }
@@ -5714,9 +5758,7 @@ fn walk_arrow(arrow: &ArrowFunctionExpression, ctx: &mut Ctx) {
     walk_arrow_body(arrow, ctx);
     ctx.callback_depth = outer_depth;
     ctx.component = outer_component;
-    for name in &shadows { ctx.shadowed_signals.remove(name); }
     for name in &jsx_fn_shadows { ctx.shadowed_jsx_fns.remove(name); }
-    ctx.parent_is_jsx = old;
     pop_prop_derived_scope(ctx, mark);
 }
 
@@ -5752,11 +5794,6 @@ fn walk_function_decl(func: &Function, ctx: &mut Ctx) {
         ctx.component = is_component.then_some(func.span);
     }
     maybe_register_jsx_fn_decl(func, ctx);
-    let shadows = if !ctx.signal_vars.is_empty() {
-        let s = find_shadowing_names(func, ctx);
-        for name in &s { ctx.shadowed_signals.insert(name.clone()); }
-        s
-    } else { vec![] };
     let jsx_fn_shadows = if !ctx.jsx_fn_vars.is_empty() {
         let s = find_shadowing_jsx_fn_names(func, ctx);
         for name in &s { ctx.shadowed_jsx_fns.insert(name.clone()); }
@@ -5766,7 +5803,6 @@ fn walk_function_decl(func: &Function, ctx: &mut Ctx) {
     walk_fn_body(func.id.as_ref(), &func.params, func.body.as_ref().map_or(&[][..], |b| &b.statements), ctx);
     ctx.callback_depth = outer_depth;
     ctx.component = outer_component;
-    for name in &shadows { ctx.shadowed_signals.remove(name); }
     for name in &jsx_fn_shadows { ctx.shadowed_jsx_fns.remove(name); }
 }
 
@@ -5788,13 +5824,6 @@ fn walk_function_expr(func: &Function, ctx: &mut Ctx) {
     if !is_jsx_child_cb && !is_callback_arg && maybe_register_component_props_fn(func, ctx) {
         ctx.component = is_component.then_some(func.span);
     }
-    let old = ctx.parent_is_jsx;
-    ctx.parent_is_jsx = false;
-    let shadows = if !ctx.signal_vars.is_empty() {
-        let s = find_shadowing_names(func, ctx);
-        for name in &s { ctx.shadowed_signals.insert(name.clone()); }
-        s
-    } else { vec![] };
     let jsx_fn_shadows = if !ctx.jsx_fn_vars.is_empty() {
         let s = find_shadowing_jsx_fn_names(func, ctx);
         for name in &s { ctx.shadowed_jsx_fns.insert(name.clone()); }
@@ -5804,9 +5833,7 @@ fn walk_function_expr(func: &Function, ctx: &mut Ctx) {
     walk_fn_body(func.id.as_ref(), &func.params, func.body.as_ref().map_or(&[][..], |b| &b.statements), ctx);
     ctx.callback_depth = outer_depth;
     ctx.component = outer_component;
-    for name in &shadows { ctx.shadowed_signals.remove(name); }
     for name in &jsx_fn_shadows { ctx.shadowed_jsx_fns.remove(name); }
-    ctx.parent_is_jsx = old;
 }
 
 /// A component by what stands around it: `export default (props) => …`,
@@ -5928,15 +5955,13 @@ fn in_callback_scope<T>(
 ) -> T {
     let mark = ctx.prop_derived_log.len();
     pd_hide(ctx, &function_names(None, &cb.params));
-    let shadows =
-        if !ctx.signal_vars.is_empty() { find_shadowing_names_arrow(cb, ctx) } else { vec![] };
-    for name in &shadows {
-        ctx.shadowed_signals.insert(name.clone());
+    if let Some(body) = cb.get_function_body() {
+        pd_hide(ctx, &collect_hoisted_var_names(&body.statements));
+        let mut names = Vec::new();
+        block_decl_names(&body.statements, &mut names);
+        hide_declared(ctx, &names, || block_bindings(&body.statements));
     }
     let r = f(ctx);
-    for name in &shadows {
-        ctx.shadowed_signals.remove(name);
-    }
     pop_prop_derived_scope(ctx, mark);
     r
 }
@@ -6207,12 +6232,7 @@ fn handle_jsx_attribute(
         // For component props: single JSX children are just recursed into
         let is_single_jsx = matches!(expr, Expression::JSXElement(_) | Expression::JSXFragment(_));
         if is_single_jsx {
-            // Reset parent_is_jsx — we're inside an attribute value `prop={<Elem/>}`,
-            // not a JSX child, so templates shouldn't get brace-wrapped.
-            let old = ctx.parent_is_jsx;
-            ctx.parent_is_jsx = false;
             walk_expression(expr, ctx);
-            ctx.parent_is_jsx = old;
             return;
         }
 
@@ -6347,8 +6367,11 @@ fn slice_unsliced(expr: &Expression, ctx: &mut Ctx) {
         if in_jsx(start, end) {
             continue;
         }
-        let suffix = signal_edit_suffix(&ctx.source, start, end);
-        ctx.add_replacement(end, end, suffix);
+        let (before, after) = signal_edit(&ctx.source, start, end);
+        if !before.is_empty() {
+            ctx.add_replacement(start, start, before.to_string());
+        }
+        ctx.add_replacement(end, end, after);
     }
     for (start, end, text) in pd_edits {
         if in_jsx(start, end) {
@@ -6701,10 +6724,6 @@ fn handle_jsx_expression_child_inner(
 /// Walk an expression child the emit does NOT slice, with the flags its
 /// container position implies. Mirrors jsx.ts `walkUnslicedExpr`.
 fn walk_expr_child_unsliced(expr: &Expression, ctx: &mut Ctx) {
-    // Reset parent_is_jsx since we're already inside a JSX expression
-    // container `{...}`.
-    let old = ctx.parent_is_jsx;
-    ctx.parent_is_jsx = false;
     // Flag a DIRECT arrow/function child as a render callback so its first
     // parameter is not registered as reactive component props — see the
     // `in_jsx_child_callback` field doc. Parentheses and type layers around it
@@ -6718,7 +6737,6 @@ fn walk_expr_child_unsliced(expr: &Expression, ctx: &mut Ctx) {
     slice_unsliced(expr, ctx);
     walk_expression(expr, ctx);
     ctx.in_jsx_child_callback = old_cb;
-    ctx.parent_is_jsx = old;
 }
 
 // ── SSR range markers for client placeholders (#4385 case D) ────────────────
@@ -7212,14 +7230,11 @@ fn walk_h_path_value(expr: &Expression, ctx: &mut Ctx) {
 
 fn walk_h_path_as(expr: &Expression, ctx: &mut Ctx, render_cb: bool) {
     ctx.wrapped_jsx_depth += 1;
-    let old = ctx.parent_is_jsx;
     let old_cb = ctx.in_jsx_child_callback;
-    ctx.parent_is_jsx = false;
     ctx.in_jsx_child_callback = render_cb;
     slice_unsliced(expr, ctx);
     walk_expression(expr, ctx);
     ctx.in_jsx_child_callback = old_cb;
-    ctx.parent_is_jsx = old;
     ctx.wrapped_jsx_depth -= 1;
 }
 
@@ -13526,8 +13541,11 @@ fn collect_prop_derived(decl: &VariableDeclaration, ctx: &mut Ctx) {
                 }
                 if is_stateful_call_expr(init) {
                     // Track signal() and computed() declarations for auto-call
-                    if is_signal_call_expr(init) && ctx.signal_vars.insert(id.name.to_string()) {
-                        ctx.prop_derived_log.push(ScopeLog::Signal(id.name.to_string()));
+                    if is_signal_call_expr(init) && !is_active_signal(id.name.as_str(), ctx) {
+                        let name = id.name.to_string();
+                        let hidden = ctx.shadowed_signals.remove(name.as_str());
+                        ctx.signal_vars.insert(name.clone());
+                        ctx.prop_derived_log.push(if hidden { ScopeLog::Shown(name) } else { ScopeLog::Signal(name) });
                     }
                     // Track createSelector() for .subscribe auto-promotion
                     // in className/attr bindings (see try_direct_selector_ternary).
