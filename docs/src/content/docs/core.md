@@ -273,6 +273,16 @@ function Position() {
 }
 ```
 
+A component around it hands the function on like any other child, and it gets its arguments:
+
+```tsx
+function Tracked(props: MouseTrackerProps) {
+  return <MouseTracker>{props.children}</MouseTracker>
+}
+```
+
+The same works for another prop (`{props.row}`) and for a choice (`{props.row ?? defaultRow}`), when it is the only child. A call is read as content (`{props.t('title')}`). When it returns the function to hand on, use the prop: `<MouseTracker children={props.makeRow()} />`.
+
 ### Component types
 
 `ComponentFn<P>` is the type of a component with the props `P`. You need it when a function takes or returns a component:

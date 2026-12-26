@@ -326,6 +326,27 @@ export function _rp<T>(fn: () => T): () => T {
 }
 
 /**
+ * The only child of a component, when it can be a function:
+ * `<Async of={props.user}>{props.children}</Async>`.
+ *
+ * Called without arguments it gives the child of now, as the accessor in it
+ * does, so a component that places its child once keeps following it. Called
+ * with arguments it hands them on when the child is a function.
+ *
+ * It has no `length` of the function behind it: a getter for that takes ten
+ * times as long to make as the rest, for every such child.
+ *
+ * Emitted by the compiler — not meant for hand-written code.
+ */
+export function _child(read: () => unknown): (...args: unknown[]) => unknown {
+  return (...args) => {
+    const child = read()
+
+    return args.length > 0 && typeof child === 'function' ? child(...args) : child
+  }
+}
+
+/**
  * STATIC-PROP FOLD, runtime half (the compiler's component-attribute emit is
  * the other). `<Child depth={props.depth - 1} />` inside a component lowers to
  *

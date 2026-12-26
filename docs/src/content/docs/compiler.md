@@ -183,6 +183,15 @@ Children in expression containers on components are still wrapped, since the run
 // → <MyComponent>{() => count()}</MyComponent>
 ```
 
+An only child that can be a function goes through `_child`. Called without arguments, as the renderer does, it gives the child of now. A component that calls its child with arguments (`<Async>`, `<For>`, a render function) reaches the function itself:
+
+```tsx
+<Async of={props.user}>{props.children}</Async>
+// → <Async of={_pp(props, "user")}>{_child(() => props.children)}</Async>
+```
+
+"Can be a function" goes by how it is written: a name, a member (`props.row`, `own.children`), a function, or a `? :`, `&&`, `||` or `??` with one of these as a result. A call is not one, because nearly every call in this place gives text.
+
 ### Special Props That Are Never Wrapped
 
 Certain props are always excluded from wrapping regardless of their content:
@@ -885,6 +894,7 @@ See [Warning Types](#warning-types) above for what each currently-emitted code m
 | `<div>{[1, 2]}</div>`             | Unchanged                            | Array literal (no call)              |
 | `<div>{a + b}</div>`              | Unchanged                            | Binary expression (no call)          |
 | `<div>{a ? b : c}</div>`          | Unchanged                            | Ternary (no call)                    |
+| `<Comp>{props.children}</Comp>` | `{_child(() => props.children)}` | The only child, and it can be a function: it keeps the arguments it is called with |
 | `<Comp prop={expr()}>`                      | `prop={_rp(() => expr())}`           | Component prop — wrapped with a getter marker, NOT the same bare-arrow form DOM props get |
 | `<Comp prop={sig()}>` (bare signal call)   | `prop={_rpd(sig)}`                   | Component prop, bare-signal fast path |
 | `<div>{<span>text</span>}</div>`  | Hoisted to module scope              | Static JSX child                     |

@@ -867,6 +867,7 @@ struct Ctx<'a> {
     needs_rpd_import: bool,
     needs_pk_import: bool,
     needs_pp_import: bool,
+    needs_child_import: bool,
     needs_fuse_import: bool,
     needs_wrap_spread_import: bool,
     needs_cx_import: bool,
@@ -987,6 +988,9 @@ struct Ctx<'a> {
     /// `handleJsxExpression(node, parentJsx)` for the rationale + bisect
     /// reference (`packages/core/compiler/src/tests/component-child-no-wrap.test.ts`).
     parent_is_component_jsx_element: bool,
+    /// Is this child all that JSX gives that component as children? Only read
+    /// while `parent_is_component_jsx_element` holds.
+    is_only_child: bool,
     /// The CLIENT compile's `templatizeComponentChildren`, read by the SSR emit
     /// to work out which elements the client lowers to templates (see
     /// `ssr_enter_element`). `templatize_component_children` is `false` under SSR.
@@ -1181,6 +1185,7 @@ impl<'a> Ctx<'a> {
             needs_rpd_import: false,
             needs_pk_import: false,
             needs_pp_import: false,
+            needs_child_import: false,
             needs_fuse_import: false,
             needs_wrap_spread_import: false,
             needs_cx_import: false,
@@ -1236,6 +1241,7 @@ impl<'a> Ctx<'a> {
             once_reads: FxHashMap::default(),
             parent_is_jsx: false,
             parent_is_component_jsx_element: false,
+            is_only_child: false,
             client_tpl_components: false,
             foreign_holes: FxHashSet::default(),
             foreign_elements: FxHashSet::default(),
@@ -1544,6 +1550,7 @@ impl<'a> Ctx<'a> {
             || self.needs_rpd_import
             || self.needs_pk_import
             || self.needs_pp_import
+            || self.needs_child_import
             || self.needs_fuse_import
             || self.needs_slot_import
             || self.needs_wrap_spread_import
@@ -1554,6 +1561,9 @@ impl<'a> Ctx<'a> {
             // directly, so a bare injected `cx` import collides.
             if self.needs_cx_import {
                 core_imports.push("cx as _cx");
+            }
+            if self.needs_child_import {
+                core_imports.push("_child");
             }
             if self.needs_fuse_import {
                 core_imports.push("_fuse");
@@ -6138,9 +6148,12 @@ fn handle_jsx_element_body(el: &JSXElement, ctx: &mut Ctx) {
     let old_parent_is_component = ctx.parent_is_component_jsx_element;
     ctx.parent_is_jsx = true;
     ctx.parent_is_component_jsx_element = is_component;
+    let old_is_only_child = ctx.is_only_child;
+    ctx.is_only_child = is_component && el.children.iter().filter(|c| is_meaningful_child(c)).count() == 1;
     for child in &el.children {
         walk_jsx_child(child, ctx);
     }
+    ctx.is_only_child = old_is_only_child;
     ctx.parent_is_jsx = old_parent_is_jsx;
     ctx.parent_is_component_jsx_element = old_parent_is_component;
 }
@@ -6269,7 +6282,7 @@ fn handle_jsx_attribute(
         if let Some(hoist_name) = maybe_hoist_expr(expr, ctx) {
             ctx.add_replacement(expr.span().start, expr.span().end, hoist_name);
         } else if should_wrap(expr, ctx) {
-            wrap_expr(expr, ctx);
+            wrap_expr(expr, ("", ""), ctx);
         } else {
             slice_unwrapped_attr_value(expr, ctx);
         }
@@ -6637,7 +6650,8 @@ fn handle_jsx_expression_child_inner(
                 let sp = expr.span();
                 let unwrapped = unwrap_type_layers(expr);
                 let sliced = slice_expr(unwrapped, ctx);
-                ctx.add_replacement(sp.start, sp.end, format!("() => {}", sliced));
+                let (before, after) = child_accessor(expr, ctx);
+                ctx.add_replacement(sp.start, sp.end, format!("{before}() => {sliced}{after}"));
                 ctx.lens(
                     sp.start,
                     sp.end,
@@ -6680,7 +6694,8 @@ fn handle_jsx_expression_child_inner(
             );
             return;
         }
-        wrap_expr(expr, ctx);
+        let around = child_accessor(expr, ctx);
+        wrap_expr(expr, around, ctx);
         return;
     }
 
@@ -6959,9 +6974,9 @@ fn unwrap_type_layers<'b, 'a>(expr: &'b Expression<'a>) -> &'b Expression<'a> {
     }
 }
 
-fn wrap_expr(expr: &Expression, ctx: &mut Ctx) {
+fn wrap_expr(expr: &Expression, (before, after): (&str, &str), ctx: &mut Ctx) {
     if contains_jsx_in_expr(expr) {
-        wrap_walked(expr, "() => (", ")", ctx);
+        wrap_walked(expr, &format!("{before}() => ("), &format!("){after}"), ctx);
         let sp = expr.span();
         ctx.lens(
             sp.start,
@@ -6974,9 +6989,9 @@ fn wrap_expr(expr: &Expression, ctx: &mut Ctx) {
     let sliced = slice_expr(expr, ctx);
     // Parenthesize an expression that STARTS with `{` (see jsx.ts wrap).
     let text = if sliced.starts_with('{') {
-        format!("() => ({})", sliced)
+        format!("{before}() => ({sliced}){after}")
     } else {
-        format!("() => {}", sliced)
+        format!("{before}() => {sliced}{after}")
     };
     let sp = expr.span();
     ctx.add_replacement(sp.start, sp.end, text);
@@ -6986,6 +7001,55 @@ fn wrap_expr(expr: &Expression, ctx: &mut Ctx) {
         "reactive",
         "live — re-evaluates whenever its signals change".to_string(),
     );
+}
+
+/// What goes around the accessor of a component's child: nothing, or `_child(…)`
+/// when it is the only child and can be a function. Mirrors `childAccessor` in
+/// jsx.ts, see its comment.
+fn child_accessor(expr: &Expression, ctx: &mut Ctx) -> (&'static str, &'static str) {
+    if !ctx.parent_is_component_jsx_element || !ctx.is_only_child || !can_be_function(expr, ctx) {
+        return ("", "");
+    }
+    ctx.needs_child_import = true;
+    ("_child(", ")")
+}
+
+/// Can the value be a function without a call that made it? A CALL is not one,
+/// on purpose. Mirrors `canBeFunction` in jsx.ts, see its comment.
+fn can_be_function(expr: &Expression, ctx: &Ctx) -> bool {
+    match unwrap_type_layers(expr) {
+        // A signal's name is written as its call.
+        Expression::Identifier(id) => id.name != "undefined" && !is_signal_read(id, ctx),
+        Expression::StaticMemberExpression(_)
+        | Expression::ComputedMemberExpression(_)
+        | Expression::PrivateFieldExpression(_)
+        | Expression::ArrowFunctionExpression(_)
+        | Expression::FunctionExpression(_) => true,
+        Expression::ChainExpression(c) => match &c.expression {
+            ChainElement::CallExpression(_) => false,
+            ChainElement::TSNonNullExpression(e) => can_be_function(&e.expression, ctx),
+            _ => true,
+        },
+        Expression::ConditionalExpression(c) => {
+            can_be_function(&c.consequent, ctx) || can_be_function(&c.alternate, ctx)
+        }
+        // What `&&` gives from its left side is falsy, so it is no function.
+        Expression::LogicalExpression(l) => {
+            can_be_function(&l.right, ctx)
+                || (l.operator != LogicalOperator::And && can_be_function(&l.left, ctx))
+        }
+        _ => false,
+    }
+}
+
+/// Is it a child that JSX keeps? Text that `clean_jsx_text` reduces to nothing
+/// is not one, and neither is a comment. Mirrors `isOnlyChild` in jsx.ts.
+fn is_meaningful_child(child: &JSXChild) -> bool {
+    match child {
+        JSXChild::Text(t) => !clean_jsx_text(&t.value).is_empty(),
+        JSXChild::ExpressionContainer(c) => !matches!(c.expression, JSXExpression::EmptyExpression(_)),
+        _ => true,
+    }
 }
 
 /// Wrap an accessor around an expression that BUILDS JSX, walking it in place
