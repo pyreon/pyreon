@@ -1,6 +1,6 @@
 /** `createStore`, `produce`, `reconcile` and `unwrap`, as `solid-js/store` has them. */
 import { batch, type Signal, signal } from '@pyreon/reactivity'
-import { _hasSubscribers, _isPlainRecord, _t } from '@pyreon/reactivity/internal'
+import { _hasSubscribers, _isPlainRecord, _isUnsafeKey, _t } from '@pyreon/reactivity/internal'
 import { getCurrentCtx, instanceSlot } from './jsx-runtime'
 import { _STORE_SIGNAL_CACHE } from './store-signal-cache'
 
@@ -385,7 +385,7 @@ class Update {
 }
 
 /** Refused at any depth: a path and an object may come from a user. */
-const isUnsafe = (key: PropertyKey): boolean => key === '__proto__' || key === 'constructor' || key === 'prototype'
+const isUnsafe = (key: PropertyKey): boolean => _isUnsafeKey(key as string)
 
 /** The keys that a part of a path stands for: one, a list of them, a filter or a range. */
 function keysOf(data: Data, part: unknown): PropertyKey[] {
