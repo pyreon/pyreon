@@ -2339,7 +2339,7 @@ function App() {
 
 **The `isReady` method:**
 
-`isReady()` returns a promise that resolves once the first page is ready: its guards, and any redirect they trigger, have settled, and in a browser its loaders have answered. It never rejects: when the initial navigation FAILS (a lazy `search` that cannot load), it still resolves, the failure goes to `onError`, and `RouterView` renders the error state; check `onError`, not `isReady()`, to learn of it. A loader does not run again when its data came with the page. On a server `isReady()` runs none: `preloadRoute()` does (what SSR hosts call). Use it to show the app only when the first page has its data, and in a test before you look at the page:
+`isReady()` returns a promise that resolves once the first page is ready: its guards, and any redirect they trigger, have settled, and in a browser its loaders have answered. It never rejects: when the initial navigation FAILS (a lazy `search` that cannot load), it still resolves, the failure goes to `onError`, and `RouterView` renders the error state; check `onError`, not `isReady()`, to learn of it. A loader does not run again when its data came with the page. On a server `isReady()` runs none: `preloadRoute()` does (what SSR hosts call). Use it to show the app only when the first page has its data, and in a test before you look at the page. Do not await it in a guard or a loader: on the first page it waits for them, so they would wait for themselves.
 
 ```tsx
 const router = createRouter({ routes })

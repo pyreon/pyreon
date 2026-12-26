@@ -207,6 +207,33 @@ describe('a navigation that takes over', () => {
     expect(router.pending()).toBe(false)
   })
 
+  it.each([
+    ['accepts', true, '/b', 'B', 1],
+    ['refuses', false, '/a', 'PAGE rows', 2],
+  ])('the data request of the first page fails while the guard of a click runs, which then %s it: nothing of the failure counts', async (_, isAllowed, path, end, asked) => {
+    const fetched = vi.fn(async () => {
+      if (fetched.mock.calls.length > 1) return Response.json({ data: { 0: 'rows' } })
+      await settle(15)
+      throw new TypeError('no network')
+    })
+    vi.stubGlobal('fetch', fetched)
+    const { router, onError } = create({ hasServerLoader: true, serverData: serverData() })
+    router.beforeEach(async (to) => (to.path === '/b' ? (await settle(40), isAllowed) : true))
+    const shows = show(router)
+    await settle(5)
+    const seen = new Set<string>()
+    const click = router.push('/b')
+    for (let i = 0; i < 16; i++) {
+      await settle(5)
+      seen.add(shows())
+    }
+    expect(await click).toBe(isAllowed ? 'committed' : 'cancelled')
+    expect([...seen]).toEqual(['', end])
+    expect(router.currentRoute().path).toBe(path)
+    expect(onError).not.toHaveBeenCalled()
+    expect(fetched).toHaveBeenCalledTimes(asked)
+  })
+
   it('refused while its loader runs: the page shows', async () => {
     const { router } = create({ loader: slow(1, 20) })
     const shows = show(router)

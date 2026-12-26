@@ -1977,6 +1977,8 @@ export function createRouter<TNames extends string = string>(
         })
         if (outcome.action !== 'continue') return outcome
       } catch (error) {
+        // Another navigation has started: as for a local loader, nothing more of this load counts.
+        if (gen !== _navGen) return { action: 'cancel' }
         if (!to._failures) throw error
         to._failures.push(error)
       }

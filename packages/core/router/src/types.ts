@@ -969,6 +969,7 @@ export interface Router<TNames extends string = string> {
    * settled and, in a browser, its loaders have answered (one whose data came
    * with the page does not run again; on a server none runs, see
    * `preloadRoute`). Useful for delaying rendering until then, and in tests.
+   * Do not await it in a guard or a loader: on the first page it waits for them.
    * It never rejects: a FAILED initial navigation (a lazy `search`
    * that cannot load) resolves it too, reports through `onError`, and
    * `RouterView` renders the route's `errorComponent` (else a default alert).
