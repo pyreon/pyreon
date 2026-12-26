@@ -59,6 +59,13 @@ const layer = (name: string, kind: Kind = {}, inside?: VNodeChild) => (
   </Overlay>
 )
 
+/** A dialog with this content. The button `open-d` opens it. */
+const dialog = (...content: VNodeChild[]) => (
+  <Overlay type="modal" openOn="click" closeOn="manual" trigger={(t) => <button ref={t.ref} id="open-d" />}>
+    {(c) => <div ref={c.ref}>{content}</div>}
+  </Overlay>
+)
+
 async function open(name: string, focus = `${name}1`): Promise<void> {
   element(`open-${name}`).click()
   await expect.poll(focused).toBe(focus)
@@ -120,6 +127,44 @@ describe('Tab in an open dialog', () => {
     expect(focused()).toBe('a1')
     await tab()
     expect(focused()).toBe('middle')
+  })
+
+  it('stays in a control that uses Tab itself, as a code editor does to indent', async () => {
+    const use = (e: KeyboardEvent): void => {
+      if (e.key === 'Tab') e.preventDefault()
+    }
+    show(page(dialog(<button id="first" />, <div id="editor" contenteditable="true" onKeyDown={use} />)))
+    await open('d', 'first')
+    element('editor').focus()
+    await tab()
+    expect(focused()).toBe('editor')
+    await back()
+    expect(focused()).toBe('editor')
+  })
+
+  it.each([true, false])('takes a radio group for one stop, checked: %s', async (isChecked) => {
+    const plans = ['r1', 'r2', 'r3'].map((id) => <input type="radio" name="plan" id={id} />)
+    const stop = isChecked ? 'r2' : 'r1'
+    const choose = (): void => {
+      if (isChecked) (element('r2') as HTMLInputElement).checked = true
+      element('r2').focus()
+    }
+    show(page(dialog(plans, <button id="ok" />)))
+    await open('d', 'r1')
+    choose()
+    await back()
+    expect(focused()).toBe('ok')
+    await tab()
+    expect(focused()).toBe(stop)
+    ends.pop()?.()
+
+    show(page(dialog(<button id="ok" />, plans)))
+    await open('d', 'ok')
+    choose()
+    await tab()
+    expect(focused()).toBe('ok')
+    await back()
+    expect(focused()).toBe(stop)
   })
 
   it('is the page again when the dialog is gone', async () => {

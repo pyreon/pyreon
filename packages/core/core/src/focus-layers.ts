@@ -70,7 +70,8 @@ function focusedFor(el: HTMLElement): Element {
 }
 
 function onKeydown(e: KeyboardEvent): void {
-  const top = e.key === 'Tab' ? topTrap() : undefined
+  // A control can use Tab itself, as a code editor does to indent. Its handler ran before this one.
+  const top = e.key === 'Tab' && !e.defaultPrevented ? topTrap() : undefined
   if (!top) return
   const { el, layer } = top
   const stops = getFocusable(el)
@@ -258,16 +259,25 @@ function isHidden(el: HTMLElement): boolean {
   /* v8 ignore stop */
 }
 
+/** Radios with one name in one form are one stop: the focused, else the checked, else the first. */
+function isStopOfGroup(el: HTMLElement, all: HTMLElement[]): boolean {
+  const { type, name, form } = el as HTMLInputElement
+  if (type !== 'radio' || !name) return true
+  const group = (all as HTMLInputElement[]).filter((other) => other.type === type && other.name === name && other.form === form)
+
+  return el === (group.find((radio) => radio === focusedFor(radio)) ?? group.find((radio) => radio.checked) ?? group[0])
+}
+
 /**
  * Tabbable descendants of `container`, in TAB order: positive-`tabindex`
  * elements first (ascending, document order as tiebreak), then the natural /
  * `tabindex="0"` group in document order. Hidden, inert, disabled, and
- * `tabindex="-1"` nodes are filtered out.
+ * `tabindex="-1"` nodes are filtered out, and of a radio group all but one.
  */
 export function getFocusable(container: HTMLElement): HTMLElement[] {
-  const nodes = Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
-    (el) => tabIndexOf(el) >= 0 && !isDisabled(el) && !isHidden(el),
-  )
+  const nodes = Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR))
+    .filter((el) => tabIndexOf(el) >= 0 && !isDisabled(el) && !isHidden(el))
+    .filter((el, _, all) => isStopOfGroup(el, all))
   // `sort` is stable and `nodes` is in document order, so equal values keep that.
   const positive = nodes.filter((el) => tabIndexOf(el) > 0).sort((a, b) => tabIndexOf(a) - tabIndexOf(b))
 

@@ -82,6 +82,18 @@ describe('useFocusTrap', () => {
     expect(document.activeElement).toBe(btn3)
   })
 
+  it('stays on the last element when that uses Tab itself, as a code editor does to indent', () => {
+    useFocusTrap(() => container)
+    mountCallbacks.forEach((cb) => {
+      cb()
+    })
+
+    btn3.focus()
+    btn3.addEventListener('keydown', (e) => e.preventDefault())
+    btn3.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }))
+    expect(document.activeElement).toBe(btn3)
+  })
+
   it('does not wrap when Tab on middle element', () => {
     useFocusTrap(() => container)
     mountCallbacks.forEach((cb) => {

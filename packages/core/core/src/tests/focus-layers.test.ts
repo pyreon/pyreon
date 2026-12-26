@@ -171,6 +171,15 @@ describe('Tab with a layer that traps the focus', () => {
     expect(tab('page')).toBe('browser')
   })
 
+  it('leaves a Tab alone that a control has used itself', () => {
+    open('dialog')
+    at('d2').focus()
+    const used = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
+    at('d2').onkeydown = (e) => e.preventDefault()
+    at('d2').dispatchEvent(used)
+    expect(focused()).toBe('d2')
+  })
+
   it('listens only while a layer is open, and to Tab only', () => {
     const added = vi.spyOn(document, 'addEventListener')
     const removed = vi.spyOn(document, 'removeEventListener')
@@ -279,6 +288,29 @@ describe('getFocusable — robust query', () => {
       <div id="ti" tabindex="0">custom</div>
     `
     expect(ids(getFocusable(container))).toEqual(['b', 'ce', 'ti'])
+  })
+
+  it('has one stop for a radio group: the focused, else the checked, else the first', () => {
+    container.innerHTML = `
+      <input type="radio" name="plan" id="p1">
+      <input type="radio" name="plan" id="p2">
+      <input type="radio" name="plan" id="p3">
+      <form><input type="radio" name="plan" id="f1"><input type="radio" name="plan" id="f2" checked></form>
+      <input type="radio" name="size" id="s1" disabled>
+      <input type="radio" name="size" id="s2">
+      <input type="radio" id="n1"><input type="radio" id="n2">
+      <input type="checkbox" name="plan" id="c1">
+    `
+    const rest = ['f2', 's2', 'n1', 'n2', 'c1']
+    expect(ids(getFocusable(container))).toEqual(['p1', ...rest])
+    at('p2').focus()
+    expect(ids(getFocusable(container))).toEqual(['p2', ...rest])
+  })
+
+  it('a focused radio is the stop of its group also when another one is checked: the browser passes over the rest', () => {
+    container.innerHTML = '<input type="radio" name="plan" id="p1" checked><input type="radio" name="plan" id="p2">'
+    at('p2').focus()
+    expect(ids(getFocusable(container))).toEqual(['p2'])
   })
 
   it('excludes contenteditable="false"', () => {
