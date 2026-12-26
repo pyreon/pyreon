@@ -5,10 +5,10 @@ import { h } from '@pyreon/core'
 import { _appComponent } from '@pyreon/core/internal'
 import { HeadProvider, type UseHeadInput, useHead } from '@pyreon/head'
 import { signal } from '@pyreon/reactivity'
-import { createRouter, RouterProvider, RouterView, useRouter } from '@pyreon/router'
+import { createRouter, lazy, RouterProvider, RouterView, useRouter } from '@pyreon/router'
 import { hydrateRoot, mount } from '@pyreon/runtime-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { startClient } from '../client'
+import { hydrateIslands, startClient } from '../client'
 
 const cleanups: (() => void)[] = []
 
@@ -51,11 +51,13 @@ const sets =
 
 const COUNT = 'window.__headRuns = (window.__headRuns ?? 0) + 1'
 const View: ComponentFn = () => h(RouterView, null)
+const Counted = sets({ title: 'Counted', script: [{ children: COUNT }] }, () => h('p', null, 'Counted'))
 
 const routes = [
   { path: '/', component: page('Home') },
   { path: '/about', component: page('About') },
-  { path: '/counted', component: sets({ title: 'Counted', script: [{ children: COUNT }] }, () => h('p', null, 'Counted')) },
+  { path: '/counted', component: Counted },
+  { path: '/file', component: lazy(async () => ({ default: Counted })) },
   { path: '/plain', component: () => h('p', null, 'Plain') },
   { path: '*', component: () => h('p', null, 'Not found') },
 ]
@@ -108,8 +110,11 @@ describe('useHead in an app that startClient started', () => {
     expect(metas()).toEqual([])
   })
 
-  it('a layout that writes first leaves the tags of the page inside it: an inline script of the server is not written again', async () => {
-    history.replaceState(null, '', '/counted')
+  it.each([
+    ['a page', '/counted'],
+    ['a page in a file of its own', '/file'],
+  ])('%s keeps the tags of the server when its layout writes first: an inline script is not written again', async (_name, url) => {
+    history.replaceState(null, '', url)
     const author = signal('one')
     const app = serverPage(
       'Counted',
@@ -128,13 +133,14 @@ describe('useHead in an app that startClient started', () => {
     expect(metas()).toEqual(['author=two'])
   })
 
-  it('an app that is stopped at once leaves the tags of the server', async () => {
+  it('an app that is stopped at once writes nothing afterwards', async () => {
     const warn = vi.spyOn(console, 'warn')
     const router = createRouter({ routes, url: '/' })
     serverPage('Home', '<meta data-pyreon-head="meta:description" name="description" content="Home text">')
     mount(h(RouterProvider, { router }, h(RouterView, null)), document.createElement('div'))()
     await Promise.resolve()
     expect(metas()).toEqual(['description=Home text'])
+    expect(document.title).toBe('Home')
     expect(warn).not.toHaveBeenCalled()
     warn.mockRestore()
   })
@@ -180,6 +186,30 @@ describe('useHead in an app that startClient started', () => {
     expect(all()).toEqual(['About', '', ''])
   })
 
+  it.each([
+    ['the provider first', 'in', 'out'],
+    ['the call without a provider first', 'out', 'in'],
+  ] as const)('a <HeadProvider> and a call beside it say the same: one title, no tag twice, and both go (%s)', async (_name, first, last) => {
+    const shown = { in: signal(false), out: signal(false) }
+    const Inside = sets({ title: 'in', meta: [{ name: 'description', content: 'in' }, { name: 'only-in', content: 'yes' }] })
+    const Outside = sets({ title: 'out', meta: [{ name: 'description', content: 'out' }, { name: 'only-out', content: 'yes' }] })
+    await start(() => [
+      () => (shown.in() ? h(HeadProvider, null, h(Inside, null)) : null),
+      () => (shown.out() ? h(Outside, null) : null),
+    ])
+    shown[first].set(true)
+    await Promise.resolve()
+    expect([document.title, ...metas()]).toEqual([first, `description=${first}`, `only-${first}=yes`])
+    shown[last].set(true)
+    await Promise.resolve()
+    expect([document.title, ...metas()]).toEqual([last, `description=${last}`, 'only-in=yes', 'only-out=yes'])
+    expect(document.head.querySelectorAll('title')).toHaveLength(1)
+    shown[first].set(false)
+    expect(metas()).toEqual([`description=${last}`, `only-${last}=yes`])
+    shown[last].set(false)
+    expect(metas()).toEqual([])
+  })
+
   it('two apps in one document: each has its own head', async () => {
     const App = (template: string, name: string) =>
       sets({ titleTemplate: template, meta: [{ name, content: 'app' }] }, () => h(RouterView, null))
@@ -215,4 +245,18 @@ describe('useHead in an app that you mount yourself', () => {
     await router.push('/about')
     expect(document.title).toBe('About')
   })
+})
+
+it('an island on a page of the server leaves its head alone', async () => {
+  const app = serverPage('Article', '<meta data-pyreon-head="meta:description" name="description" content="server">')
+  app.innerHTML = '<pyreon-island data-component="Like" data-hydrate="load" data-props="{}"></pyreon-island>'
+  const stop = hydrateIslands({ Like: async () => ({ default: page('Like') }) })
+  await vi.waitFor(() => expect(app.textContent).toBe('Like'))
+  await Promise.resolve()
+  expect(document.title).toBe('Article')
+  expect(metas()).toEqual(['description=server'])
+  stop()
+  expect(metas()).toEqual(['description=server'])
+  for (const cleanup of cleanups.splice(0)) cleanup()
+  for (const el of document.head.querySelectorAll('[data-pyreon-head]')) el.remove()
 })
