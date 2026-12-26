@@ -233,11 +233,12 @@ it('a static import that a package makes and that is not there: the build names 
   expect(await ask(root, 'ssr.func', ['/'])).toEqual([[200, 'ERR_MODULE_NOT_FOUND']])
 }, 120_000)
 
-it('a file that a package lacks, and a native package: the build names both, and proposes to install neither', async () => {
+it('a file that a package lacks, a module of another runtime and a native package: the build names each, and proposes to install none', async () => {
   const files = {
     'node_modules/torn-lib/package.json': '{ "name": "torn-lib", "version": "1.0.0", "type": "module", "exports": "./index.js" }',
-    'node_modules/torn-lib/index.js': `export const parts = () => Promise.allSettled([import('./torn.js'), import('./image.js')])`,
+    'node_modules/torn-lib/index.js': `export const parts = () => Promise.allSettled([import('./torn.js'), import('./worker.js'), import('./image.js')])`,
     'node_modules/torn-lib/torn.js': `import './gone.js'`,
+    'node_modules/torn-lib/worker.js': `import 'cloudflare:workers'`,
     'node_modules/torn-lib/image.js': `import sharp from 'sharp'\nexport default sharp`,
   }
   const index = page('return { text: String((await parts()).length) }', `import { parts } from 'torn-lib'`)
@@ -245,6 +246,7 @@ it('a file that a package lacks, and a native package: the build names both, and
   await buildApp('torn', vercelAdapter(), 'ssr', { 'index.tsx': index, 'image.tsx': own }, files)
   expect(warnings.filter((text) => text.includes('[Pyreon]')).sort()).toEqual([
     expect.stringMatching(/"torn-lib" imports "\.\/gone\.js".*loads .*\/torn-lib\/torn\.js\.$/),
+    expect.stringMatching(/"torn-lib" imports "cloudflare:workers".*loads .*\/torn-lib\/worker\.js\.$/),
     expect.stringMatching(/"torn-lib" imports "sharp", a native package.*loads .*\/torn-lib\/image\.js/),
     expect.stringMatching(/Your app imports "sharp", a native package.*loads .*\/src\/routes\/image\.tsx/),
   ])
@@ -266,14 +268,18 @@ const WORKSPACE: Record<string, string> = Object.fromEntries(
 )
 
 WORKSPACE['packages/built/dist/index.js'] = `export const text = 'acme built from dist'\n`
+
 // With a `node` beside it, `bun` is a build for Bun and not the source. The app chooses by runtime in the same way.
 WORKSPACE['packages/runtimes/package.json'] =
   '{ "name": "@acme/runtimes", "version": "1.0.0", "type": "module", "exports": { "bun": "./bun.js", "node": "./node.js", "default": "./other.js" } }'
+
 WORKSPACE['package.json'] = '{ "name": "app", "type": "module", "imports": { "#db": { "bun": "./db.bun.js", "node": "./db.node.js", "default": "./db.other.js" } } }'
+
 for (const runtime of ['bun', 'node', 'other']) {
   WORKSPACE[`packages/runtimes/${runtime}.js`] = `export const text = 'acme runtimes for ${runtime}'\n`
   WORKSPACE[`db.${runtime}.js`] = `export const text = 'acme db for ${runtime}'\n`
 }
+
 WORKSPACE['src/entry-client.ts'] = `import { startClient } from '@pyreon/zero/client'\nimport { routes } from 'virtual:zero/routes'\nstartClient({ routes })\n`
 
 it.each([

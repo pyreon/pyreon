@@ -1,5 +1,6 @@
 import type { Rule, VisitorCallbacks } from '../../types'
 import { getJSXAttribute, getSpan, hasJSXAttribute } from '../../utils/ast'
+import { isImportedFromPyreon } from '../../utils/fix'
 
 export const useByNotKey: Rule = {
   meta: {
@@ -11,7 +12,11 @@ export const useByNotKey: Rule = {
     fixable: true,
   },
   create(context) {
+    let program: any
     const callbacks: VisitorCallbacks = {
+      Program(node: any) {
+        program = node
+      },
       JSXOpeningElement(node: any) {
         const tagName = node.name?.type === 'JSXIdentifier' ? node.name.name : null
         if (tagName !== 'For') return
@@ -26,7 +31,7 @@ export const useByNotKey: Rule = {
           message:
             'Use `by` prop on `<For>` instead of `key` — JSX reserves `key` for VNode reconciliation.',
           span: getSpan(keyAttr),
-          ...(isFunction && { fix: { span: getSpan(keyAttr.name), replacement: 'by' } }),
+          ...(isFunction && isImportedFromPyreon(program, 'For') && { fix: { span: getSpan(keyAttr.name), replacement: 'by' } }),
         })
       },
     }

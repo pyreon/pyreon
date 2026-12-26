@@ -11,3 +11,4 @@
  * `@pyreon/runtime-dom` entry.
  */
 export { _declareRootDecoration } from './root-decoration'
+export { _isHydrationActive } from './template'

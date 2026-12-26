@@ -1,5 +1,13 @@
 # @pyreon/lint
 
+## 0.60.1
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @pyreon/compiler@0.60.1
+  - @pyreon/sized-map@0.60.1
+
 ## 0.60.0
 
 ### Minor Changes

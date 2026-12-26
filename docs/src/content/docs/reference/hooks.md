@@ -146,7 +146,7 @@ const idle = useIdle({ timeoutMs: 30_000 })               // Signal<boolean> —
 | [`useColorScheme`](#usecolorscheme-hook) | hook | Reactive OS color-scheme accessor — `computed` over `(prefers-color-scheme: dark)` (wraps `useMediaQuery`). |
 | [`useSizeClass`](#usesizeclass-hook) | hook | Reactive size-class accessor — `computed` over `(min-width: 600px)` (wraps `useMediaQuery`), mapping wide → `'regular'`,… |
 | [`useReducedMotion`](#usereducedmotion-hook) | hook | Reactive accessor for `(prefers-reduced-motion: reduce)` (a thin `useMediaQuery` wrapper). |
-| [`useOnline`](#useonline-hook) | hook | Reactive network status accessor — seeded from `navigator.onLine` (or `true` on the server), updated by… |
+| [`useOnline`](#useonline-hook) | hook | Reactive network status accessor — seeded from `navigator.onLine` (`true` on the server), updated by `online`/`offline`… |
 | [`useDeviceInfo`](#usedeviceinfo-hook) | hook | Describe the device — platform branching, real screen geometry, device context for analytics. |
 | [`useSafeArea`](#usesafearea-hook) | hook | The safe-area insets of the current display — notch / Dynamic Island, home indicator, gesture bar, rounded corners. |
 | [`useSpeech`](#usespeech-hook) | hook | Speak text aloud — `speechSynthesis` on the web, `AVSpeechSynthesizer` on iOS, `TextToSpeech` on Android. |
@@ -908,7 +908,7 @@ const reduced = useReducedMotion()
 useOnline() => () => boolean
 ```
 
-Reactive network status accessor — seeded from `navigator.onLine` (or `true` on the server), updated by `online`/`offline` window events. SSR-safe (guards on `isClient`); listeners auto-removed via `onCleanup`.
+Reactive network status accessor — seeded from `navigator.onLine` (`true` on the server), updated by `online`/`offline` window events. SSR-safe (guards on `isClient`); listeners auto-removed via `onCleanup`.
 
 **Example**
 
@@ -1223,7 +1223,7 @@ const prev = usePrevious(() => count())
 useWindowResize(options?: { debounceMs?: number }) => () => { width: number; height: number }
 ```
 
-Reactive window size accessor (default debounce 200ms). Seeded from `window.innerWidth/Height` (or `{0,0}` on the server); a debounced `resize` listener updates it (listener + pending timer cleaned up on unmount).
+Reactive window size accessor (default debounce 200ms). Seeded from `window.innerWidth/Height` (`{ width: 0, height: 0 }` on the server); a debounced `resize` listener updates it (listener + pending timer cleaned up on unmount).
 
 **Example**
 
@@ -1234,7 +1234,7 @@ const size = useWindowResize()
 
 **Common mistakes**
 
-- Expecting real dimensions on the first render / SSR — it seeds `{ width: 0, height: 0 }` on the server and until mount.
+- Showing a value that was read once at setup (`const wide = size().width > 800`) — it does not follow a resize, and on a page the server rendered it is a hydration mismatch. Read it in the JSX, or through a function (`const wide = () => size().width > 800`).
 - Returns an accessor — call `size()`.
 
 **See also:** `useElementSize` · `useWindowScroll` · `useBreakpoint`

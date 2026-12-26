@@ -111,7 +111,7 @@ export function railProductOf(path: string): string | undefined {
 /** Stable id for a sidebar group heading (`Data and state` → `data-and-state`). */
 export const groupId = (group: string): string => group.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
 
-/** Source path of a docs page, relative to the repo root (edit link, Copy as Markdown). */
+/** Source path of a docs page, relative to the repo root (edit link). */
 export function sourcePathOf(slug: string): string {
   const s = slug === '' || slug === 'index' ? 'index' : slug
   return `docs/src/content/docs/${s}.md`

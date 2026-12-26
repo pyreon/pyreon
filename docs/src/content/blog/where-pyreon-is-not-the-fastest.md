@@ -33,6 +33,8 @@ That is the top of the scoreboard. This post puts the whole thing on the table: 
 | node graph / virtual list | all 6 ops / all 4 ops, one run | React Flow 12 / react-virtual |
 | reactivity core (V8) | effect 2.04–2.13×, batch 1.94–1.95×, diamond 1.30× | Preact Signals |
 
+The two server rendering rows are from 5 November, before 0.60. On our own test pages 0.60.0 is slower than 0.59.1 on most of them, by up to about 7%, and 21 to 23% faster on one page of layouts. We have not measured the other frameworks against 0.60, so read those two rows as they stood in November.
+
 > **Don’t trust us. Run it. Every number on this page reproduces from the commands in the record.**
 
 ## Everything else, on the same table

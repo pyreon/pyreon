@@ -49,7 +49,7 @@ The entry declares no flag because none applies. If a technique that carries a f
 - a dependency is a range or `workspace:`, or the `@pyreon/*` dependencies are on different versions;
 - `package-lock.json` is missing, is not npm's, disagrees with `package.json`, holds a transitive `@pyreon/*` package on another version, or resolves outside the public registry;
 - a `js-framework-benchmark` field or the `build-prod` script is missing;
-- the pin is older than the release before the workspace version;
+- the pin is older than the release before the workspace version (a version npm never got, listed in `contrib/krausest/not-on-npm.json`, is not a release);
 - the row template the real compiler emits for `src/main.tsx`, a button id, the table classes, the preload icon or the stylesheet link no longer match the contract;
 - a flagged technique is used but not declared;
 - the entry's row template and the local bench arm (`examples/benchmark/src/impl/pyreon.tsx`) use different idioms for the list, the key, the selected-row class, the id cell or the label. The id cell is `{row.id}` in both: `String(row.id)` grows V8's smi-string cache and is charged to the arm in memory rows;
@@ -59,7 +59,7 @@ The gate does not install from npm or open a browser. Upstream's checks below do
 
 ### The pin
 
-`bun scripts/sync-krausest-pin.ts` pins every `@pyreon/*` dependency to the newest release npm serves and regenerates the lockfile with `npm install --package-lock-only --ignore-scripts`. A lockfile can only name a published version, and a release pull request bumps the workspace before publishing, so the script runs inside `version-packages` and moves the pin to the release published just before. The entry therefore trails the workspace by at most one release. Run the script by hand before submitting to pin the current release.
+`bun scripts/sync-krausest-pin.ts` pins every `@pyreon/*` dependency to the newest release npm serves and regenerates the lockfile with `npm install --package-lock-only --ignore-scripts`. A lockfile can only name a published version, and a release pull request bumps the workspace before publishing, so the script runs inside `version-packages` and moves the pin to the release published just before. The entry therefore trails the workspace by at most one release. A version that was given up after its release pull request is in the changelog but not on npm: the script steps over it and lists it in `contrib/krausest/not-on-npm.json`. Run the script by hand before submitting to pin the current release.
 
 ## Re-running upstream's checks
 
