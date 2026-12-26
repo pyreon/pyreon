@@ -1326,7 +1326,7 @@ function Heading(props: { level: 1 | 2 | 3; text: string }) {
 }
 ```
 
-If `component` is empty, nothing is rendered.
+What is on the page stays, with its focus and its state, until `component` has another value. If `component` is empty, nothing is rendered.
 
 ## lazy
 
