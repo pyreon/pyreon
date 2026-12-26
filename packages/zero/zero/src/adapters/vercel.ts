@@ -6,7 +6,7 @@ import { VERCEL_ADAPTER_OUTPUT } from './contract'
 import { patternToRegex } from './deploy-targets'
 import { EDGE_HANDLER_BODY, EDGE_INIT_FILE, platformCompressionLine, renderEdgeInit, SENDABLE_RESPONSE_RUNTIME } from './edge-wrapper'
 import { vercelSecurityRoutes } from './host-headers'
-import { materialize, stageClientThenServer } from './stage'
+import { clearStaged, materialize, stageClientThenServer } from './stage'
 import { securityRuntime } from './security-runtime'
 import { listStaticFiles, pathForms } from './static-files'
 import { validateBuildInputs } from './validate'
@@ -24,6 +24,9 @@ import { warnMissingEnv } from './warn-missing-env'
  *   copy of the prerendered dist.
  * - `functions/ssr.func/` — serverless function for SSR (SSR mode only).
  * - `config.json` — routing configuration (`version: 3`).
+ *
+ * `static/` and `functions/` hold what the last build wrote: both are removed
+ * before they are written. The rest of `.vercel/output` stays.
  *
  * @example
  * ```ts
@@ -85,6 +88,7 @@ export function vercelAdapter(adapterOptions: VercelAdapterOptions = {}): Adapte
         const { join } = await import('node:path')
         const vercelDir = join(options.projectRoot, ...VERCEL_ADAPTER_OUTPUT.outputDir.split('/'))
         const staticDir = join(vercelDir, 'static')
+        for (const dir of [staticDir, join(vercelDir, 'functions')]) await clearStaged(dir, [options.outDir])
         await mkdir(staticDir, { recursive: true })
         // Stage the prerendered dist into static/. `ssgPlugin` removes its
         // internal SSR build (`.zero-ssg-server`) BEFORE calling the adapter,
@@ -115,6 +119,8 @@ export function vercelAdapter(adapterOptions: VercelAdapterOptions = {}): Adapte
       const funcDir = join(functionsDir, `${VERCEL_ADAPTER_OUTPUT.functionName}.func`)
       const deploy = options.deploy
 
+      const sources = [options.outDir, options.clientOutDir, options.serverEntry, options.edgeServerEntry]
+      for (const dir of [staticDir, functionsDir]) await clearStaged(dir, sources)
       await mkdir(staticDir, { recursive: true })
       await mkdir(funcDir, { recursive: true })
 

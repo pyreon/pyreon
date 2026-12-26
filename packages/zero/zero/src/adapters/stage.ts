@@ -99,6 +99,25 @@ export async function materialize(
 }
 
 /**
+ * Remove `dir`, a folder that an adapter fills outside the build's own output, so
+ * that it holds what this build writes and nothing of an earlier one: Vite empties
+ * only `outDir`. A `dir` that is one of `sources` (the build's own folders and
+ * files), lies in one or has one in it is part of the build and stays. Links are
+ * followed for that question, and never for the removal.
+ */
+export async function clearStaged(dir: string, sources: readonly (string | undefined)[]): Promise<void> {
+  const { realpath, rm } = await import('node:fs/promises')
+  const place = async (path: string): Promise<string> => `${await realpath(path).catch(() => resolve(path))}${sep}`
+  const target = await place(dir)
+  for (const source of sources) {
+    if (source === undefined) continue
+    const own = await place(source)
+    if (own.startsWith(target) || target.startsWith(own)) return
+  }
+  await rm(dir, { recursive: true, force: true })
+}
+
+/**
  * Stage a deploy adapter's client + server builds in the canonical order:
  * client → `clientDest`, then server → `serverDest`. Every SSR deploy adapter
  * does exactly this; the only per-adapter variation is the two destinations +
