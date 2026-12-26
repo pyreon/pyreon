@@ -10,6 +10,8 @@ import { describe, expect, it } from 'vitest'
 import { transformJSX_JS } from '../jsx'
 
 const PROPERTY_ONLY = [
+  // Not a property: content that the JSX runtime puts into the element.
+  'children',
   'innerHTML',
   'textContent',
   'innerText',

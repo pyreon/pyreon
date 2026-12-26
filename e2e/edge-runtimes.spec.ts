@@ -137,6 +137,12 @@ test.describe('edge runtime deploy artifact', () => {
     expect(html).toMatch(/<!--pyreon-l:\d+--><template>[\s\S]*?<\/template><script[^>]*>\(function\(i,k,s\)\{/)
   })
 
+  test('a file with a space in its name is served as the file', async ({ request }) => {
+    const res = await request.get('/two words.txt')
+    expect(res.status()).toBe(200)
+    expect(await res.text()).toBe('EDGE_TWO_WORDS_SENTINEL\n')
+  })
+
   test('hashed client assets are served as JavaScript', async ({ request }) => {
     const home = await (await request.get('/')).text()
     const entry = home.match(/src="(\/assets\/index-[\w-]+\.js)"/)?.[1]

@@ -11,4 +11,4 @@
  * import from this subpath.
  */
 export type { ThemeEngine } from './theme-engine'
-export { getThemeEngine, setThemeEngine } from './theme-engine'
+export { breakpointsOf, getThemeEngine, setThemeEngine } from './theme-engine'

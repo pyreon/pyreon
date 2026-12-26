@@ -378,6 +378,7 @@ describe('signOut overtaking a token response in flight', () => {
     let release = () => {}
     let gate: Promise<void> | null = null
     let n = 0
+    let asked = 0
     const f: FetchLike = async (u, init) => {
       const body = new URLSearchParams(String(init?.body))
       if (u.endsWith('/revoke')) {
@@ -385,6 +386,7 @@ describe('signOut overtaking a token response in flight', () => {
 
         return new Response('', { status: 200 })
       }
+      asked++
       if (gate) await gate
       n++
       const rotated = body.get('grant_type') === 'refresh_token'
@@ -400,7 +402,7 @@ describe('signOut overtaking a token response in flight', () => {
       return `https://app.example/cb?code=c&state=${new URL(redirects.at(-1)!).searchParams.get('state')}`
     }
 
-    return { auth, revoked, hold, release: () => release(), callback }
+    return { auth, revoked, hold, release: () => release(), callback, asked: () => asked }
   }
 
   it('a code exchange that lands after signOut is revoked, not dropped while valid', async () => {
@@ -408,6 +410,7 @@ describe('signOut overtaking a token response in flight', () => {
     const cb = await s.callback()
     s.hold()
     const landing = s.auth.handleCallback(cb)
+    await vi.waitFor(() => expect(s.asked()).toBe(1))
     expect(await s.auth.signOut()).toEqual({ revoked: false, error: undefined }) // nothing held yet
     s.release()
     await landing

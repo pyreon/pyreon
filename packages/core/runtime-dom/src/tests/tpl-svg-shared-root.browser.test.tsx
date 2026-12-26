@@ -311,7 +311,7 @@ async function counted(fn: () => void): Promise<Record<string, number>> {
   return counts
 }
 
-const FAST_PATH_KEYS = ['runtime.mountChild', 'runtime.tpl.adopt', 'runtime.tpl.adoptPlanReplay', 'runtime.mountFor.hydrateAdopt']
+const FAST_PATH_KEYS = ['runtime.mountChild', 'runtime.tpl.adopt', 'runtime.tpl.adoptSameShape', 'runtime.mountFor.hydrateAdopt']
 
 function pick(counts: Record<string, number>): Record<string, number> {
   return Object.fromEntries(FAST_PATH_KEYS.map((k) => [k, counts[k] ?? 0]))

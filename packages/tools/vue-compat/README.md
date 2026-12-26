@@ -10,7 +10,7 @@ Vue 3 Composition API shim — write Vue-style code that runs on Pyreon's reacti
 
 ```bash
 bun add @pyreon/vue-compat @pyreon/core @pyreon/reactivity @pyreon/runtime-dom
-bun add -d vite @pyreon/vite-plugin
+bun add -D vite @pyreon/vite-plugin
 ```
 
 ## Quick start

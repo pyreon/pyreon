@@ -3021,9 +3021,10 @@ export function transformJSX_JS(
     // a client handler plus a divergence from the h() path (and, for a string
     // value, a live inline handler the h() path refuses to emit).
     if (SSR_HANDLER_NAME_RE.test(name)) return true
-    // innerHTML / dangerouslySetInnerHTML / textContent / innerText are INNER
-    // CONTENT, not attrs → bail (the h() path renders the content).
+    // children / innerHTML / dangerouslySetInnerHTML / textContent / innerText are
+    // INNER CONTENT, not attrs → bail (the h() path renders the content).
     if (
+      name === 'children' ||
       name === 'innerHTML' ||
       name === 'dangerouslySetInnerHTML' ||
       name === 'textContent' ||
@@ -9792,6 +9793,8 @@ function collapseFlag(html: string): string {
 }
 
 const TPL_PROPERTY_ONLY_ATTRS = new Set([
+  // Content written as a prop: the JSX runtime puts it into the element.
+  'children',
   'innerHTML',
   'textContent',
   'innerText',

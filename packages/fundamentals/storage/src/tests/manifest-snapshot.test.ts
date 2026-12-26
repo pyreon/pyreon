@@ -74,7 +74,7 @@ describe('gen-docs — storage snapshot', () => {
     // useIndexedDB, setCookieSource, createStorage, removeStorage, clearStorage
     expect(Object.keys(record).length).toBe(9)
     expect(record['storage/useStorage']!.notes).toContain('localStorage')
-    expect(record['storage/useStorage']!.mistakes?.split('\n').length).toBe(6)
+    expect(record['storage/useStorage']!.mistakes?.split('\n').length).toBe(7)
     // The imperative clear/remove helpers are now documented.
     expect(record['storage/clearStorage']!.notes).toContain('MANAGED')
     expect(record['storage/removeStorage']!.notes).toContain('RESET')

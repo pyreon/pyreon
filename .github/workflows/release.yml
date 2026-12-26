@@ -87,7 +87,11 @@ jobs:
     # build phase alone (~3 min) plus `bun install` (~1 min) eat 4 min
     # before publishing even starts. 45 gives comfortable headroom even
     # if a future release adds packages or npm registry is slow.
-    timeout-minutes: 45
+    # `scripts/release.ts` waits up to 25 minutes for the platform packages; the
+    # build, the publish and npm's visibility take about 22 more.
+    timeout-minutes: 75
+    outputs:
+      released: ${{ steps.released.outputs.released }}
     steps:
       # Supply-chain hardening — audit network egress to catch exfil
       # attempts during npm publish (which uses long-lived OIDC tokens).
@@ -253,6 +257,10 @@ jobs:
           # push the Version PR branch — the same class the checkout step
           # documents, one step later and harder to read.
           GITHUB_TOKEN: ${{ steps.token.outputs.use-pat == 'true' && secrets.RELEASE_PAT || secrets.GITHUB_TOKEN }}
+          # For `gh` in `scripts/release.ts`, which starts release-native.yml.
+          # `gh` takes GH_TOKEN before GITHUB_TOKEN, and a RELEASE_PAT need not
+          # have the right to start a workflow.
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       # The changesets/action's built-in `createGithubReleases: true`
       # iterates per-package — slow for a 55-package monorepo and observed
@@ -299,6 +307,7 @@ jobs:
       # scheduled companion (`published-state.yml`) catches the class where
       # this whole workflow crashed before reaching this step.
       - name: Verify npm received the release
+        id: verify
         timeout-minutes: 20
         # PUBLISH path only. On the Version-PR path nothing publishes, so
         # repo-version > npm-latest is the EXPECTED state whenever a prior
@@ -315,6 +324,12 @@ jobs:
         # step's phase 1.
         if: always() && hashFiles('publish-result.json') != ''
         run: bun scripts/check-published-state.ts --wait-for-publish
+
+      - name: Note a complete release
+        id: released
+        if: ${{ !cancelled() && steps.verify.outcome == 'success' }}
+        # A run that found every package on npm already published nothing.
+        run: echo "released=$(jq '.published | length > 0' publish-result.json)" >> "$GITHUB_OUTPUT"
 
   # ── Prerelease snapshot (release/** branches) ────────────────────
   # Pushes to `release/**` branches publish a `next` npm tag — useful for
@@ -342,13 +357,14 @@ jobs:
     if: always() && github.ref == 'refs/heads/main' && needs.stable.result != 'cancelled'
     name: Detect a partial release
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: read
       actions: read # read prior Resume job conclusions
     outputs:
       version: ${{ steps.lag.outputs.version }}
       packages: ${{ steps.lag.outputs.packages }}
+      partial: ${{ steps.lag.outputs.partial }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -359,21 +375,39 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # GitHub runs `run:` under `bash -e`: a non-zero command substitution
-          # in an assignment aborts the step. The probe EXITS 1 precisely when
-          # there is lag to resume, so it must run with -e off. (The first live
-          # run died here with nothing printed — run 34201482228.)
-          set +e
           set -uo pipefail
-          # --lag-json prints ONE JSON line on stdout: {version, packages} for
-          # packages lagging the CURRENT repo version (exit 1 = lag found,
-          # exit 2 = registry unreachable → resume nothing).
-          lag=$(bun scripts/check-published-state.ts --lag-json 2>/dev/null); code=$?
-          set -e
-          if [ "$code" -eq 2 ] || [ -z "$lag" ]; then echo "registry lookup failed — not resuming"; echo "version=" >> "$GITHUB_OUTPUT"; echo "packages=" >> "$GITHUB_OUTPUT"; exit 0; fi
+          # --lag-json prints ONE JSON line on stdout: {version, packages,
+          # partial} for packages lagging the CURRENT repo version. It exits 1
+          # when there is something to resume, and GitHub runs this under
+          # `bash -e`, so the code is caught (the first live run died here with
+          # nothing printed, run 34201482228). Exit 2: npm gave no answer.
+          lag='' log=$(mktemp)
+          for pause in 0 15 45; do
+            sleep "$pause"
+            code=0
+            lag=$(bun scripts/check-published-state.ts --lag-json 2>"$log") || code=$?
+            if [ "$code" -ne 2 ] && [ -n "$lag" ]; then break; fi
+            lag=''
+          done
+          # Red, because nobody else goes on: release-native.yml starts this
+          # workflow once when the platform packages are out.
+          if [ -z "$lag" ]; then
+            cat "$log"
+            echo "::error title=npm gave no answer::It is unknown whether a release has to be resumed. Run this workflow again."
+            exit 1
+          fi
           echo "lag: $lag"
-          version=$(printf '%s' "$lag" | bun -e 'console.log(JSON.parse(require("fs").readFileSync(0,"utf8")).version)')
-          packages=$(printf '%s' "$lag" | bun -e 'console.log(JSON.parse(require("fs").readFileSync(0,"utf8")).packages.join(" "))')
+          version=$(jq -r .version <<< "$lag")
+          packages=$(jq -r '.packages | join(" ")' <<< "$lag")
+          partial=$(jq -r .partial <<< "$lag")
+          # Without the tag there is nothing to resume from.
+          if [ -n "$version" ]; then
+            tag=$(git ls-remote origin "refs/tags/v$version")
+            if [ -z "$tag" ]; then
+              echo "::error title=$version was never started::It has no tag: its Release run failed before publishing, or a newer push replaced it. Without a pending changeset on main, fix what stopped it and run this workflow again. With one, merge the next version PR, which brings the next number, or push the tag v$version on the version commit, or on the commit that fixed it: Release Native Binaries starts from the tag and continues the release."
+              exit 1
+            fi
+          fi
           # ── Attempt ONCE per version ────────────────────────────────────
           # A resume republishes from the release TAG, which is right for the
           # artifact and means a release broken BY ITS OWN TAG can never be
@@ -394,29 +428,63 @@ jobs:
                   # this job landing (#3357) and the version being added to it,
                   # a window in which every attempt was for 0.51.0. Matching it
                   # saves one more doomed ~10-min publish of that tag.
+                  # A job that got no answer about advisories tried nothing.
                   gh api "repos/${{ github.repository }}/actions/runs/$rid/jobs" </dev/null \
-                    --jq ".jobs[] | select(.name == \"Resume partial release $version\" or .name == \"Resume partial release\") | select(.conclusion == \"failure\") | .id" 2>/dev/null
+                    --jq ".jobs[] | select(.name == \"Resume partial release $version\" or .name == \"Resume partial release\") | select(.conclusion == \"failure\") | select(any(.steps[]?; .name == \"Ask npm for advisories\" and .conclusion == \"failure\") | not) | .id" 2>/dev/null
                 done | head -1)
             if [ -n "${prior:-}" ]; then
-              echo "::warning title=Resume already attempted for $version::A previous run tried to republish $packages from tag v$version and FAILED. A resume builds from the TAG, so a release broken by its own tag cannot be rescued this way — the fix has to ride the NEXT release (check main's manifests), or the package needs its npm Trusted Publisher configured. Not retrying; the daily published-state gate remains the alarm."
+              echo "::warning title=Resume already attempted for $version::A previous run tried to republish $packages from tag v$version and FAILED. A resume builds from the TAG, so a release broken by its own tag cannot be rescued this way — the fix has to ride the NEXT release (check main's manifests), or the package needs its npm Trusted Publisher configured. Not retrying. If the cause was outside the tag, use Re-run failed jobs on that run; the daily published-state gate remains the alarm."
               version=''
               packages=''
             fi
           fi
+          # The platform packages come first (`scripts/platform-packages.ts`). A
+          # resume without them would fail, and that failure would count as the
+          # one attempt this version has. release-native.yml starts this workflow
+          # again when they are out.
+          if [ -n "$version" ]; then
+            code=0
+            bun scripts/platform-packages.ts "$version" || code=$?
+            if [ "$code" -eq 1 ]; then
+              # Green closes the issue "Release is red", so it is green only
+              # while a run is under way that publishes them.
+              runs=$(gh run list --workflow release-native.yml --branch "v$version" --limit 20 --json status --jq '[.[] | select(.status != "completed")] | length') || runs=''
+              if [ -z "$runs" ]; then
+                echo "::error title=GitHub gave no answer::It is unknown whether the platform packages of $version are on their way. Run this workflow again."
+                exit 1
+              fi
+              if [ "$runs" = 0 ]; then
+                echo "::error title=$version is not released::npm does not have all its platform packages, and no run publishes them. Re-run the failed jobs of the Release Native Binaries run of v$version. If there is none, start it: gh workflow run release-native.yml --ref v$version -f ref=v$version -f publish=true. If this version can never pass, merge the fix with a changeset: the next version replaces it."
+                exit 1
+              fi
+              echo "::notice title=$version waits for its platform packages::Nothing is published before npm has all of them. The Release Native Binaries run of v$version is under way and starts this workflow again."
+              version=''
+              packages=''
+            elif [ "$code" -ne 0 ]; then
+              echo "::error title=npm gave no answer::It is unknown whether npm has the platform packages of $version, so it was not resumed. Run this workflow again."
+              exit 1
+            fi
+          fi
           printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
           printf 'packages=%s\n' "$packages" >> "$GITHUB_OUTPUT"
+          printf 'partial=%s\n' "$partial" >> "$GITHUB_OUTPUT"
 
   resume-publish:
     needs: resume-detect
-    if: needs.resume-detect.outputs.version != ''
+    # A status function, or GitHub skips this job whenever `stable` failed.
+    if: ${{ !cancelled() && needs.resume-detect.outputs.version != '' }}
     # The version is IN the job name so `resume-detect` can see whether this
     # exact version was already attempted (see its prior-attempt guard).
     name: Resume partial release ${{ needs.resume-detect.outputs.version }}
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # As for `stable`: `release.ts` waits when npm lists a platform package late.
+    timeout-minutes: 75
+    outputs:
+      released: ${{ steps.released.outputs.released }}
     permissions:
       contents: read
       id-token: write
+      actions: read # release.ts looks for the release-native.yml run
     steps:
       - name: Harden runner
         uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
@@ -435,6 +503,39 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
+      # `stable` audits the newest commit of main, which says nothing about this
+      # tag. The name of this step is read by `resume-detect`: a job that failed
+      # here has not used up the version's one attempt.
+      - name: Ask npm for advisories
+        id: audit
+        env:
+          VERSION: ${{ needs.resume-detect.outputs.version }}
+          FOUND: ${{ runner.temp }}/advisories.json
+        run: |
+          # The file is written only with a verdict, so without it there is none.
+          bun scripts/audit-new-advisories.ts --level high --json-out "$FOUND" || true
+          if [ ! -f "$FOUND" ]; then
+            echo "::error title=No answer about advisories::$VERSION was not resumed and is not given up. Use Re-run failed jobs on this run."
+            exit 1
+          fi
+          # Text from the registry: escaped, so that it stays one line.
+          list=$(jq -r '[.blocking[] | "\(.pkg) \(.url)"] | join(", ") | gsub("%"; "%25") | gsub("\r"; "%0D") | gsub("\n"; "%0A")' "$FOUND")
+          printf 'advisories=%s\n' "$list" >> "$GITHUB_OUTPUT"
+      # A version that is partly on npm is worse than one with an advisory: its
+      # packages name each other in their exact version.
+      - name: Finish or give up a version with an advisory
+        if: steps.audit.outputs.advisories != ''
+        env:
+          VERSION: ${{ needs.resume-detect.outputs.version }}
+          PARTIAL: ${{ needs.resume-detect.outputs.partial }}
+          ADVISORIES: ${{ steps.audit.outputs.advisories }}
+        run: |
+          if [ "$PARTIAL" = true ]; then
+            echo "::error title=$VERSION has an advisory::$ADVISORIES. Some of its packages are on npm already, so the release is finished. Merge the fix with a changeset: it goes out with the next number."
+            exit 0
+          fi
+          echo "::error title=$VERSION is given up::$ADVISORIES. Nothing of it was published that a user can get. Merge the fix with a changeset: the next version PR brings the next number."
+          exit 1
       - name: Restore bun dependencies
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -447,10 +548,55 @@ jobs:
       - name: Disable local git hooks for the publish flow
         run: git config core.hooksPath /dev/null
       - name: Build + republish (idempotent — already-published versions are skipped)
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: bun run release
       - name: Verify npm now matches the released version
         timeout-minutes: 20
         run: bun scripts/check-published-state.ts --wait-for-publish
+      - name: Note a complete release
+        id: released
+        # A run that found every package on npm already published nothing.
+        run: echo "released=$(jq '.published | length > 0' publish-result.json)" >> "$GITHUB_OUTPUT"
+
+  # pyreon.dev/releases shows a version once npm has it (docs.yml asks npm), and
+  # the deploy that the version commit started ran before that.
+  site:
+    needs: [stable, resume-publish]
+    if: ${{ !cancelled() && (needs.stable.outputs.released == 'true' || needs.resume-publish.outputs.released == 'true') }}
+    name: Show the release on pyreon.dev
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write # starts docs.yml
+    steps:
+      - run: gh workflow run docs.yml --ref main --repo "$GITHUB_REPOSITORY"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  # The GitHub Release of a version that `resume-publish` completed. `stable`
+  # ran before it, when that version was not on npm yet. Apart from the job
+  # above, which holds the npm token and stays read-only.
+  resume-finalize:
+    needs: resume-publish
+    if: ${{ !cancelled() && needs.resume-publish.result == 'success' }}
+    name: Finalize the resumed release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+      - name: Create the GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bun scripts/heal-release-chain.ts
 
   # Not usable while `.changeset/pre.json` exists: `changeset version
   # --snapshot` refuses to run in pre mode, so the job fails before building.

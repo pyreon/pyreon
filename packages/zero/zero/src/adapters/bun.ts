@@ -39,7 +39,7 @@ export function bunAdapter(adapterOptions: BunAdapterOptions = {}): Adapter {
   return {
     name: 'bun',
     reservedOutputs: ADAPTER_RESERVED_OUTPUTS.bun,
-    capabilities: { schedules: adapterOptions.scheduler === true },
+    capabilities: { schedules: adapterOptions.scheduler === true, conditions: ['bun', 'node'] },
     async build(options: AdapterBuildOptions) {
       if (options.kind === 'ssg') {
         // No runner for a prerendered dist; the host that serves it may read `_headers`.

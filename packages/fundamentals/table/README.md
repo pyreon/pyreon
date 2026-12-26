@@ -250,20 +250,17 @@ A table from `useTable` carries a per-row signal bridge, so each cell subscribes
 own row's signal, and an in-place data edit re-runs **just the changed rows' cells** — a
 benchmark-verified match for a hand-`React.memo`'d react-table row, with zero memoization
 boilerplate. A table built directly with `constructTable` has no bridge; it renders correctly
-but subscribes coarsely (every cell re-runs on any change). A sort re-runs no cells: the same
-rows move, and only rows whose data or row object changed are refreshed. Other table-state
-changes (filter/selection/visibility) re-run all cells — coarse, and correct-by-default for
-state-reading cells. Returns `null` when the row isn't in the current (filtered / paginated)
-row model.
+but subscribes coarsely (every cell re-runs on any change). Rows that come, go or move (new
+data, a filter, a sort, another page) re-run no cell of the other rows, so an input in a cell
+keeps its focus and its text. A cell that reads the state of the table itself
+(`row.getIsSelected()`, `row.index`) follows what it reads. Returns `null` when the row isn't
+in the current (filtered / paginated) row model.
+
+In a table with groups it takes the template that TanStack takes: `aggregatedCell` for a total
+in a group row, nothing for the grouped column in the rows of a group, `cell` for all others.
 
 Works with or without `columnVisibilityFeature`: it uses `row.getVisibleCells()` when the
 feature is registered and falls back to the core `row.getAllCells()` otherwise.
-
-**Reorder-on-data-edit caveat:** a data edit that changes the *sort order* (editing the column
-you're sorted by) updates every cell's value but doesn't re-position the keyed rows until the
-next structure/state change — a pre-existing base-adapter limitation of the sorted-row-model +
-`<For>` interaction (affects plain `flexRender` cells too). Sorting via `toggleSorting` /
-`setSorting` works normally.
 
 ## Migrating from v8
 

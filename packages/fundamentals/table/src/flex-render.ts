@@ -47,11 +47,15 @@ export function flexRender<TValue>(
  * model each time — so a single-cell change patches ONLY that cell's text node.
  * Returns `null` when the row is not in the current (filtered/paginated) model.
  *
+ * In a table with groups the template is the one that TanStack takes: a total in a
+ * group row has `aggregatedCell`, a grouped column is empty in the rows of a group.
+ *
  * FINE-GRAINED: a table from `useTable` carries a per-row signal bridge, so the
- * cell subscribes to only its own row's signal and an in-place data edit re-runs
- * just the changed rows' cells — not every cell. A table built directly with
- * `constructTable` has no bridge; it still renders correctly, subscribing to the
- * row-model atom instead (coarser: every cell re-runs on any change).
+ * cell subscribes to only its own row's signal: a change of the data re-runs the
+ * cells of the rows whose data changed, and rows that come, go or move leave the
+ * other cells alone. A table built directly with `constructTable` has no bridge; it
+ * still renders correctly, subscribing to the row-model atom instead (coarser:
+ * every cell re-runs on any change).
  *
  * NOTE: `row.getVisibleCells()` is provided by v9's `columnVisibilityFeature`.
  * Without that feature registered this falls back to the row's full cell list
@@ -97,15 +101,15 @@ export function flexRenderCell<TFeatures extends TableFeatures, TData extends Ro
   const bridge = _getRowSignalBridge(table)
   if (!bridge) {
     const cell = lookupCellByColumnId(table, rowId, columnId)
-    return cell == null ? null : flexRender(cell.column.columnDef.cell, cell.getContext())
+    return cell == null ? null : flexRender(cellTemplate(cell), cell.getContext())
   }
   const sig = bridge.rowSignal(rowId)
   const version = sig()
   // The row's `visibleCells` call just fetched exactly these cells; reuse them
   // while the row's version has not moved, instead of walking the row model and
   // the column map again for every cell of the row (measured ~640ns a cell).
-  // Any data, column or structural change bumps the version (see `useTable`),
-  // which forces a fresh lookup — so a cached cell is never a stale one.
+  // The version moves whenever the row or the columns do (see `useTable`), which
+  // forces a fresh lookup — so a cached cell is never a stale one.
   const entry = rowCellsCache.get(sig)
   const cached =
     entry !== undefined && entry.version === version
@@ -113,10 +117,26 @@ export function flexRenderCell<TFeatures extends TableFeatures, TData extends Ro
       : undefined
   const found = untrack(() => {
     const cell = cached ?? lookupCellByColumnId(table, rowId, columnId)
-    return cell == null ? undefined : { cell, context: cellContext(cell) }
+    return cell == null ? undefined : { template: cellTemplate(cell), context: cellContext(cell) }
   })
-  if (found === undefined) return null
-  return flexRender(found.cell.column.columnDef.cell, found.context)
+  if (found !== undefined) return flexRender(found.template, found.context)
+  // Nothing to follow yet: wait for the row to come.
+  table.getRowModel()
+
+  return null
+}
+
+/**
+ * The template of a cell, chosen as TanStack's own `<FlexRender cell>` chooses it: a total in a group row has
+ * `aggregatedCell`, a grouped column is empty in the rows of a group (its group row shows the value), and every other cell
+ * has `cell`. The two questions exist only on a table with the features for them.
+ */
+function cellTemplate<TFeatures extends TableFeatures, TData extends RowData>(cell: Cell<TFeatures, TData, unknown>): unknown {
+  const { getIsAggregated, getIsPlaceholder } = cell as { getIsAggregated?: () => boolean; getIsPlaceholder?: () => boolean }
+  const def = cell.column.columnDef as { cell?: unknown; aggregatedCell?: unknown }
+  if (getIsAggregated?.call(cell)) return def.aggregatedCell ?? def.cell
+
+  return getIsPlaceholder?.call(cell) ? null : def.cell
 }
 
 /**
@@ -287,8 +307,8 @@ type VisibleCells<TFeatures extends TableFeatures, TData extends RowData> = Cell
 >[]
 
 /** The column-GEOMETRY state slices — the only table state that can change a
- *  row's visible cell LIST without flowing through the row model (structure) or
- *  the `columns` option (both of which bump the per-row signals). Read tracked
+ *  row's visible cell LIST without flowing through the `columns` option (which
+ *  bumps the per-row signals). Read tracked
  *  so `visibleCells` re-runs on a real visibility/order/pinning/grouping
  *  change; each read is a no-op when the feature is not registered. These
  *  subscriptions stay QUIET on data edits because the adapter's derived atoms
@@ -313,7 +333,7 @@ function trackColumnGeometry(table: object): void {
  * single-cell edit re-ran every row's cells-list accessor (measured: 1000
  * re-runs at N=1000 where 1 is correct — the dominant cost of the whole
  * update). `visibleCells` subscribes fine-grained instead: the row's own
- * signal (covers structure + `columns`-option changes via the `useTable`
+ * signal (covers its data + `columns`-option changes via the `useTable`
  * bridge) plus the column-geometry state slices (visibility, order, pinning,
  * grouping), and runs the actual lookup UNTRACKED against the CURRENT row
  * model — never a captured stale `row`.
