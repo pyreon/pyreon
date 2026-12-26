@@ -21,7 +21,8 @@ const configOf = (plugins: Plugin[]): InlineConfig => ({ root, configFile: false
 
 /** One watch build, and the message of its failure. */
 async function watchOnce(plugins: Plugin[]): Promise<string | undefined> {
-  const watcher = await build({ ...configOf(plugins), build: { watch: { chokidar: { usePolling: true, interval: 50 } } } })
+  const watched: InlineConfig = { ...configOf(plugins), build: { watch: { chokidar: { usePolling: true, interval: 50 } } } }
+  const watcher = await build(watched)
   if (!('close' in watcher)) throw new Error('Vite returned no watcher')
   let failure: string | undefined
   const ended = new Promise<void>((done) => {
