@@ -712,6 +712,7 @@
       "version": "0.50.0",
       "dependencies": {
         "@pyreon/a11y": "workspace:*",
+        "@pyreon/auth": "workspace:*",
         "@pyreon/command": "workspace:*",
         "@pyreon/core": "workspace:*",
         "@pyreon/head": "workspace:*",
@@ -2364,10 +2365,13 @@
         "@pyreon/native-compiler": "workspace:*",
         "@pyreon/router": "workspace:*",
         "@pyreon/runtime-dom": "workspace:^",
+        "@pyreon/test-utils": "workspace:^",
         "@pyreon/tsconfig": "workspace:*",
         "@pyreon/url-state": "workspace:*",
+        "@pyreon/vite-plugin": "workspace:*",
         "@pyreon/vitest-config": "workspace:*",
         "@tanstack/react-table": "9.3.1",
+        "@vitest/browser-playwright": "^5.1.0",
         "bun-types": "^1.4.5",
         "react": "^19.3.1",
         "react-dom": "^19.3.1",
@@ -2661,6 +2665,15 @@
         "@pyreon/typescript": "workspace:*",
       },
     },
+    "packages/internals/version-order": {
+      "name": "@pyreon/version-order",
+      "version": "0.0.0",
+      "devDependencies": {
+        "@pyreon/tsconfig": "workspace:*",
+        "@pyreon/vitest-config": "workspace:*",
+        "vitest": "^5.1.0",
+      },
+    },
     "packages/internals/vitest-config": {
       "name": "@pyreon/vitest-config",
       "version": "0.50.0",
@@ -2817,6 +2830,7 @@
         "@pyreon/native-compiler": "workspace:*",
         "@pyreon/test-utils": "workspace:*",
         "@pyreon/tsconfig": "workspace:*",
+        "@pyreon/version-order": "workspace:*",
         "@pyreon/vitest-config": "workspace:*",
         "typescript": "^6.0.3",
       },
@@ -2993,6 +3007,7 @@
         "@pyreon/manifest": "workspace:*",
         "@pyreon/native-compiler": "workspace:*",
         "@pyreon/tsconfig": "workspace:*",
+        "@pyreon/version-order": "workspace:*",
         "@pyreon/vitest-config": "workspace:*",
       },
       "peerDependencies": {
@@ -4781,6 +4796,8 @@
     "@pyreon/validate": ["@pyreon/validate@workspace:packages/fundamentals/validate"],
 
     "@pyreon/validation": ["@pyreon/validation@workspace:packages/fundamentals/validation"],
+
+    "@pyreon/version-order": ["@pyreon/version-order@workspace:packages/internals/version-order"],
 
     "@pyreon/virtual": ["@pyreon/virtual@workspace:packages/fundamentals/virtual"],
 

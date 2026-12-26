@@ -1,6 +1,7 @@
 import { isClient, signal } from '@pyreon/reactivity'
 import { _lasting } from '@pyreon/reactivity/internal'
 
+import { browserOnly } from './browser-only'
 import { warnIfInsecureContext } from './secure-context'
 import { onHookCleanup } from './lifecycle'
 
@@ -82,7 +83,7 @@ function makeDeviceMotion(): DeviceMotionControls {
   const gone = onHookCleanup(stop)
 
   return {
-    supported,
+    supported: browserOnly(supported),
     active,
     acceleration,
     rotation,

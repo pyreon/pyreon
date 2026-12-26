@@ -52,6 +52,7 @@
     "@pyreon/calendar",
     "@pyreon/query",
     "@pyreon/form",
-    "@pyreon/url-state"
+    "@pyreon/url-state",
+    "@pyreon/table"
   ]
 }

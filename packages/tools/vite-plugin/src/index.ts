@@ -55,6 +55,7 @@ import {
 import { _handleSsrRequest } from './dev-ssr'
 import { _isTruthyEnv } from './env'
 import { clientCommonjs } from './client-commonjs'
+import { linkedSource } from './linked-source'
 import { type CompatPackages, compatPackages, requireToImport } from './compat-libraries'
 import { compatAttributeEdits, foldNodeEnvProduction } from './ast-rewrite'
 import {
@@ -615,6 +616,9 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
   let ssrTemplateAuto: boolean | undefined // undefined until first SSR probe
   let ssrTemplateAutoWarned = false
 
+  // A package linked from a workspace is read from its source.
+  const linked = linkedSource()
+
   // ── Compiled-validator emission config (opt-in, build-only) ───────────────
   const compileValidatorsEnabled = options?.compileValidators === true
 
@@ -1003,8 +1007,10 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
     // existing transform-time `recordSignalExports` /
     // `recordIslands` calls — they re-populate the registry
     // every time a file's `transform` hook fires, overwriting any
-    // stale entry. So watchChange only needs to handle `'delete'`.
+    // stale entry. So for these caches watchChange only needs to handle
+    // `'delete'`. What a linked package gives depends on every file.
     watchChange(id: string, change: { event: 'create' | 'update' | 'delete' }) {
+      linked.forget()
       if (change.event !== 'delete') return
 
       // Leak-class C diagnostic — emit per handled delete event. Bounded
@@ -1060,7 +1066,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
     },
 
     // ── Virtual module + compat alias resolution ─────────────────────────────
-    async resolveId(id, importer) {
+    async resolveId(id, importer, how) {
       if (id === HMR_RUNTIME_IMPORT) return HMR_RUNTIME_ID
       if (id === ISLANDS_REGISTRY_IMPORT) return ISLANDS_REGISTRY_ID
       if (id === DEV_ERROR_PRINTER_IMPORT) return DEV_ERROR_PRINTER_ID
@@ -1117,7 +1123,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
         importer &&
         _isPyreonWorkspaceFile(importer, pyreonWorkspaceDirCache)
       ) {
-        return // let Vite resolve to the real `@pyreon/core/jsx-runtime`
+        return linked.resolve(this, id, importer, how) // the real `@pyreon/core/jsx-runtime`
       }
 
       const target = _getCompatTarget(compat, id)
@@ -1127,12 +1133,10 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
           this.warn(_unaliasedImportWarning(compat, id))
         }
 
-        return
+        return linked.resolve(this, id, importer, how)
       }
 
-      // Vite 8 resolves the "bun" condition natively via resolve.conditions.
-      // Delegate to Vite's resolver instead of manual package.json parsing.
-      const resolved = await this.resolve(target, importer, { skipSelf: true })
+      const resolved = (await linked.resolve(this, target, importer, how)) ?? (await this.resolve(target, importer, { skipSelf: true }))
 
       return resolved?.id
     },

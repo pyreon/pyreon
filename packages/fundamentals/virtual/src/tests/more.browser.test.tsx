@@ -3,7 +3,7 @@
 // only here does "the user scrolled near the end" mean what it says.
 import { For } from '@pyreon/core'
 import { QueryClient, QueryClientProvider, type UseInfiniteQueryResult, useInfiniteQuery } from '@pyreon/query'
-import { signal } from '@pyreon/reactivity'
+import { computed, signal } from '@pyreon/reactivity'
 import { mountInBrowser } from '@pyreon/test-utils/browser'
 import { describe, expect, it, vi } from 'vitest'
 import { loadMore } from '../more'
@@ -28,6 +28,8 @@ function setup(opts: {
   height?: number | 'auto'
   maxHeight?: number
   delayMs?: number
+  /** A `computed()` between the query and `count`. */
+  derived?: boolean
 }) {
   const pageSize = opts.pageSize ?? PAGE
   const calls: number[] = []
@@ -61,7 +63,8 @@ function setup(opts: {
       getNextPageParam: (last: Page) => last.next,
     }))
 
-    const rows = () => query.data()?.pages.flatMap((p) => p.rows) ?? []
+    const all = () => query.data()?.pages.flatMap((p) => p.rows) ?? []
+    const rows = opts.derived === true ? computed(all) : all
 
     const v = useVirtualizer<HTMLElement, HTMLElement>(() => ({
       count: rows().length,
@@ -131,6 +134,19 @@ describe('useVirtualizer({ more }) — real Chromium scrolling', () => {
     t.scroll().scrollTop = t.scroll().scrollHeight
     await vi.waitFor(() => expect(t.query().data()?.pages.length).toBe(3))
     expect(t.maxActive()).toBe(1)
+    t.unmount()
+  })
+
+  it('rows behind a computed: a page that fills the box waits for the user too', async () => {
+    const t = setup({ pages: 5, derived: true })
+    await vi.waitFor(() => expect(t.query().data()?.pages.length).toBe(1))
+    await delay(100)
+    expect(t.calls).toEqual([0])
+
+    t.scroll().scrollTop = t.scroll().scrollHeight
+    await vi.waitFor(() => expect(t.query().data()?.pages.length).toBe(2))
+    await delay(100)
+    expect(t.calls).toEqual([0, 1])
     t.unmount()
   })
 

@@ -34,8 +34,8 @@ From 1.0 on, a breaking change to a Stable package ships only in a major release
 2. **Run `pyreon upgrade` from the new CLI.** The codemods ship inside `@pyreon/cli`, so run the newest CLI, not the one your project has installed:
 
    ```bash
-   npx @pyreon/cli@latest upgrade --to 0.60.0 --exact          # dry run: the version plan and every file each codemod would change
-   npx @pyreon/cli@latest upgrade --to 0.60.0 --exact --write  # apply
+   npx @pyreon/cli@latest upgrade --to {{@version}} --exact          # dry run: the version plan and every file each codemod would change
+   npx @pyreon/cli@latest upgrade --to {{@version}} --exact --write  # apply
    npm update                                                   # or bun install / pnpm install / yarn install
    ```
 
@@ -55,11 +55,17 @@ The codemods run when `pyreon upgrade` raises the versions, and `one-name-per-co
 3. Run the upgrade from the new CLI, and name the version:
 
    ```bash
-   npx @pyreon/cli@latest upgrade --to 0.60.0 --exact --write
+   npx @pyreon/cli@latest upgrade --to {{@version}} --exact --write
    ```
 
    Without `--to` the command goes to the highest version it finds in the project, which can be the old one again. The `pyreon` in `node_modules` can be the old one too, and does not have the new codemods.
 4. Install again, with npm by `npm update`.
+
+### npm stops with "Invalid Version"
+
+`npm ci` and `npm install` can end with `npm error Invalid Version:` when the lockfile is from 24 December 2026, the day 0.60.0 came out. The packages with the native compiler, one for each platform, stand in that lockfile without a version. Raise the versions as in [How to upgrade](#how-to-upgrade), with `npm update` at the end: the new lockfile has them.
+
+The same steps help with Bun and pnpm. Nothing stops there, but the project builds with the slower JavaScript compiler until the lockfile has the native one.
 
 ## Summary
 
@@ -113,8 +119,8 @@ Raise all `@pyreon/*` packages to the same version together. They share internal
 "@pyreon/core": "^0.54.0",
 "@pyreon/router": "^0.53.0"
 // after
-"@pyreon/core": "0.60.0",
-"@pyreon/router": "0.60.0"
+"@pyreon/core": "{{@version}}",
+"@pyreon/router": "{{@version}}"
 ```
 
 ## Core and runtime
@@ -2338,8 +2344,8 @@ Most of these need no step. They are listed because the result differs from 0.59
 Raise all `@pyreon/*` packages to the same version together, and let the command do it before you install the new versions: its codemods read the types of the version you come from. From 0.60 on, every package asks for the others in the exact version of the same release, so raising only one can stop the install or bring a second copy (see [one version for every package](#one-version-for-every-package)).
 
 ```bash
-npx @pyreon/cli@latest upgrade --to 0.60.0 --exact          # dry run: the version plan and every file the codemods would change
-npx @pyreon/cli@latest upgrade --to 0.60.0 --exact --write  # apply
+npx @pyreon/cli@latest upgrade --to {{@version:0.60}} --exact          # dry run: the version plan and every file the codemods would change
+npx @pyreon/cli@latest upgrade --to {{@version:0.60}} --exact --write  # apply
 npm update                                                   # or bun install / pnpm install / yarn install
 ```
 
@@ -3614,7 +3620,7 @@ An `origin` that ends with the base stays as it is.
 
 **Why.** Vercel gets no `node_modules`, so the build puts the npm packages that your server imports into the function. A package with a native addon (a `.node` file), or one that reads its own files at run time, does not work there.
 
-**By hand**, only with `adapter: 'vercel'` and packages of your own monorepo: build these packages before the app. The function takes their built files (`import` in their `exports`), not the sources behind a `bun` entry. Without built files the build stops with `failed to resolve import`. Build them again after every change: with an old build the server runs the old code while the browser gets the new.
+**By hand**, only up to 0.60, with `adapter: 'vercel'` and packages of your own monorepo: build these packages before the app. The function takes their built files (`import` in their `exports`), not the sources behind a `bun` entry. Without built files the build stops with `failed to resolve import`. Build them again after every change: with an old build the server runs the old code while the browser gets the new. From 0.61 on, the function takes the sources, as the browser does.
 
 ### Caching in 0.60
 
@@ -4323,34 +4329,14 @@ import { validateSwiftWithStubs } from '@pyreon/native-compiler/validators'
 
 | Change | Packages | Handled by |
 | --- | --- | --- |
-| [What a hook started ends with the component](#what-a-hook-started-ends-with-the-component) | hooks | by hand |
-| [`useElementSize`, `useInertOthers` and `useInfiniteScroll`](#useelementsize-useinertothers-and-useinfinitescroll) | hooks | by hand |
+| [A theme without `breakpoints` uses the default ones](#a-theme-without-breakpoints-uses-the-default-ones) | unistyle, rocketstyle | by hand |
 
-### `@pyreon/hooks` in 0.61
+### `@pyreon/unistyle` in 0.61
 
-#### What a hook started ends with the component
+#### A theme without `breakpoints` uses the default ones
 
-- **`usePush()`** disconnects when its component is removed: the function that you returned from `register` runs then. Before, the push service stayed connected until you called `push.stop()`. A `push.stop()` of your own in `onMount` can stay, the function runs only once.
-- **A start after the component is removed does nothing.** This goes for `start()` of `usePush`, `useCrashReporter`, `useGeolocation`, `useDeviceMotion` and `useAudioRecorder`, `speak()` of `useSpeech`, `request()` of `useWakeLock`, `connect()` of `useWebSocket`, `scan()` of `useBluetooth`, and `schedule()` and `schedulePeriodic()` of `useBackgroundTasks`. Those that return a boolean return `false`.
+Only an app whose theme has no `breakpoints` changes.
 
-If something should go on when a page or a dialog closes, call the hook in your top component and pass the result down with props or [context](/docs/core#context).
-
-#### `useElementSize`, `useInertOthers` and `useInfiniteScroll`
-
-- **`useElementSize`** gives the room for the children, without padding and border, from the first value on. Before, the first value was the size of the whole element, and later ones were not. If you need the whole element, pass the option:
-
-  ```ts
-  // before
-  const size = useElementSize(panel)
-
-  // after
-  const size = useElementSize(panel, { box: 'border-box' })
-  ```
-
-  The size is `0` in `onMount`, because the browser has not measured the element yet. Read it in JSX or in an effect.
-- **`useInertOthers`** also disables what is added to the page while the panel is open. Messages for a screen reader, such as a toast, and the portals of the panel stay active. The popup of another library that adds itself to `<body>`, for example a date picker in a dialog, is disabled now. Name it with a CSS selector and it works as before. In development a warning names the element:
-
-  ```ts
-  useInertOthers(() => dialog(), { keep: '.flatpickr-calendar' })
-  ```
-- **`useInfiniteScroll`** reports a load that fails to `registerErrorHandler` and to the console, once. Before, the error was lost. If you catch it in `onLoadMore`, nothing changes.
+- **A value per breakpoint works there**: `contentDirection={{ xs: 'rows', md: 'inline' }}`, or `columns={[1, 2]}` of a rocketstyle component. The sizes are those of the `breakpoints` export. If you left such values out, or wrote media queries by hand because of it, you can use them now.
+- **A list is a value per breakpoint there too**, in `.theme()` and as the value of a param, as it always was in a theme with `breakpoints`. The same holds for an object with `xs`, `sm`, `md`, `lg`, `xl` or `xxl` in it. If a component of yours keeps other data in one and reads it in `.styles()`, for example the two colors of a gradient, put the parts under names of their own: `gradientFrom` and `gradientTo`.
+- In development a warning says once that `breakpoints` is missing. Spread them into the theme and it is gone: `<PyreonUI theme={{ ...breakpoints, … }}>`, with `breakpoints` from `@pyreon/unistyle`.
