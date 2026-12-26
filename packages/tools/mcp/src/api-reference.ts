@@ -1038,7 +1038,8 @@ declare const user: AsyncLike<{ name: string }>
     <Results />
   </Match>
 </Switch>`,
-    notes: 'Multi-branch conditional rendering. Renders the first `<Match>` child whose `when` prop is truthy. If no match, renders the `fallback`. More readable than nested `<Show>` for multi-way conditions. See also: Match, Show.',
+    notes: 'Multi-branch conditional rendering. Renders the first `<Match>` child whose `when` prop is truthy. If no match, renders the `fallback`. More readable than nested `<Show>` for multi-way conditions. A `<Match>` can also come from a list (`{tabs().map((tab) => <Match …>)}`), a fragment or a condition (`{isAdmin() && <Match …>}`); the first one in document order wins, the same on the server and after hydration. See also: Match, Show.',
+    mistakes: '- Putting `<For>`, an element or a component of your own around the `<Match>` — `<Switch>` does not look into them and shows its `fallback` (a warning in development names it). Write the list with `.map()`',
   },
 
   'core/Match': {
@@ -1047,7 +1048,7 @@ declare const user: AsyncLike<{ name: string }>
   <Match when={tab() === "home"}><Home /></Match>
   <Match when={tab() === "settings"}><Settings /></Match>
 </Switch>`,
-    notes: 'A branch inside a `<Switch>`. Renders its children when `when` is truthy and it is the first truthy `<Match>` in the parent `<Switch>`. Must be a direct child of `<Switch>`. `when` accepts both a value and an accessor (same normalization as `<Show>`). See also: Switch, Show.',
+    notes: 'A branch inside a `<Switch>`. Renders its children when `when` is truthy and it is the first truthy `<Match>` in the parent `<Switch>`. Stands in the `<Switch>` itself, or there in a list, a fragment or an expression, but not inside another element or component. `when` accepts both a value and an accessor (same normalization as `<Show>`). See also: Switch, Show.',
   },
 
   'core/For': {
@@ -11364,7 +11365,7 @@ const theme = enrichTheme({ colors: { primary: "#3b82f6" } })
     mistakes: `- Hand-wiring the theme, mode and config contexts separately — \`PyreonUI\` is the single provider covering all three
 - Flipping \`init({ cssVariables })\` after the first render — the switch is a boot-time contract; theme-resolution caches across the ui-system assume it does not change mid-session
 - Expecting \`mode(a, b)\` pairs with NUMBER values to unit-convert under \`cssVariables\` — pairs are emitted verbatim into CSS custom properties; pass unit-complete strings
-- Forgetting \`enrichTheme()\` — raw theme objects miss default breakpoints / spacing / unit utilities
+- Leaving \`breakpoints\` out of the theme when your app has its own screen sizes — a value per breakpoint then uses the default set of \`@pyreon/unistyle\` (a warning in development names it)
 - Destructuring \`props\` inside the provider — components run once; destructuring captures values at setup. Read \`props.mode\` lazily inside reactive scopes
 - Re-augmenting the \`ThemeDefault\` / \`StylesDefault\` interfaces in your app — \`@pyreon/ui-theme\` already augments them; double-augmentation throws TS2320`,
   },
@@ -11537,18 +11538,20 @@ hoistNonReactStatics(Wrapped, Original)`,
   // <gen-docs:api-reference:start @pyreon/unistyle>
 
   'unistyle/enrichTheme': {
-    signature: 'enrichTheme(theme: PartialTheme): Theme',
+    signature: 'enrichTheme<T extends PyreonTheme>(theme: T): T & { __PYREON__: { sortedBreakpoints; media } }',
     example: `import { enrichTheme } from "@pyreon/unistyle"
 
 const theme = enrichTheme({
-  colors: { primary: "#3b82f6", secondary: "#6366f1" },
-  fonts: { body: "Inter, sans-serif" },
+  rootSize: 16,
+  breakpoints: { phone: 0, desk: 800 },
+  colors: { primary: "#3b82f6" },
 })
 
-// Merges user overrides with default breakpoints, spacing, and units`,
-    notes: 'Merge a partial theme with the full default theme (breakpoints, spacing, unit utilities, fallback colors). Always call this before passing a user theme to `PyreonUI` — raw theme objects miss the default breakpoints and spacing scale that the rest of the UI system reads from. Idempotent: enriching an already-enriched theme is a no-op. See also: breakpoints, createMediaQueries.',
-    mistakes: `- Passing the raw partial theme to \`<PyreonUI theme={...}>\` without enriching — \`theme.breakpoints\` is undefined and every responsive prop falls back to the desktop value
-- Mutating the theme after passing it to \`PyreonUI\` — the styler resolver caches off the theme identity; clone + re-enrich for whole-theme swaps`,
+theme.__PYREON__.sortedBreakpoints // ["phone", "desk"]
+theme.__PYREON__.media.desk        // the helper for @media (min-width: 50em)`,
+    notes: 'Add a `__PYREON__` block to a theme: the names of its `breakpoints`, sorted, and one media-query helper for each, computed with its `rootSize` (16 without one). `<PyreonUI>` does this for the theme you give it, so an app rarely calls it. It adds no colors, spacing or breakpoints: a theme without `breakpoints` stays without, and the default set (`breakpoints`) is used where a value is given per breakpoint. The same theme object always gives the same result, and an enriched theme gives itself. See also: breakpoints, createMediaQueries.',
+    mistakes: `- Expecting it to fill in a theme — it adds no colors, spacing or breakpoints. For the default breakpoints in your own theme object, spread them: \`{ ...breakpoints, colors }\`
+- Mutating the theme after passing it to \`PyreonUI\` — the styler resolver caches off the theme identity; give it a new object to swap the theme`,
   },
 
   'unistyle/breakpoints': {
@@ -11557,7 +11560,7 @@ const theme = enrichTheme({
 
 breakpoints.breakpoints // { xs: 0, sm: 576, md: 768, lg: 992, xl: 1200, xxl: 1440 }
 breakpoints.rootSize    // 16`,
-    notes: 'The default breakpoint configuration — a constant `{ rootSize, breakpoints }` object, NOT a function. `breakpoints.breakpoints` is the min-width map keyed by name (`xs` 0, `sm` 576, `md` 768, `lg` 992, `xl` 1200, `xxl` 1440) and `breakpoints.rootSize` is 16. The same values are folded into `enrichTheme()` output, so most consumers read the enriched theme rather than this constant. Use it when you need the defaults outside a theme context (e.g. building a custom theme or seeding `createMediaQueries`). See also: enrichTheme, createMediaQueries.',
+    notes: 'The default breakpoint configuration — a constant `{ rootSize, breakpoints }` object, NOT a function. `breakpoints.breakpoints` is the min-width map keyed by name (`xs` 0, `sm` 576, `md` 768, `lg` 992, `xl` 1200, `xxl` 1440) and `breakpoints.rootSize` is 16. A value per breakpoint is read with this set when the theme has no `breakpoints`. Spread it into a theme (`{ ...breakpoints, colors }`) to say that you want these, or use it to seed `createMediaQueries`. See also: enrichTheme, createMediaQueries.',
   },
 
   'unistyle/createMediaQueries': {
@@ -11593,7 +11596,7 @@ const responsive = makeItResponsive({ key: '$box', css, styles, normalize: true 
     notes: 'Build a styled-component interpolation from a `styles` callback. This is NOT a value resolver — it returns a FUNCTION that, given component props, reads the theme (via `key` or `props.theme`) and emits the mobile-first `@media` cascade. The `styles` callback (a `MakeItResponsiveStyles`) receives the resolved per-breakpoint `{ theme, css, rootSize }` and returns the CSS for that breakpoint; when the theme carries responsive per-breakpoint values, makeItResponsive normalizes then transforms then optimizes them into `@media (min-width)` blocks (mobile-first, only deltas emitted). `key` scopes which prop bag holds the theme; `normalize` toggles the breakpoint normalization; pass the `css` tag from `@pyreon/ui-core` `config`. Drop the returned interpolation into a styled template literal. See also: createMediaQueries, styles.',
     mistakes: `- Passing \`{ value, property }\` — makeItResponsive is a styled-component interpolation factory, not a value resolver; provide a \`styles\` callback plus the \`css\` tag from \`@pyreon/ui-core\` config
 - Passing CSS-spec property names (\`borderTopWidth\`) inside the styles callback — unistyle uses property-first naming (\`borderWidthTop\`); the responsive transformer expects the unistyle convention
-- Forgetting to pass an enriched theme — without \`theme.__PYREON__\` (populated by \`enrichTheme\`), per-breakpoint values fall back to the base value at every breakpoint
+- Leaving \`breakpoints\` out of the theme when your app has its own screen sizes — a value per breakpoint is then read with the default set (xs 0, sm 576, md 768, lg 992, xl 1200, xxl 1440), and a warning in development says so
 - Expecting a \`null\` slot in a mobile-first array to fill from the LAST element — a \`null\`/\`undefined\` slot is a SKIP that inherits the PREVIOUS breakpoint (\`["red", null, "blue"]\` = xs red, sm inherits red, md blue), identical to a breakpoint object with a missing key`,
   },
 

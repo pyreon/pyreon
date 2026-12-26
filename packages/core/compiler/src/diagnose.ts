@@ -3433,6 +3433,18 @@ export const collections = {
         '// In a layout effect: the same number again renders nothing.\nsetHeight(box.current.offsetHeight)\n\n// In the body: only when it differs.\nif (count !== items.length) setCount(items.length)',
     }),
   },
+  {
+    // The dev warning of `Switch` (core/src/show.ts).
+    pattern: /\[Pyreon\] <Switch> found no <Match> that applies, and it does not look into <([^>]*)>/,
+    diagnose: (m) => ({
+      cause:
+        `\`<Switch>\` reads the condition of each \`<Match>\` itself. It finds one that stands directly in it, in a list, in a fragment or in an expression, but not one inside \`<${m[1]}>\`. No other \`<Match>\` applied, so the \`fallback\` is shown.`,
+      fix: 'Put the `<Match>` into the `<Switch>`, and the other element or component into the `<Match>`. For one `<Match>` per item, use `.map()` instead of `<For>`. If nothing in there is a `<Match>`, move it out of the `<Switch>`.',
+      fixCode:
+        '<Switch fallback={<p>Choose a tab.</p>}>\n  {tabs().map((tab) => (\n    <Match when={() => active() === tab.id}>{tab.text}</Match>\n  ))}\n</Switch>',
+      related: 'https://pyreon.dev/docs/core#switch-match',
+    }),
+  },
 ]
 
 /** Longer than any message of the catalog, and short enough for the patterns that read a line more than once. */

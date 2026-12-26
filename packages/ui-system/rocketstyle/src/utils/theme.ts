@@ -1,5 +1,6 @@
 import { type CSSResult, type Interpolation, sheet } from '@pyreon/styler'
 import { config, isEmpty, merge, resolveCssVariables } from '@pyreon/ui-core'
+import { breakpointsOf } from '@pyreon/ui-core/internal'
 import type { ThemeModeCallback } from '../types/theme'
 import { removeNullableValues } from './collection'
 import { isMultiKey } from './dimensions'
@@ -218,10 +219,13 @@ const overlayResponsive = (base: unknown, top: unknown, order: string[]): unknow
 }
 
 // `merge(target, source)` from ui-core (in place, plain objects deep-merged),
-// with the responsive rule above. Without breakpoints it is exactly `merge`.
+// with the responsive rule above. A theme without breakpoints is read with the
+// default ones, as unistyle renders it. Without unistyle there are none, and it
+// is exactly `merge`.
 const breakpointOrder = (theme: Record<string, any> | undefined): string[] => {
-  const bps = theme?.breakpoints
-  return isObj(bps) ? Object.keys(bps).sort((a, b) => bps[a] - bps[b]) : []
+  const bps = breakpointsOf(theme)
+
+  return Object.keys(bps).sort((a, b) => bps[a]! - bps[b]!)
 }
 
 export const mergeTheme = (
@@ -276,15 +280,25 @@ export const getParamsTheme = (
   const keys = Object.keys(values)
   const map = (key: string, v: unknown) => mappers[key]!(v, appTheme, factory)
   const out: Record<string, any> = {}
+  // The default breakpoints are not of the app's making: an object without one of
+  // their names is one value, as `makeItResponsive` reads it.
+  const isDefault = isEmpty(appTheme.breakpoints)
+  const isSingle = (v: unknown): boolean =>
+    isObj(v) ? isDefault && !order.some((bp) => bp in v) : !Array.isArray(v)
+  const at = (v: unknown, i: number): unknown => {
+    if (!isSingle(v)) return valueAt(v, order, i)
 
-  if (order.length === 0 || keys.every((k) => !Array.isArray(values[k]) && !isObj(values[k]))) {
+    return i === 0 ? v : undefined
+  }
+
+  if (order.length === 0 || keys.every((k) => isSingle(values[k]))) {
     for (const k of keys) mergeTheme(out, map(k, values[k]), appTheme)
   } else {
     // Breakpoint by breakpoint, params in declaration order: within one
     // breakpoint a later param wins, as later declarations in one media rule.
     order.forEach((bp, i) => {
       for (const k of keys) {
-        const v = valueAt(values[k], order, i)
+        const v = at(values[k], i)
         if (v != null) mergeTheme(out, atBreakpoint(map(k, v), bp), appTheme)
       }
     })

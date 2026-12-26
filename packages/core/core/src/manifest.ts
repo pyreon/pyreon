@@ -365,7 +365,7 @@ declare const user: AsyncLike<{ name: string }>
       kind: 'component',
       signature: '<Switch fallback={default}>{Match children}</Switch>',
       summary:
-        'Multi-branch conditional rendering. Renders the first `<Match>` child whose `when` prop is truthy. If no match, renders the `fallback`. More readable than nested `<Show>` for multi-way conditions.',
+        'Multi-branch conditional rendering. Renders the first `<Match>` child whose `when` prop is truthy. If no match, renders the `fallback`. More readable than nested `<Show>` for multi-way conditions. A `<Match>` can also come from a list (`{tabs().map((tab) => <Match …>)}`), a fragment or a condition (`{isAdmin() && <Match …>}`); the first one in document order wins, the same on the server and after hydration.',
       example: `<Switch fallback={<p>Unknown status</p>}>
   <Match when={status() === "loading"}>
     <Spinner />
@@ -377,6 +377,9 @@ declare const user: AsyncLike<{ name: string }>
     <Results />
   </Match>
 </Switch>`,
+      mistakes: [
+        'Putting `<For>`, an element or a component of your own around the `<Match>` — `<Switch>` does not look into them and shows its `fallback` (a warning in development names it). Write the list with `.map()`',
+      ],
       seeAlso: ['Match', 'Show'],
     },
     {
@@ -384,7 +387,7 @@ declare const user: AsyncLike<{ name: string }>
       kind: 'component',
       signature: '<Match when={condition}>{children}</Match>',
       summary:
-        'A branch inside a `<Switch>`. Renders its children when `when` is truthy and it is the first truthy `<Match>` in the parent `<Switch>`. Must be a direct child of `<Switch>`. `when` accepts both a value and an accessor (same normalization as `<Show>`).',
+        'A branch inside a `<Switch>`. Renders its children when `when` is truthy and it is the first truthy `<Match>` in the parent `<Switch>`. Stands in the `<Switch>` itself, or there in a list, a fragment or an expression, but not inside another element or component. `when` accepts both a value and an accessor (same normalization as `<Show>`).',
       example: `<Switch>
   <Match when={tab() === "home"}><Home /></Match>
   <Match when={tab() === "settings"}><Settings /></Match>

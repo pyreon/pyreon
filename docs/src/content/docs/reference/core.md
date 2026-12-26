@@ -550,7 +550,7 @@ const clickOutside = (cb: () => void): Directive => (el) => {
 <Switch fallback={default}>{Match children}</Switch>
 ```
 
-Multi-branch conditional rendering. Renders the first `<Match>` child whose `when` prop is truthy. If no match, renders the `fallback`. More readable than nested `<Show>` for multi-way conditions.
+Multi-branch conditional rendering. Renders the first `<Match>` child whose `when` prop is truthy. If no match, renders the `fallback`. More readable than nested `<Show>` for multi-way conditions. A `<Match>` can also come from a list (`{tabs().map((tab) => <Match …>)}`), a fragment or a condition (`{isAdmin() && <Match …>}`); the first one in document order wins, the same on the server and after hydration.
 
 **Example**
 
@@ -568,6 +568,10 @@ Multi-branch conditional rendering. Renders the first `<Match>` child whose `whe
 </Switch>
 ```
 
+**Common mistakes**
+
+- Putting `<For>`, an element or a component of your own around the `<Match>` — `<Switch>` does not look into them and shows its `fallback` (a warning in development names it). Write the list with `.map()`
+
 **See also:** `Match` · `Show`
 
 ---
@@ -578,7 +582,7 @@ Multi-branch conditional rendering. Renders the first `<Match>` child whose `whe
 <Match when={condition}>{children}</Match>
 ```
 
-A branch inside a `<Switch>`. Renders its children when `when` is truthy and it is the first truthy `<Match>` in the parent `<Switch>`. Must be a direct child of `<Switch>`. `when` accepts both a value and an accessor (same normalization as `<Show>`).
+A branch inside a `<Switch>`. Renders its children when `when` is truthy and it is the first truthy `<Match>` in the parent `<Switch>`. Stands in the `<Switch>` itself, or there in a list, a fragment or an expression, but not inside another element or component. `when` accepts both a value and an accessor (same normalization as `<Show>`).
 
 **Example**
 
