@@ -384,7 +384,8 @@ export interface IteratorComponent {
   displayName?: string
 }
 
-const Iterator = Object.assign(Component, {
+// PURE, as in List: without it every import from this package carries the list code.
+const Iterator = /* @__PURE__ */ Object.assign(Component, {
   isIterator: true as const,
   RESERVED_PROPS,
 }) as unknown as IteratorComponent
