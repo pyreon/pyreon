@@ -35,7 +35,8 @@ import { _isVNode } from '@pyreon/core/internal'
 import { _rdLabelBinding, _renderBind } from '@pyreon/reactivity/internal'
 import { bindPolymorphicText } from './mount'
 import { _markAdoptedHtmlEl, applyClassProp, applyProp, applyProps, applyStyleProp, makeEventBinder } from './props'
-import { _markMidSlotText, _parkSlotRange, _setTplHoleCursors } from './template'
+import { _markMidSlotText, _parkSlotRange } from './slot-brands'
+import { _setTplHoleCursors } from './template-adopt'
 import { _isTplHoleEl, _isTplHtmlEl } from './template-cache'
 import { _park } from './parked-text'
 import { releaseRef } from './teardown'
@@ -819,7 +820,7 @@ interface AdoptMatch {
   /**
    * Verified mid slots whose server range holds ELEMENTS (or several nodes).
    * These cannot collapse to one node; `tplAdoptVerify` PARKS each range in a
-   * fragment hung off its open marker (see `PARKED_RANGE` in template.ts), so
+   * fragment hung off its open marker (see `PARKED_RANGE` in slot-brands.ts), so
    * the marker alone stands where the clone has its `<!>` and every positional
    * ref after it is correct. `hydrateMountSlot` puts the range back and adopts
    * it; a text bind discards it.

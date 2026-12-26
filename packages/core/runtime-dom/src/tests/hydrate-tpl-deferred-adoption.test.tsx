@@ -55,12 +55,7 @@ import {
   hydrateRoot,
 } from '../index'
 import { bindPolymorphicText } from '../mount'
-import {
-  _setHydrationActive,
-  _setTplAdoptTarget,
-  _setTplAdoptVerifier,
-  type DeferredNativeItem,
-} from '../template'
+import { type DeferredNativeItem, _setHydrationActive, _setTplAdoptTarget, _setTplAdoptVerifier } from '../template-adopt'
 import { tplAdoptVerify } from '../hydration-plan'
 
 // ─── Counter sink ────────────────────────────────────────────────────────────

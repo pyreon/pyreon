@@ -1,6 +1,6 @@
 import { WRITTEN_CHECKED } from '@pyreon/core/internal'
 import { _setSelectWaitHook, DEFAULT_VALUE_INIT } from './props'
-import { _isHydrationActive } from './template'
+import { _isHydrationActive } from './hydration-seam'
 import { setValueWait, WAIT } from './value-wait'
 
 /**

@@ -22,7 +22,7 @@ import { batch } from '@pyreon/reactivity'
 import { _noopDispose, _rdLabelBinding, _rdNoteTarget, _renderBind } from '@pyreon/reactivity/internal'
 import { _ref } from './compiled-ref'
 import { DELEGATED_EVENTS, delegatedPropName } from './delegate'
-import { _userCodeHook } from './parked-text'
+import { _userCodeHook } from './hydration-seam'
 import { releaseRef } from './teardown'
 
 type Cleanup = () => void

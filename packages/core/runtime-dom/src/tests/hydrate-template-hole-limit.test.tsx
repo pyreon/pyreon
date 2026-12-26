@@ -69,7 +69,7 @@ import {
   hydrateRoot,
 } from '../index'
 import { bindPolymorphicText } from '../mount'
-import { _setTplAdoptTarget, _setTplAdoptVerifier } from '../template'
+import { _setTplAdoptTarget, _setTplAdoptVerifier } from '../template-adopt'
 import { _dispose2, _dispose3, _dispose4, _disposeN } from '../dispose-helpers'
 
 // ─── Counter sink ────────────────────────────────────────────────────────────

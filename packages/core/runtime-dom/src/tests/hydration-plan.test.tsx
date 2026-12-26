@@ -17,7 +17,8 @@ import { For, Fragment, h, Show } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { buildRowPlan, replayRowPlan, tplAdoptVerify } from '../hydration-plan'
 import { hydrateRoot } from '../hydrate'
-import { _setTplAdoptTarget, _tpl, _tplAdoptDidConsume } from '../template'
+import { _tpl } from '../template'
+import { _setTplAdoptTarget, _tplAdoptDidConsume } from '../template-adopt'
 
 /** A row shape the plan supports: element root, element + text children. */
 const supportedRow = () =>

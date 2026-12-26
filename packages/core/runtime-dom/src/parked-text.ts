@@ -1,4 +1,5 @@
 import type { VNodeChild } from '@pyreon/core'
+import { _setAdoptText, _slotHydrator, type SlotHydrator } from './hydration-seam'
 
 /**
  * PARKED server content: what an adoption build has not yet handed to the bind
@@ -32,7 +33,7 @@ export let _parkedPending = 0
 
 export function _park(node: Node, server: Node | null): void {
   ;(node as Parked)[PARKED] = server
-  _parkedPending++
+  if (_parkedPending++ === 0) _setAdoptText(_adoptParkedText)
   ;(_batch ??= []).push(node)
 }
 
@@ -44,7 +45,7 @@ export function _takeParked(node: Node): Node | null | undefined {
   const server = (node as Parked)[PARKED]
   if (server !== undefined) {
     ;(node as Parked)[PARKED] = undefined
-    _parkedPending--
+    if (--_parkedPending === 0) _setAdoptText(null)
   }
 
   return server
@@ -55,7 +56,7 @@ export function _takeParked(node: Node): Node | null | undefined {
  * directly (the selector-ternary and signal-method emits) never consumes a text
  * mark, and a region the client renders empty is never claimed. The build that
  * parked them settles what is left after its bind (`sweepParkedTexts` in
- * `template.ts`, and `_parkCloser` for regions, registered by `hydrateRoot`):
+ * `template-adopt.ts`, and `_parkCloser` for regions, registered by `hydrateRoot`):
  * after a completed bind the unclaimed server content goes (what a clone
  * renders) and the change is reported; after a bind that THREW every mark is
  * released and nothing is removed. Frames nest (a bind hydrates holes and
@@ -79,52 +80,18 @@ export function _endParkBatch(prev: Node[] | null): Node[] | null {
   return mine
 }
 
-/** Settles a closed batch's regions (`_settleRegions` in `regions.ts`). */
+/** Settles a closed batch's regions (`_settleRegions` in `regions.ts`), registered by `hydrateRoot`. */
 export let _parkCloser: ((parked: Node[], done: boolean) => void) | null = null
 
-/**
- * Called before a compiled bind hands an element to USER code (`_ref`, a spread
- * through `applyPropsWithRef`): `_hideRegions` in `regions.ts` hides the server
- * content of the running build's regions, so that code sees each element as a
- * fresh render's clone has it, empty.
- */
-export let _userCodeHook: ((el: Element) => void) | null = null
-
-/** Both registered by `hydrateRoot`, so a client-only bundle carries neither. */
-export function _setParkHooks(hide: (el: Element) => void, settle: (parked: Node[], done: boolean) => void): void {
-  _userCodeHook = hide
+export function _setParkCloser(settle: (parked: Node[], done: boolean) => void): void {
   _parkCloser = settle
-}
-
-/**
- * The slot hydrator, registered by `hydrateRoot` (never at module load, so CSR
- * bundles tree-shake it exactly like the `_tpl` adopt verifier). ONE seam for
- * both of its consumers: a compiled `_mountSlot` / `_setChild` (`template.ts`)
- * and a parked text placeholder (below). It lives here because `mount.ts`
- * (`bindPolymorphicText`) must reach it without importing `template.ts`.
- *
- * `open === null` means a MARKER-LESS range: the slot was its element's SOLE
- * child, so SSR elided the `<!--$-->` pair and the extent is the parent's whole
- * child list. See `_mountSlot`.
- */
-export type SlotHydrator = (
-  children: VNodeChild | VNodeChild[],
-  parent: Node,
-  open: Comment | Text | null,
-  unit?: 1,
-) => () => void
-
-export let _slotHydrator: SlotHydrator | null = null
-
-export function _setSlotHydrator(h: SlotHydrator): void {
-  _slotHydrator = h
 }
 
 /**
  * If `text` is a parked slot placeholder, remove it and adopt the server content
  * for `child`; returns the slot's cleanup, or `null` for an ordinary text node.
  */
-export function _adoptParkedText(text: Text, child: () => VNodeChild): (() => void) | null {
+function _adoptParkedText(text: Text, child: () => VNodeChild): (() => void) | null {
   const open = _takeParked(text) as Comment | null | undefined
   if (open === undefined) return null
   const parent = text.parentNode as Node

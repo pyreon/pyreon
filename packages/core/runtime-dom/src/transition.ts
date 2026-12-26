@@ -6,7 +6,7 @@ import { _b } from '@pyreon/reactivity/internal'
 import { runCssPhase, tell } from './css-phase'
 import { keepsItself } from './live-fragment'
 import { joinRefs } from './teardown'
-import { _isHydrationActive } from './template'
+import { _isHydrationActive } from './hydration-seam'
 
 // Dev-mode gates in this file use the bare bundler-agnostic
 // `process.env.NODE_ENV !== 'production'` form — every modern bundler replaces it

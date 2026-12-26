@@ -1,5 +1,5 @@
 import { _noopDispose } from '@pyreon/reactivity/internal'
-import { _userCodeHook } from './parked-text'
+import { _userCodeHook } from './hydration-seam'
 import { releaseRef } from './teardown'
 
 /**

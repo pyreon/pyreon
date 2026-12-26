@@ -56,7 +56,7 @@ export function _hideRegions(target: Element): void {
 
 /**
  * Settle a closed batch's regions (`_parkCloser`, run first by
- * `sweepParkedTexts` in `template.ts`, which then settles the text
+ * `sweepParkedTexts` in `template-adopt.ts`, which then settles the text
  * placeholders). After a completed bind: an unclaimed region
  * whose element still holds exactly the recorded content is emptied (the
  * client renders it empty, as its clone would; see `keepsContent`) and a hidden one is dropped,
