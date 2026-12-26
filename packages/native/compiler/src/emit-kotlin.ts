@@ -23,7 +23,7 @@ import { callableNames, functionNames, namesDeclared, isModuleState, moduleState
 import { type ComponentScopes, resolveComponentScopes, resolveModuleScopes } from './scope-resolve'
 import { GESTURE_EVENT_NAMES, GESTURE_EVENTS } from './gesture-events'
 import { effectTriggerPaths, effectUse, unseenCallWarning, type EffectRead } from './effect-deps'
-import type { EffectFile } from './effect-names'
+import { NO_FILE, type EffectFile } from './effect-names'
 import { effectRings, kotlinRingEffect, kotlinRingLines, type KotlinEffect } from './effect-ring'
 import {
   computeThrowingFunctions,
@@ -2453,7 +2453,7 @@ function asyncStateKotlin(d: DeclIR, indent: number): { pending: string; error: 
 }
 
 /** This file, as its effects reach into it (`effect-deps.ts`). */
-let _effectFileKt: EffectFile = { stateOwner: '', state: [], functions: [], items: [], imported: new Map() }
+let _effectFileKt: EffectFile = NO_FILE
 
 function kotlinEffectRead(r: EffectRead): string {
   if (r.kind === 'state') return `${r.file.stateOwner}.${kotlinIdent(r.decl.name)}`
@@ -12295,6 +12295,7 @@ function resetKotlinEmitState(): void {
   _colorScope = null
   _kotlinRethrowingArrows.clear()
   _kotlinLayout.reset()
+  _effectFileKt = NO_FILE
 }
 
 /** The file-private TS-compat extensions (`xs.length` on a `List`). */

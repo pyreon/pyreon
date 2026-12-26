@@ -307,7 +307,7 @@ class EffectWalk {
     return `f${b.of.map((f) => `${this.look.idOf(f.node)}@${f.names.call.depth > MAX_CALL_DEPTH ? '' : f.names.call.id}`).join('|')}${b.open ? '?' : ''}`
   }
 
-  /** Go into `f`, called with `given`. A call that was this.walked before adds nothing, which also ends a recursion. */
+  /** Go into `f`, called with `given`. A call that was walked before adds nothing, which also ends a recursion. */
   go(f: Callable, given: readonly Bound[], depth: number, used: boolean): void {
     const key = `${this.inComputed} ${used} ${this.signatureOf({ kind: 'functions', of: [f], open: false })}(${given.map(this.signatureOf).join(',')})`
     if (this.walked.has(key)) return
@@ -412,7 +412,7 @@ class EffectWalk {
       case 'continue':
         break
       default: {
-        // A new statement kind must be this.walked here: this fails to compile until it is.
+        // A new statement kind must be walked here: this fails to compile until it is.
         const unwalked: never = s
         throw new Error(`[Pyreon] effect-deps: unwalked statement kind ${(unwalked as { kind: string }).kind}`)
       }

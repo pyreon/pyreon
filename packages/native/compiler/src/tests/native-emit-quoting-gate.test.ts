@@ -94,6 +94,8 @@ const ALLOWED: Record<string, readonly (readonly [string, string])[]> = {
     ['the key ${JSON.stringify(f.name)} is a name Kotlin reserves', DIAGNOSTIC],
     ["kotlinJson('stringify', '`JSON.stringify(…)`'", DIAGNOSTIC],
   ],
+  'native/compiler/src/effect-deps.ts': [['return `p${JSON.stringify(b.at.expr)}`', STRUCTURAL]],
+  'native/compiler/src/effect-names.ts': [['this.idOf(`item ${JSON.stringify(at.expr)}`)', STRUCTURAL]],
   'native/compiler/src/infer-type.ts': [
     ['JSON.stringify(elemType) !== JSON.stringify(t)', STRUCTURAL],
     ['const first = JSON.stringify(types[0])', STRUCTURAL],

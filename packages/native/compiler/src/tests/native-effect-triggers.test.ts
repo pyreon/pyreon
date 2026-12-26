@@ -163,7 +163,17 @@ const RUNS_AGAIN: Record<string, Shape> = {
   'a callback for a function that calls it': { before: 'const run = (cb: () => number): number => cb()', effect: 'log.set(run(() => n()))' },
   'a default of a parameter': { before: 'const f = (k: number = n()): number => k', effect: 'log.set(f())' },
   'a computed': { before: 'const twice = computed(() => n() * 2)', effect: 'log.set(twice())', triggers: ['twice'] },
+  'a computed with a body': { before: 'const twice = computed(() => { const x = n(); return x * 2 })', effect: 'log.set(twice())', triggers: ['twice'] },
+  'a computed of the file': { top: 'const n = signal(1)\nconst twice = computed(() => n() * 2)', effect: 'log.set(twice())', triggers: ['state.twice'] },
   'a condition': { effect: 'if (n() > 1) log.set(1)' },
+  'a loop that breaks': { effect: 'for (const x of [1, 2, 3]) { if (x > 2) break; log.set(n() + x) }' },
+  'a loop that skips one': { effect: 'for (const x of [1, 2, 3]) { if (x === 2) continue; log.set(n() + x) }' },
+  'the end of a loop': { effect: 'for (let i = 0; i < n(); i++) { other.set(i) }' },
+  'a finally block': { effect: 'try { other.set(1) } finally { log.set(n()) }' },
+  'a function put into a variable': { effect: 'let f = () => 0; f = () => n(); log.set(f())' },
+  'a function that a condition picks': { before: 'const f = () => n(); const g = () => n() * 2', effect: 'log.set((on() ? f : g)())', triggers: ['on', 'n'] },
+  'a signal given to a function': { before: 'const read = (s: () => number): number => s()', effect: 'log.set(read(n))' },
+  'a signal of the file given to a function': { top: 'const n = signal(1)', before: 'const read = (s: () => number): number => s()', effect: 'log.set(read(n))', triggers: ['state.n'] },
   'a signal under a second name': { before: 'const same = n', effect: 'log.set(same())' },
   'a signal of the file under a second name': { top: 'const n = signal(1)', before: 'const same = n', effect: 'log.set(same())', triggers: ['state.n'] },
   'the props under a second name': { props: 'props: { n: number }', before: 'const given = props', effect: 'log.set(given.n)' },
@@ -232,6 +242,18 @@ const DOES_NOT: Record<string, Shape> = {
   'catch': { before: LOAD, effect: 'load().catch(() => { log.set(n()) })' },
   'finally': { before: LOAD, effect: 'load().finally(() => { log.set(n()) })' },
   'an async function, after its first await': { before: 'const load = async () => { other.set(1) }; const g = async () => { await load(); log.set(n()) }', effect: 'g()' },
+  'an async function, after an await in both branches': {
+    before: 'const load = async () => { other.set(1) }; const g = async () => { if (log.peek() > 0) { await load() } else { await load() } log.set(n()) }',
+    effect: 'g()',
+  },
+  'an async function, after an await in every case': {
+    before: 'const load = async () => { other.set(1) }; const g = async () => { switch (log.peek()) { case 1: await load(); break; default: await load() } log.set(n()) }',
+    effect: 'g()',
+  },
+  'an async function, after an await in an argument': {
+    before: 'const load = async () => 1; const add = (a: number, b: number): number => a + b; const g = async () => { log.set(add(await load(), n())) }',
+    effect: 'g()',
+  },
   'a function that is only defined there': { effect: 'const f = () => { log.set(n()) }; other.set(1)' },
   'a function that is kept for later': { before: 'let later: (() => void) | null = null', effect: 'later = () => { log.set(n()) }' },
   'an event listener': { effect: "window.addEventListener('resize', () => { log.set(n()) })" },
@@ -332,7 +354,9 @@ describe('a function whose body is not known here', () => {
 
   it.each(TARGETS)('%s: one it only calls is not, and what it is given counts', (target) => {
     const shape = { props: 'props: { onDone: (value: number) => void }', before: 'const m = signal(0)', effect: 'props.onDone(m())' }
+    const renamed = { ...shape, before: 'const m = signal(0); const done = props.onDone', effect: 'done(m())' }
 
     expect(natively(shape, target)).toEqual({ triggers: ['m'], warnings: [] })
+    expect(natively(renamed, target)).toEqual({ triggers: ['m'], warnings: [] })
   })
 })

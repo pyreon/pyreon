@@ -19,6 +19,9 @@ export interface EffectFile {
   readonly imported: ReadonlyMap<string, EffectFile>
 }
 
+/** Before a file is compiled. */
+export const NO_FILE: EffectFile = { stateOwner: '', state: [], functions: [], items: [], imported: new Map() }
+
 /** A function the walk can go into. */
 export interface Callable {
   /** The IR node it is written as. */

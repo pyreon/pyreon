@@ -46,7 +46,7 @@ import { callbackProp, calledCallback, calledHandler, componentArities, function
 import { resolveFieldShape } from './field-shape'
 import { resolveSelectOptions } from './select-shape'
 import { effectTriggerPaths, effectUse, unseenCallWarning, type EffectRead } from './effect-deps'
-import type { EffectFile } from './effect-names'
+import { NO_FILE, type EffectFile } from './effect-names'
 import { appearCalls, effectRings, settleCall, swiftRingLines, SWIFT_SAME_READS, type EmittedEffect } from './effect-ring'
 import {
   allServices,
@@ -2046,7 +2046,7 @@ export function emitSwift(
 let _effectEquatableStructs: Set<string> = new Set()
 
 /** This file, as its effects reach into it (`effect-deps.ts`). */
-let _effectFile: EffectFile = { stateOwner: '', state: [], functions: [], items: [], imported: new Map() }
+let _effectFile: EffectFile = NO_FILE
 
 /** An effect's read in Swift, with its type where the compiler can see it. */
 function swiftEffectRead(r: EffectRead): { readonly code: string; readonly type: TypeIR } {
@@ -13862,6 +13862,7 @@ function resetSwiftEmitState(): void {
   _hostStateDecls = []
   _swiftRethrowingArrows.clear()
   _swiftLayout.reset()
+  _effectFile = NO_FILE
 }
 
 /** `propertyWriteClashWarning` for a plain `o.v = value` statement, once per build. */
