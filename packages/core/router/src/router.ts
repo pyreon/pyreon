@@ -1177,10 +1177,11 @@ export function createRouter<TNames extends string = string>(
   /**
    * `path` resolved; while a guard's `notFound()` denied it (#5114,
    * `_guardNotFound`), its not-found page, so the render, the loaders and a
-   * hydrating browser all see that page.
+   * hydrating browser all see that page. The slash at the end is as in
+   * `currentRoute().path`: what a loader or a guard answered is kept for that.
    */
   function resolveAt(path: string, g = guardPage.peek()): ResolvedRoute {
-    const r = resolvePage(path, routes)
+    const r = resolvePage(normalizeTrailingSlash(path, trailingSlash), routes)
 
     return g?.path === r.path ? resolveLoaderNotFound(r, routes, g) : r
   }

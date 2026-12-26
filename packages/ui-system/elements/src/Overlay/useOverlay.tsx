@@ -10,6 +10,7 @@
  */
 
 import { lockScroll, onMount } from '@pyreon/core'
+import { getFocusable, type Layer, openLayer } from '@pyreon/core/internal'
 import { batch, isServer, signal, watch } from '@pyreon/reactivity'
 import { throttle } from '@pyreon/ui-core'
 import { value } from '@pyreon/unistyle'
@@ -45,13 +46,6 @@ export type UseOverlayProps = Partial<{
   onOpen: () => void
   onClose: () => void
 }>
-
-// Tabbable selector for the modal focus trap (mirrors @pyreon/hooks
-// useFocusTrap). Used to find the first/last focusable descendant so Tab /
-// Shift+Tab cycle WITHIN an open modal instead of escaping to the inert
-// background behind it.
-const FOCUSABLE_SELECTOR =
-  'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
 
 // Hoisted: closeOn values that count as "click-driven close". Inlined
 // previously, allocating a fresh 3-element array on each click-listener
@@ -208,7 +202,7 @@ const processVisibilityEvent = (
  *   value (later repositions resolve from the live prop reads).
  * - **Attached again when they change** (`LISTENER_KEYS`): which listeners
  *   and locks `setupListeners` needs — the window click listener, the ESC
- *   listener, the modal focus trap + page scroll lock, the hover listeners
+ *   listener, the page scroll lock of a modal, the hover listeners
  *   and the scroll of `parentContainer`. Only a prop that CAN change is
  *   watched, and only for a hook that is used in the setup of a component.
  * - **Mount-time**: `throttleMs` (baked into the throttle wrappers).
@@ -285,6 +279,19 @@ const useOverlay = (props: Partial<UseOverlayProps> = {}) => {
     ctx.setUnblocked?.()
   }
 
+  // One of the open layers of the page while it is open, so that Tab ends in the dialog on top (modal), and a layer
+  // that was opened from a dialog keeps its own Tab order (every type).
+  const layer: Layer = { el: () => contentEl, opener: () => triggerEl, traps: () => active() && readType() === 'modal' }
+  let releaseLayer: (() => void) | null = null
+  const closeLayer = () => {
+    releaseLayer?.()
+    releaseLayer = null
+  }
+  const syncLayer = () => {
+    if (active()) releaseLayer ??= openLayer(layer)
+    else closeLayer()
+  }
+
   const showContent = () => {
     // Targeted misuse signal: opening with listeners never attached means
     // positioning, click-outside, ESC, and hover-close are all dead — the
@@ -320,8 +327,8 @@ const useOverlay = (props: Partial<UseOverlayProps> = {}) => {
       /* v8 ignore start */
       requestAnimationFrame(() => {
         if (!active() || !contentEl) return
-        const first = contentEl.querySelector<HTMLElement>(FOCUSABLE_SELECTOR)
-        ;(first ?? contentEl).focus?.()
+        const [first = contentEl] = getFocusable(contentEl)
+        first.focus?.()
       })
       /* v8 ignore stop */
     }
@@ -542,46 +549,8 @@ const useOverlay = (props: Partial<UseOverlayProps> = {}) => {
       cleanups.push(() => window.removeEventListener('keydown', handleEscKey))
     }
 
-    // Focus trap (modal only): keep Tab / Shift+Tab cycling WITHIN the open
-    // modal content so keyboard / screen-reader users can't tab out to the
-    // inert background behind it (the WAI-ARIA dialog pattern). Registered
-    // once; the body is gated on `active()` so it only traps while open, and
-    // reads `contentEl` live (it mounts after `active` flips). Pairs with the
-    // focus-restore in hideContent + the initial focus-in in showContent.
-    if (readType() === 'modal') {
-      // Browser-only handler body: Tab wrap needs real keyboard-focus
-      // mechanics (activeElement tracking + preventDefault on a trusted Tab)
-      // that happy-dom doesn't model — exercised by
-      // Overlay-focus-trap.browser.test.tsx (last→first wrap, Shift+Tab
-      // first→last wrap, nothing-focusable pin) in real Chromium.
-      /* v8 ignore start */
-      const handleFocusTrap = (e: KeyboardEvent) => {
-        if (e.key !== 'Tab' || !active() || !contentEl) return
-        const focusable = Array.from(
-          contentEl.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
-        )
-        if (focusable.length === 0) {
-          // Nothing focusable inside — keep focus pinned to the content so it
-          // can't escape to the background.
-          e.preventDefault()
-          contentEl.focus?.()
-          return
-        }
-        const first = focusable[0] as HTMLElement
-        const last = focusable[focusable.length - 1] as HTMLElement
-        const ae = document.activeElement
-        if (e.shiftKey && (ae === first || ae === contentEl)) {
-          e.preventDefault()
-          last.focus()
-        } else if (!e.shiftKey && ae === last) {
-          e.preventDefault()
-          first.focus()
-        }
-      }
-      /* v8 ignore stop */
-      window.addEventListener('keydown', handleFocusTrap)
-      cleanups.push(() => window.removeEventListener('keydown', handleFocusTrap))
-    }
+    syncLayer()
+    cleanups.push(active.subscribe(syncLayer), closeLayer)
 
     // Hover-based open/close
     const enabledHover = readOpenOn() === 'hover' || readCloseOn() === 'hover'
@@ -780,7 +749,11 @@ const useOverlay = (props: Partial<UseOverlayProps> = {}) => {
     onChange(LISTENER_KEYS, () => {
       // The pointer has left, and `detach` ends the wait for it to come back.
       const hides = hoverTimeout != null
+      // It stays the layer that it is: a new one would stand above those that were opened later.
+      const release = releaseLayer
+      releaseLayer = null
       detach()
+      releaseLayer = release
       detach = setupListeners()
       if (hides && active() && readCloseOn() === 'hover') scheduleHide()
       // `detach` gave the block of the parent overlay back.

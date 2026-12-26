@@ -151,7 +151,7 @@ function apply(): void {
  *
  * // The dialog renders only while open, so the ref IS the lifecycle:
  * useInertOthers(() => dialogRef())
- * useFocusTrap(() => dialogRef(), { active: () => isOpen() })
+ * useFocusTrap(() => dialogRef(), { enabled: () => isOpen() })
  * ```
  */
 export function useInertOthers(

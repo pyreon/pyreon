@@ -16,7 +16,7 @@ vi.mock('@pyreon/core', () => ({
 }))
 
 import { signal } from '@pyreon/reactivity'
-import { getFocusable, useFocusTrap } from '../useFocusTrap'
+import { useFocusTrap } from '../useFocusTrap'
 
 const tick = () => new Promise<void>((r) => queueMicrotask(r))
 
@@ -79,6 +79,18 @@ describe('useFocusTrap', () => {
     document.dispatchEvent(event)
 
     expect(prevented).toHaveBeenCalled()
+    expect(document.activeElement).toBe(btn3)
+  })
+
+  it('stays on the last element when that uses Tab itself, as a code editor does to indent', () => {
+    useFocusTrap(() => container)
+    mountCallbacks.forEach((cb) => {
+      cb()
+    })
+
+    btn3.focus()
+    btn3.addEventListener('keydown', (e) => e.preventDefault())
+    btn3.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }))
     expect(document.activeElement).toBe(btn3)
   })
 
@@ -402,127 +414,6 @@ describe('useFocusTrap', () => {
     // No initialFocus → focus stays exactly where it was.
     expect(document.activeElement).toBe(outside)
     document.body.removeChild(outside)
-  })
-})
-
-// getFocusable is a pure DOM query (no focus / layout dependency for the
-// selector + attribute/inline-CSS filters), so it is reliably assertable in
-// happy-dom. Real focus semantics (contenteditable / video focusability,
-// checkVisibility, zero-size) are covered by the *.browser.test.tsx sibling.
-describe('getFocusable — robust query', () => {
-  let container: HTMLDivElement
-
-  beforeEach(() => {
-    container = document.createElement('div')
-    document.body.appendChild(container)
-  })
-
-  afterEach(() => {
-    document.body.removeChild(container)
-  })
-
-  const ids = (els: HTMLElement[]) => els.map((el) => el.id)
-
-  it('includes contenteditable and generic [tabindex] elements', () => {
-    container.innerHTML = `
-      <button id="b">x</button>
-      <div id="ce" contenteditable="true">edit</div>
-      <div id="ti" tabindex="0">custom</div>
-    `
-    expect(ids(getFocusable(container))).toEqual(['b', 'ce', 'ti'])
-  })
-
-  it('excludes contenteditable="false"', () => {
-    container.innerHTML = `
-      <div id="ce" contenteditable="false">not editable</div>
-      <button id="b">x</button>
-    `
-    expect(ids(getFocusable(container))).toEqual(['b'])
-  })
-
-  it('skips [hidden], display:none, and visibility:hidden nodes', () => {
-    container.innerHTML = `
-      <button id="b1">x</button>
-      <button id="hidden-attr" hidden>x</button>
-      <button id="display-none" style="display:none">x</button>
-      <button id="vis-hidden" style="visibility:hidden">x</button>
-      <button id="b2">x</button>
-    `
-    expect(ids(getFocusable(container))).toEqual(['b1', 'b2'])
-  })
-
-  it('skips nodes inside an [inert] subtree', () => {
-    container.innerHTML = `
-      <button id="b1">x</button>
-      <div inert><button id="inert-btn">x</button></div>
-      <button id="b2">x</button>
-    `
-    expect(ids(getFocusable(container))).toEqual(['b1', 'b2'])
-  })
-
-  it('excludes tabindex="-1" on ANY element (not just generic [tabindex])', () => {
-    container.innerHTML = `
-      <a id="a" href="#" tabindex="-1">x</a>
-      <button id="b" tabindex="-1">x</button>
-      <button id="ok">x</button>
-    `
-    expect(ids(getFocusable(container))).toEqual(['ok'])
-  })
-
-  it('orders positive tabindex first (ascending), then natural order', () => {
-    container.innerHTML = `
-      <button id="natural-a">x</button>
-      <button id="pos-2" tabindex="2">x</button>
-      <button id="natural-b">x</button>
-      <button id="pos-1" tabindex="1">x</button>
-    `
-    expect(ids(getFocusable(container))).toEqual([
-      'pos-1',
-      'pos-2',
-      'natural-a',
-      'natural-b',
-    ])
-  })
-
-  it('excludes a directly-disabled control that matches via [tabindex]', () => {
-    // `button:not([disabled])` already filters plain disabled buttons, but a
-    // disabled control carrying tabindex matches the `[tabindex]` selector —
-    // the isDisabled() direct-`disabled` arm is what excludes it.
-    container.innerHTML = `
-      <button id="on">x</button>
-      <button id="off" disabled tabindex="0">y</button>
-    `
-    expect(ids(getFocusable(container))).toEqual(['on'])
-  })
-
-  it('skips form controls disabled by an ancestor <fieldset disabled>', () => {
-    container.innerHTML = `
-      <fieldset disabled>
-        <legend><button id="in-legend">still active</button></legend>
-        <input id="disabled-input" />
-      </fieldset>
-      <button id="ok">x</button>
-    `
-    expect(ids(getFocusable(container))).toEqual(['in-legend', 'ok'])
-  })
-
-  it('skips ALL controls of a legend-less <fieldset disabled>', () => {
-    container.innerHTML = `
-      <fieldset disabled><input id="a" /><button id="b">x</button></fieldset>
-      <button id="ok">x</button>
-    `
-    expect(ids(getFocusable(container))).toEqual(['ok'])
-  })
-
-  it('treats a non-numeric tabindex as natural order (does not throw)', () => {
-    container.innerHTML = `
-      <button id="pos" tabindex="1">x</button>
-      <div id="bad" tabindex="not-a-number">x</div>
-      <button id="natural">x</button>
-    `
-    // "not-a-number" parses to NaN → tabbable, natural-order (after the
-    // positive-tabindex group).
-    expect(ids(getFocusable(container))).toEqual(['pos', 'bad', 'natural'])
   })
 })
 
