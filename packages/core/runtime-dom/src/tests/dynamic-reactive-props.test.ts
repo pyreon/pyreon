@@ -25,6 +25,26 @@ describe('Dynamic with compiler-shaped reactive props', () => {
     dispose()
   })
 
+  it('keeps what is on the page when `component` is read again with the same value', () => {
+    const el = document.createElement('div')
+    document.body.append(el)
+    const Editor: ComponentFn = () => h('input', { id: 'e' })
+    const Viewer: ComponentFn = () => h('p', { id: 'v' })
+    const views: Record<string, ComponentFn> = { edit: Editor, view: Viewer }
+    const current = signal({ kind: 'edit', text: '' })
+    const dispose = mount(h(Dynamic, { component: _rp(() => views[current().kind]) } as never), el)
+    const input = el.querySelector('input')!
+    input.focus()
+    current.set({ kind: 'edit', text: 'a' })
+    expect(el.querySelector('input')).toBe(input)
+    expect(document.activeElement).toBe(input)
+    current.set({ kind: 'view', text: 'a' })
+    expect(el.querySelector('input')).toBeNull()
+    expect(el.querySelector('#v')).not.toBeNull()
+    dispose()
+    el.remove()
+  })
+
   it('forwards reactive props live to a string-tag component', () => {
     const el = document.createElement('div')
     const title = signal('one')

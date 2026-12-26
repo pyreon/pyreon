@@ -1,4 +1,5 @@
-import { Dynamic } from '../dynamic'
+import { effect, signal } from '@pyreon/reactivity'
+import { _tag, Dynamic } from '../dynamic'
 import { h } from '../h'
 import type { ComponentFn, VNode, VNodeChild } from '../types'
 
@@ -78,31 +79,32 @@ describe('Dynamic', () => {
     // Only a REACTIVE `component` should get the "return an accessor" shape
     // — a static one (a plain data property) renders once as a plain VNode
     // (already covered by the other specs in this file).
-    let which = 'first'
+    const which = signal<'first' | 'second'>('first')
+    const clicks = signal(0)
     const First: ComponentFn = () => h('span', null, 'first')
     const Second: ComponentFn = () => h('span', null, 'second')
     const props: Record<string, unknown> = { id: 'x' }
     Object.defineProperty(props, 'component', {
       enumerable: true,
       configurable: true,
-      get: () => (which === 'first' ? First : Second),
+      get: () => (clicks() < 9 && which() === 'first' ? First : Second),
     })
 
     const result = Dynamic(props as unknown as { component: ComponentFn | string })
 
     // Reactive path returns a FUNCTION (an accessor), not a VNode directly.
     expect(typeof result).toBe('function')
-    const render = result as unknown as () => VNode | null
+    const types: unknown[] = []
+    const stop = effect(() => void types.push((result as unknown as () => VNode)().type))
+    expect(types).toEqual([First])
 
-    const first = render()
-    expect((first as VNode).type).toBe(First)
+    // The getter gives the same component again: nothing to mount anew.
+    clicks.set(1)
+    expect(types).toEqual([First])
 
-    // Re-invoking the accessor re-reads the getter — a component swap is
-    // reflected without needing a whole new Dynamic() call, which is the
-    // whole point of returning the accessor instead of a static VNode.
-    which = 'second'
-    const second = render()
-    expect((second as VNode).type).toBe(Second)
+    which.set('second')
+    expect(types).toEqual([First, Second])
+    stop.dispose()
   })
 
   test('component children still reach props.children at mount', () => {
@@ -116,5 +118,20 @@ describe('Dynamic', () => {
     expect((result as VNode).type).toBe(Comp)
     expect((result as VNode).props.children).toBeUndefined()
     expect((result as VNode).children).toEqual(['hi'])
+  })
+
+  test('a Plain Mode tag passes a prop named `component` on, and takes only `_tag`', () => {
+    const Row: ComponentFn = () => null
+    const result = _tag({ _tag: Row, component: 'a', children: 'x' }) as VNode
+    expect(result.type).toBe(Row)
+    expect(result.props).toEqual({ component: 'a' })
+    expect(result.children).toEqual(['x'])
+  })
+
+  test('a Plain Mode tag without a value renders nothing and says so', () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    expect(_tag({ _tag: undefined })).toBeNull()
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('A JSX tag that is a prop or state has no value'))
+    warnSpy.mockRestore()
   })
 })

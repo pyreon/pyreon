@@ -51,7 +51,7 @@
  */
 import MagicString, { type SourceMap } from 'magic-string'
 import { parseSync } from 'oxc-parser'
-import { collectPatternNames, FUNCTION_NODE_TYPES, someNode, unwrapTypeLayers } from './ast'
+import { collectPatternNames, FUNCTION_NODE_TYPES, isComponentTag, someNode, unwrapTypeLayers } from './ast'
 import type { CompilerWarning } from './jsx'
 
 // oxc-parser's ESTree output is consumed untyped, matching jsx.ts.
@@ -254,8 +254,8 @@ function isReadyMade(node: N): boolean {
 
 /**
  * The functions and names a default only holds: itself, or in an array, an
- * object, an element or a branch of it. Evaluating the default does not run
- * them. Anything else on the way (a call, a member, an operator, a template, a
+ * object, an element (also as its tag) or a branch of it. Evaluating the
+ * default does not run them. Anything else on the way (a call, a member, an operator, a template, a
  * spread) may, so what is not found here counts as run.
  */
 function heldBy(node: N, into = new Set<N>()): Set<N> {
@@ -263,6 +263,7 @@ function heldBy(node: N, into = new Set<N>()): Set<N> {
   const hold = (parts: N[]): void => parts.forEach((part) => heldBy(part, into))
   switch (n?.type) {
     case 'Identifier':
+    case 'JSXIdentifier':
     case 'ArrowFunctionExpression':
     case 'FunctionExpression':
       into.add(n)
@@ -280,7 +281,7 @@ function heldBy(node: N, into = new Set<N>()): Set<N> {
       hold([n.left, n.right])
       break
     case 'JSXElement':
-      hold([...n.openingElement.attributes.map((a: N) => a.value), ...n.children])
+      hold([n.openingElement.name, ...n.openingElement.attributes.map((a: N) => a.value), ...n.children])
       break
     case 'JSXFragment':
       hold(n.children)
@@ -634,6 +635,17 @@ function plainPass(
     if (b.defaultText === null) return access
 
     return `(${access} ?? ${b.defaultText})`
+  }
+  /** What the read `node` becomes where it cannot be edited in place; null for a name that stays. */
+  const readText = (node: N): string | null => {
+    const name: string = node.name
+    noteDefaultRead(node)
+    const b = lookup(name)
+    if (!b || b.kind === 'shadow') return null
+    const read = b.kind === 'prop' ? propText(name, b) : `${name}()`
+    recordRead(name)
+
+    return read
   }
   const rewriteRead = (node: N): void => {
     noteDefaultRead(node)
@@ -1705,15 +1717,8 @@ function plainPass(
           }
           if (p.shorthand && p.value?.type === 'Identifier') {
             // `{ count }` — appending `()` in place would be invalid: expand.
-            noteDefaultRead(p.value)
-            const b = lookup(p.value.name)
-            if (b && (b.kind === 'state' || b.kind === 'store' || b.kind === 'derived' || b.kind === 'imported-state')) {
-              ms.appendLeft(p.value.end, `: ${p.value.name}()`)
-              recordRead(p.value.name)
-            } else if (b?.kind === 'prop') {
-              ms.appendLeft(p.value.end, `: ${propText(p.value.name, b)}`)
-              recordRead(p.value.name)
-            }
+            const read = readText(p.value)
+            if (read !== null) ms.appendLeft(p.value.end, `: ${read}`)
           } else if (p.value) {
             if (p.value.type === 'FunctionExpression' || p.value.type === 'ArrowFunctionExpression') {
               walkFunction(p.value, null)
@@ -1848,6 +1853,7 @@ function plainPass(
       case 'JSXElement':
       case 'JSXFragment':
         jsxDepth++
+        if (node.type === 'JSXElement') walkJsxTag(node)
         walkJsxOpening(node.openingElement)
         for (const c of node.children ?? []) walkJsxChild(c)
         jsxDepth--
@@ -1859,6 +1865,25 @@ function plainPass(
         if (node.type.startsWith('TS')) return
         return
     }
+  }
+
+  let tagUsed = false
+  const tagName = moduleScopeNames.has('__plainTag') ? '__plainTag$' : '__plainTag'
+  /**
+   * A tag that names a prop or state is a read of it: `<Tag>` renders through
+   * `_tag` of `@pyreon/core`, which gets that read, so what it renders follows it.
+   */
+  function walkJsxTag(el: N): void {
+    const { name, typeArguments } = el.openingElement
+    let root = name
+    while (root.type === 'JSXMemberExpression') root = root.object
+    if (root.type !== 'JSXIdentifier' || (root === name && !isComponentTag(root.name))) return
+    const read = readText(root)
+    if (read === null) return
+    tagUsed = true
+    ms.overwrite(name.start, name.end, tagName)
+    if (el.closingElement) ms.overwrite(el.closingElement.name.start, el.closingElement.name.end, tagName)
+    ms.appendLeft((typeArguments ?? name).end, ` _tag={${read}${code.slice(root.end, name.end)}}`)
   }
 
   function walkJsxOpening(opening: N): void {
@@ -2231,11 +2256,15 @@ function plainPass(
   if (used.store && !(emitNames.store === 'createStore' && reactivityImported.has('createStore'))) {
     needed.push(emitNames.store === 'createStore' ? 'createStore' : `createStore as ${emitNames.store}`)
   }
-  if (splitPropsUsed) {
-    // `splitProps` lives in `@pyreon/core` (a plain module already depends on
-    // it via `@pyreon/core/plain`); injected under an internal alias so it can
-    // never collide with a user binding.
-    const coreImport = `import { splitProps as ${splitPropsName} } from '@pyreon/core'; `
+  const fromCore = [
+    ...(splitPropsUsed ? [`splitProps as ${splitPropsName}`] : []),
+    ...(tagUsed ? [`_tag as ${tagName}`] : []),
+  ]
+  if (fromCore.length > 0) {
+    // They live in `@pyreon/core` (a plain module already depends on it via
+    // `@pyreon/core/plain`); injected under internal aliases so they can never
+    // collide with a user binding.
+    const coreImport = `import { ${fromCore.join(', ')} } from '@pyreon/core'; `
     ms.appendLeft(stripRanges.length > 0 ? stripRanges[0]!.start : (program.body[0]?.start ?? 0), coreImport)
   }
   if (needed.length > 0) {

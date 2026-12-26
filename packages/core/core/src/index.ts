@@ -34,7 +34,7 @@ export {
   withContext,
 } from './context'
 export type { DynamicProps } from './dynamic'
-export { Dynamic } from './dynamic'
+export { _tag, Dynamic } from './dynamic'
 export { ErrorBoundary } from './error-boundary'
 export type { ForProps } from './for'
 export { For, ForSymbol } from './for'
@@ -72,7 +72,7 @@ export { onErrorCaptured, onMount, onUnmount, onUpdate } from './lifecycle'
 export { mapArray } from './map-array'
 export type { PortalProps } from './portal'
 export { Portal } from './portal'
-// Compiler ABI: `_child`, `_fuse`, `_slot`, `_pk`, `_pp`, `_rp`, `_rpd` and
+// Compiler ABI: `_child`, `_fuse`, `_slot`, `_pk`, `_pp`, `_rp`, `_rpd`, `_tag` and
 // `_wrapSpread` are imported by code `@pyreon/compiler` emits, so they stay on
 // this entry and are additive-only within a major (see the stability page,
 // "What counts as public API"). Every other `_` helper lives on
