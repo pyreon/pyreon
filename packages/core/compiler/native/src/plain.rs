@@ -18,6 +18,8 @@
 //!    total-tracking prologue text depends on it — so frames use
 //!    insertion-ordered Vecs with contains-checks, never hash sets.
 
+use std::cell::Cell;
+
 use napi_derive::napi;
 
 use oxc_allocator::Allocator;
@@ -284,6 +286,8 @@ struct Frame {
     gated: OrderedSet<Tracked>,
     within: OrderedSet,
     func_depth: i32,
+    /// Function nesting depth of the code that opened the frame.
+    opened_in: i32,
     jsx_depth: i32,
     /// `scopes.len()` when the frame opened — a binding resolved at an index
     /// >= this was declared INSIDE the frame body and must not be hoisted
@@ -291,6 +295,22 @@ struct Frame {
     scope_depth: usize,
     prologue_at: Option<u32>,
     expr_body: Option<(u32, u32)>,
+}
+
+/// A name that an open body declares further down than the walk is.
+struct Ahead {
+    /// Function depth of the body.
+    depth: i32,
+    /// Start of the statement that used the name first.
+    used_at: Cell<Option<u32>>,
+}
+
+/// Mirror of JS `MarkerCall`.
+struct MarkerCall<'b, 'a> {
+    from: bool,
+    role: Marker,
+    call: &'b CallExpression<'a>,
+    kind: Option<Bind>,
 }
 
 struct FnInfo {
@@ -335,6 +355,12 @@ struct P<'a> {
     ms: Magic,
     warnings: Vec<CompilerWarning>,
     scopes: Vec<FxHashMap<String, Bind>>,
+    /// Mirror of JS `ahead`, by scope index and name.
+    ahead: FxHashMap<usize, FxHashMap<String, Ahead>>,
+    /// Start of the statement the walk entered last.
+    walked_at: u32,
+    /// Mirror of JS `usedAbove`.
+    used_above: FxHashMap<u32, u32>,
     markers: FxHashMap<String, Marker>,
     emit: Emit,
     used: Used,
@@ -411,19 +437,27 @@ impl<'a> P<'a> {
     }
 
     fn lookup(&self, name: &str) -> Option<&Bind> {
-        for scope in self.scopes.iter().rev() {
-            if let Some(b) = scope.get(name) {
-                return Some(b);
+        let index = self.scope_index_of(name)?;
+        if let Some(later) = self.ahead_of(index, name) {
+            if later.used_at.get().is_none() {
+                later.used_at.set(Some(self.walked_at));
             }
         }
-        None
+        self.scopes[index].get(name)
+    }
+
+    fn ahead_of(&self, index: usize, name: &str) -> Option<&Ahead> {
+        self.ahead.get(&index)?.get(name)
     }
 
     fn declare_binding(&mut self, name: &str, b: Bind) {
         self.scopes.last_mut().unwrap().insert(name.to_string(), b);
+        let top = self.scopes.len() - 1;
         if !self.rest_owners.is_empty() {
-            let top = self.scopes.len() - 1;
             self.rest_owners.remove(&(top, name.to_string()));
+        }
+        if let Some(names) = self.ahead.get_mut(&top) {
+            names.remove(name);
         }
     }
 
@@ -442,15 +476,17 @@ impl<'a> P<'a> {
 
     /// May the prologue hoist a read of `name` at all? A read inside a NESTED
     /// function (a timer / listener / the effect's own cleanup), a binding
-    /// DECLARED inside the frame and a read inside JSX are left where they are
-    /// — see the JS `hoistable` doc.
+    /// DECLARED inside the frame or below it in the body that opens it, and a
+    /// read inside JSX are left where they are — see the JS `hoistable` doc.
     fn hoistable(&self, name: &str) -> bool {
         let Some(frame) = self.track.last() else {
             return false;
         };
         self.func_depth == frame.func_depth
             && self.jsx_depth == frame.jsx_depth
-            && self.scope_index_of(name).map_or(true, |i| i < frame.scope_depth)
+            && self.scope_index_of(name).map_or(true, |i| {
+                i < frame.scope_depth && self.ahead_of(i, name).map_or(true, |a| a.depth != frame.opened_in)
+            })
     }
 
     /// Mirror of JS `recordRead`: a read of `name`, or of the static member path
@@ -1310,22 +1346,24 @@ fn kept_message(why: &str, fix: &str) -> String {
     format!("{why}: props destructuring kept, read once, not live. {fix}.")
 }
 
-/// The names `enter_body` binds: the body's level functions and its `var`s
-/// (mirror of JS `bodyNames`).
+/// The names `enter_body` binds: the body's `var`s, and what its own level
+/// declares (mirror of JS `bodyNames`).
 fn body_names<'s, 'a: 's>(stmts: impl IntoIterator<Item = &'s Statement<'a>> + Clone) -> FxHashSet<String> {
     let mut names = FxHashSet::default();
     hoist_scan(stmts.clone(), &mut names);
     for st in stmts {
-        let f = match st {
-            Statement::FunctionDeclaration(f) => Some(f),
-            Statement::ExportDeclaration(e) => match &e.declaration {
-                Declaration::FunctionDeclaration(f) => Some(f),
-                _ => None,
+        match st {
+            Statement::ImportDeclaration(_) => {}
+            Statement::TSEnumDeclaration(e) => {
+                names.insert(e.id.name.to_string());
+            }
+            Statement::ExportDeclaration(x) => match &x.declaration {
+                Declaration::TSEnumDeclaration(e) => {
+                    names.insert(e.id.name.to_string());
+                }
+                d => collect_declaration_names(d, &mut names),
             },
-            _ => None,
-        };
-        if let Some(id) = f.and_then(|f| f.id.as_ref()) {
-            names.insert(id.name.to_string());
+            _ => collect_declared_names(st, &mut names),
         }
     }
     names
@@ -1557,13 +1595,7 @@ impl<'a> P<'a> {
             self.rest_owners.insert((self.scopes.len() - 1, rest.to_string()), owner);
             declared.push(format!("{rest} = {}", self.rest_init(props_var, shape)));
         }
-        let mut in_body = FxHashSet::default();
-        if let Some(b) = body {
-            in_body = body_names(b.statements.iter());
-            for stmt in &b.statements {
-                collect_declared_names(stmt, &mut in_body);
-            }
-        }
+        let in_body = body.map(|b| body_names(b.statements.iter())).unwrap_or_default();
         // A default's reads are rewritten (law 1), with every prop of the
         // pattern in scope, on a scratch copy (mirror of JS `rewrittenText`):
         // first the defaults a read repeats, then the bound ones.
@@ -1802,8 +1834,58 @@ impl<'a> P<'a> {
     where
         'a: 's,
     {
-        for n in &body_names(stmts) {
+        for n in &body_names(stmts.clone()) {
             self.declare_binding(n, Bind::Shadow);
+        }
+        // Only now what each one is: a local named `state` hides the marker.
+        let mut below = FxHashSet::default();
+        for st in stmts {
+            let decl = match st {
+                Statement::VariableDeclaration(v) => Some(v),
+                Statement::ExportDeclaration(e) => match &e.declaration {
+                    Declaration::VariableDeclaration(v) => Some(v),
+                    Declaration::ClassDeclaration(_) => {
+                        collect_declaration_names(&e.declaration, &mut below);
+                        None
+                    }
+                    _ => None,
+                },
+                Statement::ClassDeclaration(_) => {
+                    collect_declared_names(st, &mut below);
+                    None
+                }
+                _ => None,
+            };
+            for d in decl.iter().flat_map(|v| &v.declarations) {
+                collect_pattern_names(&d.id, &mut below);
+                let kind = self.marker_call(d).and_then(|m| m.kind);
+                if let (Some(kind), BindingPattern::BindingIdentifier(id)) = (kind, &d.id) {
+                    self.declare_binding(id.name.as_str(), kind);
+                }
+            }
+        }
+        let depth = self.func_depth;
+        let names = below.into_iter().map(|n| (n, Ahead { depth, used_at: Cell::new(None) }));
+        self.ahead.entry(self.scopes.len() - 1).or_default().extend(names);
+    }
+
+    /// Mirror of JS `usedAt`.
+    fn used_at(&self, name: &str) -> Option<u32> {
+        self.ahead_of(self.scopes.len() - 1, name)?.used_at.get()
+    }
+
+    /// Mirror of JS `noteUsedAbove`.
+    fn note_used_above(&mut self, start: u32, names: &FxHashSet<String>) {
+        if let Some(at) = names.iter().filter_map(|n| self.used_at(n)).min() {
+            self.used_above.insert(start, at);
+        }
+    }
+
+    /// A class declaration's name, bound where the walk comes to it.
+    fn declare_class(&mut self, c: &Class<'a>) {
+        if let Some(id) = &c.id {
+            self.note_used_above(c.span.start, &FxHashSet::from_iter([id.name.to_string()]));
+            self.declare_binding(id.name.as_str(), Bind::Shadow);
         }
     }
 
@@ -2080,19 +2162,27 @@ impl<'a> P<'a> {
             }
             let bad = stmts[i..].iter().any(|t| match t {
                 Statement::FunctionDeclaration(_) => true,
-                Statement::VariableDeclaration(v) => v.kind == VariableDeclarationKind::Var,
+                Statement::VariableDeclaration(v) => {
+                    v.kind == VariableDeclarationKind::Var || self.used_before(v.span.start, s.span().start)
+                }
+                Statement::ClassDeclaration(c) => self.used_before(c.span.start, s.span().start),
                 _ => false,
             });
             if bad {
                 self.warn(
                     s.span().start,
-                    "a reactive early return could not be made live: the statement tail declares a hoisted `function`/`var`. Move those above the conditional, or the branch is evaluated ONCE.",
+                    "a reactive early return could not be made live: the statement tail declares a hoisted `function`/`var`, or a name that is used above the conditional. Move those above it, or the branch is evaluated ONCE.",
                 );
                 return None;
             }
             return Some(s.span().start);
         }
         None
+    }
+
+    /// Was the declaration at `start` used by a statement above `at`?
+    fn used_before(&self, start: u32, at: u32) -> bool {
+        self.used_above.get(&start).is_some_and(|used| *used < at)
     }
 
     fn mentions_reactive(&self, expr: &Expression<'a>) -> bool {
@@ -2138,6 +2228,7 @@ impl<'a> P<'a> {
             gated: OrderedSet::new(),
             within: OrderedSet::new(),
             func_depth,
+            opened_in: self.func_depth,
             jsx_depth: self.jsx_depth,
             scope_depth: self.scopes.len(),
             prologue_at,
@@ -2185,6 +2276,7 @@ impl<'a> P<'a> {
 
 impl<'a> P<'a> {
     fn walk_stmt(&mut self, stmt: &Statement<'a>) {
+        self.walked_at = stmt.span().start;
         match stmt {
             Statement::ExpressionStatement(s) => {
                 // (directives never appear in oxc's body — no 'use plain' check needed)
@@ -2199,9 +2291,7 @@ impl<'a> P<'a> {
                 self.walk_function_decl(f, name.as_deref());
             }
             Statement::ClassDeclaration(c) => {
-                if let Some(id) = &c.id {
-                    self.declare_binding(id.name.as_str(), Bind::Shadow);
-                }
+                self.declare_class(c);
                 self.walk_class(c);
             }
             Statement::ReturnStatement(r) => {
@@ -2340,9 +2430,7 @@ impl<'a> P<'a> {
                 self.walk_function_decl(f, name.as_deref());
             }
             Declaration::ClassDeclaration(c) => {
-                if let Some(id) = &c.id {
-                    self.declare_binding(id.name.as_str(), Bind::Shadow);
-                }
+                self.declare_class(c);
                 self.walk_class(c);
             }
             _ => {}
@@ -2454,135 +2542,114 @@ impl<'a> P<'a> {
         }
     }
 
+    /// Mirror of JS `markerCall`: the marker call that a declarator is
+    /// initialized with, and what it makes of the name.
+    fn marker_call<'b>(&self, d: &'b VariableDeclarator<'a>) -> Option<MarkerCall<'b, 'a>> {
+        let Expression::CallExpression(call) = unwrap_ts(d.init.as_ref()?) else {
+            return None;
+        };
+        if !matches!(d.id, BindingPattern::BindingIdentifier(_)) {
+            return None;
+        }
+        match &call.callee {
+            Expression::Identifier(id) => {
+                let role = self.is_marker(id.name.as_str())?;
+                let kind = match role {
+                    Marker::Derived => Bind::Derived,
+                    Marker::State => match call.arguments.first().and_then(|a| a.as_expression()).map(unwrap_ts) {
+                        Some(Expression::ObjectExpression(_) | Expression::ArrayExpression(_)) => Bind::Store,
+                        _ => Bind::State,
+                    },
+                    _ => return None,
+                };
+                Some(MarkerCall { from: false, role, call, kind: Some(kind) })
+            }
+            Expression::StaticMemberExpression(m) => {
+                let Expression::Identifier(obj) = &m.object else {
+                    return None;
+                };
+                let role = self.is_marker(obj.name.as_str())?;
+                match (m.property.name.as_str(), role) {
+                    ("raw", Marker::State) => Some(MarkerCall { from: false, role, call, kind: Some(Bind::State) }),
+                    ("from", Marker::State | Marker::Derived) => {
+                        let one = call.arguments.len() == 1 && call.arguments[0].as_expression().is_some();
+                        let kind = if role == Marker::State { Bind::State } else { Bind::Derived };
+                        Some(MarkerCall { from: true, role, call, kind: one.then_some(kind) })
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
     fn walk_variable_declaration(&mut self, stmt: &VariableDeclaration<'a>, in_for_head: bool) {
         let decls = &stmt.declarations;
         let mut all_markers = !decls.is_empty();
+        let mut names = FxHashSet::default();
+        for d in decls {
+            collect_pattern_names(&d.id, &mut names);
+        }
+        self.note_used_above(stmt.span.start, &names);
 
         for d in decls {
-            let init = d.init.as_ref().map(|i| unwrap_ts(i));
-            let (marker_role, is_state_raw, call) = match init {
-                Some(Expression::CallExpression(call)) => {
-                    let role = match &call.callee {
-                        Expression::Identifier(id) => self.is_marker(id.name.as_str()),
-                        _ => None,
-                    };
-                    // `state.raw(v)` — explicit opt-out to a SHALLOW signal.
-                    let raw = match &call.callee {
-                        Expression::StaticMemberExpression(m) => {
-                            matches!(&m.object, Expression::Identifier(obj)
-                                if self.is_marker(obj.name.as_str()) == Some(Marker::State))
-                                && m.property.name == "raw"
+            if let (Some(MarkerCall { from, role, call, kind }), BindingPattern::BindingIdentifier(id)) = (self.marker_call(d), &d.id) {
+                match kind {
+                    // `state.from(sig)` / `derived.from(sig)` — mirror of plain.ts.
+                    Some(kind) if from => {
+                        if let Some(arg) = call.arguments[0].as_expression() {
+                            let a = arg.span();
+                            self.ms.remove(call.span.start, a.start);
+                            self.ms.remove(a.end, call.span.end);
+                            self.walk_expr(arg, true);
                         }
-                        _ => false,
-                    };
-                    (role, raw, Some(call))
-                }
-                _ => (None, false, None),
-            };
-
-            // `state.from(sig)` / `derived.from(sig)` — mirror of plain.ts.
-            let adopt_role = match call.map(|c| &c.callee) {
-                Some(Expression::StaticMemberExpression(m)) if m.property.name == "from" => {
-                    match &m.object {
-                        Expression::Identifier(obj) => match self.is_marker(obj.name.as_str()) {
-                            Some(r @ (Marker::State | Marker::Derived)) => Some(r),
-                            _ => None,
-                        },
-                        _ => None,
+                        self.declare_binding(id.name.as_str(), kind);
+                        continue;
                     }
-                }
-                _ => None,
-            };
-            if let (Some(role), BindingPattern::BindingIdentifier(id)) = (adopt_role, &d.id) {
-                let call = call.unwrap();
-                let arg = if call.arguments.len() == 1 {
-                    call.arguments[0].as_expression()
-                } else {
-                    None
-                };
-                if let Some(arg) = arg {
-                    let init_span = init.unwrap().span();
-                    let a = arg.span();
-                    self.ms.remove(init_span.start, a.start);
-                    self.ms.remove(a.end, init_span.end);
-                    self.walk_expr(arg, true);
-                    let b = if role == Marker::State { Bind::State } else { Bind::Derived };
-                    self.declare_binding(id.name.as_str(), b);
-                    continue;
-                }
-                let name = if role == Marker::State { "state" } else { "derived" };
-                let msg = format!("{name}.from() takes exactly one signal argument.");
-                self.warn(init.unwrap().span().start, &msg);
-            }
-            if marker_role == Some(Marker::State) || is_state_raw {
-                if let BindingPattern::BindingIdentifier(id) = &d.id {
-                    let call = call.unwrap();
-                    let first_arg = call
-                        .arguments
-                        .first()
-                        .and_then(|a| a.as_expression())
-                        .map(unwrap_ts);
-                    let deep = !is_state_raw
-                        && matches!(
-                            first_arg,
-                            Some(Expression::ObjectExpression(_))
-                                | Some(Expression::ArrayExpression(_))
-                        );
-                    self.used.state = true;
-                    let callee_span = call.callee.span();
-                    let binding_name = id.name.to_string();
-                    if deep {
-                        // DEEP state: `signal(createStore(<literal>))`.
-                        self.used.store = true;
-                        let text = format!("{}({}", self.emit.state, self.emit.store);
-                        self.ms.overwrite(callee_span.start, callee_span.end, text);
-                        self.ms
-                            .append_left(init.unwrap().span().end, ")".to_string());
+                    None => {
+                        let name = if role == Marker::State { "state" } else { "derived" };
+                        self.warn(call.span.start, &format!("{name}.from() takes exactly one signal argument."));
+                    }
+                    Some(kind) if role == Marker::State => {
+                        self.used.state = true;
+                        let callee = call.callee.span();
+                        if matches!(kind, Bind::Store) {
+                            // DEEP state: `signal(createStore(<literal>))`.
+                            self.used.store = true;
+                            let text = format!("{}({}", self.emit.state, self.emit.store);
+                            self.ms.overwrite(callee.start, callee.end, text);
+                            self.ms.append_left(call.span.end, ")".to_string());
+                        } else {
+                            let text = self.emit.state.clone();
+                            self.ms.overwrite(callee.start, callee.end, text);
+                        }
                         for arg in &call.arguments {
                             self.walk_argument(arg);
                         }
-                        self.declare_binding(&binding_name, Bind::Store);
-                    } else {
-                        let text = self.emit.state.clone();
-                        self.ms.overwrite(callee_span.start, callee_span.end, text);
-                        for arg in &call.arguments {
-                            self.walk_argument(arg);
-                        }
-                        self.declare_binding(&binding_name, Bind::State);
+                        self.declare_binding(id.name.as_str(), kind);
+                        continue;
                     }
-                    continue;
-                }
-            }
-            if marker_role == Some(Marker::Derived) {
-                if let BindingPattern::BindingIdentifier(id) = &d.id {
-                    let call = call.unwrap();
-                    self.used.derived = true;
-                    let callee_span = call.callee.span();
-                    let text = self.emit.derived.clone();
-                    self.ms.overwrite(callee_span.start, callee_span.end, text);
-                    let binding_name = id.name.to_string();
-                    if let Some(arg0) = call.arguments.first() {
-                        if let Some(arg_expr) = arg0.as_expression() {
-                            let inner = unwrap_ts(arg_expr);
-                            match inner {
-                                Expression::ArrowFunctionExpression(a) => {
-                                    self.walk_tracked_callback_arrow(a)
-                                }
-                                Expression::FunctionExpression(f) => {
-                                    self.walk_tracked_callback_fn(f)
-                                }
+                    Some(kind) => {
+                        self.used.derived = true;
+                        let callee = call.callee.span();
+                        let text = self.emit.derived.clone();
+                        self.ms.overwrite(callee.start, callee.end, text);
+                        if let Some(arg) = call.arguments.first().and_then(|a| a.as_expression()) {
+                            match unwrap_ts(arg) {
+                                Expression::ArrowFunctionExpression(a) => self.walk_tracked_callback_arrow(a),
+                                Expression::FunctionExpression(f) => self.walk_tracked_callback_fn(f),
                                 _ => {
-                                    let span = arg_expr.span();
+                                    let span = arg.span();
                                     self.open_frame(self.func_depth, None, Some((span.start, span.end)));
-                                    self.walk_expr(arg_expr, true);
+                                    self.walk_expr(arg, true);
                                     self.ms.append_left(span.start, "() => ".to_string());
                                     self.emit_prologue("(", ")");
                                 }
                             }
                         }
+                        self.declare_binding(id.name.as_str(), kind);
+                        continue;
                     }
-                    self.declare_binding(&binding_name, Bind::Derived);
-                    continue;
                 }
             }
 
@@ -2601,16 +2668,25 @@ impl<'a> P<'a> {
                     ) = (&d.id, d.init.as_ref())
                     {
                         if init_id.name == props_var.as_str() {
-                            let kept_reason = self.kept.get(&op.span.start).cloned();
-                            match analyze_simple_props_pattern(self.src, op) {
+                            let pattern = analyze_simple_props_pattern(self.src, op);
+                            let above = match &pattern {
+                                PropsPattern::Simple(shape) => {
+                                    let mut locals = shape.entries.iter().map(|(_, local, _)| local).chain(shape.rest.iter());
+                                    locals.find(|n| self.used_at(n).is_some())
+                                }
+                                PropsPattern::Complex => None,
+                            };
+                            let kept_reason = match above {
+                                Some(n) => Some(kept_message(&format!("`{n}` is used above its declaration"), "Move the destructuring up")),
+                                None => self.kept.get(&op.span.start).cloned(),
+                            };
+                            match pattern {
                                 PropsPattern::Simple(_) if kept_reason.is_some() => {
                                     self.warn_props_kept(op.span.start, kept_reason.as_deref().unwrap_or_default());
                                 }
                                 PropsPattern::Simple(entries) => {
-                                    let mut names = FxHashSet::default();
-                                    collect_pattern_names(&d.id, &mut names);
                                     let mut setup =
-                                        self.declare_props_shape(&entries, &props_var, op, op.span.start, names, None);
+                                        self.declare_props_shape(&entries, &props_var, op, op.span.start, names.clone(), None);
                                     // A `for` head has room for the declaration alone.
                                     if in_for_head {
                                         setup.truncate(1);
@@ -3747,6 +3823,9 @@ fn plain_pass(
         ms: Magic::default(),
         warnings: Vec::new(),
         scopes: vec![root_scope],
+        ahead: FxHashMap::default(),
+        walked_at: 0,
+        used_above: FxHashMap::default(),
         markers,
         emit,
         used: Used::default(),
