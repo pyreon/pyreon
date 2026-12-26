@@ -127,6 +127,51 @@ describe('the id of an item that is not there yet', () => {
     expect(error('again')).toBe('Not the same')
   })
 
+  describe('a rule over several fields is asked in every library', () => {
+    interface Account extends Record<string, unknown> {
+      id?: string
+      password: string
+      again: string
+    }
+    const isSame = (account: Pick<Account, 'password' | 'again'>) => account.password === account.again
+    const says = 'Not the same'
+    const zod3 = (id: z3.ZodTypeAny) =>
+      z3.object({ id, password: z3.string(), again: z3.string() }).refine(isSame, { path: ['again'], message: says })
+    const passwords = { password: v.string(), again: v.string() }
+    const arktype = (id: 'string' | 'string.uuid') =>
+      type({ id, password: 'string', again: 'string' }).narrow((account, ctx) => isSame(account) || ctx.reject({ message: says, path: ['again'] }))
+    const schemas: Record<string, unknown> = {
+      'Zod, a number': z.object({ id: z.number(), password: z.string(), again: z.string() }).refine(isSame, { path: ['again'], message: says }),
+      'Zod 3, a text': zod3(z3.string()),
+      'Zod 3, a UUID': zod3(z3.string().uuid()),
+      'Zod 3, a number': zod3(z3.number()),
+      'Valibot, a text': v.pipe(v.object({ id: v.string(), ...passwords }), v.forward(v.check((account) => isSame(account), says), ['again'])),
+      'Valibot, a UUID': v.pipe(v.object({ id: v.pipe(v.string(), v.uuid()), ...passwords }), v.forward(v.check((account) => isSame(account), says), ['again'])),
+      'ArkType, a text': arktype('string'),
+      'ArkType, a UUID': arktype('string.uuid'),
+    }
+    const starts: [string, Account][] = [
+      ['without an id', { password: '', again: '' }],
+      ['with an empty id', { id: '', password: '', again: '' }],
+    ]
+    for (const [name, schema] of Object.entries(schemas)) {
+      for (const [start, initialValues] of starts) it(`${name}, ${start}`, async () => {
+        const { sent, fetcher } = server()
+        const accounts = defineFeature<Account>({ name: 'accounts', schema: schema as never, initialValues, api: '/accounts', fetcher })
+        const { form } = page(accounts, [])
+        form.setFieldValue('password', 'one')
+        form.setFieldValue('again', 'two')
+        await form.handleSubmit()
+        expect(sent).toEqual([])
+        expect(form.errors()).toEqual({ again: says })
+
+        form.setFieldValue('again', 'one')
+        await form.handleSubmit()
+        expect(sent.map((r) => r.body)).toEqual([{ password: 'one', again: 'one' }])
+      })
+    }
+  })
+
   const other = {
     Zod3: z3.object({ id: z3.string().uuid(), title: z3.string().min(2) }),
     Valibot: v.object({ id: v.pipe(v.string(), v.uuid()), title: v.pipe(v.string(), v.minLength(2)) }),

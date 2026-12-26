@@ -298,7 +298,7 @@ const form = useForm({ initialValues: initial, ... })`,
     },
     {
       label: 'A create form leaves out `id`',
-      note: 'The server makes the id, so a form in create mode neither asks for it nor sends it, whatever rule the schema has. To send your own, set it with `initialValues` or `setFieldValue`, or put an input for it on the page; then the rule applies. Any other field without an input is sent with its start value, and when the schema refuses it, `form.error()` is set. With Valibot or ArkType a rule over several fields may wait for a valid `id`; give such a feature a schema with an optional `id`.',
+      note: 'The server makes the id, so a form in create mode neither asks for it nor sends it, whatever rule the schema has. To send your own, set it with `initialValues` or `setFieldValue`, or put an input for it on the page; then the rule applies. Any other field without an input is sent with its start value, and when the schema refuses it, `form.error()` is set. Only an `id` with a pattern of its own, in a schema of Valibot, ArkType or Zod 3, keeps a rule over several fields waiting: give such a feature a schema with an optional `id`.',
     },
     {
       label: 'API base path',
