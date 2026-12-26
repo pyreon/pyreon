@@ -30,18 +30,18 @@ bun bench.ts --report [runId]     # re-print a run and its publishability
 (`bun run app:setup`, `app:gate` and `app:bench` from `examples/real-bench` do the same.)
 
 **State of the arms.** All six pass the gate, the pyreon arm from npm (the
-published `@pyreon/*@0.54.0` its lockfile pins) and from the workspace; CI
+published `@pyreon/*@0.60.1` its lockfile pins) and from the workspace; CI
 (`Real Bench App Smoke`) gates both sources. On 0.53.0 the pyreon arm failed it:
 the compiler templates the header `<nav>` (a component child of
 `RouterProvider`), and 0.53.0 built that template, mounting the two header
-`RouterLink`s, while `App` evaluated `RouterProvider`'s children, before the
+links, while `App` evaluated `RouterProvider`'s children, before the
 provider had run, so the links found no router, fell back to plain anchors, and
 a click was a full page load ("the session replaced the document"). #4174 builds
 such templates on mount, inside the provider, with a regression test
 (`packages/core/runtime-dom/src/tests/remountable-tpl-owner.test.ts`); 0.54.0 is
 the first release with it. The arm was not changed to work around it. To move
-the pin after a release, move every `@pyreon/*` together (their peer ranges are
-`^0.x`, so one at a time fails with ERESOLVE; if npm still reports ERESOLVE
+the pin after a release, move every `@pyreon/*` together (their peer ranges
+name one version, so one at a time fails with ERESOLVE; if npm still reports ERESOLVE
 inside the old lockfile, delete `node_modules` and `package-lock.json` first):
 `cd app/arms/pyreon && npm install --save-exact @pyreon/core@<v> @pyreon/reactivity@<v> @pyreon/router@<v> @pyreon/runtime-dom@<v> @pyreon/store@<v> @pyreon/vite-plugin@<v> && npm ci`,
 then `bun setup.ts && bun gate.ts` from `app/`.

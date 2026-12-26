@@ -172,8 +172,8 @@ export async function prefetchChain(
           // not a rejection. Another URL's does not replace the page on
           // screen (#5261): navigating there runs the loader and commits it.
           if (!isNotFoundError(err)) throw err
-          if (alive() && router._loadersApproved(path)) router._loaderNotFound?.set(route.path)
-          return
+          if (!alive() || !router._loadersApproved(path)) return
+          router._loaderNotFound?.set(route.path)
         }
         if (alive() && mayStorePrefetched(router, r, route)) setLoaderData(router, r, route, data)
       }),
@@ -189,6 +189,12 @@ export async function prefetchChain(
  * (code it already has) without data; the server sends nothing for it.
  */
 const LOADER_NOT_FOUND_KEY = '__pyreonNotFound'
+
+/**
+ * Key in the blob naming the records whose loader returned nothing, or what
+ * JSON leaves out: the browser would load them again (#5408).
+ */
+const LOADER_EMPTY_KEY = '__pyreonEmpty'
 
 /**
  * The blob key of every record in the matched chain: its path, or `path#<n>`
@@ -236,12 +242,15 @@ export function serializeLoaderData(router: RouterInstance): Record<string, unkn
     // (Set only for the page on screen: the next commit clears it.)
     result[LOADER_NOT_FOUND_KEY] = router._guardNotFound?.at ?? true
   }
+  const empty: string[] = []
   for (const [record, key] of blobKeys(matched)) {
     if (!router._loaderData.has(record)) continue
     const data = router._loaderData.get(record)
     if (process.env.NODE_ENV !== 'production') warnJsxLoaderData(record.path, data)
-    result[key] = data
+    if (data === undefined || typeof data === 'function' || typeof data === 'symbol') empty.push(key)
+    else result[key] = data
   }
+  if (empty.length > 0) result[LOADER_EMPTY_KEY] = empty
   // Records carrying data but NOT in the current chain (a prefetch of another
   // path, a loader of a route whose guards did not approve it) are never
   // serialized: the blob is the rendered chain's data and nothing else.
@@ -508,6 +517,8 @@ export function hydrateLoaderData(router: RouterInstance, serialized: unknown): 
   // The data was loaded for the URL on screen, query included: store it under
   // that identity, or RouterView would hold it back as another URL's data.
   const shown = { path: route.path, params: route.params, query: router.currentRoute().query }
+  // JSON has no `undefined`: what returned nothing is named, and put back.
+  for (const key of (serialized[LOADER_EMPTY_KEY] as string[] | undefined) ?? []) serialized[key] = undefined
   for (const [record, key] of blobKeys(route.matched)) {
     if (Object.hasOwn(serialized, key)) setLoaderData(router, record, shown, serialized[key])
   }

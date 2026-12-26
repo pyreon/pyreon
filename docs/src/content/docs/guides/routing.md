@@ -84,15 +84,11 @@ export function App() {
 ```tsx title="src/main.tsx"
 import { mount } from '@pyreon/runtime-dom'
 import { App } from './App'
-import { router } from './router'
-
-// Load the data of the first page, then show it
-await router.replace(location.pathname + location.search + location.hash)
 
 mount(<App />, document.getElementById('app')!)
 ```
 
-`RouterView` shows the page for the current address. The `router.replace` line is there for the first page: the router runs a loader on every navigation, and this makes opening the app one of them ([#5466](https://github.com/pyreon/pyreon/issues/5466)). In Zero you don't need it.
+`RouterView` shows the page for the current address. The [loader](#data-for-a-page) of a page runs before the page shows, also for the first one.
 
 ## The frame around every page
 

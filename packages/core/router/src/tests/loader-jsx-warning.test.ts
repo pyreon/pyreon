@@ -36,7 +36,7 @@ describe('a loader that returned JSX is reported with its route and field', () =
     const router = createRouter({ routes: routes(data), url: '/posts/1' })
     await preloadRoute(router, '/posts/1')
     expect(warnings()).toEqual([])
-    expect(serializeLoaderData(router as unknown as RouterInstance)).toEqual({ '/posts/:id': data })
+    expect(serializeLoaderData(router as unknown as RouterInstance)).toEqual(data === undefined ? { __pyreonEmpty: ['/posts/:id'] } : { '/posts/:id': data })
     expect(warnings()).toEqual(expected)
   })
 
