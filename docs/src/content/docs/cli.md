@@ -623,7 +623,7 @@ The `upgrade` command is the **fix** for the skew `pyreon info` detects — it r
 pyreon upgrade              # dry-run: print the alignment plan
 pyreon upgrade --write      # apply (rewrite package.json), then install
 pyreon upgrade --to {{@version}}  # target a specific version
-pyreon upgrade --exact      # pin without the caret ({{@version}}, not ^{{@version}})
+pyreon upgrade --exact      # pin every one ({{@version}}, not ^{{@version}})
 ```
 
 By default the target is the **highest** `@pyreon/*` version already present (aligning laggards up); pass `--to <version>` to choose. It is **dry-run by default** — it prints what would change and applies nothing until you pass `--write`:
@@ -633,6 +633,8 @@ By default the target is the **highest** `@pyreon/*` version already present (al
 
     @pyreon/core  ^0.59.1 → ^0.60.0
 ```
+
+Each dependency keeps the form it has: `0.59.1` becomes `0.60.0`, `^0.59.1` becomes `^0.60.0`, and `~0.59.1` becomes `~0.60.0`. Any other range becomes `^0.60.0`. With `--exact` every one becomes `0.60.0`.
 
 **In a workspace** the command works on one package: the versions in the `package.json` of the folder you run it in, and the code that belongs to it. Packages below that folder (a `package.json` with a name or dependencies) are left alone. The report names those that need a run of their own, with the command: `not raised` when their versions are below the target, `not read` when they use `@pyreon/*` without a version to start from, as with a `catalog:` (`notRaised` and `noVersion` in `--json`). For a `catalog:`, write the version you have now into the `package.json` of the package, run the command there, put `catalog:` back, and raise the catalog. When no `@pyreon/*` dependency of the folder has a version to start from, nothing is changed.
 
