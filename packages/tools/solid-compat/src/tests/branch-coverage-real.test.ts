@@ -306,14 +306,15 @@ describe('createStore — proxy semantics + safety', () => {
     const [state] = createStore({ a: 1 })
     const desc = Object.getOwnPropertyDescriptor(state, 'a')
     expect(desc).toBeDefined()
-    expect(desc?.value).toBe(1)
+    // A getter, as in Solid, so that a copy of it reads the value of now.
+    expect(desc?.get?.()).toBe(1)
   })
 
   it('createStore proxy delete removes a key', () => {
     const [state, setState] = createStore({ a: 1, b: 2 } as Record<string, number | undefined>)
     // Set to undefined → emulates delete
     setState('a', undefined)
-    expect(state.a).toBeUndefined()
+    expect('a' in state).toBe(false)
   })
 })
 
