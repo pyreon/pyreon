@@ -168,6 +168,7 @@ All three compile to the bare signal — no wrapper, no copy. `signalOf(x)` stay
 - **A default with `await`, or one that reads a name declared after it** (`{ a = b, b }`): the destructuring stays as you wrote it, so its props are read once.
 - **`const { a } = props` below a function that reads `a`**: it stays as you wrote it too. Destructure at the start of the component.
 - **An early return above a state that a function further up uses** (`const add = () => { count++ }`, then `if (loading) return …`, then `let count = state(0)`): the condition is checked once. Declare the state above the condition.
+- **A `var` that is a state in one block and something else in the same function** (`function setup(n) { if (n > 1) { var n = state(1) } … }`): it is a state in its block only. Declare it with `let`, under a name of its own.
 - **Assigning to `derived`, to props, or to imported state** (directly or through destructuring).
 
 These are compiler warnings, printed in the Vite terminal. The
@@ -212,11 +213,13 @@ plain form, and the output always compiles back to the original classic code.
 - `.peek()` → `untrack(() => x)`
 - a signal passed as a value, stored, or used through its API (`.subscribe`,
   `.direct`) → `signalOf(x)`; a bare signal in a JSX child stays a plain read
+- a use above the declaration converts as one below it, and a `var` signal of an
+  inner block converts with its uses in the whole function
 - object-literal signals become `state.raw(...)`, never deep state
 
 What still declines, with a named reason: calling a signal with arguments, a
-`.set` result used as a value, reassigning the binding itself, and **exported**
-signals — their importers still call `x()`, so they migrate together by hand.
+`.set` result used as a value, reassigning the binding itself, a `var` that is
+declared twice, and **exported** signals — their importers still call `x()`, so they migrate together by hand.
 A file that already declares a `state` / `derived` / `signalOf` binding gets
 the markers under a `plainState`-style alias. The codemod is one half of a
 round-trip fuzz oracle (classic → codemod → compile → behavioral DOM diff
