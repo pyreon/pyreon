@@ -18,8 +18,8 @@ const both = (src: string, options: Record<string, unknown> = {}): string => {
 const client = (jsx: string): string => both(`const A = (props) => ${jsx}`)
 const server = (jsx: string): string => both(`const A = (props) => ${jsx}`, { ssr: true, ssrTemplate: true })
 
-/** The markup a call holds: of `_tpl("…")` in the browser, of `_ssr(["…"])` on the server. */
-const markup = (code: string): string => /_(?:tpl|ssr)\((\[[^\]]*\]|"(?:[^"\\]|\\.)*")/.exec(code)?.[1] ?? ''
+/** The markup a call holds: of `_tpl("…")` or `_tplNs("…")` in the browser, of `_ssr(["…"])` on the server. */
+const markup = (code: string): string => /_(?:tpl|tplNs|ssr)\((\[[^\]]*\]|"(?:[^"\\]|\\.)*")/.exec(code)?.[1] ?? ''
 
 const ONE_TEXT: Record<string, string> = {
   'static text': '<title>About us</title>',

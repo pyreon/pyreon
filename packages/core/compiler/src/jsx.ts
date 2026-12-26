@@ -706,6 +706,7 @@ function jsxChildren(node: N): N[] {
 /** Every `@pyreon/runtime-dom` helper the client emit can call, in import order. */
 const DOM_HELPERS = [
   '_tpl',
+  '_tplNs',
   '_liveSpread',
   '_customSpread',
   '_afterContent',
@@ -1822,6 +1823,14 @@ export function transformJSX_JS(
   let needsCollapseH = false
   let needsCollapseDyn = false
   let needsCollapseDynH = false
+  let needsCollapseNs = false
+  /** The last arguments of an `__rsCollapse*` call whose root goes into HTML or SVG: no binder, then what makes it. */
+  const collapseMake = (html: string): string => {
+    if (!isPlacedHtml(html)) return ''
+    needsCollapseNs = true
+
+    return ', null, __tplNs'
+  }
   const collapseRuleKeys = new Set<string>()
   const collapseRules: Array<{ ruleKey: string; rules: string[] }> = []
 
@@ -1865,7 +1874,7 @@ export function transformJSX_JS(
     const call =
       `__rsCollapse(${JSON.stringify(site.templateHtml)}, ` +
       `${JSON.stringify(site.lightClass)}, ${JSON.stringify(site.darkClass)}, ` +
-      `() => __pyrCtx(__pyrUi)().mode === "dark"${collapseFlag(site.templateHtml)})`
+      `() => __pyrCtx(__pyrUi)().mode === "dark"${collapseMake(site.templateHtml)})`
     const start = node.start as number
     const end = node.end as number
     const parent = findParent(node)
@@ -1954,7 +1963,7 @@ export function transformJSX_JS(
     const call =
       `__rsCollapseH(${JSON.stringify(site.templateHtml)}, ` +
       `${JSON.stringify(site.lightClass)}, ${JSON.stringify(site.darkClass)}, ` +
-      `() => __pyrCtx(__pyrUi)().mode === "dark", ${handlerObj}${collapseFlag(site.templateHtml)})`
+      `() => __pyrCtx(__pyrUi)().mode === "dark", ${handlerObj}${collapseMake(site.templateHtml)})`
     const start = node.start as number
     const end = node.end as number
     const parent = findParent(node)
@@ -2062,14 +2071,14 @@ export function transformJSX_JS(
         `${JSON.stringify(classes)}, ` +
         `${index}, ` +
         `() => __pyrCtx(__pyrUi)().mode === "dark", ` +
-        `${handlerObj}${collapseFlag(truthySite.templateHtml)})`
+        `${handlerObj}${collapseMake(truthySite.templateHtml)})`
       needsCollapseDynH = true
     } else {
       call =
         `__rsCollapseDyn(${JSON.stringify(truthySite.templateHtml)}, ` +
         `${JSON.stringify(classes)}, ` +
         `${index}, ` +
-        `() => __pyrCtx(__pyrUi)().mode === "dark"${collapseFlag(truthySite.templateHtml)})`
+        `() => __pyrCtx(__pyrUi)().mode === "dark"${collapseMake(truthySite.templateHtml)})`
       needsCollapseDyn = true
     }
     const start = node.start as number
@@ -2112,7 +2121,7 @@ export function transformJSX_JS(
     const call =
       `__rsCollapse(${JSON.stringify(site.templateHtml)}, ` +
       `${JSON.stringify(site.lightClass)}, ${JSON.stringify(site.darkClass)}, ` +
-      `() => __pyrCtx(__pyrUi)().mode === "dark"${collapseFlag(site.templateHtml)})`
+      `() => __pyrCtx(__pyrUi)().mode === "dark"${collapseMake(site.templateHtml)})`
     const start = node.start as number
     const end = node.end as number
     const parent = findParent(node)
@@ -2691,8 +2700,8 @@ export function transformJSX_JS(
     if (!tplCall) return false
     const start = node.start as number
     const end = node.end as number
-    const braced = needsBraces ? `{${tplCall}}` : tplCall
-    domHelpers.add('_tpl')
+    const braced = needsBraces ? `{${tplCall.text}}` : tplCall.text
+    domHelpers.add(tplCall.helper)
 
     if (holes.length === 0) {
       replacements.push({ start, end, text: braced })
@@ -6744,6 +6753,7 @@ export function transformJSX_JS(
     // (full) gates `_rsCollapse`; the partial / dynamic flags gate
     // their respective helpers independently.
     const rdImports: string[] = []
+    if (needsCollapseNs) rdImports.push('_tplNs as __tplNs')
     if (needsCollapse) rdImports.push('_rsCollapse as __rsCollapse')
     if (needsCollapseH) rdImports.push('_rsCollapseH as __rsCollapseH')
     if (needsCollapseDyn) rdImports.push('_rsCollapseDyn as __rsCollapseDyn')
@@ -6766,9 +6776,11 @@ export function transformJSX_JS(
     hires: 'boundary',
   }) as unknown as GeneratedSourceMap
 
+  const usesTemplates = domHelpers.has('_tpl') || domHelpers.has('_tplNs')
+
   return collectLens
-    ? { code: output, usesTemplates: domHelpers.has('_tpl'), warnings, map, reactivityLens }
-    : { code: output, usesTemplates: domHelpers.has('_tpl'), warnings, map }
+    ? { code: output, usesTemplates, warnings, map, reactivityLens }
+    : { code: output, usesTemplates, warnings, map }
 
   // ── Template emission helpers ─────────────────────────────────────────────
 
@@ -7255,13 +7267,13 @@ export function transformJSX_JS(
     // are not baked here either (review of #5041: a `<style>` arm kept its CSS
     // entity-escaped, a `<textarea defaultValue>` arm lost its value).
     if (templateElementCount(node, true) < 1) return null
-    const call = buildTemplateCall(node, [], false)
-    if (call === null || !call.startsWith('_tpl("') || !call.endsWith('", () => null)')) return null
+    const call = buildTemplateCall(node, [], false)?.text
+    if (call === undefined || !call.startsWith('_tpl("') || !call.endsWith('", () => null)')) return null
 
     return call.slice(5, -13)
   }
 
-  function buildTemplateCall(node: N, holesOut?: N[], late = false): string | null {
+  function buildTemplateCall(node: N, holesOut?: N[], late = false): TemplateCall | null {
     // Two-phase emission (PZ-08 fix). `refLines` (phase 1) holds every
     // PRISTINE-CLONE node capture: element ref walks (`const __eN = …`),
     // sole-text captures (`const __tN = X.firstChild`), and hoisted
@@ -9172,14 +9184,18 @@ export function transformJSX_JS(
 
     if (holesOut) holesOut.push(...holeNodes)
 
-    // Third `_tpl` argument, a bit set: 1 = late (built where it is mounted, see
-    // `isMountedAtOnce` and `isBuiltHere`), 2 = rooted at a bare SVG element (parsed inside an `<svg>`
-    // wrapper by the runtime — see `SVG_ROOT_TAGS`), 4 = rooted at a bare
-    // MathML element (inside a `<math>` wrapper — see `MATHML_ROOT_TAGS`),
-    // 8 = something stands in front of it in the fragment that is the root,
-    // 64 = rooted at a tag HTML shares with SVG, whose namespace is that of the
-    // parent it goes into (`TPL_PLACED`, #5285), 128 = one of these that is built here
+    // Third argument of `_tpl`, a bit set: 1 = late (built where it is mounted, see
+    // `isMountedAtOnce` and `isBuiltHere`), 8 = something stands in front of it in the
+    // fragment that is the root, 128 = rooted at a tag HTML shares with SVG, built here
     // for a place in HTML (`isShownInHtml`): it is HTML, and the bit is for the warning.
+    //
+    // `_tplNs` makes what has a namespace to think of, and only an app that has such an
+    // element carries it. It takes these bits too: 2 = rooted at a bare SVG element (parsed
+    // inside an `<svg>` wrapper by the runtime — see `SVG_ROOT_TAGS`), 4 = rooted at a bare
+    // MathML element (inside a `<math>` wrapper — see `MATHML_ROOT_TAGS`), 16 = something
+    // is mounted into an `<svg>` or `<math>` in it (`mountsInForeign`), 64 = rooted at a tag
+    // HTML shares with SVG, whose namespace is that of the parent it goes into
+    // (`TPL_PLACED`, #5285).
     //
     // A KEYED root passes its key as the fourth argument and is always late: a
     // reconciler (a keyed `.map()`) or a component reading child keys decides
@@ -9191,11 +9207,12 @@ export function transformJSX_JS(
     const isBehind = !isLate && isRootPart(node) && partsInFront(node).some(showsSomething)
     const nsFlag = rootFlag(node)
     const isHtml = !isLate && nsFlag === TPL_PLACED && isShownInHtml(node)
-    const tplFlags = (isLate ? 1 : isBehind ? 8 : 0) | (isHtml ? TPL_SHOWN_IN_HTML : nsFlag)
+    const isStatic = refLines.length === 0 && bindLines.length === 0 && disposerNames.length === 0
+    const mountsFlag = !isStatic && /<(svg|math)\b/.test(html) && mountsInForeign(node, false) ? TPL_MOUNTS_IN : 0
+    const tplFlags = (isLate ? 1 : isBehind ? 8 : 0) | (isHtml ? TPL_SHOWN_IN_HTML : nsFlag) | mountsFlag
     const remountArg = (tplFlags !== 0 ? `, ${tplFlags}` : '') + lateKeyArg(node)
-    if (refLines.length === 0 && bindLines.length === 0 && disposerNames.length === 0) {
-      return `_tpl("${escaped}", () => null${remountArg})`
-    }
+    const helper = (nsFlag !== 0 && !isHtml) || mountsFlag !== 0 ? '_tplNs' : '_tpl'
+    if (isStatic) return { helper, text: `${helper}("${escaped}", () => null${remountArg})` }
 
     // Phase 1 (pristine-clone ref captures) BEFORE phase 2 (mutations/
     // bindings) — see the buildTemplateCall header comment.
@@ -9240,9 +9257,9 @@ export function transformJSX_JS(
 
     // All holes go with the values that are taken, so they stay in source order for the walk.
     body = body.replace(VALUE_TOKEN, (_, i: string) => (early ? values[Number(i)]!.use : values[Number(i)]!.text))
-    const call = `_tpl("${escaped}", (__root) => {\n${body}\n}${remountArg})`
+    const call = `${helper}("${escaped}", (__root) => {\n${body}\n}${remountArg})`
 
-    return early ? handOver(call, values.map((v) => v.arg)) : call
+    return { helper, text: early ? handOver(call, values.map((v) => v.arg)) : call }
   }
 
   /**
@@ -9674,7 +9691,7 @@ const VOID_ELEMENTS = new Set([
 /**
  * Every SVG element name (SVG 1.1 and SVG 2, case-sensitive) that is NOT also an
  * HTML element name. A template ROOTED at one of these is SVG content, and its
- * `_tpl` call carries flag 2 so the runtime parses it inside an `<svg>` wrapper:
+ * `_tplNs` call carries flag 2 so the runtime parses it inside an `<svg>` wrapper:
  * `innerHTML` runs the HTML parser, which enters SVG foreign content only at a
  * literal `<svg>`, so a string rooted at `<g>` would otherwise parse as inert
  * HTML elements (the `@pyreon/flow` edge bug). The names HTML shares (`a`,
@@ -9703,7 +9720,7 @@ const SVG_ROOT_TAGS = new Set([
 /**
  * Every MathML presentation element name (MathML Core and the MathML 3 names)
  * plus the semantics/annotation elements; `math` opens MathML content by itself.
- * A template ROOTED at one of these carries `_tpl` flag 4 so the runtime parses
+ * A template ROOTED at one of these carries `_tplNs` flag 4 so the runtime parses
  * it inside a `<math>` wrapper, for the reason SVG roots carry flag 2: the HTML
  * parser enters MathML only at a literal `<math>`, so a string rooted at `<mi>`
  * parsed as HTML elements (#5279). The parser then applies MathML's own rules
@@ -9817,21 +9834,47 @@ function foreignChildrenBreakOut(node: N, tag: string, foreign: boolean): boolea
   return childElementTags(node).some((t) => BREAKOUT_TAGS.has(t) || (dynamic && t !== 'svg'))
 }
 
-/** `_tpl` flag: a shared-tag root built in its parent's namespace (#5285). */
+/**
+ * Is something mounted into SVG or MathML content of the template of `node`: an expression or
+ * a component? Then that has to know the namespace it goes into. (A spread brings no content:
+ * an element of a template that has one has children of its own.) Mirrors `mounts_in_foreign`
+ * in lib.rs.
+ */
+function mountsInForeign(node: N, foreign: boolean): boolean {
+  const inner = node.type === 'JSXFragment' ? foreign : childrenForeign(node, jsxTagName(node), foreign)
+
+  return jsxChildren(node).some((child) => {
+    if (child.type === 'JSXFragment') return mountsInForeign(child, inner)
+    if (child.type === 'JSXElement') return isComponentElement(child) ? inner : mountsInForeign(child, inner)
+
+    return inner && child.type !== 'JSXText' && child.expression?.type !== 'JSXEmptyExpression'
+  })
+}
+
+/** What makes a template: the call, and the runtime helper it calls. */
+interface TemplateCall {
+  helper: '_tpl' | '_tplNs'
+  text: string
+}
+
+/** `_tplNs` flag: something is mounted into SVG or MathML content of the template. */
+const TPL_MOUNTS_IN = 16
+
+/** `_tplNs` flag: a shared-tag root built in its parent's namespace (#5285). */
 const TPL_PLACED = 64
 
 /** `_tpl` flag: a shared-tag root that is HTML. Development builds warn when it goes into an `<svg>`. */
 const TPL_SHOWN_IN_HTML = 128
 
 /**
- * The last arguments of an `__rsCollapse*` call (no binder, then the flags) when
- * the root of the baked HTML is a shared tag, by the rule of `rootFlag`: content
- * the parser moves out of SVG makes it HTML. Mirrors `collapse_flag` in lib.rs.
+ * Is the root of the baked HTML of an `__rsCollapse*` call a shared tag that its
+ * parent places, by the rule of `rootFlag`: content the parser moves out of SVG
+ * makes it HTML. Mirrors `is_placed_html` in lib.rs.
  */
-function collapseFlag(html: string): string {
+function isPlacedHtml(html: string): boolean {
   const [root, ...inner] = Array.from(html.matchAll(/<([a-z][a-z0-9-]*)/gi), (m) => m[1] as string)
 
-  return root !== undefined && SHARED_TAGS.has(root) && !inner.some((t) => BREAKOUT_TAGS.has(t)) ? `, null, ${TPL_PLACED}` : ''
+  return root !== undefined && SHARED_TAGS.has(root) && !inner.some((t) => BREAKOUT_TAGS.has(t))
 }
 
 const TPL_PROPERTY_ONLY_ATTRS = new Set([

@@ -450,6 +450,7 @@ export const COMPILER_ABI: Record<string, readonly string[]> = {
     '_setValue',
     '_textSlot',
     '_tpl',
+    '_tplNs',
   ],
   '@pyreon/runtime-server': [
     '_esc',

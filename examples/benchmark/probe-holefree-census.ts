@@ -118,7 +118,7 @@ function collectTpls(code: string, file: string): Tpl[] {
   walkAst(ast.program, (n) => {
     if (n.type !== 'CallExpression') return
     const callee = n.callee as Record<string, unknown> | undefined
-    if (!callee || callee.type !== 'Identifier' || callee.name !== '_tpl') return
+    if (!callee || callee.type !== 'Identifier' || !['_tpl', '_tplNs'].includes(callee.name)) return
     const args = n.arguments as Record<string, unknown>[] | undefined
     const a0 = args?.[0]
     if (!a0 || a0.type !== 'Literal' || typeof a0.value !== 'string') return

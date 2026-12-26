@@ -3,16 +3,16 @@
  * (`<mi>`, `<mrow>`, …) builds MathML elements, through the real compiler
  * (`fixtures/mathml-root.fixture.tsx`) and through `h()`.
  *
- * `_tpl` parses its string with `innerHTML`, and the HTML parser enters MathML
+ * A template string is parsed with `innerHTML`, and the HTML parser enters MathML
  * only at a literal `<math>`, so a string rooted at `<mi>` parsed as HTML
  * (`HTMLUnknownElement`, XHTML namespace, no MathML layout). The compiler now
- * marks such a template (`_tpl` flag 4, from the root tag) and the runtime
+ * marks such a template (`_tplNs` flag 4, from the root tag) and the runtime
  * parses it inside a `<math>` wrapper, as it does for SVG (flag 2, `<svg>`).
  * happy-dom does not implement MathML parsing, so this runs in Chromium.
  */
 import { ErrorBoundary, h } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
-import { _tpl, hydrateRoot, mount, onHydrationMismatch } from '@pyreon/runtime-dom'
+import { _tplNs, hydrateRoot, mount, onHydrationMismatch } from '@pyreon/runtime-dom'
 import { flush } from '@pyreon/test-utils/browser'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -262,7 +262,7 @@ describe('HTML that ends foreign content stays where the component put it (compi
   })
 })
 
-describe('_tpl warns in development when the parser moved part of a foreign template out', () => {
+describe('_tplNs warns in development when the parser moved part of a foreign template out', () => {
   for (const [flags, html] of [
     [4, '<mrow><mi>warn-a</mi><div>d</div></mrow>'],
     [2, '<g><circle></circle><p>warn-b</p></g>'],
@@ -270,9 +270,9 @@ describe('_tpl warns in development when the parser moved part of a foreign temp
     it(`flag ${flags}: ${html}`, () => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
       try {
-        // The string is parsed when `_tpl` first sees it (one cache entry per
+        // The string is parsed when `_tplNs` first sees it (one cache entry per
         // string, so each case has its own).
-        expect(_tpl(html, () => null, flags)).toBeDefined()
+        expect(_tplNs(html, () => null, flags)).toBeDefined()
         expect(warn).toHaveBeenCalledTimes(1)
         expect(String(warn.mock.calls[0]?.[0])).toContain('[Pyreon] _tpl: an HTML element')
       } finally {
@@ -284,7 +284,7 @@ describe('_tpl warns in development when the parser moved part of a foreign temp
   it('a well-formed foreign template does not warn', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     try {
-      expect(_tpl('<mrow><mi>no-warn</mi><mtext><b>ok</b></mtext></mrow>', () => null, 4)).toBeDefined()
+      expect(_tplNs('<mrow><mi>no-warn</mi><mtext><b>ok</b></mtext></mrow>', () => null, 4)).toBeDefined()
       expect(warn).not.toHaveBeenCalled()
     } finally {
       warn.mockRestore()

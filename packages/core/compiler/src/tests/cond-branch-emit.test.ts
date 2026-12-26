@@ -122,7 +122,7 @@ describe('_cond emit — encodings', () => {
 
   it('an SVG-root branch is a thunk (its HTML parses only inside an <svg> wrapper)', () => {
     const out = emit(`const on = signal(true)\nconst App = () => <div>{on() ? <circle r="1"></circle> : null}</div>`, ['on'])
-    expect(condLine(out)).toContain('_cond(on, () => (_tpl("<circle r=\\"1\\"></circle>", () => null, 2)), null,')
+    expect(condLine(out)).toContain('_cond(on, () => (_tplNs("<circle r=\\"1\\"></circle>", () => null, 2)), null,')
   })
 })
 

@@ -155,7 +155,7 @@ fn is_text_only_element(tag: &str) -> bool {
 }
 
 /// Every SVG element name (case-sensitive) that is NOT also an HTML element
-/// name. A template rooted at one carries `_tpl` flag 2, so the runtime parses
+/// name. A template rooted at one carries `_tplNs` flag 2, so the runtime parses
 /// it inside an `<svg>` wrapper. Mirrors JS `SVG_ROOT_TAGS` — see its doc
 /// comment for why the list must be complete and why `a`/`script`/`style`/
 /// `title`/`font` are left out.
@@ -180,7 +180,7 @@ fn is_svg_root_tag(tag: &str) -> bool {
 }
 
 /// Every MathML presentation element name plus the semantics/annotation
-/// elements. A template rooted at one carries `_tpl` flag 4, so the runtime
+/// elements. A template rooted at one carries `_tplNs` flag 4, so the runtime
 /// parses it inside a `<math>` wrapper (#5279). Mirrors JS `MATHML_ROOT_TAGS` —
 /// see its doc comment for what is in it and why content MathML is not.
 fn is_mathml_root_tag(tag: &str) -> bool {
@@ -303,24 +303,42 @@ fn foreign_children_break_out(el: &JSXElement, tag: &str, foreign: bool) -> bool
     any_child_tag(&el.children, &|t| is_breakout_tag(t) || (dynamic && t != "svg"))
 }
 
-/// `_tpl` flag for a shared-tag root (#5285): built in the namespace of the
+/// Is something mounted into SVG or MathML content of the template of `el`?
+/// Mirrors JS `mountsInForeign`.
+fn mounts_in_foreign(el: &JSXElement, foreign: bool) -> bool {
+    children_mount_in_foreign(&el.children, children_foreign(el, jsx_tag_name(el), foreign))
+}
+
+fn children_mount_in_foreign(children: &[JSXChild], inner: bool) -> bool {
+    children.iter().any(|child| match child {
+        JSXChild::Fragment(f) => children_mount_in_foreign(&f.children, inner),
+        JSXChild::Element(el) if is_component_element(el) => inner,
+        JSXChild::Element(el) => mounts_in_foreign(el, inner),
+        JSXChild::Text(_) => false,
+        JSXChild::ExpressionContainer(c) => inner && !matches!(c.expression, JSXExpression::EmptyExpression(_)),
+        JSXChild::Spread(_) => inner,
+    })
+}
+
+/// `_tplNs` flag: something is mounted into SVG or MathML content of the
+/// template. Mirrors JS `TPL_MOUNTS_IN`.
+const TPL_MOUNTS_IN: u32 = 16;
+
+/// `_tplNs` flag for a shared-tag root (#5285): built in the namespace of the
 /// parent it is inserted into. Mirrors JS `TPL_PLACED`.
 const TPL_PLACED: u32 = 64;
 
 /// `_tpl` flag: a shared-tag root that is HTML. Mirrors JS `TPL_SHOWN_IN_HTML`.
 const TPL_SHOWN_IN_HTML: u32 = 128;
 
-/// The last arguments of an `__rsCollapse*` call (no binder, then the flags)
-/// when the root of the baked HTML is a shared tag. Mirrors JS `collapseFlag`.
-fn collapse_flag(html: &str) -> String {
+/// Is the root of the baked HTML of an `__rsCollapse*` call a shared tag that
+/// its parent places? Mirrors JS `isPlacedHtml`.
+fn is_placed_html(html: &str) -> bool {
     let mut tags = html.split('<').skip(1).filter_map(|rest| {
         let end = rest.find(|c: char| !c.is_ascii_alphanumeric() && c != '-').unwrap_or(rest.len());
         rest.starts_with(|c: char| c.is_ascii_alphabetic()).then(|| &rest[..end])
     });
-    match tags.next() {
-        Some(root) if is_shared_tag(root) && !tags.any(is_breakout_tag) => format!(", null, {}", TPL_PLACED),
-        _ => String::new(),
-    }
+    matches!(tags.next(), Some(root) if is_shared_tag(root)) && !tags.any(is_breakout_tag)
 }
 
 /// The namespace bits of a template rooted at `el`. A shared tag is placed by
@@ -861,6 +879,7 @@ struct Ctx<'a> {
     hoist_idx: u32,
 
     needs_tpl_import: bool,
+    needs_tpl_ns_import: bool,
     /// The module's controls that need a handler of the runtime (see `find_controls`).
     controls: Controls,
     needs_rp_import: bool,
@@ -1126,6 +1145,8 @@ struct Ctx<'a> {
     /// needs_collapse — they import only their own helper, matching JS — so the
     /// preamble gate is `needs_collapse || needs_collapse_dyn || needs_collapse_dyn_h`.)
     needs_collapse_dyn_h: bool,
+    /// A collapsed root is a tag HTML shares with SVG. Mirrors JS `needsCollapseNs`.
+    needs_collapse_ns: std::cell::Cell<bool>,
     /// Distinct collapse rule bundles, injected once each (deduped by ruleKey).
     collapse_rule_keys: FxHashSet<String>,
     collapse_rules: Vec<(String, Vec<String>)>,
@@ -1171,6 +1192,7 @@ impl<'a> Ctx<'a> {
             needs_collapse_h: false,
             needs_collapse_dyn: false,
             needs_collapse_dyn_h: false,
+            needs_collapse_ns: std::cell::Cell::new(false),
             collapse_rule_keys: FxHashSet::default(),
             collapse_rules: Vec::new(),
             line_index: LineIndex::new(source),
@@ -1180,6 +1202,7 @@ impl<'a> Ctx<'a> {
             hoists: Vec::new(),
             hoist_idx: 0,
             needs_tpl_import: false,
+            needs_tpl_ns_import: false,
             controls: Controls::default(),
             needs_rp_import: false,
             needs_rpd_import: false,
@@ -1382,6 +1405,7 @@ impl<'a> Ctx<'a> {
         }
 
         if self.needs_tpl_import
+            || self.needs_tpl_ns_import
             || self.needs_live_spread_import
             || self.needs_custom_spread_import
             || self.needs_late_node_import
@@ -1389,6 +1413,9 @@ impl<'a> Ctx<'a> {
             let mut imports = Vec::new();
             if self.needs_tpl_import {
                 imports.push("_tpl");
+            }
+            if self.needs_tpl_ns_import {
+                imports.push("_tplNs");
             }
             if self.needs_live_spread_import {
                 imports.push("_liveSpread");
@@ -1624,7 +1651,7 @@ impl<'a> Ctx<'a> {
         TransformResult {
             code: result,
             map_mappings,
-            uses_templates: if self.needs_tpl_import {
+            uses_templates: if self.needs_tpl_import || self.needs_tpl_ns_import {
                 Some(true)
             } else {
                 None
@@ -10079,13 +10106,17 @@ fn try_template_emit(el: &JSXElement, ctx: &mut Ctx) -> bool {
     let mut holes: Vec<Span> = Vec::new();
     let late = !is_mounted_at_once(el.span.start, ctx);
     let tpl_call = match build_template_call(el, ctx, &mut holes, late) {
-        Some(s) => s,
+        Some(c) => c,
         None => return false,
     };
     let start = el.span().start;
     let end = el.span().end;
-    ctx.needs_tpl_import = true;
-    let braced = if ctx.parent_is_jsx { format!("{{{}}}", tpl_call) } else { tpl_call };
+    if tpl_call.is_ns {
+        ctx.needs_tpl_ns_import = true;
+    } else {
+        ctx.needs_tpl_import = true;
+    }
+    let braced = if ctx.parent_is_jsx { format!("{{{}}}", tpl_call.text) } else { tpl_call.text };
 
     if holes.is_empty() {
         ctx.add_replacement(start, end, braced);
@@ -10896,12 +10927,26 @@ enum FlatChild<'a> {
     Component(&'a JSXElement<'a>),
 }
 
+/// What makes a template: the call, and whether `_tplNs` makes it. Mirrors JS `TemplateCall`.
+struct TemplateCall {
+    is_ns: bool,
+    text: String,
+}
+
+/// Does `html` hold an `<svg>` or a `<math>`? Mirrors `/<(svg|math)\b/`.
+fn holds_foreign_tag(html: &str) -> bool {
+    ["<svg", "<math"].iter().any(|tag| {
+        html.match_indices(tag)
+            .any(|(at, _)| !html[at + tag.len()..].starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_'))
+    })
+}
+
 fn build_template_call(
     el: &JSXElement,
     ctx: &mut Ctx,
     holes_out: &mut Vec<Span>,
     late: bool,
-) -> Option<String> {
+) -> Option<TemplateCall> {
     let mut tb = TemplateBuilder::new();
     tb.late = late;
     tb.root = (el.span.start, template_root_key_text(el, ctx).is_some());
@@ -11010,11 +11055,13 @@ fn build_template_call(
 
     holes_out.extend(tb.hole_spans.iter().copied());
 
-    // Third `_tpl` argument, a bit set: 1 = a component child that may be
-    // re-mounted, 2 = rooted at a bare SVG element (see `is_svg_root_tag`), 4 =
-    // rooted at a bare MathML element (see `is_mathml_root_tag`), 8 = behind
-    // something in the root fragment, 64 = rooted at a tag HTML shares with SVG, 128 =
-    // one of these that is built here for a place in HTML.
+    // Third argument of `_tpl`, a bit set: 1 = a component child that may be
+    // re-mounted, 8 = behind something in the root fragment, 128 = rooted at a tag
+    // HTML shares with SVG, built here for a place in HTML. `_tplNs`, which only an
+    // app with such an element carries, takes these too: 2 = rooted at a bare SVG
+    // element (see `is_svg_root_tag`), 4 = rooted at a bare MathML element (see
+    // `is_mathml_root_tag`), 16 = something is mounted into an `<svg>` or `<math>`
+    // in it (`mounts_in_foreign`), 64 = rooted at a tag HTML shares with SVG.
     //
     // A KEYED root passes its key as the fourth argument and is always
     // re-mountable: the item is a value handed to a reconciler (a keyed
@@ -11027,15 +11074,19 @@ fn build_template_call(
     let is_behind = !is_late && late_facts(ctx).behind.contains(&el.span.start);
     let ns_flag = root_flag(el, ctx);
     let is_html = !is_late && ns_flag == TPL_PLACED && is_shown_in_html(el, ctx);
-    let tpl_flags = (if is_late { 1 } else if is_behind { 8 } else { 0 }) | (if is_html { TPL_SHOWN_IN_HTML } else { ns_flag });
+    let is_static = tb.ref_lines.is_empty() && tb.bind_lines.is_empty() && tb.disposer_names.is_empty();
+    let mounts_flag = if !is_static && holds_foreign_tag(&html) && mounts_in_foreign(el, false) { TPL_MOUNTS_IN } else { 0 };
+    let is_ns = (ns_flag != 0 && !is_html) || mounts_flag != 0;
+    let helper = if is_ns { "_tplNs" } else { "_tpl" };
+    let tpl_flags = (if is_late { 1 } else if is_behind { 8 } else { 0 }) | (if is_html { TPL_SHOWN_IN_HTML } else { ns_flag }) | mounts_flag;
     let mut flags_arg = if tpl_flags != 0 { format!(", {}", tpl_flags) } else { String::new() };
     if let Some(k) = &key_text {
         flags_arg.push_str(", ");
         flags_arg.push_str(k);
     }
 
-    if tb.ref_lines.is_empty() && tb.bind_lines.is_empty() && tb.disposer_names.is_empty() {
-        return Some(format!("_tpl(\"{}\", () => null{})", escaped, flags_arg));
+    if is_static {
+        return Some(TemplateCall { is_ns, text: format!("{}(\"{}\", () => null{})", helper, escaped, flags_arg) });
     }
 
     // Phase 1 (pristine-clone ref captures) BEFORE phase 2 (mutations/
@@ -11092,11 +11143,9 @@ fn build_template_call(
         Some(v) => v.text.clone(),
         None => String::new(),
     });
-    let call = format!("_tpl(\"{}\", (__root) => {{\n{}\n}}{})", escaped, body, flags_arg);
-    if !tb.early {
-        return Some(call);
-    }
-    Some(hand_over(&call, &tb.values.iter().map(|v| v.arg.clone()).collect::<Vec<_>>()))
+    let call = format!("{}(\"{}\", (__root) => {{\n{}\n}}{})", helper, escaped, body, flags_arg);
+    let text = if tb.early { hand_over(&call, &tb.values.iter().map(|v| v.arg.clone()).collect::<Vec<_>>()) } else { call };
+    Some(TemplateCall { is_ns, text })
 }
 
 fn resolve_element_var(
@@ -12767,7 +12816,7 @@ fn static_branch_html(el: &JSXElement, ctx: &mut Ctx) -> Option<String> {
         return None;
     }
     let mut holes: Vec<Span> = Vec::new();
-    let call = build_template_call(el, ctx, &mut holes, false)?;
+    let call = build_template_call(el, ctx, &mut holes, false)?.text;
     let inner = call.strip_prefix("_tpl(")?.strip_suffix(", () => null)")?;
     if !inner.starts_with('"') || !inner.ends_with('"') {
         return None;
@@ -13955,7 +14004,7 @@ fn try_rocketstyle_collapse(el: &JSXElement, ctx: &mut Ctx) -> bool {
                             json_string(&site.template_html),
                             json_string(&site.light_class),
                             json_string(&site.dark_class),
-                            collapse_flag(&site.template_html),
+                            ctx.collapse_make(&site.template_html),
                         );
                         let text = if parent_is_jsx {
                             format!("{{{}}}", call)
@@ -14113,7 +14162,7 @@ fn try_partial_collapse(el: &JSXElement, tag: &str, parent_is_jsx: bool, ctx: &m
             json_string(&site.light_class),
             json_string(&site.dark_class),
             handler_obj,
-            collapse_flag(&site.template_html),
+            ctx.collapse_make(&site.template_html),
         );
         let text = if parent_is_jsx {
             format!("{{{}}}", call)
@@ -14364,7 +14413,7 @@ fn try_dynamic_collapse(el: &JSXElement, tag: &str, parent_is_jsx: bool, ctx: &m
                 classes,
                 index,
                 handler_obj,
-                collapse_flag(&truthy.template_html),
+                ctx.collapse_make(&truthy.template_html),
             )
         } else {
             format!(
@@ -14372,7 +14421,7 @@ fn try_dynamic_collapse(el: &JSXElement, tag: &str, parent_is_jsx: bool, ctx: &m
                 json_string(&truthy.template_html),
                 classes,
                 index,
-                collapse_flag(&truthy.template_html),
+                ctx.collapse_make(&truthy.template_html),
             )
         };
         let text = if parent_is_jsx {
@@ -14606,7 +14655,7 @@ fn try_element_child_collapse(
             json_string(&site.template_html),
             json_string(&site.light_class),
             json_string(&site.dark_class),
-            collapse_flag(&site.template_html),
+            ctx.collapse_make(&site.template_html),
         );
         let text = if parent_is_jsx {
             format!("{{{}}}", call)
@@ -14629,6 +14678,16 @@ fn try_element_child_collapse(
 }
 
 impl<'a> Ctx<'a> {
+    /// The last arguments of an `__rsCollapse*` call whose root goes into HTML
+    /// or SVG: no binder, then what makes it. Mirrors JS `collapseMake`.
+    fn collapse_make(&self, html: &str) -> &'static str {
+        if !is_placed_html(html) {
+            return "";
+        }
+        self.needs_collapse_ns.set(true);
+        ", null, __tplNs"
+    }
+
     /// Build the collapse preamble (imports + idempotent injectRules) prepended
     /// when a full `__rsCollapse` was emitted — byte-identical to the JS
     /// `build_result` collapse block (jsx.ts). One `injectRules(rules, ruleKey)`
@@ -14664,6 +14723,9 @@ impl<'a> Ctx<'a> {
         // and tree-shakable. needs_collapse (full) gates `_rsCollapse`;
         // needs_collapse_h gates `_rsCollapseH`. Matches the JS rdImports list.
         let mut rd_imports: Vec<&str> = Vec::new();
+        if self.needs_collapse_ns.get() {
+            rd_imports.push("_tplNs as __tplNs");
+        }
         if self.needs_collapse {
             rd_imports.push("_rsCollapse as __rsCollapse");
         }

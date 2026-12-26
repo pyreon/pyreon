@@ -3481,6 +3481,17 @@ export const collections = {
     }),
   },
   {
+    // @pyreon/runtime-dom `outdated` (template.ts): compiled output that gives `_tpl` the
+    // namespace flags, or `_rsCollapse*` one of them, which `_tplNs` takes now.
+    pattern: /\[Pyreon\] Compiled by an older @pyreon\/compiler/,
+    diagnose: () => ({
+      cause:
+        'A library ships JSX that an older @pyreon/compiler compiled. A template that is SVG or MathML content, or that has a link or a title for its root, is made by `_tplNs` now. The older output asks `_tpl` for it, which makes HTML only, so an icon or a chart of the library would be on the page and show nothing. The stack names the component.',
+      fix: 'Build the library again with the @pyreon/compiler version of the app, and publish it. If it is not yours, look for a newer version of it. Code of the app itself is compiled with the app, so there a clean build is enough.',
+      fixCode: '# In the library, with the @pyreon version of the app:\nbun update @pyreon/vite-plugin @pyreon/runtime-dom\nbun run build',
+    }),
+  },
+  {
     // @pyreon/runtime-dom `_tpl` (dev only): parsing a template string inside
     // its `<svg>` / `<math>` wrapper moved an HTML element out (#5296 review).
     pattern: /\[Pyreon\] _tpl: an HTML element in this (SVG|MathML) template ends foreign content/,

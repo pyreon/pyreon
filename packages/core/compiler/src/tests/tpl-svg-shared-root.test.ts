@@ -17,6 +17,7 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { transformJSX } from '../index'
 import { rocketstyleCollapseKey, transformJSX_JS } from '../jsx'
+import { tplFlags } from './_tpl-calls'
 
 type NativeTransform = (code: string, filename: string, ssr: boolean, knownSignals: string[] | null) => {
   code: string
@@ -37,27 +38,6 @@ try {
 
 const js = (code: string): string => transformJSX_JS(code, 'c.tsx').code
 const rust = (code: string): string | null => nativeTransform?.(code, 'c.tsx', false, null).code ?? null
-
-/** The flag arguments of every `_tpl(...)` call in `out`, in order (null: no flag). */
-function tplFlags(out: string): (string | null)[] {
-  const flags: (string | null)[] = []
-  for (let start = out.indexOf('_tpl('); start >= 0; start = out.indexOf('_tpl(', start + 1)) {
-    // Walk to the call's closing paren, skipping string literals.
-    let depth = 0
-    let end = -1
-    for (let i = start + 4; i < out.length && end < 0; i++) {
-      const c = out[i]
-      if (c === '"') {
-        for (i++; out[i] !== '"'; i++) if (out[i] === '\\') i++
-      } else if (c === '(') depth++
-      else if (c === ')' && --depth === 0) end = i
-    }
-    const m = /, (\d+)(?:, [^,]+)?$/.exec(out.slice(start, end))
-    flags.push(m ? (m[1] as string) : null)
-  }
-
-  return flags
-}
 
 const CASES: { name: string; src: string; flags: (string | null)[] }[] = [
   // Placed at insertion.
@@ -101,7 +81,7 @@ describe('_tpl shared-tag roots and contexts (compile-time, #5285)', () => {
   it('a hole child is placed', () => {
     const src = 'export const L = (p) => <div>{p.on() && <a href="#">x</a>}</div>'
     const out = js(src)
-    expect(out).toContain('_tpl("<a href=\\"#\\">x</a>", () => null, 64)')
+    expect(out).toContain('_tplNs("<a href=\\"#\\">x</a>", () => null, 64)')
     const r = rust(src)
     if (r !== null) expect(r).toBe(out)
   })
@@ -109,7 +89,7 @@ describe('_tpl shared-tag roots and contexts (compile-time, #5285)', () => {
   it('no placed root keeps the h() path for its namespace', () => {
     const src = 'export const L = (p) => <a href={p.href}>{p.label}</a>'
     const out = js(src)
-    expect(out).toMatch(/_tpl\("<a[ >]/)
+    expect(out).toMatch(/_tplNs\("<a[ >]/)
     expect(out).not.toContain('h("a"')
     const r = rust(src)
     if (r !== null) expect(r).toBe(out)
@@ -125,7 +105,7 @@ describe('an element in a variable that is shown in a <foreignObject>', () => {
     const out = js(src)
     const r = rust(src)
     if (r !== null) expect(r).toBe(out)
-    const roots = Array.from(out.matchAll(/_tpl\("<([a-z]+)/gi), (m) => m[1] as string)
+    const roots = Array.from(out.matchAll(/_tpl(?:Ns)?\("<([a-z]+)/gi), (m) => m[1] as string)
 
     return tplFlags(out).filter((_, i) => ['a', 'title', 'font'].includes(roots[i] as string))
   }
@@ -198,7 +178,7 @@ describe('the calls that hold a baked shared-tag root (#5285)', () => {
   it('an arm of `_cond` is a function that builds it, not a string', () => {
     const src = 'import { signal } from "@pyreon/reactivity"; export const C = () => { const on = signal(true); return <a>{on() ? <title>x</title> : <b>y</b>}</a> }'
     const out = js(src)
-    expect(out).toContain('_cond(on, () => (_tpl("<title>x</title>", () => null, 64)), "<b>y</b>"')
+    expect(out).toContain('_cond(on, () => (_tplNs("<title>x</title>", () => null, 64)), "<b>y</b>"')
     const r = rust(src)
     if (r !== null) expect(r).toBe(out)
   })
@@ -221,14 +201,15 @@ describe('the calls that hold a baked shared-tag root (#5285)', () => {
     ['__rsCollapseDynH', '<Link state={on ? "a" : "b"} onClick={go}>x</Link>'],
   ] as const
 
-  it.each(CALLS)('%s carries the flag', (name, jsx) => {
+  it.each(CALLS)('%s carries what makes it', (name, jsx) => {
     const src = `export const C = (on, go) => ${jsx}`
-    expect(collapse(src, '<a href="#">x</a>')).toMatch(new RegExp(`${name}\\(.*, null, 64\\)`, 's'))
+    expect(collapse(src, '<a href="#">x</a>')).toMatch(new RegExp(`${name}\\(.*, null, __tplNs\\)`, 's'))
+    expect(collapse(src, '<a href="#">x</a>')).toContain('import { _tplNs as __tplNs, ')
     // HTML content ends SVG content, and any other tag needs no parent.
     for (const html of ['<a href="#"><span>x</span></a>', '<button>x</button>', '<abbr>x</abbr>']) {
       const out = collapse(src, html)
       expect(out).toContain(`${name}(`)
-      expect(out).not.toContain(', null, 64)')
+      expect(out).not.toContain('_tplNs')
     }
   })
 })

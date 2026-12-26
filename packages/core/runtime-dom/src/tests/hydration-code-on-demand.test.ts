@@ -2,7 +2,8 @@
  * What takes over the markup of a server comes with `hydrateRoot` and not with
  * `mount`. These are built files, because that is where the difference is: an
  * app that never hydrates does not carry it, and one that starts with `mount`
- * and loads `hydrateRoot` later adopts as one that starts with it.
+ * and loads `hydrateRoot` later adopts as one that starts with it. The same for the
+ * templates that need their namespace: icons in a page do not bring their code.
  */
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -54,14 +55,36 @@ const MOUNTED = `
   mount(<App />, document.body)
 `
 
-const source: Record<string, string> = { 'app.tsx': COUNTER, 'entry.tsx': ENTRY, 'island.tsx': ISLAND, 'mounted.tsx': MOUNTED }
+const ICON = `
+  import { mount } from '@pyreon/runtime-dom'
+  const Icon = (props) => <svg {...props}><title>Save</title><path d="M0 0h8" /></svg>
+  const App = (props) => <button onClick={props.save}><svg class={props.tone}><path d="M0 0h8" /></svg> Save <Icon /></button>
+  mount(<App />, document.body)
+`
+
+/** `<g>` in a file of its own is SVG content that does not say so. */
+const DRAWING = `
+  import { mount } from '@pyreon/runtime-dom'
+  const Edge = (props) => <g><path d={props.d} /></g>
+  mount(<Edge d="M0 0h8" />, document.querySelector('svg'))
+`
+
+const source: Record<string, string> = {
+  'app.tsx': COUNTER,
+  'drawing.tsx': DRAWING,
+  'entry.tsx': ENTRY,
+  'icon.tsx': ICON,
+  'island.tsx': ISLAND,
+  'mounted.tsx': MOUNTED,
+}
+
 const packages = resolve(import.meta.dirname, '../../..')
 let dir: string
 
 const compiled: Plugin = {
   name: 'compiled',
   setup(b) {
-    b.onResolve({ filter: /^(\.\/)?(app|entry|island|mounted)\.tsx$/ }, ({ path }) => ({ path: path.replace('./', ''), namespace: 'app' }))
+    b.onResolve({ filter: /^(\.\/)?(app|drawing|entry|icon|island|mounted)\.tsx$/ }, ({ path }) => ({ path: path.replace('./', ''), namespace: 'app' }))
     b.onResolve({ filter: /^@pyreon\// }, ({ path }) => {
       const [, name, sub = 'index'] = path.split('/') as [string, string, string?]
 
@@ -123,20 +146,32 @@ const open = (): Promise<Page> => load(pathToFileURL(join(dir, 'entry.mjs')).hre
 
 const shown = (el: Element): string => el.innerHTML.replace(/<!--.*?-->/g, '')
 
+/** The files that the page of `entry` has code of, and its code. */
+const built = async (entry: string): Promise<{ has: (file: string) => boolean; text: string }> => {
+  const { metafile, outputFiles } = await build({ ...options, entryPoints: [entry], metafile: true, write: false })
+  const used = Object.values(metafile.outputs).flatMap(({ inputs }) => Object.keys(inputs).filter((file) => (inputs[file]?.bytesInOutput ?? 0) > 0))
+
+  return { has: (file) => used.some((path) => path.endsWith(`src/${file}`)), text: outputFiles[0]?.text ?? '' }
+}
+
 it('an app that only mounts does not carry it', async () => {
   const files = ['hydrate.ts', 'hydration-plan.ts', 'parked-text.ts', 'regions.ts', 'template-adopt.ts']
   // Names of properties stay in a minified file: the code of a template that waits for its server node.
   const names = ['__adoptAt', '__deferred']
   const carried = async (entry: string): Promise<string[]> => {
-    const { metafile, outputFiles } = await build({ ...options, entryPoints: [entry], metafile: true, write: false })
-    const used = Object.values(metafile.outputs).flatMap(({ inputs }) => Object.keys(inputs).filter((file) => (inputs[file]?.bytesInOutput ?? 0) > 0))
+    const { has, text } = await built(entry)
 
-    return [
-      ...files.filter((file) => used.some((path) => path.endsWith(`src/${file}`))),
-      ...names.filter((name) => outputFiles[0]?.text.includes(name)),
-    ]
+    return [...files.filter(has), ...names.filter((name) => text.includes(name))]
   }
   expect(await carried('island.tsx')).toEqual([...files, ...names])
+  expect(await carried('mounted.tsx')).toEqual([])
+})
+
+it('only an app with a template that needs its namespace carries the code for one', async () => {
+  const files = ['template-ns.ts', 'template-foreign.ts']
+  const carried = async (entry: string): Promise<string[]> => files.filter((await built(entry)).has)
+  expect(await carried('drawing.tsx')).toEqual(files)
+  expect(await carried('icon.tsx')).toEqual([])
   expect(await carried('mounted.tsx')).toEqual([])
 })
 
