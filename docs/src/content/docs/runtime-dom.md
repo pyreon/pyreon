@@ -286,7 +286,7 @@ Every element, row of a list, accessor (`{() => …}`) and async component has b
 
 An attribute that only the server sent stays, and a different attribute is not reported.
 
-Two things keep the server's content although the client did not render it: a component that threw without an `<ErrorBoundary>` around it, and one that is still loading. The content stays until the component is there or the part of the page it is in renders again. An `async` component in a place where the server rendered something else keeps that content until then too, also when it has loaded.
+Two things keep the server's content although the client did not render it: a component that threw without an `<ErrorBoundary>` around it, and one that is still loading. The content stays until the component is there or the part of the page it is in renders again. While a component is loading, what the server sent for it is not connected: a click on it does nothing. Once it has loaded, it is compared with what the component renders, also where the server rendered something else.
 
 Common causes of hydration mismatches:
 
