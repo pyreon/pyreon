@@ -7,6 +7,14 @@ import { applyTitleTemplate } from './title'
 const managedElements = new Map<string, Element>()
 
 /**
+ * The head that wrote each of them, and the marker of the attributes on <html> and <body>. Two heads can be in one
+ * document (two apps, a call beside a `<HeadProvider>`): each takes away only what it wrote itself, or the server did.
+ */
+const writtenBy = new WeakMap<Node, HeadContextValue>()
+
+const isOthers = (node: Node, ctx: HeadContextValue): boolean => (writtenBy.get(node) ?? ctx) !== ctx
+
+/**
  * Who wrote the title of the tab. It stays when the component that set it is
  * gone, until another one sets the next: after a sign-out it goes.
  */
@@ -27,8 +35,7 @@ const titled = /* @__PURE__ */ (() => {
 // A tag may have no props (`noscript`) and no children (`meta`, `link`): an
 // absent one is "none", never a crash (it took the whole sync down) and never
 // the text "undefined".
-function patchExistingTag(found: Element, tag: HeadTag, kept: Set<string>): void {
-  kept.add(found.getAttribute(ATTR) as string)
+function patchExistingTag(found: Element, tag: HeadTag): void {
   patchAttrs(found, tag.props ?? {})
   const content = tag.children ?? ''
   if (found.textContent !== content) found.textContent = content
@@ -103,27 +110,28 @@ export function syncDom(ctx: HeadContextValue): void {
     const found = managedElements.get(key)
 
     if (found && found.tagName.toLowerCase() === tag.tag) {
-      patchExistingTag(found, tag, kept)
+      patchExistingTag(found, tag)
     } else {
       if (found) {
         found.remove()
         managedElements.delete(key)
       }
       createNewTag(tag)
-      kept.add(key)
     }
+    kept.add(key)
+    writtenBy.set(managedElements.get(key) as Element, ctx)
   }
 
   // Remove stale elements
   for (const [key, el] of managedElements) {
-    if (!kept.has(key)) {
+    if (!kept.has(key) && !isOthers(el, ctx)) {
       el.remove()
       managedElements.delete(key)
     }
   }
 
-  syncElementAttrs(document.documentElement, ctx.resolveHtmlAttrs())
-  syncElementAttrs(document.body, ctx.resolveBodyAttrs())
+  syncElementAttrs(document.documentElement, ctx.resolveHtmlAttrs(), ctx)
+  syncElementAttrs(document.body, ctx.resolveBodyAttrs(), ctx)
 }
 
 /**
@@ -170,26 +178,26 @@ function syncClassTokens(el: Element, value: string | undefined): void {
 }
 
 /** Sync pyreon-managed attributes on <html> or <body>. */
-function syncElementAttrs(el: Element, desired: Record<string, unknown>): void {
+function syncElementAttrs(el: Element, desired: Record<string, unknown>, ctx: HeadContextValue): void {
   const attrs = safeAttrs(el, desired)
-  // Remove previously managed attrs that are no longer present
-  const managed = el.getAttribute(`${ATTR}-attrs`)
+  const keys = Object.keys(attrs)
+  const marker = `${ATTR}-attrs`
+  const managed = el.getAttributeNode(marker)
   if (managed) {
-    for (const name of managed.split(',')) {
+    if (!keys.length && isOthers(managed, ctx)) return
+    // Remove previously managed attrs that are no longer present
+    for (const name of managed.value.split(',')) {
       if (!name || name in attrs) continue
       if (name === 'class') syncClassTokens(el, undefined)
       else el.removeAttribute(name)
     }
   }
-  const keys: string[] = []
   for (const [k, v] of Object.entries(attrs)) {
-    keys.push(k)
     if (k === 'class') syncClassTokens(el, v)
     else if (el.getAttribute(k) !== v) el.setAttribute(k, v)
   }
   if (keys.length > 0) {
-    el.setAttribute(`${ATTR}-attrs`, keys.join(','))
-  } else if (managed) {
-    el.removeAttribute(`${ATTR}-attrs`)
-  }
+    el.setAttribute(marker, keys.join(','))
+    writtenBy.set(el.getAttributeNode(marker) as Attr, ctx)
+  } else el.removeAttribute(marker)
 }

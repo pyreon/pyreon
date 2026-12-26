@@ -2691,9 +2691,9 @@ useHead(() => ({
   title: \`\${username()} — Profile\`,
   meta: [{ property: "og:title", content: username() }]
 }))`,
-    notes: `Register head tags from any component in the tree. Pass a static \`UseHeadInput\` object for one-shot registration, or a \`() => UseHeadInput\` thunk for reactive re-registration when signal reads inside the thunk change. Calling \`useHead()\` outside a \`HeadProvider\` ancestor (CSR) or \`renderWithHead()\` invocation (SSR) is a silent no-op — it does not throw. The entries go with the component; the tab keeps the last title until another one is set, except that \`resetScope('user')\` empties a title whose page is gone. See also: HeadProvider, renderWithHead.`,
+    notes: `Register head tags from any component in the tree. Pass a static \`UseHeadInput\` object for one-shot registration, or a \`() => UseHeadInput\` thunk for reactive re-registration when signal reads inside the thunk change. In the browser it needs a \`RouterProvider\` or a \`HeadProvider\` above it; on the server \`createHandler()\` and \`renderWithHead()\` collect the tags. Anywhere else the call does nothing and does not throw. The entries go with the component; the tab keeps the last title until another one is set, except that \`resetScope('user')\` empties a title whose page is gone. See also: HeadProvider, renderWithHead.`,
     mistakes: `- Using \`\${...}\` in a \`titleTemplate\` string — the placeholder is \`%s\` (or pass a function form \`(title) => …\`)
-- Calling \`useHead()\` outside any \`HeadProvider\` / \`renderWithHead()\` boundary — silent no-op, the entries simply go nowhere
+- Calling \`useHead()\` with neither a \`RouterProvider\` nor a \`HeadProvider\` above it, e.g. in an island on a static page — silent no-op, the entries go nowhere
 - Wrapping the input in \`computed()\` instead of a thunk — pass a plain \`() => ({...})\` arrow; \`useHead\` registers its own effect
 - Expecting \`</script>\` inside an inline script body to render verbatim — the SSR escaper rewrites it as \`<\\/script>\` to prevent breaking out of the inline tag
 - Treating \`speculationRules\` as a guaranteed perf win — it is a declarative HINT (like \`<link rel=prefetch>\`); supported browsers prefetch/prerender at their own discretion, unsupported ones ignore it. It is opt-in and zero-runtime-JS; it does not replace \`Link prefetch\`, which loads a route's code for client-side navigation`,
@@ -2720,7 +2720,7 @@ const { html, head } = await renderWithHead(
 <HeadProvider context={createHeadContext()}><App /></HeadProvider>`,
     notes: 'Context provider that collects every `useHead()` call from descendants. Resolves its context as `props.context ?? outer HeadContext in scope ?? a fresh one`, so a `HeadProvider` mounted INSIDE `renderWithHead()` (or inside another `HeadProvider`) transparently inherits the outer registry instead of shadowing it with a write-only one. On the client it also syncs the resolved tags into the live `document.head`. Mount once near the application root for the canonical CSR shape; the inheritance step makes nested mounts and the SSR-wrapped shape work without manual context plumbing. See also: provideHead, useHead, renderWithHead, createHeadContext.',
     mistakes: `- Mounting two \`HeadProvider\` instances at SIBLING roots — each owns an independent context, so a \`useHead()\` deeper in tree A is invisible to tree B (use a shared \`context\` prop or merge under a common parent provider)
-- Forgetting to mount \`HeadProvider\` (or \`renderWithHead\`) and expecting \`useHead()\` to still update \`document.head\` — silent no-op outside any provider
+- Forgetting \`HeadProvider\` in an app without a router and expecting \`useHead()\` to update \`document.head\` — silent no-op there. Below a \`RouterProvider\` it is not needed
 - Assuming a NESTED \`HeadProvider\` isolates its subtree by default — it does the opposite, inheriting the outer context. Pass \`context={createHeadContext()}\` explicitly when you genuinely want isolation`,
   },
 

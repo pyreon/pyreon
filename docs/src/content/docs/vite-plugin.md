@@ -882,19 +882,12 @@ Keep `notFoundComponent`. With it, an unknown address gets the not-found page an
 ### src/App.tsx
 
 ```tsx title="src/App.tsx"
-import { HeadProvider } from '@pyreon/head'
 import { RouterView } from '@pyreon/router'
 
 export function App() {
-  return (
-    <HeadProvider>
-      <RouterView />
-    </HeadProvider>
-  )
+  return <RouterView />
 }
 ```
-
-Keep `HeadProvider` around the pages. With it, `useHead` also changes the title when a visitor moves to another page in the browser.
 
 ### src/Layout.tsx
 

@@ -777,22 +777,17 @@ startClient({
 
 #### Page titles
 
-If your pages call [`useHead`](/docs/head), put a `HeadProvider` around them. The server fills in the first title either way, but only with the provider does the title follow when a visitor moves to another page:
+[`useHead`](/docs/head) works in every component of the app, on the server and in the browser. The server writes the first title, and the title follows when a visitor moves to another page:
 
-```tsx title="src/App.tsx"
-import { HeadProvider } from '@pyreon/head'
-import { RouterView } from '@pyreon/router'
+```tsx title="src/pages/About.tsx"
+import { useHead } from '@pyreon/head'
 
-export function App() {
-  return (
-    <HeadProvider>
-      <RouterView />
-    </HeadProvider>
-  )
+export default function About() {
+  useHead({ title: 'About' })
+
+  return <h1>About</h1>
 }
 ```
-
-`@pyreon/zero` does this for you.
 
 #### Loader data hydration
 

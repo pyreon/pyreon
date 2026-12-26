@@ -33,7 +33,7 @@ yarn add @pyreon/head
 
 ### Client-Side Rendering
 
-For CSR, wrap your application in a `HeadProvider` and use `useHead` in any descendant component:
+Below a `RouterProvider`, call `useHead` in any component. Nothing else is needed, and Zero and `startClient()` bring the `RouterProvider`. An app without a router wraps its root in a `HeadProvider`:
 
 ```tsx
 import { HeadProvider, useHead } from '@pyreon/head'
@@ -142,7 +142,7 @@ This example calls `useHead()` for real: when you type a title, the title of thi
 function useHead(input: UseHeadInput | (() => UseHeadInput)): void
 ```
 
-`useHead` is a no-op if no `HeadProvider` ancestor exists (CSR) or if called outside `renderWithHead` (SSR). It does not throw.
+In the browser `useHead` needs a `RouterProvider` or a `HeadProvider` above it. On the server `createHandler()` and `renderWithHead()` collect the tags. Anywhere else, for example in an island on a static page, the call does nothing. It does not throw.
 
 ### Streaming SSR
 
@@ -805,7 +805,7 @@ description.set('updated description')
 
 ## HeadProvider
 
-The `HeadProvider` component provides a head context to all descendant components. Required for CSR -- `useHead()` is a silent no-op without it.
+The `HeadProvider` component provides a head context to all descendant components. An app without a router needs it: `useHead()` does nothing there otherwise. Below a `RouterProvider` it is optional.
 
 ```tsx
 import { HeadProvider } from '@pyreon/head'
@@ -837,7 +837,7 @@ interface HeadProviderProps {
 `HeadProvider` resolves its context in this order, first non-null wins:
 
 1. **`props.context`** -- explicit context. Use this when you need an isolated registry (iframe / micro-frontend boundary) or when manually wiring a custom SSR pipeline.
-2. **An outer `HeadContext` already in scope** -- inherited transparently. This is what makes a `HeadProvider` mounted INSIDE `renderWithHead()` (or inside another `HeadProvider`) compose without manual context plumbing. The framework-level [`@pyreon/zero`](/docs/zero) SSG/SSR pipeline relies on this -- its `createApp` mounts `<HeadProvider>` unconditionally, and the outer ctx that `renderWithHead` pushes is inherited.
+2. **An outer `HeadContext` already in scope** -- inherited transparently. This is what makes a `HeadProvider` mounted INSIDE `renderWithHead()` (or inside another `HeadProvider`) compose without manual context plumbing. The framework-level [`@pyreon/zero`](/docs/zero) SSG/SSR pipeline relies on this -- its `createApp` mounts `<HeadProvider>` unconditionally, and the outer ctx that `renderWithHead` pushes is inherited. So is the head that a `useHead()` call above the provider has made.
 3. **A freshly-created context** -- root-level fallback for pure CSR.
 
 ```tsx
