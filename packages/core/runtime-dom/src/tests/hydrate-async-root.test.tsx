@@ -271,7 +271,7 @@ describe('an async component at the root of another one, hydrated', () => {
   // The page the server rendered had other components: the content may be built
   // again, but it is never on the page twice, and it works. One node takes the
   // range, so what is behind it keeps its nodes.
-  it.each<{ name: string; inside: string; rebuilt?: boolean; lost?: string }>([
+  it.each<{ name: string; inside: string; rebuilt?: boolean }>([
     { name: 'an element', inside: '<Main />' },
     { name: 'an element without a template', inside: '<div><Main /></div>' },
     { name: 'a text', inside: "{'text '}" },
@@ -281,21 +281,16 @@ describe('an async component at the root of another one, hydrated', () => {
     { name: 'a list', inside: '<For each={[1]} by={(n) => n}>{() => <Main />}</For>' },
     { name: 'a text and an element', inside: "{'text '}<Main />", rebuilt: true },
     { name: 'two elements', inside: '<Main /><i>i</i>', rebuilt: true },
-    // This one has no range then, so its content is not shown.
-    {
-      name: 'an element, not the async component behind it,',
-      inside: '<Main /><Later />',
-      lost: '<p>Ann</p>',
-    },
+    { name: 'an element, and the async component behind it,', inside: '<Main /><Later />' },
   ])(
     'shows $name once when no component has the number',
-    async ({ inside, rebuilt, lost = '' }) => {
+    async ({ inside, rebuilt }) => {
       const source = `const Nought = () => null\nconst Main = () => ${ISLE}\nconst Isle = isle(() => <>${inside}</>)\nconst App = () => <div><Isle /><b>b</b></div>`
       const html = await ssrHelpers.renderToString(h(app(source, true), null))
       // What the server writes when it lost the count.
       page.innerHTML = html.replace('$pas', '$pasNaN')
       expect(page.innerHTML).toContain('$pasNaN')
-      const shown = plain().replace(lost, '')
+      const shown = plain()
       const behind = page.querySelector('div > b')
       const stop = hydrateRoot(page, h(app(source, false), null))
       await later()
@@ -365,12 +360,13 @@ describe('an async component at the root of another one, hydrated', () => {
       html: `<main>${SWAP}<div id="pyreon-s-0"><em>w</em></div></main><template id="pyreon-t-0"><!--$--><!--$pas--><p id="a">Ann</p><!--$pae--><i>behind</i><!--/$--></template><script>__NS("pyreon-s-0","pyreon-t-0")</script>`,
       shown: '<main><p>Ann</p><i>behind</i></main>',
     },
-    // The stream was cut off: the late part never came, so its fallback stays.
+    // The stream was cut off: the late part never came, so its fallback stays until the component has loaded.
     {
       name: 'in a stream without its late part',
       jsx: '<main><Later /><Suspense fallback={<em>w</em>}><Later /></Suspense></main>',
       html: `<main><!--$pas--><p id="a">Ann</p><!--$pae-->${SWAP}<div id="pyreon-s-0"><em>w</em></div></main>`,
-      shown: '<main><p>Ann</p><div id="pyreon-s-0"><em>w</em></div></main>',
+      atOnce: '<main><p>Ann</p><div id="pyreon-s-0"><em>w</em></div></main>',
+      shown: '<main><p>Ann</p><p>Ann</p></main>',
     },
   ])('keeps its content on a page that 0.59.1 rendered, $name', async ({ jsx, html, shown, atOnce = shown }) => {
     const sent = loadStreamed(html)

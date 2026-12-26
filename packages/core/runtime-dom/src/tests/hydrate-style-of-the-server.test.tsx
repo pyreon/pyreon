@@ -136,13 +136,14 @@ describe('a style of the server that the browser gives differently', () => {
     expect(styleIn(running)).toBe('width: 40px; color: red;')
   })
 
+  // `__html: ''`: the page does not know what is in the element, so hydration leaves it to the part inside.
   it('what was set on a part that runs already stays when the page around it hydrates', () => {
     const isOn = signal(true)
     const page = document.createElement('div')
     page.innerHTML = '<main><section><p style="opacity: 0">a</p></section></main>'
     hydrateRoot(query(page, 'section'), h('p', { style: () => (isOn() ? { color: 'red' } : { color: 'blue' }) }, 'a'))
     query<HTMLElement>(page, 'p').style.width = '40px'
-    hydrateRoot(page, h('main', null, h('section', null)))
+    hydrateRoot(page, h('main', null, h('section', { dangerouslySetInnerHTML: { __html: '' } })))
     isOn.set(false)
     expect(styleIn(page)).toBe('color: blue; width: 40px;')
   })

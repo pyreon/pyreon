@@ -116,11 +116,6 @@ describe('replayRowPlan — verifies the row before touching it', () => {
   })
 
   it('BAILS when a nested tag that CARRIES A STEP disagrees', () => {
-    // Verification is per STEP, not per node — and that distinction is the
-    // optimization, not an oversight: a prop-less element with static text has
-    // no step because replay does nothing to it, so there is nothing that
-    // could go wrong. Only nodes replay actually touches are checked, so the
-    // mismatch has to be on one of those to be caught.
     const row = () => h('li', null, h('a', { href: '/x' }, 'go'))
     const plan = buildRowPlan(row())
     expect(plan).not.toBeNull()
@@ -135,14 +130,16 @@ describe('replayRowPlan — verifies the row before touching it', () => {
     expect(replayRowPlan(plan!, row(), first)).toBeNull()
   })
 
-  it('a prop-less child mismatch is NOT a bail — replay never touches it', () => {
-    // Documents the boundary above rather than leaving it implicit: this is
-    // the shape a reader would expect to fail, and it deliberately does not.
+  it('a mismatch where nothing is bound is a bail too', () => {
+    // The server can have rendered this one row through another branch: what no step binds would stay as the server sent it.
     const plan = buildRowPlan(supportedRow())
-    const first = ssrRow('<li class="row"><b>name</b><em>meta</em></li>')
-    const cleanup = replayRowPlan(plan!, supportedRow(), first)
-    expect(cleanup).not.toBeNull()
-    cleanup?.()
+    for (const html of [
+      '<li class="row"><b>name</b><em>meta</em></li>',
+      '<li class="row"><span>other</span><em>meta</em></li>',
+      '<li class="row"><span>name</span><em>meta</em><i></i></li>',
+      '<li class="row"><span>name</span><em>meta<i></i></em></li>',
+      '<li class="row"><span>name</span></li>',
+    ]) expect(replayRowPlan(plan!, supportedRow(), ssrRow(html)), html).toBeNull()
   })
 
   it('ADOPTS a SOLE accessor child from its bare text (markers elided)', () => {
@@ -260,75 +257,21 @@ describe('tplAdoptVerify — template adoption for the compiled _tpl path', () =
     }
   })
 
-  it('reuses the cached plan on the SECOND call — the rows 2..N path', () => {
-    // The first call builds and caches a plan against the template; every
-    // later row is meant to replay it rather than re-derive the signature.
-    // Both calls must agree, or rows would hydrate inconsistently.
+  it('a template with a declared mount hole never takes the short compare', () => {
+    // It knows no hole cursors: taken over by it, the compiled bind would have
+    // none, and `_mountChild` would append a second copy of the component
+    // beside the server's. `<For>` rows CAN carry a hole (a renderItem that
+    // renders a component child).
     //
-    // The `true` is load-bearing: plan replay is OPT-IN (only the `<For>` row
-    // loop opts in), and without it this spec would take the full-verify path
-    // twice, still return true, and silently stop testing the path it is named
-    // for. The counter assertion pins that — one replay on the second call.
+    // Dropping the refusal has no behavioural symptom in a shape-only test, so
+    // the assertion is the COUNTER.
     const g = globalThis as {
       __pyreon_count__?: ((name: string, n?: number) => void) | undefined
     }
     const prev = g.__pyreon_count__
-    let replays = 0
+    let short = 0
     g.__pyreon_count__ = (name) => {
-      if (name === 'runtime.tpl.adoptPlanReplay') replays++
-    }
-    try {
-      const html = '<p class="x">hi</p>'
-      const tpl = tplOf(html)
-      expect(tplAdoptVerify(tpl, html, targetOf(html), true)).toBe(true)
-      expect(replays).toBe(0) // first call BUILDS the plan
-      expect(tplAdoptVerify(tpl, html, targetOf(html), true)).toBe(true)
-      expect(replays).toBe(1) // second call REPLAYS it
-    } finally {
-      g.__pyreon_count__ = prev
-    }
-  })
-
-  it('does NOT replay the cached plan when the caller has not opted in', () => {
-    // The scoping half. Same template, same two calls, no opt-in: both must
-    // still verify correctly, and the fast path must not fire — that is what
-    // keeps an unrelated component from adopting a byte-different server node.
-    const g = globalThis as {
-      __pyreon_count__?: ((name: string, n?: number) => void) | undefined
-    }
-    const prev = g.__pyreon_count__
-    let replays = 0
-    g.__pyreon_count__ = (name) => {
-      if (name === 'runtime.tpl.adoptPlanReplay') replays++
-    }
-    try {
-      const html = '<p class="x">hi</p>'
-      const tpl = tplOf(html)
-      expect(tplAdoptVerify(tpl, html, targetOf(html))).toBe(true)
-      expect(tplAdoptVerify(tpl, html, targetOf(html))).toBe(true)
-      expect(replays).toBe(0)
-    } finally {
-      g.__pyreon_count__ = prev
-    }
-  })
-
-  it('REFUSES plan replay for a template with a declared mount hole', () => {
-    // A plan records `$`-triplet and text-removal spots — NOT hole cursors. A
-    // replayed row would therefore hand the compiled bind no cursor, and
-    // `_mountChild` would append a second copy of the component beside the
-    // server's. `<For>` rows CAN carry a hole (a renderItem that renders a
-    // component child), so this is reachable, not theoretical.
-    //
-    // Guarding the other direction too: dropping the refusal has no behavioural
-    // symptom in a shape-only test, so the assertion is the COUNTER — a hole
-    // template must never replay, however many times it is verified.
-    const g = globalThis as {
-      __pyreon_count__?: ((name: string, n?: number) => void) | undefined
-    }
-    const prev = g.__pyreon_count__
-    let replays = 0
-    g.__pyreon_count__ = (name) => {
-      if (name === 'runtime.tpl.adoptPlanReplay') replays++
+      if (name === 'runtime.tpl.adoptSameShape') short++
     }
     // Driven through `_tpl` rather than `tplAdoptVerify` directly, because the
     // marker is stripped and registered when the TEMPLATE is parsed — a
@@ -341,24 +284,19 @@ describe('tplAdoptVerify — template adoption for the compiled _tpl path', () =
     hydrateRoot(scratch, h('i', null, 'x'))() // registers the verifier + hydrator
     try {
       const hole = '<ul class="l" data-pyreon-hole></ul>'
-      // Two structurally identical targets — exactly the rows-2..N case the
-      // fast path exists for, so a missing refusal WOULD replay on the second.
       for (const row of ['<ul class="l"><li>a</li></ul>', '<ul class="l"><li>b</li></ul>']) {
-        _setTplAdoptTarget(targetOf(row), true)
+        _setTplAdoptTarget(targetOf(row))
         _tpl(hole, () => null)
         expect(_tplAdoptDidConsume()).toBe(true)
       }
-      expect(replays).toBe(0)
+      expect(short).toBe(0)
 
-      // The plain (non-hole) sibling still replays, so the refusal is scoped to
-      // holes rather than having disabled the fast path outright.
+      // The same without a hole does, so the refusal is scoped to holes.
       const plain = '<ul class="l"></ul>'
-      for (let i = 0; i < 2; i++) {
-        _setTplAdoptTarget(targetOf(plain), true)
-        _tpl(plain, () => null)
-        expect(_tplAdoptDidConsume()).toBe(true)
-      }
-      expect(replays).toBe(1)
+      _setTplAdoptTarget(targetOf(plain))
+      _tpl(plain, () => null)
+      expect(_tplAdoptDidConsume()).toBe(true)
+      expect(short).toBe(1)
     } finally {
       g.__pyreon_count__ = prev
       _setTplAdoptTarget(null)

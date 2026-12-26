@@ -18,7 +18,9 @@ export async function serveVercelFunction(file) {
     throw new Error(`[vercel] ${file} has no export with \`fetch\`: Vercel calls it with Node's (req, res), and nobody gets the Response`)
   }
   const server = createServer(async (req, res) => {
-    const response = await exported.fetch(new Request(new URL(req.url, `http://${req.headers.host}`), { method: req.method, headers: req.headers }))
+    const body = req.method === 'GET' || req.method === 'HEAD' ? null : Readable.toWeb(req)
+    const request = new Request(new URL(req.url, `http://${req.headers.host}`), { method: req.method, headers: req.headers, body, duplex: 'half' })
+    const response = await exported.fetch(request)
     res.statusCode = response.status
     for (const [name, value] of response.headers) res.appendHeader(name, value)
     if (response.body) await pipeline(Readable.fromWeb(response.body), res)

@@ -719,6 +719,17 @@ export default defineConfig({
     }),
   },
   {
+    // The hint of `emptiedHint` (runtime-dom/src/hydration-debug.ts). In front of the entry for any mismatch, which fits its first half.
+    pattern: /Hydration mismatch \((?:tag|text)\): expected nothing, .*The browser renders (<[^>]*>) empty, so what it held was removed/,
+    diagnose: (m) => ({
+      cause: `The server's HTML has content in \`${m[1]}\`, and the browser renders this element without children. After hydration it is empty, as it is after a navigation in the browser. Either only the server renders that content, or a script fills the element before the page is hydrated.`,
+      fix: "Render the same children on both sides. If a script fills the element, do that in its `ref`, or in the `onMount` of the component that renders it. To keep what is there, give the element `dangerouslySetInnerHTML={{ __html: '' }}`: hydration then leaves its content alone.",
+      fixCode:
+        "// filled by a script before hydration, and kept\n<div id=\"chart\" dangerouslySetInnerHTML={{ __html: '' }} />\n\n// filled after hydration\n<div ref={(el) => el && drawChart(el)} />",
+      related: 'https://pyreon.dev/docs/troubleshooting/ssr',
+    }),
+  },
+  {
     // The residual footgun left by compiled-template hydration ADOPTION.
     // Hydration now binds a component's root `_tpl` against the SERVER nodes
     // instead of cloning, which is what makes typed input, focus and scroll
@@ -3420,6 +3431,18 @@ export const collections = {
       fix: 'Set the state only when the value differs, or give the effect a dependency list. A value computed from props or other state needs no state: compute it in the body. A new object on every render is never equal to the last one; store its numbers or strings instead.',
       fixCode:
         '// In a layout effect: the same number again renders nothing.\nsetHeight(box.current.offsetHeight)\n\n// In the body: only when it differs.\nif (count !== items.length) setCount(items.length)',
+    }),
+  },
+  {
+    // The dev warning of `Switch` (core/src/show.ts).
+    pattern: /\[Pyreon\] <Switch> found no <Match> that applies, and it does not look into <([^>]*)>/,
+    diagnose: (m) => ({
+      cause:
+        `\`<Switch>\` reads the condition of each \`<Match>\` itself. It finds one that stands directly in it, in a list, in a fragment or in an expression, but not one inside \`<${m[1]}>\`. No other \`<Match>\` applied, so the \`fallback\` is shown.`,
+      fix: 'Put the `<Match>` into the `<Switch>`, and the other element or component into the `<Match>`. For one `<Match>` per item, use `.map()` instead of `<For>`. If nothing in there is a `<Match>`, move it out of the `<Switch>`.',
+      fixCode:
+        '<Switch fallback={<p>Choose a tab.</p>}>\n  {tabs().map((tab) => (\n    <Match when={() => active() === tab.id}>{tab.text}</Match>\n  ))}\n</Switch>',
+      related: 'https://pyreon.dev/docs/core#switch-match',
     }),
   },
 ]

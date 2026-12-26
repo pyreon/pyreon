@@ -1038,7 +1038,8 @@ declare const user: AsyncLike<{ name: string }>
     <Results />
   </Match>
 </Switch>`,
-    notes: 'Multi-branch conditional rendering. Renders the first `<Match>` child whose `when` prop is truthy. If no match, renders the `fallback`. More readable than nested `<Show>` for multi-way conditions. See also: Match, Show.',
+    notes: 'Multi-branch conditional rendering. Renders the first `<Match>` child whose `when` prop is truthy. If no match, renders the `fallback`. More readable than nested `<Show>` for multi-way conditions. A `<Match>` can also come from a list (`{tabs().map((tab) => <Match …>)}`), a fragment or a condition (`{isAdmin() && <Match …>}`); the first one in document order wins, the same on the server and after hydration. See also: Match, Show.',
+    mistakes: '- Putting `<For>`, an element or a component of your own around the `<Match>` — `<Switch>` does not look into them and shows its `fallback` (a warning in development names it). Write the list with `.map()`',
   },
 
   'core/Match': {
@@ -1047,7 +1048,7 @@ declare const user: AsyncLike<{ name: string }>
   <Match when={tab() === "home"}><Home /></Match>
   <Match when={tab() === "settings"}><Settings /></Match>
 </Switch>`,
-    notes: 'A branch inside a `<Switch>`. Renders its children when `when` is truthy and it is the first truthy `<Match>` in the parent `<Switch>`. Must be a direct child of `<Switch>`. `when` accepts both a value and an accessor (same normalization as `<Show>`). See also: Switch, Show.',
+    notes: 'A branch inside a `<Switch>`. Renders its children when `when` is truthy and it is the first truthy `<Match>` in the parent `<Switch>`. Stands in the `<Switch>` itself, or there in a list, a fragment or an expression, but not inside another element or component. `when` accepts both a value and an accessor (same normalization as `<Show>`). See also: Switch, Show.',
   },
 
   'core/For': {
@@ -3854,8 +3855,9 @@ dispose()`,
 
 // Hydrate SSR-rendered HTML — container FIRST, then the app:
 hydrateRoot(document.getElementById("app")!, <App />)`,
-    notes: 'Hydrate server-rendered HTML. Walks the existing DOM and attaches reactive bindings without recreating elements. Expects the DOM to match the VNode tree structure — mismatches emit dev-mode warnings. Returns an unmount function. NOTE the argument order is `(container, root)` — the CONTAINER comes first, which is the REVERSE of `mount(root, container)`. See also: mount, @pyreon/runtime-server.',
-    mistakes: '- Passing arguments in `mount` order — `hydrateRoot(container, root)` takes the container FIRST (opposite of `mount(root, container)`)',
+    notes: 'Hydrate server-rendered HTML. Walks the existing DOM and attaches reactive bindings without recreating elements. Where the server HTML differs from what the client renders, hydration corrects it: what fits stays, what is missing is created, what is left over is removed, and dev mode warns. Returns an unmount function. NOTE the argument order is `(container, root)` — the CONTAINER comes first, which is the REVERSE of `mount(root, container)`. See also: mount, @pyreon/runtime-server.',
+    mistakes: `- Passing arguments in \`mount\` order — \`hydrateRoot(container, root)\` takes the container FIRST (opposite of \`mount(root, container)\`)
+- Filling an element from a script before hydration — an element the client renders without children is emptied. Fill it in a \`ref\`, or in the \`onMount\` of the component that renders it, or give it \`dangerouslySetInnerHTML={{ __html: "" }}\` so that hydration keeps what it holds`,
   },
 
   'runtime-dom/Transition': {
@@ -10632,9 +10634,10 @@ flexRender(cell.column.columnDef.cell, cell.getContext())`,
     example: `// Place inside an accessor child so a single-cell edit patches ONLY that cell:
 //   <td>{() => flexRenderCell(table, row.id, cell.column.id)}</td>
 flexRenderCell(table, row.id, columnId)`,
-    notes: `Fine-grained per-cell renderer for live cell values. Inside a keyed \`<For>\`, the \`row\`/\`cell\` objects are captured ONCE (the reconciler reuses the DOM node and never re-runs its body), so plain \`flexRender(cell…, cell.getContext())\` FREEZES when a value changes in place. \`flexRenderCell\` re-navigates to the live cell from the current row model each read — place it in an explicit accessor \`<td>{() => flexRenderCell(table, row.id, cell.column.id)}</td>\`. A table from \`useTable\` carries a per-row signal bridge, so the cell subscribes to ONLY its own row's signal and an in-place data edit patches just the changed rows' cells — matching a hand-memoized react-table row without any React.memo boilerplate. Returns null when the row is not in the current (filtered/paginated) row model. See also: useTable, flexRender.`,
+    notes: `Fine-grained per-cell renderer for live cell values. Inside a keyed \`<For>\`, the \`row\`/\`cell\` objects are captured ONCE (the reconciler reuses the DOM node and never re-runs its body), so plain \`flexRender(cell…, cell.getContext())\` FREEZES when a value changes in place. \`flexRenderCell\` re-navigates to the live cell from the current row model each read — place it in an explicit accessor \`<td>{() => flexRenderCell(table, row.id, cell.column.id)}</td>\`. A table from \`useTable\` carries a per-row signal bridge, so the cell subscribes to ONLY its own row's signal and an in-place data edit patches just the changed rows' cells — matching a hand-memoized react-table row without any React.memo boilerplate. Rows that come, go or move leave the cells of the other rows alone. In a table with groups it takes the template that TanStack takes: \`aggregatedCell\` for a total in a group row, nothing for the grouped column in the rows of a group, \`cell\` for all others. Returns null when the row is not in the current (filtered/paginated) row model. See also: useTable, flexRender.`,
     mistakes: `- Forgetting the explicit accessor wrapper \`{() => …}\` — without it the cell is captured once and freezes on the next change
-- Passing a table built directly with \`constructTable\` instead of one from \`useTable\` — it renders correctly but has no per-row bridge, so it subscribes coarsely (every cell re-runs on any change)`,
+- Passing a table built directly with \`constructTable\` instead of one from \`useTable\` — it renders correctly but has no per-row bridge, so it subscribes coarsely (every cell re-runs on any change)
+- Formatting a value in \`cell\` only, in a column with an \`aggregationFn\` — a total in a group row is rendered by \`aggregatedCell\`, whose default shows the raw value. Give the column both.`,
   },
 
   'table/visibleCells': {
@@ -11362,7 +11365,7 @@ const theme = enrichTheme({ colors: { primary: "#3b82f6" } })
     mistakes: `- Hand-wiring the theme, mode and config contexts separately — \`PyreonUI\` is the single provider covering all three
 - Flipping \`init({ cssVariables })\` after the first render — the switch is a boot-time contract; theme-resolution caches across the ui-system assume it does not change mid-session
 - Expecting \`mode(a, b)\` pairs with NUMBER values to unit-convert under \`cssVariables\` — pairs are emitted verbatim into CSS custom properties; pass unit-complete strings
-- Forgetting \`enrichTheme()\` — raw theme objects miss default breakpoints / spacing / unit utilities
+- Leaving \`breakpoints\` out of the theme when your app has its own screen sizes — a value per breakpoint then uses the default set of \`@pyreon/unistyle\` (a warning in development names it)
 - Destructuring \`props\` inside the provider — components run once; destructuring captures values at setup. Read \`props.mode\` lazily inside reactive scopes
 - Re-augmenting the \`ThemeDefault\` / \`StylesDefault\` interfaces in your app — \`@pyreon/ui-theme\` already augments them; double-augmentation throws TS2320`,
   },
@@ -11535,18 +11538,20 @@ hoistNonReactStatics(Wrapped, Original)`,
   // <gen-docs:api-reference:start @pyreon/unistyle>
 
   'unistyle/enrichTheme': {
-    signature: 'enrichTheme(theme: PartialTheme): Theme',
+    signature: 'enrichTheme<T extends PyreonTheme>(theme: T): T & { __PYREON__: { sortedBreakpoints; media } }',
     example: `import { enrichTheme } from "@pyreon/unistyle"
 
 const theme = enrichTheme({
-  colors: { primary: "#3b82f6", secondary: "#6366f1" },
-  fonts: { body: "Inter, sans-serif" },
+  rootSize: 16,
+  breakpoints: { phone: 0, desk: 800 },
+  colors: { primary: "#3b82f6" },
 })
 
-// Merges user overrides with default breakpoints, spacing, and units`,
-    notes: 'Merge a partial theme with the full default theme (breakpoints, spacing, unit utilities, fallback colors). Always call this before passing a user theme to `PyreonUI` — raw theme objects miss the default breakpoints and spacing scale that the rest of the UI system reads from. Idempotent: enriching an already-enriched theme is a no-op. See also: breakpoints, createMediaQueries.',
-    mistakes: `- Passing the raw partial theme to \`<PyreonUI theme={...}>\` without enriching — \`theme.breakpoints\` is undefined and every responsive prop falls back to the desktop value
-- Mutating the theme after passing it to \`PyreonUI\` — the styler resolver caches off the theme identity; clone + re-enrich for whole-theme swaps`,
+theme.__PYREON__.sortedBreakpoints // ["phone", "desk"]
+theme.__PYREON__.media.desk        // the helper for @media (min-width: 50em)`,
+    notes: 'Add a `__PYREON__` block to a theme: the names of its `breakpoints`, sorted, and one media-query helper for each, computed with its `rootSize` (16 without one). `<PyreonUI>` does this for the theme you give it, so an app rarely calls it. It adds no colors, spacing or breakpoints: a theme without `breakpoints` stays without, and the default set (`breakpoints`) is used where a value is given per breakpoint. The same theme object always gives the same result, and an enriched theme gives itself. See also: breakpoints, createMediaQueries.',
+    mistakes: `- Expecting it to fill in a theme — it adds no colors, spacing or breakpoints. For the default breakpoints in your own theme object, spread them: \`{ ...breakpoints, colors }\`
+- Mutating the theme after passing it to \`PyreonUI\` — the styler resolver caches off the theme identity; give it a new object to swap the theme`,
   },
 
   'unistyle/breakpoints': {
@@ -11555,7 +11560,7 @@ const theme = enrichTheme({
 
 breakpoints.breakpoints // { xs: 0, sm: 576, md: 768, lg: 992, xl: 1200, xxl: 1440 }
 breakpoints.rootSize    // 16`,
-    notes: 'The default breakpoint configuration — a constant `{ rootSize, breakpoints }` object, NOT a function. `breakpoints.breakpoints` is the min-width map keyed by name (`xs` 0, `sm` 576, `md` 768, `lg` 992, `xl` 1200, `xxl` 1440) and `breakpoints.rootSize` is 16. The same values are folded into `enrichTheme()` output, so most consumers read the enriched theme rather than this constant. Use it when you need the defaults outside a theme context (e.g. building a custom theme or seeding `createMediaQueries`). See also: enrichTheme, createMediaQueries.',
+    notes: 'The default breakpoint configuration — a constant `{ rootSize, breakpoints }` object, NOT a function. `breakpoints.breakpoints` is the min-width map keyed by name (`xs` 0, `sm` 576, `md` 768, `lg` 992, `xl` 1200, `xxl` 1440) and `breakpoints.rootSize` is 16. A value per breakpoint is read with this set when the theme has no `breakpoints`. Spread it into a theme (`{ ...breakpoints, colors }`) to say that you want these, or use it to seed `createMediaQueries`. See also: enrichTheme, createMediaQueries.',
   },
 
   'unistyle/createMediaQueries': {
@@ -11591,7 +11596,7 @@ const responsive = makeItResponsive({ key: '$box', css, styles, normalize: true 
     notes: 'Build a styled-component interpolation from a `styles` callback. This is NOT a value resolver — it returns a FUNCTION that, given component props, reads the theme (via `key` or `props.theme`) and emits the mobile-first `@media` cascade. The `styles` callback (a `MakeItResponsiveStyles`) receives the resolved per-breakpoint `{ theme, css, rootSize }` and returns the CSS for that breakpoint; when the theme carries responsive per-breakpoint values, makeItResponsive normalizes then transforms then optimizes them into `@media (min-width)` blocks (mobile-first, only deltas emitted). `key` scopes which prop bag holds the theme; `normalize` toggles the breakpoint normalization; pass the `css` tag from `@pyreon/ui-core` `config`. Drop the returned interpolation into a styled template literal. See also: createMediaQueries, styles.',
     mistakes: `- Passing \`{ value, property }\` — makeItResponsive is a styled-component interpolation factory, not a value resolver; provide a \`styles\` callback plus the \`css\` tag from \`@pyreon/ui-core\` config
 - Passing CSS-spec property names (\`borderTopWidth\`) inside the styles callback — unistyle uses property-first naming (\`borderWidthTop\`); the responsive transformer expects the unistyle convention
-- Forgetting to pass an enriched theme — without \`theme.__PYREON__\` (populated by \`enrichTheme\`), per-breakpoint values fall back to the base value at every breakpoint
+- Leaving \`breakpoints\` out of the theme when your app has its own screen sizes — a value per breakpoint is then read with the default set (xs 0, sm 576, md 768, lg 992, xl 1200, xxl 1440), and a warning in development says so
 - Expecting a \`null\` slot in a mobile-first array to fill from the LAST element — a \`null\`/\`undefined\` slot is a SKIP that inherits the PREVIOUS breakpoint (\`["red", null, "blue"]\` = xs red, sm inherits red, md blue), identical to a breakpoint object with a missing key`,
   },
 
@@ -13814,7 +13819,7 @@ await vercelAdapter().revalidate?.('/posts/123')
 // src/routes/api/cleanup.ts → export const schedule = '0 3 * * *'
 plugins: [pyreon(), zero({ mode: 'ssr', adapter: vercelAdapter() })] // ssr-edge.func + config.json crons
 plugins: [pyreon(), zero({ mode: 'ssr', adapter: denoAdapter() })]   // Deno.serve runner, Deno.cron`,
-    notes: `Deployment adapter contract. \`build()\` is auto-invoked by SSG's \`closeBundle\` AFTER the path render loop and writes platform-specific routing config: Vercel emits \`.vercel/output/config.json\`; Cloudflare emits \`_routes.json\` with zero-function \`exclude: ['/*']\`; Netlify emits \`netlify.toml\` with \`publish = '.'\` + asset cache headers. \`revalidate(path)\` asks the host to serve a page fresh and answers \`{ accepted }\`: Vercel POSTs to the app's own \`revalidateHandler\`, Cloudflare purges the edge cache, Netlify triggers a Build Hook. Every adapter writes the security headers of static files for its host (\`_headers\`, or the Vercel output). Static / node / bun / deno have nothing to ask (\`accepted: false\`). \`capabilities\` declares what the target can deploy beyond one Node function: per-route \`export const runtime = 'edge'\` (vercel \`ssr-edge.func\`, netlify edge function, cloudflare natively), whole-app edge (\`vercelAdapter({ runtime: 'edge' })\`, \`netlifyAdapter({ edge: true })\`, \`denoAdapter()\`), and API-route \`export const schedule\` crons (vercel \`crons\`, netlify scheduled functions, \`Deno.cron\`, node/bun \`{ scheduler: true }\`). \`selfContained: true\` bundles the server's npm packages, for a host that gets only the build output (vercel). A declaration the adapter cannot honour FAILS the build naming the file; the edge bundle is asserted free of \`node:*\` imports. See also: zero, createServer, vercelAdapter.`,
+    notes: `Deployment adapter contract. \`build()\` is auto-invoked by SSG's \`closeBundle\` AFTER the path render loop and writes platform-specific routing config: Vercel emits \`.vercel/output/config.json\`; Cloudflare emits \`_routes.json\` with zero-function \`exclude: ['/*']\`; Netlify emits \`netlify.toml\` with \`publish = '.'\` + asset cache headers. \`revalidate(path)\` asks the host to serve a page fresh and answers \`{ accepted }\`: Vercel POSTs to the app's own \`revalidateHandler\`, Cloudflare purges the edge cache, Netlify triggers a Build Hook. Every adapter writes the security headers of static files for its host (\`_headers\`, or the Vercel output). Static / node / bun / deno have nothing to ask (\`accepted: false\`). \`capabilities\` declares what the target can deploy beyond one Node function: per-route \`export const runtime = 'edge'\` (vercel \`ssr-edge.func\`, netlify edge function, cloudflare natively), whole-app edge (\`vercelAdapter({ runtime: 'edge' })\`, \`netlifyAdapter({ edge: true })\`, \`denoAdapter()\`), and API-route \`export const schedule\` crons (vercel \`crons\`, netlify scheduled functions, \`Deno.cron\`, node/bun \`{ scheduler: true }\`). \`selfContained: true\` bundles the server's npm packages, for a host that gets only the build output (vercel). \`conditions: ['…']\` names the export conditions of the server's runtime, so an npm package in the bundle gives its build for that runtime. A declaration the adapter cannot honour FAILS the build naming the file; the edge bundle is asserted free of \`node:*\` imports. See also: zero, createServer, vercelAdapter.`,
     mistakes: `- Calling \`adapter.revalidate(path)\` without the platform's env vars set (e.g. \`VERCEL_DEPLOYMENT_URL\` + \`PYREON_REVALIDATE_SECRET\`) — returns \`{ accepted: false }\` and warns once, in production too. The webhook is a no-op without credentials
 - Expecting \`nodeAdapter\` / \`bunAdapter\` to emit platform routing config under SSG — they write only \`_headers\` (no platform routing to configure). Use vercel/cloudflare/netlify if you need a routing config emitted
 - Setting \`mode: 'ssg'\` + \`adapter: vercelAdapter()\` and ALSO writing \`.vercel/output/config.json\` manually — the adapter overwrites it. Pick one source of truth

@@ -1,5 +1,6 @@
 import { config, isEmpty, type PyreonTheme } from '@pyreon/ui-core'
-import { createMediaQueries, sortBreakpoints } from './responsive'
+import createMediaQueries from './responsive/createMediaQueries'
+import sortBreakpoints from './responsive/sortBreakpoints'
 
 // Dev-time counter sink — see packages/internals/perf-harness/COUNTERS.md.
 const _countSink = globalThis as { __pyreon_count__?: (name: string, n?: number) => void }

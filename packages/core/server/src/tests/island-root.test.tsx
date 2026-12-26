@@ -12,6 +12,7 @@
 import type { ComponentFn, VNodeChild } from '@pyreon/core'
 import { createContext, Fragment, h, provide, useContext } from '@pyreon/core'
 import { _IslandIds } from '@pyreon/core/internal'
+import { onHydrationMismatch } from '@pyreon/runtime-dom'
 import { renderToString } from '@pyreon/runtime-server'
 import { afterEach, describe, expect, it } from 'vitest'
 import { hydrateIslands, hydrateIslandsAuto } from '../client'
@@ -112,11 +113,13 @@ describe('hydrateIslands — root', () => {
       cleanup()
     })
 
-    it('what only the server renders stays, and the island goes on behind it', async () => {
+    it('what only the server renders goes and is reported, and the island behind it keeps its elements', async () => {
       const Notice = (async () => h('i', null, 'server')) as unknown as ComponentFn
       const page = (First: ComponentFn, onClick?: () => void) => () =>
         h(Fragment, null, h(First, null), h('b', { onClick }, 'go'))
       let clicks = 0
+      const mismatches: unknown[] = []
+      const stopReports = onHydrationMismatch(({ expected, actual }) => void mismatches.push([expected, actual]))
       const { el, button, cleanup } = await hydrated(
         page(Notice),
         page(
@@ -124,9 +127,11 @@ describe('hydrateIslands — root', () => {
           () => clicks++,
         ),
       )
+      stopReports()
       button?.click()
       expect(el.querySelector('b')).toBe(button)
-      expect(el.textContent).toBe('servergo')
+      expect(el.textContent).toBe('go')
+      expect(mismatches).toEqual([['', 'i']])
       expect(clicks).toBe(1)
       cleanup()
     })

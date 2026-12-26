@@ -86,7 +86,7 @@ import { hasServer } from './has-server'
 import { collectFileRouteModes } from './fs-router'
 import { formatRouteModeTable } from './route-modes'
 import { writeServiceWorker } from './pwa'
-import { buildSsrBundle, materializeEntry, renderSsrEntrySource, syntheticEntryPath } from './ssr-build-shared'
+import { buildSsrBundle, materializeEntry, renderSsrEntrySource, runtimeConditions, syntheticEntryPath } from './ssr-build-shared'
 import { computeClientStartPreload, type ViteManifest } from './ssg-modulepreload'
 import { listMiddleware } from './server-config'
 import type { ZeroConfig } from './types'
@@ -159,6 +159,7 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
   // Replaced in configResolved with Vite's logger (honours `logLevel`).
   // oxlint-disable-next-line no-console
   let logInfo: (msg: string) => void = (msg) => console.log(msg)
+  let logWarn: (msg: string) => void = consoleWarn
   // USER plugins captured for forwarding into the inner SSR sub-build.
   // See `ssg-plugin.ts` + `buildSsrBundle`'s `outerPlugins`
   // option for the filtering rules. Same propagation pattern keeps SSR
@@ -236,6 +237,7 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
       isSsrTargetBuild = Boolean(resolved.build.ssr)
       // Informational output honours `logLevel` (see ssg-plugin).
       logInfo = (msg) => resolved.logger.info(msg)
+      logWarn = (msg) => resolved.logger.warn(msg)
       assetsInlineLimit = resolved.build.assetsInlineLimit
       assetsDir = resolved.build.assetsDir
       cssTarget = resolved.build.cssTarget
@@ -421,6 +423,8 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
           outerPlugins: { resolved: resolvedPlugins, declared: declaredPlugins, environment: this.environment },
           base: assetBase,
           selfContained: adapter.capabilities?.selfContained === true,
+          conditions: runtimeConditions(adapter.capabilities),
+          warn: logWarn,
           define,
         })
       } catch (buildError) {

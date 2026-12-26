@@ -106,13 +106,14 @@ export function warnHydrationMismatch(
   expected: unknown,
   actual: unknown,
   path: string,
+  hint = '',
 ): void {
   if (_expected.on) return
   // Dev-mode console.warn — gated on _enabled (default __DEV__).
   if (_enabled) {
     // oxlint-disable-next-line no-console
     console.warn(
-      `[Pyreon] Hydration mismatch (${type}): expected ${String(expected)}, got ${String(actual)} at ${path}`,
+      `[Pyreon] Hydration mismatch (${type}): expected ${String(expected) || 'nothing'}, got ${String(actual)} at ${path}${hint}`,
     )
   }
 
@@ -244,6 +245,16 @@ export function reportFirstText(node: Text, value: unknown, next: TextValue, lea
   }
 }
 
+/** A text binder's first value is content, which `show` mounts in place of the server's text: reported when it is no such text. */
+export function reportFirstContent(text: Text, show: () => void): void {
+  const parent = text.parentNode as Element
+  const [sent, server, elements, reads] = [text.data, parent.textContent, parent.childElementCount, readsBefore]
+  show()
+  if (_b.u !== reads || (parent.textContent === server && parent.childElementCount === elements)) return
+  const expected = 'content'
+  warnHydrationMismatch('text', expected, sent, compiledMismatchPath(parent, 'reactive'))
+}
+
 /** `_b.u` before a text binder reads its value. */
 let readsBefore = 0
 
@@ -272,11 +283,25 @@ export function reportTextWrite(node: Node, before: string, leaf: 'text' | 'reac
  * changed, or, when the server's content had no text, its first element.
  */
 export function reportRegionLost(el: Element, server: Node, after: string): void {
+  const hint = after === '' ? emptiedHint(el) : undefined
   const text = server.textContent ?? ''
   const first = (server as Element | DocumentFragment).firstElementChild ?? null
   const path = compiledMismatchPath(el, 'text')
-  if (text !== after) warnHydrationMismatch('text', after, text, path)
-  else if (first !== null) warnHydrationMismatch('tag', after === '' ? '' : '#text', first.tagName.toLowerCase(), path)
+  if (text !== after) warnHydrationMismatch('text', after, text, path, hint)
+  else if (first !== null) warnHydrationMismatch('tag', after === '' ? '' : '#text', first.tagName.toLowerCase(), path, hint)
+}
+
+/** Dev: which element was emptied because the browser renders nothing in it, and what to do when a script filled it. */
+export function emptiedHint(el: Node): string {
+  if (el.nodeType !== 1) return ''
+  const { localName, id } = el as Element
+  const cls = (el as Element).getAttribute('class')
+  const tag = `<${localName}${id ? ` id="${id}"` : ''}${cls ? ` class="${cls}"` : ''}>`
+
+  return (
+    `. The browser renders ${tag} empty, so what it held was removed. If a script fills it, do that in a ref, or in the onMount of the component that renders it, ` +
+    `or give the element dangerouslySetInnerHTML={{ __html: '' }}: hydration then keeps what it holds.`
+  )
 }
 
 /**
