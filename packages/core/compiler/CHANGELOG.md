@@ -1,5 +1,73 @@
 # @pyreon/compiler
 
+## 0.61.0
+
+### Minor Changes
+
+- [#5676](https://github.com/pyreon/pyreon/pull/5676) [`942fb3e`](https://github.com/pyreon/pyreon/commit/942fb3e3ce1cbc9b1c45866c00f8e4df2c0d2a37) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A component that hands its child on hands a render function on with its arguments: `<Async of={props.user}>{props.children}</Async>`, also in `<For>`, in the components of `@pyreon/ui-primitives` and in your own. Before, the function was called without arguments, and what it returned was missing or `undefined`.
+
+  It works for the only child of a component when it is a name or a member (`{props.row}`, `{own.children}`) or a choice of such (`{props.row ?? defaultRow}`). The result of a call is still read as content. When it is the function to hand on, use the prop: `children={props.makeRow()}`.
+
+  A child that a component only places is followed as before.
+
+  Upgrade: none
+
+- [#5665](https://github.com/pyreon/pyreon/pull/5665) [`1368482`](https://github.com/pyreon/pyreon/commit/13684823928a59ac1bba09e6bca6ae8e4659bfe5) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Every way to read a prop in JSX follows the prop, with both compiler backends. A value that stood still until now follows its prop or signal, so after this update a page can change in places where it kept its first value.
+
+  Upgrade: manual — Look for a `const` from the props that a function in JSX reads, such as a row callback. It follows the prop now. To keep a first value on purpose, read the prop into a `let`. Where a call is spread on a component and gets a bare signal (`{...toProps(count)}`), pass `() => count()` if the result has to follow.
+
+  - **Keys, types and other names:** `{props['data-id']}`, `{props[key]}`, `{(props as CardProps).title}` and `{props!.title}` follow like `{props.title}`, and so does a `const` made of one of them. `const p = props`, the result of `mergeProps` and `splitProps(…)[0]` are live props too.
+  - **A component inside a call:** `defineComponent((props) => …)`, `const Card = withFrame((props) => …)` and `export default withFrame((props) => …)` are compiled like any other component, so `{props.title}` is live and a bare signal (`{count}`) is read. That includes a call that is spread on a component: `<Child {...toProps(count)} />` hands over the value of `count`, read once, where it handed over the signal itself. Write `toProps(() => count())` for something that follows. To keep the first value of a prop on purpose, read it into a `let`.
+  - **Handlers:** `onClick={props.onSave}`, `onClick={on() ? save : undefined}` and `onClick={props.canSave && save}` are read when the event fires, and none means that nothing happens. A component gets such a handler as a live prop. A handler that a call makes is still made once, so `onClick={debounce(save)}` keeps its one debounced function.
+  - **A `const` from the props** also follows inside a function (`{items.filter((item) => item.tag === tag).length}`), a class, a default value, `throw`, `import(path)` and the value of a `switch`. A name that the expression declares itself, a label or a member is never taken for it.
+  - **Rows share the work of a `const`:** with `const ranked = rank(props.items)` that rows read, `rank` runs once per change of `items`, however many rows there are.
+  - **A `const` that holds a function** stays one function: with `const save = () => props.onSave(props.id)`, `onClick={save}` and `<Row onPick={save} />` pass that same function.
+  - **A function with a parameter**, or an `async` one, in an element is called as it is written: `<p>{(item = first) => label(item)}</p>` reads its own `item`. A function in parentheses or with a type compiles like one without them.
+  - **An element held in a `var`** (`var icon = <Icon />`, then `<p>{icon}</p>`) is mounted by both backends, like one held in a `const` or `let`.
+
+### Patch Changes
+
+- [#5692](https://github.com/pyreon/pyreon/pull/5692) [`457bc77`](https://github.com/pyreon/pyreon/commit/457bc777a924f45a0151bb758297187f0bbdfc4c) Thanks [@vitbokisch](https://github.com/vitbokisch)! - An element that gets a name the browser refuses for an attribute, like `first name` from the columns of a table export, is rendered without it: `h('li', row)` and `<li {...row}>` show the row with its other attributes. Browsers from 2024 also refuse a name like `2024` or `price(EUR)`; the element is there in them too. In development a warning says which name was left out.
+
+  Upgrade: none
+
+- [#5657](https://github.com/pyreon/pyreon/pull/5657) [`4887841`](https://github.com/pyreon/pyreon/commit/48878411dc0551fef35afa02a76ebd435b49ac83) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `children` on an element is its content, and never an attribute ([#5535](https://github.com/pyreon/pyreon/issues/5535)).
+
+  - A component that hands its props on, `h('button', props, props.children)`, renders `<button>Save</button>` on the server, as in the browser. The server also wrote a `children` attribute.
+  - `<b children="Save" />` renders `<b>Save</b>` everywhere: on the server and inside a larger piece of JSX the element stayed empty.
+
+- [#5678](https://github.com/pyreon/pyreon/pull/5678) [`3c74a82`](https://github.com/pyreon/pyreon/commit/3c74a82cbc13501805a61e692abda6b07241e9df) Thanks [@vitbokisch](https://github.com/vitbokisch)! - An element inside a spread child builds: `<b>{...[<i>x</i>, <u>y</u>]}</b>` compiles to valid code with the Rust backend too ([#5575](https://github.com/pyreon/pyreon/issues/5575)).
+
+- [#5632](https://github.com/pyreon/pyreon/pull/5632) [`c362fe6`](https://github.com/pyreon/pyreon/commit/c362fe66f231eb99df5f86a403e313c1781a7486) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The messages about a package that is not installed (KaTeX, Mermaid, sharp, the document formats, Vim keys, Playwright, Vite for `atlas` and `loom`) fit npm, pnpm and yarn too. They no longer read as if only Bun could install the package, and a dev dependency is written with `-D`: `-d` means that in Bun only. The repository's own documentation check (`doc-claims`) rejects such a message from now on.
+
+- [#5659](https://github.com/pyreon/pyreon/pull/5659) [`e0287d3`](https://github.com/pyreon/pyreon/commit/e0287d3af44dbaa356f666fb6778f58fc2774afd) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Where the server's HTML differs from what the browser renders, hydration corrects it in its place. What fits stays, typed text included. What the server did not have is created, and what the browser does not render is removed and reported. A difference stays inside its element, its list row, its `{() => …}` or its async component: what stands beside it keeps its elements.
+
+  An element that the browser renders without children is empty after hydration, as it is after a navigation in the browser. Not emptied are custom elements, `<textarea>`, an element with `contenteditable` and what is in it, `<html>`, `<head>`, `<body>` and the container. In development a warning names the element, and `pyreon doctor diagnose` explains it.
+
+  A component that failed without an `<ErrorBoundary>` around it, or that is still loading, keeps what the server sent for it, inside a `{() => …}` as in an element. It goes when the component is there, or when the part of the page around it renders again.
+
+  Upgrade: manual — an element that a script fills before the page is hydrated is emptied now, if the browser renders it without children. Fill it in a `ref`, or in the `onMount` of the component that renders it, or give it `dangerouslySetInnerHTML={{ __html: '' }}`, and hydration keeps what it holds.
+
+- [#5650](https://github.com/pyreon/pyreon/pull/5650) [`83359b1`](https://github.com/pyreon/pyreon/commit/83359b1cd27fe256e8e32660a30dc30bc334c4c2) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Plain Mode: `const { title, ...rest } = props;` in the body of a component keeps its semicolon. The compiled line had none, so more code on the same line was a syntax error, and a next line that starts with `(` or `[` was read as its continuation. A `const { title } = props` that the compiler takes out leaves its semicolon too.
+
+- [#5622](https://github.com/pyreon/pyreon/pull/5622) [`931234b`](https://github.com/pyreon/pyreon/commit/931234b60a4a578f3ef607f91f1419c0a844d761) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Plain Mode: `effect` and `derived` can read a destructured prop under a condition. `function Panel({ open, title }) { effect(() => { if (open) log(title) }) }` stopped with `ReferenceError: title is not defined`; it now runs, and runs again when `title` changes, like it does for state. The same holds for `derived(open ? title : 'closed')`, a read after an early return or an `await`, and renamed, nested and defaulted props. A read that fails while its condition does not hold (`{ user, name = user.name }`, `if (user) log(name)`) no longer stops the effect. An object in a prop is followed as a whole there: after an `await`, or behind a condition that did not hold in the last run, read `cart.count` before it if the effect should follow that key.
+
+  For iOS and Android, an effect with a read under a condition no longer gets a stray `""` line and a warning about `void`.
+
+- [#5678](https://github.com/pyreon/pyreon/pull/5678) [`3c74a82`](https://github.com/pyreon/pyreon/commit/3c74a82cbc13501805a61e692abda6b07241e9df) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A name that a scope declares again hides a signal in that scope, and only there. The name of a function or class expression, a `const` in a block and the variable of a loop no longer read as the signal inside, and the signal is read again after the block.
+
+  `new item.Row()` with a signal `item` makes what the signal holds: `new (item()).Row()`.
+
+- [#5658](https://github.com/pyreon/pyreon/pull/5658) [`410133b`](https://github.com/pyreon/pyreon/commit/410133b0be6a7257647f6cbe2f6894fa7cc2d080) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `<Switch>` finds a `<Match>` that comes from a list, a fragment or a condition: `{tabs().map((tab) => <Match …>)}` and `{isAdmin() && <Match …>}` work, in the browser, on the server and at hydration. The first one in the order of the page wins. Before, `<Switch>` showed its fallback without a word. A `<Match>` inside another element or component, such as `<For>`, is still not found. In development a warning names it now, and `pyreon doctor diagnose` explains it. In an app with components of another framework (`@pyreon/react-compat` and the other compat packages), such a branch keeps its state when the component around the `<Switch>` renders again, as a `<Match>` directly in the `<Switch>` does.
+
+  Upgrade: none
+
+- [#5638](https://github.com/pyreon/pyreon/pull/5638) [`e9bb95b`](https://github.com/pyreon/pyreon/commit/e9bb95baae6825d923475d65e8f019e81a7eba33) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Where `pyreon check --fix` and `pyreon-lint --fix` go by a name such as `signal`, `For` or `useQuery`, they change your code only when the file imports it from a `@pyreon/*` package. A `<For key>` of Chakra UI, a `<p>{count}</p>` with a signal of Preact or a `useQuery` of TanStack Query stays as it is, in every project. Where the file does not say where a name is from, for example for a `<For>` out of `./ui` or from an auto-import, the finding stays and the code too.
+
+  `pyreon check --fix` leaves four more shapes alone that it changed into something else: a computed that is called with a value (it has no `.set`), another variable with the name of a signal, `count((n) => n + 1)` and other calls whose result is used or that mean `update`, and the `key` of a `<For>` that is itself in a list (`key={group.id}`). Both tools leave `count(next)` alone where `next` is a function, or can be one: it is from another file, its type has a name, or the variable can change. It also respects a `// pyreon-lint-ignore` comment above the line.
+
+  `migratePyreonCode()`, `detectPyreonPatterns()` and `analyzeReactivity()` take `{ isExcerpt: true }` for code that can come without its imports, as the MCP server gets it. Without it, code that does not import `signal`, `For` or `VNodeChild` is reported and not changed. The `fixable` of a finding is now true exactly when `migratePyreonCode()` changes it; it was true for every finding of its three codes.
+
 ## 0.60.1
 
 No changes in this release.

@@ -1,5 +1,58 @@
 # @pyreon/core
 
+## 0.61.0
+
+### Minor Changes
+
+- [#5676](https://github.com/pyreon/pyreon/pull/5676) [`942fb3e`](https://github.com/pyreon/pyreon/commit/942fb3e3ce1cbc9b1c45866c00f8e4df2c0d2a37) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A component that hands its child on hands a render function on with its arguments: `<Async of={props.user}>{props.children}</Async>`, also in `<For>`, in the components of `@pyreon/ui-primitives` and in your own. Before, the function was called without arguments, and what it returned was missing or `undefined`.
+
+  It works for the only child of a component when it is a name or a member (`{props.row}`, `{own.children}`) or a choice of such (`{props.row ?? defaultRow}`). The result of a call is still read as content. When it is the function to hand on, use the prop: `children={props.makeRow()}`.
+
+  A child that a component only places is followed as before.
+
+  Upgrade: none
+
+### Patch Changes
+
+- [#5671](https://github.com/pyreon/pyreon/pull/5671) [`aa82c2c`](https://github.com/pyreon/pyreon/commit/aa82c2cececbb28a598e8cbaf513ad9751c3f0c5) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `onMount` and `onUnmount` of an async component run when it is mounted in the browser, for example after a client navigation. They ran only after hydration, and there `onMount` ran before the content was ready, so a ref was still `null`. The tags of `useHead` now go when you leave a content page or a blog post, and a timer or a listener that the component stops in `onUnmount` stops.
+
+  `onMount` runs when the promise has answered and the elements exist. When the component is removed before that, only `onUnmount` runs. Call hooks before the first `await`; the warning for a hook that is called later says so now.
+
+  An async component that fails in the browser, in its body or while its content is built, now goes to the handlers of `registerErrorHandler` once, with the name and the props of the component, also when an `<ErrorBoundary>` takes the error. When nothing took it, a production app showed no trace of the failure: no report and nothing in the console. Now it is reported, and the console shows it with the same text as for other components, `[Pyreon] <Name> threw during setup:`. In development this text replaces `async render rejected`. All this holds for hydration too.
+
+  A page that is gone is no longer kept in memory by an async component whose promise never settles, or while the page hydrates by a `lazy()` component whose chunk never arrives. An `onMount` that throws while the page hydrates is now shown in the console, as it is after a mount.
+
+- [#5671](https://github.com/pyreon/pyreon/pull/5671) [`aa82c2c`](https://github.com/pyreon/pyreon/commit/aa82c2cececbb28a598e8cbaf513ad9751c3f0c5) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `redirect()` and `notFound()` from `@pyreon/router` no longer go to the handlers of `registerErrorHandler`. They are answers of a page and not errors, but in the browser a handler got each one that a component, a lifecycle hook, an effect or the `chunk` of a `<Defer>` threw, also when a `NotFoundBoundary` showed its page. On the server they were already left out. One that nothing takes is still printed in the console.
+
+  When a page hydrates, a `notFound()` that a `NotFoundBoundary` shows is no longer printed as an error either.
+
+- [#5669](https://github.com/pyreon/pyreon/pull/5669) [`fd8650f`](https://github.com/pyreon/pyreon/commit/fd8650f36e8d20c47d9656149524dc677e93189e) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Three hooks do what they promise. `useElementSize` gives the content box from the first value on, and the whole element with `{ box: 'border-box' }`. Before, the first value was the border box and later ones the content box, so with padding the number changed although the element did not. `useInertOthers` disables what is added to the page while the panel is open, too. Live regions stay active wherever they are, so a toast is announced and can be closed, and so do the portals of the panel, such as the menu of a select in it. The new option `keep` names other elements that stay usable, with a CSS selector. `useInfiniteScroll` reports a load that fails to `registerErrorHandler`, once, and tries again on the next scroll, also when the load drives the option `pending`. Before, the error was lost.
+
+  Upgrade: manual — where the size of the whole element is needed, pass `{ box: 'border-box' }` to `useElementSize`. The popup of another library that adds itself to `<body>`, such as a date picker in a dialog with `useInertOthers`, has to be named: `{ keep: '.flatpickr-calendar' }`. A warning in development names the element.
+
+- [#5684](https://github.com/pyreon/pyreon/pull/5684) [`546c830`](https://github.com/pyreon/pyreon/commit/546c83026f27de4d95f205b2dc6e7d026134fb17) Thanks [@vitbokisch](https://github.com/vitbokisch)! - In an open `Overlay` with `type="modal"`, Tab and Shift+Tab end inside the dialog also after a click on its text: Tab goes to the first control, Shift+Tab to the last. The same from a control of the page behind, and with `useFocusTrap` ([#5473](https://github.com/pyreon/pyreon/issues/5473)).
+
+  - Two dialogs on top of each other, of `Overlay` and `useFocusTrap` in any order: only the one on top answers Tab. An `Overlay` over a dialog with `useFocusTrap` takes the focus and keeps it.
+  - A dropdown that was opened in a dialog keeps its own Tab order. At its ends Tab goes on from the button that opened it.
+  - Tab does not leave an `Overlay` dialog whose last control is hidden, `inert` or disabled by its `<fieldset>`: it goes round at the last one that can be reached.
+  - A group of radio buttons at an end of the dialog counts as one control, as Tab does in the browser.
+  - A Tab that a control uses itself, as a code editor does to indent, moves nothing.
+
+  Upgrade: none
+
+- [#5656](https://github.com/pyreon/pyreon/pull/5656) [`26132a3`](https://github.com/pyreon/pyreon/commit/26132a3261aca8600cbdf20622c7ebbf7c1e6ed1) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The types of `style` take what a condition gives, and custom properties.
+
+  - A property, the whole `style` and a function that gives it can be `null`, `undefined` or `false`: `style={{ background: active() ? 'red' : null }}`, `style={open() && { color: 'red' }}`. `true` stays an error.
+  - `style={{ '--progress': '40%' }}` is typed on every element. A misspelled name such as `colour` is still an error.
+
+- [#5658](https://github.com/pyreon/pyreon/pull/5658) [`410133b`](https://github.com/pyreon/pyreon/commit/410133b0be6a7257647f6cbe2f6894fa7cc2d080) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `<Switch>` finds a `<Match>` that comes from a list, a fragment or a condition: `{tabs().map((tab) => <Match …>)}` and `{isAdmin() && <Match …>}` work, in the browser, on the server and at hydration. The first one in the order of the page wins. Before, `<Switch>` showed its fallback without a word. A `<Match>` inside another element or component, such as `<For>`, is still not found. In development a warning names it now, and `pyreon doctor diagnose` explains it. In an app with components of another framework (`@pyreon/react-compat` and the other compat packages), such a branch keeps its state when the component around the `<Switch>` renders again, as a `<Match>` directly in the `<Switch>` does.
+
+  Upgrade: none
+
+- Updated dependencies [[`cfc1c1d`](https://github.com/pyreon/pyreon/commit/cfc1c1d8896caa55872d00b2aaa2ea8b87456139), [`c362fe6`](https://github.com/pyreon/pyreon/commit/c362fe66f231eb99df5f86a403e313c1781a7486), [`ebb8809`](https://github.com/pyreon/pyreon/commit/ebb88094f0c0808a625e1e7a5059936e919af5bc), [`931234b`](https://github.com/pyreon/pyreon/commit/931234b60a4a578f3ef607f91f1419c0a844d761), [`1368482`](https://github.com/pyreon/pyreon/commit/13684823928a59ac1bba09e6bca6ae8e4659bfe5), [`b0dc728`](https://github.com/pyreon/pyreon/commit/b0dc728663d6f053527adef6cb18734bcd5418a6), [`4b84b79`](https://github.com/pyreon/pyreon/commit/4b84b7988bfe4ca365d9e00fd95961516f2b8f0f)]:
+  - @pyreon/reactivity@0.61.0
+  - @pyreon/native-compiler@0.61.0
+
 ## 0.60.1
 
 ### Patch Changes

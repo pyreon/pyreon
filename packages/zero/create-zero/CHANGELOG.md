@@ -1,5 +1,20 @@
 # create-zero
 
+## 0.61.0
+
+### Patch Changes
+
+- [#5631](https://github.com/pyreon/pyreon/pull/5631) [`acfb68e`](https://github.com/pyreon/pyreon/commit/acfb68e450a0b40eb4788c6c6bc311d953fdc0a7) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Repairs to the types an app gets for its content, once its `tsconfig.json` includes `.pyreon/**/*`:
+
+  - The types that `dev` and `build` write into `.pyreon/` declare `virtual:zero-content/collections` and `virtual:zero-content/components`. Only the blog starter declared them before, so with TypeScript 6 any other app got TS2882 for `import 'virtual:zero-content/collections'`.
+  - `defineConfig` keeps the types of its collections. The `data` of an entry from `getCollection`, `getEntry` or `getEntries` has the type of the collection's schema; it was `unknown`. A cast that contradicts the schema is a type error now. A config that you annotate as `ContentConfig` yourself keeps `unknown`: remove the annotation.
+  - The blog starter includes `.pyreon/**/*`. In an existing blog, add it to `include` in `tsconfig.json`.
+  - `dev` and `build` no longer write `.pyreon/tsconfig.json`. A project that extended it did not get the content types: TypeScript replaces an inherited `include` and does not add to it.
+
+  Upgrade: manual — if your `tsconfig.json` extends `./.pyreon/tsconfig.json`, remove the `extends` entry and add `.pyreon/**/*` to `include`. A cast of an entry's `data` that contradicts the collection's schema is a type error now.
+
+- [#5615](https://github.com/pyreon/pyreon/pull/5615) [`d77aec0`](https://github.com/pyreon/pyreon/commit/d77aec0cd73a22b414e7ed58509e3ce9e221dfc7) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A table in Markdown stands in a `<div class="table-scroll">`. Give that box `overflow-x: auto`, and a wide table scrolls in it instead of widening the page, while the `<table>` keeps its columns and its role for screen readers. The blog template has the rule. If your stylesheet gives `table` itself `display: block` and `overflow-x: auto`, move the two to the box.
+
 ## 0.60.1
 
 ### Patch Changes

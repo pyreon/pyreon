@@ -1,5 +1,42 @@
 # @pyreon/hooks
 
+## 0.61.0
+
+### Minor Changes
+
+- [#5669](https://github.com/pyreon/pyreon/pull/5669) [`fd8650f`](https://github.com/pyreon/pyreon/commit/fd8650f36e8d20c47d9656149524dc677e93189e) Thanks [@vitbokisch](https://github.com/vitbokisch)! - What a hook started ends with its component, no matter when it was started. `usePush()` disconnects when the component is removed: the function that `register` returned runs once, then or at an earlier `push.stop()`. Before, the push service stayed connected until the app called `push.stop()`. A call that comes after the component is removed, for example behind an `await`, starts nothing: `start()` of `usePush`, `useCrashReporter`, `useGeolocation`, `useDeviceMotion` and `useAudioRecorder`, `speak()` of `useSpeech`, `request()` of `useWakeLock`, `connect()` of `useWebSocket`, `scan()` of `useBluetooth`, `schedule()` and `schedulePeriodic()` of `useBackgroundTasks`, `lock()` of `useScrollLock`.
+
+  Upgrade: manual — if push, a recording or a socket should go on when a page or a dialog closes, call the hook in the top component and pass the result down. Everything else needs no change.
+
+- [#5669](https://github.com/pyreon/pyreon/pull/5669) [`fd8650f`](https://github.com/pyreon/pyreon/commit/fd8650f36e8d20c47d9656149524dc677e93189e) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Three hooks do what they promise. `useElementSize` gives the content box from the first value on, and the whole element with `{ box: 'border-box' }`. Before, the first value was the border box and later ones the content box, so with padding the number changed although the element did not. `useInertOthers` disables what is added to the page while the panel is open, too. Live regions stay active wherever they are, so a toast is announced and can be closed, and so do the portals of the panel, such as the menu of a select in it. The new option `keep` names other elements that stay usable, with a CSS selector. `useInfiniteScroll` reports a load that fails to `registerErrorHandler`, once, and tries again on the next scroll, also when the load drives the option `pending`. Before, the error was lost.
+
+  Upgrade: manual — where the size of the whole element is needed, pass `{ box: 'border-box' }` to `useElementSize`. The popup of another library that adds itself to `<body>`, such as a date picker in a dialog with `useInertOthers`, has to be named: `{ keep: '.flatpickr-calendar' }`. A warning in development names the element.
+
+### Patch Changes
+
+- [#5633](https://github.com/pyreon/pyreon/pull/5633) [`cfc1c1d`](https://github.com/pyreon/pyreon/commit/cfc1c1d8896caa55872d00b2aaa2ea8b87456139) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A stored value and a hook that reads the browser are no longer reported as a hydration mismatch where the JSX reads them. This is about `useStorage` and `useSessionStorage`; `useWindowResize`, `useBreakpoint`, `useWindowScroll`, `useOnline`, `useDocumentVisibility`, `useAppState`, `useScreenOrientation`, `useSafeArea` and `useDeviceInfo`; and `supported()` / `canShare()` of the hooks that have it. A server cannot know these values, so a page that shows one differs from the HTML, and nobody made a mistake. In dev, the hydration overlay covered the page for every visitor with a stored value.
+
+  What the page shows is the same as before: the real value, as soon as it is hydrated. A mistake next to such a value is still reported. One inside the content that the value picks, such as the children of `<Show when={() => online()}>`, is not, as long as the value differs from the server's.
+
+  Still reported too: showing a value that was read once, by a `const` in the body, by a `computed` that something read before, or by the body of a React or Preact component. Read the signal in the JSX, or through a function.
+
+- [#5684](https://github.com/pyreon/pyreon/pull/5684) [`546c830`](https://github.com/pyreon/pyreon/commit/546c83026f27de4d95f205b2dc6e7d026134fb17) Thanks [@vitbokisch](https://github.com/vitbokisch)! - In an open `Overlay` with `type="modal"`, Tab and Shift+Tab end inside the dialog also after a click on its text: Tab goes to the first control, Shift+Tab to the last. The same from a control of the page behind, and with `useFocusTrap` ([#5473](https://github.com/pyreon/pyreon/issues/5473)).
+
+  - Two dialogs on top of each other, of `Overlay` and `useFocusTrap` in any order: only the one on top answers Tab. An `Overlay` over a dialog with `useFocusTrap` takes the focus and keeps it.
+  - A dropdown that was opened in a dialog keeps its own Tab order. At its ends Tab goes on from the button that opened it.
+  - Tab does not leave an `Overlay` dialog whose last control is hidden, `inert` or disabled by its `<fieldset>`: it goes round at the last one that can be reached.
+  - A group of radio buttons at an end of the dialog counts as one control, as Tab does in the browser.
+  - A Tab that a control uses itself, as a code editor does to indent, moves nothing.
+
+  Upgrade: none
+
+- [#5633](https://github.com/pyreon/pyreon/pull/5633) [`cfc1c1d`](https://github.com/pyreon/pyreon/commit/cfc1c1d8896caa55872d00b2aaa2ea8b87456139) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `useWindowResize` and `useBreakpoint` no longer miss a window that is resized between the setup of a component and its mount. They read the window again when they start to listen.
+- Updated dependencies [[`aa82c2c`](https://github.com/pyreon/pyreon/commit/aa82c2cececbb28a598e8cbaf513ad9751c3f0c5), [`cfc1c1d`](https://github.com/pyreon/pyreon/commit/cfc1c1d8896caa55872d00b2aaa2ea8b87456139), [`942fb3e`](https://github.com/pyreon/pyreon/commit/942fb3e3ce1cbc9b1c45866c00f8e4df2c0d2a37), [`aa82c2c`](https://github.com/pyreon/pyreon/commit/aa82c2cececbb28a598e8cbaf513ad9751c3f0c5), [`c362fe6`](https://github.com/pyreon/pyreon/commit/c362fe66f231eb99df5f86a403e313c1781a7486), [`fd8650f`](https://github.com/pyreon/pyreon/commit/fd8650f36e8d20c47d9656149524dc677e93189e), [`ebb8809`](https://github.com/pyreon/pyreon/commit/ebb88094f0c0808a625e1e7a5059936e919af5bc), [`546c830`](https://github.com/pyreon/pyreon/commit/546c83026f27de4d95f205b2dc6e7d026134fb17), [`931234b`](https://github.com/pyreon/pyreon/commit/931234b60a4a578f3ef607f91f1419c0a844d761), [`1368482`](https://github.com/pyreon/pyreon/commit/13684823928a59ac1bba09e6bca6ae8e4659bfe5), [`b0dc728`](https://github.com/pyreon/pyreon/commit/b0dc728663d6f053527adef6cb18734bcd5418a6), [`4b84b79`](https://github.com/pyreon/pyreon/commit/4b84b7988bfe4ca365d9e00fd95961516f2b8f0f), [`26132a3`](https://github.com/pyreon/pyreon/commit/26132a3261aca8600cbdf20622c7ebbf7c1e6ed1), [`410133b`](https://github.com/pyreon/pyreon/commit/410133b0be6a7257647f6cbe2f6894fa7cc2d080)]:
+  - @pyreon/core@0.61.0
+  - @pyreon/reactivity@0.61.0
+  - @pyreon/storage@0.61.0
+  - @pyreon/native-compiler@0.61.0
+
 ## 0.60.1
 
 ### Patch Changes

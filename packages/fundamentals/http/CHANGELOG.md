@@ -1,5 +1,13 @@
 # @pyreon/http
 
+## 0.61.0
+
+### Patch Changes
+
+- Updated dependencies [[`c362fe6`](https://github.com/pyreon/pyreon/commit/c362fe66f231eb99df5f86a403e313c1781a7486), [`ebb8809`](https://github.com/pyreon/pyreon/commit/ebb88094f0c0808a625e1e7a5059936e919af5bc), [`931234b`](https://github.com/pyreon/pyreon/commit/931234b60a4a578f3ef607f91f1419c0a844d761)]:
+  - @pyreon/native-compiler@0.61.0
+  - @pyreon/validation@0.61.0
+
 ## 0.60.1
 
 ### Patch Changes

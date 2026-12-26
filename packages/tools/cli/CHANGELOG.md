@@ -1,5 +1,44 @@
 # @pyreon/cli
 
+## 0.61.0
+
+### Patch Changes
+
+- [#5652](https://github.com/pyreon/pyreon/pull/5652) [`d8f7019`](https://github.com/pyreon/pyreon/commit/d8f701916a45d22657401f3458e847c804650a5b) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `pyreon add` finds the right version in two more projects:
+
+  - In a pnpm workspace it takes the version of the packages your app declares itself. It took the one of a `@pyreon/core` in the root before.
+  - After a `git pull` that changed the lockfile, it stops and asks for the install first. It added the package in the version that was still in `node_modules`. With npm it says:
+
+    > the lockfile has @pyreon/core 0.60.2, and 0.60.1 is installed: there is no one version to add to.
+    > run `npm install` first, then this command again
+
+    With Bun, pnpm and Yarn it names their install. `pyreon add query@0.60.1`, with the version written out, goes on as before.
+
+  It also reads the `package.json` of your app when you run it in a folder below, such as `src/`.
+
+- [#5639](https://github.com/pyreon/pyreon/pull/5639) [`497839c`](https://github.com/pyreon/pyreon/commit/497839c9d789bdcec4b5b3d2222589b472adc32a) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `pyreon doctor` counts documentation pages without the Markdown files in a build folder such as `dist-scheduled`.
+
+- [#5632](https://github.com/pyreon/pyreon/pull/5632) [`c362fe6`](https://github.com/pyreon/pyreon/commit/c362fe66f231eb99df5f86a403e313c1781a7486) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The messages about a package that is not installed (KaTeX, Mermaid, sharp, the document formats, Vim keys, Playwright, Vite for `atlas` and `loom`) fit npm, pnpm and yarn too. They no longer read as if only Bun could install the package, and a dev dependency is written with `-D`: `-d` means that in Bun only. The repository's own documentation check (`doc-claims`) rejects such a message from now on.
+
+- [#5629](https://github.com/pyreon/pyreon/pull/5629) [`6dde9b4`](https://github.com/pyreon/pyreon/commit/6dde9b4bc65dd77ef0d2e8cccad546a9b2b6beb7) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `pyreon upgrade` and `pyreon add` share their order of versions with the MCP server now. Nothing changes in what they do.
+
+- [#5699](https://github.com/pyreon/pyreon/pull/5699) [`dbf607b`](https://github.com/pyreon/pyreon/commit/dbf607b50ec136745883e67eb741401b5275410f) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `pyreon upgrade` keeps the form of each version: a pin stays a pin (`0.59.1` becomes `0.60.0`), and `^` and `~` stay. It wrote `^` for all of them. `--exact` pins every one, as before.
+
+  With npm, the step after the upgrade now says that `npm install` can stop with `ERESOLVE` where `npm update` works.
+
+  Upgrade: none
+
+- [#5638](https://github.com/pyreon/pyreon/pull/5638) [`e9bb95b`](https://github.com/pyreon/pyreon/commit/e9bb95baae6825d923475d65e8f019e81a7eba33) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Where `pyreon check --fix` and `pyreon-lint --fix` go by a name such as `signal`, `For` or `useQuery`, they change your code only when the file imports it from a `@pyreon/*` package. A `<For key>` of Chakra UI, a `<p>{count}</p>` with a signal of Preact or a `useQuery` of TanStack Query stays as it is, in every project. Where the file does not say where a name is from, for example for a `<For>` out of `./ui` or from an auto-import, the finding stays and the code too.
+
+  `pyreon check --fix` leaves four more shapes alone that it changed into something else: a computed that is called with a value (it has no `.set`), another variable with the name of a signal, `count((n) => n + 1)` and other calls whose result is used or that mean `update`, and the `key` of a `<For>` that is itself in a list (`key={group.id}`). Both tools leave `count(next)` alone where `next` is a function, or can be one: it is from another file, its type has a name, or the variable can change. It also respects a `// pyreon-lint-ignore` comment above the line.
+
+  `migratePyreonCode()`, `detectPyreonPatterns()` and `analyzeReactivity()` take `{ isExcerpt: true }` for code that can come without its imports, as the MCP server gets it. Without it, code that does not import `signal`, `For` or `VNodeChild` is reported and not changed. The `fixable` of a finding is now true exactly when `migratePyreonCode()` changes it; it was true for every finding of its three codes.
+
+- Updated dependencies [[`457bc77`](https://github.com/pyreon/pyreon/commit/457bc777a924f45a0151bb758297187f0bbdfc4c), [`942fb3e`](https://github.com/pyreon/pyreon/commit/942fb3e3ce1cbc9b1c45866c00f8e4df2c0d2a37), [`4887841`](https://github.com/pyreon/pyreon/commit/48878411dc0551fef35afa02a76ebd435b49ac83), [`3c74a82`](https://github.com/pyreon/pyreon/commit/3c74a82cbc13501805a61e692abda6b07241e9df), [`c362fe6`](https://github.com/pyreon/pyreon/commit/c362fe66f231eb99df5f86a403e313c1781a7486), [`e0287d3`](https://github.com/pyreon/pyreon/commit/e0287d3af44dbaa356f666fb6778f58fc2774afd), [`ebb8809`](https://github.com/pyreon/pyreon/commit/ebb88094f0c0808a625e1e7a5059936e919af5bc), [`83359b1`](https://github.com/pyreon/pyreon/commit/83359b1cd27fe256e8e32660a30dc30bc334c4c2), [`13d46f4`](https://github.com/pyreon/pyreon/commit/13d46f46fe4a45f42942ede9114198b810ec1554), [`931234b`](https://github.com/pyreon/pyreon/commit/931234b60a4a578f3ef607f91f1419c0a844d761), [`1368482`](https://github.com/pyreon/pyreon/commit/13684823928a59ac1bba09e6bca6ae8e4659bfe5), [`3c74a82`](https://github.com/pyreon/pyreon/commit/3c74a82cbc13501805a61e692abda6b07241e9df), [`410133b`](https://github.com/pyreon/pyreon/commit/410133b0be6a7257647f6cbe2f6894fa7cc2d080), [`e9bb95b`](https://github.com/pyreon/pyreon/commit/e9bb95baae6825d923475d65e8f019e81a7eba33)]:
+  - @pyreon/compiler@0.61.0
+  - @pyreon/native-compiler@0.61.0
+  - @pyreon/lint@0.61.0
+
 ## 0.60.1
 
 ### Patch Changes

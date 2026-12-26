@@ -1,5 +1,39 @@
 # @pyreon/sync
 
+## 0.61.0
+
+### Minor Changes
+
+- [#5664](https://github.com/pyreon/pyreon/pull/5664) [`fef2f0f`](https://github.com/pyreon/pyreon/commit/fef2f0f7cde101879e60fef58667ee1df3476e47) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `persistViaIndexedDB` is now the package's own implementation, and the `y-indexeddb` dependency is gone. The database layout is the same: state that earlier versions stored loads with no migration, and `y-indexeddb` can read what this version stores.
+
+  - `whenSynced` rejects with a `[Pyreon]` error when IndexedDB cannot be opened (missing, blocked by private browsing, quota), or when `dispose()` or a sign-out comes before the load finished. Before, it stayed pending. The doc keeps working in memory.
+  - After another tab deleted or upgraded the database, the next edit stores the whole doc again. Before, every later edit threw an `InvalidStateError`. A database that a sign-out deleted stays deleted.
+
+  Upgrade: manual — code that awaits `whenSynced` should handle its rejection, for example `await persist.whenSynced.catch(() => {})` in an app that also starts without stored data.
+
+- [#5675](https://github.com/pyreon/pyreon/pull/5675) [`0d1faca`](https://github.com/pyreon/pyreon/commit/0d1facaf67555adbf8d02fe4526be75d17e986bf) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `connectViaWebSocket(doc, url)` also accepts a function for `url`, returning a string or a promise of one. It is called for the first attempt and for every reconnect, so the token in the URL can be short-lived. A function that throws or rejects is a failed attempt, retried with the same backoff, and `disconnect()` while it is pending opens no socket. With `reconnect: false`, `whenSynced()` now rejects when the one attempt ends before it synced.
+
+  **Breaking:** `createSyncServer` does not start without `authorize`. Pass the function that decides who may join a room, or `authorize: 'everyone'` when every client that can reach the relay may join every room.
+
+  ```ts
+  // before
+  await createSyncServer({ port: 1234 })
+  // after, for local development or a relay that is meant to be public
+  await createSyncServer({ port: 1234, authorize: 'everyone' })
+  ```
+
+  **Breaking:** `maxPayload` defaults to 16 MiB (before: 100 MiB). A client that joins a room which lacks its document sends the whole document in one frame, so set `maxPayload` when your documents are larger. The client warns in development when the relay closes it for this (1009).
+
+  **Breaking:** `authorize` that throws or rejects closes the connection with 1013 (before: 4401) and is logged, and the client tries again. Return `false` to refuse for good.
+
+  Upgrade: manual — pass `authorize` to `createSyncServer`, where `authorize: 'everyone'` keeps a relay open to everybody. Return `false` where your `authorize` throws to refuse somebody. Set `maxPayload` if a document can be larger than 16 MiB. With `reconnect: false`, handle the rejection of `whenSynced()`.
+
+### Patch Changes
+
+- Updated dependencies [[`cfc1c1d`](https://github.com/pyreon/pyreon/commit/cfc1c1d8896caa55872d00b2aaa2ea8b87456139), [`c362fe6`](https://github.com/pyreon/pyreon/commit/c362fe66f231eb99df5f86a403e313c1781a7486), [`ebb8809`](https://github.com/pyreon/pyreon/commit/ebb88094f0c0808a625e1e7a5059936e919af5bc), [`931234b`](https://github.com/pyreon/pyreon/commit/931234b60a4a578f3ef607f91f1419c0a844d761), [`1368482`](https://github.com/pyreon/pyreon/commit/13684823928a59ac1bba09e6bca6ae8e4659bfe5), [`b0dc728`](https://github.com/pyreon/pyreon/commit/b0dc728663d6f053527adef6cb18734bcd5418a6), [`4b84b79`](https://github.com/pyreon/pyreon/commit/4b84b7988bfe4ca365d9e00fd95961516f2b8f0f)]:
+  - @pyreon/reactivity@0.61.0
+  - @pyreon/native-compiler@0.61.0
+
 ## 0.60.1
 
 ### Patch Changes

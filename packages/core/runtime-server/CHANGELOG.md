@@ -1,5 +1,19 @@
 # @pyreon/runtime-server
 
+## 0.61.0
+
+### Patch Changes
+
+- [#5657](https://github.com/pyreon/pyreon/pull/5657) [`4887841`](https://github.com/pyreon/pyreon/commit/48878411dc0551fef35afa02a76ebd435b49ac83) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `children` on an element is its content, and never an attribute ([#5535](https://github.com/pyreon/pyreon/issues/5535)).
+
+  - A component that hands its props on, `h('button', props, props.children)`, renders `<button>Save</button>` on the server, as in the browser. The server also wrote a `children` attribute.
+  - `<b children="Save" />` renders `<b>Save</b>` everywhere: on the server and inside a larger piece of JSX the element stayed empty.
+
+- [#5656](https://github.com/pyreon/pyreon/pull/5656) [`26132a3`](https://github.com/pyreon/pyreon/commit/26132a3261aca8600cbdf20622c7ebbf7c1e6ed1) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A value of a style object that is `null`, `undefined`, a boolean or an empty text writes no declaration in the server's HTML. Before, `{ '--accent': undefined }` was sent as `--accent: undefined`, so the fallback of `var(--accent, blue)` did not apply, and `{ fontFamily: undefined }` was sent as a font with that name.
+- Updated dependencies [[`aa82c2c`](https://github.com/pyreon/pyreon/commit/aa82c2cececbb28a598e8cbaf513ad9751c3f0c5), [`cfc1c1d`](https://github.com/pyreon/pyreon/commit/cfc1c1d8896caa55872d00b2aaa2ea8b87456139), [`942fb3e`](https://github.com/pyreon/pyreon/commit/942fb3e3ce1cbc9b1c45866c00f8e4df2c0d2a37), [`aa82c2c`](https://github.com/pyreon/pyreon/commit/aa82c2cececbb28a598e8cbaf513ad9751c3f0c5), [`fd8650f`](https://github.com/pyreon/pyreon/commit/fd8650f36e8d20c47d9656149524dc677e93189e), [`546c830`](https://github.com/pyreon/pyreon/commit/546c83026f27de4d95f205b2dc6e7d026134fb17), [`1368482`](https://github.com/pyreon/pyreon/commit/13684823928a59ac1bba09e6bca6ae8e4659bfe5), [`b0dc728`](https://github.com/pyreon/pyreon/commit/b0dc728663d6f053527adef6cb18734bcd5418a6), [`4b84b79`](https://github.com/pyreon/pyreon/commit/4b84b7988bfe4ca365d9e00fd95961516f2b8f0f), [`26132a3`](https://github.com/pyreon/pyreon/commit/26132a3261aca8600cbdf20622c7ebbf7c1e6ed1), [`410133b`](https://github.com/pyreon/pyreon/commit/410133b0be6a7257647f6cbe2f6894fa7cc2d080)]:
+  - @pyreon/core@0.61.0
+  - @pyreon/reactivity@0.61.0
+
 ## 0.60.1
 
 ### Patch Changes

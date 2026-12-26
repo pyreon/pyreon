@@ -1,5 +1,43 @@
 # @pyreon/reactivity
 
+## 0.61.0
+
+### Patch Changes
+
+- [#5633](https://github.com/pyreon/pyreon/pull/5633) [`cfc1c1d`](https://github.com/pyreon/pyreon/commit/cfc1c1d8896caa55872d00b2aaa2ea8b87456139) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A stored value and a hook that reads the browser are no longer reported as a hydration mismatch where the JSX reads them. This is about `useStorage` and `useSessionStorage`; `useWindowResize`, `useBreakpoint`, `useWindowScroll`, `useOnline`, `useDocumentVisibility`, `useAppState`, `useScreenOrientation`, `useSafeArea` and `useDeviceInfo`; and `supported()` / `canShare()` of the hooks that have it. A server cannot know these values, so a page that shows one differs from the HTML, and nobody made a mistake. In dev, the hydration overlay covered the page for every visitor with a stored value.
+
+  What the page shows is the same as before: the real value, as soon as it is hydrated. A mistake next to such a value is still reported. One inside the content that the value picks, such as the children of `<Show when={() => online()}>`, is not, as long as the value differs from the server's.
+
+  Still reported too: showing a value that was read once, by a `const` in the body, by a `computed` that something read before, or by the body of a React or Preact component. Read the signal in the JSX, or through a function.
+
+- [#5665](https://github.com/pyreon/pyreon/pull/5665) [`1368482`](https://github.com/pyreon/pyreon/commit/13684823928a59ac1bba09e6bca6ae8e4659bfe5) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Every way to read a prop in JSX follows the prop, with both compiler backends. A value that stood still until now follows its prop or signal, so after this update a page can change in places where it kept its first value.
+
+  Upgrade: manual — Look for a `const` from the props that a function in JSX reads, such as a row callback. It follows the prop now. To keep a first value on purpose, read the prop into a `let`. Where a call is spread on a component and gets a bare signal (`{...toProps(count)}`), pass `() => count()` if the result has to follow.
+
+  - **Keys, types and other names:** `{props['data-id']}`, `{props[key]}`, `{(props as CardProps).title}` and `{props!.title}` follow like `{props.title}`, and so does a `const` made of one of them. `const p = props`, the result of `mergeProps` and `splitProps(…)[0]` are live props too.
+  - **A component inside a call:** `defineComponent((props) => …)`, `const Card = withFrame((props) => …)` and `export default withFrame((props) => …)` are compiled like any other component, so `{props.title}` is live and a bare signal (`{count}`) is read. That includes a call that is spread on a component: `<Child {...toProps(count)} />` hands over the value of `count`, read once, where it handed over the signal itself. Write `toProps(() => count())` for something that follows. To keep the first value of a prop on purpose, read it into a `let`.
+  - **Handlers:** `onClick={props.onSave}`, `onClick={on() ? save : undefined}` and `onClick={props.canSave && save}` are read when the event fires, and none means that nothing happens. A component gets such a handler as a live prop. A handler that a call makes is still made once, so `onClick={debounce(save)}` keeps its one debounced function.
+  - **A `const` from the props** also follows inside a function (`{items.filter((item) => item.tag === tag).length}`), a class, a default value, `throw`, `import(path)` and the value of a `switch`. A name that the expression declares itself, a label or a member is never taken for it.
+  - **Rows share the work of a `const`:** with `const ranked = rank(props.items)` that rows read, `rank` runs once per change of `items`, however many rows there are.
+  - **A `const` that holds a function** stays one function: with `const save = () => props.onSave(props.id)`, `onClick={save}` and `<Row onPick={save} />` pass that same function.
+  - **A function with a parameter**, or an `async` one, in an element is called as it is written: `<p>{(item = first) => label(item)}</p>` reads its own `item`. A function in parentheses or with a type compiles like one without them.
+  - **An element held in a `var`** (`var icon = <Icon />`, then `<p>{icon}</p>`) is mounted by both backends, like one held in a `const` or `let`.
+
+- [#5617](https://github.com/pyreon/pyreon/pull/5617) [`b0dc728`](https://github.com/pyreon/pyreon/commit/b0dc728663d6f053527adef6cb18734bcd5418a6) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A sign-out reaches the other open tabs in every app with `@pyreon/auth`
+
+  A page with `createAuth` or `useOidc` starts over when the user signs out in another tab. The app needs neither `resetScope` nor `<UserScope>` for that. And an error on the page that is over by the time of `signOut()` does not make it fail.
+
+- [#5623](https://github.com/pyreon/pyreon/pull/5623) [`4b84b79`](https://github.com/pyreon/pyreon/commit/4b84b7988bfe4ca365d9e00fd95961516f2b8f0f) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A copy of a state always holds the right data: `st = { ...st, n: st.n + 1 }` in Plain Mode, `state.set(createStore({ ...state(), n: 1 }))` otherwise. After a copy, one of the two could show an old value, or a list with empty entries. `createStore` and `shallowReactive` now give back a value that is a store already instead of wrapping it again.
+
+  Such an update also costs the same every time. Before, each one took twice as long as the one before, as soon as the state held an object or an array.
+
+  The old and the new object share what you did not replace, as in plain JavaScript: `next.items === state.items`, and a `push` into one reaches the effects that read the other. A `shallowReactive` object in a store stays shallow.
+
+  `reconcile` replaces an entry of a list that is no store, so its readers hear it: a row of a `shallowReactive` list, a `Date` or a `Map`.
+
+- Updated dependencies [[`c362fe6`](https://github.com/pyreon/pyreon/commit/c362fe66f231eb99df5f86a403e313c1781a7486), [`ebb8809`](https://github.com/pyreon/pyreon/commit/ebb88094f0c0808a625e1e7a5059936e919af5bc), [`931234b`](https://github.com/pyreon/pyreon/commit/931234b60a4a578f3ef607f91f1419c0a844d761)]:
+  - @pyreon/native-compiler@0.61.0
+
 ## 0.60.1
 
 No changes in this release.

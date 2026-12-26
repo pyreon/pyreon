@@ -1,5 +1,33 @@
 # @pyreon/native-compiler
 
+## 0.61.0
+
+### Minor Changes
+
+- [#5674](https://github.com/pyreon/pyreon/pull/5674) [`ebb8809`](https://github.com/pyreon/pyreon/commit/ebb88094f0c0808a625e1e7a5059936e919af5bc) Thanks [@vitbokisch](https://github.com/vitbokisch)! - On iOS and Android an `effect()` runs again when something changes that it reads while it runs itself, the same rule as on the web.
+
+  Some effects run where they did not before: when the value is read inside a function the effect calls (`effect(() => save())`), an action of a store, a method of a model, a function of another file, or a method call on a prop (`props.items.map(…)`).
+
+  Some effects run less often: a value that is only read later, in `setTimeout`, `setInterval`, `queueMicrotask`, `.then(…)`, an event listener, after an `await` or in a function that is only defined there, does not start the effect again.
+
+  An effect that writes what it reads settles before the view is drawn again. One that never settles is stopped after 64 rounds, as on the web, and the message names the component, the file and the line. An effect that uses the answer of a function it got as a prop (`props.get()`) gives a warning, because the compiler can't see what that function reads.
+
+  `batch(() => count.set(0))` with a single write builds on Android.
+
+  Upgrade: manual — if an effect relied on running again after a change it only reads later, read that value in the effect itself: `const now = count(); setTimeout(() => send(now), 100)`.
+
+### Patch Changes
+
+- [#5632](https://github.com/pyreon/pyreon/pull/5632) [`c362fe6`](https://github.com/pyreon/pyreon/commit/c362fe66f231eb99df5f86a403e313c1781a7486) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The messages about a package that is not installed (KaTeX, Mermaid, sharp, the document formats, Vim keys, Playwright, Vite for `atlas` and `loom`) fit npm, pnpm and yarn too. They no longer read as if only Bun could install the package, and a dev dependency is written with `-D`: `-d` means that in Bun only. The repository's own documentation check (`doc-claims`) rejects such a message from now on.
+
+- [#5622](https://github.com/pyreon/pyreon/pull/5622) [`931234b`](https://github.com/pyreon/pyreon/commit/931234b60a4a578f3ef607f91f1419c0a844d761) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Plain Mode: `effect` and `derived` can read a destructured prop under a condition. `function Panel({ open, title }) { effect(() => { if (open) log(title) }) }` stopped with `ReferenceError: title is not defined`; it now runs, and runs again when `title` changes, like it does for state. The same holds for `derived(open ? title : 'closed')`, a read after an early return or an `await`, and renamed, nested and defaulted props. A read that fails while its condition does not hold (`{ user, name = user.name }`, `if (user) log(name)`) no longer stops the effect. An object in a prop is followed as a whole there: after an `await`, or behind a condition that did not hold in the last run, read `cart.count` before it if the effect should follow that key.
+
+  For iOS and Android, an effect with a read under a condition no longer gets a stray `""` line and a warning about `void`.
+
+- Updated dependencies [[`457bc77`](https://github.com/pyreon/pyreon/commit/457bc777a924f45a0151bb758297187f0bbdfc4c), [`942fb3e`](https://github.com/pyreon/pyreon/commit/942fb3e3ce1cbc9b1c45866c00f8e4df2c0d2a37), [`4887841`](https://github.com/pyreon/pyreon/commit/48878411dc0551fef35afa02a76ebd435b49ac83), [`3c74a82`](https://github.com/pyreon/pyreon/commit/3c74a82cbc13501805a61e692abda6b07241e9df), [`c362fe6`](https://github.com/pyreon/pyreon/commit/c362fe66f231eb99df5f86a403e313c1781a7486), [`e0287d3`](https://github.com/pyreon/pyreon/commit/e0287d3af44dbaa356f666fb6778f58fc2774afd), [`83359b1`](https://github.com/pyreon/pyreon/commit/83359b1cd27fe256e8e32660a30dc30bc334c4c2), [`931234b`](https://github.com/pyreon/pyreon/commit/931234b60a4a578f3ef607f91f1419c0a844d761), [`1368482`](https://github.com/pyreon/pyreon/commit/13684823928a59ac1bba09e6bca6ae8e4659bfe5), [`3c74a82`](https://github.com/pyreon/pyreon/commit/3c74a82cbc13501805a61e692abda6b07241e9df), [`410133b`](https://github.com/pyreon/pyreon/commit/410133b0be6a7257647f6cbe2f6894fa7cc2d080), [`e9bb95b`](https://github.com/pyreon/pyreon/commit/e9bb95baae6825d923475d65e8f019e81a7eba33)]:
+  - @pyreon/compiler@0.61.0
+  - @pyreon/native-runtime-swift@0.61.0
+
 ## 0.60.1
 
 ### Patch Changes
