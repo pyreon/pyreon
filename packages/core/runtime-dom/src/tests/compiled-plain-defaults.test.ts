@@ -15,6 +15,7 @@ const load = (component: string, scope: Record<string, unknown> = {}, ssr = fals
 
 let unmount: (() => void) | undefined
 let root: HTMLElement
+
 function show(C: ComponentFn, props: Props = {}): HTMLElement {
   root = document.createElement('div')
   document.body.append(root)
@@ -22,6 +23,7 @@ function show(C: ComponentFn, props: Props = {}): HTMLElement {
 
   return root
 }
+
 afterEach(() => {
   unmount?.()
   unmount = undefined

@@ -15,19 +15,24 @@ interface Module extends Record<string, unknown> {
   C: ComponentFn
   go: () => void
 }
+
 const Home = (props: Props) => h('b', null, 'home ', props.children as string)
 const About = (props: Props) => h('i', null, 'about ', props.children as string)
+
 const load = (source: string, ssr = false): Module =>
   compilePlainModule<Module>(`import { state, derived } from '@pyreon/core/plain'\n${source}`, ['C', 'go'], { Home, About }, { ssr }).exports
 
 let unmount: (() => void) | undefined
 let root: HTMLElement
+
 function show(C: ComponentFn, props: Props = {}): void {
   root = document.createElement('div')
   document.body.append(root)
   unmount = mount(h(C, props), root)
 }
+
 const html = (of = root.innerHTML): string => of.replace(/<!--.*?-->/g, '')
+
 afterEach(() => {
   unmount?.()
   unmount = undefined

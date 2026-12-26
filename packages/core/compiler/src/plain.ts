@@ -193,6 +193,7 @@ interface TrackFrame {
 
 const ELEMENTS: ReadonlySet<string> = new Set(['JSXElement', 'JSXFragment'])
 const AWAIT: ReadonlySet<string> = new Set(['AwaitExpression'])
+
 /** What does something when it is evaluated, beyond giving a value. */
 const RUNS_CODE: ReadonlySet<string> = new Set([
   'CallExpression',
@@ -1857,6 +1858,7 @@ function plainPass(
         walkJsxOpening(node.openingElement)
         for (const c of node.children ?? []) walkJsxChild(c)
         jsxDepth--
+
         return
       case 'JSXExpressionContainer':
         walkExpr(node.expression, true)
