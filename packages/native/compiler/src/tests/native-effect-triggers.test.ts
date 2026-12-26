@@ -139,6 +139,8 @@ function nativelyOf(files: Record<string, string>, target: 'swift' | 'kotlin'): 
 const LOAD = 'const load = async () => 1'
 
 const RUN = '{ run: (f: () => number) => void }'
+const ITEM = 'interface Item { size: number; next?: Item; left?: Item; right?: Item }'
+const FIRST = 'const first: Item = { size: 1, next: { size: 2 } }'
 
 /** The effect reads it while it runs itself. */
 const RUNS_AGAIN: Record<string, Shape> = {
@@ -244,6 +246,25 @@ const RUNS_AGAIN: Record<string, Shape> = {
   },
   'a signal under a name in brackets': { effect: "const o = { a: n, b: other }; log.set(o['a']())" },
   'a signal put into an object later': { effect: 'const o = { a: other }; o.a = n; log.set(o.a())', triggers: ['n', 'other'] },
+  'a chain, walked in a loop': { top: ITEM, before: FIRST, effect: 'let item: Item | undefined = first; while (item) { log.set(item.size + n()); item = item.next }' },
+  'a chain, walked by a function that calls itself': {
+    top: ITEM,
+    before: `${FIRST}; const walk = (item: Item | undefined): void => { if (item) { log.set(item.size + n()); walk(item.next) } }`,
+    effect: 'walk(first)',
+  },
+  'a tree': {
+    top: ITEM,
+    before: `${FIRST}; const walk = (item: Item | undefined): void => { if (item) { walk(item.next); walk(item.left); log.set(item.size + n()); walk(item.right) } }`,
+    effect: 'walk(first)',
+  },
+  'a chain that is made in a loop and handed on': {
+    top: `${ITEM}; const n = signal(1)`,
+    props: '{ start }: { start: (item: Item) => void }',
+    before: FIRST,
+    effect: 'let item: Item = first; for (const size of [1, 2]) item = { size, next: item }; start(item); log.set(n())',
+    triggers: ['state.n'],
+  },
+  'a list made from itself': { effect: 'let all = [() => other()]; all = [all[0]!, () => n()]; for (const f of all) log.set(f())', triggers: ['other', 'n'] },
   'a signal next to a spread': { effect: 'const base = { a: other, b: n }; const o = { ...base, a: log }; other.set(o.b())' },
   'a signal in an object': { effect: 'const o = { a: n, b: other }; log.set(o.a())' },
   'a signal that a condition picks': { effect: 'const s = on() ? other : n; log.set(s())', triggers: ['on', 'other', 'n'] },
@@ -309,8 +330,6 @@ const DOES_NOT: Record<string, Shape> = {
   },
   'a function that is only defined there': { effect: 'const f = () => { log.set(n()) }; other.set(1)' },
   'a function in a list that nobody calls': { effect: 'const all = [() => n()]; log.set(all.length)' },
-  'a function that each round has for itself': { effect: 'for (const x of [1, 2]) { let f = () => 0; log.set(f() + x); f = () => n() }' },
-  'a function that each call has for itself': { effect: 'const step = () => { let f = () => 0; log.set(f()); f = () => n() }; step(); step()' },
   'a callback that is kept, next to one that is called': {
     before: 'const both = (now: () => number, later: () => void) => { log.set(now()); setTimeout(later, 1) }',
     effect: 'both(() => 2, () => { log.set(n()) }); both(() => 3, () => { other.set(n()) })',
@@ -410,7 +429,14 @@ describe('a function whose body is not known here', () => {
     const { triggers, warnings } = natively({ props: 'props: { get: () => number }', effect: 'log.set(props.get())' }, target)
 
     expect(triggers).toEqual([])
-    expect(warnings).toEqual([expect.stringMatching(/^Component App: effect\(\) uses the answer of `props\.get\(\)`, a function whose body is not known here\./)])
+    expect(warnings).toEqual([expect.stringMatching(/^Component App: effect\(\) uses the answer of `props\.get\(\)`, a function whose body is not known here, so on (?:iOS|Android) the effect does NOT re-run/)])
+  })
+
+  it.each(TARGETS)('%s: so is the function that another one answered', (target) => {
+    const { triggers, warnings } = natively({ before: 'const make = () => () => n()', effect: 'log.set(make()())' }, target)
+
+    expect(triggers).toEqual([])
+    expect(warnings).toEqual([expect.stringContaining('uses the answer of `make(…)()`')])
   })
 
   it.each(TARGETS)('%s: one it only calls is not, and what it is given counts', (target) => {
@@ -419,6 +445,13 @@ describe('a function whose body is not known here', () => {
 
     expect(natively(shape, target)).toEqual({ triggers: ['m'], warnings: [] })
     expect(natively(renamed, target)).toEqual({ triggers: ['m'], warnings: [] })
+  })
+})
+
+// A dev server compiles what is on the way to `const rows = props.items.filter(…)` too.
+describe('a constant that is asked for itself', () => {
+  it.each(TARGETS)('%s: compiles', (target) => {
+    expect(natively({ before: 'const rows = rows.items', effect: 'log.set(n() + rows.length)' }, target).triggers).toEqual(['n'])
   })
 })
 

@@ -61,11 +61,8 @@ export function appearCalls(effect: EmittedEffect, ring: readonly EmittedEffect[
 
 /** Compares what an effect reads now with what it read when it last started. */
 export const SWIFT_SAME_READS = `private func pyreonSameReads(_ now: [any Equatable], _ before: [any Equatable]) -> Bool {
-  func same<T: Equatable>(_ a: T, _ b: any Equatable) -> Bool {
-    guard let b = b as? T else { return false }
-    return a == b
-  }
-  for i in now.indices where !same(now[i], before[i]) { return false }
+  func same<T: Equatable>(_ a: T, _ b: any Equatable) -> Bool { a == b as? T }
+  for (now, before) in zip(now, before) where !same(now, before) { return false }
   return true
 }`
 

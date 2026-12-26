@@ -13,12 +13,14 @@
 // Two limits, both documented in docs/src/content/docs/multiplatform.md:
 // - The triggers are a SUPERSET of the web's: a read behind a branch that did not run counts too. The body then evaluates
 //   its own conditions with current values, so a guarded effect does the same thing; only work done before the guard can
-//   run more often than on the web.
+//   run more often than on the web. A function that a name of a loop's body held in one round counts for every round.
 // - A function whose body is not in the source (one the component gets as a prop) cannot be looked into. When the effect
 //   uses its answer, that is a warning.
 
 import { EffectNames, memberAt, NOTHING, UNKNOWN, type Bound, type Callable, type EffectFile, type FunctionDecl, type Held, type Holder, type Names, type Place } from './effect-names'
 import { forEachChildExpr } from './expr-walk'
+import { describeAccess, unwrap } from './value-alias'
+import type { StateDecl } from './module-state'
 import type { ComponentIR, DeclIR, ExprIR, ExtModuleItem, StatementIR } from './types'
 
 type CallIR = Extract<ExprIR, { kind: 'call' }>
@@ -30,7 +32,7 @@ export type EffectRead =
   /** Rooted at an item of a file (`useApp().store.n()`), which the component need not name itself. */
   | { readonly kind: 'item'; readonly item: ExtModuleItem; readonly expr: CallIR }
   /** A module-scope signal or computed. */
-  | { readonly kind: 'state'; readonly file: EffectFile; readonly decl: Extract<DeclIR, { kind: 'signal' | 'computed' }> }
+  | { readonly kind: 'state'; readonly file: EffectFile; readonly decl: StateDecl }
 
 /** What one effect does while it runs itself. */
 export interface EffectUse {
@@ -86,10 +88,8 @@ function maybe(run: Run, walk: () => void): boolean {
 
 /** What the effect whose body is the function `fn` reads and writes while it runs itself. */
 export function effectUse(c: ComponentIR, fn: string, file: EffectFile): EffectUse {
-  const effect = c.decls.find((d): d is FunctionDecl => d.kind === 'function' && d.name === fn)
-  if (effect === undefined) return { reads: [], inside: [], writes: [], unseen: [] }
-  const walk = new EffectWalk(c, new EffectNames(c, file))
-  walk.walkEffect(effect)
+  const walk = new EffectWalk(new EffectNames(c, file))
+  walk.walkEffect(c.decls.find((d): d is FunctionDecl => d.kind === 'function' && d.name === fn)!)
 
   return walk.use
 }
@@ -98,7 +98,7 @@ export function effectUse(c: ComponentIR, fn: string, file: EffectFile): EffectU
  * Goes through one effect in the order the web runs it, and records what it finds.
  *
  * A name can come to hold another function: in the next round of a loop, or in the next call of the same function. So a loop
- * is walked until no name outside it holds anything new, and a function is walked again when one does.
+ * is walked until no name holds anything new, and a function is walked again when one does.
  */
 class EffectWalk {
   readonly use: EffectUse = { reads: [], inside: [], writes: [], unseen: [] }
@@ -109,13 +109,8 @@ class EffectWalk {
   private readonly recorded = new Set<string>()
   /** How often a name came to hold something new. */
   private learned = 0
-  /** The oldest scope with such a name, since {@link newsIn} began. */
-  private news = Infinity
 
-  constructor(
-    private readonly c: ComponentIR,
-    private readonly look: EffectNames,
-  ) {}
+  constructor(private readonly look: EffectNames) {}
 
   walkEffect(effect: FunctionDecl): void {
     this.walkStatements(effect.body, this.look.blockIn(this.look.component, effect), { async: effect.async === true, over: false }, false)
@@ -137,13 +132,8 @@ class EffectWalk {
   /** `at()`, or a prop. */
   private readPlace(at: Place, read = asRead(at)): void {
     this.read({ kind: 'place', at }, read)
-    if (at.expr.kind === 'identifier') {
-      const { name } = at.expr
-      this.lookInto(at.item === undefined ? this.c.decls.find((d) => d.kind === 'computed' && d.name === name) : undefined, this.look.component)
-    } else if (at.expr.kind === 'member') {
-      const member = this.look.memberOf({ ...at, expr: at.expr.object }, at.expr.property)
-      if (member !== undefined) this.lookInto(member.decl, member.names)
-    }
+    const found = this.look.declOf(at)
+    if (found !== undefined) this.lookInto(found.decl, found.names)
   }
 
   private readState(held: Extract<Held, { kind: 'state' }>): void {
@@ -152,8 +142,8 @@ class EffectWalk {
   }
 
   /** Go into a computed the effect reads. */
-  private lookInto(d: DeclIR | undefined, names: Names): void {
-    if (d?.kind !== 'computed') return
+  private lookInto(d: DeclIR, names: Names): void {
+    if (d.kind !== 'computed') return
     const scope = this.look.blockIn(names, d)
     if (!this.isNew(`computed ${scope.id}`)) return
     const was = this.inComputed
@@ -178,46 +168,30 @@ class EffectWalk {
     return true
   }
 
-  /** A name in `scope` holds something new. */
-  private learn(scope: Names | undefined): void {
-    if (scope === undefined) return
-    this.learned++
-    this.news = Math.min(this.news, scope.id)
+  /** `isNew`: a name holds something new. */
+  private learn(isNew: boolean): void {
+    if (isNew) this.learned++
   }
 
-  /** The oldest scope that learned something in `walk`, `Infinity` for none. */
-  private newsIn(walk: () => void): number {
-    const before = this.news
-    this.news = Infinity
-    walk()
-    const news = this.news
-    this.news = Math.min(before, news)
-
-    return news
-  }
-
-  /** Something that can happen many times: walk it until no name from before it holds anything new. `walk` says whether the run ended. */
+  /** Something that can happen many times: walk it until no name holds anything new. `walk` says whether the run ended. */
   private repeat(walk: () => boolean): void {
-    const before = this.look.newest
-    let ended = false
-    while (this.newsIn(() => { ended = walk() }) <= before && !ended);
+    let before: number
+    do before = this.learned
+    while (!walk() && this.learned > before)
   }
 
   // ---- expressions, in the order the web evaluates them -------------------------------------------------------------
 
   /** `used`: something is done with the answer. */
-  private walkExpr(e: ExprIR, names: Names, run: Run, used: boolean): void {
+  private walkExpr(written: ExprIR, names: Names, run: Run, used: boolean): void {
     if (run.over) return
+    const e = unwrap(written)
     switch (e.kind) {
       // Only written down here. It is gone into where it is called.
       case 'arrow':
         return
       case 'call':
         this.walkCall(e, names, run, used)
-
-        return
-      case 'paren':
-        this.walkExpr(e.inner, names, run, used)
 
         return
       case 'await':
@@ -263,11 +237,11 @@ class EffectWalk {
   private walkArgs(args: readonly ExprIR[], names: Names, run: Run): Bound[] | undefined {
     for (const arg of args) this.walkExpr(arg, names, run, true)
 
-    return run.over ? undefined : args.map((arg) => (arg.kind === 'spread' ? this.look.itemsOf(this.look.boundOf(arg.argument, names)) : this.look.boundOf(arg, names)))
+    return run.over ? undefined : args.map((arg) => (arg.kind === 'spread' ? this.look.itemsOf(this.look.boundOf(arg.argument, names)) : this.look.valueOf(arg, names)))
   }
 
   private walkCall(e: CallIR, names: Names, run: Run, used: boolean): void {
-    const callee = bare(e.callee)
+    const callee = unwrap(e.callee)
     if (callee.kind === 'member') {
       this.walkMethodCall(e, callee, names, run, used)
 
@@ -314,10 +288,8 @@ class EffectWalk {
   /** What `<held>.<property>` is where the source says it, in an object or behind a place. None for a method of a value. */
   private methodOf(held: Held, property: string): Bound[] {
     if (held.kind === 'holder' && held.node.kind === 'object') return [this.look.partsOf(held, property)]
-    if (held.kind !== 'place') return []
-    const at = memberAt(held.at, property)
 
-    return [new Map([[this.look.keyOf({ kind: 'place', at }), { kind: 'place', at }]])]
+    return held.kind === 'place' ? [this.look.place(memberAt(held.at, property))] : []
   }
 
   /** `count.set(…)`, after the signal itself. */
@@ -339,58 +311,44 @@ class EffectWalk {
     for (const held of bound.values()) {
       if (held.kind === 'function') this.go(held, given, used)
       else if (held.kind === 'state' && given.length === 0) this.readState(held)
-      else if (held.kind === 'place') elsewhere = this.callPlace(held.at, given, used) || elsewhere
-      else if (held.kind === 'unknown') {
+      else if (held.kind === 'place' || held.kind === 'unknown') {
         elsewhere = true
-        if (used) this.unseen(`${textOf(callee)}()`)
+        if (held.kind === 'place') this.callPlace(held.at, given, used)
+        else if (used) this.unseen(`${describeAccess(callee)}()`)
       }
     }
     // One that is not known can call what it is given at once.
     if (elsewhere) this.hand(given, how)
   }
 
-  /** Says whether the function there is not in the source. */
-  private callPlace(at: Place, given: readonly Bound[], used: boolean): boolean {
-    const method = this.look.functionAt(at)
-    if (method !== undefined) {
-      this.go(method, given, used)
-
-      return false
-    }
+  private callPlace(at: Place, given: readonly Bound[], used: boolean): void {
     if (this.look.isProp(at) || at.expr.kind === 'call' || this.look.holdsUnknown(at)) {
-      if (used) this.unseen(`${textOf(at.expr)}()`)
-
-      return true
-    }
-    // `useApp()` is the hook of a store, not one of its values.
-    if (given.length === 0 && (at.item === undefined || at.expr.kind !== 'identifier')) this.readPlace(at)
-
-    return true
+      if (used) this.unseen(`${describeAccess(at.expr)}()`)
+      // `useApp()` is the hook of a store, not one of its values.
+    } else if (given.length === 0 && (at.item === undefined || at.expr.kind !== 'identifier')) this.readPlace(at)
   }
 
   /** `given` is handed to something that is not in the source. */
   private hand(given: readonly Bound[] | undefined, how: HandedOver): void {
     if (given === undefined || how.later === true) return
     this.repeat(() => {
-      const met = new Set<Held>()
-      for (const bound of given) for (const held of bound.values()) this.callGiven(held, how.each ?? [], how.used, met)
+      const met = new Set<string>()
+      for (const bound of given) this.callGiven(bound, how.each ?? [], how.used, met)
 
       return false
     })
   }
 
-  private callGiven(held: Held, each: readonly Bound[], used: boolean, met: Set<Held>): void {
-    if (met.has(held)) return
-    met.add(held)
-    if (held.kind === 'function') this.go(held, each, used)
-    else if (held.kind === 'state') this.readState(held)
-    else if (held.kind === 'place') {
-      const method = this.look.functionAt(held.at)
-      if (method !== undefined) this.go(method, each, used)
-      else if (this.look.isSignal(held.at)) this.readPlace(held.at)
-    } else if (held.kind === 'holder') {
+  /** `met`: what was called already. `list = { next: list, … }` holds itself. */
+  private callGiven(bound: Bound, each: readonly Bound[], used: boolean, met: Set<string>): void {
+    for (const [key, held] of bound) {
+      if (met.has(key)) continue
+      met.add(key)
+      if (held.kind === 'function') this.go(held, each, used)
+      else if (held.kind === 'state') this.readState(held)
+      else if (held.kind === 'place' && this.look.isSignal(held.at)) this.readPlace(held.at)
       // `{ onSuccess: () => … }` answers an event.
-      for (const part of this.look.partsOf(held, undefined, (field) => /^on[A-Z]/.test(field)).values()) this.callGiven(part, each, used, met)
+      else if (held.kind === 'holder') this.callGiven(this.look.partsOf(held, undefined, (field) => /^on[A-Z]/.test(field)), each, used, met)
     }
   }
 
@@ -398,19 +356,14 @@ class EffectWalk {
   private go(f: Callable, given: readonly Bound[], used: boolean): void {
     const scope = this.look.callScope(f, given)
     f.params.forEach((p, i) => { if (i < given.length) this.learn(scope.hold(p.name, given[i]!)) })
-    const key = `${this.inComputed} ${used} ${scope.id} ${given.length}`
-    if (!this.isNew(key)) return
-    const news = this.newsIn(() => {
-      const run: Run = { async: f.async, over: false }
-      for (const p of f.params.slice(given.length)) {
-        if (p.defaultValue !== undefined) this.walkExpr(p.defaultValue, scope, run, true)
-        this.learn(scope.hold(p.name, p.defaultValue === undefined ? UNKNOWN : this.look.boundOf(p.defaultValue, scope)))
-      }
-      if (isStatements(f.body)) this.walkStatements(f.body, scope, run, used)
-      else this.walkExpr(f.body, scope, run, used)
-    })
-    // What only its own names learned is nothing new for another call.
-    if (news >= scope.id) this.walked.set(key, this.learned)
+    if (!this.isNew(`${this.inComputed} ${used} ${scope.id} ${given.length}`)) return
+    const run: Run = { async: f.async, over: false }
+    for (const p of f.params.slice(given.length)) {
+      if (p.defaultValue !== undefined) this.walkExpr(p.defaultValue, scope, run, true)
+      this.learn(scope.hold(p.name, p.defaultValue === undefined ? UNKNOWN : this.look.valueOf(p.defaultValue, scope)))
+    }
+    if (isStatements(f.body)) this.walkStatements(f.body, scope, run, used)
+    else this.walkExpr(f.body, scope, run, used)
   }
 
   // ---- statements ---------------------------------------------------------------------------------------------------
@@ -434,7 +387,7 @@ class EffectWalk {
     switch (s.kind) {
       case 'let':
         expr(s.expr)
-        this.learn(names.hold(s.name, this.look.boundOf(s.expr, names)))
+        this.learn(names.hold(s.name, this.look.valueOf(s.expr, names)))
         break
       case 'declare':
         this.learn(names.hold(s.name, NOTHING))
@@ -508,11 +461,9 @@ class EffectWalk {
       case 'break':
       case 'continue':
         break
-      default: {
+      default:
         // A new statement kind must be walked here: this fails to compile until it is.
-        const unwalked: never = s
-        throw new Error(`[Pyreon] effect-deps: unwalked statement kind ${(unwalked as { kind: string }).kind}`)
-      }
+        s satisfies never
     }
   }
 
@@ -521,7 +472,7 @@ class EffectWalk {
     const { target } = s
     if (target.kind !== 'identifier') this.walkExpr(target, names, run, true)
     this.walkExpr(s.value, names, run, true)
-    const value = this.look.boundOf(s.value, names)
+    const value = this.look.valueOf(s.value, names)
     if (target.kind === 'identifier') this.learn(names.assign(target.name, value))
     if (target.kind !== 'member' && target.kind !== 'index') return
     for (const held of this.look.boundOf(target.object, names).values()) if (held.kind === 'holder') this.learn(this.look.store(held, value))
@@ -535,32 +486,15 @@ function asRead(at: Place): EffectRead {
   return at.item === undefined ? { kind: 'expr', expr } : { kind: 'item', item: at.item, expr }
 }
 
-/** Without what TypeScript adds: `(f)()`, `f!()`. */
-function bare(e: ExprIR): ExprIR {
-  if (e.kind === 'paren') return bare(e.inner)
-
-  return e.kind === 'unary' && e.op === 'non-null' ? bare(e.argument) : e
-}
-
 function isStatements(body: readonly StatementIR[] | ExprIR): body is readonly StatementIR[] {
   return Array.isArray(body)
-}
-
-/** `props.get` as the source writes it, for a warning. */
-function textOf(e: ExprIR): string {
-  if (e.kind === 'identifier') return e.name
-  if (e.kind === 'member') return `${textOf(e.object)}.${e.property}`
-  if (e.kind === 'call') return `${textOf(e.callee)}()`
-
-  return '…'
 }
 
 /** What `unseen` says, for both targets. */
 export function unseenCallWarning(component: string, call: string, target: 'swift' | 'kotlin'): string {
   return (
-    `Component ${component}: effect() uses the answer of \`${call}\`, a function whose body is not known here. On the web the effect also ` +
-    `runs again when something that function reads changes; on ${target === 'swift' ? 'iOS' : 'Android'} it does not. Read the value itself in the effect ` +
-    `instead of asking a function for it: pass it as a prop (\`value={count()}\`) and read \`props.value\`.`
+    `Component ${component}: effect() uses the answer of \`${call}\`, a function whose body is not known here, so on ${target === 'swift' ? 'iOS' : 'Android'} ` +
+    `the effect does NOT re-run when something that function reads changes. Pass the value itself as a prop (\`value={count()}\`) and read \`props.value\` instead.`
   )
 }
 

@@ -2,7 +2,9 @@
 // is not in the source. `effect-deps.ts` asks this while it follows what the effect does.
 
 import { pluginItemScopes } from './registry-lookup'
+import { unwrap } from './value-alias'
 import type { MemberEmitScope } from './emit-context'
+import type { StateDecl } from './module-state'
 import type { ComponentIR, DeclIR, ExprIR, ExtModuleItem, StatementIR } from './types'
 
 export type FunctionDecl = Extract<DeclIR, { kind: 'function' }>
@@ -11,7 +13,7 @@ export type FunctionDecl = Extract<DeclIR, { kind: 'function' }>
 export interface EffectFile {
   /** The native name of the object that holds the file's module-scope signals (`module-state.ts`). */
   readonly stateOwner: string
-  readonly state: readonly DeclIR[]
+  readonly state: readonly StateDecl[]
   readonly functions: readonly FunctionDecl[]
   /** Its stores, models and other plugin items, with the ones it imports. */
   readonly items: readonly ExtModuleItem[]
@@ -52,7 +54,7 @@ export type Held =
   | Callable
   | Holder
   | { readonly kind: 'place'; readonly at: Place }
-  | { readonly kind: 'state'; readonly file: EffectFile; readonly decl: Extract<DeclIR, { kind: 'signal' | 'computed' }> }
+  | { readonly kind: 'state'; readonly file: EffectFile; readonly decl: StateDecl }
   /** Its body is not in the source: a function that came in, or what one answered. */
   | { readonly kind: 'unknown' }
 
@@ -75,7 +77,6 @@ export class Names {
 
   constructor(
     private readonly outer: Names | undefined,
-    /** A scope made later has a higher one. */
     readonly id: number,
     /** The functions whose calls it hangs on: the one it is a call of, and those that made the functions it was given. */
     readonly within: ReadonlySet<object>,
@@ -89,26 +90,26 @@ export class Names {
     this.own.set(name, bound)
   }
 
-  /** `name` can hold `bound` from now on, next to what it held. Gives the scope back when that is new for it. */
-  hold(name: string, bound: Bound): Names | undefined {
+  /** `name` can hold `bound` from now on, next to what it held. Says whether that is new for it. */
+  hold(name: string, bound: Bound): boolean {
     const was = this.own.get(name)
     const now = was === undefined ? bound : eitherOf(was, bound)
     this.own.set(name, now)
 
-    return was !== undefined && now.size > was.size ? this : undefined
+    return was !== undefined && now.size > was.size
   }
 
   /** A later write to a local. */
-  assign(name: string, bound: Bound): Names | undefined {
-    return this.own.has(name) ? this.hold(name, bound) : this.outer?.assign(name, bound)
+  assign(name: string, bound: Bound): boolean {
+    return this.own.has(name) ? this.hold(name, bound) : this.outer?.assign(name, bound) === true
   }
 }
 
 /** Expressions whose value nobody can call. */
-const PLAIN: ReadonlySet<ExprIR['kind']> = new Set(['literal', 'template', 'binary', 'comparison', 'update'])
+const PLAIN: ReadonlySet<ExprIR['kind']> = new Set(['literal', 'template', 'binary', 'comparison', 'unary', 'update'])
 
-/** With more calls than this in one effect, the calls of one function are no longer told apart. */
-const MAX_CALLS = 200
+/** With more scopes than this in one effect, the calls of one function are no longer told apart. */
+const MAX_SCOPES = 200
 
 const NO_CALL: ReadonlySet<object> = new Set()
 
@@ -116,9 +117,8 @@ const NO_CALL: ReadonlySet<object> = new Set()
 export class EffectNames {
   /** The component's own. */
   readonly component: Names
-  /** The id of the newest scope. */
-  newest = 0
-  private readonly ownNames: ReadonlySet<string>
+  /** What the component declares, by name. */
+  readonly own: ReadonlyMap<string, DeclIR>
   private readonly files = new Map<EffectFile, Names>()
   /** By item: the file that declares it. */
   private readonly homes = new Map<unknown, EffectFile>()
@@ -126,34 +126,32 @@ export class EffectNames {
   /** Scopes that are met again: of a block, a call, a store. */
   private readonly scopes = new Map<string, Names>()
   private readonly itemScopes = new Map<ExtModuleItem, readonly MemberEmitScope[]>()
+  /** What the component's constants are handles of. */
+  private readonly itemsByName = new Map<string, ExtModuleItem | undefined>()
   /** By list or object: what was put into it later. */
   private readonly stored = new Map<string, Bound>()
   /** The lists and objects whose parts are being looked up: one can hold a part of itself. */
   private readonly opened = new Set<string>()
-  private calls = 0
+  private made = 0
 
   constructor(
     private readonly c: ComponentIR,
     file: EffectFile,
   ) {
-    this.ownNames = new Set([...c.decls.flatMap((d) => ('name' in d && typeof d.name === 'string' ? [d.name] : [])), ...(c.propsParamName === undefined ? [] : [c.propsParamName])])
+    this.own = byName(c.decls)
     this.component = this.scope(this.namesOfFile(file))
-    const here = (name: string): Bound => this.one({ kind: 'place', at: { expr: { kind: 'identifier', name } } })
+    const here = (name: string): Bound => this.place({ expr: { kind: 'identifier', name } })
     // A prop the component took apart is a plain value, and a function among them has its body somewhere else.
     if (c.propsParamName === undefined) for (const p of c.props) this.component.declare(p.name, UNKNOWN)
     else this.component.declare(c.propsParamName, here(c.propsParamName))
-    for (const d of c.decls) {
-      if (!('name' in d) || typeof d.name !== 'string') continue
-      this.component.declare(d.name, d.kind === 'function' ? this.one(callable(d, this.component)) : here(d.name))
-    }
+    for (const [name, d] of this.own) this.component.declare(name, d.kind === 'function' ? this.one(callable(d, this.component)) : here(name))
     // `const pick = props.big ? a : b` stands for either signal, `const same = count` is the signal itself. Any other value
     // was read when the component was set up, and stays a place of its own.
     for (const d of c.decls) {
       if (d.kind !== 'value') continue
-      const same = isOtherName(d.expr)
-      const bound = same ? this.boundOf(d.expr, this.component) : this.lasting(this.boundOf(d.expr, this.component))
-      const held = [...bound.values()]
-      if (same || held.some((h) => h.kind === 'function' || h.kind === 'holder') || (held.length > 1 && held.some((h) => h.kind !== 'unknown'))) this.component.declare(d.name, bound)
+      const same = unwrap(d.expr).kind === 'identifier'
+      const bound = same ? this.boundOf(d.expr, this.component) : this.valueOf(d.expr, this.component)
+      if (same || [...bound.values()].some((held) => (held.kind === 'place' ? this.isSignal(held.at) : held.kind !== 'unknown'))) this.component.declare(d.name, bound)
     }
   }
 
@@ -184,10 +182,17 @@ export class EffectNames {
     return new Map([[this.keyOf(held), held]])
   }
 
-  private scope(outer: Names | undefined, within = outer?.within ?? NO_CALL): Names {
-    this.newest++
+  /** What stands at a place: an action or method is the function itself. */
+  place(at: Place): Bound {
+    const found = this.declOf(at)
 
-    return new Names(outer, this.newest, within)
+    return this.one(found?.decl.kind === 'function' ? callable(found.decl, found.names) : { kind: 'place', at })
+  }
+
+  private scope(outer: Names | undefined, within = outer?.within ?? NO_CALL): Names {
+    this.made++
+
+    return new Names(outer, this.made, within)
   }
 
   private scopeBy(key: string, make: () => Names): Names {
@@ -210,14 +215,10 @@ export class EffectNames {
    */
   callScope(f: Callable, given: readonly Bound[]): Names {
     const from = [f.names, ...given.flatMap((bound) => [...bound.values()].flatMap((held) => (held.kind === 'function' || held.kind === 'holder' ? [held.names] : [])))]
-    const again = this.calls >= MAX_CALLS || from.some((names) => names.within.has(f.node))
+    const again = this.made >= MAX_SCOPES || from.some((names) => names.within.has(f.node))
     const key = `call ${this.keyOf(f)}${again ? '' : `(${given.map((bound) => [...bound.keys()].join(' ')).join(',')})`}`
 
-    return this.scopeBy(key, () => {
-      this.calls++
-
-      return this.scope(f.names, new Set([f.node, ...from.flatMap((names) => [...names.within])]))
-    })
+    return this.scopeBy(key, () => this.scope(f.names, new Set([f.node, ...from.flatMap((names) => [...names.within])])))
   }
 
   namesOfFile(of: EffectFile): Names {
@@ -227,9 +228,9 @@ export class EffectNames {
     this.files.set(of, names)
     for (const item of of.items) {
       if (item.external !== true) this.homes.set(item.payload, of)
-      names.declare(item.name, this.one({ kind: 'place', at: { expr: { kind: 'identifier', name: item.name }, item } }))
+      names.declare(item.name, this.place({ expr: { kind: 'identifier', name: item.name }, item }))
     }
-    for (const decl of of.state) if (decl.kind === 'signal' || decl.kind === 'computed') names.declare(decl.name, this.one({ kind: 'state', file: of, decl }))
+    for (const decl of of.state) names.declare(decl.name, this.one({ kind: 'state', file: of, decl }))
     for (const [name, home] of of.imported) {
       const bound = this.namesOfFile(home).find(name)
       if (bound !== undefined) names.declare(name, bound)
@@ -249,24 +250,20 @@ export class EffectNames {
       for (const name of scope.leftOut ?? []) names.declare(name, UNKNOWN)
       // Behind a receiver (`self.count()`) a bare name is the file's.
       if (scope.receiver !== undefined) {
-        names.declare(scope.receiver, this.one({ kind: 'place', at }))
+        names.declare(scope.receiver, this.place(at))
 
         return names
       }
-      for (const d of scope.declarations) {
-        if (!('name' in d) || typeof d.name !== 'string') continue
-        names.declare(d.name, d.kind === 'function' ? this.one(callable(d, names)) : this.one({ kind: 'place', at: memberAt(at, d.name) }))
-      }
+      for (const [name, d] of byName(scope.declarations)) names.declare(name, this.one(d.kind === 'function' ? callable(d, names) : { kind: 'place', at: memberAt(at, name) }))
 
       return names
     })
   }
 
-  /** What `e` can stand for when it is given a name: a local, a parameter. */
-  boundOf(e: ExprIR, names: Names): Bound {
+  /** What `e` stands for where it is written. */
+  boundOf(written: ExprIR, names: Names): Bound {
+    const e = unwrap(written)
     switch (e.kind) {
-      case 'paren':
-        return this.boundOf(e.inner, names)
       case 'arrow':
         return this.one({ kind: 'function', node: e, params: e.params.map((name) => ({ name })), body: e.stmts ?? e.body, async: e.async === true, names })
       case 'array':
@@ -277,7 +274,7 @@ export class EffectNames {
       case 'logical':
         return eitherOf(this.boundOf(e.left, names), this.boundOf(e.right, names))
       case 'identifier':
-        return names.find(e.name) ?? (this.ownNames.has(e.name) ? UNKNOWN : this.one({ kind: 'place', at: { expr: e } }))
+        return names.find(e.name) ?? (this.own.has(e.name) || e.name === this.c.propsParamName ? UNKNOWN : this.place({ expr: e }))
       case 'member':
         return this.each(this.boundOf(e.object, names), (held) => this.memberOfHeld(held, e))
       case 'index':
@@ -285,14 +282,28 @@ export class EffectNames {
       case 'call':
         if (e.args.length > 0) return UNKNOWN
 
-        return this.each(this.boundOf(e.callee, names), (held) =>
-          held.kind === 'place' ? this.one({ kind: 'place', at: { ...held.at, expr: held.at.expr === e.callee ? e : { ...e, callee: held.at.expr } } }) : UNKNOWN,
-        )
-      case 'unary':
-        return e.op === 'non-null' ? this.boundOf(e.argument, names) : NOTHING
+        return this.each(this.boundOf(e.callee, names), (held) => (held.kind === 'place' ? this.place({ ...held.at, expr: { ...e, callee: held.at.expr } }) : UNKNOWN))
       default:
         return PLAIN.has(e.kind) ? NOTHING : UNKNOWN
     }
+  }
+
+  /**
+   * What `e` can stand for when it is given a name: a local, a parameter. A value that was read (`props.size`, `node.next`)
+   * leads to no signal and no function of the source, and `node = node.next` would never come to an end.
+   */
+  valueOf(e: ExprIR, names: Names): Bound {
+    return this.each(this.boundOf(e, names), (held) => (held.kind === 'place' && !this.leadsOn(held.at) ? UNKNOWN : this.one(held)))
+  }
+
+  /** `props`, or a store with what is in it: `app`, `useApp().store.n`. */
+  private leadsOn(at: Place): boolean {
+    let root = at.expr
+    let depth = 0
+    for (; root.kind === 'member'; depth++) root = root.object
+    if (root.kind === 'call') root = root.callee
+
+    return root.kind === 'identifier' && depth < 4 && (depth === 0 || this.itemOf(at) !== undefined)
   }
 
   private each(bound: Bound, of: (held: Held) => Bound): Bound {
@@ -301,9 +312,8 @@ export class EffectNames {
 
   private memberOfHeld(held: Held, e: Extract<ExprIR, { kind: 'member' }>): Bound {
     if (held.kind === 'holder' && held.node.kind === 'object') return this.partsOf(held, e.property)
-    if (held.kind !== 'place') return UNKNOWN
 
-    return this.one({ kind: 'place', at: { ...held.at, expr: held.at.expr === e.object ? e : { ...e, object: held.at.expr } } })
+    return held.kind === 'place' ? this.place({ ...held.at, expr: { ...e, object: held.at.expr } }) : UNKNOWN
   }
 
   /** What is in a list or object; `name`: only what is under it. `skip` leaves fields out. */
@@ -316,7 +326,7 @@ export class EffectNames {
     const lists = new Map([[this.keyOf(held), held]])
     for (const [own, { node, names }] of lists) {
       const { values, spreads } = node.kind === 'array' ? inList(node.elements) : inObject(node, name, skip)
-      parts.push(this.stored.get(own) ?? NOTHING, ...values.map((value) => this.lasting(this.boundOf(value, names))))
+      parts.push(this.stored.get(own) ?? NOTHING, ...values.map((value) => this.valueOf(value, names)))
       for (const from of spreads.flatMap((spread) => [...this.boundOf(spread, names).values()])) {
         if (from.kind === 'holder') lists.set(this.keyOf(from), from)
         else parts.push(UNKNOWN)
@@ -332,19 +342,14 @@ export class EffectNames {
     return this.each(bound, (held) => (held.kind === 'holder' ? this.partsOf(held) : UNKNOWN))
   }
 
-  /** `bound` is put into a list or object. Gives the scope of that back when it is new for it. */
-  store(into: Holder, bound: Bound): Names | undefined {
+  /** `bound` is put into a list or object. Says whether that is new for it. */
+  store(into: Holder, bound: Bound): boolean {
     const key = this.keyOf(into)
     const was = this.stored.get(key) ?? NOTHING
-    const now = eitherOf(was, this.lasting(bound))
+    const now = eitherOf(was, bound)
     this.stored.set(key, now)
 
-    return now.size > was.size ? into.names : undefined
-  }
-
-  /** What is left of `bound` in a value that is kept: a signal and a function stay what they are, `props.size` was read. */
-  private lasting(bound: Bound): Bound {
-    return this.each(bound, (held) => (held.kind === 'place' && !this.isSignal(held.at) && this.functionAt(held.at) === undefined ? UNKNOWN : this.one(held)))
+    return now.size > was.size
   }
 
   /** The store, model or other item a place is rooted at, also through the component's `const app = useApp()`. */
@@ -357,11 +362,15 @@ export class EffectNames {
       else return undefined
     }
     const { name } = root
-    const decl = this.c.decls.find((d) => d.kind === 'value' && d.name === name)
-    if (decl?.kind !== 'value') return undefined
+    const decl = this.own.get(name)
+    if (decl?.kind !== 'value' || this.itemsByName.has(name)) return this.itemsByName.get(name)
+    // Before it is looked up: `const app = app.next` is asked for itself.
+    this.itemsByName.set(name, undefined)
     const [held] = this.boundOf(decl.expr, this.component).values()
+    const item = held?.kind === 'place' ? this.itemOf(held.at) : undefined
+    this.itemsByName.set(name, item)
 
-    return held?.kind !== 'place' || held.at.expr === at.expr ? undefined : this.itemOf(held.at)
+    return item
   }
 
   readonly isProp = (at: Place): boolean =>
@@ -369,38 +378,31 @@ export class EffectNames {
 
   /** A signal or computed itself, and no value that was read from one. */
   isSignal(at: Place): boolean {
-    const { expr } = at
-    const decl =
-      expr.kind === 'member' ? this.memberOf({ ...at, expr: expr.object }, expr.property)?.decl : expr.kind === 'identifier' && at.item === undefined ? this.c.decls.find((d) => 'name' in d && d.name === expr.name) : undefined
+    const kind = this.declOf(at)?.decl.kind
 
-    return decl?.kind === 'signal' || decl?.kind === 'computed'
-  }
-
-  /** The action or method a place names. */
-  functionAt(at: Place): Callable | undefined {
-    if (at.expr.kind !== 'member') return undefined
-    const member = this.memberOf({ ...at, expr: at.expr.object }, at.expr.property)
-
-    return member?.decl.kind === 'function' ? callable(member.decl, member.names) : undefined
+    return kind === 'signal' || kind === 'computed'
   }
 
   /** `const pick = choose(…)` in the component: whatever that call gave. */
   holdsUnknown(at: Place): boolean {
-    if (at.item !== undefined || at.expr.kind !== 'identifier') return false
-    const { name } = at.expr
-
-    return this.itemOf(at) === undefined && this.c.decls.some((d) => d.kind === 'value' && d.name === name)
+    return this.declOf(at)?.decl.kind === 'value' && this.itemOf(at) === undefined
   }
 
-  /** What `at.<name>` is in the store or model `at` belongs to. */
-  memberOf(at: Place, name: string): { readonly decl: DeclIR; readonly names: Names } | undefined {
-    const item = this.itemOf(at)
-    if (item === undefined) return undefined
-    const scopes = this.itemScopes.get(item) ?? [...pluginItemScopes(item)]
+  /** What declares the thing a place names: the component, or the store or model it is in. */
+  declOf(at: Place): { readonly decl: DeclIR; readonly names: Names } | undefined {
+    const { expr } = at
+    if (expr.kind === 'identifier') {
+      const decl = at.item === undefined ? this.own.get(expr.name) : undefined
+
+      return decl && { decl, names: this.component }
+    }
+    const item = expr.kind === 'member' ? this.itemOf(at) : undefined
+    if (expr.kind !== 'member' || item === undefined) return undefined
+    const scopes = this.itemScopes.get(item) ?? pluginItemScopes(item)
     this.itemScopes.set(item, scopes)
     for (const scope of scopes) {
-      const decl = scope.declarations.find((d) => 'name' in d && d.name === name)
-      if (decl !== undefined) return { decl, names: this.namesOfItem(item, scope, at) }
+      const decl = byName(scope.declarations).get(expr.property)
+      if (decl !== undefined) return { decl, names: this.namesOfItem(item, scope, { ...at, expr: expr.object }) }
     }
 
     return undefined
@@ -425,6 +427,10 @@ function inObject(node: Extract<ExprIR, { kind: 'object' }>, name: string | unde
   return { values: fields.map((field) => field.value), spreads: name === undefined || fields.length === 0 ? spreads : spreads.slice(fields.at(-1)!.afterSpreads ?? 0) }
 }
 
+function byName(decls: readonly DeclIR[]): ReadonlyMap<string, DeclIR> {
+  return new Map(decls.flatMap((d) => ('name' in d && typeof d.name === 'string' ? [[d.name, d] as const] : [])))
+}
+
 function callable(f: FunctionDecl, names: Names): Callable {
   return { kind: 'function', node: f, params: f.params, body: f.body, async: f.async === true, names }
 }
@@ -436,9 +442,4 @@ export function memberAt(at: Place, property: string): Place {
 /** The name in `actions['save']`. */
 function keyIn({ index }: Extract<ExprIR, { kind: 'index' }>): string | undefined {
   return index.kind === 'literal' && typeof index.value === 'string' ? index.value : undefined
-}
-
-/** `const same = count`: a second name, and no value read when the component was set up. */
-function isOtherName(e: ExprIR): boolean {
-  return e.kind === 'paren' ? isOtherName(e.inner) : e.kind === 'identifier'
 }

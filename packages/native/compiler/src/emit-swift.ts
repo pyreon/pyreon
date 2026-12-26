@@ -22,7 +22,7 @@ import { isDoubleLiteralValue, wholeDoubleLiteral } from './number-literal'
 import { nilOnlyKind, refuseNilIntoUntyped, refuseNilKindDependentRead, strictNilComparison } from './nil-only'
 import { typeofCode, typeofOperandHasEffects, typeofUnknownWarning, typeofWords } from './typeof-lowering'
 import { absentSpelling, asReceiver, hasOptionalChain, interpolandAbsentSpelling, isUntypedTextChild, optionalTextCall } from './optional-text'
-import { callableNames, functionNames, namesDeclared, isModuleState, moduleStateClassName, moduleStateDecls, shadowingNames } from './module-state'
+import { callableNames, functionNames, namesDeclared, isModuleState, moduleStateClassName, moduleStateDecls, shadowingNames, type StateDecl } from './module-state'
 import { type ComponentScopes, resolveComponentScopes } from './scope-resolve'
 import { GESTURE_EVENT_NAMES, GESTURE_EVENTS } from './gesture-events'
 import { CANVAS_SHAPES, isCanvasShape, shapeColorLiteral } from './canvas-shapes'
@@ -2062,7 +2062,7 @@ function swiftEffectRead(r: EffectRead): { readonly code: string; readonly type:
   return { code: code ?? '', type: inferType(r.expr, _activeInferCtx) }
 }
 
-function inferStateType(d: Extract<DeclIR, { kind: 'signal' | 'computed' }>): TypeIR {
+function inferStateType(d: StateDecl): TypeIR {
   if (d.type !== undefined && d.type.kind !== 'unknown') return d.type
   const value = d.kind === 'signal' ? d.initial : d.expr
 
