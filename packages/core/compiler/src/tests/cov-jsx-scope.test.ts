@@ -71,13 +71,10 @@ describe('jsx.ts — signal shadowing by a body-level declaration', () => {
   })
 
   it('a body-level DESTRUCTURING re-declaration IS a shadow (every binding form is)', () => {
-    // `findShadowingNames` used to scan body declarations for `decl.id.type ===
-    // "Identifier"` only, so an object/array pattern re-binding a signal name
-    // kept the auto-call — `const { count } = p` then `{count}` emitted
-    // `count()`, a `TypeError` on whatever `p.count` held. Every binding form a
-    // function introduces now shadows: patterns at any depth, `catch (e)`,
-    // `for (const x of …)` heads, block-nested `let`, function/class
-    // declarations (see `collectFunctionBindings`).
+    // An auto-call of `count` here would be a `TypeError` on whatever `p.count`
+    // holds. Every binding form shadows in its own scope: patterns at any depth,
+    // `catch (e)`, `for (const x of …)` heads, block-nested `let`, function and
+    // class declarations (see `scopeBindingNames`).
     const out = t(`${SIG}function A() { const { count } = p; return <div>{count}</div> }`)
     expect(out).not.toMatch(/count\(\)|_bindText\(count,/)
     // The parameter form of the same destructure shadows too.

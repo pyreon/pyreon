@@ -48,10 +48,13 @@ const __plainSplitProps = (p, keys) => { const r = { ...p }; for (const k of key
 
 /** Strip types, imports and `export`, then run; the program writes its result to `__o.v`. */
 function execute(code: string): unknown {
-  const js = ts.transpileModule(code, {
+  const { outputText: js, diagnostics } = ts.transpileModule(code, {
+    reportDiagnostics: true,
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, jsx: ts.JsxEmit.React, jsxFactory: 'h' },
     fileName: 'c.tsx',
-  }).outputText
+  })
+  // TypeScript repairs a syntax error in what it prints, so ask for it.
+  if (diagnostics?.length) return `threw: ${ts.flattenDiagnosticMessageText(diagnostics[0]!.messageText, ' ')}`
   const body = js.replace(/^import .*$/gm, '').replace(/^export /gm, '')
   const o: { v?: unknown } = {}
   try {
@@ -124,6 +127,14 @@ const SHAPES: Array<[string, number, string]> = [
   ['default reads state', 5, `function Comp({ a = count }) { return a }\n__o.v = Comp({})`],
   ['default reads another prop', 0, `function Comp({ a, b = a }) { return b }\n__o.v = Comp({ a: 'x' })`],
   ['body function of the prop name', 0, `function Comp({ a }) { function a() { return 'fn' } return a() }\n__o.v = Comp({ a: 'given' })`],
+  // `const { a } = props;` is taken out or replaced, and its `;` stays: what follows would continue the line before it
+  ['the rest in the body, with more on its line', 0, `function Comp(props) { const { a, ...rest } = props; return [a, rest.b] }\n__o.v = Comp({ a: 1, b: 2 })`],
+  ['the rest in the body, before a parenthesis', 0, `const seen = []; function Comp(props) { const { a, ...rest } = props;\n(() => seen.push(a))(); return [seen, rest.b] }\n__o.v = Comp({ a: 1, b: 2 })`],
+  ['the rest in the body, before a bracket', 0, `const seen = []; function Comp(props) { const { a, ...rest } = props;\n[a].forEach((x) => seen.push(x)); return [seen, rest.b] }\n__o.v = Comp({ a: 1, b: 2 })`],
+  ['the rest in the body, the semicolon on the next line', 0, `const seen = []; function Comp(props) { const { a, ...rest } = props\n;[a].forEach((x) => seen.push(x)); return [seen, rest.b] }\n__o.v = Comp({ a: 1, b: 2 })`],
+  ['props in the body, between a line without a semicolon and a bracket', 0, `const seen = []; function Comp(props) { seen.push(0)\nconst { a } = props;\n[a].forEach((x) => seen.push(x)); return seen }\n__o.v = Comp({ a: 1 })`],
+  ['props in the body, the semicolon on the next line', 0, `const seen = []; function Comp(props) { seen.push(0)\nconst { a } = props\n;(() => seen.push(a))(); return seen }\n__o.v = Comp({ a: 1 })`],
+  ['props in the body, no semicolons', 0, `const seen = []; function Comp(props) { seen.push(0)\nconst { a, ...rest } = props\nconst { b } = props\nseen.push(a, b, rest.b)\nreturn seen }\n__o.v = Comp({ a: 1, b: 2 })`],
   // state writes through wrappers (#5149)
   ['wrapped state writes', 1, `(count as any) = 2; count! += 3; (count satisfies number)++; [(count as any)] = [count * 2]\n__o.v = count`],
 ]

@@ -7,7 +7,7 @@ import { animatedElement } from '../animated-element'
 import useAnimationEnd from '../useAnimationEnd'
 import { useReducedMotion } from '../useReducedMotion'
 import { consumerRef, mergeRefs } from '../utils'
-import { decoratedProps } from '../live-decoration'
+import { decoratedProps, giveBack, shownRef } from '../live-decoration'
 import type { KineticConfig } from './types'
 
 type CollapseRendererProps = {
@@ -24,6 +24,9 @@ type CollapseRendererProps = {
   callbacks: Partial<TransitionCallbacks>
   children: VNode | VNode[]
 }
+
+/** What the wrapper has as long as it is not open. */
+const CUT_OFF = { overflow: 'hidden' } as const
 
 /**
  * Renders a height-animated collapse. The config.tag becomes the outer
@@ -113,7 +116,7 @@ const CollapseRenderer = ({
         if (currentStage === 'entering') {
           readLive<TransitionCallbacks['onEnter']>(callbacks, 'onEnter')?.()
           wrapper.style.height = 'auto'
-          wrapper.style.overflow = ''
+          giveBack(wrapper, htmlProps, CUT_OFF)
           readLive<TransitionCallbacks['onAfterEnter']>(callbacks, 'onAfterEnter')?.()
           stage.set('entered')
         } else if (currentStage === 'leaving') {
@@ -168,8 +171,7 @@ const CollapseRenderer = ({
       if (stage() === 'entering') {
         if (wrapper) {
           wrapper.style.height = 'auto'
-          wrapper.style.overflow = ''
-          wrapper.style.transition = ''
+          giveBack(wrapper, htmlProps, { ...CUT_OFF, transition: wrapper.style.transition })
         }
         readLive<TransitionCallbacks['onAfterEnter']>(callbacks, 'onAfterEnter')?.()
         stage.set('entered')
@@ -191,7 +193,7 @@ const CollapseRenderer = ({
   // Merged into the user's style by `decoratedProps` below, which keeps that
   // style live (#5197).
   const collapseStyle = {
-    ...(stage() !== 'entered' ? { overflow: 'hidden' } : {}),
+    ...(stage() === 'entered' ? {} : CUT_OFF),
     ...(stage() === 'hidden'
       ? { height: '0px' }
       : stage() === 'entered'
@@ -244,6 +246,8 @@ const CollapseRenderer = ({
   //
   // The internal ref winning would drop the consumer's own `ref`, so it is
   // merged in — `wrapperRef` stays an OBJECT for `useAnimationEnd`.
+  const refs = mergeRefs<HTMLElement>(wrapperRef, consumerRef<HTMLElement>(htmlProps))
+
   return h(
     config.tag,
     mergeProps(
@@ -251,7 +255,7 @@ const CollapseRenderer = ({
       decoratedProps(
         htmlProps,
         { style: collapseStyle },
-        mergeRefs<HTMLElement>(wrapperRef, consumerRef<HTMLElement>(htmlProps)),
+        wasInitiallyShown ? shownRef(htmlProps, { style: CUT_OFF }, refs) : refs,
       ),
     ),
     innerContent,

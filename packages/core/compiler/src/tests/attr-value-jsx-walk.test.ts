@@ -179,6 +179,24 @@ describe('JSX in an attribute value is walked, not sliced (#4797)', () => {
   })
 })
 
+describe('a render callback in parentheses or with a type', () => {
+  const CALLBACK = '(row) => <i>{row.name}</i>'
+  const PLACES: Record<string, (callback: string) => string> = {
+    'child of a component': (f) => `<For each={items} by={(x) => x}>{${f}}</For>`,
+    'child of an element': (f) => `<p>{${f}}</p>`,
+    attribute: (f) => `<Slot cell={${f}} />`,
+    'property of a spread object': (f) => `<Slot {...{ cell: ${f} }} />`,
+  }
+
+  it.each(Object.entries(PLACES))('%s: its parameter is an item, not the props of a component', (_, place) => {
+    for (const written of [CALLBACK, `(${CALLBACK})`, `((${CALLBACK}) as Cell)`, '(function (row) { return <i>{row.name}</i> })']) {
+      const js = t(place(written))
+      expect(js, written).not.toContain('_bindProp(row')
+      if (nativeTransform) expect(nativeTransform(app(place(written)), 'a.tsx', false, null).code, written).toBe(js)
+    }
+  })
+})
+
 describe.runIf(nativeTransform !== null)('JSX in an attribute value: the native backend is byte-identical', () => {
   for (const [name, { jsx }] of Object.entries(SHAPES)) {
     it(name, () => {

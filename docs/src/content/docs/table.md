@@ -267,11 +267,11 @@ const columns = columnHelper.columns([
 
 `cell` can be a function that returns JSX. It gets the value as `info.getValue()` and your row object as `info.row.original`. `flexRenderCell` runs it again when the data of the row changes, so the cell always shows the current row.
 
-After such a change the elements of the cell are new. If a cell contains an input, write the typed text to the row when the input fires `change`, not on every key, so that the input keeps the focus while someone types.
+After such a change the elements of the cell are new. If a cell contains an input, write the typed text to the row when the input fires `change`, not on every key, so that the input keeps the focus while someone types. New data in other rows does not touch the cell.
 
 ### Custom Header Renderers
 
-`header` can be a function too. If a header contains a button or an input of yours, call `flexRender` once, before the JSX of the header cell:
+`header` can be a function too, for example with a button or an input:
 
 ```tsx
 const columns = columnHelper.columns([
@@ -287,16 +287,13 @@ const columns = columnHelper.columns([
 const HeaderRow = () => (
   <tr>
     <For each={table.getFlatHeaders()} by={(header) => header.id}>
-      {(header) => {
-        const content = flexRender(header.column.columnDef.header, header.getContext())
-        return <th scope="col">{content}</th>
-      }}
+      {(header) => <th scope="col">{flexRender(header.column.columnDef.header, header.getContext())}</th>}
     </For>
   </tr>
 )
 ```
 
-The arrow still follows the sorting, because the JSX in the header reads it. If you write `<th>{flexRender(…)}</th>` instead, the button is built again when `useTable` gets new options, for example new `data`, and it loses the focus. For a header that is only text both ways are fine.
+The arrow follows the sorting, because the JSX in the header reads it. The button stays the same element, also when `useTable` gets new `data`, so it keeps the focus.
 
 ### Using Plain Column Definitions
 
@@ -896,7 +893,29 @@ const table = useTable(() => ({
 
 Open a group with the same button as [above](#row-expanding). In a group row, `row.original` is the first row of the group. To change the grouping later, call `table.setGrouping(['department'])`.
 
-`flexRenderCell` renders the `cell` function for group rows too, and `getValue()` is the sum there. It does not use `aggregatedCell`: ask `row.getIsGrouped()` in `cell` if a group row needs another look.
+`flexRenderCell` renders each cell with the function for it:
+
+| Cell | Function |
+| --- | --- |
+| A total in a group row | `aggregatedCell`. Without one, the value as text |
+| The column you group by, in the group row | `cell` |
+| The column you group by, in the rows of the group | none, the cell is empty |
+| Every other cell | `cell` |
+
+So a column that formats its values needs the format for the total too:
+
+```tsx
+const money = (value: number) => `$${value.toLocaleString('en')}`
+
+const columns = columnHelper.columns([
+  columnHelper.accessor('salary', {
+    header: 'Salary',
+    aggregationFn: 'sum',
+    cell: (info) => money(info.getValue()),
+    aggregatedCell: (info) => <strong>{money(info.getValue())}</strong>,
+  }),
+])
+```
 
 ## Combining Features
 
@@ -1348,9 +1367,10 @@ The other parts work the same way:
 A row is built once for each row id, and a cell once for each cell id. After that:
 
 - **Sorting** moves the rows. The cells stay as they are.
-- **An edit** renders the cells of the rows whose object changed.
-- **Rows that come, go or change places because of new data, a filter, another page or an opened row** render the cells of all shown rows again.
+- **An edit** renders the cells of the rows whose object changed. A new object counts as a change, even with the same values in it.
+- **Rows that come, go or change places because of new data, a filter, another page or an opened row** leave the cells of the other rows alone. A cell that shows `row.index`, `row.getDisplayIndex()` or the number of rows follows them. The default row id is the position in `data`, so pass `getRowId` if rows can come in the middle.
 - **Hiding, moving or pinning a column** adds, removes or moves cells.
+- **A group row** is rendered again when the rows in it or the places of rows change.
 
 Two functions make this work in the row:
 
@@ -1494,7 +1514,7 @@ function flexRenderCell<TFeatures extends TableFeatures, TData extends RowData>(
 ): unknown
 ```
 
-Renders the current content of a cell and updates it when the data of its row changes. Returns `null` for a row that is not shown, for example because a filter hides it.
+Renders the current content of a cell and updates it when the data of its row changes. It takes `aggregatedCell` for a total and leaves the grouped column empty in the rows of a group, see [Row Grouping](#row-grouping). Returns `null` for a row that is not shown, for example because a filter hides it.
 
 ### `visibleCells(table, rowId)`
 

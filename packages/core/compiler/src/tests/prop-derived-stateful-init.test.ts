@@ -16,8 +16,9 @@
  * an `await` / `yield` is never inlined — the const keeps the value it captured
  * at setup. "Anywhere" includes the body of a function the evaluation can
  * invoke (a call / `new` callee or argument); a function that is only created
- * (the initializer itself, an object-literal method) runs nothing. An
- * unrecognised call (`cx(props.x)`) stays inlined, as before.
+ * (an object-literal method) runs nothing. An unrecognised call
+ * (`cx(props.x)`) stays inlined. A const that IS a function is not copied: it
+ * reads the props when it is called.
  *
  * Where: an inlinable const is inlined on EVERY element path — template
  * element, component prop and child, handlers / `ref` / render props on a
@@ -78,7 +79,6 @@ const PURE: Record<string, string> = {
   'member read': 'props.x',
   'binary': 'props.x + "-d"',
   'unknown call': 'cx(props.x)',
-  'function initializer (only created)': '() => signal(props.x)',
   'object-literal method (only created)': '{ on: () => signal(0), v: props.x }',
   'tagged template': 'tag`${props.x}`',
   'sequence': '(0, props.x)',
@@ -86,6 +86,13 @@ const PURE: Record<string, string> = {
   'value constructor (Date)': 'new Date(props.ts)',
   'value constructor (Intl.*)': 'new Intl.NumberFormat(props.locale)',
   'value constructor inside an invoked callback': 'props.points.map((p) => new Date(p.week).getTime())',
+}
+
+/** A function reads the props when it is called: it stays one function. */
+const FUNCTIONS: Record<string, string> = {
+  'arrow function': '() => signal(props.x)',
+  'function expression': 'function () { return props.x }',
+  'arrow function with a type': '(() => props.x) as () => string',
 }
 
 const SITES: Record<string, string> = {
@@ -130,6 +137,7 @@ for (const ssr of [false, true]) {
   describe(`prop-derived initializers × use sites (${ssr ? 'SSR' : 'client'})`, () => {
     for (const [group, shapes, expectInlined] of [
       ['stateful — kept', STATEFUL, false],
+      ['function — kept', FUNCTIONS, false],
       ['pure — inlined', PURE, true],
     ] as const) {
       describe(group, () => {

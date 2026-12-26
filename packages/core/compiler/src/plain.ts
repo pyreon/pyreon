@@ -1531,8 +1531,9 @@ function plainPass(
           const setup = declarePropsPattern(simple, fnInfo.propsVar, d.id.start, names, [])
           // A `for` head has room for the declaration alone.
           const text = inForHead ? (setup[0] ?? '') : setup.join('; ')
-          if (text === '') ms.remove(stmt.start, stmt.end)
-          else ms.overwrite(stmt.start, stmt.end, code[stmt.end - 1] === ';' ? `${text};` : text)
+          // Up to the declaration, so that the statement keeps its own `;`: the next line may start with `(` or `[`.
+          if (text === '') ms.remove(stmt.start, d.end)
+          else ms.overwrite(stmt.start, d.end, text)
           continue
         } else {
           warn(

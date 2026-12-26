@@ -129,7 +129,7 @@ dispose()
 hydrateRoot(container: Element | ShadowRoot, root: VNodeChild): () => void
 ```
 
-Hydrate server-rendered HTML. Walks the existing DOM and attaches reactive bindings without recreating elements. Expects the DOM to match the VNode tree structure — mismatches emit dev-mode warnings. Returns an unmount function. NOTE the argument order is `(container, root)` — the CONTAINER comes first, which is the REVERSE of `mount(root, container)`.
+Hydrate server-rendered HTML. Walks the existing DOM and attaches reactive bindings without recreating elements. Where the server HTML differs from what the client renders, hydration corrects it: what fits stays, what is missing is created, what is left over is removed, and dev mode warns. Returns an unmount function. NOTE the argument order is `(container, root)` — the CONTAINER comes first, which is the REVERSE of `mount(root, container)`.
 
 **Example**
 
@@ -143,6 +143,7 @@ hydrateRoot(document.getElementById("app")!, <App />)
 **Common mistakes**
 
 - Passing arguments in `mount` order — `hydrateRoot(container, root)` takes the container FIRST (opposite of `mount(root, container)`)
+- Filling an element from a script before hydration — an element the client renders without children is emptied. Fill it in a `ref`, or in the `onMount` of the component that renders it, or give it `dangerouslySetInnerHTML={{ __html: "" }}` so that hydration keeps what it holds
 
 **See also:** `mount` · `@pyreon/runtime-server`
 
@@ -403,7 +404,7 @@ mount(h("input", { value: 150, type: "range", max: 200 }), document.body) // sho
 trackSelectOptions(): void
 ```
 
-Let a `<select value>` wait for its option. Setting the value selects an option only if it exists at that moment, so a list that loads after the mount would leave the first option selected. With this on, the select takes the value once the option arrives, unless the user has picked one before. The compiler emits the call for a module with a `<select value>` or a `<select {...spread}>`; call it yourself, once when the app starts, only when you build selects with `h()` or a compat package.
+Let a `<select value>` wait for its option. Setting the value selects an option only if it exists at that moment, so a list that loads after the mount would leave the first option selected. With this on, the select takes the value once the option arrives, unless the user has picked one before. It also gives the option of the first value the `selected` attribute, as the server does, so `form.reset()` goes back to it. The compiler emits the call for a module with a `<select value>` or a `<select {...spread}>`; call it yourself, once when the app starts, only when you build selects with `h()` or a compat package.
 
 **Example**
 

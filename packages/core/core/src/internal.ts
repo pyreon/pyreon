@@ -49,7 +49,15 @@ export {
   setContextStackProvider,
 } from './context'
 export { _loadOutsideRequest } from './load-outside-request'
-export { type PortalHost, PortalSymbol, type PortalVNodeProps, type PortalWrapper, PortalWrapperContext } from './portal'
+export {
+  type PortalHost,
+  type PortalListener,
+  PortalListenerContext,
+  PortalSymbol,
+  type PortalVNodeProps,
+  type PortalWrapper,
+  PortalWrapperContext,
+} from './portal'
 export { _copyProp, _liveAttr, _mergePropsExcept, _mergePropsOmit, _pickProps, REACTIVE_PROP } from './props'
 export { _createVNode } from './h'
 export { _entered, _notCounted, _placeCount } from './place-count'

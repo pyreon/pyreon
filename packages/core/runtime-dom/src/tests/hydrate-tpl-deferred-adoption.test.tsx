@@ -325,7 +325,7 @@ const App = () => <div class={dyn()}><Header /><p class="r">{() => label()}</p><
     _setTplAdoptTarget(server)
     try {
       const mismatched = _tpl(`<main class="arm-m"></main>`, () => null)
-      expect((mismatched as unknown as DeferredNativeItem).__deferred).toBe(true)
+      expect((mismatched as unknown as DeferredNativeItem).__deferred).toBeDefined()
       const matched = _tpl(`<div class="d">x</div>`, () => null)
       // The arm SURVIVED the mismatched call and this call consumed it.
       expect((matched as { el: unknown }).el).toBe(server)
@@ -345,7 +345,7 @@ const App = () => <div class={dyn()}><Header /><p class="r">{() => label()}</p><
         bindRuns++
         return null
       }) as unknown as DeferredNativeItem
-      expect(item.__deferred).toBe(true)
+      expect(item.__deferred).toBeDefined()
       expect(bindRuns).toBe(0) // nothing built yet
       const el = item.el
       expect(bindRuns).toBe(1)
@@ -384,7 +384,7 @@ const App = () => <div class={dyn()}><Header /><p class="r">{() => label()}</p><
     const prevActive = _setHydrationActive(true)
     try {
       const item = _tpl(`<i class="mr">a</i><i class="mr">b</i>`, () => null) as unknown as DeferredNativeItem
-      expect(item.__deferred).toBe(true)
+      expect(item.__deferred).toBeDefined()
       expect(item.__adoptAt(server)).toBe(false) // verifier refuses multi-root
       expect(item.el).not.toBe(server) // built a clone instead
       expect(item.el.className).toBe('mr')

@@ -667,3 +667,35 @@ export function createComputed<T>(
   _ownerScope()?.add({ dispose: read.dispose }, true)
   return read as unknown as Computed<T>
 }
+
+/** An object that comes back may have changed inside, so it is never the same. */
+function isSamePrimitive(prev: unknown, next: unknown): boolean {
+  return Object.is(prev, next) && typeof next !== 'object' && typeof next !== 'function'
+}
+
+/**
+ * A `const` made from props that the compiler evaluates once per change, for
+ * all rows that read it. The first evaluation runs here: what it throws is
+ * thrown where the `const` stands, as in plain code.
+ */
+export function _propConst<T>(fn: () => T): Computed<T> {
+  let thrown: { error: unknown } | undefined
+  let run = (): T => {
+    try {
+      return fn()
+    } catch (error) {
+      thrown = { error }
+
+      return undefined as T
+    }
+  }
+  const read = createComputed(() => run(), isSamePrimitive, false)
+  read()
+  if (thrown !== undefined) {
+    read.dispose()
+    throw thrown.error
+  }
+  run = fn
+
+  return read
+}

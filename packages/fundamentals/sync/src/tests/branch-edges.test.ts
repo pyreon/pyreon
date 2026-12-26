@@ -44,7 +44,7 @@ describe('connectViaWebSocket — reconnect defaults to true when omitted', () =
     const WsClient = (await import('ws')).WebSocket
     const WSImpl = WsClient as unknown as new (url: string) => WebSocket
     let server: SyncServer | undefined
-    server = await createSyncServer({ port: 0 })
+    server = await createSyncServer({ port: 0, authorize: 'everyone' })
     const a = createYjsDoc()
     // No `reconnect` key → `options.reconnect ?? true` right arm.
     const t = connectViaWebSocket(a, `ws://127.0.0.1:${server.port}/cov`, { WebSocketImpl: WSImpl })

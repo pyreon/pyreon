@@ -55,6 +55,7 @@ import {
 import { _handleSsrRequest } from './dev-ssr'
 import { _isTruthyEnv } from './env'
 import { clientCommonjs } from './client-commonjs'
+import { linkedSource, linkedSourcePlugin, mayHaveModuleUrl } from './linked-source'
 import { type CompatPackages, compatPackages, requireToImport } from './compat-libraries'
 import { compatAttributeEdits, foldNodeEnvProduction } from './ast-rewrite'
 import {
@@ -503,8 +504,8 @@ export interface PyreonLpihOptions {
  * Scan the consumer's package.json for `@pyreon/*` deps. Result is the
  * list of names to exclude from Vite's deps optimizer (avoids
  * `.vite/deps/@pyreon_*.js: File does not exist` runtime errors caused
- * by esbuild trying to pre-bundle TypeScript source files exposed via
- * the `bun` resolve condition).
+ * by esbuild trying to pre-bundle the TypeScript source files that a
+ * linked package exposes, see `linked-source.ts`).
  *
  * Reads dependencies + devDependencies + peerDependencies. Best-effort:
  * missing/malformed package.json returns an empty list so a typo in
@@ -615,6 +616,9 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
   let ssrTemplateAuto: boolean | undefined // undefined until first SSR probe
   let ssrTemplateAutoWarned = false
 
+  // A package linked from a workspace is read from its source.
+  const linked = linkedSource()
+
   // ── Compiled-validator emission config (opt-in, build-only) ───────────────
   const compileValidatorsEnabled = options?.compileValidators === true
 
@@ -724,8 +728,8 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
   const isAppScript = createAppScriptFilter(sourceRoot)
   // `include`/`exclude` — see the option docs. The default `exclude` keeps
   // third-party `node_modules` out of the transform while letting the
-  // `@pyreon/*` packages (resolved via the `bun` condition to their `.tsx`
-  // source in a workspace) through.
+  // `@pyreon/*` packages (read from their `.tsx` source when linked from a
+  // workspace) through.
   // A user `include` is the whole allowlist (a module listed there is opted
   // in deliberately, node_modules or not); the node_modules default applies
   // only when no `include` was given.
@@ -793,7 +797,9 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
     // package's `browser` build: see `./server-condition`.
     configEnvironment(name, config, env) {
       const server = serverConditionFor(name, config, env)
-      if (name !== 'ssr' || !compatServer || isBuild) return server
+      if (isBuild) return server
+      const prebundle = linked.prebundle(() => _devServer?.environments[name])
+      if (name !== 'ssr' || !compatServer) return { ...server, optimizeDeps: { rolldownOptions: { plugins: [prebundle] } } }
       // Here the export conditions are known, the app's own ones too.
       const conditions = [...(config.resolve?.conditions ?? []), ...(server?.resolve?.conditions ?? [])]
 
@@ -802,7 +808,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
         optimizeDeps: {
           include: compatServer.commonjs(conditions),
           exclude: Object.keys(COMPAT_ALIASES[compat!]),
-          rolldownOptions: { plugins: [requireToImport(compat!)] },
+          rolldownOptions: { plugins: [prebundle, requireToImport(compat!)] },
         },
       }
     },
@@ -839,10 +845,9 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
       compatServer = compat ? compatPackages(compat, projectRoot) : undefined
       // Auto-detect `@pyreon/*` deps in the consumer's package.json and add
       // them to optimizeDeps.exclude. Vite's deps optimizer pre-bundles
-      // node_modules deps via esbuild, but the plugin's `bun` resolve
-      // condition redirects every `@pyreon/*` import to source `.ts(x)`
-      // files. Esbuild's pre-bundler can't process raw TS source from a
-      // published package and silently produces broken bundles in
+      // node_modules deps via esbuild, but a linked `@pyreon/*` package is
+      // read from its source `.ts(x)` files (`linked-source.ts`). Esbuild's
+      // pre-bundler can't process those and silently produces broken bundles in
       // `.vite/deps/`, surfacing as `File does not exist at
       // .../node_modules/.vite/deps/@pyreon_styler.js` errors at runtime.
       // Excluding them sidesteps the optimizer entirely — they're resolved
@@ -889,26 +894,26 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
       const jsxSource = '@pyreon/core'
 
       return {
-        // Use "bun" condition for workspace resolution — source .ts/.tsx files
-        // for HMR, fast refresh, and type-safe imports. `dedupe` forces every
-        // @pyreon/* import to resolve to ONE copy across the module graph.
+        // `dedupe` forces every @pyreon/* import to resolve to ONE copy
+        // across the module graph.
         //
         // Vite's own client conditions (`module`, `browser`,
-        // `development|production`) are kept: setting `resolve.conditions`
-        // REPLACES Vite's default, so `['bun']` alone made every client
-        // bundle resolve a package's server build (its `import` target)
-        // instead of its `browser` one, e.g. `@pyreon/query`'s server request
-        // scoping (#5019). This is the client environment only; SSR keeps
-        // Vite's server conditions, which never include `browser`.
+        // `development|production`) are spelled out: a config that sets
+        // `resolve.conditions` REPLACES them, so `['bun']` alone made every
+        // client bundle resolve a package's server build (its `import`
+        // target) instead of its `browser` one, e.g. `@pyreon/query`'s server
+        // request scoping (#5019). This is the client environment only; SSR
+        // keeps Vite's server conditions, which never include `browser`.
+        // `bun` is no condition here: see `./linked-source`.
         resolve: {
-          conditions: ['bun', ...defaultClientConditions],
+          conditions: [...defaultClientConditions],
           ...(dedupeList.length > 0 ? { dedupe: dedupeList } : {}),
         },
         // Force every `@pyreon/*` package through Vite's transform pipeline
         // for SSR. Without this, Vite externalizes some `@pyreon/*` packages
         // (loads via Node's `import()`) while transforming others — producing
         // TWO module instances of `@pyreon/core` (one at `lib/index.js`, one
-        // at `src/index.ts` via the `bun` condition). The two instances have
+        // at `src/index.ts` of a linked package). The two instances have
         // SEPARATE `_current` lifecycle state, so `runWithHooks` sets
         // `_current` on instance A while `provide()` reads `_current` from
         // instance B → null → `provide() outside setup` warning storm.
@@ -930,6 +935,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
         ssr: {
           noExternal: [/@pyreon\//, /^@atlaskit\/pragmatic-drag-and-drop/, ...(compatServer?.noExternal ?? [])],
         },
+        worker: { plugins: () => [linkedSourcePlugin(linked)] },
         optimizeDeps: {
           exclude: optimizeDepsExclude,
           include: clientCommonjs(projectRoot),
@@ -957,6 +963,8 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
 
     // ── Pre-scan all source files for signal exports ──────────────────────
     async buildStart() {
+      // Vite looks for a kept pre-bundle after this hook.
+      if (_devServer) await Promise.all(Object.values(_devServer.environments).map(linked.checkPrebundle))
       // Pre-scan all source files for signal exports so the registry
       // is complete before any transforms run. This solves the build
       // ordering problem where component.tsx is transformed before
@@ -1003,8 +1011,10 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
     // existing transform-time `recordSignalExports` /
     // `recordIslands` calls — they re-populate the registry
     // every time a file's `transform` hook fires, overwriting any
-    // stale entry. So watchChange only needs to handle `'delete'`.
+    // stale entry. So for these caches watchChange only needs to handle
+    // `'delete'`. What a linked package gives depends on every file.
     watchChange(id: string, change: { event: 'create' | 'update' | 'delete' }) {
+      linked.forget()
       if (change.event !== 'delete') return
 
       // Leak-class C diagnostic — emit per handled delete event. Bounded
@@ -1060,7 +1070,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
     },
 
     // ── Virtual module + compat alias resolution ─────────────────────────────
-    async resolveId(id, importer) {
+    async resolveId(id, importer, how) {
       if (id === HMR_RUNTIME_IMPORT) return HMR_RUNTIME_ID
       if (id === ISLANDS_REGISTRY_IMPORT) return ISLANDS_REGISTRY_ID
       if (id === DEV_ERROR_PRINTER_IMPORT) return DEV_ERROR_PRINTER_ID
@@ -1098,9 +1108,8 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
       // Vite 500s the virtual module with "Failed to resolve import
       // @pyreon/compiler/diagnose" in any app that doesn't declare the compiler.
       if (importer === DEV_ERROR_PRINTER_ID && id === '@pyreon/compiler/diagnose') {
-        const resolved = await this.resolve(id, fileURLToPath(import.meta.url), {
-          skipSelf: true,
-        })
+        const self = fileURLToPath(import.meta.url)
+        const resolved = (await linked.resolve(this, id, self)) ?? (await this.resolve(id, self, { skipSelf: true }))
 
         return resolved?.id
       }
@@ -1108,8 +1117,8 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
       // `@pyreon/core/jsx-runtime` resolves to the compat package only for
       // user code — never for `@pyreon/*` framework files (zero, router,
       // runtime-dom, etc.). Without this importer guard, every JSX file in
-      // the build (including framework internals resolved via the `bun`
-      // workspace condition) would get redirected to a compat runtime that
+      // the build (including the source of linked framework packages)
+      // would get redirected to a compat runtime that
       // doesn't match the framework's JSX shape. Caught by `cpa-smoke-app-*-compat`.
       if (
         compat &&
@@ -1117,7 +1126,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
         importer &&
         _isPyreonWorkspaceFile(importer, pyreonWorkspaceDirCache)
       ) {
-        return // let Vite resolve to the real `@pyreon/core/jsx-runtime`
+        return linked.resolve(this, id, importer, how) // the real `@pyreon/core/jsx-runtime`
       }
 
       const target = _getCompatTarget(compat, id)
@@ -1127,12 +1136,10 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
           this.warn(_unaliasedImportWarning(compat, id))
         }
 
-        return
+        return linked.resolve(this, id, importer, how)
       }
 
-      // Vite 8 resolves the "bun" condition natively via resolve.conditions.
-      // Delegate to Vite's resolver instead of manual package.json parsing.
-      const resolved = await this.resolve(target, importer, { skipSelf: true })
+      const resolved = (await linked.resolve(this, target, importer, how)) ?? (await this.resolve(target, importer, { skipSelf: true }))
 
       return resolved?.id
     },
@@ -1227,6 +1234,12 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
           const mod = _devServer.moduleGraph.getModuleById(ISLANDS_REGISTRY_ID)
           if (mod) _devServer.moduleGraph.invalidateModule(mod)
         }
+      }
+      // ── The files of linked packages in `new URL('…', import.meta.url)` ──
+      if ((isScript || isJsx) && mayHaveModuleUrl(code)) {
+        chain.edit(await linked.urls(this.environment, syntax))
+        code = chain.code
+        syntax = syntax.withCode(code)
       }
       // What an exit without further passes hands back.
       const output = (): { code: string; map: SourceMapLike | null } | undefined =>

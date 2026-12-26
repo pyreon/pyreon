@@ -1,3 +1,4 @@
+import { effect } from '@pyreon/reactivity'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 let mountCallbacks: Array<() => unknown> = []
@@ -37,6 +38,16 @@ describe('useWindowScroll', () => {
     setScroll(12, 34)
     const { position } = useWindowScroll()
     expect(position()).toEqual({ x: 12, y: 34 })
+  })
+
+  it('has nothing new to tell at the top of the page', () => {
+    const { position } = useWindowScroll()
+    const seen: unknown[] = []
+    const { dispose } = effect(() => void seen.push(position()))
+    mountCallbacks.forEach((cb) => cb())
+    window.dispatchEvent(new Event('scroll'))
+    dispose()
+    expect(seen).toEqual([{ x: 0, y: 0 }])
   })
 
   it('updates on scroll (passive listener) after mount', () => {

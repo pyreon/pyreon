@@ -2593,14 +2593,12 @@ impl<'a> P<'a> {
                                     if in_for_head {
                                         setup.truncate(1);
                                     }
-                                    let mut text = setup.join("; ");
+                                    let text = setup.join("; ");
+                                    // Up to the declaration, so that the statement keeps its own `;` (mirror of JS).
                                     if text.is_empty() {
-                                        self.ms.remove(stmt.span.start, stmt.span.end);
+                                        self.ms.remove(stmt.span.start, d.span.end);
                                     } else {
-                                        if self.slice(stmt.span.start, stmt.span.end).ends_with(';') {
-                                            text.push(';');
-                                        }
-                                        self.ms.overwrite(stmt.span.start, stmt.span.end, text);
+                                        self.ms.overwrite(stmt.span.start, d.span.end, text);
                                     }
                                     continue;
                                 }

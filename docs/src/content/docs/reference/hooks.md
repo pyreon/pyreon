@@ -146,7 +146,7 @@ const idle = useIdle({ timeoutMs: 30_000 })               // Signal<boolean> —
 | [`useColorScheme`](#usecolorscheme-hook) | hook | Reactive OS color-scheme accessor — `computed` over `(prefers-color-scheme: dark)` (wraps `useMediaQuery`). |
 | [`useSizeClass`](#usesizeclass-hook) | hook | Reactive size-class accessor — `computed` over `(min-width: 600px)` (wraps `useMediaQuery`), mapping wide → `'regular'`,… |
 | [`useReducedMotion`](#usereducedmotion-hook) | hook | Reactive accessor for `(prefers-reduced-motion: reduce)` (a thin `useMediaQuery` wrapper). |
-| [`useOnline`](#useonline-hook) | hook | Reactive network status accessor — seeded from `navigator.onLine` (or `true` on the server), updated by… |
+| [`useOnline`](#useonline-hook) | hook | Reactive network status accessor — seeded from `navigator.onLine` (`true` on the server), updated by `online`/`offline`… |
 | [`useDeviceInfo`](#usedeviceinfo-hook) | hook | Describe the device — platform branching, real screen geometry, device context for analytics. |
 | [`useSafeArea`](#usesafearea-hook) | hook | The safe-area insets of the current display — notch / Dynamic Island, home indicator, gesture bar, rounded corners. |
 | [`useSpeech`](#usespeech-hook) | hook | Speak text aloud — `speechSynthesis` on the web, `AVSpeechSynthesizer` on iOS, `TextToSpeech` on Android. |
@@ -310,10 +310,10 @@ useClickOutside(() => panelRef(), () => setOpen(false))
 ### `useElementSize` `hook`
 
 ```ts
-(ref: () => HTMLElement | null) => Signal<{ width: number; height: number }>
+(getEl: () => HTMLElement | null, options?: { box?: 'content-box' | 'border-box' }) => () => { width: number; height: number }
 ```
 
-Reactive element size via `ResizeObserver`. Returns `Signal<{ width, height }>` that updates whenever the observed element resizes. SSR-safe (returns `{ width: 0, height: 0 }` until mount).
+Reactive element size via `ResizeObserver`. Returns an accessor that updates whenever the observed element resizes. It gives the CONTENT box, the room for the children without padding and border, from the first value on; `box: "border-box"` gives the whole element. `{ width: 0, height: 0 }` on the server and until the observer reports for the first time, which is before the browser paints the element.
 
 **Example**
 
@@ -321,6 +321,11 @@ Reactive element size via `ResizeObserver`. Returns `Signal<{ width, height }>` 
 const size = useElementSize(() => boxRef())
 effect(() => console.log('Box is', size().width, 'x', size().height))
 ```
+
+**Common mistakes**
+
+- Reading the size in `onMount` and expecting a number — the observer has not reported yet, so it is 0 × 0. Read it in JSX or in an effect, which run again when the size is there
+- Using the default for something that contains the whole element (a clip, a placeholder of the same size) — padding and border are missing from the content box; pass `{ box: "border-box" }`
 
 **See also:** `useWindowResize`
 
@@ -360,10 +365,10 @@ useFocusTrap(() => modalRef())
 ### `useInertOthers` `hook`
 
 ```ts
-(getEl: () => HTMLElement | null, options?: { enabled?: boolean | (() => boolean) } | boolean | (() => boolean)) => void
+(getEl: () => HTMLElement | null, options?: { enabled?: boolean | (() => boolean); keep?: string } | boolean | (() => boolean)) => void
 ```
 
-Apply the native `inert` attribute to everything OUTSIDE the element returned by `getEl()` — each ancestor level's sibling subtrees, from the element up to `document.body`. `aria-modal="true"` only TELLS assistive tech the background is inert; this makes it TRUE: the background becomes unfocusable, unclickable, and hidden from the accessibility tree for screen readers AND sighted keyboard users. Cleanup restores EXACTLY the prior state (an element that was already `inert` stays inert), and stacked overlays share a per-element refcount so an inner overlay's cleanup never un-inerts what the outer still needs. Application follows `getEl()` reactively — pass a signal-backed getter and it applies on mount, releases on unmount (ref → null), re-applies on identity change; `enabled` additionally arms/disarms without unmounting. `script`/`style`/`template`/`link`/`meta` and live regions (`[aria-live]`, `[data-live-announcer]`) are skipped so screen-reader announcements keep working while the overlay is open. Siblings mounted AFTER application (a toast portaled to body) are not retroactively inert-ed. SSR-safe, self-cleaning.
+Apply the native `inert` attribute to everything OUTSIDE the element returned by `getEl()` — each ancestor level's sibling subtrees, from the element up to `document.body`. `aria-modal="true"` only TELLS assistive tech the background is inert; this makes it TRUE: the background becomes unfocusable, unclickable, and hidden from the accessibility tree for screen readers AND sighted keyboard users. It FOLLOWS THE PAGE: an element that is added while the panel is open is disabled too. Three things stay active wherever they are: LIVE REGIONS (`aria-live` other than `off`, `role="alert"` / `"status"` / `"log"`, `<output>`, `[data-live-announcer]`), so a toast is announced and can be closed, PORTALS OF THE PANEL, those opened by a component below the one that calls the hook (the menu of a select in the dialog), and what the CSS selector `keep` names (the popup of a date picker that adds itself to `body`). Of several open panels the one opened last is usable, and the one before it when that closes. Cleanup restores EXACTLY the prior state (an element that was already `inert` stays inert). Application follows `getEl()` reactively — pass a signal-backed getter and it applies on mount, releases on unmount (ref → null), re-applies on identity change; `enabled` additionally arms/disarms without unmounting. SSR-safe, self-cleaning.
 
 **Example**
 
@@ -381,7 +386,8 @@ useFocusReturn(() => isOpen())
 - Passing a plain `let` ref captured once instead of a signal-backed getter for a conditionally-rendered element — the hook watches the getter reactively; a non-reactive getter is only sampled at mount / `enabled` flips, so the application never follows the element. Store the ref in a signal (`ref={el => dialogRef.set(el)}`)
 - Restoring focus to the trigger SYNCHRONOUSLY in the same flush that closes the overlay — the trigger may still be inert at that point and `.focus()` silently no-ops; defer the restore a microtask (or use useFocusReturn, and let the element unmount first)
 - Expecting it to also trap Tab — `inert` makes the background unfocusable but the trap semantics (edge wrapping, recapture) are useFocusTrap; use both for a modal
-- Manually removing `inert` from a background element while an overlay is open — the hook's refcount still holds it and the cleanup bookkeeping will disagree; drive visibility through the hook's lifecycle instead
+- Opening the popup of a library that does not use `<Portal>` (a date picker that appends to `body`) from inside the panel — nothing says that it belongs to the panel, so it is disabled, and a warning in development names it. Name it with a CSS selector: `useInertOthers(() => panel(), { keep: ".flatpickr-calendar" })`
+- Calling the hook in the root component of the app — every portal of the app is then below it and stays active. Call it in the component that renders the panel
 
 **See also:** `useFocusTrap` · `useFocusReturn` · `useScrollLock` · `useDialog`
 
@@ -563,7 +569,7 @@ const sent = useTimeAgo(message.sentAt)
 (onLoadMore: () => void | Promise<void>, opts?: { threshold?: number; pending?: () => boolean; hasMore?: () => boolean; direction?: "up" | "down" }) => { ref: (el: HTMLElement | null) => void; triggered: () => boolean }
 ```
 
-`IntersectionObserver`-based infinite loading. Attach the returned `ref` to the SCROLL CONTAINER — the hook injects an invisible sentinel at the boundary; when it scrolls into view, `onLoadMore` fires. `triggered()` reflects whether the sentinel is currently visible. `pending` (skip while a load is in flight) and `hasMore` (stop once the last page is reached) are accessor guards; `threshold` is the px distance from the edge (default 100), `direction` picks the top/bottom boundary (default `down`).
+`IntersectionObserver`-based infinite loading. Attach the returned `ref` to the SCROLL CONTAINER — the hook injects an invisible sentinel at the boundary; when it scrolls into view, `onLoadMore` fires. `triggered()` reflects whether the sentinel is currently visible. `pending` (skip while a load is in flight) and `hasMore` (stop once the last page is reached) are accessor guards; `threshold` is the px distance from the edge (default 100), `direction` picks the top/bottom boundary (default `down`). A load that throws or rejects is reported once, where the error of an effect goes (`registerErrorHandler`), and the next scroll near the end tries again.
 
 **Example**
 
@@ -908,7 +914,7 @@ const reduced = useReducedMotion()
 useOnline() => () => boolean
 ```
 
-Reactive network status accessor — seeded from `navigator.onLine` (or `true` on the server), updated by `online`/`offline` window events. SSR-safe (guards on `isClient`); listeners auto-removed via `onCleanup`.
+Reactive network status accessor — seeded from `navigator.onLine` (`true` on the server), updated by `online`/`offline` window events. SSR-safe (guards on `isClient`); listeners auto-removed via `onCleanup`.
 
 **Example**
 
@@ -1223,7 +1229,7 @@ const prev = usePrevious(() => count())
 useWindowResize(options?: { debounceMs?: number }) => () => { width: number; height: number }
 ```
 
-Reactive window size accessor (default debounce 200ms). Seeded from `window.innerWidth/Height` (or `{0,0}` on the server); a debounced `resize` listener updates it (listener + pending timer cleaned up on unmount).
+Reactive window size accessor (default debounce 200ms). Seeded from `window.innerWidth/Height` (`{ width: 0, height: 0 }` on the server); a debounced `resize` listener updates it (listener + pending timer cleaned up on unmount).
 
 **Example**
 
@@ -1234,7 +1240,7 @@ const size = useWindowResize()
 
 **Common mistakes**
 
-- Expecting real dimensions on the first render / SSR — it seeds `{ width: 0, height: 0 }` on the server and until mount.
+- Showing a value that was read once at setup (`const wide = size().width > 800`) — it does not follow a resize, and on a page the server rendered it is a hydration mismatch. Read it in the JSX, or through a function (`const wide = () => size().width > 800`).
 - Returns an accessor — call `size()`.
 
 **See also:** `useElementSize` · `useWindowScroll` · `useBreakpoint`
@@ -1781,19 +1787,21 @@ const signIn = async () => {
 ### `usePush` `hook`
 
 ```ts
-() => { token: () => string | null; lastNotification: () => PyreonPushNotification | null; notifications: () => PyreonPushNotification[]; isAuthorized: () => boolean; isRegistered: () => boolean; error: () => string | undefined; tokenReceived(t): void; notificationReceived(n): void; authorize(ok): void; fail(err): void; start(register): () => void; stop(): void }
+() => { token: () => string | null; lastNotification: () => PyreonPushNotification | null; notifications: () => PyreonPushNotification[]; isAuthorized: () => boolean; isRegistered: () => boolean; error: () => string | undefined; tokenReceived(t): void; notificationReceived(n): void; authorize(ok): void; fail(err): void; start(register: (handlers: PyreonPushHandlers) => () => void): void; stop(): void }
 ```
 
-Push-notification STATE + INJECTED REGISTRATION, shared across web / iOS / Android, mirroring the native `PyreonPushNotifications` container. The device token cannot arrive through anything the container owns — natively it lands in the AppDelegate/FirebaseMessagingService, on web it comes out of a service-worker `PushManager.subscribe()` flow your app orchestrates — so `start(register)` hands your app a set of handler thunks (`onToken`, `onAuthorization`, `onNotification`) that drive the pure transitions; your code wires the actual SDK/permission-prompt call. `start` is IDEMPOTENT (a second call while registered does not re-invoke `register`); `stop` is safe when never started and safe to call twice. Transition rules to know: `tokenReceived` clears `error`; `notificationReceived`/`authorize` do NOT touch it; `fail` keeps the prior `token`/`notifications` (stale-while-error).
+Push-notification STATE + INJECTED REGISTRATION, shared across web / iOS / Android, mirroring the native `PyreonPushNotifications` container. The device token cannot arrive through anything the container owns — natively it lands in the AppDelegate/FirebaseMessagingService, on web it comes out of a service-worker `PushManager.subscribe()` flow your app orchestrates — so `start(register)` hands your app a set of handler thunks (`onToken`, `onAuthorization`, `onNotification`) that drive the pure transitions; your code wires the actual SDK/permission-prompt call. `start` is IDEMPOTENT (a second call while registered does not re-invoke `register`); `stop` is safe when never started and safe to call twice. The registration ENDS WITH THE COMPONENT on every target: the function that `register` returned runs once when the component is removed, or at an earlier `stop()`; a `start` after that does nothing. Transition rules to know: `tokenReceived` clears `error`; `notificationReceived`/`authorize` do NOT touch it; `fail` keeps the prior `token`/`notifications` (stale-while-error).
 
 **Example**
 
 ```tsx
 const push = usePush()
 onMount(() => push.start((handlers) => {
-  Notification.requestPermission().then((p) => handlers.authorize(p === 'granted'))
-  // subscribe via your service worker, then: handlers.tokenReceived(subscription)
-  return () => {} // teardown
+  const onMessage = (e: MessageEvent) => handlers.onNotification(e.data)
+  navigator.serviceWorker.addEventListener('message', onMessage)
+  Notification.requestPermission().then((p) => handlers.onAuthorization(p === 'granted'))
+  // Runs when the component is removed, or at push.stop()
+  return () => navigator.serviceWorker.removeEventListener('message', onMessage)
 }))
 <Show when={() => push.isAuthorized()}><span>{push.lastNotification()?.title}</span></Show>
 ```
@@ -1801,6 +1809,7 @@ onMount(() => push.start((handlers) => {
 **Common mistakes**
 
 - Expecting `start()` to request permission or subscribe for you — it only wires the STATE transitions; the app supplies the real SDK calls inside the `register` callback
+- Calling the hook in a component that is shown only sometimes and expecting the connection to stay — it ends with that component; call it in the root component of the app and pass the result down
 - Calling `start(register)` a second time expecting it to re-register — it is idempotent while already registered; call `stop()` first if you genuinely need to re-run the registration flow
 - Reading `token` before `authorize(true)`/`tokenReceived` have fired — both start `null`/empty until your registration callback reports them
 
@@ -1940,7 +1949,7 @@ const open = db.find('notes', 'done', 'false')
 () => { lastCrash: () => string; hadCrash: () => boolean; recordError(message): void; breadcrumb(message): void; clear(): void; start(): void }
 ```
 
-The web half of the cross-platform crash-reporter container (`PyreonCrashReporter` natively). Captures via `window.onerror` + `unhandledrejection`, persists to `localStorage` (the durable, cross-reload analogue of the native file/Keychain backing), and rehydrates the previous session's report on `start()`. `start()` installs the global-error hooks and is auto-called by the native emit on mount; on web call it once yourself (typically in `onMount`) — or skip it entirely if you only use `recordError` for manual capture. `breadcrumb(message)` maintains a ring buffer capped at 32 entries, attached to the next report. The vendor transport (actually uploading a report) is app-wired via `setCrashTransport`, mirroring the native transport registry — the hook itself only captures + persists, never fakes an upload. SSR-safe: every read returns the empty state and `start()` no-ops without `window`. `lastCrash` is a JSON-encoded `CrashReport` with the same shape on every platform (`platform`, `message`, `stack`, `breadcrumbs`, `timestamp`); native reports add the build identity a release stack needs to be read: `build` (`appId`, `version`, `buildNumber`, and on Android `mappingId` — the R8 map id the minified frames name), and on iOS `image` (the executable's LC_UUID, load address, arch) plus the raw return `addresses`. `pyreon-native symbolicate <report.json> --symbols=symbols` uses those to pick the release build's retained R8 `mapping.txt` / dSYM and run `retrace` / `atos`.
+The web half of the cross-platform crash-reporter container (`PyreonCrashReporter` natively). Captures via `window.onerror` + `unhandledrejection`, persists to `localStorage` (the durable, cross-reload analogue of the native file/Keychain backing), and rehydrates the previous session's report on `start()`. `start()` installs the global-error hooks and is auto-called by the native emit on mount; on web call it once yourself (typically in `onMount`; the listeners end with the component, wherever `start()` was called) — or skip it entirely if you only use `recordError` for manual capture. `breadcrumb(message)` maintains a ring buffer capped at 32 entries, attached to the next report. The vendor transport (actually uploading a report) is app-wired via `setCrashTransport`, mirroring the native transport registry — the hook itself only captures + persists, never fakes an upload. SSR-safe: every read returns the empty state and `start()` no-ops without `window`. `lastCrash` is a JSON-encoded `CrashReport` with the same shape on every platform (`platform`, `message`, `stack`, `breadcrumbs`, `timestamp`); native reports add the build identity a release stack needs to be read: `build` (`appId`, `version`, `buildNumber`, and on Android `mappingId` — the R8 map id the minified frames name), and on iOS `image` (the executable's LC_UUID, load address, arch) plus the raw return `addresses`. `pyreon-native symbolicate <report.json> --symbols=symbols` uses those to pick the release build's retained R8 `mapping.txt` / dSYM and run `retrace` / `atos`.
 
 **Example**
 

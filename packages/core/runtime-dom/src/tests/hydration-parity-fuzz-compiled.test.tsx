@@ -25,7 +25,7 @@
 import { _dispose2, _dispose3, _dispose4, _disposeN } from '../dispose-helpers'
 import { createRequire } from 'node:module'
 import { transformJSX_JS } from '@pyreon/compiler'
-import { _fuse, _rp, _rpd, _wrapSpread, For, Fragment, h, Show } from '@pyreon/core'
+import { _child, _fuse, _rp, _rpd, _wrapSpread, For, Fragment, h, Show } from '@pyreon/core'
 import { _bind, signal, renderEffect } from '@pyreon/reactivity'
 import { renderToString } from '@pyreon/runtime-server'
 import { transformSync } from 'esbuild'
@@ -86,6 +86,7 @@ const RUNTIME_DEPS = {
   _fuse,
   _rp,
   _rpd,
+  _child,
   _wrapSpread,
   signal,
 }

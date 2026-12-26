@@ -719,6 +719,17 @@ export default defineConfig({
     }),
   },
   {
+    // The hint of `emptiedHint` (runtime-dom/src/hydration-debug.ts). In front of the entry for any mismatch, which fits its first half.
+    pattern: /Hydration mismatch \((?:tag|text)\): expected nothing, .*The browser renders (<[^>]*>) empty, so what it held was removed/,
+    diagnose: (m) => ({
+      cause: `The server's HTML has content in \`${m[1]}\`, and the browser renders this element without children. After hydration it is empty, as it is after a navigation in the browser. Either only the server renders that content, or a script fills the element before the page is hydrated.`,
+      fix: "Render the same children on both sides. If a script fills the element, do that in its `ref`, or in the `onMount` of the component that renders it. To keep what is there, give the element `dangerouslySetInnerHTML={{ __html: '' }}`: hydration then leaves its content alone.",
+      fixCode:
+        "// filled by a script before hydration, and kept\n<div id=\"chart\" dangerouslySetInnerHTML={{ __html: '' }} />\n\n// filled after hydration\n<div ref={(el) => el && drawChart(el)} />",
+      related: 'https://pyreon.dev/docs/troubleshooting/ssr',
+    }),
+  },
+  {
     // The residual footgun left by compiled-template hydration ADOPTION.
     // Hydration now binds a component's root `_tpl` against the SERVER nodes
     // instead of cloning, which is what makes typed input, focus and scroll
@@ -801,7 +812,7 @@ function Greeting() {
     // renders fine.
     //
     // Keyed on the warning text rather than a thrown message — nothing throws.
-    pattern: /(onMount|onUnmount|onUpdate|onErrorCaptured)\(\) called outside component setup/,
+    pattern: /(?<!\w)(\w*)\(\) called outside component setup/,
     diagnose: (m) => ({
       cause: `\`${m[1]}()\` ran when no component setup frame was open, so the callback was DROPPED — it will never fire. Lifecycle hooks register into the frame that is open while a component's body is executing, and that body runs exactly once, synchronously.`,
       fix: 'Call the hook synchronously in the component body — not inside an effect, an event handler, a `.then()`, a `setTimeout`, or after an `await`. To do work when a dependency changes, register the hook at setup and put the reactive read inside it.',
@@ -1773,7 +1784,7 @@ pyreon upgrade   # align them all to one release
     pattern: /Cannot find module '(@pyreon\/\w[\w-]*)'/,
     diagnose: (m) => ({
       cause: `Package ${m[1]} is not installed.`,
-      fix: `Run: bun add ${m[1]}`,
+      fix: `Run: bun add ${m[1]} (or npm/pnpm/yarn)`,
       fixCode: `bun add ${m[1]}`,
     }),
   },
@@ -3316,6 +3327,18 @@ export const collections = {
     }),
   },
   {
+    // @pyreon/runtime-dom `logFailure`: a component failed on mount, and no boundary and no `onErrorCaptured` took the error.
+    pattern: /\[Pyreon\] <([^<>]*)> threw during (?!hydration)([^:]*):/,
+    diagnose: (m) => ({
+      cause:
+        `\`<${m[1]}>\` threw ${m[2] === 'render' ? 'while its content was built' : 'in its body'}, and nothing took the error. An \`async\` component whose promise is rejected fails the same way. ` +
+        'The component shows nothing, and the rest of the page goes on. The handlers of `registerErrorHandler` got the error too.',
+      fix: 'Read the logged error and its stack. Wrap the component in an `<ErrorBoundary>` to show something in its place. If the logged value is a `notFound()` or a `redirect()`, call it where a `<NotFoundBoundary>` or the router can take it.',
+      fixCode: '<ErrorBoundary fallback={(err) => <p>Could not load: {String(err)}</p>}>\n  <Widget />\n</ErrorBoundary>',
+      related: 'https://pyreon.dev/docs/core#errorboundary',
+    }),
+  },
+  {
     // @pyreon/runtime-dom `guardTeardown` (`teardown.ts`): user code that ran
     // while a component unmounted threw. The teardown went on.
     pattern: /\[Pyreon\] Error in (?:onUnmount hook of <([\w$.]*)>|ref callback):/,
@@ -3433,6 +3456,18 @@ export const collections = {
       fix: 'Set the state only when the value differs, or give the effect a dependency list. A value computed from props or other state needs no state: compute it in the body. A new object on every render is never equal to the last one; store its numbers or strings instead.',
       fixCode:
         '// In a layout effect: the same number again renders nothing.\nsetHeight(box.current.offsetHeight)\n\n// In the body: only when it differs.\nif (count !== items.length) setCount(items.length)',
+    }),
+  },
+  {
+    // The dev warning of `Switch` (core/src/show.ts).
+    pattern: /\[Pyreon\] <Switch> found no <Match> that applies, and it does not look into <([^>]*)>/,
+    diagnose: (m) => ({
+      cause:
+        `\`<Switch>\` reads the condition of each \`<Match>\` itself. It finds one that stands directly in it, in a list, in a fragment or in an expression, but not one inside \`<${m[1]}>\`. No other \`<Match>\` applied, so the \`fallback\` is shown.`,
+      fix: 'Put the `<Match>` into the `<Switch>`, and the other element or component into the `<Match>`. For one `<Match>` per item, use `.map()` instead of `<For>`. If nothing in there is a `<Match>`, move it out of the `<Switch>`.',
+      fixCode:
+        '<Switch fallback={<p>Choose a tab.</p>}>\n  {tabs().map((tab) => (\n    <Match when={() => active() === tab.id}>{tab.text}</Match>\n  ))}\n</Switch>',
+      related: 'https://pyreon.dev/docs/core#switch-match',
     }),
   },
 ]

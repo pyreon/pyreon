@@ -99,6 +99,9 @@ user.name = 'Grace'                       // notifies .name subscribers
 user = { name: 'Bo' }                     // whole replace — every subscriber re-reads
 ```
 
+Replacing it with a copy works too: `user = { ...user, name: 'Bo' }`. The nested
+objects you did not replace are shared with the old value, as in plain JavaScript.
+
 Member reads track **per key**: an effect reading `user.name` does not re-run
 when `user.age` changes. Total tracking extends to static member paths — a
 branch-gated `user.name` read is subscribed from the first run.

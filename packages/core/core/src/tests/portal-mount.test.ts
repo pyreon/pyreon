@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { runWithHooks } from '../component'
 import { provide } from '../context'
 import { h } from '../h'
-import { Portal, type PortalHost, type PortalProps, type PortalVNodeProps, PortalWrapperContext } from '../portal'
+import { Portal, type PortalHost, PortalListenerContext, type PortalProps, type PortalVNodeProps, PortalWrapperContext } from '../portal'
 import type { ComponentFn, VNode, VNodeChild } from '../types'
 import { createUniqueId } from '../unique-id'
 
@@ -118,6 +118,24 @@ describe('a Portal in the browser', () => {
     }, {})
 
     expect(target.innerHTML).toBe('<!--portal--><section>in the target: a</section><!--/portal-->')
+  })
+
+  it('tells who asks which comments its content stands between, and when it closes', () => {
+    const target = box()
+    const closing = vi.fn()
+    const opening = vi.fn(() => closing)
+    let end!: () => void
+    runWithHooks(() => {
+      provide(PortalListenerContext, opening)
+      end = open({ target, children: 'a' }).end
+
+      return null
+    }, {})
+
+    expect(opening).toHaveBeenCalledExactlyOnceWith(target.firstChild, target.lastChild)
+    expect(closing).not.toHaveBeenCalled()
+    end()
+    expect(closing).toHaveBeenCalledTimes(1)
   })
 })
 
