@@ -238,6 +238,10 @@ Both hydration paths for a reactive accessor — the marker-delimited range path
 
 During hydration, the walker skips comment nodes and whitespace-only text nodes to find "real" DOM nodes. This ensures that formatting whitespace in server-rendered HTML does not cause mismatches.
 
+#### Styles
+
+When the browser renders a `style` for an element, it replaces the whole `style` the server sent, also what a script or a library wrote there before hydration. What a `ref`, `onMount` or a library sets afterwards stays as long as your style is an object: an update writes the names the object has and removes the ones it no longer has. A style given as text replaces everything. An element without a `style` in the browser's JSX keeps what it has.
+
 #### Hydration with JSX
 
 ```tsx
@@ -276,7 +280,13 @@ A compiled template leaves an element empty when its only child is a value the c
 
 #### Hydration Mismatch Handling
 
-When the server-rendered DOM does not match the client VNode tree, Pyreon falls back to a fresh `mountChild` call for the mismatched subtree. This means hydration is self-healing -- it always produces a correct result, though with a performance cost for the mismatched portion.
+When the server's HTML is not what the client renders, Pyreon reports the difference and corrects it node by node: what fits stays (the element, its text, what a visitor typed), what the server did not have is created, and what the client does not render is removed. A compiled template that differs is replaced as a whole.
+
+Every element, row of a list, accessor (`{() => …}`) and async component has bounds of its own. A difference inside one never touches what stands beside it.
+
+An attribute that only the server sent stays, and a different attribute is not reported.
+
+Two things keep the server's content although the client did not render it: a component that threw without an `<ErrorBoundary>` around it, and one that is still loading. The content stays until the component is there or the part of the page it is in renders again. While a component is loading, what the server sent for it is not connected: a click on it does nothing. Once it has loaded, it is compared with what the component renders, also where the server rendered something else.
 
 Common causes of hydration mismatches:
 
@@ -284,6 +294,24 @@ Common causes of hydration mismatches:
 - **Browser-specific APIs** (e.g., `window.innerWidth`) used during render.
 - **Random values** or UUIDs generated during render.
 - **Conditional rendering** based on client-only state.
+
+#### An element that a script fills
+
+An element that the client renders without children is empty after hydration, as it is after a client-side navigation. What a script put into it before hydration (a map, a widget, a page of its own with `hydrateRoot`) is removed and reported.
+
+Fill it in a `ref`, or in the `onMount` of the component that renders it. Both run after the element was emptied, and what they put in stays:
+
+```tsx
+<div ref={(el) => el && startMap(el)} />
+```
+
+If the content has to be there before, say that the page does not know it. Hydration then leaves the element alone:
+
+```tsx
+<div id="map" dangerouslySetInnerHTML={{ __html: '' }} />
+```
+
+Not emptied are a custom element (a name with a dash, which fills itself), a `<textarea>` (its text is its value), an element with `contenteditable` and what is in it (a visitor may have written there), `<html>`, `<head>`, `<body>` and the container that you hydrate. In a compiled element without children, one text with nothing beside it stays too, and is not reported.
 
 ### Hydration Debug
 
@@ -349,7 +377,7 @@ The hook fires on every hydration mismatch (in addition to the dev-mode console 
 
 Most JSX compiles to `_tpl` templates that adopt the server's DOM in place. In development, a compiled template reports what it corrects with the same message and handler payload as `h()` content: text it rewrites (`root > p > text` for a static child, `> reactive` for a bound one), and an element it cannot adopt because the server rendered a different tag or text there (the first difference, as `tag` or `text`). The rule is that a mismatch is reported exactly when hydration changes what the server rendered. A value the server already rendered is never reported, and any rewrite is, whitespace-only included, as on the `h()` path. Attribute differences are not reported on either path.
 
-These compiled-path reports are development-only, so they cost production bundles nothing. In production, `onHydrationMismatch` still receives `h()`-path mismatches but not compiled-template ones.
+These compiled-path reports are development-only, so they cost production bundles nothing. So are the ones for a text in a row of an `h()` list. In production, `onHydrationMismatch` still receives every other `h()`-path mismatch.
 
 ## Template Cloning
 
@@ -681,8 +709,8 @@ The `style` prop accepts a string or an object:
 
 Object styles are applied per-property via `el.style.setProperty(kebabKey, cssValue)` — **not** `Object.assign(el.style, value)`. This matters for two behaviors `Object.assign` can't give you:
 
-- **Stale-key removal.** The runtime tracks which property keys it wrote on the last pass (a `WeakMap<Element, Set<string>>`, so it dies with the element). If a key present in the *previous* style object is absent from the *new* one, it's explicitly `removeProperty`'d — the property doesn't just linger with its old value. `Object.assign` would leave it stale, since assignment only ever adds/overwrites.
-- **`null`/`undefined` per-property unset.** `style={{ background: active() ? 'red' : null }}` removes the `background` declaration entirely when `active()` is false. `String(null)` is the string `"null"`, an invalid CSS value the browser would otherwise silently ignore (leaving the *previous* value in place) — the runtime special-cases a nullish per-property value into `removeProperty` instead.
+- **Stale-key removal.** The runtime remembers the declarations it wrote on the last pass, per element and only as long as the element lives. If a key present in the *previous* style object is absent from the *new* one, it's explicitly `removeProperty`'d — the property doesn't just linger with its old value. `Object.assign` would leave it stale, since assignment only ever adds/overwrites.
+- **A value that is not set.** `null`, `undefined` and a boolean mean that the object does not set the property: `style={{ background: active() ? 'red' : null }}` and `style={{ background: active() && 'red' }}` remove the `background` declaration entirely when `active()` is false, also one that somebody else has set. `String(null)` is the string `"null"`, an invalid CSS value the browser would otherwise silently ignore (leaving the *previous* value in place) — the runtime calls `removeProperty` for such a value instead.
 
 Object keys are converted from camelCase to kebab-case (`fontSize` → `font-size`) before being set, except custom properties (`--my-var`), which pass through unchanged.
 
@@ -832,6 +860,17 @@ For trusted HTML content, use `dangerouslySetInnerHTML` with an `__html` propert
 ```tsx
 // Raw HTML -- you own sanitization
 <div dangerouslySetInnerHTML={{ __html: trustedHtml }} />
+```
+
+On a page that the server rendered, the browser keeps the HTML of the server and does not compare it, as in React. HTML that is different in the browser, such as the preview of a stored draft, appears with its next change. To show it at once, set it after the page is hydrated:
+
+```tsx
+const html = signal('')
+onMount(() => {
+  html.set(render(draft()))
+})
+
+return <div dangerouslySetInnerHTML={{ __html: html() }} />
 ```
 
 #### outerHTML and outerText are not props

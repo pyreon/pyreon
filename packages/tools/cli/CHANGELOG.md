@@ -1,5 +1,14 @@
 # @pyreon/cli
 
+## 0.60.1
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @pyreon/compiler@0.60.1
+  - @pyreon/native-compiler@0.60.1
+  - @pyreon/lint@0.60.1
+
 ## 0.60.0
 
 ### Minor Changes

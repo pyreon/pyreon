@@ -725,7 +725,8 @@ const CLASS_SITES = [
  * Containers the Rust walk used to skip (it listed the kinds it entered; the
  * JS walk descends everywhere): parameter and binding-pattern defaults, TS
  * namespaces, decorators, `extends`, `accessor` fields, TS parameter
- * properties, computed keys. Each `@J@` gets its own generated element.
+ * properties, computed keys. And a spread child, which is no direct child of the
+ * element around it. Each `@J@` gets its own generated element.
  */
 const CONTAINER_SITES = [
   'const Card = ({ icon = @J@ }) => <section>{icon}</section>',
@@ -739,6 +740,9 @@ const CONTAINER_SITES = [
   'let la; ({ la = @J@ } = o)',
   'const o2 = { [g(@J@)]: 1, m(a = @J@) { return a } }',
   'xs.map((x = @J@) => x)',
+  'const SA = () => <b>t{...[@J@, @J@]}</b>',
+  'const SC = () => <Comp1>{...(on() ? [@J@] : @J@)}</Comp1>',
+  'const SF = () => <>{...g({ a: @J@ })}</>',
 ]
 
 /** A container site, every element drawn from `r` alone (other streams untouched). */

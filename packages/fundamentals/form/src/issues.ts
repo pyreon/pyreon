@@ -79,10 +79,11 @@ export function setIssues<TValues extends Record<string, unknown>>(
  * The text to show for the whole form after a failed submit, or `undefined`:
  *
  * - what the server says about the input as a whole ("Wrong email or
- *   password"): the first issue {@link setIssues} could not put on a field;
- *   and the same of the form's own schema, for a rule without a path
- *   ("Passwords must match");
- * - else `failed`, when the submit itself broke (offline, a 500, a throw).
+ *   password"): the first issue {@link setIssues} could not put on a field,
+ *   or put on a field that is not on the page; and the same of the form's own
+ *   schema, for a rule without a path ("Passwords must match");
+ * - else `failed`, when the submit itself broke (offline, a 500, a throw), or
+ *   the schema refused a field that is not on the page.
  *
  * `failed` is required, so neither case leaves the visitor without an answer.
  * It is your text, or a function of `form.error()`: the raw error is

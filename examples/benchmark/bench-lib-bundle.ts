@@ -7,9 +7,9 @@
  * Protocol:
  *  - one isolated production `vite build` per entry (Vite 8 / Rolldown, the
  *    same minifier, target and plugin set for every entry), `NODE_ENV=production`;
- *  - Pyreon packages resolve to their PUBLISHED shape (`lib/`, the `import`
- *    condition). The repo-internal `bun` condition (source) is stripped, since
- *    npm consumers never see it. Rebuild `lib/` (`bun scripts/bootstrap.ts`)
+ *  - Pyreon packages resolve to their PUBLISHED shape (`lib/`, see
+ *    `e2e-configs/shipped-lib-plugin.ts`), since npm consumers never see the
+ *    source. Rebuild `lib/` (`bun scripts/bootstrap.ts`)
  *    before trusting a Pyreon number;
  *  - size = SUM of every emitted .js (initial + lazy chunks) compressed with
  *    gzip -9 and brotli -11; `initial` = the entry chunk plus its static
@@ -28,14 +28,15 @@
  * uses the leanest documented setup; send a PR if one is not.
  *
  * Run:  bun bench-lib-bundle.ts [--only <substr>] [--detail [--source]] [--json <file>]
- *   --source resolves Pyreon packages to src/ (the `bun` condition) so --detail
+ *   --source resolves Pyreon packages to src/ so --detail
  *   names source files; use it to diagnose, never for the published numbers.
  */
 import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { brotliCompressSync, constants, gzipSync } from 'node:zlib'
 import pyreon from '@pyreon/vite-plugin'
-import { build, type Plugin } from 'vite'
+import { build } from 'vite'
+import { shippedLib } from '../../e2e-configs/shipped-lib-plugin'
 import { BASES, CASES, type Case } from './lib-bundle/cases'
 
 const root = import.meta.dirname
@@ -47,20 +48,6 @@ const detail = args.includes('--detail')
 const jsonOut = args.includes('--json') ? args[args.indexOf('--json') + 1] : undefined
 /** Diagnosis only: resolve Pyreon packages to SOURCE so `--detail` attributes per src file. */
 const fromSource = args.includes('--source')
-
-/** Npm consumers never see the repo-internal `bun` (source) condition. */
-function publishedShape(): Plugin {
-  const strip = (c: { conditions?: string[] } | undefined): void => {
-    if (c?.conditions) c.conditions = c.conditions.filter((x) => x !== 'bun')
-  }
-  return {
-    name: 'lib-bundle:published-shape',
-    configResolved(config) {
-      strip(config.resolve as never)
-      for (const env of Object.values(config.environments ?? {})) strip((env as { resolve?: never }).resolve)
-    },
-  }
-}
 
 /** The flags `@vitejs/plugin-vue` / vue-i18n document for production builds. */
 const DEFINES: Record<string, string> = {
@@ -162,8 +149,8 @@ async function measure(c: Case): Promise<Measured> {
     mode: 'production',
     define: DEFINES,
     plugins: [
+      ...(fromSource ? [] : [shippedLib()]),
       pyreon(),
-      ...(fromSource ? [] : [publishedShape()]),
       {
         name: 'lib-bundle:initial-set',
         generateBundle(_o, bundle) {

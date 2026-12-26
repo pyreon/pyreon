@@ -405,7 +405,8 @@ export function isCollectionType(t: TypeIR | undefined): boolean {
   return t.kind === 'typeRef' && (t.name === 'Map' || t.name === 'Set')
 }
 
-function unwrap(e: ExprIR): ExprIR {
+/** Without what TypeScript adds: `(f)()`, `f!()`. */
+export function unwrap(e: ExprIR): ExprIR {
   let x = e
   while (x.kind === 'paren' || (x.kind === 'unary' && x.op === 'non-null')) x = x.kind === 'paren' ? x.inner : x.argument
 

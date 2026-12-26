@@ -10,7 +10,7 @@ SolidJS-compatible API shim — write Solid-style code that runs on Pyreon's rea
 
 ```bash
 bun add @pyreon/solid-compat @pyreon/core @pyreon/reactivity @pyreon/runtime-dom
-bun add -d vite @pyreon/vite-plugin
+bun add -D vite @pyreon/vite-plugin
 ```
 
 ## Quick start

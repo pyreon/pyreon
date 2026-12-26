@@ -94,7 +94,7 @@ test.describe('sync (Yjs) — IndexedDB persistence', () => {
     await page.getByTestId('set-a').click()
     await expect(page.getByTestId('title')).toHaveText('from-tab-A')
 
-    // Let y-indexeddb flush the update to IndexedDB before reloading.
+    // Let persistViaIndexedDB flush the update to IndexedDB before reloading.
     await page.waitForTimeout(500)
     await page.reload()
 

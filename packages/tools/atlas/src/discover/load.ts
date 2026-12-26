@@ -38,7 +38,7 @@ import { pathToFileURL } from 'node:url'
 import type { ComponentIntelligence, ComponentRef } from '../core'
 import { defineAtlasPlugin } from '../plugins'
 import type { AtlasPlugin, DecorateContext } from '../plugins'
-import { hostCollectGarbage, type MountRuntime, sizeOfGraph } from '../verify/harness'
+import { hostCollectGarbage, type MountRuntime, sizeOfGraph, wireAnswerBoundary } from '../verify/harness'
 import { closedRequestOf } from '../verify/request-guard'
 import {
   type PackageMap,
@@ -90,12 +90,17 @@ export async function createModuleLoader(
     ssrLoadModule: (url: string) => Promise<Record<string, unknown>>
     close: () => Promise<void>
   }
-  type CreateServer = (config: Record<string, unknown>) => Promise<ViteServer>
+  type Environment = { config: unknown }
+  type ViteModule = {
+    createServer: (config: Record<string, unknown>) => Promise<ViteServer>
+    createIdResolver: (config: unknown) => (environment: Environment, id: string, importer?: string) => Promise<string | undefined>
+  }
 
-  let createServer: CreateServer
+  let createServer: ViteModule['createServer']
+  let createIdResolver: ViteModule['createIdResolver']
   let plugin: unknown
   try {
-    createServer = ((await import('vite')) as unknown as { createServer: CreateServer }).createServer
+    ;({ createServer, createIdResolver } = (await import('vite')) as unknown as ViteModule)
     const mod = (await import('@pyreon/vite-plugin')) as unknown as {
       default?: (o?: unknown) => unknown
       pyreon?: (o?: unknown) => unknown
@@ -150,7 +155,7 @@ export async function createModuleLoader(
           enforce: 'pre' as const,
           resolveId(id: string, importer?: string): string | undefined {
             // Tier 1 — a workspace package, by name. Exact for everyone.
-            const own = resolveWorkspaceSpecifier(id, packages)
+            const own = resolveWorkspaceSpecifier(id, packages, 'source')
             if (own) return own
             // Tier 2 — the CONFIG only: anything else it imports
             // (`@pyreon/core`, for a `wrapper`), resolved from a package that
@@ -169,6 +174,21 @@ export async function createModuleLoader(
           },
         }
       : undefined
+
+  // The framework is the copy of the project, in the files that Node takes: the built ones. The Pyreon plugin reads a package
+  // that is linked from a workspace from its source. Atlas runs with the built files, so in that workspace this would be the
+  // framework twice, and the answer comes from here. Under Bun both take the source.
+  let asNode: ReturnType<ViteModule['createIdResolver']> | undefined
+  const projectCopy = {
+    name: 'atlas:project-copy',
+    enforce: 'pre' as const,
+    resolveId(this: { environment: Environment }, id: string, importer?: string): Promise<string | undefined> | undefined {
+      if (!id.startsWith('@pyreon/')) return undefined
+      asNode ??= createIdResolver(this.environment.config)
+
+      return asNode(this.environment, id, importer)
+    },
+  }
 
   const server = await createServer({
     root,
@@ -230,7 +250,7 @@ export async function createModuleLoader(
     //      a `bun` export resolves exactly as before.
     // The workspace resolver is `enforce: 'pre'`, so it answers before Vite's
     // own resolution reaches `node_modules` and finds nothing.
-    plugins: workspaceResolver ? [workspaceResolver, plugin] : [plugin],
+    plugins: [workspaceResolver, isBun ? undefined : projectCopy, plugin],
   })
 
   return {
@@ -293,7 +313,7 @@ export function missingRuntimeMessage(message: string): string | undefined {
   if (missing.length === 0) return undefined
   return (
     `[Pyreon] atlas: this project does not resolve ${missing.join(', ')}, so no component can be ` +
-    `mounted. Install the framework runtime in the project being scanned:\n\n` +
+    `mounted. Install the framework runtime in the project being scanned (with Bun here; npm, pnpm and yarn work too):\n\n` +
     `    bun add ${REQUIRED_RUNTIME.join(' ')}\n\n` +
     `  (or run with --no-mount for a static scan).`
   )
@@ -316,7 +336,7 @@ export async function loadRuntime(
 ): Promise<MountRuntime | undefined> {
   if (loader.kind !== 'vite') return undefined
   try {
-    const [core, dom, reactivity, server] = await Promise.all([
+    const [core, dom, reactivity, server, internal] = await Promise.all([
       loader.load('@pyreon/core'),
       loader.load('@pyreon/runtime-dom'),
       loader.load('@pyreon/reactivity'),
@@ -324,6 +344,8 @@ export async function loadRuntime(
       // project. Absent -> the parity check skips with that reason, so a
       // missing renderer never reads as a failing component.
       loader.load('@pyreon/runtime-server').catch(() => undefined),
+      // Optional: a core without this entry reports a `notFound()` as an error itself.
+      loader.load('@pyreon/core/internal').catch(() => undefined),
     ])
     const h = core.h
     const mount = dom.mount
@@ -350,6 +372,7 @@ export async function loadRuntime(
           }
         : {}),
       ...(gc ? { collectGarbage: gc } : {}),
+      ...wireAnswerBoundary(internal),
       ...ssrHalf(dom, server),
     }
   } catch (err) {

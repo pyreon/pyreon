@@ -233,6 +233,9 @@ enum Bind {
         props_var: String,
         key: String,
         default_text: Option<String>,
+        /// What its default reads itself, as a tracking prologue writes it
+        /// (mirror of JS `defaultTracks`).
+        default_tracks: Vec<String>,
         /// Start of the props pattern that declared it (its identity across passes).
         owner: u32,
         /// Where `props_var` resolved when the pattern was declared (None: the
@@ -266,18 +269,25 @@ impl OrderedSet {
     }
 }
 
+/// Mirror of JS `TrackFrame`.
 struct Frame {
-    unconditional: OrderedSet,
-    conditional: OrderedSet,
-    unconditional_paths: OrderedSet,
-    conditional_paths: OrderedSet,
+    certain: OrderedSet,
+    gated: OrderedSet,
+    within: OrderedSet,
     func_depth: i32,
+    jsx_depth: i32,
     /// `scopes.len()` when the frame opened — a binding resolved at an index
     /// >= this was declared INSIDE the frame body and must not be hoisted
     /// above its own declaration (TDZ). Mirrors JS `scopeDepth`.
     scope_depth: usize,
     prologue_at: Option<u32>,
     expr_body: Option<(u32, u32)>,
+}
+impl Frame {
+    /// Mirror of JS `unreached`: the reads a run may miss.
+    fn unreached(&self) -> impl Iterator<Item = &String> {
+        self.gated.items.iter().filter(|r| !self.certain.has(r) && !self.within.has(r))
+    }
 }
 
 struct FnInfo {
@@ -330,6 +340,10 @@ struct P<'a> {
     cond_depth: i32,
     await_seen: i32,
     exit_seen: i32,
+    /// Open JSX expressions (mirror of JS `jsxDepth`).
+    jsx_depth: i32,
+    /// Inside a member path that is recorded as a whole (mirror of JS `inPath`).
+    in_path: bool,
     fn_stack: Vec<FnInfo>,
     saved_track: Vec<(i32, i32)>,
     /// Mirror of JS `readOverride` / `readOverrideDepth` (destructuring defaults).
@@ -417,47 +431,81 @@ impl<'a> P<'a> {
     }
 
     /// May the prologue hoist a read of `name` at all? A read inside a NESTED
-    /// function (a timer / listener / the effect's own cleanup) and a binding
-    /// DECLARED inside the frame are both left where they are — see the JS
-    /// `hoistable` doc for the two failure modes (timer pile-up; TDZ).
+    /// function (a timer / listener / the effect's own cleanup), a binding
+    /// DECLARED inside the frame and a read inside JSX are left where they are
+    /// — see the JS `hoistable` doc.
     fn hoistable(&self, name: &str) -> bool {
         let Some(frame) = self.track.last() else {
             return false;
         };
         self.func_depth == frame.func_depth
+            && self.jsx_depth == frame.jsx_depth
             && self.scope_index_of(name).map_or(true, |i| i < frame.scope_depth)
     }
 
-    fn record_read(&mut self, name: &str) {
-        if !self.hoistable(name) {
+    /// Mirror of JS `recordRead`: a read of `name`, or of the static member path
+    /// that starts with it.
+    fn record_read(&mut self, name: &str, path: &[String]) {
+        if self.in_path || !self.hoistable(name) {
             return;
         }
-        let (cond_depth, await_seen, exit_seen) = (self.cond_depth, self.await_seen, self.exit_seen);
+        let (mut read, default_tracks) = match self.lookup(name) {
+            Some(Bind::Prop { props_var, key, default_tracks, .. }) => (format!("{props_var}.{key}"), default_tracks.clone()),
+            _ => (format!("{name}()"), Vec::new()),
+        };
+        let certain = self.cond_depth == 0 && self.await_seen == 0 && self.exit_seen == 0;
         let Some(frame) = self.track.last_mut() else {
             return;
         };
-        let unconditional = cond_depth == 0 && await_seen == 0 && exit_seen == 0;
-        if unconditional {
-            frame.unconditional.add(name);
+        for step in path {
+            let steps = if certain { &mut frame.certain } else { &mut frame.within };
+            steps.add(&read);
+            read.push_str(step);
+        }
+        if certain {
+            frame.certain.add(&read);
         } else {
-            frame.conditional.add(name);
+            frame.gated.add(&read);
+            for r in &default_tracks {
+                frame.gated.add(r);
+            }
         }
     }
 
-    fn record_path(&mut self, root: &str, expr: &str) {
-        if !self.hoistable(root) {
-            return;
+    /// Mirror of JS `recordPath`: record `object` + `step` when it is a static
+    /// member path of deep state that the file declares.
+    fn record_path(&mut self, object: &Expression<'a>, step: Option<String>) -> bool {
+        let mut path: Vec<String> = Vec::new();
+        let mut step = step;
+        let mut cur = object;
+        loop {
+            let Some(s) = step else { return false };
+            path.push(s);
+            (step, cur) = match cur {
+                Expression::StaticMemberExpression(m) => (Self::static_step(m), &m.object),
+                Expression::ComputedMemberExpression(m) => (self.computed_step(m), &m.object),
+                _ => break,
+            };
         }
-        let (cond_depth, await_seen, exit_seen) = (self.cond_depth, self.await_seen, self.exit_seen);
-        let Some(frame) = self.track.last_mut() else {
-            return;
-        };
-        let unconditional = cond_depth == 0 && await_seen == 0 && exit_seen == 0;
-        if unconditional {
-            frame.unconditional_paths.add(expr);
-        } else {
-            frame.conditional_paths.add(expr);
+        let Expression::Identifier(root) = cur else { return false };
+        if !matches!(self.lookup(root.name.as_str()), Some(Bind::Store)) {
+            return false;
         }
+        path.reverse();
+        self.record_read(root.name.as_str(), &path);
+        true
+    }
+
+    /// `.a` as a step of a path; None behind `?.`.
+    fn static_step(m: &StaticMemberExpression<'a>) -> Option<String> {
+        (!m.optional).then(|| format!(".{}", m.property.name))
+    }
+
+    /// `['a']` / `[0]` as a step of a path; None behind `?.` or when the key is not static.
+    fn computed_step(&self, m: &ComputedMemberExpression<'a>) -> Option<String> {
+        let sp = m.expression.span();
+        (!m.optional && matches!(m.expression, Expression::NumericLiteral(_) | Expression::StringLiteral(_)))
+            .then(|| format!("[{}]", self.slice(sp.start, sp.end)))
     }
 
     /// Rewrite a READ of a tracked binding at an identifier (span given).
@@ -504,7 +552,7 @@ impl<'a> P<'a> {
 
     /// Mirror of JS `propText`: the text a prop read becomes.
     fn prop_text(&mut self, name: &str, b: &Bind) -> String {
-        let Bind::Prop { props_var, key, default_text, owner, props_index, default_reads } = b else {
+        let Bind::Prop { props_var, key, default_text, owner, props_index, default_reads, .. } = b else {
             return String::new();
         };
         let access = format!("{props_var}.{key}");
@@ -553,13 +601,13 @@ impl<'a> P<'a> {
         match b.clone() {
             Bind::State | Bind::Store | Bind::Derived | Bind::ImportedState => {
                 self.ms.append_left(span_end, "()".to_string());
-                self.record_read(name);
+                self.record_read(name, &[]);
                 self.rewrites += 1;
             }
-            prop @ Bind::Prop { .. } => {
-                let text = self.prop_text(name, &prop);
+            ref prop @ Bind::Prop { .. } => {
+                let text = self.prop_text(name, prop);
                 self.ms.overwrite(span_start, span_end, text);
-                self.record_read(name);
+                self.record_read(name, &[]);
                 self.rewrites += 1;
             }
             Bind::Shadow => {}
@@ -1197,6 +1245,7 @@ impl<'a> P<'a> {
                     props_var: props_var.to_string(),
                     key: key.clone(),
                     default_text: default_text.clone(),
+                    default_tracks: Vec::new(),
                     owner,
                     props_index,
                     default_reads: Vec::new(),
@@ -1220,13 +1269,18 @@ impl<'a> P<'a> {
             let sink = DefaultSink { reads: Vec::new(), depth: self.scopes.len(), tdz, lazy: self.lazy, owner };
             let saved = self.default_sink.replace(sink);
             let saved_calls = std::mem::replace(&mut self.calls, 0);
+            self.open_frame(self.func_depth, None, None);
+            self.cond_depth += 1;
             let text = format!("({})", self.rewritten_text(expr));
+            self.cond_depth -= 1;
+            let tracks = self.track.pop().map(|f| f.unreached().cloned().collect()).unwrap_or_default();
             self.calls = saved_calls;
             let reads = std::mem::replace(&mut self.default_sink, saved).map(|s| s.reads).unwrap_or_default();
-            if let Some(Bind::Prop { default_text, default_reads, .. }) =
+            if let Some(Bind::Prop { default_text, default_tracks, default_reads, .. }) =
                 self.scopes.last_mut().and_then(|s| s.get_mut(local.as_str()))
             {
                 *default_text = Some(text);
+                *default_tracks = tracks;
                 *default_reads = reads;
             }
         }
@@ -1722,17 +1776,21 @@ impl<'a> P<'a> {
         self.close_tracked_frame();
     }
 
-    fn open_tracked_frame(&mut self, prologue_at: Option<u32>, expr_body: Option<(u32, u32)>) {
+    fn open_frame(&mut self, func_depth: i32, prologue_at: Option<u32>, expr_body: Option<(u32, u32)>) {
         self.track.push(Frame {
-            unconditional: OrderedSet::default(),
-            conditional: OrderedSet::default(),
-            unconditional_paths: OrderedSet::default(),
-            conditional_paths: OrderedSet::default(),
-            func_depth: self.func_depth + 1,
+            certain: OrderedSet::default(),
+            gated: OrderedSet::default(),
+            within: OrderedSet::default(),
+            func_depth,
+            jsx_depth: self.jsx_depth,
             scope_depth: self.scopes.len(),
             prologue_at,
             expr_body,
         });
+    }
+
+    fn open_tracked_frame(&mut self, prologue_at: Option<u32>, expr_body: Option<(u32, u32)>) {
+        self.open_frame(self.func_depth + 1, prologue_at, expr_body);
         self.saved_track.push((self.await_seen, self.exit_seen));
         self.await_seen = 0;
         self.exit_seen = 0;
@@ -1742,55 +1800,27 @@ impl<'a> P<'a> {
         let (a, e) = self.saved_track.pop().unwrap();
         self.await_seen = a;
         self.exit_seen = e;
-        let frame = self.track.pop().unwrap();
-        self.emit_prologue(&frame);
+        self.emit_prologue("", "");
     }
 
-    /// Expression-position derived: `derived(a + b)` — frame without a body.
-    fn open_tracked_expr_frame(&mut self, start: u32, end: u32) {
-        self.track.push(Frame {
-            unconditional: OrderedSet::default(),
-            conditional: OrderedSet::default(),
-            unconditional_paths: OrderedSet::default(),
-            conditional_paths: OrderedSet::default(),
-            func_depth: self.func_depth,
-            scope_depth: self.scopes.len(),
-            prologue_at: None,
-            expr_body: Some((start, end)),
-        });
-    }
-    fn close_tracked_expr_frame(&mut self) {
-        let frame = self.track.pop().unwrap();
-        self.emit_prologue(&frame);
-    }
-
-    fn emit_prologue(&mut self, frame: &Frame) {
-        let names: Vec<&String> = frame
-            .conditional
-            .items
-            .iter()
-            .filter(|n| !frame.unconditional.has(n))
-            .collect();
-        let paths: Vec<&String> = frame
-            .conditional_paths
-            .items
-            .iter()
-            .filter(|p| !frame.unconditional_paths.has(p))
-            .collect();
-        if names.is_empty() && paths.is_empty() {
-            return;
-        }
-        let reads: Vec<String> = names
-            .iter()
-            .map(|n| format!("{n}()"))
-            .chain(paths.iter().map(|p| (*p).clone()))
-            .collect();
-        let reads = reads.join(", ");
+    /// Mirror of JS `emitPrologue`: close the frame and write its prologue, each
+    /// read on its own. `open` / `close` go around an expression body that needs
+    /// none.
+    fn emit_prologue(&mut self, open: &str, close: &str) {
+        let Some(frame) = self.track.pop() else { return };
+        let prologue: String = frame.unreached().map(|read| format!(" try {{ {read} }} catch {{}}")).collect();
         if let Some(at) = frame.prologue_at {
-            self.ms.append_right(at, format!(" void ({reads});"));
+            if !prologue.is_empty() {
+                self.ms.append_right(at, prologue);
+            }
         } else if let Some((start, end)) = frame.expr_body {
-            self.ms.append_right(start, format!("(void ({reads}), "));
-            self.ms.append_left(end, ")".to_string());
+            if prologue.is_empty() {
+                self.ms.append_left(start, open.to_string());
+                self.ms.append_left(end, close.to_string());
+            } else {
+                self.ms.append_left(start, format!("{{{prologue} return ("));
+                self.ms.append_left(end, ") }".to_string());
+            }
         }
     }
 }
@@ -2187,11 +2217,10 @@ impl<'a> P<'a> {
                                 }
                                 _ => {
                                     let span = arg_expr.span();
-                                    self.ms.append_left(span.start, "() => (".to_string());
-                                    self.open_tracked_expr_frame(span.start, span.end);
+                                    self.open_frame(self.func_depth, None, Some((span.start, span.end)));
                                     self.walk_expr(arg_expr, true);
-                                    self.close_tracked_expr_frame();
-                                    self.ms.append_left(span.end, ")".to_string());
+                                    self.ms.append_left(span.start, "() => ".to_string());
+                                    self.emit_prologue("(", ")");
                                 }
                             }
                         }
@@ -2222,15 +2251,16 @@ impl<'a> P<'a> {
                                     self.warn_props_kept(op.span.start, kept_reason.as_deref().unwrap_or_default());
                                 }
                                 PropsPattern::Simple(entries) => {
+                                    // Up to the declaration, so that the statement keeps its own `;` (mirror of JS).
                                     if let Some(rest) = entries.rest.clone() {
                                         let init = self.rest_init(&props_var, &entries);
                                         self.ms.overwrite(
                                             stmt.span.start,
-                                            stmt.span.end,
+                                            d.span.end,
                                             format!("const {rest} = {init}"),
                                         );
                                     } else {
-                                        self.ms.remove(stmt.span.start, stmt.span.end);
+                                        self.ms.remove(stmt.span.start, d.span.end);
                                     }
                                     let mut names = FxHashSet::default();
                                     collect_pattern_names(&d.id, &mut names);
@@ -2402,16 +2432,13 @@ impl<'a> P<'a> {
                                         | Some(Bind::Store)
                                         | Some(Bind::Derived)
                                         | Some(Bind::ImportedState) => {
-                                            self.ms.append_left(
-                                                id.span.end,
-                                                format!(": {}()", id.name),
-                                            );
-                                            self.record_read(id.name.as_str());
+                                            self.ms.append_left(id.span.end, format!(": {}()", id.name));
+                                            self.record_read(id.name.as_str(), &[]);
                                         }
-                                        Some(prop @ Bind::Prop { .. }) => {
-                                            let text = format!(": {}", self.prop_text(id.name.as_str(), &prop));
+                                        Some(ref prop @ Bind::Prop { .. }) => {
+                                            let text = format!(": {}", self.prop_text(id.name.as_str(), prop));
                                             self.ms.append_left(id.span.end, text);
-                                            self.record_read(id.name.as_str());
+                                            self.record_read(id.name.as_str(), &[]);
                                         }
                                         _ => {}
                                     }
@@ -2486,28 +2513,41 @@ impl<'a> P<'a> {
             // ESTree: a BinaryExpression whose left is the private name.
             Expression::PrivateInExpression(p) => self.walk_expr(&p.right, true),
             Expression::JSXElement(el) => {
+                self.jsx_depth += 1;
                 self.walk_jsx_opening(&el.opening_element);
                 for c in &el.children {
                     self.walk_jsx_child(c);
                 }
+                self.jsx_depth -= 1;
             }
             Expression::JSXFragment(f) => {
+                self.jsx_depth += 1;
                 for c in &f.children {
                     self.walk_jsx_child(c);
                 }
+                self.jsx_depth -= 1;
             }
             _ => {}
         }
     }
 
     fn walk_static_member(&mut self, m: &StaticMemberExpression<'a>) {
-        self.record_store_path_static(&MemberLike::Static(m));
-        self.walk_expr(&m.object, true);
+        let recorded = self.in_path || (!self.track.is_empty() && self.record_path(&m.object, Self::static_step(m)));
+        self.walk_member(&m.object, None, recorded);
     }
     fn walk_computed_member(&mut self, m: &ComputedMemberExpression<'a>) {
-        self.record_store_path_static(&MemberLike::Computed(m));
-        self.walk_expr(&m.object, true);
-        self.walk_expr(&m.expression, true);
+        let recorded = self.in_path || (!self.track.is_empty() && self.record_path(&m.object, self.computed_step(m)));
+        self.walk_member(&m.object, Some(&m.expression), recorded);
+    }
+    /// Mirror of JS `walkMember`. `recorded`: the path as a whole is, so its
+    /// steps are not recorded on their own.
+    fn walk_member(&mut self, object: &Expression<'a>, key: Option<&Expression<'a>>, recorded: bool) {
+        let saved = std::mem::replace(&mut self.in_path, recorded);
+        self.walk_expr(object, true);
+        self.in_path = saved;
+        if let Some(key) = key {
+            self.walk_expr(key, true);
+        }
     }
 
     fn handle_call(&mut self, call: &CallExpression<'a>, _value_used: bool) {
@@ -2643,97 +2683,6 @@ impl<'a> P<'a> {
             JSXChild::Spread(s) => self.walk_expr(&s.expression, true),
             JSXChild::Text(_) => {}
         }
-    }
-}
-
-/// A member expression viewed uniformly for the store-path recorder.
-enum MemberLike<'b, 'a> {
-    Static(&'b StaticMemberExpression<'a>),
-    Computed(&'b ComputedMemberExpression<'a>),
-}
-
-impl<'b, 'a> MemberLike<'b, 'a> {
-    fn span_end(&self) -> u32 {
-        match self {
-            MemberLike::Static(m) => m.span.end,
-            MemberLike::Computed(m) => m.span.end,
-        }
-    }
-}
-
-impl<'a> P<'a> {
-    /// Deep-state total tracking (mirrors `recordStorePathIfStatic`).
-    fn record_store_path_static(&mut self, node: &MemberLike<'_, 'a>) {
-        if self.track.is_empty() {
-            return;
-        }
-        // Segments are collected OUTERMOST-first and reversed; every step is
-        // optionally chained (`u()?.a?.b`) — see the JS twin for why a plain
-        // chain made a guarded read throw before the guard's signal was read.
-        let mut segments: Vec<String> = Vec::new();
-        // Walk down the member chain validating static links.
-        let mut cur_obj: &Expression = match node {
-            MemberLike::Static(m) => {
-                if m.optional {
-                    return;
-                }
-                segments.push(format!("?.{}", m.property.name));
-                &m.object
-            }
-            MemberLike::Computed(m) => {
-                if m.optional {
-                    return;
-                }
-                let lit = matches!(
-                    &m.expression,
-                    Expression::NumericLiteral(_) | Expression::StringLiteral(_)
-                );
-                if !lit {
-                    return;
-                }
-                let sp = m.expression.span();
-                segments.push(format!("?.[{}]", self.slice(sp.start, sp.end)));
-                &m.object
-            }
-        };
-        loop {
-            match cur_obj {
-                Expression::StaticMemberExpression(m) => {
-                    if m.optional {
-                        return;
-                    }
-                    segments.push(format!("?.{}", m.property.name));
-                    cur_obj = &m.object;
-                }
-                Expression::ComputedMemberExpression(m) => {
-                    if m.optional {
-                        return;
-                    }
-                    let lit = matches!(
-                        &m.expression,
-                        Expression::NumericLiteral(_) | Expression::StringLiteral(_)
-                    );
-                    if !lit {
-                        return;
-                    }
-                    let sp = m.expression.span();
-                    segments.push(format!("?.[{}]", self.slice(sp.start, sp.end)));
-                    cur_obj = &m.object;
-                }
-                _ => break,
-            }
-        }
-        let Expression::Identifier(root) = cur_obj else {
-            return;
-        };
-        let is_store = matches!(self.lookup(root.name.as_str()), Some(Bind::Store));
-        if !is_store {
-            return;
-        }
-        segments.reverse();
-        let path = format!("{}(){}", root.name, segments.join(""));
-        let root_name = root.name.to_string();
-        self.record_path(&root_name, &path);
     }
 }
 
@@ -3053,17 +3002,14 @@ impl<'a> P<'a> {
             AssignmentTarget::StaticMemberExpression(m) => Some(MemberTarget {
                 object: &m.object,
                 computed_prop: None,
-                is_private: false,
             }),
             AssignmentTarget::ComputedMemberExpression(m) => Some(MemberTarget {
                 object: &m.object,
                 computed_prop: Some(&m.expression),
-                is_private: false,
             }),
             AssignmentTarget::PrivateFieldExpression(m) => Some(MemberTarget {
                 object: &m.object,
                 computed_prop: None,
-                is_private: true,
             }),
             _ => None,
         };
@@ -3072,17 +3018,6 @@ impl<'a> P<'a> {
             if let Some(root) = root_name {
                 let kind = self.lookup(&root).cloned();
                 match kind {
-                    Some(Bind::Store) => {
-                        // Deep state: the proxy's set trap notifies — walk the
-                        // CHILDREN so the WRITE target's own path is not
-                        // recorded as a read.
-                        self.walk_expr(mt.object, true);
-                        if let Some(prop) = mt.computed_prop {
-                            self.walk_expr(prop, true);
-                        }
-                        self.walk_expr(&node.right, true);
-                        return;
-                    }
                     Some(Bind::State) | Some(Bind::Derived) => {
                         let msg = format!(
                             "mutating a property of plain state `{root}` does not notify subscribers — replace the value instead: `{root} = {{ …{root}, key: v }}`, or declare it with a literal object/array initializer to get DEEP state."
@@ -3098,14 +3033,8 @@ impl<'a> P<'a> {
                     _ => {}
                 }
             }
-            // walkExpr(left, true): record path attempt + rewrite root read.
-            if !mt.is_private {
-                self.record_member_target_path(left);
-            }
-            self.walk_expr(mt.object, true);
-            if let Some(prop) = mt.computed_prop {
-                self.walk_expr(prop, true);
-            }
+            // The path it writes is not recorded as a read (mirror of JS).
+            self.walk_member(mt.object, mt.computed_prop, false);
             self.walk_expr(&node.right, true);
             return;
         }
@@ -3128,22 +3057,6 @@ impl<'a> P<'a> {
             AssignmentTarget::TSSatisfiesExpression(x) => self.walk_expr(&x.expression, false),
             AssignmentTarget::TSNonNullExpression(x) => self.walk_expr(&x.expression, false),
             AssignmentTarget::TSTypeAssertion(x) => self.walk_expr(&x.expression, false),
-            _ => {}
-        }
-    }
-
-    /// The store-path record the JS `walkExpr(left, true)` performs when the
-    /// member-write target's root turns out to be a store binding. Reached
-    /// only for NON-store roots in practice (the store branch returns above),
-    /// where it no-ops — kept for exactness.
-    fn record_member_target_path(&mut self, left: &AssignmentTarget<'a>) {
-        match left {
-            AssignmentTarget::StaticMemberExpression(m) => {
-                self.record_store_path_static(&MemberLike::Static(m));
-            }
-            AssignmentTarget::ComputedMemberExpression(m) => {
-                self.record_store_path_static(&MemberLike::Computed(m));
-            }
             _ => {}
         }
     }
@@ -3206,17 +3119,14 @@ impl<'a> P<'a> {
             SimpleAssignmentTarget::StaticMemberExpression(m) => Some(MemberTarget {
                 object: &m.object,
                 computed_prop: None,
-                is_private: false,
             }),
             SimpleAssignmentTarget::ComputedMemberExpression(m) => Some(MemberTarget {
                 object: &m.object,
                 computed_prop: Some(&m.expression),
-                is_private: false,
             }),
             SimpleAssignmentTarget::PrivateFieldExpression(m) => Some(MemberTarget {
                 object: &m.object,
                 computed_prop: None,
-                is_private: true,
             }),
             _ => None,
         };
@@ -3224,13 +3134,6 @@ impl<'a> P<'a> {
             if let Some(root) = member_chain_root(mt.object) {
                 let kind = self.lookup(&root).cloned();
                 match kind {
-                    Some(Bind::Store) => {
-                        self.walk_expr(mt.object, true);
-                        if let Some(prop) = mt.computed_prop {
-                            self.walk_expr(prop, true);
-                        }
-                        return;
-                    }
                     Some(Bind::State) => {
                         let msg = format!(
                             "mutating a property of plain state `{root}` does not notify subscribers — replace the value instead."
@@ -3246,20 +3149,7 @@ impl<'a> P<'a> {
                     _ => {}
                 }
             }
-            // walkExpr(arg, true)
-            match arg {
-                SimpleAssignmentTarget::StaticMemberExpression(m) => {
-                    self.record_store_path_static(&MemberLike::Static(m));
-                }
-                SimpleAssignmentTarget::ComputedMemberExpression(m) => {
-                    self.record_store_path_static(&MemberLike::Computed(m));
-                }
-                _ => {}
-            }
-            self.walk_expr(mt.object, true);
-            if let Some(prop) = mt.computed_prop {
-                self.walk_expr(prop, true);
-            }
+            self.walk_member(mt.object, mt.computed_prop, false);
             return;
         }
         // TS-wrapped targets: JS `walkExpr(arg, valueUsed)` unwraps + rewrites.
@@ -3280,7 +3170,6 @@ impl<'a> P<'a> {
 struct MemberTarget<'b, 'a> {
     object: &'b Expression<'a>,
     computed_prop: Option<&'b Expression<'a>>,
-    is_private: bool,
 }
 
 /// The IDENTIFIER at the root of a member-expression chain, if any.
@@ -3510,6 +3399,8 @@ fn plain_pass(
         cond_depth: 0,
         await_seen: 0,
         exit_seen: 0,
+        jsx_depth: 0,
+        in_path: false,
         fn_stack: Vec::new(),
         saved_track: Vec::new(),
         read_override: None,

@@ -153,7 +153,8 @@ function storageFlowStore(storage: Storage): FlowStore {
     tabScoped: true,
     save(key, flow) {
       let entries = pending()
-      for (const e of entries) if (flow.createdAt - e.createdAt > FLOW_TTL_MS) storage.removeItem(e.key)
+      const now = Date.now() // Not the time of the flow, which is later than the clock when that went back.
+      for (const e of entries) if (now - e.createdAt > FLOW_TTL_MS) storage.removeItem(e.key)
       entries = pending()
       while (entries.length >= MAX_SESSION_FLOWS) storage.removeItem(entries.shift()!.key)
       storage.setItem(FLOW_PREFIX + key, JSON.stringify(flow))

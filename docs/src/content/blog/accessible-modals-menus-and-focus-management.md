@@ -223,7 +223,7 @@ A design-system side sheet or a dialog inside a container you do not control: bu
 
 | Requirement | Hook | Detail that matters |
 | --- | --- | --- |
-| Move focus in, keep Tab inside | `useFocusTrap(getEl, { active, initialFocus })` | `initialFocus: true` focuses `[data-autofocus]` or the first tabbable; it defaults to no move, so set it. |
+| Move focus in, keep Tab inside | `useFocusTrap(getEl, { enabled, initialFocus })` | `initialFocus: true` focuses `[data-autofocus]` or the first tabbable; it defaults to no move, so set it. |
 | Return focus on close | `useFocusReturn(() => open())` | Captures the focused element when `open` turns true and restores it when it turns false. |
 | Inert background | `useInertOthers(getEl)` | Sets the native `inert` attribute on everything outside the dialog, restores the exact prior state, and skips `aria-live` regions so `announce()` keeps working. |
 | No page scroll | `useScrollLock()` | Shared, counted lock. |

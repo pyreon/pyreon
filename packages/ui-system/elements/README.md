@@ -194,7 +194,7 @@ const o = useOverlay({
 ```
 
 Built-in behaviour:
-- **Viewport-edge flipping** — automatically flips align when the content would overflow.
+- **Viewport-edge flipping** — automatically flips align when the content would overflow. A centered layer lines up with its trigger on that side, or stands at the edge of the window.
 - **Position-on-open** — content is anchored to the trigger the moment it opens (no scroll/resize needed).
 - **Throttled positioning** — scroll + resize listeners throttled (default `throttleMs` 200ms).
 - **ESC + click-outside** — opt-in via `closeOnEsc` / `closeOn: 'clickOutsideContent'`.

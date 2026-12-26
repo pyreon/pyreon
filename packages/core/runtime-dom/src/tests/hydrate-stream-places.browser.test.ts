@@ -14,7 +14,7 @@
  * so their scripts run as in a streamed document.
  */
 import type { VNodeChild } from '@pyreon/core'
-import { hydrateRoot, onHydrationMismatch } from '@pyreon/runtime-dom'
+import { hydrateRoot, mount, onHydrationMismatch } from '@pyreon/runtime-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Boundary } from './_stream-places'
 import { CLOSED_PLACES, MORE_PLACES, OPEN_PLACES, placePage, readyBoundary } from './_stream-places'
@@ -131,12 +131,59 @@ describe('hydration takes the page as it takes the one of string mode', () => {
   }
 })
 
+const names = (els: Iterable<Element>): string[] => [...els].map((el) => `${el.localName} ${el.namespaceURI}`)
+
+/** The page as the browser renders it without a server. */
+function mounted(place: Place): { elements: string[]; text: string } {
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  const dispose = mount(placePage(place, readyBoundary) as never, host)
+  const page = { elements: names(host.querySelectorAll('*')), text: host.textContent }
+  dispose()
+  host.remove()
+
+  return page
+}
+
+/** What stands in the page for content that has not come: the `<template>` of each boundary, and its fallback. */
+function waiting(host: HTMLElement): Set<Element> {
+  const all = [...host.querySelectorAll('*')]
+  const boundaries = all.filter((el) => el.id.startsWith('pyreon-s-'))
+
+  return new Set(boundaries.flatMap((boundary) => all.filter((el) => el === boundary || isFallback(el, boundary))))
+}
+
+function isFallback(el: Element, boundary: Element): boolean {
+  const range = document.createRange()
+  range.setStartAfter(boundary)
+  range.setEndBefore(endOf(boundary))
+
+  return !el.contains(boundary) && range.intersectsNode(el)
+}
+
+/** The `<!--/$-->` of the range that a boundary opens. */
+function endOf(boundary: Element): Node {
+  const comments = document.createTreeWalker(document, NodeFilter.SHOW_COMMENT)
+  comments.currentNode = boundary
+  let open = 1
+  while (open > 0) {
+    const { data } = comments.nextNode() as Comment
+    if (data === '$') open++
+    else if (data === '/$') open--
+  }
+
+  return comments.currentNode
+}
+
 /**
  * Hydrate the page while its late parts are still on their way, then let them
  * come. The scripts of the page run in this document, as they would in a page
  * that hydrates itself.
  */
-async function hydratedEarly(stream: string, place: Place): Promise<{ mismatches: unknown[]; elements: string[]; text: string; left: number }> {
+async function hydratedEarly(
+  stream: string,
+  place: Place,
+): Promise<{ mismatches: unknown[]; elements: string[]; text: string; left: number; lost: string[] }> {
   const late = stream.indexOf('<template id="pyreon-t-')
   const helper = /<script>(function __NS[^]*?)<\/script>/.exec(stream)![1]!
   // oxlint-disable-next-line no-eval
@@ -144,6 +191,8 @@ async function hydratedEarly(stream: string, place: Place): Promise<{ mismatches
   const host = document.createElement('div')
   host.append(...(await parsed(late < 0 ? stream : stream.slice(0, late))).childNodes)
   document.body.appendChild(host)
+  const replaced = waiting(host)
+  const server = [...host.querySelectorAll(':not(script)')].filter((el) => !replaced.has(el))
   const mismatches: unknown[] = []
   const stop = onHydrationMismatch(({ timestamp: _timestamp, ...rest }) => void mismatches.push(rest))
   const dispose = hydrateRoot(host, placePage(place, readyBoundary) as never)
@@ -151,9 +200,10 @@ async function hydratedEarly(stream: string, place: Place): Promise<{ mismatches
   stop()
   const result = {
     mismatches,
-    elements: [...host.querySelectorAll('*')].map((el) => `${el.localName} ${el.namespaceURI}`),
+    elements: names(host.querySelectorAll('*')),
     text: host.textContent,
     left: host.querySelectorAll('[id^="pyreon-"], script').length,
+    lost: names(server.filter((el) => !host.contains(el))),
   }
   dispose()
   host.remove()
@@ -163,18 +213,16 @@ async function hydratedEarly(stream: string, place: Place): Promise<{ mismatches
 
 describe('a page that hydrates before its late content comes', () => {
   for (const [name, place] of Object.entries(LATE)) {
-    const none: unknown = REBUILT.includes(name) ? expect.any(Array) : []
+    const rebuilt = REBUILT.includes(name)
+    // The content is mounted, everything around the boundary is the server's.
+    const taken = { mismatches: rebuilt ? expect.any(Array) : [], left: 0, lost: rebuilt ? expect.any(Array) : [] }
 
     it(`${name}: shows it once`, async () => {
-      const early = await hydratedEarly(pinned[name]!.stream, place)
-      const ready = await hydratedEarly(pinned[name]!.string.replace(/^/, '<script>function __NS(){}</script>'), place)
-      expect(early).toEqual({ ...ready, mismatches: none, left: 0 })
+      expect(await hydratedEarly(pinned[name]!.stream, place)).toEqual({ ...mounted(place), ...taken })
     })
 
     it(`${name}: a boundary that failed on the server loads in the browser`, async () => {
-      const { mismatches, text, left } = await hydratedEarly(pinned[name]!.failed, place)
-      const ready = await hydratedEarly(pinned[name]!.string.replace(/^/, '<script>function __NS(){}</script>'), place)
-      expect({ mismatches, text, left }).toEqual({ mismatches: none, text: ready.text, left: 0 })
+      expect(await hydratedEarly(pinned[name]!.failed, place)).toEqual({ ...mounted(place), ...taken })
     })
   }
 })

@@ -1,5 +1,6 @@
 import { _canonicalBase } from '@pyreon/server/internal'
 import type { ResolvedConfig } from 'vite'
+import type { I18nRoutingConfig } from './i18n-routing'
 import type { ZeroConfig } from './types'
 import { isRoutePath } from './route-path'
 
@@ -91,6 +92,13 @@ export function viteRouteBase(resolved: Pick<ResolvedConfig, 'base' | 'define'>)
   const compiled: unknown = resolved.define?.__ZERO_BASE__
 
   return typeof compiled === 'string' ? JSON.parse(compiled) : routeBaseOf(undefined, resolved.base)
+}
+
+/** The languages of the app in a running build, as `zero({ i18n })` names them. */
+export function viteI18n(resolved: Pick<ResolvedConfig, 'define'>): I18nRoutingConfig | undefined {
+  const compiled: unknown = resolved.define?.__ZERO_SERVER_CONFIG__
+
+  return typeof compiled === 'string' ? (JSON.parse(compiled) as ZeroConfig).i18n : undefined
 }
 
 /**

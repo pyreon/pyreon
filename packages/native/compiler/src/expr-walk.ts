@@ -4,103 +4,112 @@ import type { ExprIR } from './types'
  * Pre-order walk over every ExprIR node reachable from `e` (descending
  * into JSX attrs + children, arrow bodies, call args, object fields,
  * etc.). `visit` runs on each node before its children, so a nested
- * reduce inside a reducer body is still reached. Exhaustive over the
- * ExprIR union, checked by the compiler (`never` in the default branch) and
- * by `expr-walk-complete.test.ts`. An arrow's statement body (`stmts`) is
- * not walked: callers that need it walk statements themselves.
+ * reduce inside a reducer body is still reached. An arrow's statement body
+ * (`stmts`) is not walked: callers that need it walk statements themselves.
  */
 export function forEachExpr(e: ExprIR, visit: (n: ExprIR) => void): void {
-  visit(e)
+  const walk = (n: ExprIR): void => {
+    visit(n)
+    forEachChildExpr(n, walk)
+  }
+  walk(e)
+}
+
+/**
+ * The expressions directly inside `e`, in the order the web evaluates them. Exhaustive over the ExprIR union, checked by
+ * the compiler (`never` in the default branch) and by `expr-walk-complete.test.ts`.
+ */
+export function forEachChildExpr(e: ExprIR, visit: (child: ExprIR) => void): void {
   switch (e.kind) {
     case 'literal':
     case 'identifier':
       return
     case 'call':
-      forEachExpr(e.callee, visit)
-      for (const a of e.args) forEachExpr(a, visit)
+      visit(e.callee)
+      for (const a of e.args) visit(a)
       return
     case 'member':
-      forEachExpr(e.object, visit)
+      visit(e.object)
       return
     case 'index':
-      forEachExpr(e.object, visit)
-      forEachExpr(e.index, visit)
+      visit(e.object)
+      visit(e.index)
       return
     case 'binary':
     case 'comparison':
     case 'logical':
-      forEachExpr(e.left, visit)
-      forEachExpr(e.right, visit)
+      visit(e.left)
+      visit(e.right)
       return
     case 'unary':
     case 'update':
-      forEachExpr(e.argument, visit)
+      visit(e.argument)
       return
     case 'ternary':
-      forEachExpr(e.cond, visit)
-      forEachExpr(e.then, visit)
-      forEachExpr(e.otherwise, visit)
+      visit(e.cond)
+      visit(e.then)
+      visit(e.otherwise)
 
       return
     case 'arrow':
-      forEachExpr(e.body, visit)
+      visit(e.body)
       return
     // A plugin's own expression: its argument slots are ordinary expressions (a reducer's arrow, a source read).
     case 'ext-expr':
-      for (const a of e.args) forEachExpr(a, visit)
+      for (const a of e.args) visit(a)
       return
     case 'jsx-element':
       for (const a of e.attrs) {
-        if (a.kind === 'attr') forEachExpr(a.value, visit)
-        else if (a.kind === 'event') forEachExpr(a.handler, visit)
-        else forEachExpr(a.argument, visit)
+        if (a.kind === 'attr') visit(a.value)
+        else if (a.kind === 'event') visit(a.handler)
+        else visit(a.argument)
       }
-      for (const ch of e.children) if (ch.kind === 'expr') forEachExpr(ch.expr, visit)
+      for (const ch of e.children) if (ch.kind === 'expr') visit(ch.expr)
       return
     case 'jsx-fragment':
-      for (const ch of e.children) if (ch.kind === 'expr') forEachExpr(ch.expr, visit)
+      for (const ch of e.children) if (ch.kind === 'expr') visit(ch.expr)
       return
     case 'array':
-      for (const el of e.elements) forEachExpr(el, visit)
+      for (const el of e.elements) visit(el)
       return
     case 'object':
-      for (const f of e.fields) forEachExpr(f.value, visit)
-      if (e.spreads) for (const s of e.spreads) forEachExpr(s, visit)
+      for (const f of e.fields) visit(f.value)
+      if (e.spreads) for (const s of e.spreads) visit(s)
       return
     case 'paren':
-      forEachExpr(e.inner, visit)
+      visit(e.inner)
       return
     case 'spread':
-      forEachExpr(e.argument, visit)
+      visit(e.argument)
       return
     case 'template':
-      for (const x of e.exprs) forEachExpr(x, visit)
+      for (const x of e.exprs) visit(x)
       return
     case 'await':
-      forEachExpr(e.expr, visit)
+      visit(e.expr)
       return
     case 'json-parse':
     case 'json-stringify':
-      forEachExpr(e.arg, visit)
+      visit(e.arg)
       return
     case 'new-collection':
-      if (e.seed !== undefined) forEachExpr(e.seed, visit)
+      if (e.seed !== undefined) visit(e.seed)
       for (const [k, v] of e.entries ?? []) {
-        forEachExpr(k, visit)
-        forEachExpr(v, visit)
+        visit(k)
+        visit(v)
       }
       if (e.pairsFrom !== undefined) {
-        forEachExpr(e.pairsFrom.source, visit)
-        forEachExpr(e.pairsFrom.key, visit)
-        forEachExpr(e.pairsFrom.value, visit)
+        visit(e.pairsFrom.source)
+        visit(e.pairsFrom.key)
+        visit(e.pairsFrom.value)
       }
-      if (e.copyOf !== undefined) forEachExpr(e.copyOf, visit)
+      if (e.copyOf !== undefined) visit(e.copyOf)
 
       return
     default: {
       // A new ExprIR kind must be walked here: this fails to compile until it is.
       const unwalked: never = e
-      throw new Error(`[Pyreon] forEachExpr: unwalked expression kind ${(unwalked as { kind: string }).kind}`)
+      throw new Error(`[Pyreon] forEachChildExpr: unwalked expression kind ${(unwalked as { kind: string }).kind}`)
     }
   }
 }

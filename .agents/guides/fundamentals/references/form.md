@@ -27,6 +27,7 @@
 - Error routing never drops an error (`matchSchemaErrorForField(schemaErrors, name, fieldNames)`, `orphanSchemaErrorKeys` in `src/use-form.ts`):
   - A dot-path key (`address.city`) goes to the most specific registered field: the leaf `address.city` if registered, else the nearest ancestor object field (`address`).
   - A key matching no field (a typo, or the path-less `""` whole-form error) marks the form invalid, sets `error` and dev-warns; the text of a `""` error is also the `formMessage`.
+  - A key whose field is not on the page (`isOnPage`: nothing was bound with `register`/`errorProps`/`labelProps`, and nobody took its public `error`) does the same after a refused submit (`sayUnseen`); an issue from the server becomes the form's message instead. A form that binds no field is left alone.
 - Dot-path leaf fields: a key with a dot (`'address.city'`) is a first-class leaf field for `register`, `useField`, `setFieldValue`, `validators`, `errors()`.
   - A declarative schema (Standard Schema or adapter, never a plain function) receives the nested value shape rebuilt with `nestValues`, and its per-leaf errors route to the leaf.
   - A plain `SchemaValidateFn` always receives the flat values.

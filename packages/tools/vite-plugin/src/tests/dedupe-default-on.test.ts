@@ -126,11 +126,11 @@ describe('PR B — transitive @pyreon/* dedupe', () => {
   })
 
   describe('config-hook injection — default-on', () => {
-    it('always sets resolve.conditions: bun plus the Vite client defaults', () => {
+    it('always sets resolve.conditions to the Vite client defaults', () => {
       writePackageJson(fixtureRoot, {})
       const config = invokeConfigHook(fixtureRoot)
       const resolve = config.resolve as { conditions: string[] }
-      expect(resolve.conditions).toEqual(['bun', ...defaultClientConditions])
+      expect(resolve.conditions).toEqual(defaultClientConditions)
     })
 
     it('omits resolve.dedupe entirely when node_modules has no @pyreon dir', () => {
@@ -139,7 +139,7 @@ describe('PR B — transitive @pyreon/* dedupe', () => {
       const config = invokeConfigHook(fixtureRoot)
       const resolve = config.resolve as { dedupe?: string[]; conditions: string[] }
       // Conditions still set; dedupe is absent (nothing to dedupe).
-      expect(resolve.conditions).toEqual(['bun', ...defaultClientConditions])
+      expect(resolve.conditions).toEqual(defaultClientConditions)
       expect(resolve.dedupe).toBeUndefined()
     })
 

@@ -4,6 +4,7 @@
 // starter fixtures use are recognised. Anything outside that set is
 // either passed through as unknown or surfaces a warning.
 
+import { basename } from 'node:path'
 import { refuseDefaultsDroppedByFunctionValue } from './function-value-defaults'
 import { eitherNilTest, markNilOnlyHelperType } from './nil-only'
 import { nilLocalsReturned, nilLocalWrites } from './nil-kind'
@@ -442,7 +443,7 @@ function parsePyreonPlainStage(source: string, filename: string, readModule: Mod
 
 /** The Plain Mode pass over a source that is written in it. It leaves every line in its place. */
 function plainStage(source: string, filename: string): ReturnType<typeof transformPlain> {
-  const plained = detectPlain(source) ? transformPlain(source, filename) : null
+  const plained = detectPlain(source) ? transformPlain(source, filename, { native: true }) : null
   if (plained) noteSameLines(source, plained.code)
 
   return plained
@@ -3592,7 +3593,7 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
           call.arguments[0]?.type === 'FunctionExpression') &&
         call.arguments[0]?.async !== true
       ) {
-        addRun({ body: callbackStatements(call.arguments[0] as AnyNode, ctx), tracked: true, isAsync: false })
+        addRun({ body: callbackStatements(call.arguments[0] as AnyNode, ctx), tracked: true, isAsync: false, at: `${basename(ctx.filename ?? 'input.tsx')}:${locOf(call, ctx)}` })
       } else if (
         call?.type === 'CallExpression' &&
         call.callee?.type === 'Identifier' &&

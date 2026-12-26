@@ -15,8 +15,7 @@ import { join, resolve } from 'node:path'
 import { _compatAliasTable, type CompatFramework } from './compat-aliases'
 import { appPackage, isInstalled, type Names, packageDir } from './installed-packages'
 import { bareSpecifierPackage, readPackageJson } from './optional-peers'
-
-const REQUIRED = '\0pyreon-compat-required:'
+import { keepOutside, type PrebundlePlugin } from './prebundle-outside'
 
 export interface CompatPackages {
   /** What the server transforms: the framework's packages and the libraries on top of it. */
@@ -136,24 +135,8 @@ export function compatPackages(compat: CompatFramework, root: string): CompatPac
  * this for the browser and leaves it out for Node, where a kept `require` loads
  * the real package.
  */
-export function requireToImport(compat: CompatFramework): {
-  name: string
-  resolveId(id: string, importer: string | undefined, options: { kind?: string }): { id: string; external?: true } | undefined
-  load(id: string): string | undefined
-} {
+export function requireToImport(compat: CompatFramework): PrebundlePlugin {
   const aliases = _compatAliasTable(compat)
 
-  return {
-    name: 'pyreon-compat-require',
-    resolveId(id, _importer, { kind }) {
-      if (!aliases[id]) return undefined
-
-      return kind === 'require-call' ? { id: REQUIRED + id } : { id, external: true }
-    },
-    load(id) {
-      if (!id.startsWith(REQUIRED)) return undefined
-
-      return `import * as all from ${JSON.stringify(id.slice(REQUIRED.length))}\nmodule.exports = { ...all }\n`
-    },
-  }
+  return keepOutside('pyreon-compat-require', '{ ...all }', (id) => (aliases[id] ? id : undefined))
 }
