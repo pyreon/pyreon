@@ -12,4 +12,4 @@ An effect that writes what it reads settles before the view is drawn again. One 
 
 `batch(() => count.set(0))` with a single write builds on Android.
 
-Upgrade: if an effect relied on running again after a change it only reads later, read that value in the effect itself: `const now = count(); setTimeout(() => send(now), 100)`.
+Upgrade: manual — if an effect relied on running again after a change it only reads later, read that value in the effect itself: `const now = count(); setTimeout(() => send(now), 100)`.

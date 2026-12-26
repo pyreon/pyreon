@@ -45,7 +45,8 @@ import { functionInJsonWarning } from './function-in-json'
 import { callbackProp, calledCallback, calledHandler, componentArities, functionArities, type HandlerScope, NO_ARGUMENTS, readsResult } from './handler-call'
 import { resolveFieldShape } from './field-shape'
 import { resolveSelectOptions } from './select-shape'
-import { effectTriggerPaths, effectUse, unseenCallWarning, type EffectFile, type EffectRead } from './effect-deps'
+import { effectTriggerPaths, effectUse, unseenCallWarning, type EffectRead } from './effect-deps'
+import type { EffectFile } from './effect-names'
 import { appearCalls, effectRings, settleCall, swiftRingLines, SWIFT_SAME_READS, type EmittedEffect } from './effect-ring'
 import {
   allServices,

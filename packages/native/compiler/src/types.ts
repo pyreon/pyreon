@@ -8,7 +8,7 @@
 // IR shape is intentionally minimal for Phase 0 — only what the seven
 // starter fixtures need. Grows as more constructs land.
 
-import type { EffectFile } from './effect-deps'
+import type { EffectFile } from './effect-names'
 import type { GuardReads } from './guard-reach'
 import type { ModuleIndex } from './module-index'
 

@@ -39,7 +39,7 @@ import {
 import { assertPluginExtensions, assertPluginShape } from './plugin-shape'
 import { orderPlugins, selectDiscovered } from './service-registry'
 import { layoutNames } from './route-ir-helpers'
-import type { EffectFile } from './effect-deps'
+import type { EffectFile } from './effect-names'
 import { moduleStateClassName, moduleStateDecls } from './module-state'
 import type { TargetLanguage, TransformResult, CrossFileFacts, ExprIR, ComponentIR, ShapeScope, TypeIR } from './types'
 import { carryIrSideTables, errorLocation } from './source-location'
@@ -83,6 +83,17 @@ function assertModule(value: unknown): asserts value is CompilerModule {
     throw new Error(
       '[Pyreon] Return a complete CompilerModule, or mutate the provided module and return nothing.',
     )
+  }
+}
+
+function assertEmitted(result: { readonly code: string; readonly warnings: readonly string[] } | undefined): void {
+  if (
+    !result ||
+    typeof result.code !== 'string' ||
+    !Array.isArray(result.warnings) ||
+    result.warnings.some((warning) => typeof warning !== 'string')
+  ) {
+    throw new Error('[Pyreon] Return { code: string, warnings: string[] } from the backend.')
   }
 }
 
@@ -841,14 +852,7 @@ export function createCompiler<Target extends string = never>(
           context(backend.owner),
         )
         assertSync(result)
-        if (
-          !result ||
-          typeof result.code !== 'string' ||
-          !Array.isArray(result.warnings) ||
-          result.warnings.some((warning) => typeof warning !== 'string')
-        ) {
-          throw new Error('[Pyreon] Return { code: string, warnings: string[] } from the backend.')
-        }
+        assertEmitted(result)
 
         return result
       }, (cause) => [filename ?? 'input.tsx', errorLocation(cause, parsed.module)].filter((part) => part !== undefined).join(':')),

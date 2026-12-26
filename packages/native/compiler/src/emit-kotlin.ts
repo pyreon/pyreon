@@ -22,7 +22,8 @@ import { absentSpelling, asReceiver, hasOptionalChain, interpolandAbsentSpelling
 import { callableNames, functionNames, namesDeclared, isModuleState, moduleStateClassName, moduleStateDecls, shadowingNames } from './module-state'
 import { type ComponentScopes, resolveComponentScopes, resolveModuleScopes } from './scope-resolve'
 import { GESTURE_EVENT_NAMES, GESTURE_EVENTS } from './gesture-events'
-import { effectTriggerPaths, effectUse, unseenCallWarning, type EffectFile, type EffectRead } from './effect-deps'
+import { effectTriggerPaths, effectUse, unseenCallWarning, type EffectRead } from './effect-deps'
+import type { EffectFile } from './effect-names'
 import { effectRings, kotlinRingEffect, kotlinRingLines, type KotlinEffect } from './effect-ring'
 import {
   computeThrowingFunctions,
