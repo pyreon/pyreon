@@ -43,8 +43,8 @@ export function lastStepsPlugin(): Plugin {
           for (const step of steps) await step.call(this)
           await sitemap()
         } catch (error) {
-          // Vite prints the stack. A message of our own says what to do, and its place in zero is no help.
-          if (error instanceof Error && error.message.startsWith('[Pyreon]')) error.stack = error.message
+          // The message is printed and then the stack. One of our own says what to do, and its place in zero is no help.
+          if (error instanceof Error && error.message.startsWith('[Pyreon]')) error.stack = ''
           throw error
         }
       },

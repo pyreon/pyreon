@@ -3,6 +3,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { stripVTControlCharacters } from 'node:util'
 import { build, type InlineConfig, type Plugin } from 'vite'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { lastStepsPlugin } from '../last-steps'
@@ -19,7 +20,7 @@ writeFileSync(join(root, 'src/page.js'), 'console.log(1)\n')
 
 const configOf = (plugins: Plugin[]): InlineConfig => ({ root, configFile: false, cacheDir: testCacheDir(), logLevel: 'silent', plugins })
 
-/** One watch build, and the message of its failure. */
+/** One watch build, and the message of its failure, without the colors that a terminal gets. */
 async function watchOnce(plugins: Plugin[]): Promise<string | undefined> {
   const watched: InlineConfig = { ...configOf(plugins), build: { watch: { chokidar: { usePolling: true, interval: 50 } } } }
   const watcher = await build(watched)
@@ -27,7 +28,7 @@ async function watchOnce(plugins: Plugin[]): Promise<string | undefined> {
   let failure: string | undefined
   const ended = new Promise<void>((done) => {
     watcher.on('event', (event) => {
-      if (event.code === 'ERROR') failure = event.error.message
+      if (event.code === 'ERROR') failure = stripVTControlCharacters(event.error.message)
       if (event.code === 'END') done()
     })
   })
@@ -93,7 +94,9 @@ describe('the last steps of a build', () => {
   it('make the build a failed one, with our own message and no stack', async () => {
     const failing = (message: string): Plugin => ({ name: 'pyreon-zero-failing', closeBundle: () => Promise.reject(new Error(message)) })
 
-    expect(await watchOnce([failing('[Pyreon] The page is missing.'), lastStepsPlugin()])).toMatch(/\[Pyreon\] The page is missing\.\s*$/)
+    const ours = await watchOnce([failing('[Pyreon] The page is missing.'), lastStepsPlugin()])
+    expect(ours).toMatch(/\[Pyreon\] The page is missing\.$/)
+    expect(ours?.match(/The page is missing/g)).toHaveLength(1)
     expect(await watchOnce([failing('of another kind'), lastStepsPlugin()])).toMatch(/of another kind\n\s+at /)
   })
 

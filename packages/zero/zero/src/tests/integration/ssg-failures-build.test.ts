@@ -6,6 +6,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { stripVTControlCharacters } from 'node:util'
 import { build, type InlineConfig, type Plugin } from 'vite'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ZeroConfig } from '../../types'
@@ -34,6 +35,9 @@ const viteConfig = (config: ZeroConfig, root: string, outDir: string, plugin?: P
 })
 
 const sitemapUrls = (xml = ''): (string | undefined)[] => [...xml.matchAll(/<loc>(.*?)<\/loc>/g)].map((m) => m[1]).sort()
+
+/** The message of a failed build, without the colors that a terminal gets. */
+const messageOf = ({ message }: Error): string => stripVTControlCharacters(message)
 
 /** What the builds printed, for the message of a check that fails. */
 const said = (): string => printed.join('\n')
@@ -71,7 +75,7 @@ async function watchBuilds(trigger: string, zero: ZeroConfig, onStart = (): void
   const watcher = await build(watched)
   if (!('close' in watcher)) throw new Error('Vite returned no watcher')
   watcher.on('event', (event) => {
-    if (event.code === 'ERROR') failed.push(event.error.message)
+    if (event.code === 'ERROR') failed.push(messageOf(event.error))
   })
 
   return { listed, files, failed, close: () => watcher.close() }
@@ -92,7 +96,7 @@ async function buildFixture(
 }> {
   const failure = await build(viteConfig(config, root, out, plugin, emptyOutDir)).then(
     () => '',
-    (error: Error) => error.message,
+    messageOf,
   )
   const read = (file: string): string | undefined => {
     const path = join(out, file)
@@ -115,7 +119,7 @@ async function buildFixture(
 beforeEach(() => {
   printed = []
   for (const method of ['error', 'warn', 'log', 'info'] as const) {
-    vi.spyOn(console, method).mockImplementation((...args) => void printed.push(args.join(' ')))
+    vi.spyOn(console, method).mockImplementation((...args) => void printed.push(stripVTControlCharacters(args.join(' '))))
   }
   vi.stubEnv('PYREON_TEST_BROKEN_PAGE', '1')
 })
@@ -258,12 +262,13 @@ describe('ssg — a page that fails to prerender', () => {
     if (!('close' in watcher)) throw new Error('Vite returned no watcher')
     const failed: string[] = []
     watcher.on('event', (event) => {
-      if (event.code === 'ERROR') failed.push(event.error.message)
+      if (event.code === 'ERROR') failed.push(messageOf(event.error))
     })
     try {
       const report = /1 page failed to prerender: \/broken\..*\n {2}\/broken \(src\/routes\/broken\.ts\): BROKEN_LOADER_FAILED$/
       await vi.waitFor(() => expect(failed, said()).toHaveLength(1), { timeout: 60_000, interval: 100 })
       expect(failed[0]).toMatch(report)
+      expect(failed[0]?.match(/BROKEN_LOADER_FAILED/g)).toHaveLength(1)
       expect(printed).toContainEqual(expect.stringMatching(report))
       expect(existsSync(join(out, 'broken/index.html'))).toBe(false)
 
