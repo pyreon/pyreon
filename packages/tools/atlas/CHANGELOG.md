@@ -1,5 +1,49 @@
 # @pyreon/atlas
 
+## 0.61.0
+
+### Patch Changes
+
+- [#5671](https://github.com/pyreon/pyreon/pull/5671) [`aa82c2c`](https://github.com/pyreon/pyreon/commit/aa82c2cececbb28a598e8cbaf513ad9751c3f0c5) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Atlas passes a component that calls `notFound()` and shows its own page for it with a `NotFoundBoundary`, in the component or in your `wrapper`. It failed before with `threw while mounted: Not Found`. A `notFound()` or a `redirect()` that nothing takes still fails the scenario.
+
+- [#5628](https://github.com/pyreon/pyreon/pull/5628) [`4465974`](https://github.com/pyreon/pyreon/commit/4465974ddb562da3f21572905d666d5a0996cfc0) Thanks [@vitbokisch](https://github.com/vitbokisch)! - In a monorepo, a component that imports a built package beside it now gets the code of that package. Atlas loaded its declaration file (`index.d.ts`), so every import was `undefined`, or the component was left out with `Failed to load url`. It reads `exports` for the root and for subpaths now, with conditions in conditions (`{ "import": { "types": …, "default": … } }`) and patterns (`"./*"`).
+
+- [#5632](https://github.com/pyreon/pyreon/pull/5632) [`c362fe6`](https://github.com/pyreon/pyreon/commit/c362fe66f231eb99df5f86a403e313c1781a7486) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The messages about a package that is not installed (KaTeX, Mermaid, sharp, the document formats, Vim keys, Playwright, Vite for `atlas` and `loom`) fit npm, pnpm and yarn too. They no longer read as if only Bun could install the package, and a dev dependency is written with `-D`: `-d` means that in Bun only. The repository's own documentation check (`doc-claims`) rejects such a message from now on.
+
+- [#5672](https://github.com/pyreon/pyreon/pull/5672) [`30f5088`](https://github.com/pyreon/pyreon/commit/30f50880a846a114b66b4b806afec1724780e438) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A package that is linked from your workspace and exports its source under `bun` (`"exports": { "bun": "./src/index.ts", "import": "./dist/index.js" }`) is read from that source by each import and `require()`: in the browser, on the dev server, in a web worker and in every server bundle. In browser code, `new URL('@acme/ui/work', import.meta.url)` leads to it too. The package need not be built, except for what a stylesheet takes from it: `url()` and `@import` lead to the built file, and without one a picture or a font is missing. On the dev server, an installed package that imports a linked one shares the copy of the app.
+
+  Does a package of yours keep a real build for the Bun runtime under `bun`, one that imports `bun:sqlite` for example? Give it a `node` entry beside that one. Then `bun` counts as a choice of the runtime, and the browser and the dev server take the file for the place the code runs in too. The names that a package gives itself in `imports` work in the same way, and in the package that is the root of the build `bun` under such a name is always a choice of the runtime. A package counts as linked when its real path is outside `node_modules`, so in a workspace that lies below a folder of that name none does.
+
+  An installed package gives the file for the place the code runs in. A browser gets its `browser` file, or the one under `import`, and no longer the one for the Bun runtime, as with `react-dom/server`. The plugins do not add `bun` to `resolve.conditions` any more.
+
+  `atlas scan` and `atlas verify` mount components with the copy of the framework that the project has, in the files that Node takes, or Bun when Atlas runs with it.
+
+  Upgrade: manual — an app that wants the `bun` files of installed packages in its browser bundle sets `resolve: { conditions: ['bun'] }` in its own Vite config.
+
+- Updated dependencies [[`aa82c2c`](https://github.com/pyreon/pyreon/commit/aa82c2cececbb28a598e8cbaf513ad9751c3f0c5), [`2406527`](https://github.com/pyreon/pyreon/commit/24065277b6322ad2885a4a0b830a8bc0cab23215), [`457bc77`](https://github.com/pyreon/pyreon/commit/457bc777a924f45a0151bb758297187f0bbdfc4c), [`cfc1c1d`](https://github.com/pyreon/pyreon/commit/cfc1c1d8896caa55872d00b2aaa2ea8b87456139), [`942fb3e`](https://github.com/pyreon/pyreon/commit/942fb3e3ce1cbc9b1c45866c00f8e4df2c0d2a37), [`4887841`](https://github.com/pyreon/pyreon/commit/48878411dc0551fef35afa02a76ebd435b49ac83), [`ddeadab`](https://github.com/pyreon/pyreon/commit/ddeadab3a764129d4224a6bb33558a0e05373ab0), [`3c74a82`](https://github.com/pyreon/pyreon/commit/3c74a82cbc13501805a61e692abda6b07241e9df), [`3582c01`](https://github.com/pyreon/pyreon/commit/3582c01d88f82c12d5a22c851f3a1c076dfd21b1), [`a24c93a`](https://github.com/pyreon/pyreon/commit/a24c93a76cd079ee7b616813d8f6d35e747a583a), [`8fd10a5`](https://github.com/pyreon/pyreon/commit/8fd10a59ef86b543af675a2ff8aee2ea4e6447d5), [`aa82c2c`](https://github.com/pyreon/pyreon/commit/aa82c2cececbb28a598e8cbaf513ad9751c3f0c5), [`c362fe6`](https://github.com/pyreon/pyreon/commit/c362fe66f231eb99df5f86a403e313c1781a7486), [`fd8650f`](https://github.com/pyreon/pyreon/commit/fd8650f36e8d20c47d9656149524dc677e93189e), [`fd8650f`](https://github.com/pyreon/pyreon/commit/fd8650f36e8d20c47d9656149524dc677e93189e), [`4379121`](https://github.com/pyreon/pyreon/commit/437912157debdc191edbbd14a90875f7ee07e2cd), [`e0287d3`](https://github.com/pyreon/pyreon/commit/e0287d3af44dbaa356f666fb6778f58fc2774afd), [`97cadf3`](https://github.com/pyreon/pyreon/commit/97cadf333894d226d5cb6a5735300d0761f5dc05), [`ddeadab`](https://github.com/pyreon/pyreon/commit/ddeadab3a764129d4224a6bb33558a0e05373ab0), [`30f5088`](https://github.com/pyreon/pyreon/commit/30f50880a846a114b66b4b806afec1724780e438), [`920c892`](https://github.com/pyreon/pyreon/commit/920c892ff070da402db0d181f48267e3b4fc7293), [`87cb198`](https://github.com/pyreon/pyreon/commit/87cb198d6e4b1b9928aebfaa7f226109e732573d), [`ec58eb0`](https://github.com/pyreon/pyreon/commit/ec58eb07e377f8dbbb9b30665837e04d900ec786), [`546c830`](https://github.com/pyreon/pyreon/commit/546c83026f27de4d95f205b2dc6e7d026134fb17), [`bac078c`](https://github.com/pyreon/pyreon/commit/bac078c324f866ce7a020e25674a5aa5241f81ca), [`83359b1`](https://github.com/pyreon/pyreon/commit/83359b1cd27fe256e8e32660a30dc30bc334c4c2), [`931234b`](https://github.com/pyreon/pyreon/commit/931234b60a4a578f3ef607f91f1419c0a844d761), [`1368482`](https://github.com/pyreon/pyreon/commit/13684823928a59ac1bba09e6bca6ae8e4659bfe5), [`b0dc728`](https://github.com/pyreon/pyreon/commit/b0dc728663d6f053527adef6cb18734bcd5418a6), [`cfc1c1d`](https://github.com/pyreon/pyreon/commit/cfc1c1d8896caa55872d00b2aaa2ea8b87456139), [`f181f69`](https://github.com/pyreon/pyreon/commit/f181f69833f7f1e81e89208c2384364e7bdc4fa4), [`45cd6e5`](https://github.com/pyreon/pyreon/commit/45cd6e50a4fb430c37e4428260a70d52dda577a3), [`ddeadab`](https://github.com/pyreon/pyreon/commit/ddeadab3a764129d4224a6bb33558a0e05373ab0), [`ddeadab`](https://github.com/pyreon/pyreon/commit/ddeadab3a764129d4224a6bb33558a0e05373ab0), [`12c89ba`](https://github.com/pyreon/pyreon/commit/12c89ba4f00e1d0a857ae2e97a4b049bcc650ab4), [`ddeadab`](https://github.com/pyreon/pyreon/commit/ddeadab3a764129d4224a6bb33558a0e05373ab0), [`26132a3`](https://github.com/pyreon/pyreon/commit/26132a3261aca8600cbdf20622c7ebbf7c1e6ed1), [`937c8d5`](https://github.com/pyreon/pyreon/commit/937c8d5be6374dc6971934112ccd27ba92d18c52), [`3c74a82`](https://github.com/pyreon/pyreon/commit/3c74a82cbc13501805a61e692abda6b07241e9df), [`12c89ba`](https://github.com/pyreon/pyreon/commit/12c89ba4f00e1d0a857ae2e97a4b049bcc650ab4), [`4b84b79`](https://github.com/pyreon/pyreon/commit/4b84b7988bfe4ca365d9e00fd95961516f2b8f0f), [`26132a3`](https://github.com/pyreon/pyreon/commit/26132a3261aca8600cbdf20622c7ebbf7c1e6ed1), [`410133b`](https://github.com/pyreon/pyreon/commit/410133b0be6a7257647f6cbe2f6894fa7cc2d080), [`410133b`](https://github.com/pyreon/pyreon/commit/410133b0be6a7257647f6cbe2f6894fa7cc2d080), [`f9100c9`](https://github.com/pyreon/pyreon/commit/f9100c98def356384b06a1baa6f83fe74a2e739e), [`93539f0`](https://github.com/pyreon/pyreon/commit/93539f0a7c42b7a66a06e66971362bc96f5abd0d), [`c4ec0b7`](https://github.com/pyreon/pyreon/commit/c4ec0b75364ff07a442d72bc8c3b07e2d145f99c), [`e10d974`](https://github.com/pyreon/pyreon/commit/e10d9741ee29e808444f4cba6e4d3e436d99dfd9), [`e9bb95b`](https://github.com/pyreon/pyreon/commit/e9bb95baae6825d923475d65e8f019e81a7eba33)]:
+  - @pyreon/runtime-dom@0.61.0
+  - @pyreon/core@0.61.0
+  - @pyreon/compiler@0.61.0
+  - @pyreon/reactivity@0.61.0
+  - @pyreon/hooks@0.61.0
+  - @pyreon/runtime-server@0.61.0
+  - @pyreon/zero@0.61.0
+  - @pyreon/feature@0.61.0
+  - @pyreon/vite-plugin@0.61.0
+  - @pyreon/code@0.61.0
+  - @pyreon/elements@0.61.0
+  - @pyreon/router@0.61.0
+  - @pyreon/server@0.61.0
+  - @pyreon/unistyle@0.61.0
+  - @pyreon/rocketstyle@0.61.0
+  - @pyreon/ui-core@0.61.0
+  - @pyreon/head@0.61.0
+  - @pyreon/permissions@0.61.0
+  - @pyreon/store@0.61.0
+  - @pyreon/validation@0.61.0
+  - @pyreon/styler@0.61.0
+  - @pyreon/config@0.61.0
+
 ## 0.60.1
 
 ### Patch Changes

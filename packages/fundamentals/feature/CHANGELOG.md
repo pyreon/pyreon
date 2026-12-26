@@ -1,5 +1,27 @@
 # @pyreon/feature
 
+## 0.61.0
+
+### Minor Changes
+
+- [#5668](https://github.com/pyreon/pyreon/pull/5668) [`3582c01`](https://github.com/pyreon/pyreon/commit/3582c01d88f82c12d5a22c851f3a1c076dfd21b1) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A create form of a feature leaves out the `id`: the server makes it, so the form neither asks for it nor sends it, and a schema with `id: z.uuid()` works. An `id` that the app sets, or that has an input on the page, is checked and sent as before. When the schema refuses another field that is not on the page, `form.error()` is set, so the user gets an answer.
+
+  `reference(feature)` works as a field of an object schema of Zod (3 and 4), Valibot and ArkType, also inside `z.optional()`, and has the type `string | number`.
+
+  Upgrade: manual — a server that needs an `id` in the body of a new record gets it from `useForm({ initialValues: { id } })`, because a blank one is no longer sent.
+
+### Patch Changes
+
+- Updated dependencies [[`aa82c2c`](https://github.com/pyreon/pyreon/commit/aa82c2cececbb28a598e8cbaf513ad9751c3f0c5), [`cfc1c1d`](https://github.com/pyreon/pyreon/commit/cfc1c1d8896caa55872d00b2aaa2ea8b87456139), [`942fb3e`](https://github.com/pyreon/pyreon/commit/942fb3e3ce1cbc9b1c45866c00f8e4df2c0d2a37), [`aa82c2c`](https://github.com/pyreon/pyreon/commit/aa82c2cececbb28a598e8cbaf513ad9751c3f0c5), [`3582c01`](https://github.com/pyreon/pyreon/commit/3582c01d88f82c12d5a22c851f3a1c076dfd21b1), [`c362fe6`](https://github.com/pyreon/pyreon/commit/c362fe66f231eb99df5f86a403e313c1781a7486), [`fd8650f`](https://github.com/pyreon/pyreon/commit/fd8650f36e8d20c47d9656149524dc677e93189e), [`ebb8809`](https://github.com/pyreon/pyreon/commit/ebb88094f0c0808a625e1e7a5059936e919af5bc), [`546c830`](https://github.com/pyreon/pyreon/commit/546c83026f27de4d95f205b2dc6e7d026134fb17), [`931234b`](https://github.com/pyreon/pyreon/commit/931234b60a4a578f3ef607f91f1419c0a844d761), [`1368482`](https://github.com/pyreon/pyreon/commit/13684823928a59ac1bba09e6bca6ae8e4659bfe5), [`b0dc728`](https://github.com/pyreon/pyreon/commit/b0dc728663d6f053527adef6cb18734bcd5418a6), [`4b84b79`](https://github.com/pyreon/pyreon/commit/4b84b7988bfe4ca365d9e00fd95961516f2b8f0f), [`26132a3`](https://github.com/pyreon/pyreon/commit/26132a3261aca8600cbdf20622c7ebbf7c1e6ed1), [`410133b`](https://github.com/pyreon/pyreon/commit/410133b0be6a7257647f6cbe2f6894fa7cc2d080), [`e969a0f`](https://github.com/pyreon/pyreon/commit/e969a0fe9aaa796fbecc2a15ce027fb833742b3a)]:
+  - @pyreon/core@0.61.0
+  - @pyreon/reactivity@0.61.0
+  - @pyreon/form@0.61.0
+  - @pyreon/native-compiler@0.61.0
+  - @pyreon/table@0.61.0
+  - @pyreon/http@0.61.0
+  - @pyreon/query@0.61.0
+  - @pyreon/validation@0.61.0
+
 ## 0.60.1
 
 ### Patch Changes

@@ -1,5 +1,31 @@
 # @pyreon/auth
 
+## 0.61.0
+
+### Patch Changes
+
+- [#5634](https://github.com/pyreon/pyreon/pull/5634) [`9626c27`](https://github.com/pyreon/pyreon/commit/9626c2749aabf404694d85ab9877d88db111ca50) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `signOut()` ends the sign-ins of the tab that are still at the provider
+
+  The provider can answer a sign-in after `signOut()`: from a popup or a hidden frame, or when the user goes "Back" to the app, signs out there and goes "Forward" again. `handleCallback()` refuses that answer with the error `unknown_flow` and sends no code. This holds with every `FlowStore`, and also for a page that loads later in the tab, unless the browser refuses `sessionStorage` or the app clears it. `signOut()` waits for no store. A sign-in that starts after the sign-out works as before.
+
+- [#5653](https://github.com/pyreon/pyreon/pull/5653) [`8ab19ce`](https://github.com/pyreon/pyreon/commit/8ab19ce3b2bbbc3180dcd473a121731d99ec74f6) Thanks [@vitbokisch](https://github.com/vitbokisch)! - iOS and Android: `signOut()` ends the sign-ins of this client that are still at the provider
+
+  - An answer that comes after the sign-out, for example a redirect that starts the app again, is not used. Through `handleCallback()` it is refused with the error `unknown_flow`.
+  - The sign-out reaches the sign-ins of every live container over the same stored session, also of one that is not signed in yet. A client is its issuer and its client id, as on the web: a sign-in of another client stays, also at the same redirect URI.
+  - A sign-out while a sign-in still waits for the provider's configuration opens no browser, and a restored session asks for no refresh after it.
+  - The later of `signIn()` and `signOut()` counts, on iOS as on Android and the web.
+
+  The pending sign-ins are stored in one entry of the Keychain or the Keystore now, so one that was started before the update is refused with `unknown_flow` and has to be started again.
+
+- [#5617](https://github.com/pyreon/pyreon/pull/5617) [`b0dc728`](https://github.com/pyreon/pyreon/commit/b0dc728663d6f053527adef6cb18734bcd5418a6) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A sign-out reaches the other open tabs in every app with `@pyreon/auth`
+
+  A page with `createAuth` or `useOidc` starts over when the user signs out in another tab. The app needs neither `resetScope` nor `<UserScope>` for that. And an error on the page that is over by the time of `signOut()` does not make it fail.
+
+- Updated dependencies [[`cfc1c1d`](https://github.com/pyreon/pyreon/commit/cfc1c1d8896caa55872d00b2aaa2ea8b87456139), [`c362fe6`](https://github.com/pyreon/pyreon/commit/c362fe66f231eb99df5f86a403e313c1781a7486), [`ebb8809`](https://github.com/pyreon/pyreon/commit/ebb88094f0c0808a625e1e7a5059936e919af5bc), [`931234b`](https://github.com/pyreon/pyreon/commit/931234b60a4a578f3ef607f91f1419c0a844d761), [`1368482`](https://github.com/pyreon/pyreon/commit/13684823928a59ac1bba09e6bca6ae8e4659bfe5), [`b0dc728`](https://github.com/pyreon/pyreon/commit/b0dc728663d6f053527adef6cb18734bcd5418a6), [`4b84b79`](https://github.com/pyreon/pyreon/commit/4b84b7988bfe4ca365d9e00fd95961516f2b8f0f)]:
+  - @pyreon/reactivity@0.61.0
+  - @pyreon/storage@0.61.0
+  - @pyreon/native-compiler@0.61.0
+
 ## 0.60.1
 
 ### Patch Changes

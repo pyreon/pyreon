@@ -1,5 +1,19 @@
 # @pyreon/storage
 
+## 0.61.0
+
+### Patch Changes
+
+- [#5633](https://github.com/pyreon/pyreon/pull/5633) [`cfc1c1d`](https://github.com/pyreon/pyreon/commit/cfc1c1d8896caa55872d00b2aaa2ea8b87456139) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A stored value and a hook that reads the browser are no longer reported as a hydration mismatch where the JSX reads them. This is about `useStorage` and `useSessionStorage`; `useWindowResize`, `useBreakpoint`, `useWindowScroll`, `useOnline`, `useDocumentVisibility`, `useAppState`, `useScreenOrientation`, `useSafeArea` and `useDeviceInfo`; and `supported()` / `canShare()` of the hooks that have it. A server cannot know these values, so a page that shows one differs from the HTML, and nobody made a mistake. In dev, the hydration overlay covered the page for every visitor with a stored value.
+
+  What the page shows is the same as before: the real value, as soon as it is hydrated. A mistake next to such a value is still reported. One inside the content that the value picks, such as the children of `<Show when={() => online()}>`, is not, as long as the value differs from the server's.
+
+  Still reported too: showing a value that was read once, by a `const` in the body, by a `computed` that something read before, or by the body of a React or Preact component. Read the signal in the JSX, or through a function.
+
+- Updated dependencies [[`cfc1c1d`](https://github.com/pyreon/pyreon/commit/cfc1c1d8896caa55872d00b2aaa2ea8b87456139), [`c362fe6`](https://github.com/pyreon/pyreon/commit/c362fe66f231eb99df5f86a403e313c1781a7486), [`ebb8809`](https://github.com/pyreon/pyreon/commit/ebb88094f0c0808a625e1e7a5059936e919af5bc), [`931234b`](https://github.com/pyreon/pyreon/commit/931234b60a4a578f3ef607f91f1419c0a844d761), [`1368482`](https://github.com/pyreon/pyreon/commit/13684823928a59ac1bba09e6bca6ae8e4659bfe5), [`b0dc728`](https://github.com/pyreon/pyreon/commit/b0dc728663d6f053527adef6cb18734bcd5418a6), [`4b84b79`](https://github.com/pyreon/pyreon/commit/4b84b7988bfe4ca365d9e00fd95961516f2b8f0f)]:
+  - @pyreon/reactivity@0.61.0
+  - @pyreon/native-compiler@0.61.0
+
 ## 0.60.1
 
 ### Patch Changes

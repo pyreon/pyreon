@@ -1,5 +1,35 @@
 # @pyreon/server
 
+## 0.61.0
+
+### Minor Changes
+
+- [#5690](https://github.com/pyreon/pyreon/pull/5690) [`f181f69`](https://github.com/pyreon/pyreon/commit/f181f69833f7f1e81e89208c2384364e7bdc4fa4) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A route shows its page, its `errorComponent` or its `pendingComponent` by what its loader did, not by the value it returned.
+
+  - **The first page is loaded like every other one** ([#5466](https://github.com/pyreon/pyreon/issues/5466)): guards, then loaders, then the page. In an app without a server the loaders of the page it opens on now run by themselves, once, and `await router.isReady()` waits for them. The route shows its `pendingComponent` meanwhile, after `pendingMs` and for at least `pendingMinMs`, or nothing when it has none; its layouts show at once. On a server only `preloadRoute()` runs loaders, as before.
+  - **A loader that returns nothing has loaded** ([#5408](https://github.com/pyreon/pyreon/issues/5408)). The route shows its page and `useLoaderData()` reads `undefined`: on the server, after hydration and after a click. The `errorComponent` shows only when the loader failed.
+  - **A refresh that fails keeps the data on the page** ([#5429](https://github.com/pyreon/pyreon/issues/5429)). `router.revalidate()` uses the answers of the loaders that worked, tells `onError` of each failure once and rejects with the first one, for a `loader` as for a server loader. When a navigation, a sign-out or `destroy()` overtakes it, it resolves.
+  - **A page from the server that came without its data** (its inline script was blocked or dropped on the way) keeps the server's markup until the browser has loaded the data, and hydrates then.
+
+  Upgrade: manual — six things to look at:
+
+  1. A component with a `loader` is no longer rendered before its first data. Move a loading state that waits for `data()` to be there into the `pendingComponent` of the route.
+  2. `router.revalidate()` can reject. Handle it; a call without `await` needs a `.catch()`. An `onError` that returns `false` cannot cancel a refresh: the call rejects all the same and the page keeps its data.
+  3. A test that mounts a route with a `loader` waits for `await router.isReady()` before it looks at the page.
+  4. An `await router.replace(location.pathname)` at the start, there only to run the loaders of the first page, can go. If it stays, the loaders still run once.
+  5. `startClient` of `@pyreon/server` in an empty container no longer calls `afterEach` for the first page. If you count page views there, count the first one yourself.
+  6. `router.isReady()` waits for the loaders of the first page. A guard or a loader that awaits it would wait for itself: take the `await` out.
+
+### Patch Changes
+
+- Updated dependencies [[`aa82c2c`](https://github.com/pyreon/pyreon/commit/aa82c2cececbb28a598e8cbaf513ad9751c3f0c5), [`2406527`](https://github.com/pyreon/pyreon/commit/24065277b6322ad2885a4a0b830a8bc0cab23215), [`457bc77`](https://github.com/pyreon/pyreon/commit/457bc777a924f45a0151bb758297187f0bbdfc4c), [`cfc1c1d`](https://github.com/pyreon/pyreon/commit/cfc1c1d8896caa55872d00b2aaa2ea8b87456139), [`942fb3e`](https://github.com/pyreon/pyreon/commit/942fb3e3ce1cbc9b1c45866c00f8e4df2c0d2a37), [`4887841`](https://github.com/pyreon/pyreon/commit/48878411dc0551fef35afa02a76ebd435b49ac83), [`aa82c2c`](https://github.com/pyreon/pyreon/commit/aa82c2cececbb28a598e8cbaf513ad9751c3f0c5), [`fd8650f`](https://github.com/pyreon/pyreon/commit/fd8650f36e8d20c47d9656149524dc677e93189e), [`4379121`](https://github.com/pyreon/pyreon/commit/437912157debdc191edbbd14a90875f7ee07e2cd), [`e0287d3`](https://github.com/pyreon/pyreon/commit/e0287d3af44dbaa356f666fb6778f58fc2774afd), [`97cadf3`](https://github.com/pyreon/pyreon/commit/97cadf333894d226d5cb6a5735300d0761f5dc05), [`87cb198`](https://github.com/pyreon/pyreon/commit/87cb198d6e4b1b9928aebfaa7f226109e732573d), [`546c830`](https://github.com/pyreon/pyreon/commit/546c83026f27de4d95f205b2dc6e7d026134fb17), [`1368482`](https://github.com/pyreon/pyreon/commit/13684823928a59ac1bba09e6bca6ae8e4659bfe5), [`b0dc728`](https://github.com/pyreon/pyreon/commit/b0dc728663d6f053527adef6cb18734bcd5418a6), [`f181f69`](https://github.com/pyreon/pyreon/commit/f181f69833f7f1e81e89208c2384364e7bdc4fa4), [`45cd6e5`](https://github.com/pyreon/pyreon/commit/45cd6e50a4fb430c37e4428260a70d52dda577a3), [`26132a3`](https://github.com/pyreon/pyreon/commit/26132a3261aca8600cbdf20622c7ebbf7c1e6ed1), [`4b84b79`](https://github.com/pyreon/pyreon/commit/4b84b7988bfe4ca365d9e00fd95961516f2b8f0f), [`26132a3`](https://github.com/pyreon/pyreon/commit/26132a3261aca8600cbdf20622c7ebbf7c1e6ed1), [`410133b`](https://github.com/pyreon/pyreon/commit/410133b0be6a7257647f6cbe2f6894fa7cc2d080), [`f9100c9`](https://github.com/pyreon/pyreon/commit/f9100c98def356384b06a1baa6f83fe74a2e739e)]:
+  - @pyreon/runtime-dom@0.61.0
+  - @pyreon/core@0.61.0
+  - @pyreon/reactivity@0.61.0
+  - @pyreon/runtime-server@0.61.0
+  - @pyreon/router@0.61.0
+  - @pyreon/head@0.61.0
+
 ## 0.60.1
 
 ### Patch Changes

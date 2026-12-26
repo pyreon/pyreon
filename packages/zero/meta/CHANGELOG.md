@@ -1,5 +1,43 @@
 # @pyreon/meta
 
+## 0.61.0
+
+### Patch Changes
+
+- Updated dependencies [[`cfc1c1d`](https://github.com/pyreon/pyreon/commit/cfc1c1d8896caa55872d00b2aaa2ea8b87456139), [`3582c01`](https://github.com/pyreon/pyreon/commit/3582c01d88f82c12d5a22c851f3a1c076dfd21b1), [`3582c01`](https://github.com/pyreon/pyreon/commit/3582c01d88f82c12d5a22c851f3a1c076dfd21b1), [`c362fe6`](https://github.com/pyreon/pyreon/commit/c362fe66f231eb99df5f86a403e313c1781a7486), [`fd8650f`](https://github.com/pyreon/pyreon/commit/fd8650f36e8d20c47d9656149524dc677e93189e), [`fd8650f`](https://github.com/pyreon/pyreon/commit/fd8650f36e8d20c47d9656149524dc677e93189e), [`97cadf3`](https://github.com/pyreon/pyreon/commit/97cadf333894d226d5cb6a5735300d0761f5dc05), [`920c892`](https://github.com/pyreon/pyreon/commit/920c892ff070da402db0d181f48267e3b4fc7293), [`546c830`](https://github.com/pyreon/pyreon/commit/546c83026f27de4d95f205b2dc6e7d026134fb17), [`bac078c`](https://github.com/pyreon/pyreon/commit/bac078c324f866ce7a020e25674a5aa5241f81ca), [`1368482`](https://github.com/pyreon/pyreon/commit/13684823928a59ac1bba09e6bca6ae8e4659bfe5), [`b0dc728`](https://github.com/pyreon/pyreon/commit/b0dc728663d6f053527adef6cb18734bcd5418a6), [`cfc1c1d`](https://github.com/pyreon/pyreon/commit/cfc1c1d8896caa55872d00b2aaa2ea8b87456139), [`4b84b79`](https://github.com/pyreon/pyreon/commit/4b84b7988bfe4ca365d9e00fd95961516f2b8f0f), [`e969a0f`](https://github.com/pyreon/pyreon/commit/e969a0fe9aaa796fbecc2a15ce027fb833742b3a), [`410133b`](https://github.com/pyreon/pyreon/commit/410133b0be6a7257647f6cbe2f6894fa7cc2d080), [`1df1bb6`](https://github.com/pyreon/pyreon/commit/1df1bb643f2592bb611d05924d7a2726b1b40825)]:
+  - @pyreon/reactivity@0.61.0
+  - @pyreon/storage@0.61.0
+  - @pyreon/hooks@0.61.0
+  - @pyreon/feature@0.61.0
+  - @pyreon/form@0.61.0
+  - @pyreon/code@0.61.0
+  - @pyreon/document@0.61.0
+  - @pyreon/kinetic@0.61.0
+  - @pyreon/elements@0.61.0
+  - @pyreon/table@0.61.0
+  - @pyreon/unistyle@0.61.0
+  - @pyreon/rocketstyle@0.61.0
+  - @pyreon/ui-core@0.61.0
+  - @pyreon/toast@0.61.0
+  - @pyreon/charts@0.61.0
+  - @pyreon/flow@0.61.0
+  - @pyreon/i18n@0.61.0
+  - @pyreon/permissions@0.61.0
+  - @pyreon/query@0.61.0
+  - @pyreon/store@0.61.0
+  - @pyreon/url-state@0.61.0
+  - @pyreon/validation@0.61.0
+  - @pyreon/virtual@0.61.0
+  - @pyreon/coolgrid@0.61.0
+  - @pyreon/styler@0.61.0
+  - @pyreon/dnd@0.61.0
+  - @pyreon/hotkeys@0.61.0
+  - @pyreon/state-tree@0.61.0
+  - @pyreon/attrs@0.61.0
+  - @pyreon/machine@0.61.0
+  - @pyreon/rx@0.61.0
+  - @pyreon/kinetic-presets@0.61.0
+
 ## 0.60.1
 
 ### Patch Changes

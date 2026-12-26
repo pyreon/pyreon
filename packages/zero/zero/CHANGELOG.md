@@ -1,5 +1,104 @@
 # @pyreon/zero
 
+## 0.61.0
+
+### Minor Changes
+
+- [#5672](https://github.com/pyreon/pyreon/pull/5672) [`30f5088`](https://github.com/pyreon/pyreon/commit/30f50880a846a114b66b4b806afec1724780e438) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A package that is linked from your workspace and exports its source under `bun` (`"exports": { "bun": "./src/index.ts", "import": "./dist/index.js" }`) is read from that source by each import and `require()`: in the browser, on the dev server, in a web worker and in every server bundle. In browser code, `new URL('@acme/ui/work', import.meta.url)` leads to it too. The package need not be built, except for what a stylesheet takes from it: `url()` and `@import` lead to the built file, and without one a picture or a font is missing. On the dev server, an installed package that imports a linked one shares the copy of the app.
+
+  Does a package of yours keep a real build for the Bun runtime under `bun`, one that imports `bun:sqlite` for example? Give it a `node` entry beside that one. Then `bun` counts as a choice of the runtime, and the browser and the dev server take the file for the place the code runs in too. The names that a package gives itself in `imports` work in the same way, and in the package that is the root of the build `bun` under such a name is always a choice of the runtime. A package counts as linked when its real path is outside `node_modules`, so in a workspace that lies below a folder of that name none does.
+
+  An installed package gives the file for the place the code runs in. A browser gets its `browser` file, or the one under `import`, and no longer the one for the Bun runtime, as with `react-dom/server`. The plugins do not add `bun` to `resolve.conditions` any more.
+
+  `atlas scan` and `atlas verify` mount components with the copy of the framework that the project has, in the files that Node takes, or Bun when Atlas runs with it.
+
+  Upgrade: manual — an app that wants the `bun` files of installed packages in its browser bundle sets `resolve: { conditions: ['bun'] }` in its own Vite config.
+
+- [#5690](https://github.com/pyreon/pyreon/pull/5690) [`f181f69`](https://github.com/pyreon/pyreon/commit/f181f69833f7f1e81e89208c2384364e7bdc4fa4) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A route shows its page, its `errorComponent` or its `pendingComponent` by what its loader did, not by the value it returned.
+
+  - **The first page is loaded like every other one** ([#5466](https://github.com/pyreon/pyreon/issues/5466)): guards, then loaders, then the page. In an app without a server the loaders of the page it opens on now run by themselves, once, and `await router.isReady()` waits for them. The route shows its `pendingComponent` meanwhile, after `pendingMs` and for at least `pendingMinMs`, or nothing when it has none; its layouts show at once. On a server only `preloadRoute()` runs loaders, as before.
+  - **A loader that returns nothing has loaded** ([#5408](https://github.com/pyreon/pyreon/issues/5408)). The route shows its page and `useLoaderData()` reads `undefined`: on the server, after hydration and after a click. The `errorComponent` shows only when the loader failed.
+  - **A refresh that fails keeps the data on the page** ([#5429](https://github.com/pyreon/pyreon/issues/5429)). `router.revalidate()` uses the answers of the loaders that worked, tells `onError` of each failure once and rejects with the first one, for a `loader` as for a server loader. When a navigation, a sign-out or `destroy()` overtakes it, it resolves.
+  - **A page from the server that came without its data** (its inline script was blocked or dropped on the way) keeps the server's markup until the browser has loaded the data, and hydrates then.
+
+  Upgrade: manual — six things to look at:
+
+  1. A component with a `loader` is no longer rendered before its first data. Move a loading state that waits for `data()` to be there into the `pendingComponent` of the route.
+  2. `router.revalidate()` can reject. Handle it; a call without `await` needs a `.catch()`. An `onError` that returns `false` cannot cancel a refresh: the call rejects all the same and the page keeps its data.
+  3. A test that mounts a route with a `loader` waits for `await router.isReady()` before it looks at the page.
+  4. An `await router.replace(location.pathname)` at the start, there only to run the loaders of the first page, can go. If it stays, the loaders still run once.
+  5. `startClient` of `@pyreon/server` in an empty container no longer calls `afterEach` for the first page. If you count page views there, count the first one yourself.
+  6. `router.isReady()` waits for the loaders of the first page. A guard or a loader that awaits it would wait for itself: take the `await` out.
+
+- [#5661](https://github.com/pyreon/pyreon/pull/5661) [`ddeadab`](https://github.com/pyreon/pyreon/commit/ddeadab3a764129d4224a6bb33558a0e05373ab0) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A server bundle holds the npm packages that the server cannot import by name, such as those that only another package installs under pnpm. Where such a package has several builds, the bundle now takes the one for its runtime: Node on Node and Netlify, a worker on Cloudflare, Bun on Bun. An adapter of your own names its runtime with `capabilities: { conditions: ['…'] }`. Without it, the bundle takes the builds for a worker when the adapter says `edgeRoutes: 'native'`, and those for Node otherwise.
+
+  A package that is linked from your workspace and exports its source under `bun` gives that source to every server bundle, as it does to the browser. On Vercel the function used to take its built file, and the build stopped when there was none. You no longer have to build such a package before the app.
+
+  Upgrade: none
+
+### Patch Changes
+
+- [#5661](https://github.com/pyreon/pyreon/pull/5661) [`ddeadab`](https://github.com/pyreon/pyreon/commit/ddeadab3a764129d4224a6bb33558a0e05373ab0) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Edge functions (Vercel, Netlify): an npm package with several builds gives the one for a worker, else the one for a browser. A route in the Node function gets the one for Node. A package that is linked from your workspace gives its source in both, as it does in the browser.
+
+- [#5643](https://github.com/pyreon/pyreon/pull/5643) [`a24c93a`](https://github.com/pyreon/pyreon/commit/a24c93a76cd079ee7b616813d8f6d35e747a583a) Thanks [@vitbokisch](https://github.com/vitbokisch)! - - `cloudflareAdapter()`, `vercelAdapter()` and `netlifyAdapter({ edge: true })` serve a file whose name has a space or a letter such as `ö` as the file. The route list had the name as it is on the disk (`/größe.pdf`), and a request has it encoded (`/gr%C3%B6%C3%9Fe.pdf`), so the server answered with a page.
+  - `cloudflareAdapter()` sends every prerendered page from its file, also the ones that have no rule in `_routes.json`, which accepts 100. The worker rendered those again.
+
+- [#5632](https://github.com/pyreon/pyreon/pull/5632) [`c362fe6`](https://github.com/pyreon/pyreon/commit/c362fe66f231eb99df5f86a403e313c1781a7486) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The messages about a package that is not installed (KaTeX, Mermaid, sharp, the document formats, Vim keys, Playwright, Vite for `atlas` and `loom`) fit npm, pnpm and yarn too. They no longer read as if only Bun could install the package, and a dev dependency is written with `-D`: `-d` means that in Bun only. The repository's own documentation check (`doc-claims`) rejects such a message from now on.
+
+- [#5677](https://github.com/pyreon/pyreon/pull/5677) [`ec58eb0`](https://github.com/pyreon/pyreon/commit/ec58eb07e377f8dbbb9b30665837e04d900ec786) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The Node server answers the next request on a connection also when a handler passed the request body on and nothing reads it to the end, for example with `request.clone()`, `new Request(request)` or a `fetch` to a server that answers early. When nothing was taken from such a body for as long as Node keeps an idle connection (about 5 seconds), the rest of it is received and dropped. A slow reader has as much time as before, and code that comes back to a dropped body gets an error, never a shortened body.
+
+- [#5661](https://github.com/pyreon/pyreon/pull/5661) [`ddeadab`](https://github.com/pyreon/pyreon/commit/ddeadab3a764129d4224a6bb33558a0e05373ab0) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Vercel: the build names an import that an npm package makes with an `import` statement and that is not installed, with the file that needs it. The function fails where it loads that file. A package may do this on purpose, in an adapter that your app never loads, so the build goes on. A static import of `sharp`, in a package or in your app, is named too: the function never holds a native package. An optional package that is tried with `import()` or `require` is not reported.
+
+- [#5661](https://github.com/pyreon/pyreon/pull/5661) [`ddeadab`](https://github.com/pyreon/pyreon/commit/ddeadab3a764129d4224a6bb33558a0e05373ab0) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Vercel: an import of a `@pyreon/*` package that does not resolve stops the build with every package manager, also when pnpm or Bun's isolated installs keep the package in a folder of its own such as `node_modules/.pnpm`.
+
+- [#5642](https://github.com/pyreon/pyreon/pull/5642) [`12c89ba`](https://github.com/pyreon/pyreon/commit/12c89ba4f00e1d0a857ae2e97a4b049bcc650ab4) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `seoMiddleware` answers in development, and knows the base of the app ([#5576](https://github.com/pyreon/pyreon/issues/5576)).
+
+  - In development the middleware of an app is asked for a path with an extension, such as `/sitemap.xml` or `/feed.json`, when there is no such file. These requests used to get the HTML template.
+  - With `base: '/app/'` the sitemap and the feed are at `/app/sitemap.xml` and `/app/rss.xml`, and their addresses have the base. `/robots.txt` stays at the root of the site.
+  - `seoMiddleware` makes the sitemap from the routes of the app. It used to read `src/routes` below the working directory, so a deployed server without the sources answered `/sitemap.xml` with an HTML page.
+  - With `zero({ i18n })` that sitemap lists the pages of every language, and `hreflang: true` links the languages of a page.
+  - `sitemap.exclude` leaves a page out in every language, there and in the `sitemap.xml` of a build: `'/admin'` finds `/de/admin` too, and `'/de/admin'` only the German page. Before, a build with `useSsgPaths` listed `/de/admin`. A page without a language prefix can no longer be left out on its own.
+  - API routes (`src/routes/api/posts.ts`) are no longer listed as pages, neither there nor in the `sitemap.xml` of a build.
+  - On Vercel and Cloudflare the server is asked for `/robots.txt`, `/sitemap.xml`, `/favicon.*` and `/site.webmanifest` when the build has no such file, so `seoMiddleware` or an API route can answer them. The host used to answer 404 by itself. An app without a favicon file is asked for `/favicon.ico` too, as on Node.
+
+- [#5627](https://github.com/pyreon/pyreon/pull/5627) [`937c8d5`](https://github.com/pyreon/pyreon/commit/937c8d5be6374dc6971934112ccd27ba92d18c52) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A server action in a shared file such as `src/actions.ts` runs in an app without route middleware, also when a page exports `action`. In an app with route middleware it is still refused with `403`, because no page says which middleware guards it.
+
+- [#5642](https://github.com/pyreon/pyreon/pull/5642) [`12c89ba`](https://github.com/pyreon/pyreon/commit/12c89ba4f00e1d0a857ae2e97a4b049bcc650ab4) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The `sitemap.xml` of a build names each page at its own address, in every language.
+
+  - With `zero({ i18n })` it lists the pages of all languages, also without `useSsgPaths`, and `hreflang: true` links them. It used to list the paths without a language only: with the strategy `'prefix'` no page has such an address.
+  - The page of `posts/index.tsx` is `/posts`, as in the links of the app. It used to be `/posts/`, which has no file with `ssg.format: 'file'`. For a host that redirects `/posts` to `/posts/`, `trailingSlash: 'always'` writes every address with the slash.
+  - When there is no `src/routes` below the `root` of Vite, the build says that it wrote no `sitemap.xml`, or that it has only the `additionalPaths`. It used to say nothing.
+  - With `useSsgPaths` it is written before the adapter takes the output, wherever `seoPlugin()` stands among the plugins. It used to come after that: `vercelAdapter()` deployed no `sitemap.xml`, and in the output for Cloudflare it was not in the list of files.
+  - `cloudflareAdapter()` keeps `_routes.json` within the 100 rules that Cloudflare accepts, also when the build has more than 98 prerendered pages, and says how many pages and files have no rule. The worker sends those from the assets.
+
+- [#5645](https://github.com/pyreon/pyreon/pull/5645) [`93539f0`](https://github.com/pyreon/pyreon/commit/93539f0a7c42b7a66a06e66971362bc96f5abd0d) Thanks [@vitbokisch](https://github.com/vitbokisch)! - An app that uses `@pyreon/auth` without signing anybody in with it is built without the code of a sign-out
+
+  The build looks at what is imported from `@pyreon/auth`. `createAuth`, `useOidc`, all of the package (`import *`, `export *`, `import()`) and an entry it does not know keep the code, as before. `createGuard`, `signSession`, `totp` and the rest have nothing to clear, so an app that uses only those gets smaller: a small zero app with `createGuard` by 1.9 KB gzipped, a plain Vite app by 0.2 KB. When the `package.json` lists `@pyreon/auth` and no source names it (an alias, a virtual module, a script in the HTML), the code stays. `zero({ users: true })` and `pyreon({ users: true })` always keep it.
+
+- [#5679](https://github.com/pyreon/pyreon/pull/5679) [`c4ec0b7`](https://github.com/pyreon/pyreon/commit/c4ec0b75364ff07a442d72bc8c3b07e2d145f99c) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `.vercel/output/static` and `.vercel/output/functions` hold what the last build wrote, and nothing else: `vercelAdapter()` removes both before it writes them. A page or a function that is no longer part of the app is not deployed by `vercel deploy --prebuilt`. The rest of `.vercel/output` stays.
+
+  Upgrade: manual — a script that puts its own files into one of these two folders has to run after the build. Files that belong to every build go into `public/`.
+
+- [#5673](https://github.com/pyreon/pyreon/pull/5673) [`e10d974`](https://github.com/pyreon/pyreon/commit/e10d9741ee29e808444f4cba6e4d3e436d99dfd9) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `vite build --watch` finishes a build before it starts the next one. When a file was saved while the pages of a static app were written, the next build emptied the output folder under them, and pages or their addresses in the sitemap were missing until the next change. The same holds for the server bundle, the output of the adapter, the service worker, the security headers and the search index of `@pyreon/zero-content`.
+
+  A page that cannot be prerendered makes the build a failed one in watch mode too: a tool that watches gets the event `ERROR`. The next change is built, as before.
+
+  In watch mode the `closeBundle` hook of a plugin from another package runs after these steps.
+
+- Updated dependencies [[`aa82c2c`](https://github.com/pyreon/pyreon/commit/aa82c2cececbb28a598e8cbaf513ad9751c3f0c5), [`2406527`](https://github.com/pyreon/pyreon/commit/24065277b6322ad2885a4a0b830a8bc0cab23215), [`457bc77`](https://github.com/pyreon/pyreon/commit/457bc777a924f45a0151bb758297187f0bbdfc4c), [`cfc1c1d`](https://github.com/pyreon/pyreon/commit/cfc1c1d8896caa55872d00b2aaa2ea8b87456139), [`942fb3e`](https://github.com/pyreon/pyreon/commit/942fb3e3ce1cbc9b1c45866c00f8e4df2c0d2a37), [`4887841`](https://github.com/pyreon/pyreon/commit/48878411dc0551fef35afa02a76ebd435b49ac83), [`3c74a82`](https://github.com/pyreon/pyreon/commit/3c74a82cbc13501805a61e692abda6b07241e9df), [`8fd10a5`](https://github.com/pyreon/pyreon/commit/8fd10a59ef86b543af675a2ff8aee2ea4e6447d5), [`aa82c2c`](https://github.com/pyreon/pyreon/commit/aa82c2cececbb28a598e8cbaf513ad9751c3f0c5), [`c362fe6`](https://github.com/pyreon/pyreon/commit/c362fe66f231eb99df5f86a403e313c1781a7486), [`fd8650f`](https://github.com/pyreon/pyreon/commit/fd8650f36e8d20c47d9656149524dc677e93189e), [`4379121`](https://github.com/pyreon/pyreon/commit/437912157debdc191edbbd14a90875f7ee07e2cd), [`e0287d3`](https://github.com/pyreon/pyreon/commit/e0287d3af44dbaa356f666fb6778f58fc2774afd), [`97cadf3`](https://github.com/pyreon/pyreon/commit/97cadf333894d226d5cb6a5735300d0761f5dc05), [`ddeadab`](https://github.com/pyreon/pyreon/commit/ddeadab3a764129d4224a6bb33558a0e05373ab0), [`30f5088`](https://github.com/pyreon/pyreon/commit/30f50880a846a114b66b4b806afec1724780e438), [`87cb198`](https://github.com/pyreon/pyreon/commit/87cb198d6e4b1b9928aebfaa7f226109e732573d), [`546c830`](https://github.com/pyreon/pyreon/commit/546c83026f27de4d95f205b2dc6e7d026134fb17), [`83359b1`](https://github.com/pyreon/pyreon/commit/83359b1cd27fe256e8e32660a30dc30bc334c4c2), [`931234b`](https://github.com/pyreon/pyreon/commit/931234b60a4a578f3ef607f91f1419c0a844d761), [`1368482`](https://github.com/pyreon/pyreon/commit/13684823928a59ac1bba09e6bca6ae8e4659bfe5), [`b0dc728`](https://github.com/pyreon/pyreon/commit/b0dc728663d6f053527adef6cb18734bcd5418a6), [`f181f69`](https://github.com/pyreon/pyreon/commit/f181f69833f7f1e81e89208c2384364e7bdc4fa4), [`45cd6e5`](https://github.com/pyreon/pyreon/commit/45cd6e50a4fb430c37e4428260a70d52dda577a3), [`26132a3`](https://github.com/pyreon/pyreon/commit/26132a3261aca8600cbdf20622c7ebbf7c1e6ed1), [`3c74a82`](https://github.com/pyreon/pyreon/commit/3c74a82cbc13501805a61e692abda6b07241e9df), [`4b84b79`](https://github.com/pyreon/pyreon/commit/4b84b7988bfe4ca365d9e00fd95961516f2b8f0f), [`26132a3`](https://github.com/pyreon/pyreon/commit/26132a3261aca8600cbdf20622c7ebbf7c1e6ed1), [`410133b`](https://github.com/pyreon/pyreon/commit/410133b0be6a7257647f6cbe2f6894fa7cc2d080), [`f9100c9`](https://github.com/pyreon/pyreon/commit/f9100c98def356384b06a1baa6f83fe74a2e739e), [`93539f0`](https://github.com/pyreon/pyreon/commit/93539f0a7c42b7a66a06e66971362bc96f5abd0d), [`e9bb95b`](https://github.com/pyreon/pyreon/commit/e9bb95baae6825d923475d65e8f019e81a7eba33)]:
+  - @pyreon/runtime-dom@0.61.0
+  - @pyreon/core@0.61.0
+  - @pyreon/compiler@0.61.0
+  - @pyreon/reactivity@0.61.0
+  - @pyreon/runtime-server@0.61.0
+  - @pyreon/vite-plugin@0.61.0
+  - @pyreon/router@0.61.0
+  - @pyreon/server@0.61.0
+  - @pyreon/head@0.61.0
+  - @pyreon/i18n@0.61.0
+  - @pyreon/validation@0.61.0
+  - @pyreon/sized-map@0.61.0
+
 ## 0.60.1
 
 ### Patch Changes

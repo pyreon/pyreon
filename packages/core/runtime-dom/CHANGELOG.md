@@ -1,5 +1,65 @@
 # @pyreon/runtime-dom
 
+## 0.61.0
+
+### Minor Changes
+
+- [#5659](https://github.com/pyreon/pyreon/pull/5659) [`e0287d3`](https://github.com/pyreon/pyreon/commit/e0287d3af44dbaa356f666fb6778f58fc2774afd) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Where the server's HTML differs from what the browser renders, hydration corrects it in its place. What fits stays, typed text included. What the server did not have is created, and what the browser does not render is removed and reported. A difference stays inside its element, its list row, its `{() => …}` or its async component: what stands beside it keeps its elements.
+
+  An element that the browser renders without children is empty after hydration, as it is after a navigation in the browser. Not emptied are custom elements, `<textarea>`, an element with `contenteditable` and what is in it, `<html>`, `<head>`, `<body>` and the container. In development a warning names the element, and `pyreon doctor diagnose` explains it.
+
+  A component that failed without an `<ErrorBoundary>` around it, or that is still loading, keeps what the server sent for it, inside a `{() => …}` as in an element. It goes when the component is there, or when the part of the page around it renders again.
+
+  Upgrade: manual — an element that a script fills before the page is hydrated is emptied now, if the browser renders it without children. Fill it in a `ref`, or in the `onMount` of the component that renders it, or give it `dangerouslySetInnerHTML={{ __html: '' }}`, and hydration keeps what it holds.
+
+### Patch Changes
+
+- [#5671](https://github.com/pyreon/pyreon/pull/5671) [`aa82c2c`](https://github.com/pyreon/pyreon/commit/aa82c2cececbb28a598e8cbaf513ad9751c3f0c5) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `onMount` and `onUnmount` of an async component run when it is mounted in the browser, for example after a client navigation. They ran only after hydration, and there `onMount` ran before the content was ready, so a ref was still `null`. The tags of `useHead` now go when you leave a content page or a blog post, and a timer or a listener that the component stops in `onUnmount` stops.
+
+  `onMount` runs when the promise has answered and the elements exist. When the component is removed before that, only `onUnmount` runs. Call hooks before the first `await`; the warning for a hook that is called later says so now.
+
+  An async component that fails in the browser, in its body or while its content is built, now goes to the handlers of `registerErrorHandler` once, with the name and the props of the component, also when an `<ErrorBoundary>` takes the error. When nothing took it, a production app showed no trace of the failure: no report and nothing in the console. Now it is reported, and the console shows it with the same text as for other components, `[Pyreon] <Name> threw during setup:`. In development this text replaces `async render rejected`. All this holds for hydration too.
+
+  A page that is gone is no longer kept in memory by an async component whose promise never settles, or while the page hydrates by a `lazy()` component whose chunk never arrives. An `onMount` that throws while the page hydrates is now shown in the console, as it is after a mount.
+
+- [#5663](https://github.com/pyreon/pyreon/pull/5663) [`2406527`](https://github.com/pyreon/pyreon/commit/24065277b6322ad2885a4a0b830a8bc0cab23215) Thanks [@vitbokisch](https://github.com/vitbokisch)! - An `async` component is hydrated also where the server rendered something else, `{isOn() ? <Later /> : <b>light</b>}`, or HTML without the comments around it. The server's content stays, not connected, until the component has loaded. Then hydration compares the two as anywhere else: what fits stays, the rest is corrected and reported. Before, the server's content stayed for good.
+
+  An element of a compiled template that stands behind a component whose `async` content only the server had keeps its server element.
+
+- [#5692](https://github.com/pyreon/pyreon/pull/5692) [`457bc77`](https://github.com/pyreon/pyreon/commit/457bc777a924f45a0151bb758297187f0bbdfc4c) Thanks [@vitbokisch](https://github.com/vitbokisch)! - An element that gets a name the browser refuses for an attribute, like `first name` from the columns of a table export, is rendered without it: `h('li', row)` and `<li {...row}>` show the row with its other attributes. Browsers from 2024 also refuse a name like `2024` or `price(EUR)`; the element is there in them too. In development a warning says which name was left out.
+
+  Upgrade: none
+
+- [#5633](https://github.com/pyreon/pyreon/pull/5633) [`cfc1c1d`](https://github.com/pyreon/pyreon/commit/cfc1c1d8896caa55872d00b2aaa2ea8b87456139) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A stored value and a hook that reads the browser are no longer reported as a hydration mismatch where the JSX reads them. This is about `useStorage` and `useSessionStorage`; `useWindowResize`, `useBreakpoint`, `useWindowScroll`, `useOnline`, `useDocumentVisibility`, `useAppState`, `useScreenOrientation`, `useSafeArea` and `useDeviceInfo`; and `supported()` / `canShare()` of the hooks that have it. A server cannot know these values, so a page that shows one differs from the HTML, and nobody made a mistake. In dev, the hydration overlay covered the page for every visitor with a stored value.
+
+  What the page shows is the same as before: the real value, as soon as it is hydrated. A mistake next to such a value is still reported. One inside the content that the value picks, such as the children of `<Show when={() => online()}>`, is not, as long as the value differs from the server's.
+
+  Still reported too: showing a value that was read once, by a `const` in the body, by a `computed` that something read before, or by the body of a React or Preact component. Read the signal in the JSX, or through a function.
+
+- [#5671](https://github.com/pyreon/pyreon/pull/5671) [`aa82c2c`](https://github.com/pyreon/pyreon/commit/aa82c2cececbb28a598e8cbaf513ad9751c3f0c5) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `redirect()` and `notFound()` from `@pyreon/router` no longer go to the handlers of `registerErrorHandler`. They are answers of a page and not errors, but in the browser a handler got each one that a component, a lifecycle hook, an effect or the `chunk` of a `<Defer>` threw, also when a `NotFoundBoundary` showed its page. On the server they were already left out. One that nothing takes is still printed in the console.
+
+  When a page hydrates, a `notFound()` that a `NotFoundBoundary` shows is no longer printed as an error either.
+
+- [#5647](https://github.com/pyreon/pyreon/pull/5647) [`4379121`](https://github.com/pyreon/pyreon/commit/437912157debdc191edbbd14a90875f7ee07e2cd) Thanks [@vitbokisch](https://github.com/vitbokisch)! - When the server and the browser give an element a different `style`, the element ends with the browser's. Hydration only added to what the server had sent: with `style={isOpen() ? undefined : 'display: none'}` and an `isOpen` that is already true in the browser, the element stayed hidden, and a property that only the server's object had stayed too. What the browser renders replaces the whole declaration, also a part that a script of the page set before hydration. What `onMount` or a `ref` sets beside a style object stays, and an element for which the browser renders no `style` at all keeps the one of the server, as before.
+
+  Two faults of a style object are gone too, on every page. A change from `{ margin: 9 }` to `{ marginTop: 4 }` left no margin at all, and the same with `background`, `border`, `overflow`, `transition`, `inset` and `flex`: what goes is removed first now. And `{ color: 'red !important' }` works; before, the browser ignored it. In `{ margin: 9, marginTop: null }` the top margin stays 9, as in the markup of the server: a `null` means that the object does not set it.
+
+  `style={on() && { color: 'red' }}` and `style={{ color: on() && 'red' }}` take the color away again when `on` becomes false. Before, only `null` and `undefined` did.
+
+- [#5651](https://github.com/pyreon/pyreon/pull/5651) [`97cadf3`](https://github.com/pyreon/pyreon/commit/97cadf333894d226d5cb6a5735300d0761f5dc05) Thanks [@vitbokisch](https://github.com/vitbokisch)! - An animated element that the server sent hidden and that is open from its first render in the browser is visible. With a `show` the server cannot know (a stored value, a media query), a preset such as `fade` stayed at `opacity: 0`, and a `leaveTo` class stayed on the element, until it was closed and opened again. An open `.collapse()` kept `overflow: hidden` and cut off what reaches out of it. It applies to `kinetic(tag)`, `<Transition>` and `<Stagger>`. The class and style of your own stay as they are.
+
+  A `.collapse()` that was closed and opened again has your own `overflow` and `transition` back. Both were gone after the first time.
+
+- [#5630](https://github.com/pyreon/pyreon/pull/5630) [`45cd6e5`](https://github.com/pyreon/pyreon/commit/45cd6e50a4fb430c37e4428260a70d52dda577a3) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The first value of a `<select value>` is its default in the browser too: the option gets the `selected` attribute, as in the server's HTML, so `form.reset()` goes back to it on every page. Later values only change what is selected. In an app where `trackSelectOptions` is on and that also has selects of the React or Preact layer, those get the attribute too. An `<option selected>` has its attribute in happy-dom as well.
+
+- [#5658](https://github.com/pyreon/pyreon/pull/5658) [`410133b`](https://github.com/pyreon/pyreon/commit/410133b0be6a7257647f6cbe2f6894fa7cc2d080) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `<Switch>` finds a `<Match>` that comes from a list, a fragment or a condition: `{tabs().map((tab) => <Match …>)}` and `{isAdmin() && <Match …>}` work, in the browser, on the server and at hydration. The first one in the order of the page wins. Before, `<Switch>` showed its fallback without a word. A `<Match>` inside another element or component, such as `<For>`, is still not found. In development a warning names it now, and `pyreon doctor diagnose` explains it. In an app with components of another framework (`@pyreon/react-compat` and the other compat packages), such a branch keeps its state when the component around the `<Switch>` renders again, as a `<Match>` directly in the `<Switch>` does.
+
+  Upgrade: none
+
+- Updated dependencies [[`aa82c2c`](https://github.com/pyreon/pyreon/commit/aa82c2cececbb28a598e8cbaf513ad9751c3f0c5), [`cfc1c1d`](https://github.com/pyreon/pyreon/commit/cfc1c1d8896caa55872d00b2aaa2ea8b87456139), [`942fb3e`](https://github.com/pyreon/pyreon/commit/942fb3e3ce1cbc9b1c45866c00f8e4df2c0d2a37), [`aa82c2c`](https://github.com/pyreon/pyreon/commit/aa82c2cececbb28a598e8cbaf513ad9751c3f0c5), [`fd8650f`](https://github.com/pyreon/pyreon/commit/fd8650f36e8d20c47d9656149524dc677e93189e), [`546c830`](https://github.com/pyreon/pyreon/commit/546c83026f27de4d95f205b2dc6e7d026134fb17), [`1368482`](https://github.com/pyreon/pyreon/commit/13684823928a59ac1bba09e6bca6ae8e4659bfe5), [`b0dc728`](https://github.com/pyreon/pyreon/commit/b0dc728663d6f053527adef6cb18734bcd5418a6), [`4b84b79`](https://github.com/pyreon/pyreon/commit/4b84b7988bfe4ca365d9e00fd95961516f2b8f0f), [`26132a3`](https://github.com/pyreon/pyreon/commit/26132a3261aca8600cbdf20622c7ebbf7c1e6ed1), [`410133b`](https://github.com/pyreon/pyreon/commit/410133b0be6a7257647f6cbe2f6894fa7cc2d080)]:
+  - @pyreon/core@0.61.0
+  - @pyreon/reactivity@0.61.0
+
 ## 0.60.1
 
 ### Patch Changes

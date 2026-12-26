@@ -1,5 +1,14 @@
 # zero-cli
 
+## 0.61.0
+
+### Patch Changes
+
+- Updated dependencies [[`d8f7019`](https://github.com/pyreon/pyreon/commit/d8f701916a45d22657401f3458e847c804650a5b), [`acfb68e`](https://github.com/pyreon/pyreon/commit/acfb68e450a0b40eb4788c6c6bc311d953fdc0a7), [`497839c`](https://github.com/pyreon/pyreon/commit/497839c9d789bdcec4b5b3d2222589b472adc32a), [`ddeadab`](https://github.com/pyreon/pyreon/commit/ddeadab3a764129d4224a6bb33558a0e05373ab0), [`a24c93a`](https://github.com/pyreon/pyreon/commit/a24c93a76cd079ee7b616813d8f6d35e747a583a), [`c362fe6`](https://github.com/pyreon/pyreon/commit/c362fe66f231eb99df5f86a403e313c1781a7486), [`30f5088`](https://github.com/pyreon/pyreon/commit/30f50880a846a114b66b4b806afec1724780e438), [`ec58eb0`](https://github.com/pyreon/pyreon/commit/ec58eb07e377f8dbbb9b30665837e04d900ec786), [`6dde9b4`](https://github.com/pyreon/pyreon/commit/6dde9b4bc65dd77ef0d2e8cccad546a9b2b6beb7), [`f181f69`](https://github.com/pyreon/pyreon/commit/f181f69833f7f1e81e89208c2384364e7bdc4fa4), [`ddeadab`](https://github.com/pyreon/pyreon/commit/ddeadab3a764129d4224a6bb33558a0e05373ab0), [`ddeadab`](https://github.com/pyreon/pyreon/commit/ddeadab3a764129d4224a6bb33558a0e05373ab0), [`12c89ba`](https://github.com/pyreon/pyreon/commit/12c89ba4f00e1d0a857ae2e97a4b049bcc650ab4), [`ddeadab`](https://github.com/pyreon/pyreon/commit/ddeadab3a764129d4224a6bb33558a0e05373ab0), [`937c8d5`](https://github.com/pyreon/pyreon/commit/937c8d5be6374dc6971934112ccd27ba92d18c52), [`12c89ba`](https://github.com/pyreon/pyreon/commit/12c89ba4f00e1d0a857ae2e97a4b049bcc650ab4), [`d77aec0`](https://github.com/pyreon/pyreon/commit/d77aec0cd73a22b414e7ed58509e3ce9e221dfc7), [`dbf607b`](https://github.com/pyreon/pyreon/commit/dbf607b50ec136745883e67eb741401b5275410f), [`93539f0`](https://github.com/pyreon/pyreon/commit/93539f0a7c42b7a66a06e66971362bc96f5abd0d), [`c4ec0b7`](https://github.com/pyreon/pyreon/commit/c4ec0b75364ff07a442d72bc8c3b07e2d145f99c), [`e10d974`](https://github.com/pyreon/pyreon/commit/e10d9741ee29e808444f4cba6e4d3e436d99dfd9), [`e9bb95b`](https://github.com/pyreon/pyreon/commit/e9bb95baae6825d923475d65e8f019e81a7eba33)]:
+  - @pyreon/cli@0.61.0
+  - @pyreon/create-zero@0.61.0
+  - @pyreon/zero@0.61.0
+
 ## 0.60.1
 
 ### Patch Changes

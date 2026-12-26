@@ -1,6 +1,6 @@
 {
   "name": "@pyreon/ui-core",
-  "version": "0.60.1",
+  "version": "0.61.0",
   "description": "Core utilities, config, and context for Pyreon UI System",
   "homepage": "https://github.com/pyreon/pyreon/tree/main/packages/ui-system/ui-core#readme",
   "bugs": {

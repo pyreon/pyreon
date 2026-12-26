@@ -1,5 +1,41 @@
 # @pyreon/elements
 
+## 0.61.0
+
+### Patch Changes
+
+- [#5688](https://github.com/pyreon/pyreon/pull/5688) [`920c892`](https://github.com/pyreon/pyreon/commit/920c892ff070da402db0d181f48267e3b4fc7293) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `List` and `Iterator` with a tag name as `component` make one element per item: `<List data={['Tea', 'Coffee']} component="li" />` renders `<li>Tea</li><li>Coffee</li>`. The name was printed as text. The fields of an object are its attributes, and `children` is its content ([#5463](https://github.com/pyreon/pyreon/issues/5463)).
+
+  A tag name is written in the code, a text in the data stays data. An item can still bring a component of its own in its field `component`; a text there is a field like the others, and the component of the list gets it as a prop. With a tag name, `innerHTML`, `dangerouslySetInnerHTML` and `srcdoc` come from `itemProps`, not from an item.
+
+  An app that imports only `Portal`, `Element`, `Text` or `Overlay` from this package no longer bundles the code of `List` and `Iterator`.
+
+  Upgrade: none
+
+- [#5684](https://github.com/pyreon/pyreon/pull/5684) [`546c830`](https://github.com/pyreon/pyreon/commit/546c83026f27de4d95f205b2dc6e7d026134fb17) Thanks [@vitbokisch](https://github.com/vitbokisch)! - In an open `Overlay` with `type="modal"`, Tab and Shift+Tab end inside the dialog also after a click on its text: Tab goes to the first control, Shift+Tab to the last. The same from a control of the page behind, and with `useFocusTrap` ([#5473](https://github.com/pyreon/pyreon/issues/5473)).
+
+  - Two dialogs on top of each other, of `Overlay` and `useFocusTrap` in any order: only the one on top answers Tab. An `Overlay` over a dialog with `useFocusTrap` takes the focus and keeps it.
+  - A dropdown that was opened in a dialog keeps its own Tab order. At its ends Tab goes on from the button that opened it.
+  - Tab does not leave an `Overlay` dialog whose last control is hidden, `inert` or disabled by its `<fieldset>`: it goes round at the last one that can be reached.
+  - A group of radio buttons at an end of the dialog counts as one control, as Tab does in the browser.
+  - A Tab that a control uses itself, as a code editor does to indent, moves nothing.
+
+  Upgrade: none
+
+- [#5680](https://github.com/pyreon/pyreon/pull/5680) [`bac078c`](https://github.com/pyreon/pyreon/commit/bac078c324f866ce7a020e25674a5aa5241f81ca) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `Overlay`: a centered layer near an edge of the window stays in the window. One that runs out on the left is aligned left with its trigger and one that runs out on the right is aligned right, and the same up and down; it moved further out. One that has no room for that stands at the edge, and one that is larger than the window shows its start ([#5472](https://github.com/pyreon/pyreon/issues/5472)).
+
+  A `disabled` `Overlay` with `openOn="hover"` stays closed for the pointer and for the keyboard, as it does for clicks, and follows a signal ([#5461](https://github.com/pyreon/pyreon/issues/5461)).
+
+  Upgrade: none
+
+- Updated dependencies [[`aa82c2c`](https://github.com/pyreon/pyreon/commit/aa82c2cececbb28a598e8cbaf513ad9751c3f0c5), [`cfc1c1d`](https://github.com/pyreon/pyreon/commit/cfc1c1d8896caa55872d00b2aaa2ea8b87456139), [`942fb3e`](https://github.com/pyreon/pyreon/commit/942fb3e3ce1cbc9b1c45866c00f8e4df2c0d2a37), [`aa82c2c`](https://github.com/pyreon/pyreon/commit/aa82c2cececbb28a598e8cbaf513ad9751c3f0c5), [`c362fe6`](https://github.com/pyreon/pyreon/commit/c362fe66f231eb99df5f86a403e313c1781a7486), [`fd8650f`](https://github.com/pyreon/pyreon/commit/fd8650f36e8d20c47d9656149524dc677e93189e), [`ebb8809`](https://github.com/pyreon/pyreon/commit/ebb88094f0c0808a625e1e7a5059936e919af5bc), [`546c830`](https://github.com/pyreon/pyreon/commit/546c83026f27de4d95f205b2dc6e7d026134fb17), [`931234b`](https://github.com/pyreon/pyreon/commit/931234b60a4a578f3ef607f91f1419c0a844d761), [`1368482`](https://github.com/pyreon/pyreon/commit/13684823928a59ac1bba09e6bca6ae8e4659bfe5), [`b0dc728`](https://github.com/pyreon/pyreon/commit/b0dc728663d6f053527adef6cb18734bcd5418a6), [`4b84b79`](https://github.com/pyreon/pyreon/commit/4b84b7988bfe4ca365d9e00fd95961516f2b8f0f), [`26132a3`](https://github.com/pyreon/pyreon/commit/26132a3261aca8600cbdf20622c7ebbf7c1e6ed1), [`410133b`](https://github.com/pyreon/pyreon/commit/410133b0be6a7257647f6cbe2f6894fa7cc2d080), [`410133b`](https://github.com/pyreon/pyreon/commit/410133b0be6a7257647f6cbe2f6894fa7cc2d080)]:
+  - @pyreon/core@0.61.0
+  - @pyreon/reactivity@0.61.0
+  - @pyreon/native-compiler@0.61.0
+  - @pyreon/unistyle@0.61.0
+  - @pyreon/ui-core@0.61.0
+  - @pyreon/sized-map@0.61.0
+
 ## 0.60.1
 
 ### Patch Changes
