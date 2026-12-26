@@ -625,11 +625,9 @@ describe('JSX transform — edge cases', () => {
     expect(result).toContain('() => null')
   })
 
-  test('does NOT wrap arrow function with params', () => {
+  test('an arrow function with a parameter keeps it: its body alone has no `x`', () => {
     const result = t('<div>{(x: number) => x + 1}</div>')
-    // The arrow-with-params is unwrapped to its body (x + 1); the typed param
-    // signature must NOT survive as a retained wrapper.
-    expect(result).not.toContain('(x: number)')
+    expect(result).toContain('((x: number) => x + 1)()')
   })
 
   test('handles .jsx file extension', () => {

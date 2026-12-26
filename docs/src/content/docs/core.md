@@ -294,7 +294,7 @@ function withLogging<P extends object>(Inner: ComponentFn<P>): ComponentFn<P> {
 
 ### defineComponent
 
-`defineComponent(fn)` returns `fn` unchanged, and you do not need it. Write a component as a function of its own, as on this page: that is how the compiler recognizes it and keeps `{props.name}` live. In a function that stands inside a call, such as `defineComponent((props) => …)`, `{props.name}` is read once.
+`defineComponent(fn)` returns `fn` unchanged, and you do not need it: a component is a function. `{props.name}` is live in both. The same is true for a function inside another call, when what the call gives is a component: it gets a capitalized name (`const Card = withFrame((props) => …)`) or is the default export.
 
 ## JSX
 
