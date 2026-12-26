@@ -9,8 +9,8 @@
 // - Swift runs it `.onAppear` and on `.onChange(of:)` each reactive read; Compose runs it in a `DisposableEffect`
 //   keyed by the same reads, whose `onDispose` is the returned cleanup.
 //
-// The re-run triggers are the body's reactive reads, statically (`effect-deps.ts`) — a superset of the web's last-run
-// set, shared by both targets.
+// The re-run triggers are what the effect reads while it runs itself, found in the source (`effect-deps.ts`), shared by
+// both targets: `native-effect-triggers.test.ts`.
 
 import { describe, expect, it } from 'vitest'
 import { transform, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
@@ -247,6 +247,12 @@ export function App() {
     const kotlin = emit(src, 'kotlin')
     expect(kotlin.code).toMatch(/run \{\n\s*a = 1L\n\s*b = 2L\n\s*\}/)
     expect(kotlin.warnings).toEqual([])
+  })
+  it('a body that is one write', () => {
+    const one = src.replace('batch(() => { a.set(1); b.set(2) })', 'batch(() => a.set(1))')
+    expect(emit(one, 'swift').code).toContain('(a = 1)')
+    // An assignment is no expression in Kotlin.
+    expect(emit(one, 'kotlin').code).toContain('run { a = 1L }')
   })
   it('a block body that returns a value is named', () => {
     const v = src.replace('batch(() => { a.set(1); b.set(2) })', 'batch(() => { a.set(1); return a() })')

@@ -389,6 +389,22 @@ export function lowerPluginReceiver(
     : lowering.kotlin?.expr?.(site, ctx() as KotlinEmitContext)
 }
 
+/** Lower a read rooted at `item`, whether or not the component names the item itself. */
+export function lowerItemRead(item: ExtModuleItem, expr: Extract<ExprIR, { kind: 'call' }>, target: 'swift', ctx: () => SwiftEmitContext): string | undefined
+export function lowerItemRead(item: ExtModuleItem, expr: Extract<ExprIR, { kind: 'call' }>, target: 'kotlin', ctx: () => KotlinEmitContext): string | undefined
+export function lowerItemRead(
+  item: ExtModuleItem,
+  expr: Extract<ExprIR, { kind: 'call' }>,
+  target: Target,
+  ctx: () => SwiftEmitContext | KotlinEmitContext,
+): string | undefined {
+  const receiver = activeRegistries().items.emitter(item.plugin, item.type)?.receivers
+
+  return target === 'swift'
+    ? receiver?.swift?.({ expr, receiver: item }, ctx() as SwiftEmitContext)
+    : receiver?.kotlin?.({ expr, receiver: item }, ctx() as KotlinEmitContext)
+}
+
 /**
  * The value operand of `<receiver>.<path> <op> <value>` as a plugin that owns
  * the receiver spells it (`Double(x)`), or `undefined` to keep the emitter's own.

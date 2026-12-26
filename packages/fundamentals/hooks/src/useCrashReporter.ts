@@ -1,6 +1,6 @@
 import { isClient, signal, type Signal } from '@pyreon/reactivity'
 import { _claimUserData, _holdsInstance, _lasting, _localStorage, _removeUserKey, type Holder } from '@pyreon/reactivity/internal'
-import { onHookCleanup } from './lifecycle'
+import { onHookEnd } from './lifecycle'
 
 /**
  * Crash-reporter handle. Member names + semantics match the native
@@ -97,7 +97,7 @@ function makeCrashReporter(): UseCrashReporterResult {
   const about: AboutUser = { lastCrash: signal(''), hadCrash: signal(false), breadcrumbs: [] }
   let started = false
   let stop: (() => void) | undefined
-  onHookCleanup(() => stop?.())
+  const gone = onHookEnd(() => stop?.())
 
   const persist = (message: string, stack: string): void => {
     if (!isClient) return
@@ -139,7 +139,7 @@ function makeCrashReporter(): UseCrashReporterResult {
       }
     },
     start() {
-      if (started || !isClient) return
+      if (started || !isClient || gone()) return
       started = true
       // Rehydrate the previous session's report — NOT cleared on read (the
       // app decides via clear()), so a transport wired one load late still

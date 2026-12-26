@@ -301,8 +301,9 @@ export default () => <h1>{[a, b, c, d].join(', ')}</h1>\n`
   const textsIn = (files: string[]) => [...new Set(files.flatMap((file) => readFileSync(join(root, file), 'utf8').match(/acme \w+ (?:from|for) \w+/g) ?? []))].sort()
   const isServer = (file: string) => /server|functions/.test(file)
   const source = ['acme built from src', 'acme unbuilt from src']
-  expect(textsIn(scripts.filter((file) => !isServer(file)))).toEqual(expect.arrayContaining(source))
-  expect(textsIn(scripts.filter(isServer))).toEqual([source[0], ...runtimes.map((it) => `acme db for ${it}`), ...runtimes.map((it) => `acme runtimes for ${it}`), source[1]])
+  const forRuntimes = (its: string[]) => [source[0], ...its.map((it) => `acme db for ${it}`), ...its.map((it) => `acme runtimes for ${it}`), source[1]]
+  expect(textsIn(scripts.filter((file) => !isServer(file)))).toEqual(forRuntimes(['other']))
+  expect(textsIn(scripts.filter(isServer))).toEqual(forRuntimes(runtimes))
 }, 120_000)
 
 // pnpm keeps the packages that `@pyreon/part` uses beside it. The server cannot

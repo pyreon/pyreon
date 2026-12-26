@@ -539,6 +539,8 @@ setErrorHandler((err) => {
 
 Without a handler of yours, an error is reported like any uncaught error of the page: the browser prints it and calls `window.onerror`, so error monitoring sees it. On a server, and in a browser without `reportError()`, it goes to `console.error`. An error is never silently swallowed.
 
+Your handler also gets a `redirect()` or a `notFound()` from `@pyreon/router` that nothing took, although it is not an error: without a handler it is only printed.
+
 One failing reader does not stop the others: every reader of an update runs. No error is lost, and none reaches the code that wrote the signal, so `count.set(1)` returns:
 
 - An error inside `effect()` goes to the error handler at once.

@@ -19,7 +19,6 @@ import type { ComponentFn, LazyComponent, LifecycleHooks, NativeItem, RefProp, V
 import {
   ForSymbol,
   Fragment,
-  reportError,
   SuspenseBoundaryContext,
   useContext,
 } from '@pyreon/core'
@@ -29,6 +28,7 @@ import {
   type ErrorBoundaryRender,
   propagateError,
   _hostVNode,
+  _isFlowControl,
   _isNativeItem,
   _isVNode,
   _isVNodeLike,
@@ -85,12 +85,15 @@ import {
   _devRegisterScope,
   _devScopeIdOf,
   _devUnregisterScope,
+  asyncFailed,
   devSetupOwner,
   exitPendingOwner,
   bindPolymorphicText,
   componentProps,
   mountChild,
   mountOwned,
+  reportFailure,
+  runMountHooks,
   runUnmountHooks,
 } from './mount'
 import type { LiveFragment } from './live-fragment'
@@ -2255,6 +2258,7 @@ function hydrateDeferredLazy(
   return [
     () => {
       underOwners = null
+      vnode = null as never
       if (walking) return
       inner?.()
       removeRange(open, close)
@@ -2370,7 +2374,7 @@ function hydrateComponent(
   const ownerFrame = _openOwnerFrame()
 
   let subtreeCleanup: Cleanup = noop
-  const mountCleanups: Cleanup[] = []
+  let mountCleanups: Cleanup[] | null = null
   let nextDom: ChildNode | null = domNode
 
   // Function.name is always a string per spec; || handles empty string, avoids uncoverable ?? branch
@@ -2411,15 +2415,11 @@ function hydrateComponent(
     _abandon(parent, ownerFrame)
     scope.dispose()
 
-    console.error(`[Pyreon] Error hydrating component <${componentName}>:`, err)
-    reportError({
-      component: componentName,
-      phase: 'setup',
-      error: err,
-      timestamp: Date.now(),
-      props: vnode.props as Record<string, unknown>,
-    })
-    if (!dispatchToErrorBoundary(err, true)) standing = domNode
+    reportFailure(componentName, 'setup', err, vnode.props)
+    const handled = dispatchToErrorBoundary(err, true)
+    if (!handled) standing = domNode
+    // An error is printed also when a boundary shows it. A `notFound()` that one shows is the page.
+    if (!handled || !_isFlowControl(err)) console.error(`[Pyreon] Error hydrating component <${componentName}>:`, err)
 
     return [noop, domNode]
   }
@@ -2448,8 +2448,11 @@ function hydrateComponent(
     const start = asyncStartAt(domNode)
     if (output instanceof Promise) {
       // See `mountComponent`: this scope if the setup provided, else the parent's,
-      // and `null` once unmounted.
+      // and `null` once unmounted. `phase` as there, and it lets go of `vnode` and `hooks`.
       let underOwners: ReturnType<typeof _captureOwners> | null = _captureOwners()
+      let phase: 'setup' | 'render' = 'setup'
+      // Its `onMount` waits for the promise, so what follows this walk must neither run it nor drop the scope.
+      if (hooks.mount) mountCleanups = []
       // Async component hydration. SSR wraps the awaited output in `<!--$pas-->` /
       // `<!--$pae-->` sentinels, so we find the matching end marker (depth-tracked
       // for nesting), snapshot the bounded DOM range, advance the parent's sibling
@@ -2481,67 +2484,57 @@ function hydrateComponent(
         .then((resolved) => {
           const owners = underOwners
           if (owners === null) return
+          phase = 'render'
           // Where the range is now: an enclosing `<Suspense>` may have parked it.
           const live = endMarker.parentNode
           if (!live) {
             releaseDeferral()
             return
           }
+          // Hydrate the resolved subtree against the SSR DOM range.
+          // `anchor = endMarker` bounds the sibling walk; hydrateChild
+          // returns when it has consumed the range or hit the end marker.
+          //
+          // The microtask runs outside the synchronous walk, so re-enter the
+          // walk's ambient state exactly as `hydrateDeferredLazy` does:
+          //  - the owner the setup left (this component's scope if it
+          //    provided before its first await, else the parent's), so the
+          //    subtree's `useContext()` sees the ancestors' providers and
+          //    what this component provided (#4377);
+          //  - the hydrating flag: without it a `<Suspense>` in the subtree
+          //    renders its fallback over the server content of a still-loading
+          //    lazy child (and later remounts it), and a compiled `_tpl` builds
+          //    eagerly instead of adopting at its cursor.
+          const outside = _expected.on
+          const prev = setHydrating(true, expected)
+          walking = true
+          standing = failed
           try {
-            // Hydrate the resolved subtree against the SSR DOM range.
-            // `anchor = endMarker` bounds the sibling walk; hydrateChild
-            // returns when it has consumed the range or hit the end marker.
-            //
-            // The microtask runs outside the synchronous walk, so re-enter the
-            // walk's ambient state exactly as `hydrateDeferredLazy` does:
-            //  - the owner the setup left (this component's scope if it
-            //    provided before its first await, else the parent's), so the
-            //    subtree's `useContext()` sees the ancestors' providers and
-            //    what this component provided (#4377);
-            //  - the hydrating flag: without it a `<Suspense>` in the subtree
-            //    renders its fallback over the server content of a still-loading
-            //    lazy child (and later remounts it), and a compiled `_tpl` builds
-            //    eagerly instead of adopting at its cursor.
-            const outside = _expected.on
-            const prev = setHydrating(true, expected)
-            walking = true
-            standing = failed
-            try {
-              resolvedCleanup = owners(() =>
-                _call(_rootAt(live), () =>
-                  hydrateRegion(resolved as VNodeChild, startMarker.nextSibling, live, endMarker, `${path}:async`, undefined, isRoot),
-                ),
-              )
-            } finally {
-              setHydrating(prev, outside)
-              releaseDeferral()
-              walking = false
-              // Unmounted while it was built: nobody else will end it.
-              if (underOwners === null) {
-                resolvedCleanup()
-                removeRange(startMarker, endMarker, (n) => n.remove())
-              }
+            resolvedCleanup = owners(() =>
+              _call(_rootAt(live), () =>
+                hydrateRegion(resolved as VNodeChild, startMarker.nextSibling, live, endMarker, `${path}:async`, undefined, isRoot),
+              ),
+            )
+          } finally {
+            setHydrating(prev, outside)
+            releaseDeferral()
+            walking = false
+            // Unmounted while it was built: nobody else will end it.
+            if (underOwners === null) {
+              resolvedCleanup()
+              removeRange(startMarker, endMarker, (n) => n.remove())
             }
-          } catch (err) {
-            const handled = owners(() => dispatchToErrorBoundary(err))
-            if (!handled && process.env.NODE_ENV !== 'production') {
-              console.error(
-                `[Pyreon] <${componentName}> threw during async hydration:`,
-                err,
-              )
-            }
+          }
+          // Only now: the refs and the handlers of the content are there. (Unmounted meanwhile: `hooks` is empty.)
+          if (hooks.mount) {
+            mountCleanups = owners(() => runMountHooks(hooks.mount!, scope, componentName))
+            // Unmounted by one of them.
+            if (!underOwners) runUnmountHooks(mountCleanups, componentName)
           }
         })
-        .catch((err) => {
+        .catch((error) => {
           releaseDeferral()
-          if (underOwners === null) return
-          const handled = underOwners(() => dispatchToErrorBoundary(err))
-          if (!handled && process.env.NODE_ENV !== 'production') {
-            console.error(
-              `[Pyreon] <${componentName}> async hydration rejected:`,
-              err,
-            )
-          }
+          if (underOwners) asyncFailed({ component: componentName, phase, error, props: vnode.props }, hooks, underOwners)
         })
 
       if (process.env.NODE_ENV !== 'production') {
@@ -2551,9 +2544,15 @@ function hydrateComponent(
       subtreeCleanup = () => {
         underOwners = null
         releaseDeferral()
-        if (walking) return
-        resolvedCleanup()
-        removeRange(startMarker, endMarker)
+        if (!walking) {
+          resolvedCleanup()
+          removeRange(startMarker, endMarker)
+        }
+        // Here and not with the rest below, so that the promise can let go of them.
+        runUnmountHooks(hooks.unmount, componentName)
+        runUnmountHooks(mountCleanups, componentName)
+        vnode = mountCleanups = null as never
+        hooks = { unmount: null } as LifecycleHooks
       }
     } else if (start !== null && ownsAsyncRange(start, vnode.type as ComponentFn)) {
       // SYNC output over an ASYNC server range. The component was async on the
@@ -2618,13 +2617,7 @@ function hydrateComponent(
     exitPendingOwner(prevPending, prevLate)
     const handled = propagateError(err, hooks) || dispatchToErrorBoundary(err)
     if (!handled) {
-      reportError({
-        component: componentName,
-        phase: 'render',
-        error: err,
-        timestamp: Date.now(),
-        props: vnode.props as Record<string, unknown>,
-      })
+      reportFailure(componentName, 'render', err, vnode.props)
       console.error(`[Pyreon] <${componentName}> threw during hydration:`, err)
       standing = domNode
     }
@@ -2649,26 +2642,14 @@ function hydrateComponent(
   }
 
   // Fire onMount hooks; effects created inside are tracked by the scope via runInScope
-  if (hooks.mount) {
-    for (const fn of hooks.mount) {
-      try {
-        let c: (() => void) | undefined
-        scope.runInScope(() => {
-          c = fn() as (() => void) | undefined
-        })
-        if (c) mountCleanups.push(c)
-      } catch (err) {
-        reportError({ component: componentName, phase: 'mount', error: err, timestamp: Date.now() })
-      }
-    }
-  }
+  if (hooks.mount && !mountCleanups) mountCleanups = runMountHooks(hooks.mount, scope, componentName)
 
   // Subtree fully hydrated — restore the parent owner for siblings.
   setContextOwner(prevOwner)
   exitPendingOwner(prevPending, prevLate)
 
   // Drop an empty scope, exactly as `mountComponent` does.
-  if (hooks.unmount === null && mountCleanups.length === 0 && scope._isDroppable()) {
+  if (hooks.unmount === null && mountCleanups === null && scope._isDroppable()) {
     return [
       process.env.NODE_ENV !== 'production'
         ? () => {

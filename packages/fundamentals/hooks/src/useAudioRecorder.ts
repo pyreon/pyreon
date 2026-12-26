@@ -3,7 +3,7 @@ import { _lasting } from '@pyreon/reactivity/internal'
 
 import { browserOnly } from './browser-only'
 import { warnIfInsecureContext } from './secure-context'
-import { onHookCleanup } from './lifecycle'
+import { onHookEnd } from './lifecycle'
 
 export type AudioRecorderControls = {
   /** True when the platform can record at all. */
@@ -94,7 +94,7 @@ function makeAudioRecorder(): AudioRecorderControls {
     chunks = []
   }
 
-  if (isClient) onHookCleanup(teardown)
+  const gone = onHookEnd(teardown)
 
   return {
     supported: browserOnly(supported),
@@ -102,6 +102,7 @@ function makeAudioRecorder(): AudioRecorderControls {
     error,
 
     start: async (): Promise<boolean> => {
+      if (gone()) return false
       // Guard INLINE rather than through `supported()`. The SSR lint rule
       // cannot trace a cross-function guard, and an explicit early return
       // documents the contract at the site that touches the global. Same

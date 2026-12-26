@@ -52,7 +52,7 @@ This is all you need. The plugin automatically:
 1. Sets `@pyreon/core` as the JSX import source, with the automatic JSX transform
 2. Transforms `.tsx`, `.jsx`, and `.pyreon` files through the Pyreon compiler (`@pyreon/compiler`)
 3. Applies reactive wrapping, static hoisting, and template emission optimizations
-4. Adds `"bun"` to Vite's resolve conditions for Bun-compatible module resolution
+4. Reads a package that is linked from your workspace from its source, when the package exports it under `bun` (see [Packages of your workspace](#packages-of-your-workspace))
 
 ### Minimal SPA Project
 
@@ -348,7 +348,7 @@ The plugin automatically configures Vite with these settings:
 ```ts
 {
   resolve: {
-    conditions: ["bun"],  // Support Bun-specific module resolution
+    dedupe: ["@pyreon/core"],  // And every other installed @pyreon/* package: one copy of each
   },
   esbuild: {
     jsx: "automatic",             // Use automatic JSX transform (no manual imports needed)
@@ -358,6 +358,36 @@ The plugin automatically configures Vite with these settings:
 ```
 
 This means you do not need to configure JSX settings manually in your `tsconfig.json` or `vite.config.ts` -- the plugin handles it.
+
+### Packages of your workspace
+
+A package of your own monorepo can export its source under `bun`, beside the built files that it publishes:
+
+```json
+{
+  "name": "@acme/ui",
+  "exports": { "bun": "./src/index.ts", "import": "./dist/index.js" }
+}
+```
+
+The plugin reads such a package from `src/` when it is linked into your app, so an edit shows without a build of the package. The browser, the server and web workers all read the same file, and `new URL('@acme/ui/work', import.meta.url)` in browser code leads to it too. The `url()` and `@import` of a stylesheet take the built file, so build a package that gives a stylesheet something: without that file, a picture or a font is missing. A package that is installed in `node_modules` gives its `browser` or `import` file, never its `bun` file, which may need the Bun runtime.
+
+If a package of yours keeps a real build for the Bun runtime under `bun`, one that imports `bun:sqlite` for example, put a `node` entry beside it:
+
+```json
+{
+  "name": "@acme/db",
+  "exports": { "bun": "./dist/bun.js", "node": "./dist/node.js" }
+}
+```
+
+Then `bun` is a choice of the runtime and not the source: a server that runs in Node takes the file for Node, and one that runs in Bun takes the one for Bun. The names that a package gives itself in `imports` work in the same way, for example `"#driver": { "bun": "bun:sqlite", "node": "better-sqlite3" }`. The package that is itself the root of the build is never read with `bun` under such a name, with or without a `node` beside it, even if it is a library.
+
+When a package names a file under `bun` that does not exist, the app gets the built file, and the plugin warns with the path.
+
+The real path of a package decides: one is linked when that path has no `node_modules` in it. A package that the package manager copies there counts as installed, as pnpm does it for an injected or a `file:` dependency. In a workspace that lies below a folder of that name, each package counts as installed.
+
+Do not run `vite optimize` by hand. The dev server bundles your dependencies ahead by itself, and after that command a page can have two copies of a linked package, one of them from its built file. If you have run it, delete `node_modules/.vite` and start the dev server again. A browser that has opened the page since then needs its cache cleared too.
 
 On the dev server, every `@pyreon/*` package of your app is left out of Vite's dependency pre-bundling (`optimizeDeps.exclude`). Vite then does not convert a CommonJS library that such a package brings to the browser, so the plugin names those in `optimizeDeps.include`: the event library behind `@pyreon/dnd`, Testing Library behind `@pyreon/testing` (for Vitest's browser mode), and, when you installed them, `exceljs`, `pdfmake` and `pptxgenjs` for `@pyreon/document` and `mermaid` for `@pyreon/zero-content`. Your own entries in both lists are kept.
 
@@ -1062,9 +1092,18 @@ If you see hydration warnings in the browser console, the server-rendered HTML d
 
 If imports fail to resolve, check:
 
-1. The `"bun"` condition is in your `resolve.conditions` (the plugin adds this automatically)
+1. The package lists the path you import in its `exports`, with an `import` or `default` entry
 2. Your `tsconfig.json` has the correct `moduleResolution` setting
 3. Pyreon packages are installed and accessible in `node_modules`
+
+The message `"." is not exported under the conditions ["module", "browser", …]` names a package that has no file for the browser, only one for Node or Bun. Import it in server code only. If its file for Bun does run in a browser, let the app take it:
+
+```ts
+export default defineConfig({
+  plugins: [pyreon()],
+  resolve: { conditions: ['bun'] },
+})
+```
 
 ### Asset Requests Hitting SSR Handler
 

@@ -8,12 +8,16 @@
  * here is that the project's own pipeline ran — and that the workspace
  * resolution tiers answer for the two callers that need them.
  */
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { withSilent } from '@pyreon/reactivity'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { createModuleLoader, loadRuntime, missingRuntimeMessage } from '../load'
 import { buildPackageMap, workspaceResolvePlugin } from '../workspace-packages'
+import { ensureDom } from '../../verify/dom'
+import { mountScenario } from '../../verify/harness'
+import type { ComponentRef } from '../../core'
 
 const roots: string[] = []
 const closers: (() => Promise<void>)[] = []
@@ -77,6 +81,21 @@ describe('a Vite-backed loader', () => {
     expect((mod.Button as () => string)()).toBe('#333')
   })
 
+  it('reads a linked framework package from the file that Node takes, not from its source', async () => {
+    const root = tempDir()
+    const exports = { bun: './src/index.ts', import: './lib/index.js' }
+    write(root, 'packages/reactivity/package.json', JSON.stringify({ name: '@pyreon/reactivity', type: 'module', exports }))
+    write(root, 'packages/reactivity/src/index.ts', "export const file: string = 'src'\n")
+    write(root, 'packages/reactivity/lib/index.js', "export const file = 'lib'\n")
+    mkdirSync(join(root, 'node_modules/@pyreon'), { recursive: true })
+    symlinkSync(join(root, 'packages/reactivity'), join(root, 'node_modules/@pyreon/reactivity'), 'dir')
+    const component = write(root, 'src/Button.tsx', "import { file } from '@pyreon/reactivity'\nexport const Button = () => file\n")
+    const loader = await loaderFor(root)
+
+    expect((await loader.load('@pyreon/reactivity')).file).toBe('lib')
+    expect(((await loader.load(component)).Button as () => string)()).toBe('lib')
+  })
+
   it('resolves a WORKSPACE package by name, for any importer', async () => {
     // Tier 1. A package manager links a workspace member only into packages
     // that declare it, so a sibling import is otherwise unresolvable here.
@@ -113,6 +132,30 @@ describe('a Vite-backed loader', () => {
     // finds it on its own depends on the install layout; what must hold is that
     // the loader does not answer for it.
     await loader.load(component).catch(() => undefined)
+  })
+})
+
+describe('mounting with the runtime of a loader', () => {
+  it('names a notFound() that nothing takes: the boundary and the page share one core', async () => {
+    const root = tempDir()
+    const file = write(root, 'src/Page.ts', "import { notFound } from '@pyreon/router'\nexport const Page = () => notFound()\n")
+    // The framework as an install has it.
+    mkdirSync(join(root, 'node_modules'))
+    symlinkSync(join(import.meta.dirname, '../../../node_modules/@pyreon'), join(root, 'node_modules/@pyreon'))
+    // Before the framework loads: it looks once whether there is a document.
+    const dom = await ensureDom()
+    if (!dom.ok) throw new Error(dom.reason)
+    try {
+      const loader = await loaderFor(root)
+      // Vitest holds the framework from `src/`, the project brings the one from `lib/`.
+      const { Page } = await withSilent(() => loader.load(file))
+      const runtime = await withSilent(() => loadRuntime(loader))
+      const mounted = mountScenario(dom.env, runtime!, Page as ComponentRef, {})
+      mounted.dispose()
+      expect(mounted.errors).toEqual(['Not Found'])
+    } finally {
+      dom.env.teardown()
+    }
   })
 })
 
