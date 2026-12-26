@@ -640,7 +640,8 @@ interface UseFocusTrapOptions {
 }
 ```
 
-- The trap does nothing while `getEl` returns `null`. When several traps are active, only the one that was activated last works.
+- The trap does nothing while `getEl` returns `null`. When several traps are active, only the one that was activated last works. An open `Overlay` of `@pyreon/elements` with `type="modal"` counts as one of them.
+- With the focus on no control, for example after a click on text, Tab goes to the first one and Shift+Tab to the last.
 - Focus that lands outside, for example after a click, comes back to the element with `data-autofocus`, or else to the first element that can have the focus.
 - Hidden, `inert` and disabled elements are skipped. Elements with a positive `tabindex` come first.
 - Safari skips buttons and links with Tab unless the user changes a setting, and Option+Tab reaches them. With both, the focus does not get to the controls behind the panel.
