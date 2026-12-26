@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { h } from '../h'
 import { _child, _compatProps, makeReactiveProps, REACTIVE_PROP, _rp, _wrapSpread } from '../props'
 import { signal } from '@pyreon/reactivity'
 
@@ -8,8 +9,7 @@ describe('_child', () => {
   // The renderer calls it without arguments and mounts a function it gets as an
   // accessor of its own: called here, what that reads would be read by the wrong one.
   it('gives the child itself when it is called without arguments', () => {
-    const vnode = { type: 'b' }
-    for (const child of [add, vnode, 'text', null, undefined]) expect(_child(() => child)()).toBe(child)
+    for (const child of [add, h('b', null), 'text', null, undefined]) expect(_child(() => child)()).toBe(child)
   })
 
   it('hands arguments on, also an `undefined` one', () => {
