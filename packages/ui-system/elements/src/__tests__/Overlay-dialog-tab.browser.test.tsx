@@ -129,12 +129,14 @@ describe('Tab in an open dialog', () => {
     expect(focused()).toBe('middle')
   })
 
-  it('stays in a control that uses Tab itself, as a code editor does to indent', async () => {
+  it.each(['a field with a handler', 'an editor that listens itself'])('stays in a control that uses Tab, as to indent: %s', async (kind) => {
     const use = (e: KeyboardEvent): void => {
       if (e.key === 'Tab') e.preventDefault()
     }
-    show(page(dialog(<button id="first" />, <div id="editor" contenteditable="true" onKeyDown={use} />)))
+    const isField = kind === 'a field with a handler'
+    show(page(dialog(<button id="first" />, isField ? <textarea id="editor" onKeyDown={use} /> : <div id="editor" contenteditable="true" />)))
     await open('d', 'first')
+    if (!isField) element('editor').onkeydown = use
     element('editor').focus()
     await tab()
     expect(focused()).toBe('editor')
