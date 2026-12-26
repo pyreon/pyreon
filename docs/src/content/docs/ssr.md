@@ -773,7 +773,7 @@ zero({ mode: 'ssr', adapter: bunAdapter() })
 
 ### Vercel
 
-`adapter: 'vercel'` produces `.vercel/output/` (Build Output API v3): client assets in `static/`, the SSR serverless function in `functions/ssr.func/` (runtime `nodejs22.x`), and a `config.json` routing the asset prefix to long-cache and everything else to the function. Vercel gets no `node_modules`, so the function holds the npm packages your server imports. A package with a native addon (a `.node` file), or one that reads its own files at run time, does not work there. Deploy with `vercel deploy` or push to a connected Git repo.
+`adapter: 'vercel'` produces `.vercel/output/` (Build Output API v3): client assets in `static/`, the SSR serverless function in `functions/ssr.func/` (runtime `nodejs22.x`), and a `config.json` routing the asset prefix to long-cache and everything else to the function. Each build removes `static/` and `functions/` and writes them again, and leaves the rest of `.vercel/output` alone. Files that belong to every deployment go into `public/`. Vercel gets no `node_modules`, so the function holds the npm packages your server imports. A package with a native addon (a `.node` file), or one that reads its own files at run time, does not work there. Deploy with `vercel deploy` or push to a connected Git repo.
 
 ```ts title="vite.config.ts"
 import { vercelAdapter } from '@pyreon/zero/server'

@@ -745,6 +745,11 @@ function meaningfulChildren(node: N): N[] {
   return jsxChildren(node).filter((c) => c.type !== 'JSXText' || cleanJsxText(c.value ?? c.raw ?? ''))
 }
 
+/** Is `child` all that JSX gives `parent` as children? A comment (`{/* … *\/}`) is not a child. */
+function isOnlyChild(child: N, parent: N): boolean {
+  return meaningfulChildren(parent).every((c) => c === child || c.expression?.type === 'JSXEmptyExpression')
+}
+
 /**
  * A collapsible call site found by {@link scanCollapsibleSites}.
  * `componentName` is the LOCAL JSX tag (post-import-alias) — it MUST be
@@ -1768,6 +1773,7 @@ export function transformJSX_JS(
   let needsRpdImport = false
   let needsPkImport = false
   let needsPpImport = false
+  let needsChildImport = false
   let needsFuseImport = false
   // `_slot` (`@pyreon/core`): the SSR emit's range for a fixed child the client
   // lowers to a `<!>` placeholder (see `ssrEnterElement`).
@@ -2139,11 +2145,11 @@ export function transformJSX_JS(
     return null
   }
 
-  function wrap(expr: N): void {
+  function wrap(expr: N, [before, after]: readonly [string, string] = ['', '']): void {
     const start = expr.start as number
     const end = expr.end as number
     if (containsJsx(expr)) {
-      wrapWalked(expr, '() => (', ')')
+      wrapWalked(expr, `${before}() => (`, `)${after}`)
       lens(start, end, 'reactive', 'live — re-evaluates whenever its signals change')
 
       return
@@ -2154,8 +2160,52 @@ export function transformJSX_JS(
     // the emitted text, which is exact: the leading token is `{` iff the
     // expression starts with an object literal (a leading `(` is user parens).
     const text = sliced.startsWith('{') ? `() => (${sliced})` : `() => ${sliced}`
-    replacements.push({ start, end, text })
+    replacements.push({ start, end, text: `${before}${text}${after}` })
     lens(start, end, 'reactive', 'live — re-evaluates whenever its signals change')
+  }
+
+  /**
+   * What goes around the accessor of a component's child: nothing, or `_child(…)`
+   * when it is the only child and can be a function. The component may call that
+   * function with arguments (`<Async>{props.children}</Async>`), and a bare
+   * accessor would drop them. Several children are a list, which nobody calls.
+   * Mirrored by `child_accessor` in `native/src/lib.rs`.
+   */
+  function childAccessor(child: N, parent: N, expr: N): readonly [string, string] {
+    if (!isComponentElement(parent) || !canBeFunction(expr) || !isOnlyChild(child, parent)) return ['', '']
+    needsChildImport = true
+
+    return ['_child(', ')']
+  }
+
+  /**
+   * Can the value be a function without a call that made it? A name, a member, a
+   * written function, or a condition with such a branch. A CALL is not one, on
+   * purpose: nearly every child that changes is a call that gives text
+   * (`{count()}`, `{t('title')}`), and each would carry the helper. A component
+   * hands on what a call returns with `children={render()}`. Mirrored by
+   * `can_be_function` in `native/src/lib.rs`.
+   */
+  function canBeFunction(node: N): boolean {
+    const n = unwrapTypeLayers(node)
+    switch (n.type) {
+      case 'Identifier':
+        // A signal's name is written as its call.
+        return n.name !== 'undefined' && !isSignalRead(n)
+      case 'MemberExpression':
+      case 'ArrowFunctionExpression':
+      case 'FunctionExpression':
+        return true
+      case 'ChainExpression':
+        return canBeFunction(n.expression)
+      case 'ConditionalExpression':
+        return canBeFunction(n.consequent) || canBeFunction(n.alternate)
+      case 'LogicalExpression':
+        // What `&&` gives from its left side is falsy, so it is no function.
+        return canBeFunction(n.right) || (n.operator !== '&&' && canBeFunction(n.left))
+      default:
+        return false
+    }
   }
 
   /**
@@ -4645,7 +4695,8 @@ export function transformJSX_JS(
           const end = expr.end as number
           const unwrapped = unwrapTypeLayers(expr)
           const sliced = sliceExpr(unwrapped)
-          replacements.push({ start, end, text: `() => ${sliced}` })
+          const [open, close] = childAccessor(node, parentJsx, expr)
+          replacements.push({ start, end, text: `${open}() => ${sliced}${close}` })
           lens(start, end, 'reactive', 'live — re-evaluates whenever its signals change')
 
           return
@@ -4679,7 +4730,7 @@ export function transformJSX_JS(
 
         return
       }
-      wrap(expr)
+      wrap(expr, parentJsx && childAccessor(node, parentJsx, expr))
       return
     }
     if (marks) {
@@ -4748,7 +4799,9 @@ export function transformJSX_JS(
       jsxSpans.some((sp) => start >= sp.start && end <= sp.end)
     for (const id of idents) {
       if (inJsx(id.start, id.end)) continue
-      replacements.push({ start: id.end, end: id.end, text: signalEditSuffix(id.start, id.end) })
+      const [before, after] = signalEdit(id.start, id.end)
+      if (before) replacements.push({ start: id.start, end: id.start, text: before })
+      replacements.push({ start: id.end, end: id.end, text: after })
     }
     for (const e of pdEdits) {
       if (inJsx(e.start, e.end)) continue
@@ -4926,8 +4979,8 @@ export function transformJSX_JS(
   const propDerivedLog: {
     name: string
     prev: { start: number; end: number } | undefined
-    /** Entry registers a member of this name-set (undo = delete), not an alias. */
-    set?: 'props' | 'fold' | 'signal' | 'selector' | 'fn'
+    /** Entry registers a member of this name-set (undo = delete), not an alias. For `shadowedSignals`: `hidden`, `shown` (undo = add). */
+    set?: 'props' | 'fold' | 'signal' | 'hidden' | 'shown' | 'selector' | 'fn'
     /** `set: 'fn'` — whether `propDerivedFnInits` held the name BEFORE this registration. */
     fnPrev?: boolean
   }[] = []
@@ -5095,9 +5148,8 @@ export function transformJSX_JS(
 
   /**
    * Find declarations/params in a function that shadow JSX-returning fn
-   * names — the `findShadowingNames` discipline applied to `jsxFnVars`
-   * (a same-named re-decl that is ITSELF a JSX-returning fn is not a shadow,
-   * mirroring the `isSignalCall` carve-out).
+   * names (a same-named re-decl that is ITSELF a JSX-returning fn is not a
+   * shadow, like a signal declared again in `scopeBoundSignals`).
    */
   function findShadowingJsxFnNames(node: N): string[] {
     const shadows: string[] = []
@@ -5146,7 +5198,8 @@ export function transformJSX_JS(
   // When a function/block declares a variable with the same name as a signal
   // (e.g. `const show = 'text'` shadowing module-scope `const show = signal(false)`),
   // that name is NOT a signal within that scope. The shadowedSignals set tracks
-  // names that are currently shadowed by a closer non-signal declaration.
+  // names that are currently shadowed by a closer non-signal declaration. It
+  // follows the scopes of the consts from the props (`enterPropDerivedScope`).
   const shadowedSignals = new Set<string>()
 
   /** Check if an identifier name is an active (non-shadowed) signal variable. */
@@ -5185,21 +5238,6 @@ export function transformJSX_JS(
   /** Check if an identifier name is an active (non-shadowed) selector variable. */
   function isActiveSelector(name: string): boolean {
     return selectorVars.has(name) && !shadowedSelectors.has(name)
-  }
-
-  /**
-   * Find variable declarations and parameters in a function that shadow
-   * signal names. A same-named re-declaration that is ITSELF `signal(...)`
-   * is not a shadow, nor is a name that an outer function shadows already:
-   * the caller un-shadows what it gets here, and that one is still in its scope.
-   */
-  function findShadowingNames(node: N): string[] {
-    const shadows: string[] = []
-    for (const { name, init } of collectFunctionBindings(node)) {
-      if (isActiveSignal(name) && !(init && isSignalCall(init))) shadows.push(name)
-    }
-
-    return shadows
   }
 
   /**
@@ -5399,12 +5437,13 @@ export function transformJSX_JS(
       if (decl.id?.type === 'Identifier' && decl.init) {
         if (isStatefulCall(decl.init)) {
           // Track signal() declarations for auto-call in JSX
-          if (isSignalCall(decl.init) && !signalVars.has(decl.id.name)) {
+          if (isSignalCall(decl.init) && !isActiveSignal(decl.id.name)) {
             // Lexically scoped (see `propDerivedLog`): a FUNCTION-local signal
             // must not auto-call a same-named import / module const / free
             // reference in a sibling function (`s is not a function`).
+            const hidden = shadowedSignals.delete(decl.id.name)
             signalVars.add(decl.id.name)
-            propDerivedLog.push({ name: decl.id.name, prev: undefined, set: 'signal' })
+            propDerivedLog.push({ name: decl.id.name, prev: undefined, set: hidden ? 'shown' : 'signal' })
           }
           // Track createSelector() declarations for .subscribe auto-promotion
           // in className/attr bindings (see tryDirectSelectorTernary).
@@ -5910,7 +5949,8 @@ export function transformJSX_JS(
     // Both rewrites use ORIGINAL AST positions. Applying signal edits after
     // prop expansion loses the expansion and can slice past the expression.
     for (const id of signalIdents) {
-      edits.push({ start: id.start, end: id.end, text: `${code.slice(id.start, id.end)}${signalEditSuffix(id.start, id.end)}` })
+      const [before, after] = signalEdit(id.start, id.end)
+      edits.push({ start: id.start, end: id.end, text: `${before}${code.slice(id.start, id.end)}${after}` })
     }
     edits.sort((a, b) => a.start - b.start)
     const parts: string[] = []
@@ -6323,8 +6363,15 @@ export function transformJSX_JS(
   }
 
   function enterPropDerivedScope(node: N): boolean {
-    const names = scopeBindingNames(node, propDerivedVars.size > 0)
+    const names = scopeBindingNames(node, propDerivedVars.size > 0 || signalVars.size > 0)
     if (names === null) return false
+    if (names.some(isActiveSignal)) {
+      for (const name of scopeBoundSignals(node)) {
+        if (!isActiveSignal(name)) continue
+        shadowedSignals.add(name)
+        propDerivedLog.push({ name, prev: undefined, set: 'hidden' })
+      }
+    }
     for (const name of names) {
       const prev = propDerivedVars.get(name)
       if (prev) {
@@ -6353,6 +6400,8 @@ export function transformJSX_JS(
       if (e.set === 'props') propsNames.delete(e.name)
       else if (e.set === 'fold') foldPropsNames.delete(e.name)
       else if (e.set === 'signal') signalVars.delete(e.name)
+      else if (e.set === 'hidden') shadowedSignals.delete(e.name)
+      else if (e.set === 'shown') shadowedSignals.add(e.name)
       else if (e.set === 'selector') selectorVars.delete(e.name)
       else if (e.set === 'fn') {
         if (e.fnPrev) propDerivedFnInits.add(e.name)
@@ -6371,14 +6420,12 @@ export function transformJSX_JS(
    */
   function inCallbackScope<T>(cb: N, fn: () => T): T {
     const mark = propDerivedLog.length
-    const opened = enterPropDerivedScope(cb)
-    const shadows = signalVars.size > 0 ? findShadowingNames(cb) : []
-    for (const name of shadows) shadowedSignals.add(name)
+    enterPropDerivedScope(cb)
+    if (cb.body.type === 'BlockStatement') enterPropDerivedScope(cb.body)
     try {
       return fn()
     } finally {
-      for (const name of shadows) shadowedSignals.delete(name)
-      if (opened) leavePropDerivedScope(mark)
+      leavePropDerivedScope(mark)
     }
   }
 
@@ -6388,7 +6435,6 @@ export function transformJSX_JS(
       node.type === 'FunctionDeclaration' ||
       node.type === 'ArrowFunctionExpression' ||
       node.type === 'FunctionExpression'
-    let scopeShadows: string[] | null = null
     let scopeJsxFnShadows: string[] | null = null
     // Callback depth to restore on leaving a component nested in a callback.
     let outerCallbackDepth = -1
@@ -6421,11 +6467,6 @@ export function transformJSX_JS(
       // tracked; both backends agree on this source-order boundary).
       if (node.type === 'FunctionDeclaration' && node.id?.type === 'Identifier' && fnReturnsJsx(node)) {
         jsxFnVars.add(node.id.name)
-      }
-      // Track signal name shadowing for scope awareness
-      if (signalVars.size > 0) {
-        scopeShadows = findShadowingNames(node)
-        for (const name of scopeShadows) shadowedSignals.add(name)
       }
       // PZ-02: parallel shadow tracking for JSX-returning fn names
       if (jsxFnVars.size > 0) {
@@ -6473,8 +6514,6 @@ export function transformJSX_JS(
       if (isCallback) _callbackDepth--
       else if (outerCallbackDepth >= 0) _callbackDepth = outerCallbackDepth
     }
-    // Restore signal shadowing
-    if (scopeShadows) for (const name of scopeShadows) shadowedSignals.delete(name)
     // Restore JSX-returning fn shadowing
     if (scopeJsxFnShadows) for (const name of scopeJsxFnShadows) shadowedJsxFns.delete(name)
   }
@@ -6669,12 +6708,13 @@ export function transformJSX_JS(
     preamble = `import { ${ssrImports.join(', ')} } from "@pyreon/runtime-server";\n` + preamble
   }
 
-  if (needsRpImport || needsRpdImport || needsPkImport || needsPpImport || needsFuseImport || needsSlotImport || needsWrapSpreadImport || needsCxImportGlobal) {
+  if (needsRpImport || needsRpdImport || needsPkImport || needsPpImport || needsChildImport || needsFuseImport || needsSlotImport || needsWrapSpreadImport || needsCxImportGlobal) {
     const coreImports: string[] = []
     // Alias to an internal name — `cx` is a PUBLIC export users import
     // directly (e.g. a hand-written component that also uses `class={…}`),
     // so injecting a bare `cx` import would collide ("already declared").
     if (needsCxImportGlobal) coreImports.push('cx as _cx')
+    if (needsChildImport) coreImports.push('_child')
     if (needsFuseImport) coreImports.push('_fuse')
     if (needsPkImport) coreImports.push('_pk')
     if (needsPpImport) coreImports.push('_pp')
@@ -9439,7 +9479,7 @@ export function transformJSX_JS(
         if (isSignalCallTarget(node)) return
         // `sig.set` passed by reference — the signal's own method, not a value
         // read. Recorded over the whole member so the edit BINDS it to its
-        // signal (`sig.set.bind(sig)`, see `signalEditSuffix`).
+        // signal (`sig.set.bind(sig)`, see `signalEdit`).
         const methodRef = signalMethodRefMember(node)
         if (methodRef) {
           idents.push({ start: node.start as number, end: methodRef.end as number })
@@ -9503,17 +9543,22 @@ export function transformJSX_JS(
   }
 
   /**
-   * The text an auto-call edit appends at the end of its range. A signal read
-   * (`count`) gets `()`. A signal-method reference is recorded over the whole
-   * member (`panel.set`, `panel?.set`, `(panel as P).set`), so its range is
-   * longer than the identifier it starts with, and it gets `.bind(panel)`.
-   * Mirrors `signal_edit_suffix` in native/src/lib.rs.
+   * The text an auto-call edit puts before and after its range. A signal read
+   * (`count`) gets `()`, and parentheses around it after `new`, which would take
+   * that call for its own: `new kinds.Row()` is `new (kinds()).Row()`. A
+   * signal-method reference is recorded over the whole member (`panel.set`,
+   * `panel?.set`, `(panel as P).set`), so its range is longer than the
+   * identifier it starts with, and it gets `.bind(panel)`. Mirrors `signal_edit`
+   * in native/src/lib.rs.
    */
-  function signalEditSuffix(start: number, end: number): string {
+  function signalEdit(start: number, end: number): [before: string, after: string] {
     // The identifier ends at the first character no identifier contains:
     // `.` / `?.` / `)` / `!` / a comment or whitespace before `as`.
     const name = /^[^.?)!/\s]*/u.exec(code.slice(start, end))?.[0] ?? ''
-    return start + name.length === end ? '()' : `.bind(${name})`
+    if (start + name.length !== end) return ['', `.bind(${name})`]
+
+    // In `o.new` it is a name. The last dot of a spread is none of a member.
+    return /(?:[^\w$.]|\.{3})new\s+$/.test(code.slice(Math.max(0, start - 100), start)) ? ['(', '())'] : ['', '()']
   }
 
   function isSignalCallTarget(node: N): boolean {
@@ -9547,8 +9592,8 @@ export function transformJSX_JS(
     const parts: string[] = []
     let lastPos = start
     for (const id of idents) {
-      parts.push(code.slice(lastPos, id.end))
-      parts.push(signalEditSuffix(id.start, id.end)) // auto-call, or bind a method reference
+      const [before, after] = signalEdit(id.start, id.end) // auto-call, or bind a method reference
+      parts.push(code.slice(lastPos, id.start), before, code.slice(id.start, id.end), after)
       lastPos = id.end
     }
     parts.push(code.slice(lastPos, start + text.length))

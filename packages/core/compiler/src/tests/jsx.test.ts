@@ -2723,10 +2723,7 @@ describe('JSX transform — signal auto-call', () => {
         return <div>{show}</div>
       }
     `)
-    // Inner's let show shadows the signal — but let is not tracked by the declarator check
-    // (let is not const so it's not in signalVars, but it's also not tracked as shadow)
-    // Actually findShadowingNames only checks top-level VariableDeclaration declarations
-    // let is VariableDeclaration kind=let — it should shadow
+    // Inner's `let show` shadows the signal in Inner only.
     expect(result).toContain('_bindText(show,') // outer: auto-called
   })
 

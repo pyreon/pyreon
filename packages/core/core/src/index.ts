@@ -72,12 +72,13 @@ export { onErrorCaptured, onMount, onUnmount, onUpdate } from './lifecycle'
 export { mapArray } from './map-array'
 export type { PortalProps } from './portal'
 export { Portal } from './portal'
-// Compiler ABI: `_fuse`, `_slot`, `_pk`, `_pp`, `_rp`, `_rpd` and
+// Compiler ABI: `_child`, `_fuse`, `_slot`, `_pk`, `_pp`, `_rp`, `_rpd` and
 // `_wrapSpread` are imported by code `@pyreon/compiler` emits, so they stay on
 // this entry and are additive-only within a major (see the stability page,
 // "What counts as public API"). Every other `_` helper lives on
 // `@pyreon/core/internal`; compat-layer plumbing lives on `@pyreon/core/compat`.
 export {
+  _child,
   _fuse,
   _slot,
   _pk,

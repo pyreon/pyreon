@@ -769,7 +769,7 @@ createServer({
 function vercelAdapter(): Adapter
 ```
 
-Vercel deployment adapter. SSG branch emits `.vercel/output/config.json` v3 STATIC variant (no functions, asset cache headers). Does NOT copy files into `.vercel/output/static/` — Vercel CLI auto-detects dist. ISR `revalidate(path)` POSTs to `<VERCEL_DEPLOYMENT_URL>/api/_pyreon-revalidate?path=…` with `Authorization: Bearer <token>`; the app answers it with `revalidateHandler`.
+Vercel deployment adapter. Writes `.vercel/output` (Build Output API v3) at the project root: the client files in `static/`, the server in `functions/` (none for SSG) and `config.json` with the routes and headers. `static/` and `functions/` hold what the last build wrote and nothing else; the rest of `.vercel/output` stays. ISR `revalidate(path)` POSTs to `<VERCEL_DEPLOYMENT_URL>/api/_pyreon-revalidate?path=…` with `Authorization: Bearer <token>`; the app answers it with `revalidateHandler`.
 
 **Example**
 

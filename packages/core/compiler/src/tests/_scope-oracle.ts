@@ -103,7 +103,7 @@ export interface OracleInput {
 interface Checked {
   sf: ts.SourceFile
   checker: ts.TypeChecker
-  /** The case is not a clean program (syntax error or ambiguous binding). */
+  /** The case is not a clean program (syntax error or ambiguous binding), or the checker cannot check it. */
   invalid: string | null
 }
 
@@ -141,19 +141,29 @@ function checkProgram(sources: readonly ts.SourceFile[]): Map<ts.SourceFile, Che
   host.readFile = (f) => files.get(f)?.text
   const program = ts.createProgram([...files.keys()], OPTIONS, host)
   const checker = program.getTypeChecker()
-  for (const sf of sources) {
-    const syntax = program.getSyntacticDiagnostics(sf)
-    const ambiguous = syntax.length > 0 ? undefined : program.getSemanticDiagnostics(sf).find((d) => AMBIGUOUS.has(d.code))
-    const invalid =
-      syntax.length > 0
-        ? `syntax: ${ts.flattenDiagnosticMessageText(syntax[0]!.messageText, ' ')}`
-        : ambiguous
-          ? `ambiguous: ${ts.flattenDiagnosticMessageText(ambiguous.messageText, ' ')}`
-          : null
-    out.set(sf, { sf, checker, invalid })
+  for (const [i, sf] of sources.entries()) {
+    try {
+      out.set(sf, { sf, checker, invalid: faultIn(program, sf) })
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error
+      // TypeScript 6 recurses without end over some labelled loops. The checker is of no use after that.
+      out.set(sf, { sf, checker, invalid: 'the checker does not end' })
+      for (const [rest, checked] of checkProgram(sources.slice(i + 1))) out.set(rest, checked)
+
+      return out
+    }
   }
 
   return out
+}
+
+/** Why `sf` is not a clean program, or null. */
+function faultIn(program: ts.Program, sf: ts.SourceFile): string | null {
+  const syntax = program.getSyntacticDiagnostics(sf)
+  if (syntax.length > 0) return `syntax: ${ts.flattenDiagnosticMessageText(syntax[0]!.messageText, ' ')}`
+  const ambiguous = program.getSemanticDiagnostics(sf).find((d) => AMBIGUOUS.has(d.code))
+
+  return ambiguous ? `ambiguous: ${ts.flattenDiagnosticMessageText(ambiguous.messageText, ' ')}` : null
 }
 
 /**

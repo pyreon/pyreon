@@ -314,6 +314,18 @@ describe('JS syntax and optional native parity — template emission', () => {
     compare('<ul>{xs().map((x) => <li key={x.id} {...x.p}>a</li>)}{xs().map((x) => <li {...x.p} key={x.id}>a</li>)}</ul>'))
   test('keyed root whose key cannot be emitted exactly stays h()', () =>
     compare('<ul>{xs().map((x) => <li key="a&amp;b">a</li>)}{xs().map((x) => <li key>a</li>)}{xs().map((x) => <li key={<b />}>a</li>)}</ul>'))
+  // An element in a spread child is no direct child: braces around it are a syntax error.
+  test.each(['{...[@, @]}', '{...@}', 't{...(on() ? [@] : [])}u', '{...f({ a: @ })}', '{...xs.map(() => @)}'])(
+    'an element in a spread child: %s',
+    (child) => {
+      for (const element of ['<i>x</i>', '<i>{x()}</i>', '<><i>x</i>y</>', '<C><i {...p}>{x()}</i></C>']) {
+        const kids = child.replaceAll('@', element)
+        compare(`<b>${kids}</b>`)
+        compare(`<C>${kids}</C>`)
+        compare(`<>${kids}</>`)
+      }
+    },
+  )
   // #4473: a property-only prop (no content attribute under its own name)
   // bails the element to h() in both backends.
   test.each([
