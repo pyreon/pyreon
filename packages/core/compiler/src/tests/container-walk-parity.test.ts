@@ -187,7 +187,7 @@ function bareLowering(shape: string, position: Position, form: string): string {
 function check(container: Container, position: Position): string[] {
   const failures: string[] = []
   for (const mode of MODES) {
-    const form = container.root === true || container.root === mode ? ROOT_BASELINE : BASELINE
+    const form = container.root ? ROOT_BASELINE : BASELINE
     for (const shape of Object.keys(SHAPES)) {
       const src = source(mode, shape, container.src, position)
       const tag = `${mode} · ${shape}`
