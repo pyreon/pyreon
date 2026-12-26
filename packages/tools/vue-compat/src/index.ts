@@ -35,7 +35,7 @@ import {
   useContext,
 } from '@pyreon/core'
 import { _forInstance, _instanceScope, inElementRef } from '@pyreon/core/compat'
-import { _loadOutsideRequest, ErrorBoundaryContext } from '@pyreon/core/internal'
+import { _loadOutsideRequest, _suspenseHydrating, ErrorBoundaryContext } from '@pyreon/core/internal'
 import {
   batch,
   markRaw as markRawStore,
@@ -1547,10 +1547,12 @@ export function defineAsyncComponent<P extends object = Props>(
   // again because the load failed, without end.
   AsyncComp.__view = () => {
     let mine: Attempt | null = null
+    // Hydration holds every place back until the load ends, so each needs the failure of the load that it waited for.
+    const isHeldBack = suspensible || isServer || _suspenseHydrating()
 
     return () => {
       // Not suspensible: the component itself shows how its load goes.
-      if (!suspensible && !isServer) return null
+      if (!isHeldBack) return null
       if (resolved() !== null) return null
       mine ??= runUntracked(joinAttempt)
       const failure = mine.error()
