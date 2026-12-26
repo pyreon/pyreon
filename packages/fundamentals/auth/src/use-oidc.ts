@@ -220,11 +220,11 @@ const SCRUB_RETRIES = 10
 /**
  * Take the sign-in code out of the address. A browser may refuse the write
  * (Safari: 100 history writes in 10 seconds). The code must not stay, so this
- * tries again until the address is clean, the user left it, the returned
- * function is called, or {@link SCRUB_RETRIES} ran out.
+ * tries again until the address is clean, the user left it, or
+ * {@link SCRUB_RETRIES} ran out. Also when the component has gone: a callback
+ * page opens another page once the user is signed in.
  */
-function scrubCallback(redirectUri: string): () => void {
-  let timer: ReturnType<typeof setTimeout> | undefined
+function scrubCallback(redirectUri: string): void {
   let retries = SCRUB_RETRIES
 
   const attempt = (): void => {
@@ -236,7 +236,7 @@ function scrubCallback(redirectUri: string): () => void {
     _writeHistory('replaceState', history.state, clean.pathname + clean.search + clean.hash)
     if (!_isRefused()) return
     if (retries-- > 0) {
-      timer = setTimeout(attempt, SCRUB_RETRY_MS)
+      setTimeout(attempt, SCRUB_RETRY_MS)
     } else if (process.env.NODE_ENV !== 'production') {
       // oxlint-disable-next-line no-console
       console.warn(
@@ -246,8 +246,6 @@ function scrubCallback(redirectUri: string): () => void {
   }
 
   attempt()
-
-  return () => clearTimeout(timer)
 }
 
 /**
@@ -300,8 +298,7 @@ export function useOidc(opts: UseOidcOptions): UseOidcResult {
     const href = location.href
     // Scrub the code from the address bar and history FIRST: a code left in the URL leaks
     // through referrers and history, and a reload must not try to redeem it twice.
-    const stopScrub = scrubCallback(opts.redirectUri)
-    if (getCurrentScope()) onScopeDispose(stopScrub)
+    scrubCallback(opts.redirectUri)
     void auth.handleCallback(href)
   }
 

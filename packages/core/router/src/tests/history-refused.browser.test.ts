@@ -85,65 +85,133 @@ it.each(['history', 'hash'] as const)('%s mode: Back to an entry with the same a
   router.destroy()
 })
 
-describe('Back and Forward in hash mode', () => {
+// The router writes a path as it was asked for, the browser gives it back encoded.
+describe.each([
+  ['plain', 'a', 'b'],
+  ['with a space', 'a 1', 'b 1'],
+  ['with an umlaut', 'ä', 'ö'],
+])('Back and Forward in hash mode, names %s', (_names, a, b) => {
   const until = (check: () => boolean) => vi.waitFor(() => expect(check()).toBe(true))
   const index = () => (history.state as { __pyreonIdx?: number } | null)?.__pyreonIdx
+  const wait = (ms: number) => new Promise<void>((done) => setTimeout(done, ms))
+  const shown = (router: { currentRoute: () => { params: Record<string, string> } }) => router.currentRoute().params.name
 
-  /** At `/b`, one step after `/a`. */
+  /** The name in the address. */
+  const inAddress = () => decodeURIComponent(location.hash).slice(2)
+
+  /** At `b`, one step after `a`. */
   const open = async () => {
-    history.replaceState(null, '', '#/a')
-    const router = createRouter({ mode: 'hash', routes: [{ path: '/a', component: () => null }, { path: '/b', component: () => null }] })
-    await router.push('/b')
+    history.replaceState(null, '', `#/${a}`)
+    const router = createRouter({ mode: 'hash', routes: [{ path: '/:name', component: () => null }] })
+    await router.push(`/${b}`)
+    const told: string[] = []
+    const events = new AbortController()
+    for (const type of ['popstate', 'hashchange']) addEventListener(type, () => told.push(type), { signal: events.signal })
 
-    return router
+    return {
+      router,
+      told,
+      close: () => {
+        events.abort()
+        router.destroy()
+      },
+    }
   }
 
   it('a browser tells of a step twice, and it is one navigation', async () => {
-    const router = await open()
-    const asked: string[] = []
-    const told: string[] = []
-    router.beforeEach((to) => void asked.push(to.path))
-    const events = new AbortController()
-    for (const type of ['popstate', 'hashchange']) addEventListener(type, () => told.push(type), { signal: events.signal })
+    const { router, told, close } = await open()
+    const asked: unknown[] = []
+    router.beforeEach((to) => void asked.push(to.params.name))
     history.back()
-    await until(() => told.length === 2 && router.currentRoute().path === '/a')
+    await until(() => told.length === 2 && shown(router) === a)
     history.forward()
-    await until(() => told.length === 4 && router.currentRoute().path === '/b')
-    events.abort()
+    await until(() => told.length === 4 && shown(router) === b)
+    await wait(20)
+    close()
     expect(told).toEqual(['popstate', 'hashchange', 'popstate', 'hashchange'])
-    expect(asked).toEqual(['/a', '/b'])
-    router.destroy()
+    expect(asked).toEqual([a, b])
   })
 
   it.each([
     ['at once', () => false],
-    ['later', () => new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 30))],
+    ['later', () => wait(30).then(() => false)],
   ])('a guard that refuses the step %s: the app and the browser stay at the entry', async (_when, answer) => {
-    const router = await open()
+    const { router, told, close } = await open()
     const at = index()!
-    let refused = 0
+    const asked: unknown[] = []
     const allow = router.beforeEach(async (to) => {
-      if (to.path !== '/a') return
-      const pass = await answer()
-      refused++
+      asked.push(to.params.name)
 
-      return pass
+      return to.params.name === a ? await answer() : undefined
     })
-    const steps: (number | undefined)[] = []
-    const events = new AbortController()
-    addEventListener('popstate', () => steps.push(index()), { signal: events.signal })
     history.back()
-    await until(() => steps.length === 2)
-    expect(steps).toEqual([at - 1, at])
-    expect(location.hash).toBe('#/b')
-    expect(router.currentRoute().path).toBe('/b')
-    expect(refused).toBe(1)
+    await until(() => told.length === 4)
+    await wait(80)
+    // There and back again, and no step after that.
+    expect(told.length).toBe(4)
+    expect(asked).toEqual([a])
+    expect(index()).toBe(at)
+    expect(inAddress()).toBe(b)
+    expect(shown(router)).toBe(b)
     // And the next step is not taken for the one the router made itself.
     allow()
     history.back()
-    await until(() => router.currentRoute().path === '/a')
-    events.abort()
-    expect(location.hash).toBe('#/a')
+    await until(() => shown(router) === a)
+    expect(inAddress()).toBe(a)
+    close()
+  })
+})
+
+describe.each(['history', 'hash'] as const)('%s mode: a step that a guard refuses', (mode) => {
+  const [a, b, c] = ['ä', 'ö', 'ü']
+  const url = (name: string) => (mode === 'hash' ? `#/${name}` : `/${name}`)
+  const index = () => (history.state as { __pyreonIdx?: number } | null)?.__pyreonIdx
+  const wait = (ms: number) => new Promise<void>((done) => setTimeout(done, ms))
+  const popped = () => new Promise<void>((done) => addEventListener('popstate', () => done(), { once: true }))
+
+  /** At `ö`, one step after `ä`. */
+  const open = async () => {
+    history.replaceState(null, '', url(a))
+    const router = createRouter({ mode, routes: [{ path: '/:name', component: () => null }] })
+    await router.push(`/${b}`)
+
+    return { router, at: () => [router.currentRoute().params.name, decodeURIComponent(location.href).slice(-2), index()] }
+  }
+
+  it('two at once, refused later: the browser goes back to the entry the app shows', async () => {
+    const { router, at } = await open()
+    await router.push(`/${c}`)
+    const entry = index()!
+    router.beforeEach(async () => {
+      await wait(40)
+
+      return false
+    })
+    for (const left of [1, 2]) {
+      const step = popped()
+      history.back()
+      await step
+      expect(index()).toBe(entry - left)
+    }
+    await wait(200)
+    expect(at()).toEqual([c, `/${c}`, entry])
+    router.destroy()
+  })
+
+  it('after the browser refused an address: the entry gets the address of the app', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { router, at } = await open()
+    const entry = index()!
+    const refused = vi.spyOn(history, 'replaceState').mockImplementation(() => {
+      throw new DOMException('too often', 'SecurityError')
+    })
+    await router.replace(`/${c}`)
+    refused.mockRestore()
+    expect(at()).toEqual([c, `/${b}`, entry])
+    router.beforeEach(() => false)
+    history.back()
+    await wait(100)
+    expect(at()).toEqual([c, `/${c}`, entry])
     router.destroy()
   })
 })

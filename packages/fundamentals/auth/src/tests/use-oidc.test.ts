@@ -205,11 +205,13 @@ describe('useOidc in a browser', () => {
       expect(nav.replaced).toEqual([])
     })
 
-    it('until the scope of `useOidc` ends', () => {
-      const { scope } = land()
+    it('also when the callback page has opened the next one, whose address was refused as well', () => {
+      const { nav, scope } = land()
+      _writeHistory('replaceState', null, '/home')
       scope.dispose()
+      refuse = false
       vi.advanceTimersByTime(60_000)
-      expect(calls).toBe(1)
+      expect(nav.replaced).toEqual(['/home'])
     })
 
     it('ten times, then one warning', () => {
