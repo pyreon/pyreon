@@ -146,3 +146,52 @@ describe('startClient: a deep link whose route code fails', () => {
     })
   }
 })
+
+describe('the first page of an SPA, its loader slow or failing', () => {
+  /** Every text the page showed. */
+  let texts: string[]
+
+  function land(loader: () => unknown): { app: HTMLElement; onError: ReturnType<typeof vi.fn> } {
+    window.history.replaceState(null, '', '/x')
+    document.body.innerHTML = '<div id="app"></div>'
+    const app = document.querySelector<HTMLElement>('#app')!
+    texts = []
+    new MutationObserver(() => texts.push(app.textContent ?? '')).observe(app, { childList: true, subtree: true })
+    const say = (text: string) => () => h('p', null, text)
+    // Also an app whose `onError` cancels a failed navigation: there is no page to stay on.
+    const onError = vi.fn(() => false as const)
+    stop = startClient({
+      onError,
+      routes: [{ path: '/x', component: say('PAGE'), errorComponent: say('ERROR'), pendingComponent: say('LOADING'), loader: loader as never }],
+    })
+
+    return { app, onError }
+  }
+  const after = (ms: number, then: () => unknown) =>
+    vi.fn(async () => {
+      await new Promise((r) => setTimeout(r, ms))
+
+      return then()
+    })
+
+  it('slow: the errorComponent never shows, and the loader runs once', async () => {
+    const loader = after(500, () => undefined)
+    const { app } = land(loader)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(app.textContent).toBe('PAGE')
+    expect(texts).not.toContain('ERROR')
+    expect(loader).toHaveBeenCalledTimes(1)
+  })
+
+  it('failing: the errorComponent, after one run and one report', async () => {
+    const loader = after(500, () => {
+      throw new Error('no')
+    })
+    const { app, onError } = land(loader)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(app.textContent).toBe('ERROR')
+    expect(texts).not.toContain('PAGE')
+    expect(loader).toHaveBeenCalledTimes(1)
+    expect(onError).toHaveBeenCalledTimes(1)
+  })
+})
