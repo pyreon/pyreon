@@ -30,6 +30,7 @@ const files = async (dir: string): Promise<string[]> =>
     .toSorted()
 
 const ssg = (outDir = at('dist')): Promise<void> => vercelAdapter().build({ kind: 'ssg', outDir, projectRoot: root, config: {} })
+
 const ssr = (): Promise<void> =>
   vercelAdapter().build({
     kind: 'ssr',
@@ -43,6 +44,7 @@ const ssr = (): Promise<void> =>
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'zero-vercel-output-'))
 })
+
 afterEach(() => rm(root, { recursive: true, force: true }))
 
 describe('vercelAdapter: a build after another one', () => {
