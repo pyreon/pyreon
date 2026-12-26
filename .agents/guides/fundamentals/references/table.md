@@ -23,7 +23,10 @@ TanStack Table v9 adapter.
 - Drive the inner cell loop with `visibleCells(table, row.id)`, never a captured `row.getVisibleCells()`: the tracked form's memo deps read `table.options`, which every options sync changes, so a single-cell edit re-runs every row's cell list. `visibleCells` subscribes to the row signal plus the column-geometry slices (visibility/order/pinning/grouping) and looks cells up untracked from the current model; a table without the reactivity bridge falls back to the tracked, coarse form.
 - The adapter keeps per-row version signals. A cell subscribes to its row only, and the whole cell lookup runs untracked; any tracked v9 step (`getRowModel`, `getVisibleCells`, `getContext` are all derived-atom reads) would re-subscribe the cell to table-wide state.
 - Atom bindings default `compare` to `Object.is` (TanStack Store parity). Without it, every data edit re-notifies every slice subscriber with an unchanged value.
-- A structure or columns change bumps all rows. Columns are compared by structural signature (including `groupedColumnMode`), not array identity, because an inline `columns: [...]` literal changes reference on every sync.
+- A row's version moves when the row holds something else (`holdsTheSame` in `use-table.ts`: data, depth, parent, sub-rows, filter notes) or when the columns change. Rows that come, go or move leave the others alone. Columns are compared by structural signature (including `groupedColumnMode`), not array identity, because an inline `columns: [...]` literal changes reference on every sync.
+- That works because a `Row` lasts as long as its `original` (`lasting-rows.ts`): table-core makes every `Row` anew for a new `data` array, and a cell with the old one would read a row outside the table (`getDisplayIndex()` is -1). `row.index` is a tracked read. A moved row is made anew when a column makes its value of the index.
+- `table.options` is an atom per option (`options-atom.ts`), so a header follows the options it reads, not every new `data`. It hangs on table-core's `debugName` for that atom, `table/optionsStore`: check it when you raise table-core.
+- `flexRenderCell` picks the template as TanStack's `<FlexRender cell>` does (`aggregatedCell`, nothing for a placeholder, `cell`).
 - `.map()` over rows is an anti-pattern (full `<tbody>` rebuild).
 
 ## Standings and limits
@@ -32,5 +35,4 @@ Benches `bench:table` (re-run counts) and `bench:table:wall` compare against `@t
 
 - Single-cell edit: 6 cell units and 1 DOM write, independent of N, matching a hand-memoized react-table without `React.memo`; wall-clock about 1.3× faster than memoized react-table.
 - Standings against react-table (mount, update, replace) are in `BENCHMARKS.md`; read them there rather than from a copy here, which went stale.
-- A sort re-runs every cell on the keyed path (react-memo-row does 0). This is deliberate and test-locked: a state-reading cell under `React.memo` freezes, ours stays correct.
-- Known limitation: a data edit that changes sort order updates values but does not re-position keyed rows until the next structure/state change. `toggleSorting`/`setSorting` reorder normally.
+- A sort re-runs no cells on the keyed path, like react-memo-row. A state-reading cell under `React.memo` freezes, ours follows what it reads.

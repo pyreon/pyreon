@@ -39,18 +39,14 @@
  * — measured 6 cell units / 1 DOM write at BOTH N=100 and N=1000, the same
  * counts as react memoized-row but with zero `React.memo` boilerplate and no
  * memo comparator to keep correct, and N-INDEPENDENT. (Before the bridge this
- * was the N×M coarse loss this header used to document.) The remaining honest
- * LOSS is SORT: a sort toggle re-orders the row model, the adapter treats any
- * structure/order change as a bump-every-row event, so all cells re-run
- * (600/6000 units) where react memoized-row re-renders 0 (rows keep their
- * `original` identity and only move). That coarseness is DELIBERATE, not an
- * oversight: a cell that reads table STATE (selection, sort) inside
- * `flexRenderCell` runs untracked and relies on that bump to stay correct —
- * the same cell under `React.memo` on `original` identity silently FREEZES.
- * It is the price of correct-by-default with no user memo comparator; the
- * contract is locked by fine-grained-cell.test.tsx and the manifest. Sort DOM
- * writes are identical both sides (keyed moves). pyreon-naive-map is shown
- * only as the anti-pattern warning. Wall-clock: see `bench:table:wall`.
+ * was the N×M coarse loss this header used to document.) A SORT toggle re-runs
+ * 0 cells on both: rows keep their identity and only move. Under `React.memo`
+ * on `original` identity a cell that reads table STATE (selection, sort)
+ * silently FREEZES; here such a read is tracked, so the cell follows it. The
+ * contract is locked by fine-grained-cell.test.tsx, stays-in-place.test.tsx
+ * and the manifest. Sort DOM writes are identical both sides (keyed moves).
+ * pyreon-naive-map is shown only as the anti-pattern warning. Wall-clock: see
+ * `bench:table:wall`.
  *
  * Run: bun bench/table-rerender-bench.ts   (or `bun run bench:table`)
  */
