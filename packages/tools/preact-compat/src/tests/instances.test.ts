@@ -1,6 +1,7 @@
 /** Cases that the React and the Preact layer share: see `@pyreon/test-utils/compat`. */
 import {
   apiCases,
+  browserStateCases,
   classCases,
   compatAct,
   type CompatLayer,
@@ -32,4 +33,5 @@ describe('preact-compat', () => {
   nativeCases(layer)
   apiCases(layer)
   useCases(layer)
+  browserStateCases(layer)
 })

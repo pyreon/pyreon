@@ -735,6 +735,18 @@ describe('diagnoseError — a throw while hydrating a subtree', () => {
   })
 })
 
+describe('diagnoseError — a component that failed on mount', () => {
+  test.each([
+    ['setup', 'in its body'],
+    ['render', 'while its content was built'],
+  ])('threw during %s: names the component and what to do', (phase, where) => {
+    const result = diagnoseError(`[Pyreon] <Clock> threw during ${phase}: Error: no answer`)
+    expect(result?.cause).toContain('`<Clock>` threw')
+    expect(result?.cause).toContain(where)
+    expect(result?.fix).toContain('ErrorBoundary')
+  })
+})
+
 // Router tabs (`routerTabs()`, 0.54). The messages below are the router's REAL
 // runtime text, captured from `createRouter` / `selectTab` (the tab name is
 // JSON-quoted at runtime), plus the source-shaped form the catalog gate samples.

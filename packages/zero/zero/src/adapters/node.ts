@@ -227,6 +227,10 @@ function answerFailure(req, res, err) {
 // the answer. So the rest of it is read and dropped, for a limited time
 // (RFC 9112, section 9.6). A client that finishes keeps its connection; one
 // that does not is cut off.
+// A body that was passed on (\`request.clone()\`, a \`fetch\` that answered early)
+// looks the same whether its reader is slow or gone. A reader may take nothing
+// for as long as node keeps an idle connection (5 s): then node would close it,
+// and the rest is dropped instead.
 const DISCARD_MS = 2000
 // How long a handler has after its answer to start reading (an error, status
 // 400 or higher, does not wait). Also how often to look whether the body still
@@ -246,6 +250,7 @@ function __pyreonFinishBody(req, res, upload, body) {
   socket.destroySoon = endOurSide
   const done = () => {
     clearTimeout(timer)
+    req.off("timeout", idle)
     req.off("close", done)
     socket.off("close", lost)
     // By now the next request on the connection can have put its own there.
@@ -258,16 +263,26 @@ function __pyreonFinishBody(req, res, upload, body) {
     if (!req.complete) upload.destroy(new Error("[Pyreon] Client disconnected before the request body was complete."))
     done()
   }
+  const drop = () => {
+    clearTimeout(timer)
+    timer = setTimeout(() => socket.destroy(), DISCARD_MS).unref()
+    req.unpipe(upload)
+    upload.destroy(new Error("[Pyreon] The request body was not read for too long: the rest of it was dropped."))
+    req.resume()
+  }
+  // Nothing moved on the connection. With a listener node leaves it to us: a
+  // body that waits for its reader is dropped, a client that stopped sending is
+  // cut off, as node does it.
+  const idle = () => {
+    if (upload.readableLength > 0) drop()
+    else socket.destroy()
+  }
   const check = () => {
     if (req.complete) return done()
-    if (upload.destroyed || !body.locked) {
-      timer = setTimeout(() => socket.destroy(), DISCARD_MS)
-      req.unpipe(upload)
-      upload.destroy()
-      req.resume()
-    } else timer = setTimeout(check, READER_CHECK_MS)
-    timer.unref()
+    if (upload.destroyed || !body.locked) drop()
+    else timer = setTimeout(check, READER_CHECK_MS).unref()
   }
+  req.on("timeout", idle)
   req.on("close", done)
   socket.on("close", lost)
   // No wait for a reader when the body was given up (over its limit), or when

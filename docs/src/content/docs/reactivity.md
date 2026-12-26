@@ -539,6 +539,8 @@ setErrorHandler((err) => {
 
 Without a handler of yours, an error is reported like any uncaught error of the page: the browser prints it and calls `window.onerror`, so error monitoring sees it. On a server, and in a browser without `reportError()`, it goes to `console.error`. An error is never silently swallowed.
 
+Your handler also gets a `redirect()` or a `notFound()` from `@pyreon/router` that nothing took, although it is not an error: without a handler it is only printed.
+
 One failing reader does not stop the others: every reader of an update runs. No error is lost, and none reaches the code that wrote the signal, so `count.set(1)` returns:
 
 - An error inside `effect()` goes to the error handler at once.
@@ -938,6 +940,7 @@ The same holds for a nested read (`{state.user.name}`) and for a component prop:
 - **Array support**: `push`, `pop`, `splice`, and direct index assignment all trigger reactive updates; array `length` changes are tracked via a dedicated signal
 - **Proxy-based**: mutate properties directly with standard JavaScript syntax
 - **Proxy caching**: each raw object gets at most one proxy (cached in a WeakMap)
+- **Copies share what you did not replace**: after `const next = createStore({ ...state, count: 1 })`, `next.items === state.items`, as with plain objects in JavaScript, so a `push` into one is seen in both. Copy the list as well (`items: [...state.items]`) if they should part. The rows in it are still shared; `snapshot(state)` parts everything. A value that is a store already is never wrapped again
 
 ### Complex Nested Mutations
 

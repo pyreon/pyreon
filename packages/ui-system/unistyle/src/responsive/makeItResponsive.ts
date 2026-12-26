@@ -1,9 +1,10 @@
-import { isEmpty } from '@pyreon/ui-core'
+import { isEmpty, type PyreonTheme } from '@pyreon/ui-core'
 import type createMediaQueries from './createMediaQueries'
 import normalizeTheme from './normalizeTheme'
 import optimizeBreakpointDeltas from './optimizeBreakpointDeltas'
 import optimizeTheme from './optimizeTheme'
 import type sortBreakpoints from './sortBreakpoints'
+import { breakpointsFor } from './themeBreakpoints'
 import transformTheme from './transformTheme'
 
 type Css = (strings: TemplateStringsArray, ...values: any[]) => any
@@ -113,12 +114,17 @@ interface ThemeCacheEntry {
 
 const themeCache = new WeakMap<object, ThemeCacheEntry>()
 
+// One object, because the caches here have the theme as their key.
+const NO_THEME: Theme = {}
+
 /**
  * Core responsive engine used by every styled component in the system.
  *
  * Returns a styled-components interpolation function that:
  * 1. Reads the component's theme prop (via `key` or direct `theme`)
- * 2. Without breakpoints → renders plain CSS
+ * 2. Takes the breakpoints of the enriched theme. A theme without them needs
+ *    some only when a value is given per breakpoint (`breakpointsFor`); single
+ *    values alone render as plain CSS
  * 3. With breakpoints → normalizes, transforms (property-per-breakpoint →
  *    breakpoint-per-property), optimizes (deduplicates identical breakpoints),
  *    deltas the per-breakpoint output against the mobile-first cascade
@@ -134,7 +140,7 @@ const makeItResponsive: MakeItResponsive =
     // spread ENUMERATES every prop, and the styler's class cache treats styles
     // that enumerate props as depending on all of them, so it stopped caching
     // every component styled through here (each warm mount re-resolved).
-    const theme = props.theme === undefined ? {} : props.theme
+    const theme = props.theme === undefined ? NO_THEME : props.theme
     // `props[key]` carries a styled-component-injected theme prop whose
     // shape is determined by the styles callback's generic — opaque from
     // here. The outer `MakeItResponsive` props index signature is
@@ -167,15 +173,19 @@ const makeItResponsive: MakeItResponsive =
     const renderStyles = (styleTheme: Record<string, unknown>): ReturnType<typeof styles> =>
       styles({ theme: styleTheme, css, rootSize, globalTheme: getRestTheme() })
 
-    // if there are no breakpoints, return just standard css
-    if (isEmpty(breakpoints) || isEmpty(__PYREON__)) {
+    const ready =
+      isEmpty(breakpoints) || isEmpty(__PYREON__)
+        ? breakpointsFor(outerTheme as PyreonTheme, internalTheme)
+        : __PYREON__
+
+    // Single values only, and no breakpoints to put them under.
+    if (!ready) {
       return css`
         ${renderStyles(internalTheme)}
       `
     }
 
-    // isEmpty guard above ensures __PYREON__ is defined here
-    const { media, sortedBreakpoints } = __PYREON__ as NonNullable<typeof __PYREON__>
+    const { media, sortedBreakpoints } = ready
 
     let optimizedTheme: Record<string, Record<string, unknown>>
     const entry = themeCache.get(internalTheme)

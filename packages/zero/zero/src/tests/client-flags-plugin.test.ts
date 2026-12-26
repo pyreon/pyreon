@@ -302,6 +302,8 @@ describe('every page islands-only', () => {
   it('mayUseSessions: a dependency that brings the sessions', async () => {
     const lib = { pkg: { dependencies: { '@pyreon/zero': '*' } }, files: { 'lib/index.js': 'import{sessionMiddleware as s}from"@pyreon/zero/session";export{s}\n' } }
     expect(await mayUseSessions(withDeps({ 'our-auth': lib }))).toBe(true)
+    // Also behind a package that has nothing to do with zero.
+    expect(await mayUseSessions(withDeps({ plain: { pkg: { dependencies: { 'our-auth': '*' } }, files: {} }, 'our-auth': lib }, ['plain']))).toBe(true)
     expect(await mayUseSessions(withDeps({ other: { pkg: { dependencies: { '@pyreon/zero': '*' } }, files: { 'lib/index.js': '' } } }))).toBe(false)
   })
 

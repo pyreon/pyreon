@@ -666,6 +666,8 @@ const { code, changes, manual } = migrateReactCode(reactSource, "C.tsx")
 import { migratePyreonCode } from "@pyreon/compiler/analyze"
 
 const { code, changes, remaining } = migratePyreonCode(source, "C.tsx")
+// code from a chat, without its imports
+migratePyreonCode("<For each={rows} key={(row) => row.id} />", "C.tsx", { isExcerpt: true })
 
 import { hasReactPatterns, detectReactPatterns } from "@pyreon/compiler/analyze"
 
@@ -753,7 +755,7 @@ deriveIslandName("Counter", islandRelPath(root, "/app/src/islands.ts"))
 >
 > **Reactivity-Lens is editor-only**: `analyzeReactivity` / `formatReactivityLens` are authoring-time tools (LSP inlay hints via `@pyreon/lint --lsp`, CLI debug). They are NOT consumed at production bundle time and force the JS backend — they never affect emitted code (`reactivityLens` is an additive, byte-neutral sidecar).
 >
-> **Detectors are not codemods**: `detectPyreonPatterns` reports `fixable: true` ONLY for the 3 codes `migratePyreonCode` auto-fixes mechanically (`signal-write-as-call`, `for-with-key`, `as-unknown-as-vnodechild`); every other code — including judgement-requiring reactivity fixes like `props-destructured` and `static-early-return-conditional` — stays `fixable: false`. Do not wire auto-fix UX off the flag for anything outside `AUTO_FIXABLE_PYREON_CODES`.
+> **Detectors are not codemods**: `detectPyreonPatterns` reports `fixable: true` exactly for what `migratePyreonCode` changes: findings of 3 codes (`signal-write-as-call`, `for-with-key`, `as-unknown-as-vnodechild`), where the name comes from Pyreon by its import; every other code — including judgement-requiring reactivity fixes like `props-destructured` and `static-early-return-conditional` — stays `fixable: false`. Do not wire auto-fix UX off the flag for anything outside `AUTO_FIXABLE_PYREON_CODES`.
 
 ## @pyreon/runtime-server — SSR Renderer
 
@@ -1243,9 +1245,7 @@ const table = useTable(() => ({
 >
 > **Computed return**: useTable returns the Table INSTANCE (v9), not a Computed — there is no `table()` call. Its state lives in Pyreon signals, so reading it inside a reactive scope subscribes: `<For each={() => table.getRowModel().rows}>` makes the list reactive. The v8 accessor form was only ever a workaround for v8 having no reactivity seam.
 >
-> **Fine-grained cells**: For live/editable tables, render cells with `flexRenderCell(table, row.id, cell.column.id)` inside an accessor, and drive the inner cells loop with `visibleCells(table, row.id)` — NOT the captured `row.getVisibleCells()`, whose tracked memo-dep reads subscribe every row to the options atom (a data edit then re-runs ALL N cells-list accessors; measured ~3× a memoized react-table update at N=1000). With both, an in-place data edit re-runs ONLY the changed rows' bindings and patches ONE cell — no memo boilerplate, matching (and on wall-clock beating) a hand-optimized react-table. A SORT re-runs no cells: the same rows move, and only rows whose data or row object changed are refreshed. Other table-STATE changes (filter/selection/column visibility) re-run all cells (coarse, correct-by-default for state-reading cells).
->
-> **reorder-on-data-edit limitation**: A DATA edit that changes the SORT ORDER (editing the column you are sorted BY) updates every cell to the correct value but does NOT re-position the keyed rows until the next structure/state change — a pre-existing base-adapter limitation of the sorted-row-model + <For> interaction (it affects plain `flexRender` cells too, not just `flexRenderCell`). Re-ordering via the sort controls (`toggleSorting`/`setSorting`) works normally. Workaround: re-apply sorting after such an edit, or sort by a column you do not edit in place.
+> **Fine-grained cells**: For live/editable tables, render cells with `flexRenderCell(table, row.id, cell.column.id)` inside an accessor, and drive the inner cells loop with `visibleCells(table, row.id)` — NOT the captured `row.getVisibleCells()`, whose tracked memo-dep reads subscribe every row to the options atom (a data edit then re-runs ALL N cells-list accessors; measured ~3× a memoized react-table update at N=1000). With both, an in-place data edit re-runs ONLY the changed rows' bindings and patches ONE cell — no memo boilerplate, matching (and on wall-clock beating) a hand-optimized react-table. Rows that come, go or move (new data, a sort, a filter, another page) re-run no cell of the other rows, so an input in a cell keeps its focus. A header stays, too, while its column is the same. This needs `getRowId`: the default id is the position in `data`, so a row that comes in front gives every other row a new object. A cell that reads table state itself (`row.getIsSelected()`, `row.index`) follows exactly what it reads.
 
 ## @pyreon/upload — Upload
 
@@ -1574,6 +1574,8 @@ const View = () => {
 >
 > **Schema is a validator — two jobs, different coverage**: The schema is a real validator, not a string map. It drives (1) VALIDATION — works for Zod OR any Standard Schema (Valibot / ArkType / modern Zod / `s`), errors routed to the right field; and (2) FIELD INTROSPECTION (auto form fields, table columns, create-form defaults) — Zod-ONLY. With a non-Zod schema, supply `initialValues` explicitly (useForm) and build tables via @pyreon/table directly; a one-time dev warning flags the empty-fields case. TValues is inferred from Zod’s `_output` / ArkType’s `infer`. Add a `reference({ name })` field for a foreign key.
 >
+> **A create form leaves out `id`**: The server makes the id, so a form in create mode neither asks for it nor sends it, whatever rule the schema has. To send your own, set it with `initialValues` or `setFieldValue`, or put an input for it on the page; then the rule applies. Any other field without an input is sent with its start value, and when the schema refuses it, `form.error()` is set. Only an `id` with a pattern of its own, in a schema of Valibot, ArkType or Zod 3, keeps a rule over several fields waiting: give such a feature a schema with an optional `id`.
+>
 > **API base path**: The `api` field is a plain string base path (e.g. `/api/posts`). REST endpoints are derived from it — `GET /` (list), `GET /:id` (item), `POST /` (create), `PUT /:id` (update), `DELETE /:id` (delete). There are no per-endpoint override fields; supply a custom `fetcher` for non-conventional transport.
 >
 > **Hook return shapes**: `useList` / `useById` / `useSearch` return @pyreon/query results (`data` is a Signal — `useList`’s is `T[]`). `useCreate` / `useUpdate` / `useDelete` return mutations (`mutate(vars)` + `isPending()`). `useForm(options?)` returns a @pyreon/form `FormState` (`register` / `handleSubmit` / `pending`). `useTable(data, options?)` returns `{ table, sorting, globalFilter, columns }`.
@@ -1865,6 +1867,8 @@ if (!(await form.validate())) form.focusFirstError()
 > **Dot-path leaf fields + nested schema-error routing**: A field key containing a dot (`"address.city"`) declares a FIRST-CLASS leaf field, addressable exactly like a top-level one — `register("address.city")`, `useField("address.city")`, `setFieldValue`, `validators: { "address.city": … }`, and a schema/validator error keyed `"address.city"` route to it. The value model is FLAT: `values()` / `getValues()` / `onSubmit` return the flat keys (`{ "address.city": … }`) so field-name types stay honest; convert to a nested API payload with `nestValues(form.values())` and back with `flattenValues(serverData)`. Two error-routing modes: (1) per-field validators or a FLAT-keyed schema (`s.object({ "address.city": … })`) route to the exact LEAF field; (2) a NESTED schema whose value is a single OBJECT field (`{ address: { city } }` → field `address`) routes its dot-path error to that ANCESTOR object field. A schema-error key matching NO field (a shape mismatch, or the path-less `""` whole-form key) marks the form invalid, sets `error`, and dev-warns — never silently dropped. Declaring BOTH an object field `address` AND a leaf `address.city` dev-warns (the error would show on both). Field-level errors win over schema errors on the same field.
 >
 > **Echo is per field and never for a password**: `formEcho(form, source)` alone echoes nothing: a field takes its posted value back only when bound through the binder it returns (text, number, textarea, select). Bind every field of the form with it: it also writes the `name`. A checkbox, a file and a secret get their name only. A secret is what the page writes as `<input type="password">`, a field bound with `{ type: "password" }`, a name that reads like one (`password`, `pin`, `token`, `heslo`), and what the action declares (`defineAction(handler, { secrets: ["iban"] })` in `@pyreon/zero/actions`). The form needs `method="post"`. When several rows post one action, pass the submission only to the row it belongs to: `formEcho(form, sub.echo("id") === props.id ? sub : undefined)`.
+>
+> **A field that is not on the page can refuse a submit**: Then `form.error()` is set and `formMessage(form, failed)` returns `failed`, so the user gets an answer; the console names the field in development. What the server says about such a field becomes the message of the form. On the page means: bound with `register()`, `errorProps()` or `labelProps()`, or its `error` read through `useField()` or `form.fields.x.error`. Reading `form.errors()` does not count. A form that binds none of its fields is left alone.
 >
 > **File inputs are value-less**: `register(field, { type: "file" })` returns a bag WITHOUT `value` or `checked` — a file input can't be value-controlled (`<input type="file" value=…>` is rejected). Its `onInput` writes the input's `FileList` (`target.files`) to the field, so `field.value()` is `FileList | null` — read `files?.[0]` for a single file, or iterate for a `multiple` input. The value flows into `values()` / `onSubmit` like any field.
 >
@@ -3283,7 +3287,7 @@ host.dispose() // tears down the transport + document
 import { createYjsDoc, connectViaWebSocket } from "@pyreon/sync/yjs"
 const doc = createYjsDoc()
 const title = syncedSignal({ doc, key: "title", initial: "Untitled" })
-connectViaWebSocket(doc, "wss://sync.example.com/my-room?token=abc")
+connectViaWebSocket(doc, "wss://sync.example.com/my-room")
 
 const body = syncedText(doc, "body")
 // <textarea value={body()} onInput={e => body.set(e.currentTarget.value)} />
@@ -3301,7 +3305,7 @@ const doc = createYjsDoc()
 const presence = syncedAwareness<{ name: string; cursor?: { x: number; y: number } }>(
   doc, { name: "Vít" },
 )
-connectViaWebSocket(doc, "wss://sync.example.com/room?token=abc")
+connectViaWebSocket(doc, "wss://sync.example.com/room")
 // live cursors: window.addEventListener("mousemove", e =>
 //   presence.setLocalField("cursor", { x: e.clientX, y: e.clientY }))
 // <For each={() => presence.others()} by={p => p.clientId}>
@@ -3333,7 +3337,12 @@ link.disconnect()
 
 import { connectViaWebSocket, createYjsDoc } from "@pyreon/sync/yjs"
 const doc = createYjsDoc()
-const t = connectViaWebSocket(doc, "wss://sync.example.com/my-room?token=abc")
+// called for every attempt, so the token can be short-lived
+const t = connectViaWebSocket(doc, async () => {
+  const res = await fetch("/api/sync-token?room=my-room", { method: "POST" })
+  if (!res.ok) throw new Error(`no sync token: ${res.status}`)
+  return `wss://sync.example.com/my-room?token=${encodeURIComponent(await res.text())}`
+})
 // t.synced() // reactive: false until the first sync round-trip completes
 await t.whenSynced()      // gate your OWN default writes on this
 t.disconnect()            // close + stop reconnecting
@@ -3346,7 +3355,7 @@ const title = syncedSignal({ doc, key: "title", initial: "Untitled" })
 import { createSyncServer } from "@pyreon/sync/server"
 const relay = await createSyncServer({
   port: 1234,
-  authorize: ({ room, token }) => token === secretFor(room), // REQUIRED in prod
+  authorize: ({ room, token }) => opensRoom(token, room), // required: who may join
 })
 // later: await relay.close()
 
@@ -3357,11 +3366,11 @@ authorize: ({ room, token, req }) => verify(room, token)
 >
 > **CRDTs prevent lost UPDATES, not semantic conflicts**: Never market this as 'never lose data'. Scalar `syncedSignal` is last-writer-wins — the loser's value is silently dropped. `syncedText`/`syncedList` keep both peers' ops but the merged result may be semantically nonsensical (interleaved sentences). Real apps still need conflict UX (presence, indicators, optional locking).
 >
-> **Bundle weight**: A synced app ships `yjs` (~40KB min+gz) + `y-indexeddb` + the WebSocket client on TOP of the core runtime — realistically ~60KB+ gz. It is off the core hot path (opt-in `/yjs` import) and justified by the capability, but a synced Pyreon app is NOT a 'smaller than Solid' app.
+> **Bundle weight**: A synced app ships `yjs` (~40KB min+gz) + `y-protocols` + the WebSocket client on TOP of the core runtime — realistically ~60KB+ gz. It is off the core hot path (opt-in `/yjs` import) and justified by the capability, but a synced Pyreon app is NOT a 'smaller than Solid' app.
 >
 > **Awareness is ephemeral + the relay is stateful for it**: Presence (syncedAwareness — who's here + cursors) rides a SEPARATE channel from doc updates, is NEVER persisted, and is purged the moment a peer disconnects. The relay tracks per-room awareness (a deliberate departure from its otherwise-stateless doc relay) so a new client sees existing peers instantly and a crashed client is cleaned up on socket close. Don't store anything durable in awareness, and create syncedAwareness BEFORE connecting a transport.
 >
-> **Authorization is table-stakes**: The relay's `authorize` default ALLOWS everything (dev only). Production MUST gate reads + writes per room/doc. Whole-doc CRDTs make partial (per-field) access genuinely hard — use per-doc rooms or permission-scoped sub-docs.
+> **Authorization is table-stakes**: `createSyncServer` does not start without `authorize`: pass a function that gates reads + writes per room/doc, or `'everyone'` for an open relay. Whole-doc CRDTs make partial (per-field) access genuinely hard — use per-doc rooms or permission-scoped sub-docs.
 >
 > **Native / PMTC sync is out of near-term scope**: The `CrdtAdapter` seam keeps a future Loro-via-FFI native engine door open, but compiler WS-emit + a native WS runtime + a CRDT-via-FFI engine are not in scope yet.
 >
@@ -3562,7 +3571,7 @@ const InvertedSection = () => (
 >
 > **System-mode subscription**: `mode="system"` lazily creates a `matchMedia('(prefers-color-scheme: dark)')` subscription on first read; the listener stays alive for the document lifetime, so a single subscription handles every reader of the mode.
 >
-> **Un-enriched theme means unistyle is not loaded**: `@pyreon/unistyle` registers the theme engine (theme enrichment with default breakpoints/spacing, CSS variables, CPSE) into ui-core at module load, so ui-core carries no unistyle dependency. Without it in the module graph — a bare `@pyreon/rocketstyle`-only setup — `<PyreonUI>` falls back to an identity engine and dev-warns once. Missing default breakpoints/spacing or no CSS variables: `import '@pyreon/unistyle'` somewhere reachable from the app (every styled `@pyreon` UI package except bare rocketstyle pulls it in transitively).
+> **Un-enriched theme means unistyle is not loaded**: `@pyreon/unistyle` registers the theme engine (theme enrichment, default breakpoints, CSS variables, CPSE) into ui-core at module load, so ui-core carries no unistyle dependency. Without it in the module graph — a bare `@pyreon/rocketstyle`-only setup — `<PyreonUI>` falls back to an identity engine and dev-warns once. No media queries or no CSS variables: `import '@pyreon/unistyle'` somewhere reachable from the app (every styled `@pyreon` UI package except bare rocketstyle pulls it in transitively).
 >
 > **Low-level Provider / context**: The package also exports a low-level `Provider` (default export) + `context` from `context.tsx`. It feeds the core theme + mode context and is the path `@pyreon/rocketstyle`'s public `Provider` delegates to, so it is supported and does not warn. App code should still mount `<PyreonUI theme={theme}>`, which sets up every context layer, and read with `useColorMode()` (`@pyreon/core`) / `useThemeValue()`.
 
@@ -3698,19 +3707,20 @@ hashFinalize(hashUpdate(hashUpdate(HASH_INIT, "a"), "b")) === hash("ab")
 
 ## @pyreon/unistyle — Responsive CSS Utilities
 
-Foundational responsive-style layer that powers every visual package above it (`elements`, `rocketstyle`, `coolgrid`, `kinetic`). `enrichTheme()` merges a partial user theme with the default breakpoints / spacing / unit utilities so the rest of the system has a complete theme to read. `makeItResponsive()` turns a value or per-breakpoint map into the right CSS for the current screen. `createMediaQueries()` builds breakpoint-keyed media queries; `styles()` generates CSS from a theme; `alignContent()` resolves alignment shorthand to flex / grid CSS. The package is the single source of truth for responsive prop semantics across the UI system.
+Foundational responsive-style layer that powers every visual package above it (`elements`, `rocketstyle`, `coolgrid`, `kinetic`). `enrichTheme()` adds the sorted breakpoint names and the media-query helpers of a theme to it; `<PyreonUI>` calls it for you. A theme without `breakpoints` is read with the default set. `makeItResponsive()` turns a value or per-breakpoint map into the right CSS for the current screen. `createMediaQueries()` builds breakpoint-keyed media queries; `styles()` generates CSS from a theme; `alignContent()` resolves alignment shorthand to flex / grid CSS. The package is the single source of truth for responsive prop semantics across the UI system.
 
 ```typescript
-import { enrichTheme, makeItResponsive, alignContent } from '@pyreon/unistyle'
+import { alignContent, breakpoints, enrichTheme, makeItResponsive } from '@pyreon/unistyle'
 import type { MakeItResponsiveStyles } from '@pyreon/unistyle'
 import { config } from '@pyreon/ui-core'
 
 const { css } = config
 
-// 1. Enrich a partial user theme with defaults — required before passing to
-//    PyreonUI. enrichTheme also precomputes the breakpoint media-query helpers
-//    into theme.__PYREON__ for makeItResponsive to consume.
+// 1. enrichTheme computes the media-query helpers of the breakpoints and keeps
+//    them in theme.__PYREON__, where makeItResponsive reads them. PyreonUI does
+//    it for its `theme`; call it yourself when you pass a theme by hand.
 const theme = enrichTheme({
+  ...breakpoints,
   colors: { primary: '#3b82f6', secondary: '#6366f1' },
   fonts: { body: 'Inter, sans-serif' },
 })

@@ -408,7 +408,12 @@ describe('element-observing hooks track a reactive element getter', () => {
     vi.stubGlobal(
       'ResizeObserver',
       class {
-        observe() {}
+        constructor(private readonly tell: (entries: object[]) => void) {}
+
+        observe() {
+          this.tell([{ contentRect: { width: 120, height: 40 } }])
+        }
+
         disconnect() {}
       },
     )
@@ -420,9 +425,8 @@ describe('element-observing hooks track a reactive element getter', () => {
       return h('div', null)
     }
     const dispose = mount(h(Comp, null), root)
-    const el = document.createElement('div')
-    el.getBoundingClientRect = () => ({ width: 120, height: 40 }) as DOMRect
-    target.set(el)
+    expect(size()).toEqual({ width: 0, height: 0 })
+    target.set(document.createElement('div'))
     expect(size()).toEqual({ width: 120, height: 40 })
     dispose()
     root.remove()
@@ -543,13 +547,19 @@ describe('failure arms of the hardening fixes', () => {
         disconnect() {}
       },
     )
+    const errors: unknown[] = []
+    vi.stubGlobal('reportError', (error: unknown) => errors.push(error))
     const onLoadMore = vi.fn(() => Promise.reject(new Error('offline')))
     const { ref } = useInfiniteScroll(onLoadMore)
     ref(document.createElement('div'))
     cb!([{ isIntersecting: true } as IntersectionObserverEntry])
     await new Promise((r) => setTimeout(r, 0))
+    // The end of the list leaves the view and comes back.
+    cb!([{ isIntersecting: false } as IntersectionObserverEntry])
     cb!([{ isIntersecting: true } as IntersectionObserverEntry])
     expect(onLoadMore).toHaveBeenCalledTimes(2)
+    await new Promise((r) => setTimeout(r, 0))
+    expect(errors).toEqual([new Error('offline'), new Error('offline')])
   })
 
   it('useKeyboard ignoreInputs: a non-element target (document) still fires', () => {

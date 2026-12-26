@@ -135,11 +135,11 @@ const Grid = BaseGrid.multiple({ threeUp: { gridTemplateColumns: { md: 'repeat(3
 | Prop | Type | Notes |
 |---|---|---|
 | `data` | `Array<string \| number \| object>` | Source data |
-| `component` | `ComponentFn` | Renders per item |
+| `component` | `ComponentFn \| HTMLTags` | Renders per item. A tag name makes one element, with the fields as text and attributes: `component="li"`. An item can bring a component (not a tag name) in its own field `component` |
 | `valueName` | `string` | Prop name for scalar values (default `'children'`) |
 | `by` | `string \| (item) => Key` | Key extractor |
-| `itemProps` | `object \| (item, meta) => object` | Extra props injected per item |
-| `wrapComponent` | `ComponentFn` | Wrapper around each item |
+| `itemProps` | `object \| (item, meta) => object` | Extra props injected per item. With a tag name, `innerHTML`, `dangerouslySetInnerHTML` and `srcdoc` come from here, not from the item |
+| `wrapComponent` | `ComponentFn \| HTMLTags` | Wrapper around each item |
 | `rootElement` | `boolean` | Wrap in an `Element` (enables `direction` / `gap` / `align`) |
 
 Positional metadata (`{ index, first, last, odd, even, position }`) is passed to both `by` and `itemProps` callbacks.
@@ -194,12 +194,12 @@ const o = useOverlay({
 ```
 
 Built-in behaviour:
-- **Viewport-edge flipping** — automatically flips align when the content would overflow.
+- **Viewport-edge flipping** — automatically flips align when the content would overflow. A centered layer lines up with its trigger on that side, or stands at the edge of the window.
 - **Position-on-open** — content is anchored to the trigger the moment it opens (no scroll/resize needed).
 - **Throttled positioning** — scroll + resize listeners throttled (default `throttleMs` 200ms).
 - **ESC + click-outside** — opt-in via `closeOnEsc` / `closeOn: 'clickOutsideContent'`.
 - **Hover delay + reachable content** — `hoverDelayMs` debounces open/close for `openOn: 'hover'`, and the tooltip/dropdown STAYS OPEN while the pointer is over its content (the content-hover listeners re-bind as the content mounts).
-- **Focus management** — focus returns to the opener on close (all types); `type: 'modal'` also focuses into the content on open and traps Tab / Shift+Tab (the WAI-ARIA dialog pattern).
+- **Focus management** — focus returns to the opener on close (all types); `type: 'modal'` also focuses into the content on open and traps Tab / Shift+Tab (the WAI-ARIA dialog pattern), also after a click on its text. A layer that was opened from it keeps its own Tab order. It shares one stack with `useFocusTrap` of `@pyreon/hooks`: only the dialog on top answers.
 - **Modal overflow lock** — `type: 'modal'` ref-counts `document.body` overflow so nested modals don't double-lock.
 
 `OverlayProvider` + `useOverlayContext` coordinate nested overlays (a child overlay blocks its parent from closing while open). A root `<OverlayProvider>` establishes the context with no-op defaults; its coordination props are optional.

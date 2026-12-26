@@ -116,7 +116,7 @@ export function Cart(props: { count: number }) {
       <select
         id="lang"
         value={i18n.locale()}
-        disabled={i18n.isLoading()}
+        disabled={i18n.pending()}
         onChange={(e) => switchTo(e.currentTarget.value)}
       >
         <For each={LOCALES} by={(l) => l}>

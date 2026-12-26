@@ -77,7 +77,7 @@ describe('when the tools are not installed', () => {
       throw new Error('Cannot find package')
     })
     await expect(startDevServer({ cwd: root, port: await freePort() })).rejects.toThrow(
-      /atlas dev needs Vite[\s\S]*bun add -d vite @pyreon\/vite-plugin @pyreon\/zero[\s\S]*`atlas scan` needs none of them/,
+      /atlas dev needs Vite[\s\S]*bun add -D vite @pyreon\/vite-plugin @pyreon\/zero[\s\S]*`atlas scan` needs none of them/,
     )
   }, 120_000)
 

@@ -238,7 +238,7 @@ h(Fragment, null, h("h1", null, "Title"), h("p", null, "Content"))
 onMount(fn: () => CleanupFn | void): void
 ```
 
-Register a callback that runs once, in the browser, when the elements of the component exist. Its parent may not have inserted them into the page yet, so focus and measure one microtask later. The callback can optionally return a cleanup function that runs on unmount — this is the idiomatic pattern for event listeners, timers, and subscriptions. Must be called during component setup (the synchronous function body), not inside effects or async callbacks.
+Register a callback that runs once, in the browser, when the elements of the component exist. Its parent may not have inserted them into the page yet, so focus and measure one microtask later. The callback can optionally return a cleanup function that runs on unmount — this is the idiomatic pattern for event listeners, timers, and subscriptions. Must be called during component setup (the synchronous function body), not inside effects or async callbacks. In an async component, call it before the first `await`: it runs when the promise has answered and the elements exist, and not at all when the component is removed before that.
 
 **Example**
 
@@ -550,7 +550,7 @@ const clickOutside = (cb: () => void): Directive => (el) => {
 <Switch fallback={default}>{Match children}</Switch>
 ```
 
-Multi-branch conditional rendering. Renders the first `<Match>` child whose `when` prop is truthy. If no match, renders the `fallback`. More readable than nested `<Show>` for multi-way conditions.
+Multi-branch conditional rendering. Renders the first `<Match>` child whose `when` prop is truthy. If no match, renders the `fallback`. More readable than nested `<Show>` for multi-way conditions. A `<Match>` can also come from a list (`{tabs().map((tab) => <Match …>)}`), a fragment or a condition (`{isAdmin() && <Match …>}`); the first one in document order wins, the same on the server and after hydration.
 
 **Example**
 
@@ -568,6 +568,10 @@ Multi-branch conditional rendering. Renders the first `<Match>` child whose `whe
 </Switch>
 ```
 
+**Common mistakes**
+
+- Putting `<For>`, an element or a component of your own around the `<Match>` — `<Switch>` does not look into them and shows its `fallback` (a warning in development names it). Write the list with `.map()`
+
 **See also:** `Match` · `Show`
 
 ---
@@ -578,7 +582,7 @@ Multi-branch conditional rendering. Renders the first `<Match>` child whose `whe
 <Match when={condition}>{children}</Match>
 ```
 
-A branch inside a `<Switch>`. Renders its children when `when` is truthy and it is the first truthy `<Match>` in the parent `<Switch>`. Must be a direct child of `<Switch>`. `when` accepts both a value and an accessor (same normalization as `<Show>`).
+A branch inside a `<Switch>`. Renders its children when `when` is truthy and it is the first truthy `<Match>` in the parent `<Switch>`. Stands in the `<Switch>` itself, or there in a list, a fragment or an expression, but not inside another element or component. `when` accepts both a value and an accessor (same normalization as `<Show>`).
 
 **Example**
 
@@ -1164,7 +1168,7 @@ Client-side lazy-load a chunk on ONE of three triggers (exactly one is provided)
 registerErrorHandler(handler: (ctx: ErrorContext) => void) => () => void · reportError(ctx: ErrorContext) => void
 ```
 
-`registerErrorHandler` is the telemetry hook for Sentry/Datadog/custom error reporting — called whenever a component throws in ANY lifecycle phase (setup/render/mount/unmount) OR an `effect()` of `@pyreon/reactivity` throws, or a computed, a binding or a `subscribe()` listener throws in an update (bridged via a `globalThis.__pyreon_report_error__` sink, since reactivity can't depend on core). Returns an unregister function; multiple handlers can be registered simultaneously (all fire). The `ErrorContext` passed to your handler carries `component`/`phase`/`error`/`timestamp`/`props`, plus (dev-only, tree-shaken in production) `reactiveTrace` — the last ~50 signal writes leading up to the error, answering "what reactive state changed in the run-up?" for free. `reportError` is the lower-level function the RUNTIME calls to dispatch a caught error through the registered handlers — call it directly only from custom framework-adjacent code (a hand-rolled error boundary, a compat-layer bridge) that catches an error the normal mount pipeline won't see.
+`registerErrorHandler` is the telemetry hook for Sentry/Datadog/custom error reporting — called whenever a component throws in ANY lifecycle phase (setup/render/mount/unmount) OR an `effect()` of `@pyreon/reactivity` throws, or a computed, a binding or a `subscribe()` listener throws in an update (bridged via a `globalThis.__pyreon_report_error__` sink, since reactivity can't depend on core). Returns an unregister function; multiple handlers can be registered simultaneously (all fire). `redirect()` and `notFound()` from `@pyreon/router` are answers of a page, not errors: no handler gets them. The `ErrorContext` passed to your handler carries `component`/`phase`/`error`/`timestamp`/`props`, plus (dev-only, tree-shaken in production) `reactiveTrace` — the last ~50 signal writes leading up to the error, answering "what reactive state changed in the run-up?" for free. `reportError` is the lower-level function the RUNTIME calls to dispatch a caught error through the registered handlers — call it directly only from custom framework-adjacent code (a hand-rolled error boundary, a compat-layer bridge) that catches an error the normal mount pipeline won't see.
 
 **Example**
 

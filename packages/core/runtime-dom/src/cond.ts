@@ -2,13 +2,12 @@
 import type { VNodeChild } from '@pyreon/core'
 import { batch, runUntracked } from '@pyreon/reactivity'
 import type { KeepingEffect } from '@pyreon/reactivity/internal'
-import { _effectOwned, _frameReads, _of, _ownEnd, _rdDropBinding, _rdLabelBinding, _rdLabelDirect } from '@pyreon/reactivity/internal'
+import { _b, _effectOwned, _frameReads, _of, _ownEnd, _rdDropBinding, _rdLabelBinding, _rdLabelDirect } from '@pyreon/reactivity/internal'
 import { _at, _call, _inParent } from './child-ns'
 import { mountOwned } from './mount'
 import { _detachAsUnit } from './nodes'
 import { _slotHydrator, type SlotHydrator } from './parked-text'
 import { contentEnd } from './portal-targets'
-import { isMidSlotText } from './slot-brands'
 import { _tpl, serverSlot } from './template'
 
 // Dev-time counter sink — see packages/internals/perf-harness for contract.
@@ -136,24 +135,17 @@ export function _cond(
   // any binding of the adopted branch, so on a flip it tears the branch down
   // before those bindings see the new value, as on a client mount.
   let adopt = false
-  let open: Comment | null | undefined
+  let open: Comment | Text | null | undefined
   if (_slotHydrator !== null) {
     open = serverSlot(placeholder, sole)
-    // A MID slot whose server text the verifier collapsed to its text node
-    // (`MID_SLOT_TEXT`): `_mountSlot` mounts before it and removes it; here
-    // the text is swapped for the anchor and the arm mounts fresh below.
-    const midText = open === undefined && isMidSlotText(placeholder)
-    if (open !== undefined || midText) {
+    if (open !== undefined) {
       const anchor = document.createComment('')
-      if (midText) parent.replaceChild(anchor, placeholder)
-      else {
-        adopt = true
-        // The anchor goes BEFORE the range; a sole slot's goes after it once
-        // the adopting walk is done (the walk owns the parent's whole child
-        // list). Nothing mounts before that: a write during the walk is
-        // delivered after the step (BATCH CONTRACT).
-        if (open) parent.insertBefore(anchor, open)
-      }
+      adopt = true
+      // The anchor goes BEFORE the range; a sole slot's goes after it once
+      // the adopting walk is done (the walk owns the parent's whole child
+      // list). Nothing mounts before that: a write during the walk is
+      // delivered after the step (BATCH CONTRACT).
+      if (open) parent.insertBefore(anchor, open)
       placeholder = anchor
     }
   }
@@ -168,6 +160,7 @@ export function _cond(
   // per-instance closures are what a `_cond` retains for the row's lifetime.
   // oxlint-disable-next-line complexity -- one state machine for mount and hydration; a split would add a closure to each condition
   const update = (): void => {
+    const reads = _b.u
     const v = direct ? test._v : test.call(receiver)
     // Dev: a test that tracked nothing on its first run can never re-run, so
     // its graph node is dropped instead of labelled (the dead-binding rule).
@@ -211,7 +204,12 @@ export function _cond(
     if (adopt) {
       adopt = false
       // (The slot hydrator mounts untracked itself: no wrapper here.)
-      cl = (_slotHydrator as SlotHydrator)((() => value) as unknown as VNodeChild, parent, open as Comment | null)
+      cl = (_slotHydrator as SlotHydrator)((() => {
+        // What the test read counts as read here (see `primeAccessor`).
+        _b.u += _b.u - reads
+
+        return value
+      }) as unknown as VNodeChild, parent, open as Comment | Text | null)
       if (!open) parent.insertBefore(placeholder, contentEnd(parent))
     } else cl = _inParent(into, runUntracked, () => mountOwned(value, placeholder.parentNode as Node, placeholder))
     key = k

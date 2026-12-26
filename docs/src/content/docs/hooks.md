@@ -53,7 +53,22 @@ function Delivery() {
 }
 ```
 
-Call a hook in the body of a component, not in an event handler and not after an `await`. A hook that adds a listener, a timer or an observer removes it when the component is removed. One hook needs your help: [`usePush`](#usepush) stays connected until you call `push.stop()`. All hooks can run during server rendering: there they return a start value and do nothing else.
+Call a hook in the body of a component, not in an event handler and not after an `await`. A hook that adds a listener, a timer or an observer removes it when the component is removed. That is also true for what you start yourself, for example with `push.start()` or `recorder.start()`, in `onMount` or in a click handler. After the component is removed, such a function starts nothing. All hooks can run during server rendering: there they return a start value and do nothing else.
+
+A server does not know the window, the screen or the network. On a page that the server rendered, such a hook has the real value from its first read, in the JSX and in your own code. Where the JSX shows it, the page then differs from the HTML of the server. That is expected, and Pyreon does not report it.
+
+So read it in the JSX. A value that you read once in the body and then show is still a hydration mismatch: the page is right in the end, but the development server reports it.
+
+```tsx
+const size = useWindowResize()
+
+const isWide = size().width > 800 // Read once: a mismatch when the page shows it.
+const isWide = () => size().width > 800 // A function: the page reads it.
+
+return <p>{isWide() ? 'Wide' : 'Narrow'}</p>
+```
+
+A `computed` keeps its value. If something read it before the page did, it is a mismatch too. Use a function for a value that the page shows.
 
 ## Find a hook
 
@@ -625,7 +640,8 @@ interface UseFocusTrapOptions {
 }
 ```
 
-- The trap does nothing while `getEl` returns `null`. When several traps are active, only the one that was activated last works.
+- The trap does nothing while `getEl` returns `null`. When several traps are active, only the one that was activated last works. An open `Overlay` of `@pyreon/elements` with `type="modal"` counts as one of them.
+- With the focus on no control, for example after a click on text, Tab goes to the first one and Shift+Tab to the last.
 - Focus that lands outside, for example after a click, comes back to the element with `data-autofocus`, or else to the first element that can have the focus.
 - Hidden, `inert` and disabled elements are skipped. Elements with a positive `tabindex` come first.
 - Safari skips buttons and links with Tab unless the user changes a setting, and Option+Tab reaches them. With both, the focus does not get to the controls behind the panel.
@@ -695,13 +711,21 @@ function Consent() {
 ```ts
 function useInertOthers(
   getEl: () => HTMLElement | null,
-  options?: { enabled?: boolean | (() => boolean) } | boolean | (() => boolean), // default: true
+  options?:
+    | {
+        enabled?: boolean | (() => boolean) // default: true
+        keep?: string // a CSS selector: what else stays usable
+      }
+    | boolean
+    | (() => boolean),
 ): void
 ```
 
-- When the element goes away, every other element gets back the state that it had before. Several open panels work together.
-- An element with the attribute `aria-live` stays active when it is directly in `<body>`. Inside another part of the page, such as `<main>`, it is disabled with that part, and an element that has only `role="status"` is disabled everywhere. To tell something to a screen reader while the panel is open, use [`announce()`](/docs/a11y) or put the message into the panel.
-- An element that is added to the page later, such as a toast, is not disabled.
+- When the element goes away, every other element gets back the state that it had before. Of several open panels, you can use the one that opened last.
+- An element that is added to the page while the panel is open is disabled, too.
+- **Messages stay active**, wherever they are: an element with `aria-live`, with `role="alert"`, `"status"` or `"log"`, and `<output>`. A screen reader still announces them, and the user can close a [toast](/docs/toast).
+- **What the panel opens in a `<Portal>` stays active**, for example the menu of a select. Call the hook in the component that shows the panel, so that the hook knows which portals belong to it.
+- **The popup of another library** that adds itself to `<body>`, such as a date picker, is disabled too. Name it with `keep`, a CSS selector: `useInertOthers(() => dialog(), { keep: '.flatpickr-calendar' })`. In development a warning names an element that was disabled this way.
 
 ### useScrollLock
 
@@ -728,7 +752,7 @@ function FullScreen(props: { onClose: () => void }) {
 function useScrollLock(): { lock: () => void; unlock: () => void }
 ```
 
-- The lock ends with `unlock()` or when the component is removed.
+- The lock ends with `unlock()` or when the component is removed. A `lock()` after that does nothing.
 - Each call of the hook holds one lock, however often you call `lock()`. The page scrolls again when all locks are gone, so a dialog inside a dialog works.
 
 ## Size and layout
@@ -755,10 +779,16 @@ function Grid(props: { children?: VNodeChild }) {
 ```
 
 ```ts
-function useElementSize(getEl: () => HTMLElement | null): () => Size
+function useElementSize(
+  getEl: () => HTMLElement | null,
+  options?: {
+    box?: 'content-box' | 'border-box' // default: 'content-box'
+  },
+): () => Size
 ```
 
-`Size` is an object with `width` and `height` in pixels. Both are `0` until the element is on the page.
+- `Size` is an object with `width` and `height` in pixels. By default it is the room for the children, without padding and border. Pass `box: 'border-box'` for the whole element.
+- Both are `0` until the browser has measured the element. That happens before the user sees it, but after `onMount`. Read the size in JSX or in an effect.
 
 For an element that appears later, see [Pass an element to a hook](#pass-an-element-to-a-hook).
 
@@ -1116,7 +1146,7 @@ function useInfiniteScroll(
 - Give `ref` to the element that scrolls. It needs a height and `overflow-y: auto`.
 - Set `hasMore` to `false` after the last page. If a page does not fill the element, the hook loads the next one.
 - If `onLoadMore` returns a promise, the hook waits for it before the next call. Pass `pending` only if it does not return one.
-- If the promise rejects, the hook tries again when the user comes back to the end. It does not report the error, so catch it yourself if you want to show it.
+- If `onLoadMore` throws or its promise rejects, the hook reports the error once to [`registerErrorHandler`](/docs/core#registererrorhandler), and tries again when the user scrolls. To show the error to the user, catch it yourself.
 
 ## Timers and delays
 
@@ -2415,16 +2445,13 @@ function connectPush(handlers: PyreonPushHandlers) {
 function News() {
   const push = usePush()
 
-  onMount(() => {
-    push.start(connectPush)
-    return () => push.stop()
-  })
+  onMount(() => push.start(connectPush))
 
   return <p>{() => push.lastNotification()?.title ?? 'No news yet'}</p>
 }
 ```
 
-- **Call `push.stop()` when the component is removed**, as above. The hook does not do it, and the service would stay connected ([#5511](https://github.com/pyreon/pyreon/issues/5511)).
+- **The connection ends with the component.** The function that you return runs once: when the component is removed, or earlier when you call `push.stop()`. To stay connected in the whole app, call `usePush()` in your top component.
 - The other handlers are `onToken`, `onAuthorization` and `onError`.
 - In this example your service worker sends each message to the page with `client.postMessage({ title, body })`.
 
@@ -2588,7 +2615,7 @@ function useCrashReporter(): {
 function setCrashTransport(send: ((report: string) => void) | undefined): void
 ```
 
-- **Call `start()` in `onMount` of your top component.** It listens until this component is removed. Do not call it in a click handler: then the listeners stay for ever ([#5511](https://github.com/pyreon/pyreon/issues/5511)).
+- **Call `start()` in `onMount` of your top component.** It listens until this component is removed.
 - **A report stays until you call `clear()`.** Until then every start of the app finds it again, `hadCrash()` is `true`, and the report is sent again.
 - **`recordError` stores a report too.** After it, `hadCrash()` is `true` on the next start, although the app did not stop.
 

@@ -34,8 +34,8 @@ From 1.0 on, a breaking change to a Stable package ships only in a major release
 2. **Run `pyreon upgrade` from the new CLI.** The codemods ship inside `@pyreon/cli`, so run the newest CLI, not the one your project has installed:
 
    ```bash
-   npx @pyreon/cli@latest upgrade --to 0.60.0 --exact          # dry run: the version plan and every file each codemod would change
-   npx @pyreon/cli@latest upgrade --to 0.60.0 --exact --write  # apply
+   npx @pyreon/cli@latest upgrade --to {{@version}} --exact          # dry run: the version plan and every file each codemod would change
+   npx @pyreon/cli@latest upgrade --to {{@version}} --exact --write  # apply
    npm update                                                   # or bun install / pnpm install / yarn install
    ```
 
@@ -55,11 +55,17 @@ The codemods run when `pyreon upgrade` raises the versions, and `one-name-per-co
 3. Run the upgrade from the new CLI, and name the version:
 
    ```bash
-   npx @pyreon/cli@latest upgrade --to 0.60.0 --exact --write
+   npx @pyreon/cli@latest upgrade --to {{@version}} --exact --write
    ```
 
    Without `--to` the command goes to the highest version it finds in the project, which can be the old one again. The `pyreon` in `node_modules` can be the old one too, and does not have the new codemods.
 4. Install again, with npm by `npm update`.
+
+### npm stops with "Invalid Version"
+
+`npm ci` and `npm install` can end with `npm error Invalid Version:` when the lockfile is from 24 December 2026, the day 0.60.0 came out. The packages with the native compiler, one for each platform, stand in that lockfile without a version. Raise the versions as in [How to upgrade](#how-to-upgrade), with `npm update` at the end: the new lockfile has them.
+
+The same steps help with Bun and pnpm. Nothing stops there, but the project builds with the slower JavaScript compiler until the lockfile has the native one.
 
 ## Summary
 
@@ -113,8 +119,8 @@ Raise all `@pyreon/*` packages to the same version together. They share internal
 "@pyreon/core": "^0.54.0",
 "@pyreon/router": "^0.53.0"
 // after
-"@pyreon/core": "0.60.0",
-"@pyreon/router": "0.60.0"
+"@pyreon/core": "{{@version}}",
+"@pyreon/router": "{{@version}}"
 ```
 
 ## Core and runtime
@@ -2338,8 +2344,8 @@ Most of these need no step. They are listed because the result differs from 0.59
 Raise all `@pyreon/*` packages to the same version together, and let the command do it before you install the new versions: its codemods read the types of the version you come from. From 0.60 on, every package asks for the others in the exact version of the same release, so raising only one can stop the install or bring a second copy (see [one version for every package](#one-version-for-every-package)).
 
 ```bash
-npx @pyreon/cli@latest upgrade --to 0.60.0 --exact          # dry run: the version plan and every file the codemods would change
-npx @pyreon/cli@latest upgrade --to 0.60.0 --exact --write  # apply
+npx @pyreon/cli@latest upgrade --to {{@version:0.60}} --exact          # dry run: the version plan and every file the codemods would change
+npx @pyreon/cli@latest upgrade --to {{@version:0.60}} --exact --write  # apply
 npm update                                                   # or bun install / pnpm install / yarn install
 ```
 
@@ -3614,7 +3620,7 @@ An `origin` that ends with the base stays as it is.
 
 **Why.** Vercel gets no `node_modules`, so the build puts the npm packages that your server imports into the function. A package with a native addon (a `.node` file), or one that reads its own files at run time, does not work there.
 
-**By hand**, only with `adapter: 'vercel'` and packages of your own monorepo: build these packages before the app. The function takes their built files (`import` in their `exports`), not the sources behind a `bun` entry. Without built files the build stops with `failed to resolve import`. Build them again after every change: with an old build the server runs the old code while the browser gets the new.
+**By hand**, only up to 0.60, with `adapter: 'vercel'` and packages of your own monorepo: build these packages before the app. The function takes their built files (`import` in their `exports`), not the sources behind a `bun` entry. Without built files the build stops with `failed to resolve import`. Build them again after every change: with an old build the server runs the old code while the browser gets the new. From 0.61 on, the function takes the sources, as the browser does.
 
 ### Caching in 0.60
 
@@ -4316,3 +4322,21 @@ import { validateSwiftWithStubs } from '@pyreon/native-compiler/validators'
 - **Tabs** of `@pyreon/primitives`: two `<Tab>` with the same `value` count as one on the web, as on iOS and Android. Give each tab its own `value`.
 - **`pyreon-lint` and `pyreon doctor`** read `src/lib/`, which they skipped before, so they may report code there that runs only on the server, for example `pyreon/no-secret-in-shared-module` in a `src/lib/db.ts` that reads `process.env.DATABASE_URL`. Mark such a file: name it `db.server.ts`, or put it into a `server/` folder. `pyreon check` and `pyreon upgrade` read `src/lib/` too.
 - **A click on a page with `middleware`**, its own or that of a layout, makes one request to the server. Middleware that counts or logs page views counts it. An app with route middleware and no loader loads about 3.6 KB more JavaScript (gzip); with a loader in the browser it is about 1.5 KB. Other apps do not change.
+
+## Upgrading from 0.60 to 0.61
+
+### 0.61 summary
+
+| Change | Packages | Handled by |
+| --- | --- | --- |
+| [A theme without `breakpoints` uses the default ones](#a-theme-without-breakpoints-uses-the-default-ones) | unistyle, rocketstyle | by hand |
+
+### `@pyreon/unistyle` in 0.61
+
+#### A theme without `breakpoints` uses the default ones
+
+Only an app whose theme has no `breakpoints` changes.
+
+- **A value per breakpoint works there**: `contentDirection={{ xs: 'rows', md: 'inline' }}`, or `columns={[1, 2]}` of a rocketstyle component. The sizes are those of the `breakpoints` export. If you left such values out, or wrote media queries by hand because of it, you can use them now.
+- **A list is a value per breakpoint there too**, in `.theme()` and as the value of a param, as it always was in a theme with `breakpoints`. The same holds for an object with `xs`, `sm`, `md`, `lg`, `xl` or `xxl` in it. If a component of yours keeps other data in one and reads it in `.styles()`, for example the two colors of a gradient, put the parts under names of their own: `gradientFrom` and `gradientTo`.
+- In development a warning says once that `breakpoints` is missing. Spread them into the theme and it is gone: `<PyreonUI theme={{ ...breakpoints, … }}>`, with `breakpoints` from `@pyreon/unistyle`.

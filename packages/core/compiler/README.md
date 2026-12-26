@@ -26,6 +26,7 @@ The compiler transforms JSX expression containers and props so the runtime recei
 | `<button onClick={fn}>`   | unchanged                    | Event handler     |
 | `<div>{() => expr}</div>` | unchanged                    | Already wrapped   |
 | `<div>{"literal"}</div>`  | unchanged                    | Static value      |
+| `<Comp>{props.children}</Comp>` | `<Comp>{_child(() => props.children)}</Comp>` | An only child that can be a function keeps its arguments |
 | `<Comp {...src}>`         | `<Comp {..._wrapSpread(src)}>` | Reactive-safe spread |
 | `<input {...src} />`      | `<input {..._wrapSpread(src, 1)} />` | Reactive-safe spread on an element (`_applyProps` on a template root) |
 | `<input {...get()} />`    | `_liveSpread(<input … />)`   | A call is read again when its signals change |
@@ -184,6 +185,7 @@ The transform emits calls to symbols exported by `@pyreon/runtime-dom` and `@pyr
 | `_customSpread(vnode)` | `@pyreon/runtime-dom` | The same for a custom element, `<x-el {...getProps()} />` |
 | `_afterContent(write)` | `@pyreon/runtime-dom` | A live attribute of a custom element, `<x-el state={state()}>`: written once the element's content is in place |
 | `_lateNode(() => vnode)` | `@pyreon/runtime-dom` | An element that ends its attributes with a spread and has no template, as a child of a component: made when it is mounted |
+| `_child(thunk)`  | `@pyreon/core`          | An only child that can be a function: the accessor, which hands arguments on when it is called with some |
 | `_wrapSpread(s)` | `@pyreon/core`          | Preserve reactivity through `<Comp {...source}>` and `<input {...source} />` |
 
 ## Architecture — dual backend

@@ -1,4 +1,5 @@
 import { clearReactiveTrace, signal } from '@pyreon/reactivity'
+import { _markFlowControl } from '@pyreon/reactivity/internal'
 import type { ErrorContext } from '../telemetry'
 import { registerErrorHandler, reportError } from '../telemetry'
 
@@ -124,6 +125,19 @@ describe('reportError', () => {
     expect(received!.props).toEqual({ a: 1, b: 'two' })
 
     unsub()
+  })
+
+  test('leaves out flow control: `redirect()` and `notFound()` are no errors', () => {
+    const heard: unknown[] = []
+    const off = registerErrorHandler((ctx) => heard.push(ctx.error))
+    const answer = new Error('Not Found')
+    _markFlowControl(answer)
+    const error = new Error('x')
+    for (const thrown of [answer, error, undefined, 'text']) {
+      reportError({ component: 'Page', phase: 'setup', error: thrown, timestamp: 0 })
+    }
+    expect(heard).toEqual([error, undefined, 'text'])
+    off()
   })
 
   test('handles all phase types', () => {

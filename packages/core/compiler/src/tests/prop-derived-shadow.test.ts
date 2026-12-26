@@ -16,7 +16,7 @@
  * signal-auto-call pass was already scope-aware (`shadowedSignals`); the fix
  * gives the prop-derived pass the same block-accurate shadow discipline.
  *
- * Bisect: revert `scopeBoundPropDerived` / the `!shadowed.has(...)` guard in
+ * Bisect: drop the `!shadowed.has(...)` guard in `freeNames` in
  * jsx.ts → the SHADOW specs fail (un-parseable emit / wrong substitution);
  * the no-shadow + transitive specs keep passing (they are the over-suppression
  * guard — the fix must NOT stop inlining where there is no shadow). Restore →

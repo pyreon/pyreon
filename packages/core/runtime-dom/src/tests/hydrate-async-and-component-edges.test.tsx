@@ -172,24 +172,20 @@ describe('an async component hydrates its SSR range once it settles', () => {
     })
   })
 
-  it('warns and leaves the SSR DOM ALONE when the markers are missing', () => {
-    // Server and client on different versions. The subtree stays rendered and
-    // inert, which is the least-bad outcome — but only if the warning names
-    // the component, because "some part of my page does not respond" is
-    // otherwise unsearchable.
+  it('takes HTML without the markers over, and says nothing', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const Async = async () => {
       await tick()
       return h('span', null, 'x')
     }
     container.innerHTML = '<div><span>x</span></div>'
+    const sent = container.querySelector('span')
     const dispose = hydrateRoot(container, h('div', null, h(Async as never, null)))
-    expect(warn).toHaveBeenCalled()
-    expect(String(warn.mock.calls[0]?.[0])).toContain('markers')
-    return tick(20).then(() => {
-      expect(container.querySelector('span'), 'the server DOM is untouched').not.toBeNull()
-      dispose()
-    })
+    await tick(20)
+    expect(container.querySelector('span')).toBe(sent)
+    expect(warn).not.toHaveBeenCalled()
+    dispose()
+    expect(container.innerHTML).toBe('')
   })
 
   it('handles NESTED async components without crossing their ranges', () => {

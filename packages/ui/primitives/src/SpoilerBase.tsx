@@ -116,7 +116,8 @@ export const SpoilerBase: ComponentFn<SpoilerBaseProps> = (props) => {
 
   const contentId = `${createUniqueId()}-spoiler-content`
   const contentEl = signal<HTMLElement | null>(null)
-  const size = useElementSize(() => contentEl())
+  // The clip shows the whole element, so its own padding and border count.
+  const size = useElementSize(() => contentEl(), { box: 'border-box' })
 
   const prefersReducedMotion = useReducedMotion()
   const maxHeight = (): number => own.maxHeight ?? 100
