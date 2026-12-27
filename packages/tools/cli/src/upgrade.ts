@@ -12,13 +12,13 @@
  * target]`. They are semantics-preserving source migrations for breaking
  * 0.x changes; a dry run lists the files each would change.
  *
- * Dry-run by default (prints the plan); `--write` applies. The pure core
- * (`resolveTarget` / `computeUpgradePlan` / `rewriteDeps`) is exported +
- * fixture-tested; `upgrade()` handles flags + rendering + the file write.
+ * Dry-run by default (prints the plan); `--write` applies. `./upgrade-plan`
+ * reads and computes, `./upgrade-report` prints, `upgrade()` handles the flags
+ * and the file write.
  */
-import { readFileSync, writeFileSync } from 'node:fs'
+import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { createTerm, finding, nameSkipped, term } from '@pyreon/ansi'
+import { createTerm, finding, term } from '@pyreon/ansi'
 import cliPkg from '../package.json' with { type: 'json' }
 import { type AnyCodemod, type CodemodResult, newestChange, runCodemods, selectCodemods, unreadCode } from './codemods'
 import { UpgradeStopped } from './codemods/stop'
@@ -28,150 +28,29 @@ import { detectPackageManager } from './package-manager'
 import { installedVersion } from './project-version'
 import { followsInstall, rangeStart } from './range-start'
 import { RAISED_ALREADY, upgradeCommand } from './upgrade-command'
+import { collectDeclared, computeUpgradePlan, isCatalog, lowestDeclared, OTHER_FIELDS, rangesIn, readJson, resolveTarget, rewriteDeps, startsOf, type UpgradeChange } from './upgrade-plan'
+import {
+  codemodJson,
+  heading,
+  muted,
+  nothingToCompare,
+  type OtherPackages,
+  printBehind,
+  printCodemods,
+  printInstall,
+  printNoTarget,
+  printOthers,
+  printPlan,
+  printWhy,
+  reportNotWritten,
+  type Why,
+} from './upgrade-report'
 import { compareReleases, compareVersions } from '@pyreon/version-order'
 
-const { bold, gray, info: cyan, ok: green } = term
+export { cleanVersion, computeUpgradePlan, lowestDeclared, resolveTarget, rewriteDeps, type UpgradeChange } from './upgrade-plan'
+
+const { ok: green } = term
 const colorEnabled = term.color
-
-export interface UpgradeChange {
-  name: string
-  /** Current declared range, e.g. `^0.30.0`. */
-  from: string
-  /** New declared range in the form of `from`, e.g. `^0.37.0`; `0.37.0` with --exact. */
-  to: string
-}
-
-const VERSION_RE = /^\d+\.\d+\.\d+(?:[-+].*)?$/
-
-/** Strip a leading range operator (`^`/`~`/`>=`/`=`) to bare `x.y.z`. */
-export function cleanVersion(range: string): string | null {
-  // A forward scan, not `/\d+\.\d+\.\d+(?:[-+][\w.]+)?/`: an unanchored regex retries
-  // from every digit, which is quadratic on a long run of digits. Same result: the
-  // first `x.y.z` and its `-pre`/`+build` suffix.
-  const isDigit = (c: number) => c >= 48 && c <= 57
-  const isWord = (c: number) =>
-    isDigit(c) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c === 46
-  // `0.61.0-next-20261124` is one version: a prerelease can have a dash of its own.
-  const isInSuffix = (c: number) => isWord(c) || c === 45
-  const digitsEnd = (i: number) => {
-    while (i < range.length && isDigit(range.charCodeAt(i))) i++
-    return i
-  }
-  for (let start = 0; start < range.length; start++) {
-    if (!isDigit(range.charCodeAt(start)) || (start > 0 && isDigit(range.charCodeAt(start - 1)))) continue
-    let i = digitsEnd(start)
-    let ok = true
-    for (let part = 0; part < 2 && ok; part++) {
-      if (range.charCodeAt(i) !== 46 || !isDigit(range.charCodeAt(i + 1))) ok = false
-      else i = digitsEnd(i + 1)
-    }
-    if (!ok) continue
-    const sep = range.charCodeAt(i)
-    if ((sep === 45 || sep === 43) && i + 1 < range.length && isWord(range.charCodeAt(i + 1))) {
-      i++
-      while (i < range.length && isInSuffix(range.charCodeAt(i))) i++
-    }
-
-    return range.slice(start, i)
-  }
-
-  return null
-}
-
-/**
- * Resolve the alignment target. Explicit `--to` wins (must be a bare version);
- * otherwise the HIGHEST version seen across declared ranges + installed
- * packages (align laggards up). Returns null when nothing is resolvable.
- */
-export function resolveTarget(versions: string[], explicit?: string): string | null {
-  if (explicit) {
-    const cleaned = cleanVersion(explicit)
-    return cleaned && VERSION_RE.test(cleaned) ? cleaned : null
-  }
-  const cleaned = versions.map(cleanVersion).filter((v): v is string => v !== null)
-  if (cleaned.length === 0) return null
-
-  return cleaned.reduce((max, v) => (compareVersions(v, max) > 0 ? v : max))
-}
-
-/** A pin: one whole version, as in `0.59.1`, `=0.59.1` or `v0.59.1`. */
-const PIN = /^[=v\s]*\d+\.\d+\.\d+(?:[-+][\w.+-]+)?$/
-
-/** `target` in the form `range` has: a pin stays a pin and `~` stays `~`. Every other range becomes `^`. */
-function inFormOf(range: string, target: string): string {
-  const text = range.trim()
-  if (PIN.test(text)) return target
-
-  return `${text.startsWith('~') ? '~' : '^'}${target}`
-}
-
-/**
- * Compute which declared `@pyreon/*` deps need rewriting to reach `target`.
- * Skips deps already at the target; each keeps its form, unless `exact` pins them all.
- */
-export function computeUpgradePlan(
-  declared: Record<string, string>,
-  target: string,
-  exact: boolean,
-): UpgradeChange[] {
-  const changes: UpgradeChange[] = []
-  for (const [name, range] of Object.entries(declared)) {
-    if (!name.startsWith('@pyreon/')) continue
-    // Leave non-version specifiers (workspace:, link:, file:, git, npm:alias) alone, and what takes any version (`latest`, `*`).
-    if (rangeStart(range) === null || followsInstall(range)) continue
-    const want = exact ? target : inFormOf(range, target)
-    if (range === want) continue
-    changes.push({ name, from: range, to: want })
-  }
-
-  return changes.sort((a, b) => a.name.localeCompare(b.name))
-}
-
-/** Apply changes to a parsed package.json object (deps + devDeps). Returns a new object. */
-export function rewriteDeps(
-  pkg: Record<string, unknown>,
-  changes: UpgradeChange[],
-): Record<string, unknown> {
-  const byName = new Map(changes.map((c) => [c.name, c.to]))
-  const next = { ...pkg }
-  for (const field of ['dependencies', 'devDependencies'] as const) {
-    const deps = pkg[field]
-    if (!deps || typeof deps !== 'object') continue
-    const updated: Record<string, unknown> = {}
-    for (const [name, range] of Object.entries(deps as Record<string, unknown>)) {
-      updated[name] = byName.get(name) ?? range
-    }
-    next[field] = updated
-  }
-
-  return next
-}
-
-function readJson(path: string): Record<string, unknown> | null {
-  try {
-    return JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>
-  } catch {
-    return null
-  }
-}
-
-/** The `@pyreon/*` ranges in these fields of a `package.json`. */
-function rangesIn(pkg: Record<string, unknown> | null, fields: readonly string[]): Record<string, string> {
-  const declared: Record<string, string> = {}
-  for (const field of fields) {
-    const deps = pkg?.[field]
-    if (deps && typeof deps === 'object') {
-      for (const [name, range] of Object.entries(deps as Record<string, unknown>)) {
-        if (name.startsWith('@pyreon/') && typeof range === 'string') declared[name] = range
-      }
-    }
-  }
-
-  return declared
-}
-
-/** Those the command raises. */
-const collectDeclared = (pkg: Record<string, unknown> | null): Record<string, string> => rangesIn(pkg, ['dependencies', 'devDependencies'])
 
 export interface UpgradeOptions {
   cwd?: string
@@ -180,22 +59,6 @@ export interface UpgradeOptions {
   exact?: boolean
   write?: boolean
   json?: boolean
-}
-
-/** The version each `@pyreon/*` dependency of the package in `folder` is on at least; without those that name none. */
-function startsOf(declared: Record<string, string>, folder?: string): string[] {
-  return Object.entries(declared).flatMap(([name, range]) => {
-    const start = rangeStart(range)
-
-    return (start === 'installed' ? folder !== undefined && installedVersion(folder, name) : start) || []
-  })
-}
-
-/** The lowest declared `@pyreon/*` version — where the upgrade starts from. `folder` is where to look for the version of `latest`. */
-export function lowestDeclared(declared: Record<string, string>, folder?: string): string | null {
-  const vs = startsOf(declared, folder)
-  if (vs.length === 0) return null
-  return vs.reduce((min, v) => (compareVersions(v, min) < 0 ? v : min))
 }
 
 /**
@@ -213,63 +76,6 @@ function writeAll(cwd: string, results: readonly CodemodResult[], pkg: Record<st
   }
 }
 
-const muted = (text: string): string => (colorEnabled ? gray(text) : text)
-const heading = (text: string): string => (colorEnabled ? bold(text) : text)
-
-const codemodJson = (r: CodemodResult) => ({
-  id: r.id,
-  files: r.files.map((f) => f.path),
-  byHand: r.byHand,
-  ...(r.note !== undefined && { note: r.note }),
-})
-
-/** The places the codemods leave to the author, `file:line` first so that a terminal can open it. */
-function printByHand(results: readonly CodemodResult[], state: 'dry run' | 'written' | 'not written'): void {
-  const places = results.flatMap((r) => r.byHand.map((place) => ({ ...place, id: r.id })))
-  if (places.length === 0) return
-  const these = places.length === 1 ? 'this place' : `these ${places.length} places`
-  console.log(`\n  ${heading('by hand')}: the codemods leave ${these} to you:`)
-  for (const p of places) console.log(`    ${p.path}:${p.line}: ${p.message} ${muted(`(${p.id})`)}`)
-  const why = {
-    'dry run': 'once --write has raised the versions, `pyreon upgrade` does not print it again',
-    written: 'from the new versions on, `pyreon upgrade` does not print it again',
-    'not written': 'some files are changed already, so the next `pyreon upgrade` does not find all of these places again',
-  }
-  console.log(muted(`    Keep this list: ${why[state]}.`))
-}
-
-/** What to know about a codemod as a whole. */
-function printNotes(results: readonly CodemodResult[]): void {
-  for (const r of results) if (r.note !== undefined) console.log(`\n  ${heading('note')} (${r.id}): ${r.note}`)
-}
-
-/** Code that no codemod read, so nothing above says anything about it. */
-function printUnread(unread: readonly string[]): void {
-  if (unread.length === 0) return
-  console.log(`\n  The codemods did not read ${nameSkipped(unread)}.`)
-  console.log(muted('    The folder name says build output, or git ignores it.'))
-  console.log(muted('    If it is your own code, migrate it by hand: https://pyreon.dev/docs/cli#upgrade-codemods'))
-}
-
-/** Everything about the codemods: what they change, what they leave, and what they did not read. */
-function printCodemods(results: readonly CodemodResult[], unread: readonly string[], versions: string, isWritten: boolean): void {
-  const changing = results.filter((r) => r.files.length > 0)
-  if (changing.length > 0) {
-    console.log(`\n  ${heading('codemods')} for the breaking changes between ${versions}:`)
-    for (const r of changing) {
-      console.log(`    ${colorEnabled ? cyan(r.id) : r.id}`)
-      for (const f of r.files) console.log(muted(`      ${f.path}`))
-    }
-    if (!isWritten) console.log(muted('    (dry run — re-run with --write to apply)'))
-  }
-  printByHand(results, isWritten ? 'written' : 'dry run')
-  printNotes(results)
-  printUnread(unread)
-  if (results.length === 0) return
-  console.log(muted('\n  This covers what a codemod can see in one file, not every use of a changed name. After the install, run your type'))
-  console.log(muted('  checker, and read the upgrade guide for the rest: https://pyreon.dev/docs/upgrading-to-v1'))
-}
-
 /**
  * The newest version there is to go to from `target`, as far as this CLI knows. The CLI has the version of the packages, so
  * that is its own: a release candidate has the codemods of a release that is not published yet, and must not name it. Only in
@@ -279,11 +85,6 @@ export function newestKnown(target: string, cli: string = cliPkg.version, lastCh
   const own = compareReleases(lastChange, cli) > 0 ? lastChange : cli
 
   return compareVersions(own, target) > 0 ? own : target
-}
-
-interface Why {
-  note: string
-  command: string
 }
 
 /**
@@ -299,12 +100,6 @@ function whyNoCodemod(target: string, options: UpgradeOptions): Why {
     note: `No codemod ran: they run when this command raises the versions, and yours are at ${target}.${goOn} If you raised them by hand and the code is still the old one, put the old versions back first (${RAISED_ALREADY}) and install, then run the command below.`,
     command: upgradeCommand({ target: to, exact: options.exact }),
   }
-}
-
-function printWhy(why: Why | undefined): void {
-  if (why === undefined) return
-  console.log(muted(`    ${why.note}`))
-  console.log(muted(`    ${why.command}`))
 }
 
 /** What the codemods found, or `undefined` when one of them cannot do its work in this project: that is printed, and nothing is written. */
@@ -325,50 +120,6 @@ function runOrStop(cwd: string, workspace: Workspace, selected: readonly AnyCode
   }
 }
 
-function printNoTarget(options: UpgradeOptions): void {
-  if (options.json) {
-    console.log(JSON.stringify({ ok: false, reason: 'no-target', changes: [] }, null, 2))
-  } else {
-    console.error(
-      options.to
-        ? `  ! --to "${options.to}" is not a valid version (expected x.y.z)`
-        : '  ! No @pyreon/* dependencies found to align — nothing to upgrade.',
-    )
-  }
-}
-
-function printPlan(changes: readonly UpgradeChange[], target: string): void {
-  console.log(`\n  ${heading('pyreon upgrade')} → align ${changes.length} package(s) to ${colorEnabled ? cyan(target) : target}`)
-  console.log('')
-  const widest = Math.max(...changes.map((ch) => ch.name.length))
-  for (const ch of changes) {
-    const arrow = colorEnabled ? gray('→') : '→'
-    console.log(`    ${ch.name.padEnd(widest)}  ${muted(ch.from)} ${arrow} ${colorEnabled ? green(ch.to) : ch.to}`)
-  }
-  console.log('')
-}
-
-/** A file could not be written. The files before it are changed, so this is the only run that finds all places left to the author. */
-function reportNotWritten(reason: string, results: readonly CodemodResult[], isJson: boolean): number {
-  const message = `${reason}. The versions are not raised, so once the file can be written the same command does the rest.`
-  if (isJson) console.log(JSON.stringify({ ok: false, reason: 'not-written', message, changes: [], codemods: results.map(codemodJson) }, null, 2))
-  else {
-    printByHand(results, 'not written')
-    printNotes(results)
-    console.error(`\n  ! ${message}`)
-  }
-
-  return 1
-}
-
-/** The packages below the folder that this run does not touch, by the path of their `package.json`. */
-interface OtherPackages {
-  /** They declare a version below the target. */
-  notRaised: string[]
-  /** They use `@pyreon/*`, but declare no version: it is in a `catalog:`, or only another package has it. */
-  noVersion: string[]
-}
-
 function otherPackages(cwd: string, { nested }: Workspace, target: string): OtherPackages {
   const paths = (packages: readonly NestedPackage[]): string[] => packages.map(({ folder }) => `${folder}/package.json`)
   const lowest = new Map(nested.map((p) => [p, lowestDeclared(collectDeclared(p.manifest), join(cwd, p.folder))]))
@@ -385,57 +136,6 @@ function otherPackages(cwd: string, { nested }: Workspace, target: string): Othe
   }
 }
 
-const isCatalog = (range: string): boolean => range.startsWith('catalog:')
-
-const WITHOUT_VERSION =
-  'Write the version you have now into it (`"@pyreon/core": "^0.59.0"`), run the command in its folder, then put your own spelling back and raise the version where it is kept.'
-
-function printOthers({ notRaised, noVersion }: OtherPackages, target: string, command: string): void {
-  if (notRaised.length > 0) {
-    console.log(`\n  ${heading('not raised')}: this command works on the package of one folder, its versions and its code. ${notRaised.length === 1 ? 'This one still has' : 'These still have'} @pyreon/* versions below ${target}:`)
-    for (const path of notRaised) console.log(`    ${path}`)
-    console.log(muted('    Run this in each of these folders too, then install:'))
-    console.log(muted(`    ${command}`))
-  }
-  if (noVersion.length > 0) {
-    console.log(`\n  ${heading('not read')}: the package.json of ${noVersion.length === 1 ? 'this package' : 'these packages'} has no @pyreon/* version to start from (a \`catalog:\`, a \`latest\` that is not installed, or none at all):`)
-    for (const path of noVersion) console.log(`    ${path}`)
-    console.log(muted(`    ${WITHOUT_VERSION}`))
-  }
-}
-
-/** Why there is no version to start from: what this `package.json` has instead. */
-function whatIsThere(pkg: Record<string, unknown> | null): string {
-  const declared = Object.entries(collectDeclared(pkg))
-  const others = Object.keys(rangesIn(pkg, OTHER_FIELDS))
-  const listOf = (names: readonly string[]): string => `${names.slice(0, 5).join(', ')}${names.length > 5 ? ` and ${names.length - 5} more` : ''}`
-  if (declared.length > 0) {
-    const isInstallMissing = declared.some(([, range]) => rangeStart(range) === 'installed')
-
-    return `The @pyreon/* dependencies in this package.json have no version to start from: ${listOf(declared.map(([name, range]) => `${name} (\`${range}\`)`))}.${isInstallMissing ? ' Install the project first: for such a range, the installed version counts.' : ''}`
-  }
-  if (others.length > 0) {
-    return `This package.json has @pyreon/* only in peerDependencies or optionalDependencies (${listOf(others)}), and this command raises dependencies and devDependencies. To run it here, add the version you have now to devDependencies.`
-  }
-
-  return 'No @pyreon/* dependencies found in this package.json.'
-}
-
-const OTHER_FIELDS = ['peerDependencies', 'optionalDependencies'] as const
-
-/** There is no version here to compare, so nothing can be said about it: neither what to raise, nor that all is well. */
-function nothingToCompare(pkg: Record<string, unknown> | null, others: OtherPackages, target: string, command: string, isJson: boolean): number {
-  const message = `${whatIsThere(pkg)} Nothing was changed.`
-  if (isJson) console.log(JSON.stringify({ ok: false, reason: 'no-version', message, target, changes: [], ...others, command }, null, 2))
-  else {
-    console.error(`  ! ${message}`)
-    if (Object.values(collectDeclared(pkg)).some(isCatalog)) console.error(muted(`    ${WITHOUT_VERSION}`))
-    printOthers(others, target, command)
-  }
-
-  return 1
-}
-
 /** The dependencies whose range stays, such as `latest`, and that are installed in an older version: the install has to raise them. */
 const behindInstall = (declared: Record<string, string>, cwd: string, target: string): string[] =>
   Object.keys(declared).filter((name) => {
@@ -443,18 +143,6 @@ const behindInstall = (declared: Record<string, string>, cwd: string, target: st
 
     return version !== null && compareVersions(version, target) < 0
   })
-
-function printBehind(names: readonly string[], declared: Record<string, string>, target: string): void {
-  if (names.length === 0) return
-  const list = names.map((name) => `${name} (\`${declared[name]}\`)`).join(', ')
-  console.log(`\n  ${heading('update these')}: ${list}. The range stays in package.json, so your package manager has to raise the version to ${target}, for example with \`bun update\`.`)
-}
-
-function printInstall(cwd: string): void {
-  const { afterUpgrade, note } = detectPackageManager(cwd)
-  console.log(muted(`    ${afterUpgrade}`))
-  if (note !== undefined) console.log(muted(`    ${note}`))
-}
 
 /**
  * `pyreon upgrade` entry. Returns an exit code:
