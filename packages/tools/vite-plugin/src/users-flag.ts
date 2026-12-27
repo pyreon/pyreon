@@ -24,9 +24,8 @@ import { _NO_USERS } from '@pyreon/reactivity/internal'
 import type { Plugin, ResolvedConfig } from 'vite'
 import { configuredOutputDirs, recordedOutputDirs } from './build-output-dirs'
 import type { PyreonPluginApi } from './index'
-import { isInstalled } from './installed-packages'
 import { parseOxc } from './oxc-parse'
-import { dependencyNames, findInDependencies, noteDoubts, type SourceMatch, treeMatches } from './project-files'
+import { findInDependencies, noteDoubts, type SourceMatch, treeMatches } from './project-files'
 
 export const USERS_FLAG = 'globalThis.__PYREON_USERS__'
 
@@ -55,7 +54,7 @@ function saidUsers(plugins: readonly PluginLike[]): { users: boolean | undefined
 }
 
 /** A production build of an app: not of a server or a library, not one that is watched, and no Storybook. */
-function buildsAnApp({ command, build, plugins }: ResolvedConfig): boolean {
+export function buildsAnApp({ command, build, plugins }: ResolvedConfig): boolean {
   return command === 'build' && !build.ssr && !build.lib && !build.watch && !plugins.some(({ name }) => name.startsWith('storybook:'))
 }
 
@@ -118,7 +117,7 @@ function whyItStays(reasons: readonly string[], plugin: string): string {
  * nobody can see here. `@module-federation/vite` keeps its options on one of
  * its plugins. A federation that does not say what it shares may share it.
  */
-function sharesPyreon(plugins: readonly (Plugin & { _options?: { shared?: unknown } })[]): boolean {
+export function sharesPyreon(plugins: readonly (Plugin & { _options?: { shared?: unknown } })[]): boolean {
   const federation = plugins.filter(({ name }) => name.includes('federation'))
   const lists = federation.flatMap(({ _options }) => (_options?.shared ? [_options.shared] : []))
 
@@ -198,7 +197,7 @@ function stopAt(context: HookContext, fileName: string): never {
 }
 
 /** The folder with the package.json of the app: its root, or the one of its config when the root is a folder in it (`root: 'src'`). */
-function projectDir({ root, configFile }: ResolvedConfig): string {
+export function projectDir({ root, configFile }: ResolvedConfig): string {
   const dir = configFile ? dirname(configFile) : root
   const way = relative(dir, root)
 
@@ -377,9 +376,7 @@ export function mayHaveUsers(root: string, outputs: readonly string[] = [join(ro
 
         return false
       }
-      const { dir, pkg } = found
-      // The sources of a workspace package may use its devDependencies, as those of the app may.
-      const names = dependencyNames(dir === root || !isInstalled(dir) ? pkg : { ...pkg, devDependencies: {} })
+      const { dir, names } = found
       // Listed, but no source names it: an alias or a plugin brings it, or a script in the HTML. Nobody sees here what of it.
       if (names.includes('@pyreon/auth') && !treeMatches(dir, AUTH_TEXT, outputs)) doubt(list, 'lists `@pyreon/auth`, and no source names it')
 
