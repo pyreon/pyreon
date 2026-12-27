@@ -1,5 +1,12 @@
 # @pyreon/rich-text
 
+## 0.61.1
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @pyreon/primitives@0.61.1
+
 ## 0.61.0
 
 ### Patch Changes

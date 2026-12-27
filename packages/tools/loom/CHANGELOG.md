@@ -1,5 +1,27 @@
 # @pyreon/loom
 
+## 0.61.1
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @pyreon/core@0.61.1
+  - @pyreon/head@0.61.1
+  - @pyreon/reactivity@0.61.1
+  - @pyreon/router@0.61.1
+  - @pyreon/runtime-dom@0.61.1
+  - @pyreon/runtime-server@0.61.1
+  - @pyreon/server@0.61.1
+  - @pyreon/hooks@0.61.1
+  - @pyreon/config@0.61.1
+  - @pyreon/vite-plugin@0.61.1
+  - @pyreon/elements@0.61.1
+  - @pyreon/rocketstyle@0.61.1
+  - @pyreon/styler@0.61.1
+  - @pyreon/ui-core@0.61.1
+  - @pyreon/unistyle@0.61.1
+  - @pyreon/zero@0.61.1
+
 ## 0.61.0
 
 ### Patch Changes
