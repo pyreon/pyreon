@@ -51,6 +51,17 @@ describe('useInfiniteQuery native lowering', () => {
     expect(r.code).toContain('feed.start()')
   })
 
+  it('a page is handed back with the round it was asked in, so one from before a `client.clear()` does not count', () => {
+    const swift = swiftOf(SRC).code
+    expect(swift).toMatch(/requestPage = \{ pageParam in\n\s*let __began = feed\.round\n\s*_Concurrency\.Task/)
+    expect(swift).toMatch(/feed\.resolve\(.*, param: pageParam, began: __began\)/)
+    expect(swift).toContain('feed.reject(error, began: __began)')
+    const kotlin = kotlinOf(SRC).code
+    expect(kotlin).toMatch(/requestPage = \{ pageParam ->\n\s*val __began = feed\.round\n\s*feedScope\.launch/)
+    expect(kotlin).toMatch(/feed\.resolve\(.*, pageParam, __began\)/)
+    expect(kotlin).toContain('feed.reject(e, __began)')
+  })
+
   it.each([
     ['a fetch init', (s: string) => s.replace(/queryFn:.*\n/, "queryFn: ({ pageParam }) => fetch(`/f?c=${pageParam}`, { method: 'POST' }),\n"), 'init object'],
     ['a missing initialPageParam', (s: string) => s.replace("initialPageParam: '0',\n", ''), 'initialPageParam'],

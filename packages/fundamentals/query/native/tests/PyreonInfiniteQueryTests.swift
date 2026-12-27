@@ -23,6 +23,8 @@ private func expect(_ cond: Bool, _ what: String) {
 func runPyreonInfiniteQueryTests() async {
     guard #available(iOS 17.0, macOS 14.0, *) else { return }
 
+    await runPyreonInfiniteQueryClearTests()
+
     do { // start requests the initial page once
         let r = Box()
         let q = makeQuery(r) { _ in nil }
@@ -110,4 +112,68 @@ func runPyreonInfiniteQueryTests() async {
     }
 
     print("[PyreonInfiniteQueryTests] all assertions passed")
+}
+
+/// `queryClient.clear()`; on the main actor, where the queries on screen change at once.
+@available(iOS 17.0, macOS 14.0, *)
+@MainActor
+private func runPyreonInfiniteQueryClearTests() {
+    do { // queryClient.clear(): the pages go, nothing is asked for, and a page from before counts for nothing
+        let cache = PyreonQueryCache()
+        let r = Box()
+        let q = PyreonInfiniteQuery<String>(queryKey: "feed", initialParam: "0", cache: cache)
+        var rounds: [Int] = []
+        q.requestPage = { r.params.append($0); rounds.append(q.round) }
+        q.getNextParam = { _ in "c2" }
+        q.start()
+        q.resolve("p1", param: "0", began: rounds[0])
+        q.fetchNextPage()
+        expect(q.isFetchingNextPage, "the second page is on its way")
+        cache.clear()
+        expect(q.data == nil && q.error == nil, "clear takes the pages away")
+        expect(!q.isPending && !q.isFetching && !q.isFetchingNextPage && !q.hasNextPage, "and every flag")
+        expect(r.params == ["0", "c2"], "and asks for nothing")
+        q.resolve("p2", param: "c2", began: rounds[1])
+        q.reject(Offline(), began: rounds[1])
+        expect(q.data == nil && q.error == nil, "what was on its way settles nothing")
+        q.fetchNextPage()
+        expect(r.params == ["0", "c2", "0"], "with no page there, the next one is the first")
+        expect(q.isPending && q.isFetching && !q.isFetchingNextPage, "which is a first page")
+        cache.clear()
+        q.fetchNextPage()
+        expect(r.params.count == 4, "asked for again after a second clear")
+        q.resolve("old", param: "0", began: rounds[2])
+        q.reject(Offline(), began: rounds[2])
+        expect(q.data == nil && q.error == nil && q.isPending, "the first page from before is not the one awaited now")
+        q.resolve("new", param: "0", began: rounds[3])
+        expect(q.data?.pages == ["new"] && !q.isPending, "the one asked for after the clear is")
+    }
+
+    do { // its screen opens again after a clear: `start` loads the first page
+        let cache = PyreonQueryCache()
+        let r = Box()
+        let q = PyreonInfiniteQuery<String>(queryKey: "feed", initialParam: "0", cache: cache)
+        q.requestPage = { r.params.append($0) }
+        q.start()
+        q.resolve("p1", param: "0")
+        q.start()
+        expect(r.params == ["0"], "a loaded query does not start again")
+        cache.clear()
+        q.start()
+        expect(r.params == ["0", "0"], "a cleared one does")
+        q.resolve("p1 again", param: "0")
+        expect(q.data?.pages == ["p1 again"], "and shows the new page")
+    }
+
+    do { // a query that is gone is not kept by the cache
+        let cache = PyreonQueryCache()
+        weak var gone: PyreonInfiniteQuery<String>?
+        do {
+            let q = PyreonInfiniteQuery<String>(queryKey: "feed", initialParam: "0", cache: cache)
+            gone = q
+            expect(gone != nil, "there")
+        }
+        expect(gone == nil, "gone")
+        cache.clear()
+    }
 }

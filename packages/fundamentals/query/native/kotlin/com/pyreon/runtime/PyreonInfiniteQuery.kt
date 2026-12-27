@@ -12,12 +12,14 @@
 //     feed.fetchNextPage()            // no-op unless hasNextPage and nothing is in flight
 //
 // A state machine, not the orchestrator: the compiler-emitted harness assigns `requestPage` and `getNextParam`, calls
-// `start()`, and reports back through `resolve` / `reject`. A response for a superseded request is dropped (`inflight`).
+// `start()`, and reports back through `resolve` / `reject`. A response for a superseded request is dropped (`inflight`,
+// and `round` for the same page asked for again after a `queryClient.clear()`, which empties the query).
 // Free of `android.*`, so it compiles against the Compose-only kotlinc stubs and runs on a plain JVM.
 
 package com.pyreon.runtime
 
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.RememberObserver
 import androidx.compose.runtime.mutableStateOf
 
 /** What the web calls `InfiniteData`: the pages in fetch order and the parameter each was fetched with. */
@@ -32,7 +34,7 @@ public fun pyreonPageParam(value: Any?): String? = value?.toString()
 public class PyreonInfiniteQuery<Page>(
     public val queryKey: String,
     public val initialParam: String,
-) {
+) : RememberObserver {
     public val data: MutableState<PyreonInfiniteData<Page>?> = mutableStateOf(null)
     public val error: MutableState<Throwable?> = mutableStateOf(null)
     public val isPending: MutableState<Boolean> = mutableStateOf(false)
@@ -51,8 +53,39 @@ public class PyreonInfiniteQuery<Page>(
     private var nextParam: String? = null
     private var inflight: String? = null
 
+    /** The cache's round that the pages belong to; the harness reads it when it is asked for a page and hands it back. */
+    public var round: Int = PyreonQueryCache.currentRound
+        private set
+
+    /** The cache was cleared since these pages were loaded: they are gone, and nothing asked for before settles. */
+    private fun followClear() {
+        val now = PyreonQueryCache.currentRound
+        if (round == now) return
+        round = now
+        inflight = null
+        pages.clear()
+        params.clear()
+        nextParam = null
+        data.value = null
+        error.value = null
+        isPending.value = false
+        isFetching.value = false
+        isFetchingNextPage.value = false
+        hasNextPage.value = false
+    }
+
+    override fun onRemembered() {
+        PyreonQueryCache.show(this, ::followClear)
+        followClear()
+    }
+
+    override fun onForgotten(): Unit = PyreonQueryCache.hide(this)
+
+    override fun onAbandoned(): Unit = PyreonQueryCache.hide(this)
+
     /** Fetch the first page. Idempotent: a no-op while anything is in flight or once a page has loaded. */
     public fun start() {
+        followClear()
         if (pages.isNotEmpty() || isFetching.value) return
         isFetching.value = true
         isPending.value = true
@@ -60,8 +93,11 @@ public class PyreonInfiniteQuery<Page>(
         request(initialParam)
     }
 
-    /** Fetch the next page. A no-op unless the last page named a next parameter and nothing is in flight. */
+    /** Fetch the next page. A no-op unless the last page named a next parameter and nothing is in flight. With no
+     *  page there, the next one is the first. */
     public fun fetchNextPage() {
+        followClear()
+        if (pages.isEmpty() && requestPage != null) return start()
         val param = nextParam
         if (!hasNextPage.value || isFetching.value || param == null) return
         isFetching.value = true
@@ -71,8 +107,8 @@ public class PyreonInfiniteQuery<Page>(
     }
 
     /** A page arrived for [param]. Dropped when it is not the request being awaited (a superseded response). */
-    public fun resolve(page: Page, param: String) {
-        if (inflight != param) return
+    public fun resolve(page: Page, param: String, began: Int? = null) {
+        if (inflight != param || !isAwaited(began)) return
         inflight = null
         pages.add(page)
         params.add(param)
@@ -86,13 +122,16 @@ public class PyreonInfiniteQuery<Page>(
     }
 
     /** The awaited request failed. Loaded pages are kept; [fetchNextPage] / [start] retry the same parameter. */
-    public fun reject(failure: Throwable) {
+    public fun reject(failure: Throwable, began: Int? = null) {
+        if (!isAwaited(began)) return
         inflight = null
         error.value = failure
         isFetching.value = false
         isFetchingNextPage.value = false
         isPending.value = false
     }
+
+    private fun isAwaited(began: Int?): Boolean = (began ?: round) == PyreonQueryCache.currentRound
 
     private fun request(param: String) {
         inflight = param
