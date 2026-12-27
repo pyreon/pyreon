@@ -21,6 +21,7 @@ const schema = s.object({
   page: s.coerce.number().int().min(1).default(1),
   ref: s.string().optional(),
 })
+
 const search = defineSearch(schema)
 
 describe('reading', () => {
