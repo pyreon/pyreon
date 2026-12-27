@@ -16,6 +16,7 @@ type Kind = 'plain' | 'stacked' | 'grouped'
 
 const KINDS: Kind[] = ['plain', 'stacked', 'grouped']
 const MARK = { plain: bars, stacked: stackedBars, grouped: groupedBars }
+
 const DATA: Record<string, Row[]> = {
   positive: [{ name: 'p', a: 100, b: 100 }, { name: 'q', a: 30, b: 70 }],
   'mixed-sign': [{ name: 'p', a: 100, b: -60 }, { name: 'q', a: -40, b: -30 }],
@@ -112,13 +113,15 @@ describe('bars while they appear', () => {
   })
 
   it('the outline of a highlighted segment goes with it', () => {
-    for (const kind of ['stacked', 'grouped'] as const) for (const horizontal of [false, true]) {
-      const spec = { ...specOf(kind, DATA['positive']!, horizontal, { emphasis: { highlight: 0, selected: [] } }), progress: 0.5 }
-      const cmds = renderChart(spec, measure)
-      const outlines = cmds.flatMap((c) => (c.kind === 'polyline' ? [c.points[0]!] : []))
-      const bodies = barsAt({ ...spec, emphasis: undefined }, 0.5)
-      expect(outlines).toHaveLength(2)
-      expect(outlines).toEqual(bodies.slice(0, 2).map((r) => ({ x: r.x, y: r.y })))
+    for (const kind of ['stacked', 'grouped'] as const) {
+      for (const horizontal of [false, true]) {
+        const spec = { ...specOf(kind, DATA['positive']!, horizontal, { emphasis: { highlight: 0, selected: [] } }), progress: 0.5 }
+        const cmds = renderChart(spec, measure)
+        const outlines = cmds.flatMap((c) => (c.kind === 'polyline' ? [c.points[0]!] : []))
+        const bodies = barsAt({ ...spec, emphasis: undefined }, 0.5)
+        expect(outlines).toHaveLength(2)
+        expect(outlines).toEqual(bodies.slice(0, 2).map((r) => ({ x: r.x, y: r.y })))
+      }
     }
   })
 
