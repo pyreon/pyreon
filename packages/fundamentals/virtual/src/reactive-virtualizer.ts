@@ -187,7 +187,7 @@ export function createReactiveVirtualizer<
     mountCleanup = inst._didMount()
     inst._willUpdate()
     emit()
-    // A `ref` of a parent runs after this hook, so an element that is missing now is not missing for good.
+    // An element that is missing now is not missing for good: it can come with content that is shown later.
     const el = scrollElementOf(inst)
     if (el === null || isDetached(el)) {
       queueMicrotask(() => attachWhenReady(inst, 60, el !== null))

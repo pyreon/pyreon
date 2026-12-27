@@ -106,8 +106,8 @@ describe('a scroll element detached at mount', () => {
   })
 })
 
-// A `ref` of a parent runs after the child's `onMount`, so the element is missing there for a moment. What the hook
-// says about it is only worth reading when it is said about a list that really stays empty.
+// A `ref` of a parent has run before `onMount`, but the element can also come later, with content that is shown later.
+// What the hook says about it is only worth reading when it is said about a list that really stays empty.
 describe('a scroll element missing at mount', () => {
   type El = HTMLElement | null | undefined
 
