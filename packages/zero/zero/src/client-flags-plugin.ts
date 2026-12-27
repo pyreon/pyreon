@@ -1,5 +1,6 @@
 import { type Dirent, readFileSync, readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import type { KnownUsers } from '@pyreon/vite-plugin/internal'
 import type { Plugin } from 'vite'
 import { collectFileRouteModes, detectRouteExports, everyPageIslandsOnly, scanRouteFilesWithExports } from './fs-router'
 import type { RenderMode, ZeroConfig } from './types'
@@ -46,8 +47,9 @@ import type { RenderMode, ZeroConfig } from './types'
  * option is rendered without a `<UserScope>` around it. The answer is the one
  * of `@pyreon/vite-plugin` (`globalThis.__PYREON_USERS__`, `users-flag.ts`
  * there), which searches the sources and checks the finished files; zero adds
- * what it knows itself: `zero({ users: true })` and the sessions. The server
- * build after it gets the same (`buildSsrBundle`).
+ * what it knows itself: `zero({ users })`, the sessions, and what it could not
+ * look into when it searched for them (`api.pyreonUsers`). The server build
+ * after it gets the same (`buildSsrBundle`).
  */
 /** Any module under `@pyreon/server`'s `src/` or `lib/`, in a workspace or in `node_modules`. */
 const SERVER_CLIENT_DIR = /[\\/](?:core|@pyreon)[\\/]server[\\/](?:src|lib)[\\/]/
@@ -119,16 +121,18 @@ const search = () => import('@pyreon/vite-plugin/internal')
 
 export function clientFlagsPlugin(userConfig: ZeroConfig, appMode: string): Plugin {
   let usersFlag = ''
+  const doubts: string[] = []
 
   return {
     name: 'pyreon-zero:client-flags',
+    api: { pyreonUsers: { said: userConfig.users, doubts } satisfies KnownUsers },
     async config(viteConfig, env) {
       if (env.command !== 'build') return
       const root = resolve(viteConfig.root ?? process.cwd())
       const routesDir = join(root, 'src', 'routes')
       const hydrate = !isSpaEverywhere(userConfig, appMode, routesDir)
       const islandsOnly = rulesDeclareHydrate(userConfig) || mayDeclareIslandsOnly(routesDir)
-      const sessions = await mayUseSessions(root)
+      const sessions = await mayUseSessions(root, doubts)
       usersFlag = (await search()).USERS_FLAG
       const appPages = !(islandsOnly && (await allPagesIslandsOnly(userConfig, appMode, routesDir)))
 
@@ -142,8 +146,8 @@ export function clientFlagsPlugin(userConfig: ZeroConfig, appMode: string): Plug
           __ZERO_SERVER_ISLANDS__: JSON.stringify(userConfig.serverIslands === true || (await mayDeclareServerIslands(root))),
           __ZERO_SESSION__: JSON.stringify(sessions),
           __ZERO_USERS__: 'true',
-          // Said here, `pyreon` does not have to find it out.
-          ...(userConfig.users === true || sessions ? { [usersFlag]: 'true' } : {}),
+          // Said here, `pyreon` does not have to find it out. It has the doubts from `api`.
+          ...(sessions && doubts.length === 0 ? { [usersFlag]: 'true' } : {}),
         },
       }
     },
@@ -300,10 +304,13 @@ export async function mayDeclareServerIslands(root: string): Promise<boolean> {
  * `@pyreon/zero` does. What this cannot see fails loudly instead:
  * `sessionMiddleware()` throws in a build that compiled the client half out.
  */
-export async function mayUseSessions(root: string): Promise<boolean> {
-  const { dependencyMatches, treeMatches } = await search()
+export async function mayUseSessions(root: string, doubts: string[] = []): Promise<boolean> {
+  const { dependencyMatches, noteDoubts, treeMatches } = await search()
+  const doubt = noteDoubts(root, doubts)
+  const certain = treeMatches(root, SESSION_IMPORT, [], doubt) || dependencyMatches(root, ['@pyreon/zero'], SESSION_IMPORT, doubt)
+  if (certain) doubts.length = 0
 
-  return treeMatches(root, SESSION_IMPORT) || dependencyMatches(root, ['@pyreon/zero'], SESSION_IMPORT)
+  return certain || doubts.length > 0
 }
 
 /**

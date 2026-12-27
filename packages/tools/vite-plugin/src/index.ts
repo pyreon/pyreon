@@ -197,16 +197,20 @@ export interface PyreonPluginOptions {
   compat?: CompatFramework
 
   /**
-   * The app has users that sign out: keep what `resetScope()` and
-   * `<UserScope>` need in the browser build.
+   * Whether the app has users that sign out. The browser build then keeps what
+   * `resetScope()` and `<UserScope>` need.
    *
-   * The build finds that out from the sources of the app and of the packages it
-   * uses, and leaves this code out of an app that signs nobody out.
-   * Set it when neither shows a sign-out that happens all the same, for example
-   * in another app on the same origin. In an app with `@pyreon/zero`, set
-   * `users` in the options of `zero()`.
+   * Unset, the build finds that out from the sources of the app and of the
+   * packages it uses, and leaves this code out of an app that signs nobody out.
+   * When it cannot tell, it keeps the code and names the file in the build log.
+   *
+   * `true`: for a sign-out that neither shows, for example in another app on
+   * the same origin. `false`: nobody signs out, whatever the search cannot
+   * see. The finished files are checked all the same: the build stops when
+   * one of the two is in them. In an app with `@pyreon/zero`, set `users` in
+   * the options of `zero()`.
    */
-  users?: true | undefined
+  users?: boolean | undefined
 
   /**
    * Enable SSR dev middleware.
@@ -819,7 +823,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
       viteRoot = resolved.root
       keepsLinks = resolved.resolve.preserveSymlinks
       viteCacheDir = resolved.cacheDir
-      api.told = defineUsers(resolved, options?.users)
+      api.told = defineUsers(resolved)
     },
 
     generateBundle: checkUsers,
