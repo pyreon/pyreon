@@ -3449,7 +3449,7 @@ export const collections = {
     pattern: /A compiled <([a-z]+)>, a tag HTML shares with SVG, is inserted under a parent that takes (HTML|SVG|MathML) children, but it was already built as (HTML|SVG|MathML)/,
     diagnose: (m) => ({
       cause: `\`<${m[1]}>\` exists in HTML and in SVG, and an element cannot change its namespace. The component that returns this one was called as a function before the element had its place, so it was built as ${m[3]}, and its parent takes ${m[2]} children. The browser may not draw it or follow its link.`,
-      fix: 'Use the component as JSX (`<Label />`), or call it inside the element it belongs to (`<svg>{Label()}</svg>`). Do not call it first and keep the element in a variable.',
+      fix: 'Use the component as JSX (`<Label />`), or call it inside the element it belongs to (`<svg>{Label()}</svg>`). Do not call it first and keep the element in a variable. If it is JSX in its place already, the element around it comes from a library that an older @pyreon/compiler compiled: build that library again with the @pyreon/compiler version of the app.',
       fixCode: `// const label = Label({ to: '/docs' })   // built here, in no element
 <svg>
   <Label to="/docs" />

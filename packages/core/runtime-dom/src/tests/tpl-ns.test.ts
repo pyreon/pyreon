@@ -5,9 +5,10 @@
  * such a template carries its code. Output of a compiler that gave these flags to `_tpl`
  * would be HTML without a word, so it is an error that says what to do.
  */
+import { h } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { mount } from '../index'
-import { _rsCollapse, _rsCollapseDyn, _rsCollapseDynH, _rsCollapseH, _tpl } from '../template'
+import { _mountChild, _rsCollapse, _rsCollapseDyn, _rsCollapseDynH, _rsCollapseH, _tpl } from '../template'
 import { _tplNs } from '../template-ns'
 import { backends, loadApp } from './_compiled-app'
 
@@ -48,6 +49,20 @@ describe.each(['development', 'production'])('output of an older compiler, %s', 
   it('the flags `_tpl` has do not', () => {
     for (const flags of [undefined, 0, 1, 8, 128, 256]) expect(() => _tpl('<b>x</b>', none, flags)).not.toThrow()
   })
+})
+
+it('a component that is a link, in an <svg> of older output: HTML, and the warning names the step', () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  // What an older compiler made of `<svg>{props.children}</svg>`: `_tpl`, without a word about the <svg>.
+  const Frame = (props: { children?: unknown }) =>
+    _tpl('<svg></svg>', (root) => _mountChild(props.children as never, root, null)) as never
+  const Link = () => _tplNs('<a class="it">x</a>', none, 64) as never
+  mount(h(Frame, null, h(Link, null)), host)
+  const said = warn.mock.calls.map(([text]) => String(text))
+  warn.mockRestore()
+
+  expect(host.querySelector('.it')?.namespaceURI).toBe(HTML)
+  expect(said).toEqual([expect.stringContaining('an older @pyreon/compiler made the library that has the element around it: build that library again')])
 })
 
 it('a late one is made anew by each mount', () => {
