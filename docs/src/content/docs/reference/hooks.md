@@ -104,7 +104,7 @@ const notifs = useNotifications()           // local notification: notifs.notify
 // 8. Composition primitives.
 const merged = useMergedRef(localRef, props.ref)   // forward ref + capture local
 useUpdateEffect(() => value(), (v) => save(v))     // watch-style (source, cb); skips first run
-useIsomorphicLayoutEffect(() => queueMicrotask(measure))   // another name for onMount
+useIsomorphicLayoutEffect(measure)                 // another name for onMount
 
 // 9. More state + lifecycle.
 const { count, inc, dec, reset } = useCounter(0, { min: 0, max: 10 })  // numeric counter, clamped
@@ -635,17 +635,15 @@ useUpdateEffect(() => value(), (val) => api.save(val))
 (fn: () => void | (() => void)) => void
 ```
 
-Another name for `onMount`: runs once, in the browser, and not on the server. To measure an element, wait one microtask.
+Another name for `onMount`: runs once, in the browser, and not on the server. The element is in the page, so you can measure it.
 
 **Example**
 
 ```tsx
 const ref = signal<HTMLDivElement | null>(null)
 useIsomorphicLayoutEffect(() => {
-  queueMicrotask(() => {
-    const el = ref()
-    if (el) widthSig.set(el.getBoundingClientRect().width)
-  })
+  const el = ref()
+  if (el) widthSig.set(el.getBoundingClientRect().width)
 })
 ```
 

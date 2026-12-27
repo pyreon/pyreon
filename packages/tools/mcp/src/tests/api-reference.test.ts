@@ -400,7 +400,7 @@ describe('api-reference', () => {
     it('onMount documents cleanup return value', () => {
       const entry = API_REFERENCE['core/onMount']
       expect(entry?.notes).toContain('cleanup')
-      expect(entry?.mistakes?.split('\n').length).toBe(4)
+      expect(entry?.mistakes?.split('\n').length).toBe(5)
     })
   })
 

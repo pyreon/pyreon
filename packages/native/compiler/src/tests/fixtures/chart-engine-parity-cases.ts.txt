@@ -206,3 +206,27 @@ export function c_geo_value_of(): string {
   const missing = geoValueOf(values, 'b')
   return r3(geoValueOf(values, 'a')) + ',' + (isFiniteNumber(missing) ? 'num' : 'gap')
 }
+
+/** The place of a bar. A command's `rect` is optional in the native struct, hence the fallback. */
+function rectText(c: DrawCmd): string {
+  const q: Rect = c.rect ?? { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+  return r3(q.x) + ',' + r3(q.y) + ',' + r3(q.w) + ',' + r3(q.h)
+}
+
+/** Two stacked or grouped bars in the middle of their entrance (`progress` 0.5): x, y, width and height of each. */
+function halfGrown(kind: string, horizontal: boolean, b: Double): string {
+  const series: Series[] = [
+    { kind: kind, label: 'a', values: [100.0], color: '#111', width: 1.0, radius: 1.0 },
+    { kind: kind, label: 'b', values: [b], color: '#222', width: 1.0, radius: 1.0 },
+  ]
+  const spec: ChartSpec = { width: 400.0, height: 300.0, series: series, categories: ['p'], theme: defaultTheme, showXAxis: false, showYAxis: false, showGrid: false, horizontal: horizontal, progress: 0.5 }
+  return renderChart(spec, (t: string, s: Double): Double => 10.0).filter((c) => c.kind === 'rect').map((c) => rectText(c)).join(' ')
+}
+
+export function c_stacked_half_grown(): string {
+  return halfGrown('stacked', false, 100.0) + '|' + halfGrown('stacked', true, 100.0) + '|' + halfGrown('stacked', true, -60.0)
+}
+
+export function c_grouped_half_grown(): string {
+  return halfGrown('grouped', false, -60.0) + '|' + halfGrown('grouped', true, 100.0) + '|' + halfGrown('grouped', true, -60.0)
+}

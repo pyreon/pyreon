@@ -3,8 +3,9 @@ import type { VNodeChild } from '@pyreon/core'
 import { batch, runUntracked } from '@pyreon/reactivity'
 import type { KeepingEffect } from '@pyreon/reactivity/internal'
 import { _b, _effectOwned, _frameReads, _of, _ownEnd, _rdDropBinding, _rdLabelBinding, _rdLabelDirect } from '@pyreon/reactivity/internal'
-import { _at, _call, _inParent } from './child-ns'
+import { _at, _call } from './child-ns'
 import { mountOwned } from './mount'
+import { runMount } from './on-mount'
 import { _detachAsUnit } from './nodes'
 import { _hydration, type SlotHydrator } from './hydration-seam'
 import { contentEnd } from './portal-targets'
@@ -185,36 +186,40 @@ export function _cond(
       if ((e as KeepingEffect | null) === null) return
       key = COND_UNSET
     }
-    // Otherwise a throw while BUILDING leaves the key and the current arm as they
-    // are, so the next run retries (as `_mountSlot` does).
-    const value: VNodeChild =
-      typeof br === 'string' ? (_tpl(br, NULL_BIND) as unknown as VNodeChild) : br === 0 ? falsyText(v) : br && _call(into, br)
-    // Cleared first: an `onUnmount` that unmounts the page must not end it twice.
-    const old = cl
-    cl = null
-    // No arm is on the page from here until the new one is whole. If that one
-    // throws, the next run builds again, also for the answer the slot had before.
-    key = COND_UNSET
-    if (old) runUntracked(old)
-    // OBTAIN the arm: adopt the server nodes (the first hydrated run: the
-    // value goes to the slot hydrator as an accessor that reads NOTHING, so
-    // adoption and divergence reports are exactly `_mountSlot`'s, #4582 in
-    // production too) or mount it through `mountOwned`, whose cleanup
-    // disposes and removes what it mounted.
-    if (adopt) {
-      adopt = false
-      // (The slot hydrator mounts untracked itself: no wrapper here.)
-      cl = (_hydration.slot as SlotHydrator)((() => {
-        // What the test read counts as read here (see `primeAccessor`).
-        _b.u += _b.u - reads
+    // One operation: a component in a template arm is made while the arm is built, and its hooks wait until that is mounted.
+    // The arm is built in this run's frame, which owns what a ref in it registers, and mounted without one.
+    runMount(placeholder, _call, into, () => {
+      // Otherwise a throw while BUILDING leaves the key and the current arm as they
+      // are, so the next run retries (as `_mountSlot` does).
+      const value: VNodeChild =
+        typeof br === 'string' ? (_tpl(br, NULL_BIND) as unknown as VNodeChild) : br === 0 ? falsyText(v) : br && br()
+      // Cleared first: an `onUnmount` that unmounts the page must not end it twice.
+      const old = cl
+      cl = null
+      // No arm is on the page from here until the new one is whole. If that one
+      // throws, the next run builds again, also for the answer the slot had before.
+      key = COND_UNSET
+      if (old) runUntracked(old)
+      // OBTAIN the arm: adopt the server nodes (the first hydrated run: the
+      // value goes to the slot hydrator as an accessor that reads NOTHING, so
+      // adoption and divergence reports are exactly `_mountSlot`'s, #4582 in
+      // production too) or mount it through `mountOwned`, whose cleanup
+      // disposes and removes what it mounted.
+      if (adopt) {
+        adopt = false
+        // (The slot hydrator mounts untracked itself: no wrapper here.)
+        cl = (_hydration.slot as SlotHydrator)((() => {
+          // What the test read counts as read here (see `primeAccessor`).
+          _b.u += _b.u - reads
 
-        return value
-      }) as unknown as VNodeChild, parent, open as Comment | Text | null)
-      if (!open) parent.insertBefore(placeholder, contentEnd(parent))
-    } else cl = _inParent(into, runUntracked, () => mountOwned(value, placeholder.parentNode as Node, placeholder))
-    key = k
-    // Unmounted while the arm was built or mounted: nobody else will end it.
-    if (e === null && cl) runUntracked(cl)
+          return value
+        }) as unknown as VNodeChild, parent, open as Comment | Text | null)
+        if (!open) parent.insertBefore(placeholder, contentEnd(parent))
+      } else cl = runUntracked(() => mountOwned(value, placeholder.parentNode as Node, placeholder))
+      key = k
+      // Unmounted while the arm was built or mounted: nobody else will end it.
+      if (e === null && cl) runUntracked(cl)
+    })
   }
   if (direct) {
     // Subscribe BEFORE the first run builds the branch (see ORDER above). The

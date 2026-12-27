@@ -2,7 +2,7 @@ import type { VNodeChild, ColorModeInput } from '@pyreon/core'
 import { onMount } from '@pyreon/core'
 import { effect, effectScope, isClient, isServer, signal } from '@pyreon/reactivity'
 import { requestScopedSignal } from '@pyreon/reactivity/request-scope'
-import { setInitThemeReset, setThemeReader } from './color-mode-state'
+import { mediaFor, setInitThemeReset, setThemeReader } from './color-mode-state'
 
 // Dev-mode counter sink — see packages/internals/perf-harness for contract.
 const _countSink = globalThis as { __pyreon_count__?: (name: string, n?: number) => void }
@@ -175,7 +175,11 @@ function _setupShared(): () => void {
     // Swap favicon variants (if dual-variant favicons are present)
     const faviconLinks = document.querySelectorAll<HTMLLinkElement>('[data-favicon-theme]')
     for (const link of faviconLinks) {
-      link.media = link.dataset.faviconTheme === mode ? '' : 'not all'
+      const own = link.dataset.faviconTheme
+      // A link of `@pyreon/head`: `<Meta>` writes it again when the theme changes. The same answer, so it does not
+      // matter who is last.
+      if (link.hasAttribute('data-pyreon-head')) link.media = mediaFor(own)
+      else link.media = own === mode ? '' : 'not all'
     }
   }))
 
