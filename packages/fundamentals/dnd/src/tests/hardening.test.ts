@@ -15,7 +15,7 @@
  *  6. The focus-restore frame is cancelled on cleanup.
  *  7. `useFileDrop` `onReject` + `*` / `*\/*` accept wildcards.
  */
-import { effect, signal } from '@pyreon/reactivity'
+import { batch, effect, signal } from '@pyreon/reactivity'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 interface Reg {
@@ -419,6 +419,139 @@ describe('useSortable keyboard pickup mode', () => {
     expect(drag.canDrag()).toBe(false)
     disabled.set(false)
     expect(drag.canDrag()).toBe(true)
+    e.dispose()
+  })
+})
+
+// With real focus, keys and clicks: `use-sortable-a11y.browser.test.tsx`.
+describe('useSortable: a keyboard pickup ends when the focus leaves the item', () => {
+  const ids = (items: () => Item[]) => items().map((i) => i.id).join('')
+  const frame = () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())))
+  const cancelled = () => announced.filter((text) => /cancelled/.test(text))
+  const pickedAndMoved = async () => {
+    const list = await sortable()
+    list.els.a!.focus()
+    key(list.els.a!, ' ')
+    key(list.els.a!, 'ArrowDown')
+    expect(ids(list.items)).toBe('bac')
+    expect(list.s.activeId()).toBe('a')
+
+    return list
+  }
+  const input = () => document.body.appendChild(document.createElement('input'))
+
+  it.each([
+    ['another item', (els: Record<string, HTMLElement>) => els.c!],
+    ['a control in the item', (els: Record<string, HTMLElement>) => els.a!.appendChild(document.createElement('button'))],
+    ['an element outside of the list', input],
+  ])('to %s: back to the start, one message, and the focus stays there', async (_what, target) => {
+    const { s, items, e, els } = await pickedAndMoved()
+    const to = target(els)
+    to.focus()
+    await frame()
+    expect(ids(items)).toBe('abc')
+    expect(s.activeId()).toBeNull()
+    expect(cancelled()).toEqual(['Reorder cancelled. Alice returned to position 1 of 3'])
+    expect(document.activeElement).toBe(to)
+    e.dispose()
+  })
+
+  it('to nowhere: a frame later, and nobody gets the focus', async () => {
+    const { s, items, e, els } = await pickedAndMoved()
+    await frame()
+    els.a!.blur()
+    await frame()
+    expect(ids(items)).toBe('abc')
+    expect(s.activeId()).toBeNull()
+    expect(cancelled()).toHaveLength(1)
+    expect(document.activeElement).toBe(document.body)
+    e.dispose()
+  })
+
+  it('not when the page has no focus, nor when the item still is the active element', async () => {
+    const { s, e, els } = await pickedAndMoved()
+    await frame()
+    els.a!.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: null }))
+    await frame()
+    expect(s.activeId()).toBe('a')
+    vi.spyOn(document, 'hasFocus').mockReturnValue(false)
+    els.a!.blur()
+    await frame()
+    expect(s.activeId()).toBe('a')
+    expect(cancelled()).toEqual([])
+    e.dispose()
+  })
+
+  it('the focus is somewhere else when the frame after a move comes', async () => {
+    const { s, items, e, els } = await sortable()
+    els.a!.focus()
+    key(els.a!, ' ')
+    key(els.a!, 'ArrowDown')
+    const to = input()
+    // No event tells it: the move had taken the focus from the item already.
+    vi.spyOn(document, 'activeElement', 'get').mockReturnValue(to)
+    await frame()
+    expect(ids(items)).toBe('abc')
+    expect(s.activeId()).toBeNull()
+    e.dispose()
+  })
+
+  it('the item leaves the data: no move and no message', async () => {
+    const { s, items, e } = await pickedAndMoved()
+    const before = announced.length
+    items.set(items().filter((i) => i.id !== 'a'))
+    expect(s.activeId()).toBeNull()
+    await frame()
+    expect(ids(items)).toBe('bc')
+    expect(announced).toHaveLength(before)
+    e.dispose()
+  })
+
+  it('a move that takes the focus gives it back, and the pickup goes on', async () => {
+    const { s, items, e, els } = await pickedAndMoved()
+    els.a!.blur()
+    await frame()
+    expect(document.activeElement).toBe(els.a)
+    expect(s.activeId()).toBe('a')
+    key(els.a!, 'Escape')
+    expect(ids(items)).toBe('abc')
+    expect(cancelled()).toHaveLength(1)
+    e.dispose()
+  })
+
+  it('the item leaves the data in the update that moves the focus', async () => {
+    const { s, items, e } = await pickedAndMoved()
+    batch(() => {
+      items.set(items().filter((i) => i.id !== 'a'))
+      input().focus()
+    })
+    expect(s.activeId()).toBeNull()
+    expect(ids(items)).toBe('bc')
+    expect(cancelled()).toEqual([])
+    e.dispose()
+  })
+
+  it('the row leaves the page while the data keeps the item', async () => {
+    const { s, items, e, els } = await pickedAndMoved()
+    await frame()
+    els.a!.remove()
+    s.itemRef('a')(null)
+    ;(document.activeElement as HTMLElement | null)?.blur()
+    await frame()
+    expect(s.activeId()).toBeNull()
+    expect(ids(items)).toBe('abc')
+    e.dispose()
+  })
+
+  it('a drag that starts cancels it first', async () => {
+    const { s, items, e, els } = await pickedAndMoved()
+    live('draggable').find((r) => r.config.element === els.c)!.config.onDragStart()
+    expect(ids(items)).toBe('abc')
+    expect(s.activeId()).toBe('c')
+    expect(announced.slice(-2)).toEqual(['Reorder cancelled. Alice returned to position 1 of 3', 'Picked up Carol'])
+    // The keys of the pickup are off.
+    key(els.a!, 'ArrowDown')
+    expect(ids(items)).toBe('abc')
     e.dispose()
   })
 })

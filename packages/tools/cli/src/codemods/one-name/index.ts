@@ -5,6 +5,7 @@ import type { ByHand, ProjectCodemod, ProjectFile } from '../types'
 import { renameNames } from './engine'
 import { Installed, packageOfChange } from './installed'
 import { NAME_CHANGES, type NameChange } from './names'
+import type { Place } from './places'
 import { programOf, unresolvedImports } from './project'
 
 const SOURCE = /\.[mc]?[jt]sx?$/
@@ -57,10 +58,19 @@ export function migrate(root: string, files: readonly ProjectFile[], changes: re
     })
     const out = renameNames({ ts: typescript, program: project.program, files: targets, changes: toDo, isNew: installed.isNew, declares: (file, pkg) => declares(root, file, pkg) })
     for (const f of out.files) next.set(names.get(f.fileName)!, f.next)
-    byHand.push(...[...unresolved, ...installed.unclear(targets, changes, project.program, command), ...out.byHand].map((n) => ({ path: names.get(n.fileName)!, line: n.line, message: n.message })))
+    byHand.push(...[...unresolved, ...installed.unclear(targets, changes, project.program, command), ...out.byHand].map((n) => ({ path: names.get(n.fileName)!, line: n.line, message: `${n.message}${seenIn(n, names)}` })))
   }
 
   return { files: [...next].map(([path, text]) => ({ path, next: text })), byHand: inOrder(byHand) }
+}
+
+/** The places one change does for: all of them up to three, or the first three and how many there are. */
+function seenIn({ seenIn: spots = [] }: Place, names: ReadonlyMap<string, string>): string {
+  if (spots.length === 0) return ''
+  const list = inOrder(spots.map((s) => ({ path: names.get(s.fileName)!, line: s.line, message: '' }))).map((s) => `${s.path}:${s.line}`)
+  if (list.length === 1) return `. Seen in ${list[0]}`
+
+  return `. Seen in ${list.length} places: ${list.slice(0, 3).join(', ')}${list.length > 3 ? ' …' : ''}`
 }
 
 function inOrder(places: readonly ({ path: string } & ByHand)[]): ({ path: string } & ByHand)[] {

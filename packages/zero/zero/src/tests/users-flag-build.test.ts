@@ -8,7 +8,7 @@
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { _NO_USERS } from '@pyreon/reactivity/internal'
-import pyreon from '@pyreon/vite-plugin'
+import pyreon, { type PyreonPluginOptions } from '@pyreon/vite-plugin'
 import { build, type Plugin, type UserConfig } from 'vite'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ZeroConfig } from '../types'
@@ -40,11 +40,12 @@ const FILES = {
 interface App {
   files?: Record<string, string>
   zero?: ZeroConfig
+  pyreon?: PyreonPluginOptions
   vite?: UserConfig
 }
 
 /** Builds the app, inside the package so that `@pyreon/*` resolves. Returns the code of its client and of its server. */
-async function app({ files = {}, zero = {}, vite = {} }: App): Promise<{ client: string; server: string }> {
+async function app({ files = {}, zero = {}, pyreon: options, vite = {} }: App): Promise<{ client: string; server: string }> {
   const root = mkdtempSync(join(PACKAGE, '.users-flag-'))
   dirs.push(root)
   for (const [file, source] of Object.entries({ ...FILES, ...files })) {
@@ -61,7 +62,7 @@ async function app({ files = {}, zero = {}, vite = {} }: App): Promise<{ client:
     configFile: false,
     logLevel: 'silent',
     resolve: { conditions: ['bun'], ...vite.resolve },
-    plugins: [pyreon(), zeroPlugin({ mode: 'spa', ...zero }), vite.plugins],
+    plugins: [pyreon(options), zeroPlugin({ mode: 'spa', ...zero }), vite.plugins],
   })
   const code = (dir: string): string =>
     readdirSync(join(root, 'dist'), { recursive: true, encoding: 'utf8' })
@@ -136,6 +137,19 @@ describe('the client build', () => {
     await expect(app(GENERATED)).rejects.toThrow(/uses resetScope\(\) or <UserScope>.*Set `users: true` in the options of zero\(\)/s)
   }, 60_000)
 
+  it('of an app that says `users: false` has nothing of a reset, whatever its scripts load', async () => {
+    const script = { 'scripts/shoot.mjs': 'await import(process.argv[2])\n' }
+    expect((await app({ files: script })).client).toContain(REGISTRY)
+    expect((await app({ files: script, zero: { users: false } })).client).not.toContain(REGISTRY)
+  }, 60_000)
+
+  it.each<[string, App]>([
+    ['calls resetScope', { files: page("import { resetScope } from '@pyreon/reactivity'", button("resetScope('user')")) }],
+    ['has sessions', { files: page("import { useSession } from '@pyreon/zero/session'", '<p>{() => String(useSession())}</p>') }],
+  ])('stops when an app says `users: false` and %s', async (_name, one) => {
+    await expect(app({ ...one, zero: { users: false } })).rejects.toThrow(/assets\/.*\.js uses resetScope\(\) or <UserScope>.*`users: false` in the options of zero\(\) in the Vite config says that nobody signs out/s)
+  }, 60_000)
+
   it('stops when <UserScope> came from generated code', async () => {
     const shell = "import { h } from '@pyreon/core'\nimport { UserScope } from '@pyreon/core'\nexport const signOut = () => h(UserScope, null)\n"
     await expect(app({ ...GENERATED, vite: { plugins: [generated(shell)] } })).rejects.toThrow(/Set `users: true`/)
@@ -161,5 +175,8 @@ describe('the server build', () => {
   it('stops when only the server has resetScope', async () => {
     const onServer = page('', '<h1>{import.meta.env.SSR ? import("virtual:sign-out").then((all) => String(all.signOut)) : "home"}</h1>')
     await expect(app({ files: onServer, zero: { mode: 'ssr' }, vite: { plugins: [generated(SIGN_OUT)] } })).rejects.toThrow(/Set `users: true`/)
+    // It knows whose word that was.
+    await expect(app({ files: onServer, zero: { mode: 'ssr', users: false }, vite: { plugins: [generated(SIGN_OUT)] } })).rejects.toThrow(/`users: false` in the options of zero\(\)/)
+    await expect(app({ files: onServer, zero: { mode: 'ssr' }, pyreon: { users: false }, vite: { plugins: [generated(SIGN_OUT)] } })).rejects.toThrow(/`users: false` in the options of pyreon\(\)/)
   }, 60_000)
 })

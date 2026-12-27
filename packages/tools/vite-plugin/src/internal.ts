@@ -31,6 +31,6 @@ export {
   resolveLpihCachePath,
   writeLpihCacheFile,
 } from './lpih-bridge'
-export { dependencyMatches, treeMatches } from './project-files'
+export { dependencyMatches, noteDoubts, treeMatches } from './project-files'
 export { isPyreonPackageFile } from './pyreon-package-file'
-export { USERS_FLAG } from './users-flag'
+export { type KnownUsers, USERS_FLAG } from './users-flag'

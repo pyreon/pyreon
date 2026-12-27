@@ -107,7 +107,7 @@ Behaviour:
 
 - Auto-scroll when dragging near container edges
 - `overEdge` signal — `'top'`/`'bottom'` (vertical) or `'left'`/`'right'` (horizontal)
-- Keyboard reordering — Space/Enter picks the focused item up, the axis arrows move it, Space/Enter drops it, Escape cancels and restores its position; Alt+Arrow moves directly
+- Keyboard reordering — Space/Enter picks the focused item up, the axis arrows move it, Space/Enter drops it, Escape cancels and restores its position, and so does moving the focus away from the item; Alt+Arrow moves directly
 - ARIA: `role="listitem"` (only when the item has no role of its own), `role="list"` on a non-`<ul>`/`<ol>` container, `aria-roledescription`, `tabindex`
 - `label: (item) => string` — human names in screen-reader announcements
 - `messages` — translate the announcements, the keyboard instructions and `aria-roledescription` (`roleDescription`, `instructions`, `pickedUp`, `moved`, `dropped`, `cancelled`); a key left out or `undefined` keeps its English default (`defaultSortableMessages`), and an accessor follows a reactive locale
