@@ -1,5 +1,22 @@
 # @pyreon/zero
 
+## 0.61.1
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @pyreon/compiler@0.61.1
+  - @pyreon/core@0.61.1
+  - @pyreon/head@0.61.1
+  - @pyreon/reactivity@0.61.1
+  - @pyreon/router@0.61.1
+  - @pyreon/runtime-server@0.61.1
+  - @pyreon/server@0.61.1
+  - @pyreon/sized-map@0.61.1
+  - @pyreon/i18n@0.61.1
+  - @pyreon/validation@0.61.1
+  - @pyreon/vite-plugin@0.61.1
+
 ## 0.61.0
 
 ### Minor Changes

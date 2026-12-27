@@ -1,5 +1,14 @@
 # @pyreon/hooks
 
+## 0.61.1
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @pyreon/core@0.61.1
+  - @pyreon/reactivity@0.61.1
+  - @pyreon/storage@0.61.1
+
 ## 0.61.0
 
 ### Minor Changes
