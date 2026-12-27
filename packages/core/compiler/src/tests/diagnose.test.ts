@@ -491,6 +491,11 @@ describe('Plain Mode signal-bridge warnings are diagnosable', () => {
   })
 })
 
+it('explains a Plain Mode tag that has no value', () => {
+  const d = diagnoseError("[Pyreon] A JSX tag that is a prop or state has no value. Nothing will be rendered. Give it a component or an element name, or a default: `{ as: Tag = 'div' }`.")
+  expect(d?.fix).toContain("{ as: Tag = 'div' }")
+})
+
 describe('diagnoseError — the native audit moved out of the web compiler', () => {
   const shapes = (name: string, from: string): string[] => [
     `Module '"${from}"' has no exported member '${name}'.`,

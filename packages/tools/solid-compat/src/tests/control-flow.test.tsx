@@ -12,12 +12,14 @@ import {
   createEffect,
   createRenderEffect,
   createSignal,
+  createStore,
   For,
   hydrate,
   Index,
   type JSX,
   Match,
   onCleanup,
+  reconcile,
   render,
   Show,
   Switch,
@@ -101,6 +103,47 @@ describe('<For>', () => {
     const before = all('li')
     list.set(list().map((item) => ({ ...item })).reverse())
     expect(placesOf(before)).toEqual([1, 0])
+  })
+
+  it('over a store makes only the row of a changed item again, also after `reconcile`', () => {
+    const [state, setState] = createStore({
+      items: [
+        { id: 1, name: 'ann' },
+        { id: 2, name: 'bob' },
+        { id: 3, name: 'cid' },
+      ],
+    })
+    show(() => <For each={() => state.items}>{(item) => <li>{item.name}</li>}</For>)
+    let before = all('li')
+    const step = (run: () => void) => {
+      run()
+      const places = placesOf(before)
+      before = all('li')
+
+      return [texts().join(' '), places]
+    }
+
+    expect(step(() => setState('items', 1, 'name', 'BOB'))).toEqual(['ann BOB cid', [0, -1, 2]])
+    expect(step(() => setState('items', [...state.items, { id: 4, name: 'dan' }]))).toEqual(['ann BOB cid dan', [0, 1, 2, -1]])
+    expect(step(() => setState('items', (items: { id: number }[]) => items.filter(({ id }) => id !== 1)))).toEqual(['BOB cid dan', [1, 2, 3]])
+    const answer = [{ id: 4, name: 'dan' }, { id: 2, name: 'bea' }, { id: 3, name: 'cid' }]
+    expect(step(() => setState('items', reconcile(answer)))).toEqual(['dan bea cid', [2, -1, 1]])
+  })
+
+  it('over a store with `by` keeps every row, and its item has the values of now', () => {
+    const [state, setState] = createStore({ items: [{ id: 1, name: 'ann' }, { id: 2, name: 'bob' }] })
+    show(() => (
+      <For each={() => state.items} by={(item) => item.id}>
+        {(item) => <li>{() => item.name}</li>}
+      </For>
+    ))
+    const before = all('li')
+    for (const name of ['BOB', 'bea']) {
+      setState('items', 1, 'name', name)
+      expect([texts(), placesOf(before)]).toEqual([['ann', name], [0, 1]])
+    }
+    setState('items', reconcile([{ id: 2, name: 'bix' }, { id: 1, name: 'ann' }]))
+    expect([texts(), placesOf(before)]).toEqual([['bix', 'ann'], [1, 0]])
   })
 
   it.each([undefined, null, false, []] as const)('shows the fallback for %o, and the rows once there are any', (none) => {

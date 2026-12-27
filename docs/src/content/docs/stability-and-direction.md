@@ -79,7 +79,7 @@ The semver promise covers what a Stable package exports from the entry points in
 Two kinds of `_`-prefixed export are treated differently:
 
 - **Compiler-emitted runtime helpers are a stable ABI.** Compiled Pyreon code imports these helpers from the main entries, and a library compiled with Pyreon 1.0 ships that code prebuilt; under a caret range it can run against any later 1.x runtime. So within 1.x these helpers are **additive-only**: a release may add a helper, but it does not remove one or change an existing helper's signature or behaviour. Changes of that kind wait for 2.0. The ABI is exactly:
-  - `@pyreon/core`: `_child`, `_fuse`, `_pk`, `_pp`, `_rp`, `_rpd`, `_slot`, `_wrapSpread` (plus the public `cx` and `h`).
+  - `@pyreon/core`: `_child`, `_fuse`, `_pk`, `_pp`, `_rp`, `_rpd`, `_slot`, `_tag`, `_wrapSpread` (plus the public `cx` and `h`).
   - `@pyreon/reactivity`: `_bind` (plus the public `renderEffect`).
   - `@pyreon/runtime-dom`: `_tpl`, `_afterContent`, `_applyProps`, `_bindDirect`, `_bindProp`, `_bindSpread`, `_bindText`, `_customSpread`, `_dispose2`, `_dispose3`, `_dispose4`, `_disposeN`, `_lateNode`, `_liveSpread`, `_mountChild`, `_mountSlot`, `_ref`, `_rsCollapse`, `_rsCollapseDyn`, `_rsCollapseDynH`, `_rsCollapseH`, `_setAttr`, `_setChild`, `_setChildAt`, `_setClass`, `_setHtml`, `_setProp`, `_setPropStatic`, `_setStyle`, `_setStyleOnce`, `_setText`, `_setValue`, `_textSlot` (plus the public `bindPolymorphicText`).
   - `@pyreon/runtime-server`: `_ssr`, `_ssrAttr`, `_ssrAttrGen`, `_ssrAttrUrl`, `_ssrChildren`, `_ssrDeferred`, `_ssrForKeyed`, `_ssrItem`, `_ssrNode`, `_esc`, `_escSole`.

@@ -2,8 +2,8 @@
  * Source maps of rewritten reads, both backends: in every container, the
  * mapped position of a rewritten `count()` is the original `count` (the
  * rewrite appends `()` in place). A destructured props default is the one
- * shape whose text is re-emitted at each read site (`(props.v ?? (count()))`):
- * those occurrences map to the read site, as on main.
+ * shape whose text is re-emitted, at each read site (`(props.v ?? (count()))`)
+ * or in its binding (`const __default0 = …`): those occurrences map to that place.
  */
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
@@ -72,7 +72,7 @@ describe('Plain Mode — a rewritten read maps to the original read', () => {
       const rs = nativePlain?.(src, 'c.tsx', null)
       if (rs) outputs.push(['Rust', rs.code, rs.mapMappings])
       for (const [backend, out, mappings] of outputs) {
-        const pasted = out.includes('?? (')
+        const pasted = out.includes('?? (') || out.includes('?? __default')
         for (const name of mappedReads(src, out, mappings)) {
           checked++
           if (name !== 'count' && !pasted) bad.push(`${c.name} (${backend}): a rewritten read maps to ${name}`)
