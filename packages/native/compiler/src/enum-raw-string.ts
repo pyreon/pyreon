@@ -90,6 +90,7 @@ function mixedAsStrings(e: ExprIR, env: EnumRawStringEnv): ExprIR | undefined {
       return isOptional ? { kind: 'member', object: b, property: 'rawValue', optional: true } : asStringExpr(b)
     }
     if (!isNil(b)) others++
+
     return b
   }
   const strings = read(e)

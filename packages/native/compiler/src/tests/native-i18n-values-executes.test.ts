@@ -50,6 +50,7 @@ const PROPS: Record<string, Prop> = {
 const NAMES = Object.keys(PROPS)
 
 type Values = Record<string, unknown>
+
 /** Values that are a union in one branch and a string in another, and the same on the web. */
 const MIXED: [source: string, web: (p: Values) => unknown][] = [
   ["props.flag ? props.role : 'none'", (p) => (p.flag ? p.role : 'none')],
