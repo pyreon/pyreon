@@ -316,6 +316,7 @@ There are two ways to move a focused item, and every step is announced through `
 | `ArrowUp` / `ArrowDown` while picked up | Moves it one slot per press (`onReorder` runs each time, focus follows the item). |
 | `Space` or `Enter` while picked up | **Drops** it where it is. |
 | `Escape` while picked up | **Cancels**: moves it back to where it was picked up. |
+| `Tab`, or a click somewhere else, while picked up | **Cancels** in the same way, and the focus stays where you put it. Another window or browser tab does not cancel, and a drag that starts does. |
 | `Alt+ArrowUp` / `Alt+ArrowDown` | Moves the focused item one slot directly, without picking it up. |
 
 Each move calls `onReorder` and restores focus to the moved item after the DOM updates, so a keyboard user can reorder the whole list without touching a pointer. Pass `label: (item) => item.name` so the announcements name the item instead of its key. A disabled sortable (`disabled`) does not start a pick-up or an Alt move.
