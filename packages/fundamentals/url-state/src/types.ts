@@ -1,5 +1,5 @@
 import type { Signal } from '@pyreon/reactivity'
-import type { InferSearch, SearchReader, SearchSchema } from '@pyreon/reactivity/internal'
+import type { DefinedSearch, InferSearch } from '@pyreon/reactivity/internal'
 
 /**
  * A URL cell: a writable `Signal` whose value lives in the address. It fits
@@ -77,8 +77,8 @@ export interface UrlStateOptions<T = unknown> extends UrlWriteOptions {
   onChange?: (value: T) => void
 }
 
-/** The cells of a route's `search`: one per key of what the schema gives. */
-export type UrlCells<S extends SearchSchema | SearchReader> = {
+/** The cells of a `search`: one per key of what its schema gives. */
+export type UrlCells<S extends DefinedSearch> = {
   readonly [K in keyof InferSearch<S> & string]-?: UrlStateSignal<InferSearch<S>[K]>
 }
 

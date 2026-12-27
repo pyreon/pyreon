@@ -811,7 +811,7 @@ function Orders() {
 
 In an app with file-based routes, export it from the page: `export const search = defineSearch(…)` ([zero](/docs/zero#file-system-routing)).
 
-The value brings the code that reads an address, so an app without a `search` does not bundle that code. A schema without `defineSearch` is a type error in a table (`Property '_defineSearch' is missing`) and a console error in development, and its route is never served: a rule that is written down and does not run would be worse than none.
+The value brings the code that reads an address, so an app without a `search` does not bundle that code. A schema without `defineSearch` is a type error in a table (it says that `_defineSearch` is missing) and a console error in development, and its route is never served: a rule that is written down and does not run would be worse than none.
 
 **An invalid value counts as absent.** The refused key is left out and the search is read once more, so `?page=abc&q=tea` is page 1 with `q` kept. A refusal that names no key (a rule over several keys at once, a function or a `transform` that throws) leaves out all of them. A strict schema (`z.strictObject`) loses only the keys it does not know, so the `utm_source` of a newsletter link does no harm. A value over 8192 characters is refused before it is read.
 

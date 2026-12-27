@@ -14,7 +14,7 @@ describe('gen-docs — url-state snapshot', () => {
     expect(renderLlmsFullSection(manifest)).toMatchInlineSnapshot(`
       "## @pyreon/url-state — URL State
 
-      URL cells: a parameter of the address as a writable \`Signal\`. \`useUrlState(search)\` gives one cell per key of a route's \`search\` (any synchronous Standard Schema, or a function), so the loader and the form read the address by the same rules; \`useUrlState("page", 1)\` and \`useUrlState({ page: 1, q: "" })\` take the type from a default. A cell fits wherever a signal fits: a form control, a query key, \`controlled()\` of @pyreon/table. All writes of one tick are one navigation and one history entry, \`resets: "page"\` takes the page number out with every filter change, and back and forward restore every cell. The router of the app is found without setup, also on the server, where a cell shows what the address of the request says. A value from the address that does not fit is the default.
+      URL cells: a parameter of the address as a writable \`Signal\`. \`useUrlState(search)\` gives one cell per key of a route's \`search\` (\`defineSearch\` makes it from any synchronous Standard Schema, or a function), so the loader and the form read the address by the same rules; \`useUrlState("page", 1)\` and \`useUrlState({ page: 1, q: "" })\` take the type from a default. A cell fits wherever a signal fits: a form control, a query key, \`controlled()\` of @pyreon/table. All writes of one tick are one navigation and one history entry, \`resets: "page"\` takes the page number out with every filter change, and back and forward restore every cell. The router of the app is found without setup, also on the server, where a cell shows what the address of the request says. A value from the address that does not fit is the default.
 
       \`\`\`typescript
       import { defineSearch } from '@pyreon/router'
@@ -22,7 +22,7 @@ describe('gen-docs — url-state snapshot', () => {
       import { s } from '@pyreon/validate'
 
       // The \`search\` of a route: the loader and the cells read the address by one rule.
-      // Without a router pass the schema itself to useUrlState.
+      // Without a router take \`defineSearch\` from '@pyreon/url-state'.
       export const search = defineSearch(
         s.object({
           q: s.string().default(''),
@@ -73,6 +73,6 @@ describe('gen-docs — url-state snapshot', () => {
 
   it('renders to MCP api-reference entries', () => {
     const record = renderApiReferenceEntries(manifest)
-    expect(Object.keys(record).length).toBe(1)
+    expect(Object.keys(record).length).toBe(2)
   })
 })

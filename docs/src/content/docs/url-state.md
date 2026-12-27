@@ -92,7 +92,7 @@ export default function Orders() {
 }
 ```
 
-Any synchronous [Standard Schema](https://standardschema.dev) works (Pyreon's [`s`](/docs/validate), Zod, Valibot, ArkType), and so does a function `(raw) => object`. Without a router hand it to `useUrlState` as it is, without `defineSearch`. The cells are made when they are first read, one per key the schema gives.
+Any synchronous [Standard Schema](https://standardschema.dev) works (Pyreon's [`s`](/docs/validate), Zod, Valibot, ArkType), and so does a function `(raw) => object`. `useUrlState` takes only what `defineSearch` made. In an app with the router take `defineSearch` from `@pyreon/router`: its value works in the route and in `useUrlState`. Without a router take it from `@pyreon/url-state`. The cells are made when they are first read, one per key the schema gives.
 
 - **A value the schema refuses counts as absent.** `?page=abc&q=tea` is page 1 with `q` kept.
 - Give every key a default, or make it optional. An address without a **required** key is the not-found page of the route.

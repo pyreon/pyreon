@@ -3163,6 +3163,15 @@ console.log(JSON.stringify(src.slice(offset - 40, offset + 40)))`,
     }),
   },
   {
+    pattern: /\[Pyreon Router\] This lazy `search` is not loaded yet, so it refuses every address/,
+    diagnose: () => ({
+      cause:
+        'What `lazySearch(…)` made was asked before its module was there: by a component of another route, by `useUrlState(search)` outside the page, or by a form or a server function that got it as a schema. The router loads it on the way to its own route only, and until then it refuses every address.',
+      fix: 'Hand the `defineSearch(…)` itself to what is not that route: import it from the module it is written in. The lazy one stays in the route table, and the components of that route can read it, for they render after it is loaded.',
+      fixCode: "// orders.search.ts\nexport const search = defineSearch(schema)\n// a component that is not of that route\nimport { search } from './orders.search'\nconst { page } = useUrlState(search)",
+    }),
+  },
+  {
     pattern: /Plugin "([^"\n]+)" recognized a declaration of type "([^"\n]+)" but declares no/,
     diagnose: (m) => ({
       cause: `The native plugin ${m[1]} returned a declaration type (${m[2]}) without registering its target emitters.`,

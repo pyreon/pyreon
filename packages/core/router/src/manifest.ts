@@ -695,7 +695,7 @@ const routes = [
   },
 ]`,
       mistakes: [
-        '`search: schema` in a route table: a type error (`Property \'_defineSearch\' is missing`) and a console error in development, and the route throws when it is resolved. Write `search: defineSearch(schema)`.',
+        '`search: schema` in a route table: a type error (it says that `_defineSearch` is missing) and a console error in development, and the route throws when it is resolved. Write `search: defineSearch(schema)`.',
         'A plain schema or function as the `export const search` of a zero route file: write `defineSearch(…)` around it. For a function the route scan fails; for a schema the page is not found at every address, and the text names the fix.',
         'An asynchronous schema or function: `defineSearch(async …)` is a type error, and a schema that answers with a promise refuses every address. Do the async check in the loader.',
       ],

@@ -11,7 +11,7 @@
  * page.set(2)   // ?page=2
  * page.reset()  // back to the default
  *
- * // The `search` schema of a route: the same rules as the loader
+ * // The `search` of a route: the same rules as the loader
  * const { q, status } = useUrlState(search, { resets: 'page' })
  * q.set('hello')  // ?q=hello, and the page number is gone
  *
@@ -30,8 +30,10 @@ import { registerSingleton } from '@pyreon/reactivity'
 // aid, not a load-bearing identity check.
 registerSingleton(__pkgName, __pkgVersion, import.meta.url)
 
+export { defineSearch } from '@pyreon/reactivity/internal'
 export { useUrlState } from './use-url-state'
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
+export type { DefinedSearch } from '@pyreon/reactivity/internal'
 export type { ArrayFormat, Serializer, UrlCells, UrlStateOptions, UrlStateSignal, UrlWriteOptions } from './types'

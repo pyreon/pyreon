@@ -2,11 +2,8 @@ import { batch, effect, isClient, signal, wrapSignal } from '@pyreon/reactivity'
 import {
   _address,
   _MAX_PARAM,
-  _readSearch,
-  _searchText,
+  type DefinedSearch,
   type InferSearch,
-  type SearchReader,
-  type SearchSchema,
 } from '@pyreon/reactivity/internal'
 import { INVALID, inferElementCodec, inferSerializer } from './serializers'
 import { type AddressStore, connect, same, type Values } from './store'
@@ -27,8 +24,9 @@ import type { UrlCells, UrlStateOptions, UrlStateSignal, UrlWriteOptions } from 
 export function useUrlState<T>(key: string, defaultValue: T, options?: UrlStateOptions<T>): UrlStateSignal<T>
 
 /**
- * The cells of a route's `search`, which also validates the address for the
- * loader. Without a router: any synchronous Standard Schema, or a function.
+ * The cells of a `search`, one per key. `defineSearch` makes it from a schema or
+ * a function: the one of `@pyreon/router` for a search that also validates the
+ * address for the loader of its route, the one of this package without a router.
  *
  * @example
  * ```ts
@@ -38,7 +36,7 @@ export function useUrlState<T>(key: string, defaultValue: T, options?: UrlStateO
  * q.set('hi')   // ?q=hi, and the page is 1 again
  * ```
  */
-export function useUrlState<S extends SearchSchema | SearchReader>(
+export function useUrlState<S extends DefinedSearch>(
   search: S,
   options?: UrlWriteOptions<keyof InferSearch<S> & string>,
 ): UrlCells<S>
@@ -52,23 +50,31 @@ export function useUrlState<S extends SearchSchema | SearchReader>(
  * ```
  */
 export function useUrlState<T extends Record<string, unknown>>(
-  defaults: T,
+  defaults: T & { readonly '~standard'?: never; readonly _defineSearch?: never },
   options?: UrlStateOptions,
 ): { [K in keyof T]: UrlStateSignal<T[K]> }
 
 export function useUrlState(
-  what: string | SearchSchema | SearchReader | Record<string, unknown>,
+  what: string | DefinedSearch | Record<string, unknown>,
   second?: unknown,
   third?: UrlStateOptions,
 ): unknown {
   if (typeof what === 'string') return single(what, second, third)
   const options = second as UrlStateOptions | undefined
-  if (typeof what === 'function' || '~standard' in what) {
-    return fromSchema(what as SearchSchema | SearchReader, options)
+  if ('_defineSearch' in what) return fromSearch(what as DefinedSearch, options)
+  // TypeScript says it. A JavaScript caller would get no cells for a function, and those of its own fields for a schema.
+  if (process.env.NODE_ENV !== 'production' && (typeof what === 'function' || isSchema(what['~standard']))) {
+    throw new Error(
+      '[Pyreon] url-state: `useUrlState` got a plain schema or function. Write `const search = defineSearch(…)` around it and ' +
+        "`useUrlState(search)`, with `defineSearch` from '@pyreon/router', or from '@pyreon/url-state' in an app without a router.",
+    )
   }
 
   return Object.fromEntries(Object.keys(what).map((key) => [key, single(key, (what as Record<string, unknown>)[key], options)]))
 }
+
+/** Development: is `standard` the `~standard` of a schema? A default under that name is none. */
+const isSchema = (standard: unknown): boolean => typeof (standard as { validate?: unknown } | undefined)?.validate === 'function'
 
 /** How a cell reads its value from the address and writes it there. */
 interface Codec<T> {
@@ -283,12 +289,13 @@ function single<T>(key: string, fallback: T, options: UrlStateOptions<T> = {}): 
   return cell
 }
 
-/** The cells of a schema, made when they are first asked for. */
-function fromSchema(schema: SearchSchema | SearchReader, options: UrlWriteOptions = {}): Record<string, UrlStateSignal<unknown>> {
+/** The cells of a search, made when they are first asked for. It brings the code that reads the address. */
+function fromSearch(search: DefinedSearch, options: UrlWriteOptions = {}): Record<string, UrlStateSignal<unknown>> {
   const made = new Map<string, [cell: UrlStateSignal<unknown>, sync: () => void]>()
   const store = connected(() => {
     for (const [, sync] of made.values()) sync()
   })
+  const code = search._defineSearch
   let raw: Readonly<Record<string, string>> | undefined
   let view: Record<string, unknown> | null = null
   /** The whole search, validated once per change. A refused one keeps the last valid. */
@@ -296,11 +303,11 @@ function fromSchema(schema: SearchSchema | SearchReader, options: UrlWriteOption
     const now = store().all()
     if (now !== raw) {
       raw = now
-      view = _readSearch(schema, now) ?? view
+      view = code.parse(search, now) ?? view
     }
     if (!view) {
       throw new Error(
-        '[Pyreon] url-state: the `search` schema accepts neither this address nor one without parameters. Give every key a default, or make it optional.',
+        '[Pyreon] url-state: the `search` accepts neither this address nor one without parameters. Give every key a default, or make it optional.',
       )
     }
 
@@ -312,9 +319,9 @@ function fromSchema(schema: SearchSchema | SearchReader, options: UrlWriteOption
       const { [key]: _, ...rest } = store().all()
       const [value] = values
 
-      return _readSearch(schema, value === undefined ? rest : { ...rest, [key]: value })?.[key]
+      return code.parse(search, value === undefined ? rest : { ...rest, [key]: value })?.[key]
     }
-    const text = (value: unknown): string | null => _searchText({ value })
+    const text = (value: unknown): string | null => code.print({ value })
     const fallback = (): unknown => readBack([])
 
     return {
