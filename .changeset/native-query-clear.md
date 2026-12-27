@@ -15,4 +15,6 @@ As on the web, a query that was on screen is out of reach for `invalidateQueries
 
 Before, the native build reported `clear()` as not supported.
 
+`fetchNextPage()` of a `useInfiniteQuery` that has no page yet loads the first one on iOS and Android, as on the web. Until now it did nothing, for example after the first page had failed.
+
 Upgrade: none
