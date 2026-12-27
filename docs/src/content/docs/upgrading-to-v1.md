@@ -2496,11 +2496,11 @@ It changes only what the types prove. A name that your own file exports stays to
 **By hand**, listed by the codemod with file and line (`pyreon upgrade` ends with exit code 2 then):
 
 - a value without a type (`any`, an untyped JavaScript file);
-- an object that is built in one place and handed over in another: rename the option where the object is built;
+- an object that is built in one place and handed over in others: it is listed once, where the option is declared, with the number of places that hand it over. Rename it there. An object whose type comes from another package is listed where it is handed over;
 - a comparison with `null` that an `error()` can reach through a variable, a function or a `computed`: it is `undefined` now. The list is by type, so it can name a comparison that needs no change. `== null` is right for both;
 - a name in a string, such as `splitProps(props, ['timeout'])`;
 - the names in the mock of a module, in `declare module`, and a function that is handed on (`const later = useIdle`);
-- a result that goes into a type of your own with the old name, such as `<SaveBar form={form} />` where `SaveBar` takes `{ isSubmitting?: () => boolean }`: change that type and what reads it. TypeScript reports nothing there when the member is optional, so an optional member with an old name is also listed where the type is declared, when a result that the project uses fits the type;
+- a result that goes into a type of your own with the old name, such as `<SaveBar form={form} />` where `SaveBar` takes `{ isSubmitting?: () => boolean }`: change that type and what reads it. It is listed once, at the member of that type. TypeScript reports nothing there when the member is optional, so an optional member with an old name is also listed when a result that the project uses fits the type;
 - an import that TypeScript does not find, because what comes from it has no type.
 
 And two that the codemod does not see:

@@ -108,8 +108,7 @@ export const j = h(Loose, { timeout: 5 })
     expect(code).toContain('{ keyFn: 1 })')
     expect(code).toContain('h(Loose, { keyFn: key })')
     expect(byHand.filter((line) => !line.includes('is not found'))).toEqual([
-      'src/App.tsx:11: `ready` has `keyFn`, which is `by` where it goes: rename it where the object is built',
-      'src/App.tsx:12: `ready` has `keyFn`, which is `by` where it goes: rename it where the object is built',
+      'src/App.tsx:7: `keyFn` of `ready` is `by` where it goes: rename it here, and what else reads it. Seen in 2 places: src/App.tsx:11, src/App.tsx:12',
       'src/App.tsx:13: `keyFn` is `by` now, if this object holds the props of `TransitionGroup`',
       'src/App.tsx:16: `keyFn` of a value without a type: if it comes from @pyreon/vue-compat, it is `by` now',
     ])
@@ -592,7 +591,49 @@ export const a = createHttp(options)
 export const b = createHttp({ baseUrl: '/', ...options })
 `)
     expect(code).toContain('const options = { timeout: 5000 }')
-    expect(byHand).toEqual([3, 4].map((line) => `src/App.tsx:${line}: \`options\` has \`timeout\`, which is \`timeoutMs\` where it goes: rename it where the object is built`))
+    expect(byHand).toEqual(['src/App.tsx:2: `timeout` of `options` is `timeoutMs` where it goes: rename it here, and what else reads it. Seen in 2 places: src/App.tsx:3, src/App.tsx:4'])
+  })
+
+  describe('an object of the project that many places hand over is listed once, where its member is declared', () => {
+    const calls = (what: string, count: number): string =>
+      `import { createHttp } from '@pyreon/http'\nimport { calm, late, make, options, via } from '../../api/src/http'\nconst http = createHttp()\n${Array.from({ length: count }, (_, i) => `export const c${i} = http.get('/${i}', ${what})\n`).join('')}export { calm, late, make, options, via }\n`
+    const API = `export interface CallOptions { timeout?: number }
+export function via(slow: boolean): { timeout?: number | false } { return slow ? { timeout: 9 } : {} }
+export const late = (n: number) => ({ timeout: n })
+export const calm = (): CallOptions => ({ timeout: 90 })
+export const make = { options: (n: number) => ({ timeout: n }) }
+export const options = { http: { timeout: 1 } }
+`
+    const project = (files: Readonly<Record<string, string>>): string[] => migrateProject({ 'api/src/http.ts': API, ...files }).byHand
+
+    it('with the number of places, and the first three', () => {
+      expect(project({ 'venues/src/b.ts': calls('{ ...via(true) }', 4), 'venues/src/a.ts': calls('{ headers: {}, ...via(false) }', 1) })).toEqual([
+        'api/src/http.ts:2: `timeout` of `via()` is `timeoutMs` where it goes: rename it here, and what else reads it. Seen in 5 places: venues/src/a.ts:4, venues/src/b.ts:4, venues/src/b.ts:5 …',
+      ])
+    })
+
+    it.each([
+      ['late(5)', 3, 'late()'],
+      ['calm()', 1, 'CallOptions'],
+      ['make.options(5)', 5, 'options()'],
+      ['options.http', 6, 'http'],
+      ['{ ...{ ...late(5), headers: {} } }', 3, 'late()'],
+    ])('by the name the project gives it: %s', (what, line, owner) => {
+      expect(project({ 'venues/src/a.ts': calls(what, 2) })).toEqual([
+        `api/src/http.ts:${line}: \`timeout\` of \`${owner}\` is \`timeoutMs\` where it goes: rename it here, and what else reads it. Seen in 2 places: venues/src/a.ts:4, venues/src/a.ts:5`,
+      ])
+    })
+
+    it('without a name when the project gives none', () => {
+      const { byHand } = migrateOne(`import { createHttp } from '@pyreon/http'\nconst run = <T,>(make: () => T): T => make()\nexport const a = createHttp(run(() => ({ timeout: 5 })))\n`)
+      expect(byHand).toEqual(['src/App.tsx:3: `timeout` is `timeoutMs` where it goes: rename it here, and what else reads it. Seen in src/App.tsx:3'])
+    })
+  })
+
+  it('an object with a type of another package is listed at each place: the project cannot rename it there', () => {
+    const { byHand } = migrateOne(`import { createHttp } from '@pyreon/http'\nimport { run } from '@tanstack/query'\nconst got = run({ isPending: true })\nexport const a = createHttp(got)\nexport const b = createHttp({ ...got })\nconst both: typeof got & { timeout?: 5 } = got\nexport const c = createHttp(both)\n`)
+    const listed = (line: number, name: string): string => `src/App.tsx:${line}: \`${name}\` has \`timeout\`, which is \`timeoutMs\` where it goes: rename it where the object is built`
+    expect(byHand).toEqual([listed(4, 'got'), listed(5, 'got'), listed(7, 'both')])
   })
 
   it('`null` next to a value without a type names the packages it can come from', () => {
@@ -699,6 +740,15 @@ function listed(source: string): number[] {
   return [...new Set(byHand.map((place) => Number(place.split(':')[1])))]
 }
 
+/** The lines where the codemod saw a renamed name go: the ones a place names, or its own. */
+function seen(source: string): number[] {
+  const { code, byHand } = migrateOne(source)
+  expect(code).toBe(source)
+  const lines = byHand.flatMap((place) => [...(place.split('Seen in ')[1] ?? place).matchAll(/src\/App\.tsx:(\d+)/g)].map((m) => Number(m[1])))
+
+  return [...new Set(lines)].sort((a, b) => a - b)
+}
+
 describe('one-name-per-concept: `null` that came another way', () => {
   it('a computed, a function, a field, a parameter, a list: every comparison is listed', () => {
     const source = `import { useQuery } from '@pyreon/query'
@@ -779,7 +829,7 @@ export { f }
 
   it('an object that is built elsewhere says the factor too', () => {
     const { byHand } = migrateOne(`import { rateLimitMiddleware } from '@pyreon/zero'\nconst options = { window: 900 }\nexport const a = rateLimitMiddleware(options)\n`)
-    expect(byHand).toEqual(['src/App.tsx:3: `options` has `window`, which is `windowMs` where it goes (was seconds, is milliseconds: multiply by 1000): rename it where the object is built'])
+    expect(byHand).toEqual(['src/App.tsx:2: `window` of `options` is `windowMs` where it goes (was seconds, is milliseconds: multiply by 1000): rename it here, and what else reads it. Seen in src/App.tsx:3'])
   })
 })
 
@@ -848,14 +898,19 @@ const many = [form]
     ['a list', `export const a: Loose[] = [form]\nexport const b: Loose[] = many\n`, [5, 6]],
     ['a type that takes any name', `export const a: Record<string, unknown> = form\n`, [2, 5]],
   ])('is listed: %s', (_what, source, lines) => {
-    expect(listed(HEAD + source)).toEqual(lines)
+    expect(seen(HEAD + source)).toEqual(lines)
   })
 
   it('says what to do', () => {
     expect(migrateOne(`${HEAD}export const a: Loose = form\nexport const b: Record<string, unknown> = form\n`).byHand).toEqual([
-      'src/App.tsx:5: `form` goes where the type of this project says `isSubmitting`: it is `pending` now, so change that type and what reads it',
+      'src/App.tsx:2: `isSubmitting` of `Loose` is `pending` now in what goes into it: rename it here, and what reads it. Seen in src/App.tsx:5',
       'src/App.tsx:6: `form` goes where any name is allowed: look at what reads it there for `isSubmitting`, which is `pending` now, `submitError`, which is `error` now',
     ])
+  })
+
+  it('a type that declares no member itself is listed at each place', () => {
+    const { byHand } = migrateOne(`import { useFetch } from '@pyreon/hooks'\nconst got = useFetch('/x')\nexport const a: Partial<Record<'isPending', unknown>> = got\n`)
+    expect(byHand).toEqual(['src/App.tsx:3: `got` goes where the type says `isPending`: it is `pending` now, so change that type and what reads it'])
   })
 
   it.each([
@@ -971,7 +1026,7 @@ console.log('timeout', 5)
 
   it('a value that is a result, or an object of the app with the old name', () => {
     expect(
-      listed(`import { useFetch } from '@pyreon/hooks'
+      seen(`import { useFetch } from '@pyreon/hooks'
 const mine = { isPending: () => true }
 export const a = (Math.random() > 0.5 ? mine : useFetch('/x')).isPending()
 `),
