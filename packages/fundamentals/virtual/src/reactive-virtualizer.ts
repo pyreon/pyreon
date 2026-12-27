@@ -23,10 +23,11 @@ export interface ReactiveVirtualizer<TScrollElement extends Element | Window, TI
  * scroll rect stayed 0×0 and the list rendered zero rows while `totalSize` was still right. `_willUpdate` skips an
  * unchanged element, so nothing ever retried. Re-attach once the element is in the document.
  */
-const needsAttach = (inst: { options: { getScrollElement: () => Element | Window | null } }): boolean => {
-  const el = inst.options.getScrollElement()
-  return el !== null && 'isConnected' in el && !(el as Element).isConnected
-}
+const isDetached = (el: Element | Window): boolean => 'isConnected' in el && !el.isConnected
+
+/** A plain variable that a `ref` has not written yet is `undefined`, whatever the type says. */
+const scrollElementOf = (inst: { options: { getScrollElement: () => Element | Window | null } }): Element | Window | null =>
+  inst.options.getScrollElement() ?? null
 
 /**
  * Where a `loadMore()` value plugs in. The loader is attached on the first value seen (its code comes with the value,
@@ -146,23 +147,35 @@ export function createReactiveVirtualizer<
   let mountCleanup: (() => void) | undefined
   let unmounted = false
 
-  const reattachWhenConnected = (inst: Virtualizer<TScrollElement, TItemElement>, frames: number): void => {
+  /**
+   * Attaches once the scroll element is there AND in the document: asked on the microtask after mount (the common
+   * case), then frame by frame for a bounded time. Only an element that has not come by then is reported.
+   * `stale`: the list was attached to a detached element at mount, so it has to attach again.
+   */
+  const attachWhenReady = (inst: Virtualizer<TScrollElement, TItemElement>, frames: number, stale: boolean): void => {
     if (unmounted) return
-    if (needsAttach(inst)) {
+    const el = scrollElementOf(inst)
+    if (el === null || isDetached(el)) {
       if (frames <= 0) {
         if (process.env.NODE_ENV !== 'production') {
           console.warn(
-            `[Pyreon] ${hook}: the scroll element is still detached from the document after mount, so the list renders ZERO rows. ` +
-              'Insert the scroll container into the document (or return it from getScrollElement only once it is).',
+            el === null
+              ? `[Pyreon] ${hook}: getScrollElement() returned null after mount, so the list renders ZERO rows. ` +
+                  'Return the scroll container — e.g. a ref wired with `ref={...}` on the element, or a signal the ref writes — ' +
+                  'and make sure it is mounted by the time this component is.'
+              : `[Pyreon] ${hook}: the scroll element is still detached from the document after mount, so the list renders ZERO rows. ` +
+                  'Insert the scroll container into the document (or return it from getScrollElement only once it is).',
           )
         }
 
         return
       }
-      requestAnimationFrame(() => reattachWhenConnected(inst, frames - 1))
+      requestAnimationFrame(() => attachWhenReady(inst, frames - 1, stale))
       return
     }
-    // Connected: drop the observers attached against the inert document and attach them for real.
+    // A signal that a `ref` writes re-runs the options effect, which has attached the element already.
+    if (!stale && inst.scrollElement === el) return
+    // Drop the observers attached against the inert document and attach them for real.
     // (`_didMount`'s disposer IS TanStack's `cleanup()`, which is otherwise private.)
     mountCleanup?.()
     inst._willUpdate()
@@ -174,17 +187,10 @@ export function createReactiveVirtualizer<
     mountCleanup = inst._didMount()
     inst._willUpdate()
     emit()
-    if (process.env.NODE_ENV !== 'production' && !inst.options.getScrollElement()) {
-      console.warn(
-        `[Pyreon] ${hook}: getScrollElement() returned null after mount, so the list renders ZERO rows. ` +
-          'Return the scroll container — e.g. a ref wired with `ref={...}` on the element, or a signal the ref writes — ' +
-          'and make sure it is mounted by the time this component is.',
-      )
-    }
-    // Attached against a detached element → retry on the microtask (the common case: inserted right after mount), then
-    // frame by frame for a bounded time.
-    if (needsAttach(inst)) {
-      queueMicrotask(() => reattachWhenConnected(inst, 60))
+    // A `ref` of a parent runs after this hook, so an element that is missing now is not missing for good.
+    const el = scrollElementOf(inst)
+    if (el === null || isDetached(el)) {
+      queueMicrotask(() => attachWhenReady(inst, 60, el !== null))
     }
     more.mount()
 
