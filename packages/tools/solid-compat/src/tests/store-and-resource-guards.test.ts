@@ -229,17 +229,27 @@ describe('a store-wrapped ARRAY behaves like an array', () => {
   })
 })
 
-describe('an object of a store that is held after it left', () => {
-  test('keeps its keys and values, as in Solid', () => {
-    const [store, setStore] = createStore<{ user: { name: string } | null }>({
-      user: { name: 'a' },
-    })
-    const held = store.user as { name: string }
+describe('a list and an object that are held after they left', () => {
+  test('are empty while nothing is at their key, and have what comes there next', () => {
+    type State = { user?: { name: string; tags: string[] } | null; items?: number[] | string }
+    const [store, setStore] = createStore<State>({ user: { name: 'a', tags: ['x'] }, items: [1] })
+    const { user, items } = store as { user: { name: string; tags: string[] }; items: number[] }
+    const { tags } = user
 
-    setStore('user', null)
-    expect('name' in held).toBe(true)
-    expect(Object.keys(held)).toEqual(['name'])
-    expect(held.name).toBe('a')
+    setStore({ user: null, items: undefined })
+    expect([Object.keys(user), user.name, tags.length, items.length]).toEqual([[], undefined, 0, 0])
+    setStore('items', 'text')
+    expect([[...items], store.items]).toEqual([[], 'text'])
+
+    setStore({ user: { name: 'b', tags: ['y', 'z'] }, items: [2, 3] })
+    expect([user.name, [...tags], [...items]]).toEqual(['b', ['y', 'z'], [2, 3]])
+  })
+
+  test('a list where an object was is a new one', () => {
+    const [store, setStore] = createStore<{ data: unknown }>({ data: { name: 'a' } })
+    const held = store.data as object
+    setStore('data', () => [1])
+    expect([Array.isArray(store.data), Object.keys(held)]).toEqual([true, []])
   })
 })
 
