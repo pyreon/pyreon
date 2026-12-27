@@ -11,7 +11,7 @@ interface Package {
 }
 
 /** A `package.json`. One that is not there says nothing, and neither does one that is no JSON: a template has `{{name}}` in it. */
-function manifestAt(path: string): Partial<Package> {
+export function manifestAt(path: string): Partial<Package> {
   if (!existsSync(path)) return {}
   try {
     return JSON.parse(readFileSync(path, 'utf8')) as Partial<Package>

@@ -51,7 +51,7 @@ From 1.0 on, a breaking change to a Stable package ships only in a major release
 
 The codemods run when `pyreon upgrade` raises the versions, and `one-name-per-concept` reads the types of the version you come from. If you raised the versions by hand, or installed first, go back one step. Your source files need no change for that.
 
-1. Take `package.json` and the lockfile from the commit before you raised them, for example `git checkout <commit> -- package.json bun.lock`. In a workspace, take the `package.json` of each package.
+1. Take `package.json` and the lockfile from the commit before you raised them, for example `git checkout <commit> -- package.json bun.lock`. In a workspace, take the `package.json` of each package, and the file with your version catalog if you have one (`pnpm-workspace.yaml` with pnpm, the `package.json` in the root with Bun).
 2. Install, so that the old packages are in `node_modules`.
 3. Run the upgrade from the new CLI, and name the version:
 
@@ -2350,7 +2350,7 @@ npx @pyreon/cli@latest upgrade --to {{@version:0.60}} --exact --write  # apply
 npm update                                                   # or bun install / pnpm install / yarn install
 ```
 
-The command lists with file and line what it leaves to you, and ends with exit code 2 then. In a workspace, run it in each package that it names: it ends with exit code 1 until all of them are raised. If your versions are at 0.60 already, see [The versions are raised already](#the-versions-are-raised-already).
+The command lists with file and line what it leaves to you, and ends with exit code 2 then. In a workspace with a version catalog, run it once, in the root. In any other workspace, run it in each package that it names: it ends with exit code 1 until all of them are raised. If your versions are at 0.60 already, see [The versions are raised already](#the-versions-are-raised-already).
 
 After that, run the type checker. It finds most of the places that you change by hand. The table names the rest: the first groups concern most apps, the last ones only apps that use the package.
 

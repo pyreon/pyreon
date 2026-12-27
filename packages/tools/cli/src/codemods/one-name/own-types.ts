@@ -11,22 +11,35 @@ export type OwnMember = ts.PropertySignature | ts.MethodSignature | ts.PropertyD
  */
 export class OwnTypes {
   private readonly members: OwnMember[] = []
-  private readonly results = new Set<ts.Type>()
+  /** The types of values, for each package that has them. */
+  private readonly results = new Map<string, Set<ts.Type>>()
 
-  constructor(private readonly ts: TS, private readonly checker: ts.TypeChecker, private readonly words: { has: (word: string) => boolean }) {}
+  constructor(
+    private readonly ts: TS,
+    private readonly checker: ts.TypeChecker,
+    private readonly words: { has: (word: string) => boolean },
+    private readonly packageOf: (fileName: string) => string,
+  ) {}
 
   /** Find the members, then the types of all values that could go into one of them. */
   watch(files: readonly ts.SourceFile[]): void {
     for (const sf of files) this.walk(sf, (n) => this.addMember(n))
-    if (this.members.length > 0) for (const sf of files) this.walk(sf, (n) => this.addResult(n))
+    if (this.members.length === 0) return
+    for (const sf of files) {
+      const name = this.packageOf(sf.fileName)
+      const results = this.results.get(name) ?? new Set()
+      this.results.set(name, results)
+      this.walk(sf, (n) => this.addResult(n, results))
+    }
   }
 
-  /** Each member with the results that fit its type. */
-  fitting(): { member: OwnMember; name: string; types: ts.Type[] }[] {
+  /** Each member with the results that fit its type, from the packages that can run together with the one of the member. */
+  fitting(among: (fileName: string) => ReadonlySet<string>): { member: OwnMember; name: string; types: ts.Type[] }[] {
     return this.members.map((member) => {
       const own = this.checker.getTypeAtLocation(member.parent)
+      const results = new Set([...among(member.getSourceFile().fileName)].flatMap((name) => [...(this.results.get(name) ?? [])]))
 
-      return { member, name: textOf(this.ts, member.name)!, types: [...this.results].filter((r) => this.fits(r, own)) }
+      return { member, name: textOf(this.ts, member.name)!, types: [...results].filter((r) => this.fits(r, own)) }
     })
   }
 
@@ -45,12 +58,12 @@ export class OwnTypes {
     if (n.questionToken !== undefined && name !== undefined && this.words.has(name)) this.members.push(n)
   }
 
-  private addResult(n: ts.Node): void {
+  private addResult(n: ts.Node, results: Set<ts.Type>): void {
     const { ts } = this
     const isNamed = ts.isVariableDeclaration(n) || ts.isParameter(n) || ts.isBindingElement(n)
     if (!isNamed && !ts.isCallExpression(n) && !ts.isPropertyAccessExpression(n)) return
     const type = this.checker.getNonNullableType(this.checker.getTypeAtLocation(n))
-    for (const part of type.isUnion() ? type.types : [type]) if ((part.flags & (ts.TypeFlags.Object | ts.TypeFlags.Intersection)) !== 0) this.results.add(part)
+    for (const part of type.isUnion() ? type.types : [type]) if ((part.flags & (ts.TypeFlags.Object | ts.TypeFlags.Intersection)) !== 0) results.add(part)
   }
 
   /** The parameters of a generic type are not known here, so there only the names have to fit. */

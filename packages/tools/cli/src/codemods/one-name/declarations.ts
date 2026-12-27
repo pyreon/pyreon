@@ -1,6 +1,6 @@
-import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type ts from 'typescript'
+import { manifestAt } from './installed'
 import type { NameChange } from './names'
 
 type TS = typeof ts
@@ -50,9 +50,7 @@ export class Declarations {
     const dir = dirname(fileName)
     const known = this.packageNames.get(dir)
     if (known !== undefined) return known
-    const manifest = join(dir, 'package.json')
-    let name = ''
-    if (existsSync(manifest)) name = (JSON.parse(readFileSync(manifest, 'utf8')) as { name?: string }).name ?? ''
+    let name = manifestAt(join(dir, 'package.json')).name ?? ''
     // A `package.json` without a name (`{ "type": "module" }`) belongs to the package above it.
     if (name === '' && dirname(dir) !== dir) name = this.packageOf(dir)
     this.packageNames.set(dir, name)
