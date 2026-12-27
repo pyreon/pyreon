@@ -40,6 +40,23 @@ describe('one-name-per-concept: a value that can travel, in a workspace', () => 
     ).toEqual(['apps/web', 'packages/forms', 'packages/text'])
   })
 
+  it('a package whose types are not built yet is known by its name', () => {
+    const name = (folder: string): string => (folder === 'packages/text' ? 'text' : `@acme/${folder.split('/')[1]}`)
+    expect(
+      listedIn(
+        {
+          'packages/data': DATA,
+          'packages/ui': COMPARES,
+          'packages/text': COMPARES,
+          'packages/alone': COMPARES,
+          'apps/web': `import '@acme/data'\nexport { isNone } from '@acme/ui/is-none'\nexport { isNone as same } from 'text/is-none'\n`,
+        },
+        name,
+      ),
+      // The app has a line of its own for each import that is not found.
+    ).toEqual(['apps/web', 'apps/web', 'apps/web', 'packages/text', 'packages/ui'])
+  })
+
   it('packages that import each other in a circle', () => {
     expect(
       listedIn({

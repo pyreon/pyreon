@@ -35,8 +35,17 @@ export class Together {
   }
 }
 
+/** The packages a file imports from: by name, for one whose types are not built yet, and by the file a path leads to. */
 function importedBy(ts: TS, checker: ts.TypeChecker, sf: ts.SourceFile, packageOf: (fileName: string) => string): string[] {
-  return specifiersOf(ts, sf).flatMap((s) => (checker.getSymbolAtLocation(s)?.declarations ?? []).map((d) => packageOf(d.getSourceFile().fileName)))
+  return specifiersOf(ts, sf).flatMap((s) => [
+    namedIn(s.text),
+    ...(checker.getSymbolAtLocation(s)?.declarations ?? []).map((d) => packageOf(d.getSourceFile().fileName)),
+  ])
+}
+
+/** `@acme/ui/button` is of `@acme/ui`, `ui/button` of `ui`. */
+function namedIn(specifier: string): string {
+  return specifier.split('/', specifier.startsWith('@') ? 2 : 1).join('/')
 }
 
 /** A package and all that comes with it, as far as it is code of the project. */
