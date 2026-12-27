@@ -176,11 +176,11 @@ Our native output is still marked experimental. In 0.61 `effect()` has the same 
 
 All of this takes some code. The small production builds from the post about 0.60, gzipped:
 
-| | 0.60.1 | 0.61.0 |
+| | 0.60.1 | 0.61.1 |
 | --- | ---: | ---: |
 | an app that mounts | 16,447 B | 16,637 B |
 | an app that hydrates | 22,930 B | 23,897 B |
-| a small Zero app, what its first page loads | 37,720 B | 38,016 B |
+| a small Zero app, what its first page loads | 37,720 B | 38,015 B |
 | a counter in React mode | 24,733 B | 24,957 B |
 
 Hydration does more than before, so an app that hydrates grows most, by 4%. Everything else we measured grows by about 1%, the other compat layers and the table app of our [benchmark](https://pyreon.dev/docs/benchmarks) included. There are no new speed numbers: we have not run the comparison with other frameworks again since 0.60.
@@ -188,8 +188,8 @@ Hydration does more than before, so an app that hydrates grows most, by 4%. Ever
 ## How to upgrade
 
 ```bash
-npx @pyreon/cli@latest upgrade --to 0.61.0 --exact          # shows the plan
-npx @pyreon/cli@latest upgrade --to 0.61.0 --exact --write  # does it
+npx @pyreon/cli@latest upgrade --to 0.61.1 --exact          # shows the plan
+npx @pyreon/cli@latest upgrade --to 0.61.1 --exact --write  # does it
 npm update                                                  # or bun install, pnpm install, yarn install
 ```
 
