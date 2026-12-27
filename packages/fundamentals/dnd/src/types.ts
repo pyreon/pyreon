@@ -225,7 +225,10 @@ export interface SortableMessages {
   moved: (a: SortableAnnouncement) => string
   /** An item was dropped; `crossList` when it arrived from another list in the same `groupId`. */
   dropped: (a: SortableAnnouncement & { crossList: boolean }) => string
-  /** A keyboard reorder was cancelled with Escape; `position` is where it returned to. */
+  /**
+   * A keyboard reorder was cancelled: with Escape, because the focus left the item, or because a
+   * drag started. `position` is where it returned to.
+   */
   cancelled: (a: SortableAnnouncement) => string
 }
 
