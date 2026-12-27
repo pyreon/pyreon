@@ -1,7 +1,7 @@
 /** `controlled()`: cells of the page own parts of the table's state. */
 import { For, h } from '@pyreon/core'
 import { effect, type Signal, signal } from '@pyreon/reactivity'
-import { createRouter, setActiveRouter } from '@pyreon/router'
+import { createRouter, defineSearch, setActiveRouter } from '@pyreon/router'
 import { mount } from '@pyreon/runtime-dom'
 import { useUrlState } from '@pyreon/url-state'
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
@@ -185,12 +185,12 @@ it.each(['-', ',', '-,,-'])('a sorting text without a column sorts nothing: %s',
 })
 
 describe('with URL cells', () => {
-  const search = (raw: Record<string, string>) => {
+  const search = defineSearch((raw) => {
     const sort = raw.sort ?? '-total'
     if (!['total', '-total', 'customer', '-customer'].includes(sort)) throw Object.assign(new Error('sort'), { issues: [{ path: ['sort'] }] })
 
     return { q: raw.q ?? '', sort: sort as 'total' | '-total' | 'customer' | '-customer', page: Number(raw.page ?? 1), picked: raw.picked?.split(',') ?? [] }
-  }
+  })
   const list = () => {
     const { q, sort, page, picked } = useUrlState(search, { resets: ['page'], replace: false })
 

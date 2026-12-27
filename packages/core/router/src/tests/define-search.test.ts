@@ -153,7 +153,7 @@ describe('defineSearch', () => {
 })
 
 describe('a `search` that is not made by it', () => {
-  // @ts-expect-error -- the type names the function: "Property '_defineSearch' is missing"
+  // @ts-expect-error -- the type names the function: `_defineSearch` is missing
   const page: RouteRecord = { path: '/list', component: Page, search: paged }
   // @ts-expect-error -- the same for a function
   const byFunction: RouteRecord = { path: '/list', component: Page, search: team }

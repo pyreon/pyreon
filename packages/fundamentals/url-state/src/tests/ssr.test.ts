@@ -7,14 +7,14 @@ import { computed, effectScope, isClient } from '@pyreon/reactivity'
 import { createRouter, RouterProvider } from '@pyreon/router'
 import { renderToString, runWithRequestContext } from '@pyreon/runtime-server'
 import { describe, expect, it, vi } from 'vitest'
-import { useUrlState } from '../index'
+import { defineSearch, useUrlState } from '../index'
 
-const search = (raw: Record<string, string>) => {
+const search = defineSearch((raw) => {
   const page = Number(raw.page ?? 1)
   if (!Number.isInteger(page) || page < 1) throw Object.assign(new Error('page'), { issues: [{ path: ['page'] }] })
 
   return { page, q: raw.q ?? '' }
-}
+})
 
 /** Render `Page` as the server does for one request. */
 const request = (url: string, Page: ComponentFn): Promise<string> =>

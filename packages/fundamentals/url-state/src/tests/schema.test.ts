@@ -1,7 +1,7 @@
-/** `useUrlState(search)`: the cells of the schema that validates a route's address. */
+/** `useUrlState(search)`: the cells of what `defineSearch` made of a schema or a function. */
 import { s } from '@pyreon/validate'
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
-import { useUrlState } from '../index'
+import { defineSearch, useUrlState } from '../index'
 import { ownScope, tick } from './helpers'
 
 ownScope()
@@ -15,12 +15,13 @@ const pop = (path: string) => {
 beforeEach(() => at('/'))
 afterEach(() => vi.restoreAllMocks())
 
-const search = s.object({
+const schema = s.object({
   q: s.string().max(5).default(''),
   status: s.enum(['all', 'open', 'paid']).default('all'),
   page: s.coerce.number().int().min(1).default(1),
   ref: s.string().optional(),
 })
+const search = defineSearch(schema)
 
 describe('reading', () => {
   it('gives every key the type and the value the schema gives', () => {
@@ -44,7 +45,7 @@ describe('reading', () => {
 
   it('takes a function too', () => {
     at('/?n=4')
-    const { n } = useUrlState((raw) => ({ n: Number(raw.n ?? 0) }))
+    const { n } = useUrlState(defineSearch((raw) => ({ n: Number(raw.n ?? 0) })))
     expect(n()).toBe(4)
     n.set(5)
     expect(n()).toBe(5)
@@ -52,7 +53,7 @@ describe('reading', () => {
 
   it('validates once per change, however many cells there are', () => {
     const validate = vi.fn((raw: Record<string, string>) => ({ a: raw.a ?? '', b: raw.b ?? '', c: raw.c ?? '' }))
-    const { a, b, c } = useUrlState(validate)
+    const { a, b, c } = useUrlState(defineSearch(validate))
     expect([a(), b(), c()]).toEqual(['', '', ''])
     expect(validate).toHaveBeenCalledTimes(1)
     pop('/?a=1&b=2&c=3')
@@ -61,13 +62,13 @@ describe('reading', () => {
   })
 
   it('an address the schema refuses altogether: the last valid search stays, and there has to be one', () => {
-    const strict = s.object({ id: s.coerce.number() })
+    const strict = defineSearch(s.object({ id: s.coerce.number() }))
     at('/?id=4')
     const { id } = useUrlState(strict)
     pop('/?id=x')
     pop('/')
     expect(id()).toBe(4)
-    expect(() => useUrlState(strict)).toThrow('[Pyreon] url-state: the `search` schema accepts neither this address nor one without parameters.')
+    expect(() => useUrlState(strict)).toThrow('[Pyreon] url-state: the `search` accepts neither this address nor one without parameters.')
   })
 
   it('a rule over several keys can change a cell nobody wrote', () => {
@@ -78,7 +79,7 @@ describe('reading', () => {
       return { min, max }
     }
     at('/?min=5&max=7')
-    const { min, max } = useUrlState(range)
+    const { min, max } = useUrlState(defineSearch(range))
     max.set(3)
     expect([min(), max()]).toEqual([0, 3])
     max.set(6)
@@ -94,10 +95,12 @@ it('gives the same cell for a key every time', () => {
 describe('writing', () => {
   it('what is left out depends on what the address says besides', async () => {
     at('/?view=grid')
-    const { size } = useUrlState((raw: Record<string, string>) => ({
-      view: raw.view ?? 'list',
-      size: Number(raw.size ?? (raw.view === 'grid' ? 12 : 10)),
-    }))
+    const { size } = useUrlState(
+      defineSearch((raw) => ({
+        view: raw.view ?? 'list',
+        size: Number(raw.size ?? (raw.view === 'grid' ? 12 : 10)),
+      })),
+    )
     size.set(10)
     await tick()
     expect(location.search).toBe('?view=grid&size=10')
@@ -143,7 +146,7 @@ describe('writing', () => {
       from: new Date(raw.from ?? 0),
       range: JSON.parse(raw.range ?? '{"min":0}') as { min: number },
     })
-    const { tags, from, range } = useUrlState(rich)
+    const { tags, from, range } = useUrlState(defineSearch(rich))
     tags.set(['a', 'b'])
     from.set(new Date(5))
     range.set({ min: 2 })
@@ -172,4 +175,41 @@ describe('writing', () => {
 it('the cells can pass through an `await`', async () => {
   const cells = await Promise.resolve(useUrlState(search))
   expect(cells.page()).toBe(1)
+})
+
+describe('what is no search', () => {
+  /** What a JavaScript caller can write. */
+  const untyped = useUrlState as (what: unknown) => Record<string, () => unknown>
+  const check = (raw: Record<string, string>) => ({ q: raw.q ?? '' })
+
+  it('a plain schema or function is a type error, and in development one that names the fix', () => {
+    const fix = "Write `const search = defineSearch(…)` around it and `useUrlState(search)`, with `defineSearch` from '@pyreon/router', or from '@pyreon/url-state' in an app without a router."
+    // @ts-expect-error -- not without `defineSearch`
+    expect(() => useUrlState(schema)).toThrow(fix)
+    // @ts-expect-error -- not without `defineSearch`
+    expect(() => useUrlState(check)).toThrow(fix)
+    const literal = { '~standard': { version: 1, vendor: 'x', validate: (value: unknown) => ({ value }) } } as const
+    // @ts-expect-error -- a schema written by hand is no object of defaults
+    expect(() => useUrlState(literal)).toThrow(fix)
+  })
+
+  it('an object of defaults stays one, whatever its keys are called', () => {
+    at('/?_defineSearch=2&~standard=x&DEFINE_SEARCH=true')
+    const cells = untyped({ _defineSearch: 1, '~standard': 'none', DEFINE_SEARCH: false, defineSearch: 'a', read: 'b' })
+    expect(Object.fromEntries(Object.entries(cells).map(([key, cell]) => [key, cell()]))).toEqual({
+      _defineSearch: 2,
+      '~standard': 'x',
+      DEFINE_SEARCH: true,
+      defineSearch: 'a',
+      read: 'b',
+    })
+  })
+})
+
+it('`defineSearch` around what it made changes nothing', () => {
+  at('/?q=much-too-long&page=2')
+  const again = defineSearch(search)
+  expectTypeOf(again).toEqualTypeOf<typeof search>()
+  const { q, page } = useUrlState(again)
+  expect([q(), page()]).toEqual(['', 2])
 })

@@ -7,6 +7,7 @@ import {
   _checkSearch,
   _readSearch,
   _requiredSearchKeys,
+  _searchOf,
   _searchText,
   type InferSearch,
   type SearchReader,
@@ -88,11 +89,10 @@ const code: Omit<SearchCode, 'load'> = {
   },
 }
 
-/** `schema` as a Standard Schema of the router's own. */
-const standardOf = (validate: (raw: Record<string, string>) => unknown): RouteSearch['~standard'] => ({
-  version: 1,
-  vendor: 'pyreon',
-  validate: validate as (value: unknown) => unknown,
+/** The `search` of a route: what every `defineSearch` makes, and what only a route asks. */
+const routeSearch = (validate: (raw: Record<string, string>) => unknown, own: SearchCode): RouteSearch => ({
+  ..._searchOf(validate),
+  _defineSearch: own,
 })
 
 /**
@@ -125,7 +125,7 @@ export function defineSearch<S extends SearchSchema | SearchReader>(schema: S): 
       `${schema === undefined ? '`undefined`' : 'a value that is neither a schema nor a function'}. Look at the name in the import.`
   }
 
-  return { '~standard': standardOf((raw) => _checkSearch(schema, raw)), _defineSearch: own } as RouteSearch<InferSearch<S>>
+  return routeSearch((raw) => _checkSearch(schema, raw), own) as RouteSearch<InferSearch<S>>
 }
 
 const refuse = (): { issues: object[] } => ({ issues: [{}] })
@@ -150,7 +150,7 @@ export function _exportedSearch(exported: unknown, file?: string | false): Route
         ? `[Pyreon Router] ${where} exports a plain schema or function as \`search\`, so its page is never found: ${write}.`
         : '[Pyreon Router] `defineSearch` did not make this `search`.'
 
-    return { '~standard': standardOf(refuse), _defineSearch: { ...code, load: null, problem } }
+    return routeSearch(refuse, { ...code, load: null, problem })
   }
   if (process.env.NODE_ENV !== 'production') {
     console.warn(
@@ -207,7 +207,7 @@ function lazily(load: () => Promise<unknown>, make: (loaded: unknown) => RouteSe
 
       return
     }
-    search['~standard'] = made?.['~standard'] ?? standardOf(() => ({ value: {} }))
+    search['~standard'] = (made ?? _searchOf(() => ({ value: {} })))['~standard']
     Object.assign(search._defineSearch, made ? made._defineSearch : none, { load: null, set })
   }
   const first = (): Promise<void> =>
@@ -223,20 +223,16 @@ function lazily(load: () => Promise<unknown>, make: (loaded: unknown) => RouteSe
         pending = null
         throw err
       }))
-  const search = {
-    '~standard': standardOf(() => {
+  const search: { -readonly [K in keyof RouteSearch]: RouteSearch[K] } = routeSearch(
+    () => {
       if (process.env.NODE_ENV !== 'production') {
-        console.error('[Pyreon Router] This lazy `search` is not loaded yet, so it refuses every address. Hand the schema itself to what is not a route.')
+        console.error('[Pyreon Router] This lazy `search` is not loaded yet, so it refuses every address. Hand the `defineSearch(…)` itself to what is not a route.')
       }
 
       return refuse()
-    }),
-    _defineSearch: {
-      ...code,
-      load: first,
-      set,
-    } as SearchCode,
-  }
+    },
+    { ...code, load: first, set },
+  )
 
   return search
 }

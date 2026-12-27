@@ -62,6 +62,21 @@ export type InferSearch<S> = S extends { readonly '~standard': { readonly types?
     ? O
     : S
 
+/** The key under which a search carries the code that reads it, see {@link defineSearch}. A symbol: no key of a search or of an object of defaults is one. */
+export const DEFINE_SEARCH: unique symbol = Symbol.for('pyreon.search')
+
+/** What {@link defineSearch} makes: a Standard Schema of the typed search `T` that brings the code that reads an address by it. */
+export interface DefinedSearch<T = unknown> {
+  readonly '~standard': {
+    readonly version: 1
+    readonly vendor: string
+    readonly validate: (value: unknown) => unknown
+    readonly types?: { readonly input: unknown; readonly output: T } | undefined
+  }
+  /** @internal */
+  readonly [DEFINE_SEARCH]: { readonly read: typeof _readSearch; readonly text: typeof _searchText }
+}
+
 /** The longest value a search parameter may have, in characters. */
 export const _MAX_PARAM = 8192
 
@@ -190,4 +205,27 @@ export function _searchText(search: Record<string, unknown>): string | null {
   })
 
   return exact ? text : null
+}
+
+/** A search of its own check: `validate` answers as a Standard Schema does. */
+export const _searchOf = (validate: (raw: Record<string, string>) => unknown): DefinedSearch => ({
+  '~standard': { version: 1, vendor: 'pyreon', validate: validate as (value: unknown) => unknown },
+  [DEFINE_SEARCH]: { read: _readSearch, text: _searchText },
+})
+
+/**
+ * What an address may hold, from any synchronous Standard Schema (Zod, Valibot,
+ * ArkType, `s` of `@pyreon/validate`, …) or a function from the search of the
+ * address to the typed search. Both get one string per key (a repeated key
+ * gives its first value). Hand it to `useUrlState`.
+ *
+ * In an app with `@pyreon/router` take `defineSearch` from there: what that one
+ * makes is the `search` of a route as well.
+ *
+ * @example
+ * const search = defineSearch(z.object({ page: z.coerce.number().int().min(1).default(1) }))
+ * const { page } = useUrlState(search)
+ */
+export function defineSearch<S extends SearchSchema | SearchReader>(schema: S): DefinedSearch<InferSearch<S>> {
+  return _searchOf((raw) => _checkSearch(schema, raw)) as DefinedSearch<InferSearch<S>>
 }

@@ -1,5 +1,5 @@
 import type { ComponentFn, VNodeChild } from '@pyreon/core'
-import type { InferSearch, SearchReader } from '@pyreon/reactivity/internal'
+import type { DefinedSearch, InferSearch, SearchReader } from '@pyreon/reactivity/internal'
 import type { LoaderKeys } from './query-read-keys'
 import type { ServerData } from './server-data'
 import type { RouterTabs } from './tabs'
@@ -278,13 +278,7 @@ export interface SearchCode {
  * A route's `search`, as `defineSearch(schema)` and `lazySearch(load)` make it.
  * It is a Standard Schema of the typed search `T`.
  */
-export interface RouteSearch<T = unknown> {
-  readonly '~standard': {
-    readonly version: 1
-    readonly vendor: string
-    readonly validate: (value: unknown) => unknown
-    readonly types?: { readonly input: unknown; readonly output: T } | undefined
-  }
+export interface RouteSearch<T = unknown> extends DefinedSearch<T> {
   /** @internal */
   readonly _defineSearch: SearchCode
 }
