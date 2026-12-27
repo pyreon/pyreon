@@ -6,7 +6,7 @@
  */
 import { type ComponentFn, h, type VNodeChild } from '@pyreon/core'
 import { mount } from '@pyreon/runtime-dom'
-import { createRouter, lazy, notFound, redirect, RouterProvider, RouterView, routerTabs, useTransition } from '../index'
+import { createRouter, lazy, notFound, redirect, RouterProvider, RouterView, routerTabs, useLoaderData, useTransition } from '../index'
 import { setActiveRouter } from '../router'
 import type { RouteRecord, Router, RouterInstance, RouterOptions } from '../types'
 
@@ -350,6 +350,40 @@ describe('the code does not load', () => {
     expect(assign.mock.calls).toEqual([[`${window.location.origin}/book?tag=a`]])
     expect([view.textContent, onError.mock.calls.length, reload.mock.calls.length]).toEqual(['Home', 0, 0])
   })
+})
+
+it('a layout both pages share keeps its own data until the lazy one is there', async () => {
+  const code = pageCode()
+  const Shop: ComponentFn = () => {
+    const data = useLoaderData<string>()
+
+    return h('section', null, () => data(), ' ', h(RouterView, null))
+  }
+  start([
+    {
+      path: '/shop/:id',
+      component: Shop,
+      loader: async ({ params }) => `Shop ${params['id']}`,
+      children: [
+        { path: 'info', component: heading('Info') },
+        { path: 'cart', component: lazy(code.load) },
+      ],
+    },
+  ])
+  await router.push('/shop/1/info')
+  expect(view.textContent).toBe('Shop 1 Info')
+
+  const pushed = router.push('/shop/2/cart')
+  await tick()
+  // A refresh of any data wakes every view.
+  const { _loadingSignal } = router as RouterInstance
+  _loadingSignal.update((n) => n + 1)
+  _loadingSignal.update((n) => n - 1)
+  expect(now()).toEqual({ shows: 'Shop 1 Info', address: '/shop/1/info', busy: true })
+
+  code.resolve({ default: heading('Cart') })
+  await pushed
+  expect(view.textContent).toBe('Shop 2 Cart')
 })
 
 it('a hidden tab keeps its page while a lazy one arrives in the other', async () => {
