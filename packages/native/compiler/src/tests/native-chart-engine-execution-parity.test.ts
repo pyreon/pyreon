@@ -29,10 +29,17 @@ describe('chart engine — the changed functions run the same on the web, Swift 
   const web = runWeb(CORPUS)
 
   it('the web results are real answers (no case threw)', () => {
-    expect(names.length).toBe(27)
+    expect(names.length).toBe(29)
     for (const [i, w] of web.entries()) expect(w, names[i]).not.toMatch(/^<THROW/)
     expect(web[names.indexOf('c_count_to_double')]).toBe('-3,0,5')
     expect(web[names.indexOf('c_count_of')]).toBe('0,0,3')
+    // Bars in the middle of their entrance: a segment stays on the one before it, a horizontal bar grows sideways.
+    expect(web[names.indexOf('c_stacked_half_grown')]).toBe(
+      '48.5,227,291,73 48.5,154,291,73|0,44.5,97,219 97,44.5,97,219|194,44.5,97,219 135.8,44.5,58.2,219',
+    )
+    expect(web[names.indexOf('c_grouped_half_grown')]).toBe(
+      '48.5,81,145.5,73 194,154,145.5,43.8|0,44.5,194,109.5 0,154,194,109.5|194,44.5,97,109.5 135.8,154,58.2,109.5',
+    )
   })
 
   it.runIf(canRunSwift())('Swift', () => {
