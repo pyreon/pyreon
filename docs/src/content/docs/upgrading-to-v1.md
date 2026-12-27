@@ -1,10 +1,11 @@
 ---
 title: Upgrading to 1.0
-description: What to change in your app for each Pyreon release from 0.55 to 0.60, on the way to 1.0, with before-and-after code and the pyreon upgrade codemod that does it, or the step you take by hand.
+description: What to change in your app for each Pyreon release from 0.55 to 0.61, on the way to 1.0, with before-and-after code and the pyreon upgrade codemod that does it, or the step you take by hand.
 ---
 
 This page says what to change in your app when you raise Pyreon, one section per release. Start at the version you have, then work through the sections after it, in order:
 
+- on 0.60: [Upgrading from 0.60 to 0.61](#upgrading-from-060-to-061)
 - on 0.59.1: [Upgrading from 0.59.1 to 0.60](#upgrading-from-0591-to-060)
 - on 0.59.0: [Upgrading from 0.59.0 to 0.59.1](#upgrading-from-0590-to-0591)
 - on 0.58: [Upgrading from 0.58 to 0.59](#upgrading-from-058-to-059)
@@ -13,7 +14,7 @@ This page says what to change in your app when you raise Pyreon, one section per
 - on 0.55: [Upgrading from 0.55 to 0.56](#upgrading-from-055-to-056)
 - on 0.54: the changes of 0.55, from the [summary](#summary) to [Smaller behaviour changes](#smaller-behaviour-changes)
 
-You can install 0.60 in one go. The steps of each section still apply. The [summary of 0.60](#060-summary) begins with what concerns most apps. An app that is older than 0.59.1 looks at these six as well:
+You can install 0.61 in one go. The steps of each section still apply. The [summary of 0.60](#060-summary) begins with what concerns most apps. An app that is older than 0.59.1 looks at these six as well:
 
 1. **Update all `@pyreon/*` packages together**, to [one version](#one-version-for-every-package).
 2. **Check what your guards return.** Only `true`, `false`, nothing or a path [is an answer](#a-guard-answers-with-true-false-or-a-path).
@@ -42,7 +43,7 @@ From 1.0 on, a breaking change to a Stable package ships only in a major release
    With npm, take `npm update` and not `npm install`. The packages of your lockfile still ask for each other in the old version, so `npm install` can stop with `ERESOLVE`. `npm update` also raises your other packages, within the ranges in your `package.json`. To raise only ours, run `npm uninstall` with the names of all your `@pyreon/*` packages, then `npm install` with the same names in the new version, and `npm install -D` for those of your `devDependencies`.
 
    The codemods bring their own TypeScript parser, so the project can be on any TypeScript version. `--exact` pins every `@pyreon/*` dependency to the same version, which the packages require (see [one version for every package](#one-version-for-every-package)).
-3. **Work through the by-hand changes below** that apply to the packages you use. The [summary](#summary) lists them, and each later release has its own: [0.56](#056-summary), [0.57](#057-summary), [0.58](#058-summary), [0.59](#059-summary), [0.59.1](#0591-summary) and [0.60](#060-summary).
+3. **Work through the by-hand changes below** that apply to the packages you use. The [summary](#summary) lists them, and each later release has its own: [0.56](#056-summary), [0.57](#057-summary), [0.58](#058-summary), [0.59](#059-summary), [0.59.1](#0591-summary), [0.60](#060-summary) and [0.61](#061-summary).
 4. **Typecheck, test, and run `pyreon doctor`.** In development, watch the console for `[Pyreon]` warnings: several changes below warn at the exact call site. With an AI assistant, the MCP `diagnose` tool recognises the symptoms of code written for the old `useLoaderData()` shape.
 5. **Rebuild your iOS and Android apps.** Their code is generated from your source at build time, so every Pyreon update reaches them with a new build (`pyreon-native build`) and a new release of the app.
 
@@ -4326,6 +4327,12 @@ import { validateSwiftWithStubs } from '@pyreon/native-compiler/validators'
 ## Upgrading from 0.60 to 0.61
 
 Every step of 0.61 is by hand, and most apps have few. Read the first four rows of the table in any case, because they are about code that many apps have. The rest concerns only apps that use the package.
+
+```bash
+npx @pyreon/cli@latest upgrade --to {{@version:0.61}} --exact          # dry run: the version plan
+npx @pyreon/cli@latest upgrade --to {{@version:0.61}} --exact --write  # apply
+npm update                                                   # or bun install / pnpm install / yarn install
+```
 
 ### 0.61 summary
 
