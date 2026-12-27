@@ -25,6 +25,7 @@
  * (`derived#12` / `effect#7`).
  */
 
+import { _b } from './batch'
 import * as targets from './binding-targets'
 
 export type ReactiveNodeKind = 'signal' | 'derived' | 'effect'
@@ -889,7 +890,8 @@ export function _rdDirect(updater: () => void): () => void {
   let w = _directWrap.get(updater)
   if (w === undefined) {
     const wrapped = (): void => {
-      _rdRecordFire(wrapped)
+      // 3: it is only asked for its place (`_placeOf` in ./batch).
+      if (_b.f !== 3) _rdRecordFire(wrapped)
       updater()
     }
     // fires = 0: `direct()` itself runs nothing. A binding helper that wrote

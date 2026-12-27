@@ -1,5 +1,6 @@
 import type { Props, VNodeChild } from '@pyreon/core'
 import { createRef, h, nativeCompat, onMount } from '@pyreon/core'
+import { _keepErrorsIn } from '@pyreon/core/internal'
 import { effect, runUntracked } from '@pyreon/reactivity'
 import { mountOwned } from './mount'
 import { runMount } from './on-mount'
@@ -45,6 +46,8 @@ function KeepAlive(props: KeepAliveProps): VNodeChild {
   let childCleanup: (() => void) | null = null
   let childMounted = false
   let gone = false
+  let isActive = true
+  _keepErrorsIn(() => childMounted && !isActive)
 
   onMount(() => {
     const container = containerRef.current
@@ -52,7 +55,7 @@ function KeepAlive(props: KeepAliveProps): VNodeChild {
 
     const e = effect(() => {
       const active = props.active
-      const isActive = (typeof active === 'function' ? active() : active) ?? true
+      isActive = (typeof active === 'function' ? active() : active) ?? true
 
       if (!childMounted) {
         // Mount children UNTRACKED — child setup must not subscribe this effect.

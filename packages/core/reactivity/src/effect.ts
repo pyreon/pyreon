@@ -227,7 +227,8 @@ export type ErrorListener = (err: unknown, part?: PagePart, pass?: number) => bo
 
 let _userErrorHandler: ((err: unknown) => void) | undefined
 
-export const _errorHandler: (...error: Parameters<ErrorListener>) => void = (err, part, pass) => {
+/** `place`: where a computed was read that has no reader (see `_b.x`). */
+export const _errorHandler: (...error: [...Parameters<ErrorListener>, place?: unknown]) => void = (err, part, pass, place) => {
   // Outside the run that failed: a handler that reads a signal (an
   // error-state signal, a logger's config) must not link that read to the
   // failing run or to whoever was reading the failing computed, an effect it
@@ -247,11 +248,14 @@ export const _errorHandler: (...error: Parameters<ErrorListener>) => void = (err
   _c.o = false
   _c.c = null
   try {
-    if ((globalThis as WithUsers).__PYREON_USERS__ !== false && part && !_b.h) _b.e = true
-    // 1. User-set or default direct handler.
+    // 1. A `resetScope()` that is running: whatever fails then makes it fail.
     const isTaken = (globalThis as WithUsers).__PYREON_USERS__ !== false && _b.h?.(err, part, pass)
+    // 2. The error boundary around it, which reports what it takes.
+    if (!isTaken && part && _b.x?.(err, part, place)) return
+    if ((globalThis as WithUsers).__PYREON_USERS__ !== false && part && !_b.h) _b.e = true
+    // 3. User-set or default direct handler.
     if (!isTaken) (_userErrorHandler ?? _defaultErrorHandler)(err)
-    // 2. Global telemetry bridge (installed by @pyreon/core's
+    // 4. Global telemetry bridge (installed by @pyreon/core's
     //    registerErrorHandler). Forwards effect errors into reportError so
     //    Sentry/Datadog wiring captures them alongside component errors.
     // `typeof`: page markup (`id="__pyreon_report_error__"`) is a truthy named
@@ -368,13 +372,13 @@ export function effect(
   // oxlint-disable-next-line complexity -- the body of every effect run: a split would add a call to each run, or a closure to each effect
   const body = () => {
     if (disposed) return
-    if (mode & 1) {
+    if (mode & 1 && _b.f !== 3) {
       if (mode & 4) {
         mode |= 8
         return
       }
       mode |= 4
-    } else if (_waits((run as QueuedEffect)._o, run)) return
+    } else if (_waits((run as QueuedEffect)._o, run, snapshot)) return
     // Most effects hold nothing to tear down between runs; skip the call.
     if (mode === 0 && (innerEffects || cleanups || cleanup)) {
       runCleanup()
@@ -416,7 +420,11 @@ export function effect(
     } catch (err) {
       // Kept content that was not finished is never shown: end it below.
       end = (mode & 2) !== 0
-      _errorHandler(err, run, disposed ? undefined : (run as QueuedEffect)._vg)
+      const pass = (run as QueuedEffect)._vg
+      const tell = () => _errorHandler(err, run, disposed ? undefined : pass)
+      // A boundary shows it only when the effect is still there after the update.
+      if (_b.x) _reportLater(tell)
+      else tell()
     } finally {
       _b.o = owner
       // What this run registered is APPENDED, never assigned: an effect that
@@ -792,14 +800,14 @@ export function _bind(fn: () => void): () => void {
   const run: QueuedEffect = _bound((): void => {
     // Not live: a sibling disposed it during the flush that queued it, or its
     // first run is still going on (see `runAgain`).
-    if (state !== BIND.Live) {
+    if (state !== BIND.Live && _b.f !== 3) {
       if (state === BIND.First) {
         state = BIND.Again
         run._ag = true
       }
       return
     }
-    if (_waits(owner, run)) return
+    if (_waits(owner, run, snapshot)) return
     if (process.env.NODE_ENV !== 'production') _rdRecordFire(run)
     try {
       _inContext(snapshot, fn)
@@ -927,14 +935,14 @@ function renderEffectImpl(fn: () => void, owned: boolean): () => void {
 
   const body = () => {
     // Not live: see `_bind`.
-    if (state !== BIND.Live) {
+    if (state !== BIND.Live && _b.f !== 3) {
       if (state === BIND.First) {
         state = BIND.Again
         run._ag = true
       }
       return
     }
-    if (_waits(owner, run)) return
+    if (_waits(owner, run, snapshot)) return
     // What this run creates is content of the same owner.
     const outer = _b.o
     _b.o = owner

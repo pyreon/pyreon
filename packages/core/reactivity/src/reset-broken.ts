@@ -83,11 +83,11 @@ function unread(c: LazyTarget, asked?: true): Set<LazyTarget> | null {
  * of them is read, nobody needed the value: the next read of any of them evaluates
  * again, and tells. Without `resetScope()` only its own readers are looked at.
  */
-function computedThrew(c: LazyTarget, err: unknown): boolean {
+function computedThrew(c: LazyTarget, err: unknown, place: unknown): boolean {
   const asked = unread(c, true)
   _reportLater(() => {
     const now = asked ? null : unread(c)
-    if (now === null) _errorHandler(err, c as LazyTarget & PagePart)
+    if (now === null) _errorHandler(err, c as LazyTarget & PagePart, undefined, place)
     else for (const one of now) if (!one._disposed) one._dirty = 2
   })
 

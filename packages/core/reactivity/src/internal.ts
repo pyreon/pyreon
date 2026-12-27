@@ -86,8 +86,12 @@ export {
   _muteRunner,
   _openBatch,
   _ownContent,
+  _placeOf,
+  _readers,
   _restoreRunner,
   _waits,
+  type LazyNotify,
+  type LazyTarget,
   type QueuedEffect,
 } from './batch'
 export {

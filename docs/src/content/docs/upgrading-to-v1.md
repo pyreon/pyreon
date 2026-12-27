@@ -3221,8 +3221,6 @@ In a browser, the error of a reader is reported like any uncaught error when no 
 
 While a page is hydrated, a part that throws or calls `notFound()` shows the fallback of its boundary, as on a fresh mount.
 
-These do not reach the boundary: a row of a `<For>`; a row of a `.map()` that has a key or stands directly in a component; an element that also holds a component. Every other row of a `.map()` does reach it.
-
 When several parts of one boundary fail, the boundary takes all of them, so neither `setErrorHandler()` nor `window` hears of them.
 
 **In stream mode**, a `notFound()` inside a `<Suspense>`, with the `<NotFoundBoundary>` around it, answers 200: the server sends the fallback of the `<Suspense>`, and the not-found page appears in the browser. This goes for a call that stands directly in an element too, as it did for one in a component:

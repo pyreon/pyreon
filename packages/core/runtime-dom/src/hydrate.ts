@@ -44,6 +44,7 @@ import {
   type RunCapture,
   type SubscriberHost,
   setContextOwner,
+  runUntracked,
   setCurrentScope,
 } from '@pyreon/reactivity'
 import {
@@ -399,7 +400,7 @@ let refused: ChildNode | null = null
 /** Where a component that failed left the server's content, which stays (`kept`). */
 let standing: ChildNode | null = null
 
-/** The nodes of this region that stay for such components, until the region ends. */
+/** The nodes of this region that stay for such components, and for rows that failed, until the region ends. */
 let kept: ChildNode[] | null = null
 
 /** Is it the root's region? Content that nothing was rendered over stays there: the container can hold more than this page. */
@@ -823,19 +824,48 @@ function adoptReactiveRange(
   // `mountReactive`'s own boundary, which it puts last in the region. No marker at the START (#4764): what is adopted has the
   // shape of a fresh mount (content, then the boundary), so code that counts or positions by child nodes sees the same list.
   let boundary: ChildNode | null = null
-  const cleanup = mountReactive(child, parent, end, (value, p, a) => {
+  const before = rangeFirst.previousSibling
+  // Ends what a walk that threw has left: what works already, and the server's nodes. They stay until something else is
+  // shown here, for example the fallback of an error boundary.
+  let half: Cleanup[] = []
+  const dropHalf = (): void => {
+    for (const stop of half.splice(0)) stop()
+  }
+  const show = (): VNodeChild => {
+    const value = child()
+    // Nothing is mounted for it.
+    if (value == null || value === false) runUntracked(dropHalf)
+
+    return value
+  }
+  const cleanup = mountReactive(show, parent, end, (value, p, a) => {
+    dropHalf()
     if (boundary !== null) return mountOwned(value, p, a)
     boundary = a as ChildNode
-
-    return hydrateRegion(value, rangeFirst, p, end, path, boundary)
+    const frame = _openOwnerFrame()
+    try {
+      return hydrateRegion(value, rangeFirst, p, end, path, boundary)
+    } catch (err) {
+      half = _of.l.splice(frame)
+      for (let n = before === null ? p.firstChild : before.nextSibling; n !== null && n !== end; n = n.nextSibling) {
+        if (n !== boundary) half.push(() => detachNode(n as ChildNode))
+      }
+      throw err
+    } finally {
+      _leaveOwnerFrame(frame)
+    }
   })
   if (boundary === null) {
     // The first value is nothing, so nothing was mounted: the server's content goes now, not on the first change.
     boundary = (end === null ? parent.lastChild : end.previousSibling) as ChildNode
     closeRegion(noop, rangeFirst, parent, boundary, path)
   }
+  if (half.length === 0) return cleanup
 
-  return cleanup
+  return () => {
+    cleanup()
+    dropHalf()
+  }
 }
 
 /**
@@ -940,7 +970,17 @@ function hydrateReactiveChild(
     }
   }
   const boundary = (source as { [EB_RENDER]?: ErrorBoundaryRender })[EB_RENDER]
-  if (boundary !== undefined) adoptServerFallback(boundary, open)
+  if (boundary !== undefined) {
+    adoptServerFallback(boundary, open)
+    const render = source
+    // Its function child can throw in the first call already, before anything follows the error: asked again, it is the fallback.
+    source = () => {
+      const before = boundary.error.peek()
+      const value = render()
+
+      return boundary.error.peek() === before ? value : render()
+    }
+  }
   if (!open || !end) return hydrateUnmarked(source, domNode, parent, anchor, path)
 
   return primeAccessor(source, parent, (child, initial) => {
@@ -1361,6 +1401,7 @@ function hydrateVNode(
         let rowPlan: RowPlan | null = null
         let planTried = false
         const rowsAdoptable = parseOk
+        const start: Node = domNode
         const before = _b.u
         _setPendingForAdoption({
           startMarker: domNode as Comment,
@@ -1401,7 +1442,7 @@ function hydrateVNode(
               }
               keys[i] = key
             }
-            for (let i = 0; i < rowCount; i++) {
+            const adoptRow = (i: number): void => {
               const rowMarker = rowMarkers[i] as ChildNode
               const rowFirst = rowFirsts[i] as ChildNode
               const rowLast = rowLasts[i] as ChildNode
@@ -1462,6 +1503,15 @@ function hydrateVNode(
                 endNode = lastLive && lastLive !== rowMarker ? rowEnd(lastLive) : null
               }
               cache.set(keys[i] as ListKey, { anchor: rowAnchor, cleanup: withRowScope(scope, cleanup), pos: i, end: endNode, seen: 0 })
+            }
+            let done = 0
+            try {
+              for (; done < rowCount; done++) adoptRow(done)
+            } catch (err) {
+              // This row and those behind it are the server's: no row of the list, so they leave with the region.
+              const last = done === 0 ? undefined : cache.get(keys[done - 1] as ListKey)
+              keep((last === undefined ? start : (last.end ?? last.anchor)).nextSibling, end)
+              throw err
             }
 
             return keys

@@ -1,4 +1,4 @@
-import { _errorHandler, _of, type ErrorListener } from './effect'
+import { _errorHandler, _of, type ErrorListener, type PagePart } from './effect'
 import type { WithUsers } from './reset-registry'
 import { _t } from './tracking'
 
@@ -44,8 +44,8 @@ interface BatchState {
   r: boolean
   /** Current inline recursion depth of `propagateLazyDirty`. */
   c: number
-  /** 0: no flush is running. 1: a flush. 2: a flush, in an effect pass. */
-  f: 0 | 1 | 2
+  /** 0: no flush is running. 1: a flush. 2: a flush, in an effect pass. 3: nothing runs, a run that is called only answers (`_placeOf`). */
+  f: 0 | 1 | 2 | 3
   /** The owner of what is created now: the innermost `effect()` (or text slot) that is running. */
   o: QueuedEffect | null
   /** The stamp of an owner found clear since the last booking (see `EQ`), or -1: none is. */
@@ -69,7 +69,7 @@ interface BatchState {
   /** Hears every error first, and says whether it takes it. The other two only in a browser. */
   h: ErrorListener | null
   /** Handles a computed that threw (`evalThrew` in ./computed). Says whether its last value is dropped. */
-  t: ((c: LazyTarget, err: unknown) => boolean) | null
+  t: ((c: LazyTarget, err: unknown, place: unknown) => boolean) | null
   /**
    * Told of an effect or a listener that is over, or that runs without being queued (what is queued has `_vg`): it may be
    * one that threw. There only while something has.
@@ -79,6 +79,13 @@ interface BatchState {
   u: number
   /** Something threw while nobody heard it: `resetScope()` may be loaded long after, and cannot ask what is broken. */
   e: boolean
+  /**
+   * Put here by the first error boundary (error-boundary.ts in @pyreon/core): shows what `part` threw in the nearest
+   * one. `place` is where a computed without a reader was read. Says whether a boundary took it.
+   */
+  x: ((err: unknown, part: PagePart, place?: unknown) => boolean) | null
+  /** What a run that was called to answer has answered. */
+  q: unknown
 }
 export const _b: BatchState = {
   d: 0,
@@ -97,6 +104,8 @@ export const _b: BatchState = {
   w: null,
   u: 0,
   e: false,
+  x: null,
+  q: null,
 }
 
 // Tier-1 entries clear their flag BEFORE running (the array analogue of
@@ -144,6 +153,8 @@ export interface QueuedEffect {
   _w?: number
   /** A binding that was asked for another run in its first one (`askedBinding` in effect.ts). */
   _ag?: boolean
+  /** A listener that the application gave to `subscribe()` or `direct()`. Its own code decides what a call does. */
+  _l?: true
   /** Dev only: its name or place, for the warning about an endless loop. */
   _label?: string
 }
@@ -236,8 +247,8 @@ export interface LazyNotify {
 export function _markRecompute(fn: () => void, target?: LazyTarget, eager?: boolean): void {
   ;(fn as LazyNotify)._rc = true
   if (target === undefined) return
-  if (!eager) (fn as LazyNotify)._c = target
-  else if ((globalThis as WithUsers).__PYREON_USERS__ !== false) (fn as LazyNotify)._e = target
+  if (eager) (fn as LazyNotify)._e = target
+  else (fn as LazyNotify)._c = target
 }
 
 /**
@@ -327,9 +338,16 @@ export function enqueueEagerRefresh(refresh: () => void): void {
 
 /**
  * Did `run` have to wait for an owner? Then it has been taken care of (run after
- * its owners, or queued for the next pass) and the caller returns.
+ * its owners, or queued for the next pass) and the caller returns. The same when it is only asked for its `place`
+ * (`_placeOf`).
  */
-export function _waits(owner: QueuedEffect | null | undefined, run: QueuedEffect): boolean {
+export function _waits(owner: QueuedEffect | null | undefined, run: QueuedEffect, place?: unknown): boolean {
+  if (_b.f === 3) {
+    _b.q = place
+
+    return true
+  }
+
   return _b.f !== 0 && !!owner && owner._eq !== _b.v && runOwners(owner, run)
 }
 
@@ -440,8 +458,11 @@ export function _ownContent<T>(slot: QueuedEffect | null, mount: () => T): T {
 //
 // Reported at the end, because only then is it known whether the reader that
 // failed still exists: an error of a binding that the same flush removed is not an
-// error of the page. An `effect` is not part of the page: its error goes to the
-// handler at once, removed or not.
+// error of the page. An `effect` does more than write to the page: its error goes to
+// the handler removed or not, and at once unless an error boundary can take it.
+//
+// In a page with an error boundary, what failed asks for the nearest one first, as a
+// component that throws does (`_b.x`).
 
 /** Each reports its error, or nothing when the reader that failed is gone. */
 const failed: (() => void)[] = []
@@ -473,6 +494,24 @@ function readerFailed(run: QueuedEffect, err: unknown): void {
   failed.push(() => {
     if (run._eq !== EQ.Gone) _errorHandler(err, run, pass)
   })
+}
+
+/**
+ * @internal The context that a binding or an effect was made in: the error boundary around it is found there. `null`
+ * for an effect that belongs to no component, or that is over.
+ *
+ * A run keeps its context in its closure, because a field on each binding would cost an allocation. So it is called
+ * here, in a state in which it does nothing but answer. Never for a listener of the application (`_l`), and only when
+ * no update is running.
+ */
+export function _placeOf(run: QueuedEffect): unknown {
+  _b.f = 3
+  run()
+  _b.f = 0
+  const place = _b.q
+  _b.q = null
+
+  return place
 }
 
 /** Is it a binding or a listener? A computed goes before its readers, and an `effect()` or a slot before its content. */

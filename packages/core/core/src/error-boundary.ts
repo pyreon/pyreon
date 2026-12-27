@@ -1,7 +1,7 @@
-import { type Signal, signal } from '@pyreon/reactivity'
-import { _isFlowControl } from '@pyreon/reactivity/internal'
+import { type EffectScope, isClient, type Signal, signal } from '@pyreon/reactivity'
+import { _b, _isFlowControl, _placeOf, _readers, type LazyNotify, type LazyTarget, type QueuedEffect } from '@pyreon/reactivity/internal'
 import { nativeCompat } from './compat-marker'
-import { ErrorBoundaryContext } from './component'
+import { ErrorBoundaryContext, type ErrorBoundaryHandler } from './component'
 import { provide, useContext } from './context'
 import { reportError } from './telemetry'
 import type { VNodeChild, VNodeChildAtom } from './types'
@@ -104,7 +104,9 @@ export interface ErrorBoundaryProps {
  * ErrorBoundary `provide()`s its handler during setup (before children are
  * mounted). When mountComponent catches a child error, it calls
  * dispatchToErrorBoundary(), which resolves the nearest boundary through the
- * context owner chain, i.e. the component tree. Code that fails after mount
+ * context owner chain, i.e. the component tree. What fails in a later update (a
+ * binding, an effect, a computed) is asked for the place it was made in, and goes
+ * to the same boundary (`showError`). Code that fails later without an update
  * (a rejected `<Defer>` chunk) captures `nearestErrorBoundary()` during setup.
  * During a server render the renderer catches the throw and renders the
  * fallback through {@link ErrorBoundaryRender}.
@@ -153,6 +155,44 @@ export function createErrorBoundary(options: ErrorBoundaryOptions): (props: Erro
   return nativeCompat(Boundary)
 }
 
+/**
+ * Something failed in an update: a binding, an effect, a computed. The nearest boundary shows it, as it shows what a
+ * component throws while it is built. A computed has no place on the page, so it is the boundary of everything that
+ * reads it, also through other computeds, each asked once. When nothing on the page reads it yet, it is the one around
+ * the code that asked for the value (`place`).
+ */
+const showError: NonNullable<typeof _b.x> = (err, part, place) => {
+  const asked = new Set<unknown>()
+  let isTaken = false
+  let isRead = false
+  const ask = (at: unknown): void => {
+    if (!at || asked.has(at)) return
+    asked.add(at)
+    if (typeof at !== 'function') {
+      const { value } = (at as EffectScope).lookupContext(ErrorBoundaryContext.id)
+      const handler = value as ErrorBoundaryHandler | undefined
+      if (!handler || asked.has(handler)) return
+      asked.add(handler)
+      if (handler(err, isTaken)) isTaken = true
+    } else if ('_dirty' in at) {
+      for (const by of _readers(at as unknown as LazyTarget)) {
+        // A boundary that shows its fallback has ended all that was in it.
+        if (!isTaken || _readers(at as unknown as LazyTarget).includes(by)) ask((by as LazyNotify)._c ?? (by as LazyNotify)._e ?? by)
+      }
+    } else {
+      isRead = true
+      if (!(at as QueuedEffect)._l) ask(_placeOf(at as QueuedEffect))
+    }
+  }
+  // Not for a boundary, also not for one that takes a `notFound()` while the page is built.
+  if (!_isFlowControl(err)) {
+    ask(part)
+    if (!isRead) ask(place)
+  }
+
+  return isTaken
+}
+
 function boundary(props: ErrorBoundaryProps, rules: BoundaryRules): VNodeChild {
   if (process.env.NODE_ENV !== 'production' && typeof props.fallback !== 'function') {
     // oxlint-disable-next-line no-console
@@ -161,6 +201,9 @@ function boundary(props: ErrorBoundaryProps, rules: BoundaryRules): VNodeChild {
         `Received ${typeof props.fallback}.`,
     )
   }
+
+  // A server runs nothing again: there the renderer asks.
+  if (isClient) _b.x = showError
 
   const error = signal<unknown>(null)
   const reset = () => error.set(null)
