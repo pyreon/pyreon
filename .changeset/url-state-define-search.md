@@ -3,6 +3,7 @@
 "@pyreon/meta": minor
 "@pyreon/router": patch
 "@pyreon/reactivity": patch
+"@pyreon/compiler": patch
 ---
 
 `useUrlState(search)` takes what `defineSearch` made, as the `search` of a route does. A plain schema or function is a type error now, and an error in development. `@pyreon/url-state` exports `defineSearch` for apps without a router; what `defineSearch` of `@pyreon/router` makes works in the route and in `useUrlState`.

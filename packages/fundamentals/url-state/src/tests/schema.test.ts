@@ -194,16 +194,16 @@ describe('what is no search', () => {
     expect(() => useUrlState(literal)).toThrow(fix)
   })
 
-  it('an object of defaults stays one, whatever its keys are called', () => {
-    at('/?_defineSearch=2&~standard=x&DEFINE_SEARCH=true')
-    const cells = untyped({ _defineSearch: 1, '~standard': 'none', DEFINE_SEARCH: false, defineSearch: 'a', read: 'b' })
+  it('an object of defaults stays one, also with a key called like a part of a search', () => {
+    at('/?defineSearch=x&~standard=y&parse=2')
+    const cells = untyped({ defineSearch: 'a', '~standard': 'b', parse: 1 })
     expect(Object.fromEntries(Object.entries(cells).map(([key, cell]) => [key, cell()]))).toEqual({
-      _defineSearch: 2,
-      '~standard': 'x',
-      DEFINE_SEARCH: true,
-      defineSearch: 'a',
-      read: 'b',
+      defineSearch: 'x',
+      '~standard': 'y',
+      parse: 2,
     })
+    // @ts-expect-error -- the one name that is taken: what `defineSearch` made has it
+    void (() => useUrlState({ _defineSearch: 1 }))
   })
 })
 

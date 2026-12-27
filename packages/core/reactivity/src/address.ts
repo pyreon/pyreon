@@ -62,9 +62,6 @@ export type InferSearch<S> = S extends { readonly '~standard': { readonly types?
     ? O
     : S
 
-/** The key under which a search carries the code that reads it, see {@link defineSearch}. A symbol: no key of a search or of an object of defaults is one. */
-export const DEFINE_SEARCH: unique symbol = Symbol.for('pyreon.search')
-
 /** What {@link defineSearch} makes: a Standard Schema of the typed search `T` that brings the code that reads an address by it. */
 export interface DefinedSearch<T = unknown> {
   readonly '~standard': {
@@ -74,7 +71,13 @@ export interface DefinedSearch<T = unknown> {
     readonly types?: { readonly input: unknown; readonly output: T } | undefined
   }
   /** @internal */
-  readonly [DEFINE_SEARCH]: { readonly read: typeof _readSearch; readonly text: typeof _searchText }
+  readonly _defineSearch: AddressCode
+}
+
+/** @internal What every search brings. The one of a route has more (`SearchCode` of the router). */
+export interface AddressCode {
+  readonly parse: typeof _readSearch
+  readonly print: typeof _searchText
 }
 
 /** The longest value a search parameter may have, in characters. */
@@ -207,12 +210,6 @@ export function _searchText(search: Record<string, unknown>): string | null {
   return exact ? text : null
 }
 
-/** A search of its own check: `validate` answers as a Standard Schema does. */
-export const _searchOf = (validate: (raw: Record<string, string>) => unknown): DefinedSearch => ({
-  '~standard': { version: 1, vendor: 'pyreon', validate: validate as (value: unknown) => unknown },
-  [DEFINE_SEARCH]: { read: _readSearch, text: _searchText },
-})
-
 /**
  * What an address may hold, from any synchronous Standard Schema (Zod, Valibot,
  * ArkType, `s` of `@pyreon/validate`, …) or a function from the search of the
@@ -227,5 +224,8 @@ export const _searchOf = (validate: (raw: Record<string, string>) => unknown): D
  * const { page } = useUrlState(search)
  */
 export function defineSearch<S extends SearchSchema | SearchReader>(schema: S): DefinedSearch<InferSearch<S>> {
-  return _searchOf((raw) => _checkSearch(schema, raw)) as DefinedSearch<InferSearch<S>>
+  return {
+    '~standard': { version: 1, vendor: 'pyreon', validate: (raw) => _checkSearch(schema, raw as Record<string, string>) },
+    _defineSearch: { parse: _readSearch, print: _searchText },
+  }
 }

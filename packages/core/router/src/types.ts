@@ -1,5 +1,5 @@
 import type { ComponentFn, VNodeChild } from '@pyreon/core'
-import type { DefinedSearch, InferSearch, SearchReader } from '@pyreon/reactivity/internal'
+import type { AddressCode, DefinedSearch, InferSearch, SearchReader } from '@pyreon/reactivity/internal'
 import type { LoaderKeys } from './query-read-keys'
 import type { ServerData } from './server-data'
 import type { RouterTabs } from './tabs'
@@ -247,7 +247,7 @@ export type RouteComponent = ComponentFn | LazyComponent
  * ({@link defineSearch}), so the router does not import it. The answers are
  * plain data: a build tool's own copy of the router reads them as well.
  */
-export interface SearchCode {
+export interface SearchCode extends AddressCode {
   /**
    * `query` through the `search` of every one of `records`: a page's keys over
    * its layout's. `{}` while one is not loaded, `null` when one refuses it.
@@ -282,6 +282,10 @@ export interface RouteSearch<T = unknown> extends DefinedSearch<T> {
   /** @internal */
   readonly _defineSearch: SearchCode
 }
+
+/** Whether `value` is the `search` of a route. The one of `@pyreon/url-state` brings less, and is none. */
+export const isRouteSearch = (value: unknown): value is RouteSearch =>
+  !!(value as Partial<RouteSearch> | null | undefined)?._defineSearch?.address
 
 /** @internal The records of a matched chain whose lazy `search` is not loaded. */
 export const _pendingSearches = (matched: readonly RouteRecord[]): RouteRecord[] =>

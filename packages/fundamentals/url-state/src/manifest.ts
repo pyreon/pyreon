@@ -109,7 +109,7 @@ const { q, page } = useUrlState(search, { resets: 'page' })
 // or a function: one string per key in, the typed search out
 const range = defineSearch((raw) => ({ min: Number(raw.min) || 0 }))`,
       mistakes: [
-        'Its value as the `search` of a route: a type error (it says that `_defineSearch` is missing) and a console error in development. A route takes what `defineSearch` of `@pyreon/router` makes.',
+        'Its value as the `search` of a route: a type error (it names what a route asks and this one lacks: `read`, `address`, …) and a console error in development. A route takes what `defineSearch` of `@pyreon/router` makes.',
         'An asynchronous schema or function: `defineSearch(async …)` is a type error, and a schema that answers with a promise refuses every address. Ask a server in a query.',
       ],
       seeAlso: ['useUrlState'],

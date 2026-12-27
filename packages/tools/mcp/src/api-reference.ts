@@ -13404,7 +13404,7 @@ const { q, page } = useUrlState(search, { resets: 'page' })
 // or a function: one string per key in, the typed search out
 const range = defineSearch((raw) => ({ min: Number(raw.min) || 0 }))`,
     notes: 'What the address may hold, for `useUrlState(search)` in an app without a router: from any synchronous Standard Schema (`s` of `@pyreon/validate`, Zod, Valibot, ArkType) or a function from the search of the address to the typed search. The value brings the code that reads an address, so an app that uses only defaults does not bundle it. In an app with `@pyreon/router` take `defineSearch` from there: what that one makes is the `search` of a route as well. See also: useUrlState.',
-    mistakes: `- Its value as the \`search\` of a route: a type error (it says that \`_defineSearch\` is missing) and a console error in development. A route takes what \`defineSearch\` of \`@pyreon/router\` makes.
+    mistakes: `- Its value as the \`search\` of a route: a type error (it names what a route asks and this one lacks: \`read\`, \`address\`, …) and a console error in development. A route takes what \`defineSearch\` of \`@pyreon/router\` makes.
 - An asynchronous schema or function: \`defineSearch(async …)\` is a type error, and a schema that answers with a promise refuses every address. Ask a server in a query.`,
   },
   // <gen-docs:api-reference:end @pyreon/url-state>

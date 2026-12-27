@@ -7,7 +7,6 @@ import {
   _checkSearch,
   _readSearch,
   _requiredSearchKeys,
-  _searchOf,
   _searchText,
   type InferSearch,
   type SearchReader,
@@ -15,7 +14,7 @@ import {
 } from '@pyreon/reactivity/internal'
 import { isRefused, servedBy, unserved } from './match'
 import { encodeQueryKeys } from './query-keys'
-import type { AnyLoaderContext, RouteRecord, RouteSearch, SearchCode } from './types'
+import { type AnyLoaderContext, isRouteSearch, type RouteRecord, type RouteSearch, type SearchCode } from './types'
 
 type Search = Record<string, unknown>
 
@@ -87,12 +86,15 @@ const code: Omit<SearchCode, 'load'> = {
       'If the page has no meaning without it, this is right: a visitor who leaves it out sees the not-found page.'
     )
   },
+  parse: _readSearch,
+  print: _searchText,
 }
 
-/** The `search` of a route: what every `defineSearch` makes, and what only a route asks. */
-const routeSearch = (validate: (raw: Record<string, string>) => unknown, own: SearchCode): RouteSearch => ({
-  ..._searchOf(validate),
-  _defineSearch: own,
+/** `schema` as a Standard Schema of the router's own. */
+const standardOf = (validate: (raw: Record<string, string>) => unknown): RouteSearch['~standard'] => ({
+  version: 1,
+  vendor: 'pyreon',
+  validate: validate as (value: unknown) => unknown,
 })
 
 /**
@@ -117,7 +119,7 @@ const routeSearch = (validate: (raw: Record<string, string>) => unknown, own: Se
  */
 export function defineSearch<S extends SearchSchema | SearchReader>(schema: S): RouteSearch<InferSearch<S>> {
   // One that is made already stays what it is: a lazy one is still to load.
-  if (isMade(schema)) return schema as RouteSearch<InferSearch<S>>
+  if (isRouteSearch(schema)) return schema as RouteSearch<InferSearch<S>>
   const own: SearchCode = { ...code, load: null }
   if (process.env.NODE_ENV !== 'production' && typeof schema !== 'function' && !(schema as Partial<SearchSchema> | undefined)?.['~standard']) {
     own.problem = (record) =>
@@ -125,12 +127,10 @@ export function defineSearch<S extends SearchSchema | SearchReader>(schema: S): 
       `${schema === undefined ? '`undefined`' : 'a value that is neither a schema nor a function'}. Look at the name in the import.`
   }
 
-  return routeSearch((raw) => _checkSearch(schema, raw), own) as RouteSearch<InferSearch<S>>
+  return { '~standard': standardOf((raw) => _checkSearch(schema, raw)), _defineSearch: own } as RouteSearch<InferSearch<S>>
 }
 
 const refuse = (): { issues: object[] } => ({ issues: [{}] })
-
-const isMade = (value: unknown): value is RouteSearch => (value as Partial<RouteSearch> | null | undefined)?._defineSearch !== undefined
 
 /**
  * @internal What a route file exports as `search`. The name is a common one, so
@@ -141,7 +141,7 @@ const isMade = (value: unknown): value is RouteSearch => (value as Partial<Route
  * must not pass as none. `file` is for the texts, in development.
  */
 export function _exportedSearch(exported: unknown, file?: string | false): RouteSearch | undefined {
-  if (isMade(exported)) return exported
+  if (isRouteSearch(exported)) return exported
   const where = file ? `"${file}"` : 'A route file'
   const write = "write `export const search = defineSearch(…)`, with `defineSearch` from '@pyreon/router'"
   if (typeof exported === 'function' ? !('direct' in exported) : (exported as Partial<SearchSchema> | null | undefined)?.['~standard']) {
@@ -150,7 +150,7 @@ export function _exportedSearch(exported: unknown, file?: string | false): Route
         ? `[Pyreon Router] ${where} exports a plain schema or function as \`search\`, so its page is never found: ${write}.`
         : '[Pyreon Router] `defineSearch` did not make this `search`.'
 
-    return routeSearch(refuse, { ...code, load: null, problem })
+    return { '~standard': standardOf(refuse), _defineSearch: { ...code, load: null, problem } }
   }
   if (process.env.NODE_ENV !== 'production') {
     console.warn(
@@ -207,7 +207,7 @@ function lazily(load: () => Promise<unknown>, make: (loaded: unknown) => RouteSe
 
       return
     }
-    search['~standard'] = (made ?? _searchOf(() => ({ value: {} })))['~standard']
+    search['~standard'] = made?.['~standard'] ?? standardOf(() => ({ value: {} }))
     Object.assign(search._defineSearch, made ? made._defineSearch : none, { load: null, set })
   }
   const first = (): Promise<void> =>
@@ -223,16 +223,20 @@ function lazily(load: () => Promise<unknown>, make: (loaded: unknown) => RouteSe
         pending = null
         throw err
       }))
-  const search: { -readonly [K in keyof RouteSearch]: RouteSearch[K] } = routeSearch(
-    () => {
+  const search = {
+    '~standard': standardOf(() => {
       if (process.env.NODE_ENV !== 'production') {
         console.error('[Pyreon Router] This lazy `search` is not loaded yet, so it refuses every address. Hand the `defineSearch(…)` itself to what is not a route.')
       }
 
       return refuse()
-    },
-    { ...code, load: first, set },
-  )
+    }),
+    _defineSearch: {
+      ...code,
+      load: first,
+      set,
+    } as SearchCode,
+  }
 
   return search
 }

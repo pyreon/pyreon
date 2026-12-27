@@ -1,4 +1,4 @@
-import type { GuardNotFoundState, ResolvedRoute, RouteComponent, RouteMeta, RouteRecord } from './types'
+import { type GuardNotFoundState, isRouteSearch, type ResolvedRoute, type RouteComponent, type RouteMeta, type RouteRecord } from './types'
 
 // ─── Default chrome layout registration ──────────────────────────────────────
 //
@@ -397,7 +397,7 @@ function reportPlainSearch(record: RouteRecord): void {
         'Write `search: defineSearch(…)`, with `defineSearch` from "@pyreon/router", or run `pyreon upgrade`.',
     )
   }
-  if (process.env.NODE_ENV !== 'production' && record.search && !record.search._defineSearch) {
+  if (process.env.NODE_ENV !== 'production' && record.search && !isRouteSearch(record.search)) {
     console.error(
       `[Pyreon Router] The \`search\` of "${record.path}" is a plain schema or function. ` +
         'Write `search: defineSearch(schema)`, with `defineSearch` from "@pyreon/router"; ' +

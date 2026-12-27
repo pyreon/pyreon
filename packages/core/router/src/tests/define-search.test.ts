@@ -5,6 +5,7 @@
  */
 import { h } from '@pyreon/core'
 import { computed, signal } from '@pyreon/reactivity'
+import { defineSearch as defineOwnSearch } from '@pyreon/reactivity/internal'
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
 import {
   createRouter,
@@ -157,8 +158,10 @@ describe('a `search` that is not made by it', () => {
   const page: RouteRecord = { path: '/list', component: Page, search: paged }
   // @ts-expect-error -- the same for a function
   const byFunction: RouteRecord = { path: '/list', component: Page, search: team }
+  // @ts-expect-error -- what `defineSearch` of `@pyreon/url-state` makes: the type names `read`, `address`, …
+  const byOther: RouteRecord = { path: '/list', component: Page, search: defineOwnSearch(paged) }
 
-  it.each([page, byFunction])('is said in development, with the route and the fix', (record) => {
+  it.each([page, byFunction, byOther])('is said in development, with the route and the fix', (record) => {
     expect(() => resolveRoute('/other', [record])).not.toThrow()
     expect(error).toHaveBeenCalledTimes(1)
     expect(error).toHaveBeenCalledWith(expect.stringMatching(/`search` of "\/list" is a plain schema.*`search: defineSearch\(schema\)`/))
@@ -170,6 +173,18 @@ describe('a `search` that is not made by it', () => {
     const under: RouteRecord = { path: '/', component: Page, search: defineSearch(paged), children: [{ ...page }] }
     expect(() => resolveRoute('/list', [under])).toThrow(TypeError)
     expect(error).toHaveBeenCalledTimes(env === 'production' ? 0 : 2)
+  })
+
+  it.each(['development', 'production'])('the one of url-state never passes as a route without one either (%s)', (env) => {
+    vi.stubEnv('NODE_ENV', env)
+    expect(() => resolveRoute('/list', [{ ...byOther }])).toThrow(TypeError)
+    // The `search` of its layout asks it like its own.
+    const under: RouteRecord = { path: '/', component: Page, search: defineSearch(team), children: [{ ...byOther }] }
+    expect(resolveRoute('/list?team=a&page=2', [under]).search).toEqual({ team: 'a', page: 2 })
+    // `defineSearch` of the router makes a route's out of it.
+    const taken: RouteRecord = { ...byOther, search: defineSearch(defineOwnSearch(team)) }
+    expect(resolveRoute('/list?team=a', [taken]).search).toEqual({ team: 'a' })
+    expect(resolvePage('/list', [taken]).matched).toEqual([])
   })
 
   it('says nothing about one that is', () => {
@@ -263,7 +278,8 @@ describe('what a route file exports as `search`', () => {
   it('production ignores it without a word, and gives a short reason for a check that does not run', () => {
     vi.stubEnv('NODE_ENV', 'production')
     expect(_exportedSearch(signal(''))).toBeUndefined()
-    for (const exported of [paged, team]) {
+    // The last one is the `defineSearch` of `@pyreon/url-state`: it brings nothing for a route.
+    for (const exported of [paged, team, defineOwnSearch(paged)]) {
       const routes: RouteRecord[] = [{ path: '/list', component: Page, search: _exportedSearch(exported)! }]
       expect(resolvePage('/list?page=2&team=x', routes).matched).toEqual([])
       expect(_searchProblem('/list', routes)).toBe('[Pyreon Router] `defineSearch` did not make this `search`.')

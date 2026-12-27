@@ -2,7 +2,6 @@ import { batch, effect, isClient, signal, wrapSignal } from '@pyreon/reactivity'
 import {
   _address,
   _MAX_PARAM,
-  DEFINE_SEARCH,
   type DefinedSearch,
   type InferSearch,
 } from '@pyreon/reactivity/internal'
@@ -51,7 +50,7 @@ export function useUrlState<S extends DefinedSearch>(
  * ```
  */
 export function useUrlState<T extends Record<string, unknown>>(
-  defaults: T & { readonly '~standard'?: never },
+  defaults: T & { readonly '~standard'?: never; readonly _defineSearch?: never },
   options?: UrlStateOptions,
 ): { [K in keyof T]: UrlStateSignal<T[K]> }
 
@@ -62,7 +61,7 @@ export function useUrlState(
 ): unknown {
   if (typeof what === 'string') return single(what, second, third)
   const options = second as UrlStateOptions | undefined
-  if (DEFINE_SEARCH in what) return fromSearch(what, options)
+  if ('_defineSearch' in what) return fromSearch(what as DefinedSearch, options)
   // TypeScript says it. A JavaScript caller would get no cells for a function, and those of its own fields for a schema.
   if (process.env.NODE_ENV !== 'production' && (typeof what === 'function' || isSchema(what['~standard']))) {
     throw new Error(
@@ -296,7 +295,7 @@ function fromSearch(search: DefinedSearch, options: UrlWriteOptions = {}): Recor
   const store = connected(() => {
     for (const [, sync] of made.values()) sync()
   })
-  const code = search[DEFINE_SEARCH]
+  const code = search._defineSearch
   let raw: Readonly<Record<string, string>> | undefined
   let view: Record<string, unknown> | null = null
   /** The whole search, validated once per change. A refused one keeps the last valid. */
@@ -304,7 +303,7 @@ function fromSearch(search: DefinedSearch, options: UrlWriteOptions = {}): Recor
     const now = store().all()
     if (now !== raw) {
       raw = now
-      view = code.read(search, now) ?? view
+      view = code.parse(search, now) ?? view
     }
     if (!view) {
       throw new Error(
@@ -320,9 +319,9 @@ function fromSearch(search: DefinedSearch, options: UrlWriteOptions = {}): Recor
       const { [key]: _, ...rest } = store().all()
       const [value] = values
 
-      return code.read(search, value === undefined ? rest : { ...rest, [key]: value })?.[key]
+      return code.parse(search, value === undefined ? rest : { ...rest, [key]: value })?.[key]
     }
-    const text = (value: unknown): string | null => code.text({ value })
+    const text = (value: unknown): string | null => code.print({ value })
     const fallback = (): unknown => readBack([])
 
     return {
