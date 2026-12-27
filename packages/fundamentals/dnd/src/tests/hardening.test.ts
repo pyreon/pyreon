@@ -435,6 +435,7 @@ describe('useSortable: a keyboard pickup ends when the focus leaves the item', (
     key(list.els.a!, 'ArrowDown')
     expect(ids(list.items)).toBe('bac')
     expect(list.s.activeId()).toBe('a')
+
     return list
   }
   const input = () => document.body.appendChild(document.createElement('input'))

@@ -1,4 +1,4 @@
-import { queryOptional } from '@pyreon/test-utils'
+import { query, queryOptional } from '@pyreon/test-utils'
 import { clearAnnouncements } from '@pyreon/a11y'
 import { For } from '@pyreon/core'
 import type { VNode, VNodeChild } from '@pyreon/core'
@@ -260,7 +260,7 @@ function mountList(
   }
   const { container, unmount } = mountInBrowser(<List />)
   unmounts.push(unmount)
-  const find = (selector: string) => container.querySelector(selector) as HTMLElement
+  const find = (selector: string) => query<HTMLElement>(container, selector)
 
   return {
     items,
@@ -297,19 +297,45 @@ describe.each([
   })
 
   it.each([
-    ['Tab to the next item', 'b', ['ArrowUp'], () => userEvent.tab(), '[data-row="a"]', ['moved Bob 1/3'], 2],
-    ['Shift+Tab to the item before', 'b', ['ArrowDown'], () => userEvent.tab({ shift: true }), '[data-row="c"]', ['moved Bob 3/3'], 2],
-    ['Tab out of the list, after several moves', 'a', ['ArrowDown', 'ArrowDown'], () => userEvent.tab(), 'input', ['moved Alice 2/3', 'moved Alice 3/3'], 1],
-    ['Shift+Tab out of the list', 'c', ['ArrowUp', 'ArrowUp'], () => userEvent.tab({ shift: true }), 'button', ['moved Cleo 2/3', 'moved Cleo 1/3'], 3],
-  ])('%s', async (_what, id, keys, leave, focus, moves, origin) => {
+    {
+      what: 'Tab to the next item',
+      id: 'b',
+      keys: ['ArrowUp'],
+      leave: () => userEvent.tab(),
+      focus: '[data-row="a"]',
+      said: ['picked Bob 2/3 keyboard', 'moved Bob 1/3', 'cancelled Bob 2/3'],
+    },
+    {
+      what: 'Shift+Tab to the item before',
+      id: 'b',
+      keys: ['ArrowDown'],
+      leave: () => userEvent.tab({ shift: true }),
+      focus: '[data-row="c"]',
+      said: ['picked Bob 2/3 keyboard', 'moved Bob 3/3', 'cancelled Bob 2/3'],
+    },
+    {
+      what: 'Tab out of the list, after several moves',
+      id: 'a',
+      keys: ['ArrowDown', 'ArrowDown'],
+      leave: () => userEvent.tab(),
+      focus: 'input',
+      said: ['picked Alice 1/3 keyboard', 'moved Alice 2/3', 'moved Alice 3/3', 'cancelled Alice 1/3'],
+    },
+    {
+      what: 'Shift+Tab out of the list',
+      id: 'c',
+      keys: ['ArrowUp', 'ArrowUp'],
+      leave: () => userEvent.tab({ shift: true }),
+      focus: 'button',
+      said: ['picked Cleo 3/3 keyboard', 'moved Cleo 2/3', 'moved Cleo 1/3', 'cancelled Cleo 3/3'],
+    },
+  ])('$what', async ({ id, keys, leave, focus, said }) => {
     const list = mountList(ABC)
     prepare(list.ul)
     await list.pickUp(id, ...keys)
     await settled()
     await leave()
 
-    const name = ABC.find((row) => row.id === id)!.name
-    const said = [`picked ${name} ${origin}/3 keyboard`, ...moves, `cancelled ${name} ${origin}/3`]
     expect(list.said).toEqual(said)
     expect(list.order()).toBe('abc')
     expect(list.shown()).toBe('abc')

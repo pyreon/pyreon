@@ -459,12 +459,9 @@ export function useSortable<T>(options: UseSortableOptions<T>): UseSortableResul
       _cancelPickup?.()
       picked = { key, origin, watch: undefined }
       _cancelPickup = () => endPickup('cancelled')
-      let isFirst = true
       picked.watch = effect(() => {
-        const isGone = indexOf(key) === -1
-        if (isFirst) isFirst = false
-        else if (isGone) endPickup()
-        // The rows can be moved or made anew for the new data, and the focus is lost with that.
+        if (indexOf(key) === -1) endPickup()
+        // The rows can be moved or made anew for new data, and the focus is lost with that.
         else settleFocus(rowOf(key))
       })
     }
