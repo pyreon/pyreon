@@ -29,7 +29,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as dom from '../index'
 import { hydrateRoot, onHydrationMismatch } from '../index'
 import { bindPolymorphicText } from '../mount'
-import * as parked from '../parked-text'
+import { _hydration } from '../hydration-seam'
 import { SETCHILD_EMPTY_CASES } from './_setchild-empty-cases'
 import { _dispose2, _dispose3, _dispose4, _disposeN } from '../dispose-helpers'
 
@@ -117,7 +117,7 @@ async function roundTrip(serverApp: () => unknown, clientApp: () => unknown, opt
   if (opts.throws === true) expect(errors.length).toBeGreaterThan(0)
   else expect(errors.join("\n").slice(0, 600)).toBe("")
   // Every record and placeholder a build made was claimed, swept or released.
-  expect(parked._parkedPending).toBe(0)
+  expect(_hydration.parked).toBe(0)
   const fresh = document.createElement('div')
   if (opts.throws !== true) dom.mount(h(clientApp as never, null), fresh)
   const strip = (s: string) => s.replace(/<!--[^>]*-->/g, '')
@@ -995,7 +995,7 @@ describe('no leftover records', () => {
       const base = { ...scope(), R: (el: Element | null) => el?.prepend(document.createElement('i')) }
       const r = await roundTrip(compile(src, { ...base, ...serverScope }, 'h').App, compile(src, { ...base, ...clientScope }, 'client').App, { throws })
       expect(leftovers(r.host)).toEqual([])
-      expect(parked._parkedPending).toBe(0)
+      expect(_hydration.parked).toBe(0)
     })
   }
 })

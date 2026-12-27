@@ -26,7 +26,7 @@ export const keepsContent = (el: Element): boolean =>
   (el.closest('[contenteditable]')?.getAttribute('contenteditable') ?? 'false') !== 'false'
 
 /**
- * The user-code hook (`_userCodeHook`, run by `_ref` and spreads with the
+ * The user-code hook (`_hydration.hide`, run by `_ref` and spreads with the
  * element they receive): hide the server content of every PENDING region of
  * the running build inside that element (itself included) in a fragment, so
  * the ref or spread sees each such element empty, as a fresh render's clone has
@@ -55,8 +55,8 @@ export function _hideRegions(target: Element): void {
 }
 
 /**
- * Settle a closed batch's regions (`_parkCloser`, run first by
- * `sweepParkedTexts` in `template.ts`, which then settles the text
+ * Settle a closed batch's regions (run first by
+ * `sweepParkedTexts` in `template-adopt.ts`, which then settles the text
  * placeholders). After a completed bind: an unclaimed region
  * whose element still holds exactly the recorded content is emptied (the
  * client renders it empty, as its clone would; see `keepsContent`) and a hidden one is dropped,

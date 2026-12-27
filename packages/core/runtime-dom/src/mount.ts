@@ -74,7 +74,7 @@ import { setupDelegation } from './delegate'
 import type { LiveFragment } from './live-fragment'
 import { guardTeardown, releaseRef } from './teardown'
 import { portalHost } from './portal-targets'
-import { _adoptParkedText, _parkedPending } from './parked-text'
+import { _hydration } from './hydration-seam'
 import { _adoptingCompiledBind, _noteReads, reportFirstContent, reportFirstText } from './hydration-debug'
 import { textChanged, textValue, type TextValue } from './text-value'
 import { _devInspectable, registerComponent, unregisterComponent } from './devtools'
@@ -1282,8 +1282,8 @@ export function bindPolymorphicText(
   parentAtSetup: Node,
 ): Cleanup {
   // A parked slot placeholder (#4385): adopt the server content instead.
-  if (_parkedPending > 0) {
-    const adopted = _adoptParkedText(text, child)
+  if (_hydration.parked > 0) {
+    const adopted = _hydration.text(text, child)
     if (adopted !== null) return adopted
   }
   // The swap core is built LAZILY, on the first non-text value. Almost every

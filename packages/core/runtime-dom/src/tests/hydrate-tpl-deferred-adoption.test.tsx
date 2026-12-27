@@ -38,7 +38,7 @@ import { For, Fragment, _fuse, h } from '@pyreon/core'
 import { _bind, signal, renderEffect } from '@pyreon/reactivity'
 import { renderToString } from '@pyreon/runtime-server'
 import { transformSync } from 'esbuild'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import {
   _applyProps,
   _bindDirect,
@@ -55,18 +55,17 @@ import {
   hydrateRoot,
 } from '../index'
 import { bindPolymorphicText } from '../mount'
-import {
-  _setHydrationActive,
-  _setTplAdoptTarget,
-  _setTplAdoptVerifier,
-  type DeferredNativeItem,
-} from '../template'
-import { tplAdoptVerify } from '../hydration-plan'
+import { type DeferredNativeItem, _setHydrationActive, _setTplAdoptTarget } from '../template-adopt'
 
 // ─── Counter sink ────────────────────────────────────────────────────────────
 const g = globalThis as { __pyreon_count__?: ((name: string, n?: number) => void) | undefined }
 let counts: Record<string, number>
 let prevSink: typeof g.__pyreon_count__
+// The unit tests below call `_tpl` themselves: adoption is there once something has been hydrated.
+beforeAll(() => {
+  hydrateRoot(document.createElement('div'), null)()
+})
+
 beforeEach(() => {
   counts = {}
   prevSink = g.__pyreon_count__
@@ -313,14 +312,13 @@ const App = () => <div class={dyn()}><Header /><p class="r">{() => label()}</p><
   })
 
   it('a tag-MISMATCHED armed call leaves the arm intact for the call it belongs to', () => {
-    // Unit-level: verifier registered, arm pointed at a server DIV; a MAIN
+    // Unit-level: arm pointed at a server DIV; a MAIN
     // template must NOT consume it, so the following DIV template still
     // adopts the armed node.
     const server = document.createElement('div')
     server.className = 'd'
     server.textContent = 'x'
     document.body.appendChild(server)
-    _setTplAdoptVerifier(tplAdoptVerify)
     const prevActive = _setHydrationActive(true)
     _setTplAdoptTarget(server)
     try {
@@ -380,7 +378,6 @@ const App = () => <div class={dyn()}><Header /><p class="r">{() => label()}</p><
     const server = document.createElement('i')
     server.textContent = 'a'
     document.body.appendChild(server)
-    _setTplAdoptVerifier(tplAdoptVerify)
     const prevActive = _setHydrationActive(true)
     try {
       const item = _tpl(`<i class="mr">a</i><i class="mr">b</i>`, () => null) as unknown as DeferredNativeItem

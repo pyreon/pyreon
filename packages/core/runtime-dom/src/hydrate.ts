@@ -98,23 +98,32 @@ import {
 } from './mount'
 import type { LiveFragment } from './live-fragment'
 import { domText, textChanged, textValue } from './text-value'
-import { buildRowPlan, findMatchingClose, replayRowPlan, tplAdoptVerify } from './hydration-plan'
+import { buildRowPlan, findMatchingClose, replayRowPlan } from './hydration-plan'
 import { releaseRef } from './teardown'
 import type { RowPlan } from './hydration-plan'
-import { _abandon, _detachAsUnit, _setPendingForAdoption, detachNode, mountKeyedList, mountReactive, rowEnd } from './nodes'
-import { _hideRegions, _settleRegions, keepsContent } from './regions'
-import { _park, _setParkHooks, _takeParked } from './parked-text'
+import {
+  _abandon,
+  _detachAsUnit,
+  _setPendingForAdoption,
+  detachNode,
+  type ListKey,
+  mountKeyedList,
+  mountReactive,
+  rowEnd,
+  runRowCallback,
+  withRowScope,
+} from './nodes'
+import { keepsContent } from './regions'
+import { _park, _takeParked } from './parked-text'
 import {
   _holdTplDeferral,
+  _installAdoption,
   _setHydrationActive,
-  _setSlotHydrator,
-  _takeParkedRange,
   _setTplAdoptTarget,
-  _setTplAdoptVerifier,
-  _setTplHoleHydrator,
   _tplAdoptDidConsume,
-} from './template'
-import type { DeferredNativeItem } from './template'
+} from './template-adopt'
+import type { DeferredNativeItem } from './template-adopt'
+import { _takeParkedRange } from './slot-brands'
 import { _take } from './late'
 import { _markAdoptedHtmlEl, _noteServerStyles, applyProps, applySelectValueProp } from './props'
 
@@ -1354,7 +1363,8 @@ function hydrateVNode(
         _setPendingForAdoption({
           startMarker: domNode as Comment,
           tailMarker: end as Comment,
-          adoptRows: (ops) => expecting(before, () => {
+          adoptRows: (items, getKey, renderItem, rowParent, cache) => expecting(before, () => {
+            const rowCount = items.length
             // Other rows than the server's: the block is swapped for them.
             const listPath = `${path} > For`
             const others = (expected: unknown, actual: unknown): null => {
@@ -1363,13 +1373,11 @@ function hydrateVNode(
               return null
             }
             if (!rowsAdoptable) return null
-            if (ops.n !== rowKeysRaw.length) return others(`${ops.n} rows`, `${rowKeysRaw.length} rows`)
-            // Hoist the ops fields — the per-row loop below runs 1000+ times.
-            const { items, n: rowCount, getKey, adoptRow, tailMarker: opsTail, setEntry } = ops
-            const keys = new Array<string | number>(rowCount)
+            if (rowCount !== rowKeysRaw.length) return others(`${rowCount} rows`, `${rowKeysRaw.length} rows`)
+            const keys = new Array<ListKey>(rowCount)
             // Phase 1 — verify every key BEFORE any mutation (all-or-nothing).
             for (let i = 0; i < rowCount; i++) {
-              const key = getKey(items[i])
+              const key = getKey(items[i] as never)
               // 'k:KEY' for marker rows, bare 'KEY' for leading rows; possibly
               // URL-escaped either way.
               const raw = rowKeysRaw[i] as string
@@ -1395,7 +1403,7 @@ function hydrateVNode(
               const rowMarker = rowMarkers[i] as ChildNode
               const rowFirst = rowFirsts[i] as ChildNode
               const rowLast = rowLasts[i] as ChildNode
-              const rowAfter: Node = i + 1 < rowCount ? (rowMarkers[i + 1] as ChildNode) : opsTail
+              const rowAfter: Node = i + 1 < rowCount ? (rowMarkers[i + 1] as ChildNode) : (end as Comment)
               // COMPILED rows: arm the one-shot _tpl target BEFORE the row renders —
               // the _tpl call inside binds against the SSR row when the
               // structure verifies. h()-rows ignore it; cleared either way.
@@ -1405,7 +1413,10 @@ function hydrateVNode(
               // row, so no per-row marker removal at adoption time.
               let endNode: Node | null = rowLast !== rowMarker ? rowLast : null
               let rowAnchor: ChildNode = rowMarker
-              const cleanup = adoptRow(items[i], (rowVNode) => {
+              // Owned exactly like a client-mounted row: the callback and the walk are one build under the row's
+              // collector, and the scope it fills stops with the row.
+              const { result: cleanup, scope } = runRowCallback(() => {
+                const rowVNode = renderItem(items[i] as never)
                 // Not in a fragment, whose first element took the node: the walk hydrates that row.
                 const isOneNode = rowLast === rowFirst
                 const tplAdopted = _tplAdoptDidConsume() && isOneNode && (rowVNode as Partial<NativeItem> | null)?.el === rowFirst
@@ -1439,7 +1450,7 @@ function hydrateVNode(
                 }
 
                 return endRow
-              })
+              }, rowParent)
               if (i >= leadCount) {
                 // A marked row's end must come from the LIVE DOM, after the row
                 // hydrated: the node the scan saw last is often a hydration
@@ -1448,7 +1459,7 @@ function hydrateVNode(
                 const lastLive = (rowAfter as ChildNode).previousSibling
                 endNode = lastLive && lastLive !== rowMarker ? rowEnd(lastLive) : null
               }
-              setEntry(keys[i] as string | number, rowAnchor, cleanup, i, endNode)
+              cache.set(keys[i] as ListKey, { anchor: rowAnchor, cleanup: withRowScope(scope, cleanup), pos: i, end: endNode, seen: 0 })
             }
 
             return keys
@@ -1643,7 +1654,7 @@ function hydrateSlot(children: VNodeChild | VNodeChild[], parent: Node, slot: Co
     slot.after(document.createComment('/$'))
     if (slot.data === '') slot.remove()
   }
-  // A PARKED mid range (see `PARKED_RANGE` in template.ts): the verifier moved
+  // A PARKED mid range (see `PARKED_RANGE` in slot-brands.ts): the verifier moved
   // this slot's server content out so the compiled refs after it resolved
   // against the clone's one-node shape. Put it back — exactly where it was,
   // right after the open marker — and adopt it like any marked range.
@@ -2397,7 +2408,7 @@ function hydrateComponent(
   // tag MATCHES binds against the existing nodes eagerly (the historical
   // path). A `_tpl` whose tag does NOT match — a child evaluated as an h()
   // argument before the root exists — leaves the arm untouched and DEFERS
-  // (template.ts): it adopts later, at its own cursor, when `hydrateChild`'s
+  // (template-adopt.ts): it adopts later, at its own cursor, when `hydrateChild`'s
   // walk reaches it. The verifier is all-or-nothing BEFORE mutation, so a
   // non-matching template still falls through to the clone.
   const adoptTarget = domNode !== null && domNode.nodeType === 1 ? (domNode as Element) : null
@@ -2689,24 +2700,19 @@ function hydrateComponent(
  * const unmount = hydrateRoot(document.getElementById("app")!, h(App, null))
  */
 export function hydrateRoot(container: Element | ShadowRoot, vnode: VNodeChild): () => void {
-  // Register the compiled-template adoption verifier on FIRST hydration
-  // (idempotent, CALL-time — a module-load call would pin the verify/plan
-  // machinery into CSR bundles that tree-shake hydrateRoot).
-  _setTplAdoptVerifier(tplAdoptVerify)
+  // Compiled templates, slots, holes and texts adopt from here on. Idempotent,
+  // and at CALL time: a module-load call would pin the adopting code into the
+  // bundles of apps that only mount. A compiled text slot whose server content is
+  // elements adopts it through the slot hydrator too (#4385, `parked-text.ts`).
   // Dev: slot and hole content hydrates through THIS walk, which reports its
   // own mismatches — so the compiled binders' adoption-report window is closed
   // for the duration (it would otherwise see h()-path text as compiled).
-  _setTplHoleHydrator(
-    process.env.NODE_ENV !== 'production' ? outsideAdoptionBind(hydrateMountHole) : hydrateMountHole,
+  const isDev = process.env.NODE_ENV !== 'production'
+  _installAdoption(
+    isDev ? outsideAdoptionBind(hydrateMountHole) : hydrateMountHole,
     closeMountHole,
+    isDev ? outsideAdoptionBind(hydrateMountSlot) : hydrateMountSlot,
   )
-  _setSlotHydrator(
-    process.env.NODE_ENV !== 'production' ? outsideAdoptionBind(hydrateMountSlot) : hydrateMountSlot,
-  )
-  // (A compiled text slot whose server content is elements adopts it through
-  // this same hydrator: #4385, `parked-text.ts`.)
-  // A ref or spread in an adoption build sees `_setChild` regions empty (#4599).
-  _setParkHooks(_hideRegions, _settleRegions)
   // Install the devtools hook on hydration too, not just `mount()` — otherwise
   // the reactive dev overlay (Ctrl+Shift+R) + `__PYREON_DEVTOOLS__` silently
   // don't exist in SSR/hydrated apps, which is most real Pyreon apps. Idempotent
@@ -2716,7 +2722,7 @@ export function hydrateRoot(container: Element | ShadowRoot, vnode: VNodeChild):
   _noteServerStyles(container)
   const firstChild = firstReal(container.firstChild as ChildNode | null)
   // Hydration-active window: `_tpl` defers its build inside it so compiled
-  // regions adopt at their real cursor (see template.ts). Save/RESTORE — never
+  // regions adopt at their real cursor (see template-adopt.ts). Save/RESTORE — never
   // reset to a constant — hydration roots nest (an island hydrating inside a
   // walk, a test hydrating from a mount effect). Scoped to the SYNCHRONOUS
   // walk only: async-component continuations run after this frame and keep

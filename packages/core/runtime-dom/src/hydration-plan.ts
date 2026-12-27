@@ -35,7 +35,7 @@ import { _isVNode } from '@pyreon/core/internal'
 import { _rdLabelBinding, _renderBind } from '@pyreon/reactivity/internal'
 import { bindPolymorphicText } from './mount'
 import { _markAdoptedHtmlEl, applyClassProp, applyProp, applyProps, applyStyleProp, makeEventBinder } from './props'
-import { _markMidSlotText, _parkSlotRange, _setTplHoleCursors } from './template'
+import { _markMidSlotText, _parkSlotRange } from './slot-brands'
 import { _isTplHoleEl, _isTplHtmlEl } from './template-cache'
 import { _park } from './parked-text'
 import { releaseRef } from './teardown'
@@ -819,7 +819,7 @@ interface AdoptMatch {
   /**
    * Verified mid slots whose server range holds ELEMENTS (or several nodes).
    * These cannot collapse to one node; `tplAdoptVerify` PARKS each range in a
-   * fragment hung off its open marker (see `PARKED_RANGE` in template.ts), so
+   * fragment hung off its open marker (see `PARKED_RANGE` in slot-brands.ts), so
    * the marker alone stands where the clone has its `<!>` and every positional
    * ref after it is correct. `hydrateMountSlot` puts the range back and adopts
    * it; a text bind discards it.
@@ -848,7 +848,7 @@ interface AdoptMatch {
    * appending a second copy beside it, then sweeps whatever the bind did not
    * claim.
    */
-  holes: Map<Element, ChildNode | null> | null
+  holes: TplHoles | null
   /**
    * Declared innerHTML elements that verified. After the whole match passes,
    * each is marked in the `_setHtml` adoption registry so the compiled bind's
@@ -906,7 +906,7 @@ function matchDomAgainstTemplate(
   const midFlags = expected.midSlots
   let soleTextParks: Element[] | null = null
   let emptySlots: Element[] | null = null
-  let holes: Map<Element, ChildNode | null> | null = null
+  let holes: TplHoles | null = null
   let htmlEls: Element[] | null = null
   const htmlFlags = expected.htmlEls
   const tags = expected.tags
@@ -1290,10 +1290,13 @@ function normalizeDollarTriplets(
   }
 }
 
+/** The mount holes of an adopted element, each with the server node its content starts at. */
+export type TplHoles = Map<Element, ChildNode | null>
+
 /**
- * The verifier `_tpl` dispatches to (registered by hydrateRoot at call time):
- * tag → the short compare of the whole element → the full signature/triplet
- * verify. True = target normalized, bind may run.
+ * The verifier of an adopting `_tpl` (`template-adopt.ts`): tag → the short
+ * compare of the whole element → the full signature/triplet verify. `true`, or
+ * the mount holes when it has any = target normalized, bind may run.
  */
 export function tplAdoptVerify(
   tpl: HTMLTemplateElement,
@@ -1302,7 +1305,7 @@ export function tplAdoptVerify(
   // Declared by the component that decorates this item (`_declareRootDecoration`
   // in template.ts): the root's `class` / `style` are not compared.
   rootDecorated = false,
-): boolean {
+): TplHoles | boolean {
   const sig = templateSignature(tpl)
   if (sig === null || target.tagName !== sig.tags[0]) return false
   if (sig.shape !== null && !rootDecorated) {
@@ -1339,9 +1342,6 @@ export function tplAdoptVerify(
   if (match.htmlEls !== null) {
     for (const el of match.htmlEls) _markAdoptedHtmlEl(el)
   }
-  // Hand the verified holes to `_tpl` (one-shot; it clears the slot before
-  // every verify, so a bail can never leave a stale map behind).
-  if (match.holes !== null) _setTplHoleCursors(match.holes)
 
-  return true
+  return match.holes ?? true
 }

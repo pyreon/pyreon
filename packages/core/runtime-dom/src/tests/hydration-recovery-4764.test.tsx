@@ -640,7 +640,7 @@ describe('#4764: an adopted reactive range pins none of its nodes', () => {
 })
 
 describe('#4764: no user code, no hiding', () => {
-  // `_userCodeHook` hides a #4599 region's server nodes before user code runs.
+  // `_hydration.hide` hides a #4599 region's server nodes before user code runs.
   // A nullish spread source and a spread without a ref run no user code, so
   // they must not hide (and re-show) anything.
   async function hides(sp: unknown): Promise<number> {
