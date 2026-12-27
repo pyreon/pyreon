@@ -2358,10 +2358,10 @@ After that, run the type checker. It finds most of the places that you change by
 
 | | 0.59.1 | 0.60.1 |
 | --- | ---: | ---: |
-| an app that mounts | 14.7 KB | 16.4 KB |
-| an app that hydrates | 20.6 KB | 22.9 KB |
-| a small Zero app, what its first page loads | 34.0 KB | 37.7 KB |
-| a counter in React mode | 15.7 KB | 24.7 KB |
+| an app that mounts | 14,665 B | 16,447 B |
+| an app that hydrates | 20,564 B | 22,930 B |
+| a small Zero app, what its first page loads | 34,002 B | 37,720 B |
+| a counter in React mode | 15,731 B | 24,733 B |
 
 An app that uses `@pyreon/url-state`, `@pyreon/form`, `@pyreon/i18n` and `@pyreon/query` grows more, because these packages grew too. If your CI has a size limit, raise it in the same change.
 
@@ -2694,7 +2694,7 @@ q.set('tea') // ?q=tea, and the page is 1 again: one history entry
 
 **Codemod `url-state-own-router`** removes `setUrlRouter(router)` and turns `batchUrlUpdates(fn)` into `batch(fn)` of `@pyreon/reactivity`. **By hand:** a router object you wrote yourself is not asked any more; use `createRouter`, or let the cells write `history`. Writes inside a batch now wait for `debounceMs` like any other write.
 
-**Under a router in hash mode**, a cell reads and writes the parameters behind the `#`, where the router keeps them: `/#/products?q=tea`. Without `setUrlRouter` it used `location.search` before, so for an address such as `/?q=tea#/products` it shows its default now, without an error. If such links are in use, move their parameters before you create the router:
+**Under a router in hash mode**, a cell reads and writes the parameters behind the `#`, where the router keeps them: `/#/products?q=tea`. Without `setUrlRouter` it used `location.search` before, so for an address such as `/?q=tea#/products` it shows its default now, without an error. If such links are in use, move their parameters before you create the router. The snippet moves all of them: if something else reads `location.search`, such as the page a sign-in returns to, move only those that your cells use.
 
 ```ts
 const { pathname, search, hash } = location
