@@ -1,6 +1,7 @@
 /** `throwOnError`: a request that failed is shown by the nearest error boundary, as if the component had thrown it. */
 import { ErrorBoundary, h, type VNodeChild } from '@pyreon/core'
 import { setErrorHandler, signal } from '@pyreon/reactivity'
+import { NotFoundBoundary, notFound } from '@pyreon/router'
 import { mount } from '@pyreon/runtime-dom'
 import { QueryClient } from '@tanstack/query-core'
 import { QueryClientProvider, useInfiniteQuery, useMutation, type UseMutationResult, useQueries, useQuery, type UseQueryResult } from '../index'
@@ -308,6 +309,39 @@ describe('useMutation()', () => {
     mutation.mutate()
     await tick(5)
     expect(el.textContent).toBe('error')
+    expect(told).toEqual([])
+    end()
+  })
+})
+
+describe('notFound() where the data is loaded', () => {
+  const missing = { queryKey: ['a'], queryFn: async (): Promise<string> => notFound(), throwOnError: true, retryOnMount: false }
+  const Loads = () => {
+    const query = useQuery(() => missing)
+
+    return h('p', null, () => query.status())
+  }
+  const Sends = () => {
+    const mutation = useMutation({ mutationFn: missing.queryFn, throwOnError: true })
+    mutation.mutate()
+
+    return h('p', null, () => mutation.status())
+  }
+
+  it.each([
+    ['a query', Loads, false],
+    ['a query that has failed before the component is built', Loads, true],
+    ['a mutation', Sends, false],
+  ])('%s: the NotFoundBoundary shows its page, and an ErrorBoundary inside lets it through', async (_, Page, isFailed) => {
+    if (isFailed) await client.prefetchQuery(missing)
+    // `show()` puts the ErrorBoundary outside: it does not get it either.
+    const { end } = show(() => {
+      const inside = h(ErrorBoundary, { fallback: () => 'inside' }, h(Page, null))
+
+      return h(NotFoundBoundary, { fallback: 'There is no such order.' }, inside)
+    })
+    await tick(5)
+    expect(el.textContent).toBe('There is no such order.')
     expect(told).toEqual([])
     end()
   })
