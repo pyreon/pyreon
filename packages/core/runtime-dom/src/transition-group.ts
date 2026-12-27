@@ -2,8 +2,9 @@ import type { VNode, VNodeChild } from '@pyreon/core'
 import { createRef, h, nativeCompat, onMount, onUnmount } from '@pyreon/core'
 import { _createVNode, _isNativeItem, _isVNode } from '@pyreon/core/internal'
 import { effect, runUntracked, signal } from '@pyreon/reactivity'
+import { _endRest, _ownContent, _rest, _wake, type QueuedEffect } from '@pyreon/reactivity/internal'
 import { _inParent, _rootAt } from './child-ns'
-import { runCssMove, runCssPhase, tell } from './css-phase'
+import { phaseClasses, runCssMove, runCssPhase, tell } from './css-phase'
 import { mountOwned } from './mount'
 import { runMount } from './on-mount'
 import { joinRefs } from './teardown'
@@ -63,6 +64,8 @@ type ItemEntry = {
   el: HTMLElement | null
   cleanup: () => void
   leaving: boolean
+  /** The owner of what is in the row, so that it rests while it leaves and the other rows go on. */
+  row: QueuedEffect
   /**
    * Stops the running enter or leave, from its first class on: takes back the
    * frame, the listeners, the safety timer and the classes, and does NOT call
@@ -130,17 +133,6 @@ function TransitionGroup<T = unknown>(props: TransitionGroupProps<T>): VNodeChil
     return h(tag, {}, props.children)
   }
 
-  const n = props.name ?? 'pyreon'
-  const cls = {
-    ef: props.enterFrom ?? `${n}-enter-from`,
-    ea: props.enterActive ?? `${n}-enter-active`,
-    et: props.enterTo ?? `${n}-enter-to`,
-    lf: props.leaveFrom ?? `${n}-leave-from`,
-    la: props.leaveActive ?? `${n}-leave-active`,
-    lt: props.leaveTo ?? `${n}-leave-to`,
-    mv: props.moveClass ?? `${n}-move`,
-  }
-
   const containerRef = createRef<HTMLElement>()
   const entries = new Map<string | number, ItemEntry>()
   // Gates the effect until the container element is in the DOM
@@ -150,7 +142,7 @@ function TransitionGroup<T = unknown>(props: TransitionGroupProps<T>): VNodeChil
 
   const startEnter = (entry: ItemEntry, el: HTMLElement) => {
     entry.cancelTransition?.()
-    entry.cancelTransition = runCssPhase(el, [cls.ef, cls.ea, cls.et], () => {
+    entry.cancelTransition = runCssPhase(el, phaseClasses(props, 'enter'), () => {
       entry.cancelTransition = null
       tell(props, 'onAfterEnter', el)
     })
@@ -159,10 +151,11 @@ function TransitionGroup<T = unknown>(props: TransitionGroupProps<T>): VNodeChil
   const applyLeave = (entry: ItemEntry, el: HTMLElement, onDone: () => void) => {
     entry.cancelTransition?.()
     entry.cancelMove?.()
+    _rest(entry.row)
     tell(props, 'onBeforeLeave', el)
     // The callback unmounted the group: the row has ended with it.
     if (gone) return
-    entry.cancelTransition = runCssPhase(el, [cls.lf, cls.la, cls.lt], () => {
+    entry.cancelTransition = runCssPhase(el, phaseClasses(props, 'leave'), () => {
       // Removed first, as in <Transition>: a callback that puts the item back
       // then gets a new one instead of the one being taken down.
       onDone()
@@ -178,8 +171,8 @@ function TransitionGroup<T = unknown>(props: TransitionGroupProps<T>): VNodeChil
       const el = entry.el
       if (el) {
         applyLeave(entry, el, () => {
-          entry.cleanup()
           entries.delete(key)
+          _endRest(entry.row, entry.cleanup)
         })
       } else {
         entry.cleanup()
@@ -201,6 +194,7 @@ function TransitionGroup<T = unknown>(props: TransitionGroupProps<T>): VNodeChil
       if (existing) {
         if (existing.leaving) {
           existing.leaving = false
+          _wake(existing.row)
           if (existing.el) startEnter(existing, existing.el)
           entering.push(existing)
         }
@@ -211,6 +205,7 @@ function TransitionGroup<T = unknown>(props: TransitionGroupProps<T>): VNodeChil
         el: null,
         cleanup: () => {},
         leaving: false,
+        row: () => {},
         cancelTransition: null,
         cancelMove: null,
       }
@@ -226,7 +221,7 @@ function TransitionGroup<T = unknown>(props: TransitionGroupProps<T>): VNodeChil
       // TransitionGroup, runCleanup() disposes the children's inner effects, and
       // the next mount skips re-rendering kept entries, losing inner reactivity.
       // Same shape as the mountFor / mountKeyedList fix in nodes.ts.
-      entry.cleanup = _inParent(_rootAt(container), runUntracked, () => {
+      const build = (): (() => void) => {
         const rawVNode = render(item, i)
         const vnode =
           _isVNode(rawVNode) && typeof rawVNode.type === 'string'
@@ -238,7 +233,8 @@ function TransitionGroup<T = unknown>(props: TransitionGroupProps<T>): VNodeChil
         if (_isNativeItem(rawVNode)) setElement(rawVNode.el as HTMLElement)
 
         return unmount
-      })
+      }
+      entry.cleanup = _inParent(_rootAt(container), runUntracked, () => _ownContent(entry.row, build))
       if (gone) {
         // Unmounted while it was built: nobody else will end it.
         entry.cancelTransition?.()
@@ -263,7 +259,7 @@ function TransitionGroup<T = unknown>(props: TransitionGroupProps<T>): VNodeChil
     if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return
     el.style.transform = `translate(${dx}px, ${dy}px)`
     el.style.transition = 'none'
-    entry.cancelMove = runCssMove(el, cls.mv, () => {
+    entry.cancelMove = runCssMove(el, props.moveClass ?? `${props.name ?? 'pyreon'}-move`, () => {
       entry.cancelMove = null
     })
   }
@@ -355,7 +351,7 @@ function TransitionGroup<T = unknown>(props: TransitionGroupProps<T>): VNodeChil
       // onAfterEnter / onAfterLeave don't fire on a detached element.
       entry.cancelTransition?.()
       entry.cancelMove?.()
-      entry.cleanup()
+      _endRest(entry.row, entry.cleanup)
     }
     entries.clear()
   })

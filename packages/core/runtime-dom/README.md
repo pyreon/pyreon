@@ -156,6 +156,8 @@ import { Transition } from '@pyreon/runtime-dom'
 
 CSS-class enter/leave animations + JS hooks (`onBeforeEnter`, `onAfterLeave`, etc.). A phase ends when every CSS transition and animation it started, on the element or inside it, has finished. If it started none, it ends in the next frame.
 
+While it leaves, the content rests: nothing in it runs, so `{user().name}` may stand in a `<Transition show={() => user() !== null}>`. The class names are read when a phase starts, so a direction belongs in `name`.
+
 ```tsx
 import { TransitionGroup } from '@pyreon/runtime-dom'
 

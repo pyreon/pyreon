@@ -248,6 +248,8 @@ export const _errorHandler: (...error: [...Parameters<ErrorListener>, place?: un
   _c.o = false
   _c.c = null
   try {
+    // 0. Everything that shows it is on its way out (./rest).
+    if (_b.l?.(part)) return
     // 1. A `resetScope()` that is running: whatever fails then makes it fail.
     const isTaken = (globalThis as WithUsers).__PYREON_USERS__ !== false && _b.h?.(err, part, pass)
     // 2. The error boundary around it, which reports what it takes.
@@ -368,7 +370,7 @@ export function effect(
   // oxlint-disable-next-line complexity -- the body of every effect run: a split would add a call to each run, or a closure to each effect
   const body = () => {
     if (disposed) return
-    if (mode & 1 && _b.f !== 3) {
+    if (mode & 1 && _b.q === null) {
       if (mode & 4) {
         mode |= 8
         return
@@ -793,7 +795,7 @@ export function _bind(fn: () => void): () => void {
   const run: QueuedEffect = _bound((): void => {
     // Not live: a sibling disposed it during the flush that queued it, or its
     // first run is still going on (see `runAgain`).
-    if (state !== BIND.Live && _b.f !== 3) {
+    if (state !== BIND.Live && _b.q === null) {
       if (state === BIND.First) {
         state = BIND.Again
         run._ag = true
@@ -928,7 +930,7 @@ function renderEffectImpl(fn: () => void, owned: boolean): () => void {
 
   const body = () => {
     // Not live: see `_bind`.
-    if (state !== BIND.Live && _b.f !== 3) {
+    if (state !== BIND.Live && _b.q === null) {
       if (state === BIND.First) {
         state = BIND.Again
         run._ag = true

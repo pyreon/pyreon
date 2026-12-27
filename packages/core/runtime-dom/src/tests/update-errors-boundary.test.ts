@@ -455,19 +455,20 @@ describe('an onMount hook that throws', () => {
 describe('content that is out of view does not replace the page', () => {
   const LEAVES = '<Transition show={() => user() !== null}><div>{() => <p>{user().name}</p>}</div></Transition>'
 
-  it('a <Transition> that leaves keeps its last content until the animation ends', async () => {
+  it('a <Transition> that leaves keeps its last content until the animation ends: nothing in it runs', async () => {
     const w = await start('mounted', 'compiled', `<Bounded>${LEAVES}</Bounded>`)
     w.user.set(null)
     expect(hasFailed()).toBeUndefined()
     expect(host.querySelector('p')?.textContent).toBe('Ann')
-    expect(told).toHaveLength(1)
+    expect(told).toEqual([])
   })
 
-  it('a boundary inside it shows the error there', async () => {
+  it('nor does a boundary inside it show anything', async () => {
     const page = `<Bounded><section><Transition show={() => user() !== null}><div><Bounded>{() => <p>{user().name}</p>}</Bounded></div></Transition></section></Bounded>`
     const w = await start('mounted', 'compiled', page)
     w.user.set(null)
-    expect(hasFailed(host.querySelector('section div'))).toBe(NO_USER)
+    expect(hasFailed()).toBeUndefined()
+    expect(host.querySelector('section p')?.textContent).toBe('Ann')
   })
 
   it('a <Transition> that is shown is like any other content', async () => {

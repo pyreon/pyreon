@@ -189,7 +189,7 @@ const showError: NonNullable<typeof _b.x> = (err, part, place) => {
       }
     } else {
       isRead = true
-      if (!(at as QueuedEffect)._l) ask(_placeOf(at as QueuedEffect))
+      if (!(at as QueuedEffect)._l) ask(_placeOf(at as QueuedEffect)[1])
     }
   }
   // Not for a boundary, also not for one that takes a `notFound()` while the page is built.

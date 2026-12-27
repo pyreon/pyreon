@@ -22,7 +22,7 @@ When `user()` becomes `null` here, the button appears. Before, the old name stay
 - Not for a boundary, as before: event handlers, `subscribe()` listeners, `onUnmount` and other cleanups, an `effect()` that no component made, `redirect()` and `notFound()`.
 - While a page hydrates, too: the fallback takes the place of all that the server wrote for the boundary, also when a row of a list or one of several elements fails.
 - In Solid mode, an error of a resource that a function reads (`{() => user()}`) reaches the `<ErrorBoundary>` as well.
-- What fails in content that is out of view does not replace the page: a `<Transition>` or a kinetic component that leaves, a hidden `<KeepAlive>`. The error handler hears of it.
+- What fails in content that is out of view does not replace the page: a hidden `<KeepAlive>`, or kinetic content that was hidden at the start. The error handler hears of it.
 - Without a boundary nothing changes: the page keeps what it showed, and the error handler gets the error.
 - While `resetScope()` runs, an error still makes the reset fail.
 

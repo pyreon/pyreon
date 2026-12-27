@@ -746,7 +746,7 @@ function Widget(props: { children: VNodeChild }) {
 
 **Boundaries inside boundaries.** The nearest one takes the error. If its `fallback` fails too, the error goes to the next one outside.
 
-**Content that is out of view.** Content that a `<Transition>` animates out, or that a `<KeepAlive>` hides, still follows its signals. An error in there is reported and does not replace the page. A boundary inside that content takes it as usual, so its `fallback` is there when a hidden `<KeepAlive>` shows its content again.
+**Content that is out of view.** Content that a `<KeepAlive>` hides still follows its signals. An error in there is reported and does not replace the page. A boundary inside that content takes it as usual, so its `fallback` is there when the content is shown again. Content that a `<Transition>` animates out [rests](/docs/runtime-dom#content-that-leaves-rests): nothing in it runs, so nothing in it fails.
 
 **`redirect()` and `notFound()`** from `@pyreon/router` are not errors, and an `ErrorBoundary` lets them through.
 

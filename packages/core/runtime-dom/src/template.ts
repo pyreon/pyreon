@@ -494,11 +494,14 @@ export function _bindText(
     // mount is the error of a slot that is there, and the next value is mounted.
     let core: PolyTextCore | null = null
     const textUpdate = () => {
-      if (_b.f === 3 && _waits(contentOwner, textUpdate, ownerAtSetup)) return
+      // The question of `_waits`, here first because this runs for every text of a page, and a call costs as much as the
+      // rest of it. A condition can be about to remove this slot. Not in the first run: its owner is building it just now.
+      const mayWait = _b.l !== null || (_b.f !== 0 && contentOwner?._eq !== _b.v)
+      if (mayWait && written !== null && _waits(contentOwner, _directRunner(textUpdate), ownerAtSetup)) return
       if (process.env.NODE_ENV !== 'production') _noteReads()
       const v = source._v
       if (core !== null) {
-        if (!_waits(contentOwner, _directRunner(textUpdate))) core.apply(v as VNodeChild, textUpdate)
+        core.apply(v as VNodeChild, textUpdate)
         return
       }
       const next = textValue(v)
@@ -513,8 +516,6 @@ export function _bindText(
         // on the no-change hot path. Strings and numbers short-circuit on typeof.
         if (typeof v === 'object' && v !== null && _isMountableTextValue(v)) {
           const parent = node.parentNode
-          // Content is not built for a condition that is about to remove this slot.
-          if (_waits(contentOwner, _directRunner(textUpdate))) return
           if (parent !== null) {
             core = createPolyTextCore(node, parent, ownerAtSetup)
             // Dev: from now on the graph node is one of content. (`_directRunner` made it.)

@@ -1,7 +1,7 @@
 import type { VNode } from '@pyreon/core'
 import { _isVNodeLike } from '@pyreon/core/internal'
 import type { Signal } from '@pyreon/reactivity'
-import { batch, runUntracked, signal, watch } from '@pyreon/reactivity'
+import { computed, runUntracked, signal } from '@pyreon/reactivity'
 import { flattenChildren } from './child-shape'
 
 /** One rendered row of a keyed group: present, or leaving until its animation ends. */
@@ -65,8 +65,7 @@ const keyedChildren = (children: unknown, warnState: { warned: boolean }): Keyed
  * with each LEAVING row kept just before the row it preceded last time (the
  * merge react-transition-group uses), so a removed row animates out in place.
  */
-const mergeOrder = (previous: PresenceEntry[], next: Keyed[]): (string | number)[] => {
-  const nextKeys = new Set(next.map((c) => c.key))
+const mergeOrder = (previous: PresenceEntry[], next: Keyed[], nextKeys: Set<string | number>): (string | number)[] => {
   const leavingBefore = new Map<string | number, (string | number)[]>()
   let pending: (string | number)[] = []
   for (const entry of previous) {
@@ -100,13 +99,12 @@ const mergeOrder = (previous: PresenceEntry[], next: Keyed[]): (string | number)
  * stay are never rebuilt (rebuilding every row on each change is what lost the
  * per-row transition state before).
  *
- * Must be called during component setup: the watch is owned by the component
- * and stops with it.
+ * Must be called during component setup.
  */
 export const createGroupPresence = (
   children: () => unknown,
 ): {
-  entries: Signal<PresenceEntry[]>
+  entries: () => PresenceEntry[]
   leave: (entry: PresenceEntry) => void
 } => {
   const byKey = new Map<string | number, PresenceEntry>()
@@ -122,39 +120,30 @@ export const createGroupPresence = (
     return entry
   }
 
-  const entries = signal<PresenceEntry[]>(
-    runUntracked(() => keyedChildren(children(), warnState)).map((c) => make(c, true)),
-  )
+  const wanted = computed(() => keyedChildren(children(), warnState))
+  let rows = runUntracked(wanted).map((child) => make(child, true))
+  const gone = signal(0)
 
-  watch(
-    () => keyedChildren(children(), warnState),
-    (next) => {
-      // One batch: the leaving rows' `show`, the re-entering rows' `show` and
-      // the new row order settle together.
-      runUntracked(() =>
-        batch(() => {
-          const nextKeys = new Set(next.map((c) => c.key))
-          for (const entry of entries()) {
-            if (!nextKeys.has(entry.key) && entry.show()) entry.show.set(false)
-          }
-          for (const child of next) {
-            const existing = byKey.get(child.key)
-            if (!existing) make(child, false)
-            else if (!existing.show()) existing.show.set(true)
-          }
-          const order = mergeOrder(entries(), next)
-          entries.set(order.map((key) => byKey.get(key) as PresenceEntry))
-        }),
-      )
-    },
-  )
+  // The list itself decides here, in its own run, which rows leave and enter: it owns the rows, so what is in a row
+  // waits for that, and a row whose data goes together with it rests in time.
+  const entries = (): PresenceEntry[] => {
+    gone()
+    const next = wanted()
+    const nextKeys = new Set(next.map((child) => child.key))
+    for (const child of next) if (!byKey.has(child.key)) make(child, false)
+    for (const entry of byKey.values()) entry.show.set(nextKeys.has(entry.key))
+    rows = mergeOrder(rows, next, nextKeys).map((key) => byKey.get(key) as PresenceEntry)
+
+    return rows
+  }
 
   const leave = (entry: PresenceEntry): void => {
     // Re-added while leaving: the row stays and enters again.
     if (entry.show.peek()) return
     if (byKey.get(entry.key) !== entry) return
     byKey.delete(entry.key)
-    entries.set(entries.peek().filter((e) => e !== entry))
+    rows = rows.filter((row) => row !== entry)
+    gone.update((n) => n + 1)
   }
 
   return { entries, leave }
