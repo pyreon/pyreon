@@ -144,7 +144,7 @@ export type {
   ScrollBehaviorFn,
 } from './types'
 // Lazy helper
-export { lazy } from './types'
+export { lazy } from './lazy'
 export { defineSearch, lazySearch } from './search'
 export { serverData } from './server-data'
 // A guard's notFound() page (#5114), a value so only apps that pass it bundle it
