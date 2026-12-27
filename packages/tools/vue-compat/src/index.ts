@@ -26,7 +26,6 @@ import {
   nativeCompat,
   onMount,
   onUnmount,
-  onUpdate,
   Portal,
   h as pyreonH,
   provide as pyreonProvide,
@@ -1026,7 +1025,13 @@ function whenUnmounted(from: string, fn: () => void): void {
 export function onUpdated(fn: () => void): void {
   const ctx = getCurrentCtx()
   if (!ctx) {
-    onUpdate(fn)
+    if (process.env.NODE_ENV !== 'production') {
+      console.warn(
+        '[Pyreon] onUpdated() was called outside the setup of a component, so nothing calls it. ' +
+          'Call it in `setup()`, before the first `await`. In a component of Pyreon itself, use an `effect()`.',
+      )
+    }
+
     return
   }
   const idx = getHookIndex()

@@ -165,31 +165,6 @@ describe('effect', () => {
     // Restore default handler
     setErrorHandler((_err) => {})
   })
-
-  test('effect notifies scope on re-run (not first run)', async () => {
-    const scope = effectScope()
-    setCurrentScope(scope)
-
-    let updateCount = 0
-    scope.addUpdateHook(() => {
-      updateCount++
-    })
-
-    const s = signal(0)
-    effect(() => {
-      s()
-    })
-
-    setCurrentScope(null)
-
-    expect(updateCount).toBe(0) // first run does not notify
-
-    s.set(1) // re-run triggers notifyEffectRan
-    await new Promise((r) => setTimeout(r, 10))
-    expect(updateCount).toBe(1)
-
-    scope.dispose()
-  })
 })
 
 describe('renderEffect', () => {

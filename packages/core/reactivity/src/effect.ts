@@ -334,10 +334,6 @@ export function effect(
     }
   }
 
-  // Capture the scope at creation time — remains correct during future re-runs
-  // even after setCurrentScope(null) has been called post-setup.
-  // Not `getCurrentScope()`: that PINS the scope (see scope.ts).
-  const scope = _currentScope()
   // Capture the context owner + hook at SETUP; re-runs restore it before
   // invoking fn (see the module header).
   const snapshot = _c.s ? _c.s.capture() : null
@@ -447,11 +443,8 @@ export function effect(
       // collected above, so this one check covers them all.
       if (disposed || end) runCleanup()
       if (disposed) cleanupLocalDeps(deps, run)
-      // Notify scope after each reactive re-run (not the initial synchronous run)
-      // so onUpdate hooks fire after the DOM has settled. In the `finally`: the
-      // first run is over too when the app's error handler throws.
-      if (mode & 1) mode &= ~5
-      else scope?.notifyEffectRan()
+      // In the `finally`: the first run is over too when the app's error handler throws.
+      mode &= ~5
     }
   }
   // What the sources call, and the identity they know this effect by.
@@ -886,7 +879,7 @@ export function _bind(fn: () => void): () => void {
  * Lightweight effect for DOM render bindings.
  *
  * Differences from `effect()`: no error handler (errors propagate naturally),
- * no onUpdate notification, no onCleanup collection, no inner-effect window.
+ * no onCleanup collection, no inner-effect window.
  * Re-runs use the same verify-mode dep reuse but skip that ceremony entirely.
  *
  * It DOES auto-register its disposer with the current `EffectScope`, so

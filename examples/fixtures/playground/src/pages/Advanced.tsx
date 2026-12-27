@@ -6,7 +6,6 @@ import {
   For,
   onMount,
   onUnmount,
-  onUpdate,
   Portal,
   provide,
   Show,
@@ -15,7 +14,7 @@ import {
 } from '@pyreon/core'
 import { useHead } from '@pyreon/head/use-head'
 import { state, derived, signalOf } from '@pyreon/core/plain'
-import { batch, effect, untrack } from '@pyreon/reactivity'
+import { batch, effect, nextTick, untrack } from '@pyreon/reactivity'
 
 // ─── Code Block ──────────────────────────────────────────────────────────────
 // Collapsible source code viewer for each demo.
@@ -303,54 +302,54 @@ function NotificationBell() {
   )
 }
 
-// ─── onUpdate Hook ───────────────────────────────────────────────────────────
-// Fires after any effect() re-run within the component's scope settles.
-// Requires an effect() that tracks the relevant signals.
+// ─── After an Update ─────────────────────────────────────────────────────────
+// An effect() that reads a value runs again when it changes. What needs the page
+// as it is after the change waits for nextTick(); it starts in onMount().
 
-function UpdateHookDemo() {
+function AfterUpdateDemo() {
   let value = state(0)
-  let updateCount = state(0)
-  let lastUpdate = state('')
+  let shown = state('')
   let history = state.raw<number[]>([])
+  const button = createRef<HTMLButtonElement>()
 
-  // onUpdate fires after effect() re-runs — so we need an effect that tracks `value`
-  effect(() => {
-    history = ((h) => [...h.slice(-9), value])(untrack(() => history))
-  })
-
-  onUpdate(() => {
-    updateCount = updateCount + 1
-    lastUpdate = new Date().toLocaleTimeString()
+  onMount(() => {
+    effect(() => {
+      const now = value
+      history = [...untrack(() => history).slice(-9), now]
+      nextTick().then(() => {
+        shown = button.current?.textContent ?? ''
+      })
+    })
   })
 
   return (
     <div class="demo-section">
-      <h3>onUpdate — Post-Effect Hook</h3>
+      <h3>effect + nextTick — After an Update</h3>
       <p class="demo-desc">
-        Fires after an effect() re-run settles. Useful for analytics, logging, or post-render work.
+        The effect runs for every change of what it reads. nextTick() waits until the page shows it.
       </p>
       <div class="demo-row">
-        <button type="button" onClick={() => { value = value + 1 }}>
+        <button ref={button} type="button" onClick={() => { value = value + 1 }}>
           Increment ({() => value})
         </button>
       </div>
       <p class="demo-meta">effect history: {() => history.join(' → ')}</p>
-      <p class="demo-meta">onUpdate fired: {() => updateCount} times</p>
-      <p class="demo-meta">Last update: {() => lastUpdate || 'never'}</p>
+      <p class="demo-meta">The button on the page reads: {() => shown}</p>
       <CodeBlock
         code={`const value = signal(0)
-const updateCount = signal(0)
 const history = signal<number[]>([])
+const shown = signal('')
+const button = createRef<HTMLButtonElement>()
 
-// effect() tracks \`value\` — its re-runs notify the scope
-effect(() => {
-  history.update((h) => [...h.slice(-9), value()])
-})
+onMount(() => {
+  // Runs again for every change of what it reads
+  effect(() => {
+    const now = value()
+    history.update((h) => [...h.slice(-9), now])
 
-// onUpdate fires after effect() re-runs settle
-onUpdate(() => {
-  updateCount.update((n) => n + 1)
-  lastUpdate.set(new Date().toLocaleTimeString())
+    // The page shows the change now
+    nextTick().then(() => shown.set(button.current?.textContent ?? ''))
+  })
 })`}
       />
     </div>
@@ -860,7 +859,7 @@ export function Advanced() {
       <RefDemo />
       <DynamicListDemo />
       <TabSwitchDemo />
-      <UpdateHookDemo />
+      <AfterUpdateDemo />
     </div>
   )
 }

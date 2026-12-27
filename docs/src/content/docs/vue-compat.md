@@ -926,7 +926,7 @@ const WindowSize = defineComponent({
 function onUpdated(fn: () => void): void
 ```
 
-Runs `fn` after a reactive update. Maps to Pyreon's `onUpdate`.
+Runs `fn` after the component has updated: once for all changes of one moment, and not after the first render. Call it in `setup()`.
 
 ```tsx
 const AutoScroll = defineComponent({
@@ -1046,7 +1046,7 @@ A component whose error was stopped shows nothing until its next render succeeds
 | `onMounted`       | `onMount`      | Identical to `onBeforeMount` in Pyreon   |
 | `onBeforeUnmount` | `onUnmount`    | No separate pre-unmount phase            |
 | `onUnmounted`     | `onUnmount`    | Identical to `onBeforeUnmount` in Pyreon |
-| `onUpdated`       | `onUpdate`     | Fires after reactive updates             |
+| `onUpdated`       | After the render | Once for all changes of one moment       |
 | `onBeforeUpdate`  | Before the next render | The page still shows the old content |
 | `onServerPrefetch` | Server render waits for it | Never called in a browser           |
 | `onErrorCaptured` | Asked for errors below   | Before an `<ErrorBoundary>` further out  |

@@ -1108,7 +1108,7 @@ async function fetchAndUpdate() {
 
 #### Lifecycle Hooks
 
-`@pyreon/react-compat` does not export `onMount` / `onUnmount` / `onUpdate`. In a React-style component, use `useEffect` (a returned cleanup runs on unmount). Pyreon's own lifecycle hooks come from `@pyreon/core`. They [work here too](#pyreons-own-hooks-in-a-component), once for each run of the body. In a component marked with [`nativeCompat()`](/docs/native-compat) the body runs once, and so do they:
+`@pyreon/react-compat` does not export `onMount` / `onUnmount`. In a React-style component, use `useEffect` (a returned cleanup runs on unmount). Pyreon's own lifecycle hooks come from `@pyreon/core`. They [work here too](#pyreons-own-hooks-in-a-component), once for each run of the body. In a component marked with [`nativeCompat()`](/docs/native-compat) the body runs once, and so do they:
 
 ```tsx
 import { nativeCompat, onMount, onUnmount } from '@pyreon/core'

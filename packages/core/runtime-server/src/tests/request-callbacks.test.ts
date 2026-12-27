@@ -381,25 +381,6 @@ describe('the clean-ups of an effect', () => {
   })
 })
 
-test('onUpdate hooks run in the request of the effect', async () => {
-  const from = sources()
-  const seen: string[] = []
-  const anna = await visit('anna')
-  const ben = await visit('ben')
-  const scope: EffectScope = effectScope()
-  await anna.run(() => {
-    scope.addUpdateHook(() => seen.push(here()))
-    setCurrentScope(scope)
-    effect(() => void from.count())
-    setCurrentScope(null)
-  })
-  await ben.run(() => from.count.set(1))
-  await tick()
-  scope.dispose()
-  expect(seen).toEqual([all('anna')])
-  await Promise.all([anna.end(), ben.end()])
-})
-
 test('a late boundary: in its request until the page has ended', async () => {
   const from = sources()
   const seen: string[] = []

@@ -2,7 +2,7 @@
  * A hook of Pyreon can have a part that lasts over the runs of a body: a timer, a connection, what it found. It is made in the
  * first run that calls the hook, and ends with the component or with the first run that does not call it.
  */
-import { createContext, Fragment, h, nativeCompat, onMount, onUnmount, onUpdate, provide, useContext, type VNodeChild } from '@pyreon/core'
+import { createContext, Fragment, h, nativeCompat, onMount, onUnmount, provide, useContext, type VNodeChild } from '@pyreon/core'
 import { effect, onScopeDispose, signal } from '@pyreon/reactivity'
 import { _lasting } from '@pyreon/reactivity/internal'
 import { mount } from '@pyreon/runtime-dom'
@@ -41,7 +41,6 @@ function useLast(value: unknown): string {
       return () => log.push('mount ends')
     })
     onUnmount(() => log.push('ends'))
-    onUpdate(() => void log.push('update'))
 
     return `${id} ${useContext(Word)}`
   })
@@ -87,7 +86,7 @@ describe('the part of a hook that lasts', () => {
     await changes(3)
     expect(root.textContent).toBe('3 1 given')
     expect([seen, open]).toEqual([[0, 1, 2, 3], [1]])
-    expect(log.filter((line) => line !== 'update')).toEqual(['start with 0 1 given', 'outside 0'])
+    expect(log).toEqual(['start with 0 1 given', 'outside 0'])
     log.length = 0
     outside.set(1)
     await wait()

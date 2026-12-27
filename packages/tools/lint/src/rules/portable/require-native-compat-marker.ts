@@ -20,7 +20,7 @@ import { isPortablePath, portablePathsFrom } from '../../utils/portable-paths'
  * `nativeCompat(Component)` routes the component through `h(type, props)`
  * directly and costs one call.
  */
-const SETUP_CALLS = new Set(['provide', 'onMount', 'onUnmount', 'onUpdate', 'effect'])
+const SETUP_CALLS = new Set(['provide', 'onMount', 'onUnmount', 'effect'])
 
 
 export const requireNativeCompatMarker: Rule = {

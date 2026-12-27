@@ -26,7 +26,6 @@ import {
   _entered,
   dispatchToErrorBoundary,
   type ErrorBoundaryRender,
-  propagateError,
   _hostVNode,
   _isFlowControl,
   _isNativeItem,
@@ -2459,11 +2458,6 @@ function hydrateComponent(
 
   try {
 
-  // Register onUpdate hooks with the scope
-  if (hooks.update) {
-    for (const fn of hooks.update) scope.addUpdateHook(fn)
-  }
-
   // A throw while hydrating the subtree is contained exactly as
   // `mountComponent` contains one while mounting it: this component's scope
   // stops, the owner is restored, the error goes to the nearest boundary (or
@@ -2555,7 +2549,7 @@ function hydrateComponent(
         }))
         .catch((error) => {
           releaseDeferral()
-          if (underOwners) asyncFailed({ component: componentName, phase, error, props: vnode.props }, hooks, underOwners)
+          if (underOwners) asyncFailed({ component: componentName, phase, error, props: vnode.props }, underOwners)
         })
 
       if (process.env.NODE_ENV !== 'production') {
@@ -2634,7 +2628,7 @@ function hydrateComponent(
     scope.dispose()
     setContextOwner(prevOwner)
     exitPendingOwner(prevPending, prevLate)
-    const handled = propagateError(err, hooks) || dispatchToErrorBoundary(err)
+    const handled = dispatchToErrorBoundary(err)
     if (!handled) {
       report(componentName, 'render', err, vnode.props)
       console.error(`[Pyreon] <${componentName}> threw during hydration:`, err)

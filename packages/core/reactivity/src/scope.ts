@@ -22,8 +22,6 @@ export class EffectScope {
   /** @internal Compat instances read its length: did a body register something? */
   _effects: ({ dispose(): void } | (() => void))[] | null = null
   private _active = true
-  private _updateHooks: (() => void)[] | null = null
-  private _updatePending = false
 
   // ─── Context ownership ──────────────────────────────────────────────────
   // A scope doubles as the component's CONTEXT OWNER: `provide()` writes into
@@ -76,11 +74,11 @@ export class EffectScope {
 
   /**
    * @internal Whether a component may drop this scope once its mount finished:
-   * nothing registered (effects, disposers, onUpdate hooks), it never became a
+   * nothing registered (effects, disposers), it never became a
    * context owner, and nobody was handed it through `getCurrentScope()`.
    */
   _isDroppable(): boolean {
-    return this._effects === null && this._updateHooks === null && !this._pinned
+    return this._effects === null && !this._pinned
   }
 
   /** @internal Whether this scope has not been stopped. A stopped one released its values: nothing resolves context in it. */
@@ -140,38 +138,6 @@ export class EffectScope {
     }
   }
 
-  /** Register a callback to run after any reactive update in this scope. */
-  addUpdateHook(fn: () => void): void {
-    // Mirror `add()`'s behavior: silently no-op when scope is stopped.
-    // Without this, hooks pushed after `dispose()` would leak into a freshly-
-    // allocated `_updateHooks` array and never fire (because `notifyEffectRan`
-    // checks `_active` first), giving the caller no feedback that the
-    // registration was futile.
-    if (!this._active) return
-    if (this._updateHooks === null) this._updateHooks = []
-    this._updateHooks.push(fn)
-  }
-
-  /**
-   * Called by effects after each non-initial re-run.
-   * Schedules onUpdate hooks via microtask so all synchronous effects settle first.
-   */
-  notifyEffectRan(): void {
-    if (!this._active || !this._updateHooks || this._updateHooks.length === 0 || this._updatePending) return
-    this._updatePending = true
-    queueMicrotask(() => {
-      this._updatePending = false
-      if (!this._active || !this._updateHooks) return
-      for (const fn of this._updateHooks) {
-        try {
-          fn()
-        } catch (err) {
-          console.error('[pyreon] onUpdate hook error:', err)
-        }
-      }
-    })
-  }
-
   /** Dispose all tracked effects. */
   dispose(): void {
     if (!this._active) return
@@ -196,8 +162,6 @@ export class EffectScope {
       }
     }
     this._effects = null
-    this._updateHooks = null
-    this._updatePending = false
     // Release the owner-chain + context references so a disposed scope doesn't
     // retain its parent chain (and the parent's `_contexts` Map) when a
     // descendant outlives it. A stopped scope is never walked as a context

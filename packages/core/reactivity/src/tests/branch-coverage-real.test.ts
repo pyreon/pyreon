@@ -18,7 +18,6 @@
  *   - createSelector.ts:155 — bucket lazy-allocation on first selector(value) call
  *   - reconcile.ts:103 — _reconcileObject raw-object assign branch (non-store target)
  *   - reconcile.ts:49 — _reconcileInner circular-source skip
- *   - scope.ts:38 — addUpdateHook stopped-scope no-op
  *   - scope.ts:109 — onScopeDispose dev-mode warning (no current scope)
  *   - signal.ts:254 — notifyDirect non-batching else arm (direct subscriber)
  *   - singleton-sentinel.ts:86 — backfill silentDepth on missing-field state
@@ -281,61 +280,6 @@ describe('cell — listen() promotion from _l to _s when first listener present 
   })
 })
 
-// ─── scope.ts: addUpdateHook with existing _updateHooks array (line 38 false) ─
-
-describe('scope — addUpdateHook with hooks array already allocated', () => {
-  test('second addUpdateHook reuses the existing array (line 38 false arm)', async () => {
-    const scope = new EffectScope()
-    const fired: string[] = []
-    scope.addUpdateHook(() => fired.push('a'))
-    scope.addUpdateHook(() => fired.push('b')) // line 38 false arm: array exists
-
-    // Trigger notifyEffectRan — both hooks fire after microtask
-    scope.notifyEffectRan()
-    await new Promise((resolve) => queueMicrotask(() => resolve(undefined)))
-
-    expect(fired).toEqual(['a', 'b'])
-    scope.dispose()
-  })
-
-  test('notifyEffectRan on stopped scope returns early', () => {
-    const scope = new EffectScope()
-    scope.addUpdateHook(() => {
-      throw new Error('should not fire')
-    })
-    scope.dispose()
-    expect(() => scope.notifyEffectRan()).not.toThrow()
-  })
-
-  test('notifyEffectRan dedupes pending notifications', async () => {
-    const scope = new EffectScope()
-    let fired = 0
-    scope.addUpdateHook(() => fired++)
-
-    scope.notifyEffectRan()
-    scope.notifyEffectRan() // second call — _updatePending true, returns early
-    await new Promise((resolve) => queueMicrotask(() => resolve(undefined)))
-
-    expect(fired).toBe(1)
-    scope.dispose()
-  })
-
-  test('notifyEffectRan with throwing hook routes error through console.error', async () => {
-    const errMock = vi.spyOn(console, 'error').mockImplementation(() => {})
-    const scope = new EffectScope()
-    scope.addUpdateHook(() => {
-      throw new Error('hook-bad')
-    })
-
-    scope.notifyEffectRan()
-    await new Promise((resolve) => queueMicrotask(() => resolve(undefined)))
-
-    expect(errMock).toHaveBeenCalled()
-    scope.dispose()
-    errMock.mockRestore()
-  })
-})
-
 // ─── computed.ts ────────────────────────────────────────────────────────────
 
 describe('computed — error catch inside read body (line 298)', () => {
@@ -504,19 +448,6 @@ describe('reconcile — uncovered branches', () => {
 // ─── scope.ts ───────────────────────────────────────────────────────────────
 
 describe('scope — uncovered branches', () => {
-  test('addUpdateHook on a stopped scope is a no-op (line 38)', () => {
-    const scope = new EffectScope()
-    scope.dispose()
-
-    let fired = 0
-    scope.addUpdateHook(() => fired++)
-
-    // The hook was never added (scope already stopped). Trigger an effect-ran
-    // notification: nothing fires.
-    scope.notifyEffectRan()
-    expect(fired).toBe(0)
-  })
-
   test('onScopeDispose with no current scope dev-warns (line 109-117)', () => {
     const warnMock = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const prevScope = getCurrentScope()

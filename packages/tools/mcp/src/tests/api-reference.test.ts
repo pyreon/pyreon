@@ -344,8 +344,6 @@ describe('api-reference', () => {
       'core/Fragment',
       'core/onMount',
       'core/onUnmount',
-      'core/onUpdate',
-      'core/onErrorCaptured',
       'core/createContext',
       'core/createReactiveContext',
       'core/provide',
