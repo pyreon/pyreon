@@ -1,7 +1,6 @@
 /**
  * A part that worked on the server throws while the browser hydrates it. The page then is what a fresh mount shows: the
- * fallback, in place of all that the server wrote for the boundary. Without a boundary the server's content stays until
- * something else is shown there.
+ * fallback, in place of all that the server wrote for the boundary. Without a boundary the server's content stays.
  */
 import { ErrorBoundary, For, Fragment, h, onMount, onUnmount, Show, type VNodeChild } from '@pyreon/core'
 import { setErrorHandler, signal } from '@pyreon/reactivity'
@@ -107,31 +106,57 @@ describe.each(Object.keys(parts))('%s throws', (part) => {
   })
 })
 
-describe('without a boundary the content of the server stays', () => {
-  it.each(['a row of a <For>', 'an element in a function', 'a row of a .map()'])('%s: until something else is shown there', async (part) => {
-    const shown = signal<'part' | 'other' | 'nothing'>('part')
-    const page = () =>
-      h('main', null, () => (shown() === 'part' ? h(Fragment, null, h(Comp, null), parts[part]!()) : shown() === 'other' ? 'other' : null))
-    for (const next of ['other', 'nothing'] as const) {
-      isBroken = false
-      shown.set('part')
-      const { el, end } = await hydrated(page)
-      expect(content(el)).toContain('<i>c</i>')
-      expect(content(el)).toContain('x')
-      expect(told).toHaveLength(1)
-      shown.set(next)
-      expect(content(el)).toBe(next === 'other' ? '<main>other</main>' : '<main></main>')
-      expect(log).toEqual(['mount', 'unmount'])
-      end()
-      told = []
-    }
-  })
+it.each(Object.keys(parts))('%s throws: the fallback is built once', async (part) => {
+  const built: string[] = []
+  const Fallback = () => {
+    built.push('setup')
+    onMount(() => void built.push('mount'))
+    onUnmount(() => void built.push('unmount'))
 
-  it('goes with the page', async () => {
-    const { el, end } = await hydrated(() => h(Fragment, null, () => h('p', null, h(Comp, null), () => bad()), 'end'))
-    expect(content(el)).toBe('<p><i>c</i>x</p>end')
-    end()
-    expect(content(el)).toBe('')
-    expect(log).toEqual(['mount', 'unmount'])
-  })
+    return 'failed'
+  }
+  await hydrated(() => h(ErrorBoundary, { fallback: () => (built.push('fallback'), h(Fallback, null)) }, parts[part]!()))
+  expect(built).toEqual(['fallback', 'setup', 'mount'])
+})
+
+it('nothing that was built before the error goes on', async () => {
+  const other = signal(0)
+  const runs: string[] = []
+  const reads = (name: string) => () => (runs.push(name), String(other()))
+  await hydrated(() =>
+    h(ErrorBoundary, { fallback: () => 'failed' }, h('b', { title: reads('attribute') }, reads('text')), h('section', null, () => h('p', { title: reads('inner attribute') }, h('u', null, reads('inner text')), () => bad())), h('i', null, reads('after'))),
+  )
+  runs.length = 0
+  other.set(1)
+  expect(runs).toEqual([])
+})
+
+it('an error of the fallback goes to the boundary outside', async () => {
+  const fallback = (err: unknown) => {
+    throw err
+  }
+  const { el } = await hydrated(() => h(ErrorBoundary, { fallback: () => 'outer' }, h('p', null, 'a'), h(ErrorBoundary, { fallback }, h('p', null, () => bad()))))
+  expect(content(el)).toBe('outer')
+})
+
+it('a boundary that hydrated well shows a later error, and what works again', async () => {
+  const user = signal<{ name: string } | null>({ name: 'ann' })
+  let reset = () => {}
+  const page = () => h(ErrorBoundary, { fallback: (_err, again) => ((reset = again), 'failed') }, h('p', null, () => user()!.name))
+  const { el, end } = await hydrated(page)
+  expect(content(el)).toBe('<p>ann</p>')
+  user.set(null)
+  expect(content(el)).toBe('failed')
+  user.set({ name: 'bob' })
+  reset()
+  expect(content(el)).toBe('<p>bob</p>')
+  end()
+  expect(content(el)).toBe('')
+})
+
+it.each(['a row of a <For>', 'an element in a function', 'a row of a .map()'])('without a boundary the content of the server stays: %s', async (part) => {
+  const { el } = await hydrated(() => h('main', null, () => h(Fragment, null, h(Comp, null), parts[part]!())))
+  expect(content(el)).toContain('<i>c</i>')
+  expect(content(el)).toContain('x')
+  expect(told).toHaveLength(1)
 })

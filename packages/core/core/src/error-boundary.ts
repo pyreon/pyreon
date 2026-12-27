@@ -163,7 +163,8 @@ export function createErrorBoundary(options: ErrorBoundaryOptions): (props: Erro
  */
 const showError: NonNullable<typeof _b.x> = (err, part, place) => {
   const asked = new Set<unknown>()
-  let isTaken = false
+  /** How many boundaries have taken it. */
+  let taken = 0
   let isRead = false
   const ask = (at: unknown): void => {
     if (!at || asked.has(at)) return
@@ -173,11 +174,18 @@ const showError: NonNullable<typeof _b.x> = (err, part, place) => {
       const handler = value as ErrorBoundaryHandler | undefined
       if (!handler || asked.has(handler)) return
       asked.add(handler)
-      if (handler(err, isTaken)) isTaken = true
+      if (handler(err, taken > 0)) taken++
     } else if ('_dirty' in at) {
-      for (const by of _readers(at as unknown as LazyTarget)) {
+      const readers = _readers(at as unknown as LazyTarget)
+      let left = readers
+      let before = taken
+      for (const by of readers) {
         // A boundary that shows its fallback has ended all that was in it.
-        if (!isTaken || _readers(at as unknown as LazyTarget).includes(by)) ask((by as LazyNotify)._c ?? (by as LazyNotify)._e ?? by)
+        if (taken !== before) {
+          before = taken
+          left = _readers(at as unknown as LazyTarget)
+        }
+        if (left === readers || left.includes(by)) ask((by as LazyNotify)._c ?? (by as LazyNotify)._e ?? by)
       }
     } else {
       isRead = true
@@ -190,7 +198,7 @@ const showError: NonNullable<typeof _b.x> = (err, part, place) => {
     if (!isRead) ask(place)
   }
 
-  return isTaken
+  return taken > 0
 }
 
 function boundary(props: ErrorBoundaryProps, rules: BoundaryRules): VNodeChild {

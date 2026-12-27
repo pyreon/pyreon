@@ -505,10 +505,15 @@ function readerFailed(run: QueuedEffect, err: unknown): void {
  * no update is running.
  */
 export function _placeOf(run: QueuedEffect): unknown {
+  let place: unknown = null
   _b.f = 3
-  run()
+  try {
+    run()
+    place = _b.q
+  } catch {
+    // It ran instead of answering. The state goes back all the same: no binding of the page runs in this one.
+  }
   _b.f = 0
-  const place = _b.q
   _b.q = null
 
   return place

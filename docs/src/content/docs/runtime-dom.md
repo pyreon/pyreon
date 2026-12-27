@@ -1375,6 +1375,8 @@ function App() {
 2. **Deactivation**: The wrapper's `display` is set to `none`. Children remain in the DOM with all effects running.
 3. **Reactivation**: The wrapper's `display` is set back to `""` (which becomes `contents`). No re-mounting occurs.
 
+Hidden content still follows its signals. When it fails in an update, the error is reported, and a boundary around the `<KeepAlive>` does not replace the page for it. Put an `<ErrorBoundary>` inside: its `fallback` is there when the content comes back.
+
 The `display: contents` wrapper means KeepAlive is invisible to CSS layout -- children behave as if they were direct children of the parent element.
 
 ### KeepAlive with Tab Switching
