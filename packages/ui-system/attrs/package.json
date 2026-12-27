@@ -1,6 +1,6 @@
 {
   "name": "@pyreon/attrs",
-  "version": "0.60.1",
+  "version": "0.61.0",
   "description": "Attrs HOC chaining for Pyreon components",
   "homepage": "https://github.com/pyreon/pyreon/tree/main/packages/ui-system/attrs#readme",
   "bugs": {
