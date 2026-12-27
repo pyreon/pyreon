@@ -33,6 +33,7 @@ export function lazy(
           router._erroredChunks.delete(record)
         }),
         // A page that is not wanted any more must not hold `useTransition()`.
+        // The signal belongs to this one navigation, so the listener goes with it.
         new Promise((end) => signal?.addEventListener('abort', end)),
       ])
     } catch (reason) {
