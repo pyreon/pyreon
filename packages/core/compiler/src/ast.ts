@@ -91,6 +91,63 @@ export function collectPatternNames(p: N | null | undefined, out: string[] | Set
   eachPatternIdentifier(p, (id) => (Array.isArray(out) ? out.push(id.name) : out.add(id.name)))
 }
 
+/** Does a declared pattern (`n`, `{ n }`, `[a, ...n]`) bind `name`? */
+export function patternBinds(pattern: N, name: string): boolean {
+  const names = new Set<string>()
+  collectPatternNames(pattern, names)
+
+  return names.has(name)
+}
+
+/** A `var` declarator of a body, from any statement in it. */
+export interface HoistedVar {
+  d: N
+  /** Its declaration. */
+  decl: N
+  /** It stands in a statement of the body, not in the body itself. */
+  isNested: boolean
+  /** What the head of a `for…of` or `for…in` declares gets its values there. */
+  isLoopTarget: boolean
+  /** The statement lists around it, from the body inwards. */
+  within: N[][]
+}
+
+/**
+ * The `var` declarators a body hoists, from every nested statement (not from
+ * nested functions, classes or namespaces). Only `var` leaves a block: these
+ * files are ES modules, always strict, where a function declaration binds in
+ * its nearest block.
+ */
+export function hoistedVars(stmts: N[]): HoistedVar[] {
+  const vars: HoistedVar[] = []
+  const visit = (s: N, isNested: boolean, within: N[][], isLoopTarget = false): void => {
+    if (!s || typeof s.type !== 'string') return
+    if (/^(FunctionDeclaration|TSDeclareFunction|ClassDeclaration|TSModuleDeclaration)$/.test(s.type)) return
+    if (s.type === 'VariableDeclaration') {
+      if (s.kind === 'var') for (const d of s.declarations ?? []) vars.push({ d, decl: s, isNested, isLoopTarget, within })
+
+      return
+    }
+    // The head of a loop: only a declaration there, never into an expression.
+    const head = s.init ?? s.left
+    if (head?.type === 'VariableDeclaration') visit(head, true, within, s.type !== 'ForStatement')
+    if (s.type === 'SwitchStatement') {
+      const list = s.cases.flatMap((c: N) => c.consequent)
+      for (const c of list) visit(c, true, [...within, list])
+    }
+    const inner = s.type === 'BlockStatement' ? [...within, s.body] : within
+    // Recurse into nested statement containers (blocks, if, loops, try).
+    for (const key of ['body', 'consequent', 'alternate', 'block', 'handler', 'finalizer']) {
+      const child = s[key]
+      if (Array.isArray(child)) for (const c of child) visit(c, true, inner)
+      else if (child && typeof child.type === 'string') visit(child, true, inner)
+    }
+  }
+  for (const s of stmts) visit(s, false, [stmts])
+
+  return vars
+}
+
 /** The variables that `node` itself writes: an assignment, an update, the head of a `for…in` or `for…of`. */
 export function eachWriteTarget(node: N, cb: (id: N) => void): void {
   switch (node.type) {

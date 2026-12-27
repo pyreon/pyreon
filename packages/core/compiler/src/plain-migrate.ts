@@ -35,7 +35,7 @@
  */
 import MagicString from 'magic-string'
 import { parseSync } from 'oxc-parser'
-import { collectPatternNames, eachPatternIdentifier, unwrapTypeLayers } from './ast'
+import { collectPatternNames, eachPatternIdentifier, hoistedVars, patternBinds, unwrapTypeLayers } from './ast'
 import { detectPlain } from './plain'
 
 // oxc-parser's ESTree output is consumed untyped, matching plain.ts.
@@ -53,7 +53,6 @@ export type PlainDeclineCode =
   | 'mixed-declaration'
   | 'exported'
   | 'reassigned'
-  | 'forward-reference'
 
 export interface PlainMigrateDeclined {
   /** Binding name (or `<file>` for file-level notes). */
@@ -88,6 +87,8 @@ interface Candidate {
   declarator: N
   /** The `signal(...)` / `computed(...)` call. */
   call: N
+  /** A `var` in a statement of its function: it is read outside of that statement too, so it stays `var`. */
+  staysVar: boolean
   /** Object/array-literal initializer → `state.raw`. */
   literalObject: boolean
   declined: PlainMigrateDeclined | null
@@ -342,23 +343,23 @@ export function migrateToPlain(code: string, filename = 'input.tsx'): MigrateToP
   // references to nothing (or to an outer binding), so the candidate converted
   // to `let n = state(0)` while the closure kept `n.set(n.peek() + 1)` — a
   // runtime crash. Every statement list therefore registers its declarations
-  // before its statements are walked — and a candidate referenced ABOVE its
-  // declaration is declined (`forward-reference`). The plain transform compiles
-  // such a reference like any other; the codemod does not convert it yet.
+  // before its statements are walked. A `var` belongs to the whole function: a
+  // body also registers those of its inner statements.
   /** Candidates created by `hoistBlock`, by declarator — the walk reuses them. */
   const hoisted = new Map<N, Candidate>()
 
-  function makeCandidate(stmt: N, d: N, found: { role: Candidate['role']; call: N }, multi: boolean): Candidate {
-    if (multi) {
+  function makeCandidate(stmt: N, d: N, call: N, role: Candidate['role'], staysVar = false): Candidate {
+    if (stmt.declarations.length > 1) {
       // Mixed multi-declarator statements complicate the `const`→`let`
       // kind rewrite — decline, rare shape.
       const { line, column } = posOf(d.id.start)
       return {
         name: d.id.name,
-        role: found.role,
+        role,
         decl: stmt,
         declarator: d,
-        call: found.call,
+        call,
+        staysVar,
         literalObject: false,
         declined: {
           name: d.id.name,
@@ -370,41 +371,64 @@ export function migrateToPlain(code: string, filename = 'input.tsx'): MigrateToP
         edits: [],
       }
     }
-    const firstArg = found.call.arguments?.[0] ? unwrapTs(found.call.arguments[0]) : null
+    const firstArg = call.arguments?.[0] ? unwrapTs(call.arguments[0]) : null
     return {
       name: d.id.name,
-      role: found.role,
+      role,
       decl: stmt,
       declarator: d,
-      call: found.call,
+      call,
+      staysVar,
       literalObject:
-        found.role === 'signal' &&
+        role === 'signal' &&
         (firstArg?.type === 'ObjectExpression' || firstArg?.type === 'ArrayExpression'),
       declined: null,
       edits: [],
     }
   }
 
-  /** Register every name `stmts` declares in the current (innermost) scope. */
-  function hoistBlock(stmts: N[]): void {
+  /** Make a candidate of the declarator `d` in the innermost scope when it holds a signal or a computed. */
+  function addCandidate(stmt: N, d: N, staysVar = false): Candidate | null {
+    if (d.id?.type !== 'Identifier') return null
+    const found = roleOfCall(d.init)
+    if (!found || found.role === 'effect') return null
+    const c = makeCandidate(stmt, d, found.call, found.role, staysVar)
+    candidates.push(c)
+    scopes[scopes.length - 1]!.set(d.id.name, c)
+    hoisted.set(d, c)
+
+    return c
+  }
+
+  /**
+   * Register every name `stmts` declares in the current (innermost) scope. A
+   * body (function, class static block, module) also has the `var`s of its
+   * inner statements; they are read outside of those, so they stay `var`.
+   */
+  function hoistBlock(stmts: N[], isBody = false): void {
     const scope = scopes[scopes.length - 1]!
-    /** Each variable declaration with its index in `stmts` (an `export` wraps it). */
-    const decls: Array<{ stmt: N; index: number }> = []
+    const params = new Set(scope.keys())
+    const vars = isBody ? hoistedVars(stmts) : []
+    const inner = vars.filter((v) => v.isNested)
+    const shadow = (pattern: N): void => {
+      const names = new Set<string>()
+      collectPatternNames(pattern, names)
+      for (const n of names) scope.set(n, null)
+    }
+    const decls: N[] = []
     // Pass 1: every declared name shadows outer bindings for the whole block —
     // including a local `signal`, which then makes `signal(0)` no candidate.
-    for (const [index, raw] of stmts.entries()) {
+    for (const { d } of inner) shadow(d.id)
+    for (const raw of stmts) {
       const stmt =
         (raw?.type === 'ExportNamedDeclaration' || raw?.type === 'ExportDefaultDeclaration') && raw.declaration
           ? raw.declaration
           : raw
       if (!stmt) continue
       if (stmt.type === 'VariableDeclaration') {
-        decls.push({ stmt, index })
-        for (const d of stmt.declarations ?? []) {
-          const names = new Set<string>()
-          collectPatternNames(d.id, names)
-          for (const n of names) scope.set(n, null)
-        }
+        if (stmt.kind === 'var' && !isBody) continue
+        decls.push(stmt)
+        for (const d of stmt.declarations ?? []) shadow(d.id)
       } else if (
         (stmt.type === 'FunctionDeclaration' || stmt.type === 'ClassDeclaration') &&
         stmt.id?.name
@@ -413,65 +437,28 @@ export function migrateToPlain(code: string, filename = 'input.tsx'): MigrateToP
       }
     }
     // Pass 2: the signal / computed declarators become candidates up front.
-    for (const { stmt, index } of decls) {
-      const ds: N[] = stmt.declarations ?? []
-      for (const d of ds) {
-        if (d.id?.type !== 'Identifier') continue
-        const found = d.init ? roleOfCall(d.init) : null
-        if (!found || (found.role !== 'signal' && found.role !== 'computed')) continue
-        const c = makeCandidate(stmt, d, { role: found.role, call: found.call }, ds.length > 1)
-        candidates.push(c)
-        scope.set(d.id.name, c)
-        hoisted.set(d, c)
-        // Conservative: any mention above the declaration declines, even one an
-        // inner scope shadows — a declined binding keeps its classic text.
-        for (const before of stmts.slice(0, index)) {
-          const at = firstMention(before, c.name)
-          if (at) {
-            declineOf(
-              c,
-              'forward-reference',
-              'referenced above its declaration (a closure or hoisted function) — move the declaration above its first use',
-              at.start,
-            )
-            break
-          }
-        }
+    for (const { d, decl } of inner) addCandidate(decl, d, true)
+    for (const stmt of decls) for (const d of stmt.declarations ?? []) addCandidate(stmt, d)
+    for (const { d } of vars) {
+      const c = hoisted.get(d)
+      const isDeclaredAgain =
+        c &&
+        (params.has(c.name) ||
+          vars.some((v) => v.d !== d && patternBinds(v.d.id, c.name)) ||
+          stmts.some((st) => st.type === 'FunctionDeclaration' && st.id?.name === c.name))
+      if (isDeclaredAgain) {
+        declineOf(
+          c,
+          'reassigned',
+          `\`${c.name}\` is declared more than once in this function — the binding does not hold one signal for its whole lifetime`,
+          d.start,
+        )
       }
     }
   }
 
-  /** The first Identifier named `name` in `node` that is a reference, not a key. */
-  function firstMention(node: N, name: string): N {
-    let found: N = null
-    const visit = (n: N, parent: N, key: string): void => {
-      if (found || !n || typeof n !== 'object') return
-      if (Array.isArray(n)) {
-        for (const c of n) visit(c, parent, key)
-        return
-      }
-      if (typeof n.type !== 'string') return
-      if (n.type === 'Identifier' && n.name === name) {
-        const memberProp = parent?.type === 'MemberExpression' && key === 'property' && !parent.computed
-        const objectKey =
-          (parent?.type === 'Property' || parent?.type === 'MethodDefinition' || parent?.type === 'PropertyDefinition') &&
-          key === 'key' &&
-          !parent.computed &&
-          !parent.shorthand
-        if (!memberProp && !objectKey) found = n
-        return
-      }
-      for (const k of Object.keys(n)) {
-        if (k === 'type' || k === 'start' || k === 'end' || k === 'loc' || k === 'range') continue
-        visit(n[k], n, k)
-      }
-    }
-    visit(node, null, '')
-    return found
-  }
-
-  function walkBlock(stmts: N[]): void {
-    hoistBlock(stmts)
+  function walkBlock(stmts: N[], isBody = false): void {
+    hoistBlock(stmts, isBody)
     for (const s of stmts) walkStmt(s)
   }
 
@@ -619,7 +606,7 @@ export function migrateToPlain(code: string, filename = 'input.tsx'): MigrateToP
     scopes.push(new Map())
     for (const p of fn.params ?? []) shadowPattern(p)
     if (fn.body?.type === 'BlockStatement') {
-      walkBlock(fn.body.body ?? [])
+      walkBlock(fn.body.body ?? [], true)
     } else if (fn.body) {
       const setter = voidWriteBody(fn.body)
       if (setter) {
@@ -657,6 +644,12 @@ export function migrateToPlain(code: string, filename = 'input.tsx'): MigrateToP
   function walkClass(cls: N): void {
     if (cls.superClass) walkExpr(cls.superClass, true)
     for (const el of cls.body?.body ?? []) {
+      if (el.type === 'StaticBlock') {
+        scopes.push(new Map())
+        walkBlock(el.body, true)
+        scopes.pop()
+        continue
+      }
       if (el.computed && el.key) walkExpr(el.key, true)
       if (el.value) {
         if (el.type === 'MethodDefinition') walkFunction(el.value)
@@ -669,14 +662,10 @@ export function migrateToPlain(code: string, filename = 'input.tsx'): MigrateToP
     const decls: N[] = stmt.declarations ?? []
     for (const d of decls) {
       // A block's declarations were hoisted (`hoistBlock`); a `for (…;;)` head's were not.
-      let c = hoisted.get(d) ?? null
-      if (!c && d.id?.type === 'Identifier') {
-        const found = d.init ? roleOfCall(d.init) : null
-        if (found && (found.role === 'signal' || found.role === 'computed')) {
-          c = makeCandidate(stmt, d, { role: found.role, call: found.call }, decls.length > 1)
-          candidates.push(c)
-          scopes[scopes.length - 1]!.set(d.id.name, c)
-        }
+      const c = hoisted.get(d) ?? addCandidate(stmt, d)
+      if (c?.staysVar && !roleOfCall(d.init)) {
+        // Its block has a `signal` of its own, which the body could not know.
+        candidates.splice(candidates.indexOf(c), 1)
       }
       if (c) {
         if (decls.length > 1) {
@@ -1134,7 +1123,7 @@ export function migrateToPlain(code: string, filename = 'input.tsx'): MigrateToP
     if (mentions - 1 > calls) effectNonCallSeen = true
   }
 
-  walkBlock(program.body as N[])
+  walkBlock(program.body as N[], true)
   walkEffectRefs()
 
   // ── Apply ─────────────────────────────────────────────────────────────────
@@ -1164,7 +1153,7 @@ export function migrateToPlain(code: string, filename = 'input.tsx'): MigrateToP
         usesState = true
         ms.overwrite(callee.start, callee.end, markerName.state)
       }
-      if (c.decl.kind !== 'let') {
+      if (c.decl.kind !== 'let' && !c.staysVar) {
         ms.overwrite(c.decl.start, c.decl.start + c.decl.kind.length, 'let')
       }
     } else {

@@ -19,6 +19,7 @@
 //!    insertion-ordered Vecs with contains-checks, never hash sets.
 
 use std::cell::Cell;
+use std::rc::Rc;
 
 use napi_derive::napi;
 
@@ -305,6 +306,12 @@ struct Ahead {
     used_at: Cell<Option<u32>>,
 }
 
+/// A `var` name that is a state in all of its function, and whether it has to stay `var`.
+struct VarState {
+    kind: Bind,
+    stays: bool,
+}
+
 /// Mirror of JS `MarkerCall`.
 struct MarkerCall<'b, 'a> {
     from: bool,
@@ -357,6 +364,8 @@ struct P<'a> {
     scopes: Vec<FxHashMap<String, Bind>>,
     /// Mirror of JS `ahead`, by scope index and name.
     ahead: FxHashMap<usize, FxHashMap<String, Ahead>>,
+    /// Mirror of JS `varStates`.
+    var_states: FxHashMap<String, VarState>,
     /// Start of the statement the walk entered last.
     walked_at: u32,
     /// Mirror of JS `usedAbove`.
@@ -875,67 +884,101 @@ fn collect_declaration_names(decl: &Declaration, into: &mut FxHashSet<String>) {
     }
 }
 
-/// Hoisted names (`var`, function declarations) for a function body.
-/// Mirrors the JS `hoistScan`'s exact key-driven descent: statement
-/// containers only (body/consequent/alternate/block/handler/finalizer/cases)
-/// — never into expressions, never into nested functions.
-fn hoist_scan<'s, 'a: 's>(stmts: impl IntoIterator<Item = &'s Statement<'a>>, into: &mut FxHashSet<String>) {
-    fn visit(s: &Statement, into: &mut FxHashSet<String>) {
+/// Mirror of JS `HoistedVar`.
+struct HoistedVar<'s, 'a> {
+    d: &'s VariableDeclarator<'a>,
+    is_nested: bool,
+    is_loop_target: bool,
+    within: Lists<'s, 'a>,
+}
+
+/// The statement lists around a hoisted `var`, from the body inwards.
+type Lists<'s, 'a> = Vec<Rc<Vec<&'s Statement<'a>>>>;
+
+/// The `var` declarators a body hoists. Mirrors the JS `hoistedVars`:
+/// statement containers and the declaration in a loop's head — never into
+/// expressions, never into nested functions.
+fn hoisted_vars<'s, 'a: 's>(stmts: impl IntoIterator<Item = &'s Statement<'a>>) -> Vec<HoistedVar<'s, 'a>> {
+    fn declared<'s, 'a>(v: &'s VariableDeclaration<'a>, is_nested: bool, is_loop_target: bool, within: &Lists<'s, 'a>, out: &mut Vec<HoistedVar<'s, 'a>>) {
+        // Only `var` leaves a block: Plain Mode files are ES modules, always
+        // strict, where a function binds in its nearest block (`enter_body`).
+        if v.kind == VariableDeclarationKind::Var {
+            out.extend(v.declarations.iter().map(|d| HoistedVar { d, is_nested, is_loop_target, within: within.clone() }));
+        }
+    }
+    fn list<'s, 'a>(stmts: Vec<&'s Statement<'a>>, within: &Lists<'s, 'a>, out: &mut Vec<HoistedVar<'s, 'a>>) {
+        let mut inner = within.clone();
+        let stmts = Rc::new(stmts);
+        inner.push(Rc::clone(&stmts));
+        for s in stmts.iter() {
+            visit(s, true, &inner, out);
+        }
+    }
+    fn target<'s, 'a>(left: &'s ForStatementLeft<'a>, within: &Lists<'s, 'a>, out: &mut Vec<HoistedVar<'s, 'a>>) {
+        if let ForStatementLeft::VariableDeclaration(v) = left {
+            declared(v, true, true, within, out);
+        }
+    }
+    fn visit<'s, 'a>(s: &'s Statement<'a>, is_nested: bool, within: &Lists<'s, 'a>, out: &mut Vec<HoistedVar<'s, 'a>>) {
         match s {
-            // Only `var` leaves a block: Plain Mode files are ES modules, always
-            // strict, where a function binds in its nearest block (`enter_body`).
-            Statement::VariableDeclaration(v) => {
-                if v.kind == VariableDeclarationKind::Var {
-                    for d in &v.declarations {
-                        collect_pattern_names(&d.id, into);
-                    }
-                }
-            }
-            Statement::BlockStatement(b) => {
-                for c in &b.body {
-                    visit(c, into);
-                }
-            }
+            Statement::VariableDeclaration(v) => declared(v, is_nested, false, within, out),
+            Statement::BlockStatement(b) => list(b.body.iter().collect(), within, out),
             Statement::IfStatement(i) => {
-                visit(&i.consequent, into);
+                visit(&i.consequent, true, within, out);
                 if let Some(alt) = &i.alternate {
-                    visit(alt, into);
+                    visit(alt, true, within, out);
                 }
             }
             Statement::TryStatement(t) => {
-                for c in &t.block.body {
-                    visit(c, into);
-                }
+                list(t.block.body.iter().collect(), within, out);
                 if let Some(h) = &t.handler {
-                    for c in &h.body.body {
-                        visit(c, into);
-                    }
+                    list(h.body.body.iter().collect(), within, out);
                 }
                 if let Some(f) = &t.finalizer {
-                    for c in &f.body {
-                        visit(c, into);
-                    }
+                    list(f.body.iter().collect(), within, out);
                 }
             }
-            Statement::SwitchStatement(sw) => {
-                for case in &sw.cases {
-                    for c in &case.consequent {
-                        visit(c, into);
-                    }
+            Statement::SwitchStatement(sw) => list(sw.cases.iter().flat_map(|c| c.consequent.iter()).collect(), within, out),
+            Statement::ForStatement(f) => {
+                if let Some(ForStatementInit::VariableDeclaration(v)) = &f.init {
+                    declared(v, true, false, within, out);
                 }
+                visit(&f.body, true, within, out);
             }
-            Statement::ForStatement(f) => visit(&f.body, into),
-            Statement::ForInStatement(f) => visit(&f.body, into),
-            Statement::ForOfStatement(f) => visit(&f.body, into),
-            Statement::WhileStatement(w) => visit(&w.body, into),
-            Statement::DoWhileStatement(d) => visit(&d.body, into),
-            Statement::LabeledStatement(l) => visit(&l.body, into),
+            Statement::ForInStatement(f) => {
+                target(&f.left, within, out);
+                visit(&f.body, true, within, out);
+            }
+            Statement::ForOfStatement(f) => {
+                target(&f.left, within, out);
+                visit(&f.body, true, within, out);
+            }
+            Statement::WhileStatement(w) => visit(&w.body, true, within, out),
+            Statement::DoWhileStatement(d) => visit(&d.body, true, within, out),
+            Statement::LabeledStatement(l) => visit(&l.body, true, within, out),
             _ => {}
         }
     }
-    for s in stmts {
-        visit(s, into);
+    let stmts: Rc<Vec<&'s Statement<'a>>> = Rc::new(stmts.into_iter().collect());
+    let within = vec![Rc::clone(&stmts)];
+    let mut out = Vec::new();
+    for s in stmts.iter() {
+        visit(s, false, &within, &mut out);
     }
+    out
+}
+
+/// The names of `hoisted_vars`.
+fn hoist_scan<'s, 'a: 's>(stmts: impl IntoIterator<Item = &'s Statement<'a>>, into: &mut FxHashSet<String>) {
+    for v in hoisted_vars(stmts) {
+        collect_pattern_names(&v.d.id, into);
+    }
+}
+
+fn pattern_binds(pattern: &BindingPattern, name: &str) -> bool {
+    let mut names = FxHashSet::default();
+    collect_pattern_names(pattern, &mut names);
+    names.contains(name)
 }
 
 // ─── Query visitors (Visit-trait walks mirroring the JS generic walks) ─────
@@ -1828,6 +1871,64 @@ impl<'a> P<'a> {
         }
     }
 
+    /// Mirror of JS `findVarStates`. The scope of a function's parameters is the current one.
+    fn find_var_states(&mut self, stmts: &[Statement<'a>], has_params: bool) {
+        self.var_states = FxHashMap::default();
+        let vars = hoisted_vars(stmts);
+        let mut seen: FxHashSet<&str> = FxHashSet::default();
+        for first in &vars {
+            let (Some(kind), BindingPattern::BindingIdentifier(id)) = (self.hoisted_kind(first), &first.d.id) else {
+                continue;
+            };
+            let name = id.name.as_str();
+            if !seen.insert(name) {
+                continue;
+            }
+            let all: Vec<_> = vars.iter().filter(|v| pattern_binds(&v.d.id, name)).collect();
+            let same = |v: &HoistedVar<'_, 'a>| {
+                self.hoisted_kind(v).is_some_and(|k| std::mem::discriminant(&k) == std::mem::discriminant(&kind))
+            };
+            let is_other = (has_params && self.scopes.last().is_some_and(|s| s.contains_key(name)))
+                || stmts
+                    .iter()
+                    .any(|st| matches!(st, Statement::FunctionDeclaration(f) if f.body.is_some() && f.id.as_ref().is_some_and(|i| i.name == name)))
+                || all.iter().any(|v| (v.d.init.is_some() || v.is_loop_target) && !same(v));
+            if is_other {
+                self.warn(
+                    first.d.span.start,
+                    &format!("`{name}` is declared with `var` here, and as something else in the same function: outside its block it is not this state. Declare it with `let`, under a name of its own."),
+                );
+            } else {
+                let stays = all.len() > 1 || first.is_nested;
+                self.var_states.insert(name.to_string(), VarState { kind, stays });
+            }
+        }
+    }
+
+    /// Mirror of JS `hoistedKind`.
+    fn hoisted_kind(&self, v: &HoistedVar<'_, 'a>) -> Option<Bind> {
+        let marker = self.marker_call(v.d)?;
+        let name = match &marker.call.callee {
+            Expression::Identifier(id) => id.name.as_str(),
+            Expression::StaticMemberExpression(m) => match &m.object {
+                Expression::Identifier(obj) => obj.name.as_str(),
+                _ => return None,
+            },
+            _ => return None,
+        };
+        if v.within.iter().any(|stmts| body_names(stmts.iter().copied()).contains(name)) {
+            return None;
+        }
+        marker.kind
+    }
+
+    fn var_state(&self, id: &BindingPattern<'a>) -> Option<&VarState> {
+        match id {
+            BindingPattern::BindingIdentifier(id) => self.var_states.get(id.name.as_str()),
+            _ => None,
+        }
+    }
+
     /// Mirror of JS `enterBody`: declare everything a body binds before any of
     /// it runs. EVERY statement list is walked after this one step.
     fn enter_body<'s>(&mut self, stmts: impl IntoIterator<Item = &'s Statement<'a>> + Clone)
@@ -1839,7 +1940,7 @@ impl<'a> P<'a> {
         }
         // Only now what each one is: a local named `state` hides the marker.
         let mut below = FxHashSet::default();
-        for st in stmts {
+        for st in stmts.clone() {
             let decl = match st {
                 Statement::VariableDeclaration(v) => Some(v),
                 Statement::ExportDeclaration(e) => match &e.declaration {
@@ -1860,6 +1961,13 @@ impl<'a> P<'a> {
                 collect_pattern_names(&d.id, &mut below);
                 let kind = self.marker_call(d).and_then(|m| m.kind);
                 if let (Some(kind), BindingPattern::BindingIdentifier(id)) = (kind, &d.id) {
+                    self.declare_binding(id.name.as_str(), kind);
+                }
+            }
+        }
+        if !self.var_states.is_empty() {
+            for v in hoisted_vars(stmts) {
+                if let (Some(kind), BindingPattern::BindingIdentifier(id)) = (self.var_state(&v.d.id).map(|s| s.kind.clone()), &v.d.id) {
                     self.declare_binding(id.name.as_str(), kind);
                 }
             }
@@ -2109,6 +2217,10 @@ impl<'a> P<'a> {
             props_var,
             is_component,
         });
+        let outer_vars = std::mem::take(&mut self.var_states);
+        if let FnBody::Block(b) = &body {
+            self.find_var_states(&b.statements, true);
+        }
         self.scopes.push(FxHashMap::default());
         if let FnBody::Block(b) = &body {
             self.enter_body(b.statements.iter());
@@ -2138,6 +2250,7 @@ impl<'a> P<'a> {
         }
 
         self.fn_stack.pop();
+        self.var_states = outer_vars;
         self.scopes.pop();
         self.scopes.pop();
         self.func_depth -= 1;
@@ -2160,7 +2273,8 @@ impl<'a> P<'a> {
             if !self.mentions_reactive(&ifs.test) {
                 continue;
             }
-            let bad = stmts[i..].iter().any(|t| match t {
+            let has_var_state = |t: &Statement<'a>| hoisted_vars([t]).iter().any(|v| self.var_state(&v.d.id).is_some());
+            let bad = stmts[i..].iter().any(|t| has_var_state(t) || match t {
                 Statement::FunctionDeclaration(_) => true,
                 Statement::VariableDeclaration(v) => {
                     v.kind == VariableDeclarationKind::Var || self.used_before(v.span.start, s.span().start)
@@ -2502,7 +2616,12 @@ impl<'a> P<'a> {
         }
         for el in &cls.body.body {
             match el {
-                ClassElement::StaticBlock(b) => self.walk_body(&b.body),
+                ClassElement::StaticBlock(b) => {
+                    let outer_vars = std::mem::take(&mut self.var_states);
+                    self.find_var_states(&b.body, false);
+                    self.walk_body(&b.body);
+                    self.var_states = outer_vars;
+                }
                 ClassElement::MethodDefinition(m) => {
                     self.walk_decorators(&m.decorators);
                     if m.computed {
@@ -2586,6 +2705,8 @@ impl<'a> P<'a> {
     fn walk_variable_declaration(&mut self, stmt: &VariableDeclaration<'a>, in_for_head: bool) {
         let decls = &stmt.declarations;
         let mut all_markers = !decls.is_empty();
+        let is_var = stmt.kind == VariableDeclarationKind::Var;
+        let stays_var = is_var && decls.iter().any(|d| self.var_state(&d.id).is_some_and(|s| s.stays));
         let mut names = FxHashSet::default();
         for d in decls {
             collect_pattern_names(&d.id, &mut names);
@@ -2654,6 +2775,10 @@ impl<'a> P<'a> {
             }
 
             all_markers = false;
+            // `var n` beside `var n = state(0)` declares nothing new.
+            if d.init.is_none() && is_var && self.var_state(&d.id).is_some() {
+                continue;
+            }
 
             // Body-level `const { a, b } = props` inside a component → live reads.
             let fn_info_props: Option<(String, bool)> = self
@@ -2721,8 +2846,9 @@ impl<'a> P<'a> {
             self.walk_pattern_defaults(&d.id);
         }
 
-        // `let x = state(0)` → `const` — only when every declarator was a marker.
-        if all_markers && stmt.kind != VariableDeclarationKind::Const {
+        // `let x = state(0)` → `const` — only when every declarator was a marker,
+        // and never for a `var` that is read outside its block or stands twice.
+        if all_markers && stmt.kind != VariableDeclarationKind::Const && !stays_var {
             let kind_len = match stmt.kind {
                 VariableDeclarationKind::Var | VariableDeclarationKind::Let => 3,
                 _ => 5,
@@ -3824,6 +3950,7 @@ fn plain_pass(
         warnings: Vec::new(),
         scopes: vec![root_scope],
         ahead: FxHashMap::default(),
+        var_states: FxHashMap::default(),
         walked_at: 0,
         used_above: FxHashMap::default(),
         markers,
@@ -3867,6 +3994,7 @@ fn plain_pass(
     };
 
     // ── Run ──
+    p.find_var_states(&program.body, false);
     p.enter_body(program.body.iter());
     for stmt in &program.body {
         p.walk_stmt(stmt);
