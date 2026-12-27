@@ -19,14 +19,32 @@ type Data = Record<PropertyKey, unknown>
  * compiler, which keeps every read in JSX live. Here `{row.name}` is read once.
  * That is also why this is not the `createStore` of `@pyreon/reactivity`, which
  * keeps the proxy as well, and is written into directly.
+ *
+ * JSX reads `each={state.items}` once as well, so a part of the page has the
+ * proxy that it was given first. That is why a list or an object at a key goes
+ * with the key: what takes its place is behind its proxies from then on. Only a
+ * row of a list goes with its data, so it is itself wherever it moves.
  */
 interface StoreObject {
   now: Data
   proxy: object | undefined
   signals: Map<PropertyKey, Signal<unknown>>
-  /** With so many signals it looks for ones that nobody needs. */
+  /** With so many signals or parts it looks for ones that nobody needs. */
   limit: number
+  /** What was read at its keys, each one for its key. A list has none: its rows go with their data. */
+  parts: Map<PropertyKey, StoreObject>
+  /** What it is a part of. */
+  owner: StoreObject | undefined
 }
+
+const objectOf = (now: Data, owner?: StoreObject): StoreObject => ({
+  now,
+  proxy: undefined,
+  signals: new Map(),
+  limit: 64,
+  parts: new Map(),
+  owner,
+})
 
 /** By proxy, for the proxies of all stores. */
 const objects = new WeakMap<object, StoreObject>()
@@ -42,6 +60,9 @@ const isCopied = (value: unknown): value is Data =>
   Array.isArray(value) || _isPlainRecord(value) || stored.has(value as object)
 
 const has = (data: Data, key: PropertyKey): boolean => Object.hasOwn(data, key)
+
+const isSameKind = (a: Data, b: Data): boolean => Array.isArray(a) === Array.isArray(b)
+const emptyOf = (data: Data): Data => (Array.isArray(data) ? [] : {}) as Data
 
 /** Data with getters. They stay getters, and are not called while a store copies or compares. */
 const withGetters = new WeakSet<Data>()
@@ -152,7 +173,9 @@ function dropUnused(object: StoreObject): void {
     if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('solid-compat.createStore.signalEvicted')
     object.signals.delete(key)
   }
-  object.limit = Math.max(64, object.signals.size * 2)
+  // One whose key is empty waits there for the next object.
+  for (const key of object.parts.keys()) if (!isCopied(valueAt(object.now, key))) object.parts.delete(key)
+  object.limit = Math.max(64, object.signals.size * 2, object.parts.size * 2)
 }
 
 /** What runs now runs again when that changes. */
@@ -175,7 +198,7 @@ function refuse(): true {
   return true
 }
 
-function makeProxy(object: StoreObject, proxyOf: (data: Data) => object): object {
+function makeProxy(object: StoreObject, proxyAt: (owner: StoreObject, key: PropertyKey, data: Data) => object): object {
   const isList = Array.isArray(object.now)
   const proxy = new Proxy(
     // Not the data: a proxy has to report what cannot change on its target as
@@ -191,7 +214,7 @@ function makeProxy(object: StoreObject, proxyOf: (data: Data) => object): object
         // A method that every array has does not change.
         if (prop || typeof value !== 'function') follow(object, key)
 
-        return isCopied(value) ? proxyOf(value) : value
+        return isCopied(value) ? proxyAt(object, key, value) : value
       },
       has(_target, key) {
         follow(object, ALL)
@@ -454,34 +477,65 @@ export function createStore<T extends object>(initialValue: T): [T, SetStoreFunc
 }
 
 function makeStore<T extends object>(initialValue: T): [T, SetStoreFunction<T>] {
-  /** What was read of this store, by data. Another one may have the same data. */
-  const read = new WeakMap<Data, StoreObject>()
-  const proxyOf = (data: Data): object => {
-    let object = read.get(data)
-    if (!object) read.set(data, (object = { now: data, proxy: undefined, signals: new Map(), limit: 64 }))
+  /** The rows of lists, and the whole state, by data. Another store may have the same data. */
+  const rows = new WeakMap<Data, StoreObject>()
+  const rowOf = (data: Data): StoreObject => {
+    let row = rows.get(data)
+    if (!row) rows.set(data, (row = objectOf(data)))
 
-    return (object.proxy ??= makeProxy(object, proxyOf))
+    return row
   }
+  const partOf = (owner: StoreObject, key: PropertyKey, data: Data): StoreObject => {
+    if (Array.isArray(owner.now)) return rowOf(data)
+    // In itself it is itself, or a walk through data that holds itself has no end.
+    for (let around: StoreObject | undefined = owner; around; around = around.owner) {
+      if (around.now === data) return around
+    }
+    let part = owner.parts.get(key)
+    if (!part || !isSameKind(part.now, data)) {
+      if (owner.parts.size >= owner.limit) dropUnused(owner)
+      owner.parts.set(key, (part = objectOf(data, owner)))
+    }
+
+    return part
+  }
+  const proxyOf = (object: StoreObject): object =>
+    (object.proxy ??= makeProxy(object, (owner, key, data) => proxyOf(partOf(owner, key, data))))
 
   // A class instance is a value, but not when it is the store.
   if (!isCopied(initialValue)) stored.add(initialValue)
   let state = new Update().save(initialValue) as Data
   let mayLink = true
   let running: { update: Update; draft: Data } | undefined
-  const root = proxyOf(state) as T
+  const root = proxyOf(rowOf(state)) as T
 
   const commit = ({ update, draft }: { update: Update; draft: Data }): void => {
     state = update.save(draft) as Data
     mayLink ||= update.mayLink
+    const changes = new Map(update.changes.map((change) => [change.after, change]))
+    /** An object goes on with new data, and so do its parts. */
+    const moveOn = (object: StoreObject, data: Data): void => {
+      const change = changes.get(data)
+      // Of data that is no change of what it had, any key may have another value.
+      const keys = change?.before === object.now ? change.keys : [...object.signals.keys(), ...object.parts.keys()]
+      object.now = data
+      object.proxy = undefined
+      for (const key of [...keys, ALL]) {
+        const value = valueAt(data, key)
+        object.signals.get(key)?.set(value)
+        const part = object.parts.get(key)
+        if (!part || part.now === value) continue
+        // Without an object it is an empty one, and waits for the next.
+        moveOn(part, isCopied(value) && isSameKind(part.now, value) ? value : emptyOf(part.now))
+      }
+    }
     batch(() => {
-      for (const { before, after, keys } of update.changes) {
-        const object = read.get(before)
-        if (!object) continue
-        read.delete(before)
-        read.set(after, object)
-        object.now = after
-        object.proxy = undefined
-        for (const key of [...keys, ALL]) object.signals.get(key)?.set(valueAt(after, key))
+      for (const { before, after } of update.changes) {
+        const row = rows.get(before)
+        if (!row) continue
+        rows.delete(before)
+        rows.set(after, row)
+        moveOn(row, after)
       }
     })
   }

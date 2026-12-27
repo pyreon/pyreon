@@ -1,5 +1,12 @@
 # @pyreon/i18n
 
+## 0.61.1
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @pyreon/core@0.61.1
+
 ## 0.61.0
 
 ### Patch Changes

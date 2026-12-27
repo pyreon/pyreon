@@ -1,5 +1,16 @@
 # @pyreon/server
 
+## 0.61.1
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @pyreon/core@0.61.1
+  - @pyreon/head@0.61.1
+  - @pyreon/reactivity@0.61.1
+  - @pyreon/router@0.61.1
+  - @pyreon/runtime-server@0.61.1
+
 ## 0.61.0
 
 ### Minor Changes
