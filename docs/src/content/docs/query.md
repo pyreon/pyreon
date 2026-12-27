@@ -1621,6 +1621,8 @@ export default function Users() {
 }
 ```
 
+An app that only calls `mount()` and has no `@pyreon/server` among its dependencies is built without the code that takes this data, so start such a page with `hydrateRoot`, or name `@pyreon/server` in the app's `package.json`.
+
 `staleTime` counts from when the **server** fetched the data. Data that is still fresh is not fetched again; stale data is shown and then refetched, as always. The default `staleTime` is `0`, so set one to save the second request.
 
 On a client navigation to the page the loader runs again. A query fetched by a server loader during a client navigation is not carried yet: the browser fetches it.
@@ -1840,8 +1842,21 @@ const add = useMutation<User>({ ...saveUser.mutation(), invalidates: [['users', 
 ```
 
 - A native key is the web key's parts joined with `:` (`['user', id]` → `user:<id>`), so the web's prefix match is "the key, or a key starting with `key:`", and `exact: true` is equality. `invalidateQueries()` with no filter invalidates every query.
-- A key part the join cannot hold faithfully is refused with a warning naming it: a string containing `:`, an object, array, boolean or `null` part, and a key that starts with an HTTP method (an `@pyreon/http` endpoint query is keyed natively by its resolved `METHOD:url`, so no web key prefix names it). So are the other filters (`refetchType` other than `'active'`, `type`, `predicate`, `stale`, `fetchStatus`) and every other client method (`setQueryData`, `getQueryData`, …).
+- A key part the join cannot hold faithfully is refused with a warning naming it: a string containing `:`, an object, array, boolean or `null` part, and a key that starts with an HTTP method (an `@pyreon/http` endpoint query is keyed natively by its resolved `METHOD:url`, so no web key prefix names it). So are the other filters (`refetchType` other than `'active'`, `type`, `predicate`, `stale`, `fetchStatus`) and every other client method except `clear()` (`setQueryData`, `getQueryData`, …).
 - On the web, `invalidateQueries` resolves once the refetches it started have settled, and a `useMutation` option callback that returns it keeps the mutation pending until then. Natively the call starts the refetches and returns, so an awaited or returned invalidation is reported.
+
+`qc.clear()` lowers too. It empties the cache and sends no request, and an answer that is still on its way is dropped. As on the web, a query on screen is cut off from then on: `invalidateQueries` does not reach it until it asks again, with its own `refetch()`, with a new key, or when its screen opens again. For `useInfiniteQuery` that is `fetchNextPage()`, which starts at the first page. One thing differs from the web: natively the data and the error leave the screen at once, and `isPending()` and `isFetching()` are `false`.
+
+```tsx
+<Button
+  onPress={() => {
+    qc.clear()
+    posts.refetch()
+  }}
+>
+  Load everything again
+</Button>
+```
 
 Errors and empty answers read as they do on the web: `q.error()?.message` is `@pyreon/http`'s `HttpError` message (`[Pyreon] GET https://api.example.com/users/1 — HTTP 404`, the URL without its query string) for an endpoint query, and a `204` on an endpoint query fails it with TanStack's own error, `["GET","/users/:id",{"params":{"id":"1"}}] data is undefined`. A `204` on a `useMutation` over an endpoint is a success with no data, so read its `onSuccess` value with `?.`.
 

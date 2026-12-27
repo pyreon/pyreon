@@ -253,7 +253,7 @@ The fix for the skew `pyreon info` detects. Rewrites every `@pyreon/*` range in 
 
 Each dependency keeps the form it has: `0.59.1` becomes `0.60.0`, `^0.59.1` becomes `^0.60.0`, and `~0.59.1` becomes `~0.60.0`. Any other range becomes `^0.60.0`. With `--exact` every one becomes `0.60.0`.
 
-In a workspace, run it in each package: it changes the versions and the code of one `package.json`, and names the packages below that need a run of their own.
+In a workspace with a version catalog (`"@pyreon/core": "catalog:"`, with Bun or pnpm), run it in the root: it raises the catalog and migrates the code of all packages. In any other workspace, run it in each package: it changes the versions and the code of one `package.json`, and names the packages below that need a run of their own.
 
 `upgrade` never installs anything itself. After `--write` it prints the step for your package manager: `bun install`, `pnpm install`, `yarn install`, and with npm `npm update`. There `npm install` stops with `ERESOLVE`, because it starts from the lockfile, whose `@pyreon/*` packages ask for each other in the old version. `npm update` also raises your other packages within their ranges. `workspace:` / `link:` / `file:` / git specifiers and non-`@pyreon` dependencies are left untouched.
 

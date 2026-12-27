@@ -326,6 +326,7 @@ import {
   unnarrowableWarning,
   type Narrowing,
 } from './optional-narrowing'
+import { hiddenNames } from './hidden-names'
 import {
   blockBodiedRenderCallbackWarning,
   isRenderArrow,
@@ -836,6 +837,7 @@ function swiftIntoEnumFallback(expected: TypeIR, name: string, value: ExprIR, in
   if (value.kind !== 'logical' || value.op !== '??' || spellsEnumCase(value.right, name, _activeInferCtx)) return undefined
   if (unwrapOptionalType(inferType(value.right, _activeInferCtx)).kind !== 'string') return undefined
   if (namedEnum(inferType(value.left, _activeInferCtx), _enumTyping) !== name) return undefined
+  if (coalesceNeverFires(value.left, _activeInferCtx, _hiddenNames) !== null) return emitSwiftExpr(value, indent)
   const left = withExpectedType(expected, () => emitSwiftExpr(value.left, indent))
 
   return `(${swiftCoalesceOperand(left)} ?? ${swiftCoalesceOperand(emitSwiftAgainst(unwrapOptionalType(expected), value.right, indent))})`
@@ -875,7 +877,12 @@ function swiftIntoEnum(expected: TypeIR | undefined, value: ExprIR, indent: numb
  */
 function swiftEnumRaw(sub: ExprIR, emitted: string): string | undefined {
   const fallback = enumWithStringFallback(sub, enumTypeOfExpr)
-  if (fallback !== undefined) return `(${enumRawValue(emitSwiftExpr(fallback.left, 0), true)} ?? ${swiftStr(fallback.text)})`
+  if (fallback !== undefined) {
+    const sure = coalesceNeverFires(fallback.left, _activeInferCtx, _hiddenNames)
+    if (sure !== null) return enumRawValue(emitSwiftExpr(sure, 0), false)
+
+    return `(${enumRawValue(emitSwiftExpr(fallback.left, 0), true)} ?? ${swiftStr(fallback.text)})`
+  }
   if (enumTypeOfExpr(sub) === undefined) {
     const branches = enumBranchesAsString(sub, enumTypeOfExpr)
     return branches === undefined ? undefined : emitSwiftExpr(branches, 0)
@@ -1319,6 +1326,8 @@ let _componentValueConstExprs: Map<string, ExprIR> = new Map()
  * doesn't take it as a param) so the binary case can coerce a mixed
  * Int×Double operand pair. Set per `emitSwiftComponent`; an empty ctx
  * otherwise (literal operands still self-type). */
+/** The names of this file that mean more than one thing (hidden-names.ts). */
+let _hiddenNames: ReadonlySet<string> = new Set()
 let _activeInferCtx: ReturnType<typeof buildInferenceCtx> = emptyInferenceCtx()
 
 /** 'double' / 'int' / 'other' for an expr, via the active inference ctx. */
@@ -1787,6 +1796,12 @@ export function emitSwift(
   _moduleStateNames = new Set(moduleState.map((d) => (d as { name: string }).name))
   _moduleStateShadow = new Set()
   _moduleStateAll = moduleState
+  _hiddenNames = hiddenNames({
+    components,
+    helperFns,
+    moduleItems,
+    moduleDecls: [...moduleState, ...moduleDecls, ...(crossFile?.moduleDecls ?? [])],
+  })
   _effectFile = { stateOwner: moduleStateClassName(), state: moduleState, functions: helperFns, items: moduleItems, imported: crossFile?.homes ?? new Map() }
   // A host's `@State` lines are spliced into its component's struct when the component ends; a component that is not a struct (a stateless `@ViewBuilder func`) never reaches that splice, so what it registered must not survive into the next compile.
   _hostStateDecls = []
@@ -7786,9 +7801,9 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
           const lt = inferType(e.left, _activeInferCtx)
           if (lt.kind !== 'unknown' && !typeIsOptional(lt)) return `Optional(${emitSwiftExpr(e.left, indent)})`
         }
-        // `subject?.items ?? []` in a branch that narrowed `subject`, `items` non-optional: the fallback never fires.
-        const sure = coalesceNeverFires(e.left, _activeInferCtx)
-        if (sure !== null) return `(${emitSwiftExpr(sure, indent)})`
+        // A left side that is never absent: the fallback never fires. One that may be a nil makes the type optional still.
+        const sure = coalesceNeverFires(e.left, _activeInferCtx, _hiddenNames)
+        if (sure !== null) return `${typeIsOptional(inferType(e.right, _activeInferCtx)) ? 'Optional' : ''}(${emitSwiftExpr(sure, indent)})`
         // A DEFAULT for an enum-typed optional is written as the literal the
         // union declares (`params.sourcePosition ?? 'bottom'`), and emitting it
         // raw is a type error on both targets ("binary operator '??' cannot be
@@ -13768,6 +13783,7 @@ function emitSwiftArrowBody(e: Extract<ExprIR, { kind: 'arrow' }>, indent: numbe
  */
 function resetSwiftEmitState(): void {
   _judged = false
+  _hiddenNames = new Set()
   _enumNames = new Set()
   _enumCases = new Map()
   _enumTyping = undefined

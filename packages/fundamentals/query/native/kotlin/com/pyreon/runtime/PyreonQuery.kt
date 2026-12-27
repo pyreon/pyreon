@@ -64,6 +64,14 @@ public object PyreonQueryCache {
      *  identity; a query removes itself when Compose forgets it. */
     private val live = java.util.IdentityHashMap<PyreonQuery<*>, String>()
 
+    /** Everything on screen that shows data, with a request or without (a query
+     *  that is not `enabled`), and how it follows a [clear]. From when Compose
+     *  remembers it until Compose forgets it. */
+    private val shown = java.util.IdentityHashMap<Any, () -> Unit>()
+
+    /** Raised by [clear]: what began in an earlier round settles nothing. */
+    private var round = 0
+
     private val lock = Any()
     private var limit = 100
 
@@ -94,6 +102,14 @@ public object PyreonQueryCache {
         typed to (if (e.invalidated) Long.MAX_VALUE else now() - e.atMillis)
     }
 
+    /** [write] for something that began in the round [began]: refused (false)
+     *  once the cache was cleared. Check and write are one step. */
+    internal fun write(key: String, value: Any, began: Int): Boolean = synchronized(lock) {
+        if (began != round) return false
+        write(key, value)
+        true
+    }
+
     internal fun write(key: String, value: Any): Unit = synchronized(lock) {
         store[key] = Entry(value, now())
         // removeEldestEntry drops one entry per put; after maxEntries is
@@ -117,6 +133,34 @@ public object PyreonQueryCache {
     }
 
     // --- The query client: live queries, invalidation, optimistic writes ---
+
+    /**
+     * `queryClient.clear()`: the cache is empty, and nothing that began before
+     * writes into it any more: a request on its way, a refetch that was asked
+     * for, the rollback of an optimistic write. A query on screen loses its data
+     * and its error and asks for nothing. As on the web it is cut off: an
+     * invalidation does not reach it until it asks again, by its own `refetch()`,
+     * a new key, or its screen opening again. Call on the main thread.
+     */
+    public fun clear() {
+        val follow = synchronized(lock) {
+            round += 1
+            // A query that ran without Compose remembering it is in `live` only.
+            val onScreen = shown.values + live.keys.map { it::followClear }
+            store.clear()
+            live.clear()
+            onScreen
+        }
+        for (empty in follow) empty()
+    }
+
+    /** The round that something beginning now belongs to. */
+    internal val currentRound: Int get() = synchronized(lock) { round }
+
+    /** [query] shows data from now on; [followClear] empties it when the cache was cleared since it got them. */
+    internal fun show(query: Any, followClear: () -> Unit): Unit = synchronized(lock) { shown[query] = followClear }
+
+    internal fun hide(query: Any): Unit = synchronized(lock) { shown.remove(query) }
 
     /** Number of live (registered) queries — for tests and diagnostics. */
     public val liveCount: Int get() = synchronized(lock) { live.size }
@@ -178,13 +222,13 @@ public object PyreonQueryCache {
     @PublishedApi
     @Suppress("UNCHECKED_CAST")
     internal fun <T> setQueryDataOf(key: String, isT: (Any?) -> Boolean, update: (T) -> T): PyreonQueryRollback? {
-        val (previous, holders) = synchronized(lock) {
-            store[key] to live.entries.filter { it.value == key }.map { it.key as PyreonQuery<T> }
+        val (previous, holders, began) = synchronized(lock) {
+            Triple(store[key], live.entries.filter { it.value == key }.map { it.key as PyreonQuery<T> }, round)
         }
         val cached = previous?.value?.takeIf(isT) as T?
         val base: T = cached ?: holders.map { it.data.value }.firstOrNull { it != null && isT(it) } ?: return null
         val next = update(base)
-        write(key, next as Any)
+        if (!write(key, next as Any, began)) return null
         val restores = holders.filter { it.data.value == null || isT(it.data.value) }.map { query ->
             val before = query.data.value
             query.cancelFetch()
@@ -193,10 +237,14 @@ public object PyreonQueryCache {
             undo
         }
         return PyreonQueryRollback {
-            synchronized(lock) {
-                if (previous != null) store[key] = previous else store.remove(key)
+            val stillThere = synchronized(lock) {
+                if (began != round) false
+                else {
+                    if (previous != null) store[key] = previous else store.remove(key)
+                    true
+                }
             }
-            for (restore in restores) restore()
+            if (stillThere) for (restore in restores) restore()
         }
     }
 
@@ -284,6 +332,9 @@ public class PyreonQuery<T>(
      *  only while its own generation is still the latest. */
     private var generation = 0
 
+    /** The cache's round that [data] and [error] belong to. */
+    private var round = PyreonQueryCache.currentRound
+
     init {
         // Hydrate synchronously from the shared cache so a second screen
         // reading the same key paints immediately.
@@ -299,6 +350,7 @@ public class PyreonQuery<T>(
      *  keyless to mirror the SwiftUI `@State`-default constraint. */
     public fun setKey(key: String) {
         if (key == queryKey) return
+        followClear()
         // A fetch still in flight belongs to the OLD key: drop its result (it
         // must not be cached under the new key) and its in-flight flags.
         generation += 1
@@ -326,11 +378,15 @@ public class PyreonQuery<T>(
 
     /** Complete with a value: set data, write through to the cache. */
     public fun resolve(value: T) {
+        settle(value)
+        PyreonQueryCache.write(queryKey, value as Any)
+    }
+
+    private fun settle(value: T) {
         data.value = value
         error.value = null
         isPending.value = false
         isFetching.value = false
-        PyreonQueryCache.write(queryKey, value as Any)
     }
 
     /** Complete with a failure: leaves prior/cached data in place. */
@@ -350,10 +406,13 @@ public class PyreonQuery<T>(
     public suspend fun run(launch: (suspend () -> Unit) -> Unit, fetcher: suspend () -> T) {
         this.fetcher = fetcher
         this.launcher = launch
+        followClear()
         // Holding a request makes it LIVE: an invalidation of its key refetches it.
         PyreonQueryCache.register(this, queryKey)
+        // Asked again after a `clear()`: another query may have loaded the key since.
+        if (data.value == null) data.value = PyreonQueryCache.lookup<T>(queryKey)?.first
         if (!isStale) return
-        fetch(fetcher)
+        fetch(fetcher, round)
     }
 
     /**
@@ -365,7 +424,19 @@ public class PyreonQuery<T>(
     public fun refetch() {
         val request = fetcher ?: return
         val launch = launcher ?: return
-        launch { fetch(request) }
+        val began = PyreonQueryCache.currentRound
+        launch { fetch(request, began) }
+    }
+
+    /** The cache was cleared since this query got its data: it is empty, nothing
+     *  it asked for settles, and it asks for nothing. */
+    internal fun followClear() {
+        val now = PyreonQueryCache.currentRound
+        if (round == now) return
+        round = now
+        cancelFetch()
+        data.value = null
+        error.value = null
     }
 
     /** `cancelQueries`: a fetch in flight settles nothing (its response would
@@ -376,22 +447,30 @@ public class PyreonQuery<T>(
         isPending.value = false
     }
 
-    /** Leave the live registry and drop the request (and the launcher, which
+    /** Leave the registries and drop the request (and the launcher, which
      *  holds the composable's scope). Compose calls this when the composable
      *  that remembered the query leaves; idempotent. */
     public fun dispose() {
         PyreonQueryCache.unregister(this)
+        PyreonQueryCache.hide(this)
         fetcher = null
         launcher = null
     }
 
-    override fun onRemembered() {}
+    override fun onRemembered() {
+        PyreonQueryCache.show(this, ::followClear)
+        followClear()
+    }
 
     override fun onForgotten(): Unit = dispose()
 
     override fun onAbandoned(): Unit = dispose()
 
-    private suspend fun fetch(request: suspend () -> T) {
+    private suspend fun fetch(request: suspend () -> T, began: Int) {
+        if (began != PyreonQueryCache.currentRound) return // cleared since it was asked for
+        followClear()
+        // A query that `clear()` cut off is live again, unless Compose forgot it.
+        if (fetcher != null) PyreonQueryCache.register(this, queryKey)
         generation += 1
         val mine = generation
         begin()
@@ -405,10 +484,10 @@ public class PyreonQuery<T>(
             }
             throw e
         } catch (t: Throwable) {
-            if (mine == generation) reject(t)
+            if (mine == generation && began == PyreonQueryCache.currentRound) reject(t)
             return
         }
-        // Superseded: a newer fetch owns the state.
-        if (mine == generation) resolve(value)
+        // Superseded (a newer fetch owns the state), or the cache was cleared.
+        if (mine == generation && PyreonQueryCache.write(queryKey, value as Any, began)) settle(value)
     }
 }

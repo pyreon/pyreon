@@ -24,7 +24,7 @@
  */
 
 import { exprReferencesIdent, substituteMatching } from './expr-utils'
-import { inferType, normalizeNumericAlias, sameOptionalBase, typeIsFunctionOrOptionalFunction, typeIsOptional, unwrapOptionalType } from './infer-type'
+import { inferType, namedEnum, normalizeNumericAlias, sameOptionalBase, typeIsFunctionOrOptionalFunction, typeIsOptional, unwrapOptionalType } from './infer-type'
 import type { InferenceCtx } from './infer-type'
 import { nilComparison } from './nil-only'
 import { forEachNestedStatement } from './statement-lists'
@@ -340,31 +340,53 @@ function writesSignal(e: ExprIR, subject: ExprIR): boolean {
  */
 const narrowedBinders = new WeakSet<ExprIR>()
 
+const VALUES: readonly TypeIR['kind'][] = ['string', 'number', 'boolean', 'array', 'map', 'set', 'object', 'function']
+
 /**
- * `subject?.items ?? []` inside a branch that narrowed `subject`: the rewrite leaves `binder?.items ?? []`, and when
- * `items` is declared non-optional the coalesce is on a non-optional (swiftc: "left side of nil coalescing operator
- * '??' has non-optional type"). The left side, with its optional links spelled plain, when it is a member chain (no
- * call, no index) from a narrowed binder in which every receiver and the result have a KNOWN non-optional type: the
- * fallback can never be taken, so that chain alone is the same value. Null keeps the `??` (any unknown or optional
- * link, `subject?.maybe?.items ?? []` included).
+ * Whether a value of the type of `e` is always there on both targets. A name the compiler does not know (`VNodeChild`,
+ * an alias of `string | null` from another package) may stand for a nil, so it is not.
  */
-export function coalesceNeverFires(left: ExprIR, ctx: InferenceCtx): ExprIR | null {
-  const known = (e: ExprIR): boolean => {
-    const t = inferType(e, ctx)
-    return t.kind !== 'unknown' && !typeIsOptional(t)
-  }
-  const plain = (e: ExprIR): ExprIR | null => {
-    const u = unparen(e)
-    if (u.kind !== 'member') return narrowedBinders.has(u) ? u : null
-    const object = plain(u.object)
-    if (object === null || !known(object)) return null
+function neverAbsent(e: ExprIR, ctx: InferenceCtx): boolean {
+  const t = normalizeNumericAlias(inferType(e, ctx))
+  if (t.kind !== 'typeRef') return VALUES.includes(t.kind)
 
-    return { kind: 'member', object, property: u.property }
-  }
-  if (unparen(left).kind !== 'member') return null
-  const chain = plain(left)
+  return t.name === 'Int' || ctx.structs.has(t.name) || namedEnum(t, ctx.enums) !== undefined
+}
 
-  return chain !== null && known(chain) ? chain : null
+const readsSignal = (name: string, ctx: InferenceCtx): boolean => !ctx.locals.has(name) && (ctx.signals.has(name) || ctx.computeds.has(name))
+
+/**
+ * The left side of `x ?? fallback` when `x` is declared and never absent: the fallback is never taken, so `x` alone is
+ * the same value (swiftc: "left side of nil coalescing operator '??' has non-optional type"; kotlinc: "elvis operator
+ * always returns the left operand of non-nullable type"). TypeScript says nothing about it, so the source has it. What
+ * counts is a declared one: a prop, a signal, a computed, a local, a subject that was narrowed, and what is read from
+ * them, with the optional links of the chain spelled plain. Null keeps the `??`: for any other expression, and for a
+ * type or a link that is optional or not known, and for a name that means more than one thing (`hidden`, `hiddenNames`).
+ */
+export function coalesceNeverFires(left: ExprIR, ctx: InferenceCtx, hidden: ReadonlySet<string>): ExprIR | null {
+  const e = unparen(left)
+  // `name ?? nick ?? 'x'` is `name` when that is never absent.
+  if (e.kind === 'logical' && e.op === '??') return coalesceNeverFires(e.left, ctx, hidden)
+  const read = narrowedBinders.has(e) ? e : declaredRead(e, ctx, hidden)
+
+  return read && neverAbsent(read, ctx) ? read : null
+}
+
+/** `e` without its optional links when it reads something declared, and all it reads it from is never absent. */
+function declaredRead(e: ExprIR, ctx: InferenceCtx, hidden: ReadonlySet<string>): ExprIR | null {
+  if (e.kind === 'identifier') return hidden.has(e.name) ? null : e
+  if (e.kind === 'call') {
+    const { callee } = e
+    if (e.args.length > 0 || callee.kind !== 'identifier' || hidden.has(callee.name)) return null
+
+    return readsSignal(callee.name, ctx) ? e : null
+  }
+  if (e.kind !== 'member' && e.kind !== 'index') return null
+  if (e.object.kind === 'identifier' && e.object.name === ctx.propsParamName) return hidden.has(e.object.name) ? null : e
+  const object = coalesceNeverFires(e.object, ctx, hidden)
+  if (object === null) return null
+
+  return e.kind === 'index' ? { ...e, object } : { kind: 'member', object, property: e.property }
 }
 
 const isNil = (e: ExprIR): boolean => {
@@ -502,6 +524,7 @@ function narrowStmt(
       if (s.name === binder) return null
       if (inLoop && samePath(s.expr, subject)) return s
       const expr = ex(s.expr)
+
       return expr === null ? null : { ...s, expr }
     }
     case 'assign': {
@@ -541,6 +564,7 @@ function narrowStmt(
       const body = narrowStmts(s.body, subject, binder, inLoop || asks)
       // A loop asks before every round, so its body cannot read the one copy.
       if (asks && body !== null && readsName(body, binder)) return null
+
       return cond === null || body === null ? null : { ...s, cond, body }
     }
     case 'for-of': {

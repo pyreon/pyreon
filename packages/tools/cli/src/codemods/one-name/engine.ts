@@ -53,9 +53,9 @@ class Renamer extends Folding {
 
   /** An optional member of a type of the project that a renamed result fits: listed at the member, unless a place that fills it is. */
   private listOwnMembers(): void {
-    const own = new OwnTypes(this.ts, this.checker, this.words)
+    const own = new OwnTypes(this.ts, this.checker, this.words, (f) => this.packageOf(f))
     own.watch(this.input.files)
-    for (const { member, name, types } of own.fitting()) {
+    for (const { member, name, types } of own.fitting((f) => this.together.of(f))) {
       if (this.told.has(member)) continue
       const change = types.map((t) => this.hitIn(t, name)?.change).find((c) => c !== undefined && c.op !== 'empty' && isOnlyResult(c))
       if (change === undefined) continue
@@ -637,7 +637,7 @@ class Renamer extends Folding {
   private leaveNull(at: ts.Node, value: ts.Expression, isSure: boolean): void {
     const { ts } = this
     const say = 'compare with `== null`, or with `undefined`'
-    if ((isSure && this.givesEmpty(value)) || (!this.input.link && this.nulls.mayHold(value))) {
+    if ((isSure && this.givesEmpty(value)) || (!this.input.link && this.nulls.mayHold(value, this.together.of(this.file.fileName)))) {
       return this.leave(at, `\`${value.getText(this.file).slice(0, 40)}\` can be a value that is \`undefined\` now, not \`null\`, when there is none: ${say}`)
     }
     const callee = ts.isCallExpression(value) ? value.expression : value
@@ -650,9 +650,10 @@ class Renamer extends Folding {
   /** Remember what the changed accessors of a file give. */
   private watchNulls(sf: ts.SourceFile): void {
     const { ts } = this
+    const name = this.packageOf(sf.fileName)
     const visit = (n: ts.Node): void => {
       const isRead = ts.isPropertyAccessExpression(n) ? this.isEmptyField(n) : ts.isBindingElement(n) && this.isEmptyNowBound(n)
-      if (isRead) this.nulls.add(this.checker.getTypeAtLocation(n))
+      if (isRead) this.nulls.add(this.checker.getTypeAtLocation(n), name)
       n.forEachChild(visit)
     }
     sf.forEachChild(visit)

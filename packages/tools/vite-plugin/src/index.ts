@@ -65,6 +65,7 @@ import {
   signalNameEdits,
   storeSignals,
 } from './reactive-calls'
+import { answerHydrates } from './hydrates-flag'
 import { createAppScriptFilter } from './store-hmr'
 import {
   detectPlain,
@@ -825,6 +826,8 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
       viteCacheDir = resolved.cacheDir
       api.told = defineUsers(resolved)
     },
+
+    renderChunk: answerHydrates,
 
     generateBundle: checkUsers,
 

@@ -140,7 +140,7 @@
    },
    {
     "name": "A route's `search`",
-    "text": "`useUrlState(search)` takes the schema of the route, so the loader, the page and its cells read one checked state. Any Standard Schema."
+    "text": "`useUrlState(search)` takes the `search` of the route, so the loader, the page and its cells read one checked state. `defineSearch` makes it from any Standard Schema."
    }
   ]
  },
@@ -202,7 +202,7 @@
   },
   {
    "title": "Complex values need a serializer",
-   "text": "An enum is a key of a schema: `useUrlState(search)` takes any synchronous Standard Schema. A date takes a `serialize`/`deserialize` pair; a plain object default is stored as JSON. Keep the URL for what a user would share; put the rest in a store."
+   "text": "An enum is a key of a schema: `defineSearch` takes any synchronous Standard Schema, and `useUrlState(search)` gives a cell for each key. A date takes a `serialize`/`deserialize` pair; a plain object default is stored as JSON. Keep the URL for what a user would share; put the rest in a store."
   },
   {
    "title": "The address bar is a web thing",

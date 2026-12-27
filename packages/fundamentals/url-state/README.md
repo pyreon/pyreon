@@ -19,11 +19,11 @@ bun add @pyreon/url-state @pyreon/reactivity
 
 ## Three ways to say what is in the address
 
-**The `search` of a route.** Any synchronous [Standard Schema](https://standardschema.dev) (Pyreon's `s`, Zod, Valibot, ArkType) or a function. The route's loader reads the address by the same rules, so form, loader and table cannot disagree:
+**The `search` of a route.** `defineSearch` makes it from any synchronous [Standard Schema](https://standardschema.dev) (Pyreon's `s`, Zod, Valibot, ArkType) or a function. The route's loader reads the address by the same rules, so form, loader and table cannot disagree. In an app with the router take `defineSearch` from `@pyreon/router`: its value works in the route and in `useUrlState`. Without a router take it from `@pyreon/url-state`.
 
 ```tsx
 // src/routes/orders.tsx
-export const search = defineSearch( // @pyreon/router; without a router pass the schema itself
+export const search = defineSearch(
   s.object({
     q: s.string().default(''),
     status: s.enum(['open', 'paid']).optional(),

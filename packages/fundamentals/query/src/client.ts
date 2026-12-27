@@ -216,6 +216,16 @@ function receive(client: CoreQueryClient, sent: Record<string, WireQuery>): void
 }
 
 /**
+ * @internal `false` in the build of an app that takes nothing over from a
+ * server: it only mounts, and has no `@pyreon/server` (`hydrates-flag.ts` of
+ * `@pyreon/vite-plugin`). The code that does goes with it. Anywhere else the
+ * name is not there, which counts as a yes. Read it in place, as `WithUsers`.
+ */
+export interface WithHydration {
+  readonly __PYREON_HYDRATES__?: boolean
+}
+
+/**
  * @internal `resetScope()` clears `client` from now on. Once, however often it
  * is provided. By its caches: an app can hold one of them without the client.
  */
@@ -298,7 +308,7 @@ export class QueryClient extends CoreQueryClient {
     // Here, before any loader or hydration runs on this client, so the first
     // render already has the page's data. One client per key receives: the
     // latest one, which is also the one the page's queue keeps a reference to.
-    if (transferKey !== false) {
+    if ((globalThis as WithHydration).__PYREON_HYDRATES__ !== false && transferKey !== false) {
       if (process.env.NODE_ENV !== 'production' && transferKey === '' && _received!.has(transferKey)) {
         _received!.delete(transferKey)
         // oxlint-disable-next-line no-console

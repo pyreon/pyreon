@@ -9,8 +9,7 @@
 // The class: any member chain from a narrowed binder whose every link and result are declared non-optional is the value
 // itself, so its `?? fallback` is dropped (`coalesceNeverFires`); an optional link anywhere keeps it. The same narrowing
 // already left this warning on the ternary forms (`data == null ? a : (data?.items ?? []).length`, `data ? … : …`) in
-// 0.58.0; those are fixed too. Kotlin smart-casts instead of rewriting, so its emit (`data != null && (data?.items ?:
-// listOf())`) is unchanged and has no useless-elvis warning.
+// 0.58.0; those are fixed too. Kotlin smart-casts instead of rewriting: `data != null && (data.items)`.
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -113,11 +112,11 @@ describe('a data component render prop: `data !== undefined && !(data?.venues ??
     expect(near).toContain('data.map { data in !((data.venues ?? [])).contains(where:')
   })
 
-  it('Kotlin: smart cast, the elvis stays on the safe call (no useless-elvis), both `venues` forms compile', () => {
-    for (const venues of ['venues: Venue[]', 'venues?: Venue[] | undefined']) {
+  it('Kotlin: smart cast, a non-optional `venues` is read plain and an optional one keeps its fallback', () => {
+    for (const [venues, read] of [['venues: Venue[]', 'data.venues'], ['venues?: Venue[] | undefined', 'data?.venues ?: listOf()']] as const) {
       const { near, ok } = buildNear(venues, 'kotlin')
       expect(ok, venues).toBe('')
-      expect(near, venues).toContain('data != null && !((data?.venues ?: listOf())).any(')
+      expect(near, venues).toContain(`data != null && !((${read})).any(`)
     }
   })
 })
@@ -185,8 +184,8 @@ describe('the class: `x?.field ?? fallback` after `x` is narrowed', () => {
     expect(fn(swift, 'plain')).toContain('((data?.items ?? [])).count')
   })
 
-  it('Kotlin keeps the smart-cast form', () => {
-    expect(fn(kotlin, 'andNonOpt')).toContain('data != null && !((data?.items ?: listOf())).any(')
+  it('Kotlin keeps the smart-cast form, and the fallback where it can be taken', () => {
+    expect(fn(kotlin, 'andNonOpt')).toContain('data != null && !((data.items)).any(')
     expect(fn(kotlin, 'twoOpt')).toContain('data != null && ((data?.maybe?.items ?: listOf()))')
   })
 

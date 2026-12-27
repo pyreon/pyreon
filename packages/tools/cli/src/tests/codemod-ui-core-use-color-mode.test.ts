@@ -373,7 +373,7 @@ describe('pyreon upgrade', () => {
     const d = project()
     const breaks = { ...uiCoreUseColorMode, transform: () => 'import {' }
     for (const isWritten of [false, true]) {
-      const [result] = runCodemods(d, [breaks], isWritten)
+      const [result] = runCodemods(d, [breaks], { isWritten })
       expect(result?.files).toEqual([])
       expect(result?.byHand).toEqual([
         { path: 'a.tsx', line: 1, message: expect.stringContaining('the rewritten file would not parse') },

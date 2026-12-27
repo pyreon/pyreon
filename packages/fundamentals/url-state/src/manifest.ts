@@ -5,7 +5,7 @@ export default defineManifest({
   title: 'URL State',
   tagline: 'the parameters of the address as writable signals: from a route `search` schema, or from a default; one tick, one history entry',
   description:
-    'URL cells: a parameter of the address as a writable `Signal`. `useUrlState(search)` gives one cell per key of a route\'s `search` (any synchronous Standard Schema, or a function), so the loader and the form read the address by the same rules; `useUrlState("page", 1)` and `useUrlState({ page: 1, q: "" })` take the type from a default. A cell fits wherever a signal fits: a form control, a query key, `controlled()` of @pyreon/table. All writes of one tick are one navigation and one history entry, `resets: "page"` takes the page number out with every filter change, and back and forward restore every cell. The router of the app is found without setup, also on the server, where a cell shows what the address of the request says. A value from the address that does not fit is the default.',
+    'URL cells: a parameter of the address as a writable `Signal`. `useUrlState(search)` gives one cell per key of a route\'s `search` (`defineSearch` makes it from any synchronous Standard Schema, or a function), so the loader and the form read the address by the same rules; `useUrlState("page", 1)` and `useUrlState({ page: 1, q: "" })` take the type from a default. A cell fits wherever a signal fits: a form control, a query key, `controlled()` of @pyreon/table. All writes of one tick are one navigation and one history entry, `resets: "page"` takes the page number out with every filter change, and back and forward restore every cell. The router of the app is found without setup, also on the server, where a cell shows what the address of the request says. A value from the address that does not fit is the default.',
   category: 'universal',
   multiplatform: {
     tier: 'web-only',
@@ -19,7 +19,7 @@ import { useUrlState } from '@pyreon/url-state'
 import { s } from '@pyreon/validate'
 
 // The \`search\` of a route: the loader and the cells read the address by one rule.
-// Without a router pass the schema itself to useUrlState.
+// Without a router take \`defineSearch\` from '@pyreon/url-state'.
 export const search = defineSearch(
   s.object({
     q: s.string().default(''),
@@ -52,7 +52,7 @@ const term = useUrlState('term', '', { debounceMs: 300 })
 const list = useQuery(() => ({ queryKey: ['orders', q(), page()], queryFn: () => load(q(), page()) }))
 <input value={q()} onInput={(e) => q.set(e.currentTarget.value)} />`,
   features: [
-    'useUrlState(search, options?) — one cell per key of a route `search`: any synchronous Standard Schema, or a function',
+    'useUrlState(search, options?) — one cell per key of a route `search`, which `defineSearch` makes from any synchronous Standard Schema, or a function',
     'useUrlState(key, default) and useUrlState({ key: default }) — the type comes from the default (numbers, booleans, text, lists, JSON objects)',
     'A cell is a writable Signal: form controls, query keys, `controlled()` of @pyreon/table, computed and effects take it as it is',
     'One tick, one navigation: writes to several cells make one history entry',
@@ -67,9 +67,9 @@ const list = useQuery(() => ({ queryKey: ['orders', q(), page()], queryFn: () =>
       name: 'useUrlState',
       kind: 'hook',
       signature:
-        '<S>(search: S, options?: UrlWriteOptions) => UrlCells<S> · <T>(key: string, defaultValue: T, options?: UrlStateOptions<T>) => UrlStateSignal<T> · <T>(defaults: T, options?: UrlStateOptions) => { [K in keyof T]: UrlStateSignal<T[K]> }',
+        '<S extends DefinedSearch>(search: S, options?: UrlWriteOptions) => UrlCells<S> · <T>(key: string, defaultValue: T, options?: UrlStateOptions<T>) => UrlStateSignal<T> · <T>(defaults: T, options?: UrlStateOptions) => { [K in keyof T]: UrlStateSignal<T[K]> }',
       summary:
-        'Parameters of the address as writable signals. With a `search` (the schema or function a route declares) it gives one cell per key; the whole address is read by that schema once per change, by the rule of the router: a refused value counts as absent. With a key and a default, or an object of defaults, the type comes from the default: numbers, booleans, text, lists and JSON objects of the same shape. Text that does not fit gives the default. A cell is a `Signal<T>` (`cell()`, `.peek()`, `.set()`, `.update()`, `.subscribe()`) with two more methods: `reset()` goes back to the default, `remove()` takes the parameter out even with `clearOnDefault: false`. A write shows in every cell of the parameter at once; the address follows at the end of the tick with ONE navigation for all writes, `replace` unless one of them asked for `{ replace: false }`. The cell finds the router above the component, else the active one, else the history of the page. On a server the router is the one of the request, so the first HTML shows what its address says. Options: `replace`, `debounceMs`, `clearOnDefault`, `resets`; with a default also `serialize`, `deserialize`, `arrayFormat`, `onChange`.',
+        'Parameters of the address as writable signals. With a `search` (what `defineSearch` made of a schema or a function) it gives one cell per key; the whole address is read by it once per change, by the rule of the router: a refused value counts as absent. With a key and a default, or an object of defaults, the type comes from the default: numbers, booleans, text, lists and JSON objects of the same shape. Text that does not fit gives the default. A cell is a `Signal<T>` (`cell()`, `.peek()`, `.set()`, `.update()`, `.subscribe()`) with two more methods: `reset()` goes back to the default, `remove()` takes the parameter out even with `clearOnDefault: false`. A write shows in every cell of the parameter at once; the address follows at the end of the tick with ONE navigation for all writes, `replace` unless one of them asked for `{ replace: false }`. The cell finds the router above the component, else the active one, else the history of the page. On a server the router is the one of the request, so the first HTML shows what its address says. Options: `replace`, `debounceMs`, `clearOnDefault`, `resets`; with a default also `serialize`, `deserialize`, `arrayFormat`, `onChange`.',
       example: `// The search of the route (also read by its loader):
 const { q, page } = useUrlState(search, { resets: 'page' })
 q.set('tea')  // ?q=tea, page 1 again, one history entry
@@ -84,6 +84,7 @@ const { min, desc } = useUrlState({ min: 0, desc: false })
 const tags = useUrlState('tags', [] as string[], { arrayFormat: 'repeat' })
 tags.set(['a', 'b'])  // ?tags=a&tags=b`,
       mistakes: [
+        'A plain schema or function, `useUrlState(z.object({ … }))`: a type error, and an error in development. Write `const search = defineSearch(z.object({ … }))` and `useUrlState(search)`.',
         '`{ replace: false }` on a text field: every key press is a history entry. Use it for a page number or a sort, and leave the default for typing.',
         'Resetting the page number by hand (`q.set(v); page.set(1)`): `resets: "page"` does it in the cell, for every writer of it.',
         'Reading the parameters with `new URLSearchParams(location.search)` in a hash-routed app: there they live in the fragment (`#/products?page=3`). Read the cell; it asks the router.',
@@ -92,7 +93,26 @@ tags.set(['a', 'b'])  // ?tags=a&tags=b`,
         'On a server, a cell made at the top level of a module: it belongs to no request, so it shows its default and a write is ignored, with a console error in development. The same holds for a cell made after the first `await` of an async component, and for one made in a function that the component hands on: a `<For>` row, the function child of `<Show>`, a `{() => ...}` in the markup, a `computed`. Give such a row a component of its own. Make a cell in the body of the component that needs it, or in a store.',
         'A `search` with a required key and no default: when the address has no such key the cells cannot be read, and `useUrlState` throws. On the route itself such an address is the not-found page, so its component never runs.',
       ],
-      seeAlso: ['useSearch'],
+      seeAlso: ['defineSearch', 'useSearch'],
+    },
+    {
+      name: 'defineSearch',
+      kind: 'function',
+      signature: '<S extends SearchSchema | SearchReader>(schema: S) => DefinedSearch<InferSearch<S>>',
+      summary:
+        'What the address may hold, for `useUrlState(search)` in an app without a router: from any synchronous Standard Schema (`s` of `@pyreon/validate`, Zod, Valibot, ArkType) or a function from the search of the address to the typed search. The value brings the code that reads an address, so an app that uses only defaults does not bundle it. In an app with `@pyreon/router` take `defineSearch` from there: what that one makes is the `search` of a route as well.',
+      example: `import { defineSearch, useUrlState } from '@pyreon/url-state'
+
+const search = defineSearch(z.object({ q: z.string().default(''), page: z.coerce.number().int().min(1).default(1) }))
+const { q, page } = useUrlState(search, { resets: 'page' })
+
+// or a function: one string per key in, the typed search out
+const range = defineSearch((raw) => ({ min: Number(raw.min) || 0 }))`,
+      mistakes: [
+        'Its value as the `search` of a route: a type error (it names what a route asks and this one lacks: `read`, `address`, …) and a console error in development. A route takes what `defineSearch` of `@pyreon/router` makes.',
+        'An asynchronous schema or function: `defineSearch(async …)` is a type error, and a schema that answers with a promise refuses every address. Ask a server in a query.',
+      ],
+      seeAlso: ['useUrlState'],
     },
   ],
   gotchas: [

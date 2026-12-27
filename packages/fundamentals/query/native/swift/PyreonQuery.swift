@@ -63,6 +63,16 @@
 // removes itself in `deinit` — so a screen that goes away never stays
 // reachable through the registry (and a dead weak entry is pruned on the
 // next scan as a backstop).
+//
+// ## `clear()` cuts off what is on screen
+//
+// `queryClient.clear()` empties the cache and raises its `round`. Whatever
+// began in an earlier round settles nothing: a request on its way, a refetch
+// that was asked for, the rollback of an optimistic write. That is checked
+// where it writes, so it also holds for a query whose screen has just gone.
+// A query on screen loses its data and error and asks for nothing. As on the
+// web it is cut off: an invalidation does not reach it until it asks again,
+// by its own `refetch()`, a new key, or its screen opening again.
 
 import Foundation
 import Observation
@@ -87,6 +97,14 @@ public final class PyreonQueryCache: @unchecked Sendable {
     }
     /// Live queries by identity. Weak, and removed by the query's `deinit`.
     private var live: [ObjectIdentifier: Live] = [:]
+    /// Everything that shows data, with a request or without (a query that is
+    /// not `enabled`): what `clear()` empties. Weak, as `live`.
+    private struct Shown {
+        weak var query: (any PyreonShownQuery)?
+    }
+    private var shown: [ObjectIdentifier: Shown] = [:]
+    /// Raised by `clear()`: what began in an earlier round settles nothing.
+    private var round = 0
     private var store: [String: Entry] = [:]
     /// Keys from least to most recently used. Bounded by `maxEntries`, so the
     /// linear moves stay small.
@@ -118,6 +136,19 @@ public final class PyreonQueryCache: @unchecked Sendable {
 
     func write(_ key: String, _ value: Any) {
         lock.lock(); defer { lock.unlock() }
+        writeLocked(key, value)
+    }
+
+    /// `write` for something that began in the round `began`: refused (false)
+    /// once the cache was cleared. Check and write are one step.
+    func write(_ key: String, _ value: Any, began: Int) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard began == round else { return false }
+        writeLocked(key, value)
+        return true
+    }
+
+    private func writeLocked(_ key: String, _ value: Any) {
         store[key] = Entry(value: value, at: Date())
         touch(key)
         while store.count > _maxEntries, let oldest = recency.first {
@@ -149,6 +180,40 @@ public final class PyreonQueryCache: @unchecked Sendable {
 
     // MARK: - The query client: live queries, invalidation, optimistic writes
 
+    /// `queryClient.clear()`: the cache is empty, and nothing that began before
+    /// writes into it any more. A query on screen loses its data and its error
+    /// and asks for nothing, until its own `refetch()`, a new key, or its screen
+    /// opening again. Callable from any thread; the queries on screen change on
+    /// the main thread.
+    public func clear() {
+        lock.lock()
+        round += 1
+        store.removeAll()
+        recency.removeAll()
+        live.removeAll()
+        let queries = shown.values.compactMap { $0.query }
+        lock.unlock()
+        if Thread.isMainThread {
+            for query in queries { query.followClear() }
+        } else {
+            _Concurrency.Task { @MainActor in
+                for query in queries { query.followClear() }
+            }
+        }
+    }
+
+    /// The round that something beginning now belongs to.
+    var currentRound: Int {
+        lock.lock(); defer { lock.unlock() }
+        return round
+    }
+
+    /// `query` shows data from now on, until its `deinit` calls `unregister`.
+    func show(_ query: any PyreonShownQuery) {
+        lock.lock(); defer { lock.unlock() }
+        shown[ObjectIdentifier(query)] = Shown(query: query)
+    }
+
     /// Number of live (registered) queries — for tests and diagnostics.
     public var liveCount: Int {
         lock.lock(); defer { lock.unlock() }
@@ -170,6 +235,7 @@ public final class PyreonQueryCache: @unchecked Sendable {
     func unregister(_ id: ObjectIdentifier) {
         lock.lock(); defer { lock.unlock() }
         live.removeValue(forKey: id)
+        shown.removeValue(forKey: id)
     }
 
     /// The live queries whose key passes `matches`, as strong references.
@@ -227,9 +293,10 @@ public final class PyreonQueryCache: @unchecked Sendable {
         lock.lock()
         for key in store.keys where matches(key) { store[key]?.invalidated = true }
         let queries = liveLocked(matches)
+        let began = round
         lock.unlock()
         return _Concurrency.Task { @MainActor in
-            let running = queries.compactMap { $0.refetch() }
+            let running = queries.compactMap { $0.refetch(began: began) }
             for task in running { await task.value }
         }
     }
@@ -245,12 +312,13 @@ public final class PyreonQueryCache: @unchecked Sendable {
     @available(iOS 17.0, macOS 14.0, *)
     public func setQueryData<T>(_ key: String, as _: T.Type, _ update: (T) -> T) -> PyreonQueryRollback? {
         lock.lock()
+        let began = round
         let previous = store[key]
         let holders = liveLocked { $0 == key }.compactMap { $0 as? PyreonQuery<T> }
         lock.unlock()
         guard let base = (previous?.value as? T) ?? holders.lazy.compactMap({ $0.data }).first else { return nil }
         let next = update(base)
-        write(key, next)
+        guard write(key, next, began: began) else { return nil }
         var restores: [() -> Void] = []
         for query in holders {
             let before = query.data
@@ -261,6 +329,10 @@ public final class PyreonQueryCache: @unchecked Sendable {
         return PyreonQueryRollback { [weak self] in
             guard let self else { return }
             self.lock.lock()
+            guard began == self.round else {
+                self.lock.unlock()
+                return
+            }
             if let previous {
                 self.store[key] = previous
                 self.touch(key)
@@ -303,7 +375,13 @@ public final class PyreonQueryCache: @unchecked Sendable {
 
 /// What the cache's live registry can do with a query of any type.
 protocol PyreonLiveQuery: AnyObject {
-    @discardableResult func refetch() -> _Concurrency.Task<Void, Never>?
+    @discardableResult func refetch(began: Int) -> _Concurrency.Task<Void, Never>?
+}
+
+/// What `clear()` can do with anything that shows data.
+protocol PyreonShownQuery: AnyObject {
+    /// Empty it if the cache was cleared since it got its data or asked for it.
+    func followClear()
 }
 
 /// The error TanStack Query fails a query with when its fetcher resolves
@@ -340,7 +418,7 @@ public final class PyreonQueryRollback: @unchecked Sendable {
 
 @available(iOS 17.0, macOS 14.0, *)
 @Observable
-public final class PyreonQuery<T>: PyreonLiveQuery {
+public final class PyreonQuery<T>: PyreonLiveQuery, PyreonShownQuery {
     /// The decoded result, or nil before the first successful load.
     public private(set) var data: T?
     /// The most recent failure, or nil on success / before first load.
@@ -360,6 +438,8 @@ public final class PyreonQuery<T>: PyreonLiveQuery {
     /// while its own generation is still the latest (no stale-promise overwrite).
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private let cache: PyreonQueryCache
+    /// The cache's round that `data` and `error` belong to.
+    @ObservationIgnored private var round: Int
 
     /// `staleSeconds` — how long a cached value is served WITHOUT a refetch
     /// (default 0: always revalidate, but serve the stale value instantly
@@ -368,6 +448,8 @@ public final class PyreonQuery<T>: PyreonLiveQuery {
         self.queryKey = queryKey
         self.staleSeconds = staleSeconds
         self.cache = cache
+        round = cache.currentRound
+        cache.show(self)
         // Hydrate synchronously from the shared cache so a second screen
         // reading the same key paints immediately.
         if let hit = cache.lookup(queryKey, as: T.self) {
@@ -375,7 +457,7 @@ public final class PyreonQuery<T>: PyreonLiveQuery {
         }
     }
 
-    // A query leaves the live registry with the view that owned it.
+    // A query leaves the registries with the view that owned it.
     deinit {
         cache.unregister(ObjectIdentifier(self))
     }
@@ -391,6 +473,7 @@ public final class PyreonQuery<T>: PyreonLiveQuery {
     /// component's other properties.
     public func setKey(_ key: String) {
         guard key != queryKey else { return }
+        followClear()
         // A fetch still in flight belongs to the OLD key: drop its result
         // (it must not be cached under the new key) and its in-flight flags.
         generation += 1
@@ -422,11 +505,15 @@ public final class PyreonQuery<T>: PyreonLiveQuery {
     /// Complete with a value: set `data`, WRITE THROUGH to the shared cache,
     /// clear pending/fetching.
     public func resolve(_ value: T) {
+        settle(value)
+        cache.write(queryKey, value)
+    }
+
+    private func settle(_ value: T) {
         data = value
         error = nil
         isPending = false
         isFetching = false
-        cache.write(queryKey, value)
     }
 
     /// Complete with a failure: leaves any prior/cached `data` in place
@@ -444,10 +531,13 @@ public final class PyreonQuery<T>: PyreonLiveQuery {
     @MainActor
     public func run(_ fetcher: @escaping () async throws -> T) async {
         self.fetcher = fetcher
+        followClear()
         // Holding a request makes it LIVE: an invalidation of its key refetches it.
         cache.register(self, key: queryKey)
+        // Its screen opened again after a `clear()`: another query may have loaded the key since.
+        if data == nil { data = cache.lookup(queryKey, as: T.self)?.value }
         guard isStale else { return }
-        await fetch(fetcher)
+        await fetch(fetcher, began: round)
     }
 
     /// Force a fetch of the registered request, ignoring staleness (the user
@@ -457,10 +547,27 @@ public final class PyreonQuery<T>: PyreonLiveQuery {
     /// caller can await it; the emitted code ignores it.
     @discardableResult
     public func refetch() -> _Concurrency.Task<Void, Never>? {
+        refetch(began: cache.currentRound)
+    }
+
+    /// `refetch()` asked for in the round `began`: a `clear()` before it starts takes it back.
+    @discardableResult
+    func refetch(began: Int) -> _Concurrency.Task<Void, Never>? {
         guard let fetcher else { return nil }
         return _Concurrency.Task { @MainActor [weak self] in
-            await self?.fetch(fetcher)
+            await self?.fetch(fetcher, began: began)
         }
+    }
+
+    /// The cache was cleared since this query got its data: it is empty, nothing
+    /// it asked for settles, and it asks for nothing.
+    func followClear() {
+        let now = cache.currentRound
+        guard round != now else { return }
+        round = now
+        cancelFetch()
+        data = nil
+        error = nil
     }
 
     /// An optimistic write (`PyreonQueryCache.setQueryData`) or its rollback.
@@ -477,16 +584,21 @@ public final class PyreonQuery<T>: PyreonLiveQuery {
     }
 
     @MainActor
-    private func fetch(_ fetcher: () async throws -> T) async {
+    private func fetch(_ fetcher: () async throws -> T, began: Int) async {
+        guard began == cache.currentRound else { return } // cleared since it was asked for
+        followClear()
+        // A query that `clear()` cut off is live again.
+        cache.register(self, key: queryKey)
         generation += 1
         let mine = generation
         begin()
         do {
             let value = try await fetcher()
-            guard mine == generation else { return } // superseded: a newer fetch owns the state
-            resolve(value)
+            // Superseded (a newer fetch owns the state), or the cache was cleared.
+            guard mine == generation, cache.write(queryKey, value, began: began) else { return }
+            settle(value)
         } catch let failure {
-            guard mine == generation else { return }
+            guard mine == generation, began == cache.currentRound else { return }
             if _Concurrency.Task.isCancelled {
                 // The view went away (or its key changed): not a failure to show.
                 isFetching = false
