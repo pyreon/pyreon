@@ -10,7 +10,8 @@
 //     getNextPageParam: (last) => last.nextCursor,         // a field read of the last page (`?? undefined` allowed)
 //   }))
 // Not lowered: a fetch init (method/headers/body), `getPreviousPageParam`, `maxPages`, `staleTime`, an endpoint
-// `.query()` form, and `refetch`. The native runtime keeps no cache shared across screens.
+// `.query()` form, and `refetch`. The native runtime keeps no cache shared across screens; `client.clear()` empties the
+// pages on screen.
 
 import {
   hasDynamicKey,
@@ -197,7 +198,8 @@ export function infiniteDeclSwift(d: ExtDecl, ctx: EmitContext): string {
 /**
  * One `.task`: it wires the two closures the state machine needs (how to read the next parameter, how to fetch one page)
  * and starts the first page. The fetch runs in a `@MainActor` task so every `resolve` / `reject` lands on the main
- * actor, where the container's observable state is read.
+ * actor, where the container's observable state is read. It hands back the `round` it was asked in: after a
+ * `client.clear()` the same page can be asked for again, and the earlier answer must not count for the later request.
  */
 export function infiniteLifecycleSwift(decl: ExtDecl, ctx: EmitContext): readonly string[] {
   const p = payload(decl)
@@ -209,11 +211,12 @@ export function infiniteLifecycleSwift(decl: ExtDecl, ctx: EmitContext): readonl
     '.task {',
     `  ${name}.getNextParam = { ${ctx.ident(p.lastPageName)} in pyreonPageParam(${ctx.ident(p.lastPageName)}.${ctx.ident(p.nextField)}) }`,
     `  ${name}.requestPage = { ${ctx.ident(p.pageParamName)} in`,
+    `    let __began = ${name}.round`,
     '    _Concurrency.Task { @MainActor in',
     '      do {',
     `        let (bytes, _) = try await URLSession.shared.data(from: URL(string: ${url})!)`,
-    `        ${name}.resolve(try PyreonJSON.decode(${page}.self, from: bytes), param: ${ctx.ident(p.pageParamName)})`,
-    `      } catch { ${name}.reject(error) }`,
+    `        ${name}.resolve(try PyreonJSON.decode(${page}.self, from: bytes), param: ${ctx.ident(p.pageParamName)}, began: __began)`,
+    `      } catch { ${name}.reject(error, began: __began) }`,
     '    }',
     '  }',
     `  ${name}.start()`,
@@ -240,11 +243,12 @@ export function infiniteLifecycleKotlin(decl: ExtDecl, ctx: EmitContext): readon
     'LaunchedEffect(Unit) {',
     `  ${name}.getNextParam = { ${ctx.ident(p.lastPageName)} -> pyreonPageParam(${ctx.ident(p.lastPageName)}.${ctx.ident(p.nextField)}) }`,
     `  ${name}.requestPage = { ${ctx.ident(p.pageParamName)} ->`,
+    `    val __began = ${name}.round`,
     `    ${name}Scope.launch {`,
     '      try {',
     `        val body = withContext(Dispatchers.IO) { java.net.URL(${url}).readText() }`,
-    `        ${name}.resolve(PyreonJson.decode<${page}>(body), ${ctx.ident(p.pageParamName)})`,
-    `      } catch (e: Throwable) { ${name}.reject(e) }`,
+    `        ${name}.resolve(PyreonJson.decode<${page}>(body), ${ctx.ident(p.pageParamName)}, __began)`,
+    `      } catch (e: Throwable) { ${name}.reject(e, __began) }`,
     '    }',
     '  }',
     `  ${name}.start()`,

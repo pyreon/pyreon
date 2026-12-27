@@ -1,5 +1,5 @@
 // Smoke tests for PyreonInfiniteQuery — the Compose `useInfiniteQuery` state machine. Dependency-free `check(...)`
-// harness; runs via `verify-kotlin.ts --service=PyreonInfiniteQuery`.
+// harness; runs via `verify-kotlin.ts --service=PyreonQuery`, with `PyreonQuery.kt`, whose cache `clear()` belongs to.
 
 package com.pyreon.runtime
 
@@ -95,7 +95,63 @@ fun testInfinitePageParamKeepsNullAndStringifiesTheRest() {
     check(pyreonPageParam("abc") == "abc") { "a string is itself" }
 }
 
+/** A query as Compose has it on screen. */
+private fun remembered(requests: MutableList<String>, rounds: MutableList<Int> = mutableListOf()): PyreonInfiniteQuery<String> {
+    val q = queryWith(requests) { "c2" }
+    q.requestPage = { requests.add(it); rounds.add(q.round) }
+    q.onRemembered()
+    return q
+}
+
+fun testInfiniteClearTakesThePagesAwayAndAsksForNothing() {
+    val requests = mutableListOf<String>()
+    val rounds = mutableListOf<Int>()
+    val q = remembered(requests, rounds)
+    q.start()
+    q.resolve("p1", "0", rounds[0])
+    q.fetchNextPage()
+    check(q.isFetchingNextPage.value) { "the second page is on its way" }
+    PyreonQueryCache.clear()
+    check(q.data.value == null && q.error.value == null) { "clear takes the pages away" }
+    check(!q.isPending.value && !q.isFetching.value && !q.isFetchingNextPage.value && !q.hasNextPage.value) { "and every flag" }
+    check(requests == listOf("0", "c2")) { "and asks for nothing" }
+    q.resolve("p2", "c2", rounds[1])
+    q.reject(RuntimeException("offline"), rounds[1])
+    check(q.data.value == null && q.error.value == null) { "what was on its way settles nothing" }
+    q.fetchNextPage()
+    check(requests == listOf("0", "c2", "0")) { "with no page there, the next one is the first" }
+    check(q.isPending.value && q.isFetching.value && !q.isFetchingNextPage.value) { "which is a first page" }
+    PyreonQueryCache.clear()
+    q.fetchNextPage()
+    check(requests.size == 4) { "asked for again after a second clear" }
+    q.resolve("old", "0", rounds[2])
+    q.reject(RuntimeException("offline"), rounds[2])
+    check(q.data.value == null && q.error.value == null && q.isPending.value) { "the first page from before is not the one awaited now" }
+    q.resolve("new", "0", rounds[3])
+    check(q.data.value!!.pages == listOf("new") && !q.isPending.value) { "the one asked for after the clear is" }
+    q.onForgotten()
+}
+
+fun testInfiniteStartsAgainAfterAClear() {
+    val requests = mutableListOf<String>()
+    val q = remembered(requests)
+    q.start()
+    q.resolve("p1", "0")
+    q.start()
+    check(requests == listOf("0")) { "a loaded query does not start again" }
+    PyreonQueryCache.clear()
+    q.start()
+    check(requests == listOf("0", "0")) { "a cleared one does" }
+    q.resolve("p1 again", "0")
+    check(q.data.value!!.pages == listOf("p1 again")) { "and shows the new page" }
+    q.onForgotten()
+    PyreonQueryCache.clear()
+    check(q.data.value != null) { "a query that Compose forgot is not kept by the cache" }
+}
+
 fun main() {
+    testInfiniteClearTakesThePagesAwayAndAsksForNothing()
+    testInfiniteStartsAgainAfterAClear()
     testInfiniteStartRequestsTheInitialPageOnce()
     testInfiniteResolveAppendsPagesInOrderAndTracksTheNextParam()
     testInfiniteFetchNextPageIsANoOpWhileFetching()

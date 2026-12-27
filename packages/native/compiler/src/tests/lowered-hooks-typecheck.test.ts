@@ -224,7 +224,7 @@ const USAGES: ReadonlyArray<readonly [string, string, string]> = [
   [
     'useQueryClient',
     '@pyreon/query',
-    "const qc = useQueryClient(); const go = () => { qc.invalidateQueries({ queryKey: ['k', 1] }); qc.invalidateQueries({ queryKey: ['k'], exact: true }); qc.invalidateQueries() }",
+    "const qc = useQueryClient(); const go = () => { qc.invalidateQueries({ queryKey: ['k', 1] }); qc.invalidateQueries({ queryKey: ['k'], exact: true }); qc.invalidateQueries(); qc.clear() }",
   ],
   ['useMediaQuery', '@pyreon/hooks', "const d = useMediaQuery('(prefers-color-scheme: dark)')"],
   ['useLatest', '@pyreon/hooks', 'const l = useLatest(0); const n = l.current'],
