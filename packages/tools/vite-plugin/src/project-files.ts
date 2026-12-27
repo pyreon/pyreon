@@ -75,10 +75,11 @@ export function packageDir(name: string, fromDir: string): string | null {
   }
 }
 
-/** A package of the tree: its real folder and its package.json. */
+/** A package of the tree: its real folder, its package.json, and the names of the packages its sources may use. */
 export interface FoundPackage {
   dir: string
   pkg: PackageJson
+  names: string[]
 }
 
 /**
@@ -98,9 +99,10 @@ export function findInDependencies(root: string, isKnown: (name: string) => bool
   while (queue.length > 0) {
     const dir = queue.pop()!
     const pkg = readPackageJson(dir)
-    if (matches(pkg && { dir, pkg })) return true
+    const names = pkg ? dependencyNames(dir === root || !isInstalled(dir) ? pkg : { ...pkg, devDependencies: {} }) : []
+    if (matches(pkg && { dir, pkg, names })) return true
     if (pkg === null) continue
-    for (const name of dependencyNames(dir === root || !isInstalled(dir) ? pkg : { ...pkg, devDependencies: {} })) {
+    for (const name of names) {
       if (isKnown(name)) continue
       const next = packageDir(name, dir)
       if (next === null) {

@@ -1621,6 +1621,8 @@ export default function Users() {
 }
 ```
 
+An app that only calls `mount()` and has no `@pyreon/server` among its dependencies is built without the code that takes this data, so start such a page with `hydrateRoot`, or name `@pyreon/server` in the app's `package.json`.
+
 `staleTime` counts from when the **server** fetched the data. Data that is still fresh is not fetched again; stale data is shown and then refetched, as always. The default `staleTime` is `0`, so set one to save the second request.
 
 On a client navigation to the page the loader runs again. A query fetched by a server loader during a client navigation is not carried yet: the browser fetches it.

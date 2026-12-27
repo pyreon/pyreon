@@ -1,5 +1,6 @@
 import { _consumeTransfer } from '@pyreon/reactivity/internal'
 import { partialMatchKey, type QueryClient, type QueryKey } from '@tanstack/query-core'
+import type { WithHydration } from './client'
 
 /**
  * The clients under a mounted provider, one entry per provider, removed by
@@ -24,7 +25,9 @@ function invalidateMounted(keys: unknown): void {
  */
 export function _mountClient(client: QueryClient): () => void {
   client.mount()
-  if (_mounted.push(client) === 1) _consumeTransfer('invalidate', invalidateMounted)
+  if (_mounted.push(client) === 1 && (globalThis as WithHydration).__PYREON_HYDRATES__ !== false) {
+    _consumeTransfer('invalidate', invalidateMounted)
+  }
 
   return () => {
     _mounted.splice(_mounted.lastIndexOf(client), 1)
