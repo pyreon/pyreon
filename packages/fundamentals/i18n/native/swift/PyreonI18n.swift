@@ -35,6 +35,9 @@
 
 import Foundation
 import Observation
+// `pyreonNumberString`: a number as JavaScript writes it. The app target that compiles these co-located sources links
+// the base runtime (the emitted views import it too).
+import PyreonRuntime
 
 /// Observable reactive-translation container — the SwiftUI half of
 /// `createI18n({ locale, messages })`.
@@ -103,7 +106,8 @@ public final class PyreonI18n {
     /// Two-arg `t(key, values)` — interpolation + plurals, mirroring the
     /// web `@pyreon/i18n/core` contract:
     ///
-    ///   - `{{name}}` placeholders replace with `values["name"]`.
+    ///   - `{{name}}` placeholders replace with `values["name"]`; a number reads
+    ///     as on the web (`5`, not `5.0`).
     ///   - When `values["count"]` is present the candidates are, in order:
     ///     `key_zero` (count == 0 only), `key_<CLDR category>`, then — the
     ///     bare key being the singular form — `key` before `key_other` when the
@@ -122,9 +126,14 @@ public final class PyreonI18n {
         }
         var out = lookup(candidates) ?? key
         for (name, value) in values {
-            out = out.replacingOccurrences(of: "{{\(name)}}", with: value.description)
+            out = out.replacingOccurrences(of: "{{\(name)}}", with: PyreonI18n.text(value))
         }
         return out
+    }
+
+    private static func text(_ value: CustomStringConvertible) -> String {
+        if let number = value as? Double { return pyreonNumberString(number) }
+        return value.description
     }
 }
 
