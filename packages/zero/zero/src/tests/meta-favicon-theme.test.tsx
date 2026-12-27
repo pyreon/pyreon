@@ -26,7 +26,7 @@ const icons = () =>
   })
 
 /** An app with a theme toggle, and `<Meta>` once `isShown` is true. */
-function start(isShown: () => boolean, other: () => string = () => 'Page') {
+function start(isShown: () => boolean, other: () => string = () => 'Page', isToggleLast = false) {
   const Other = () => {
     useHead(() => ({ title: other() }))
 
@@ -35,7 +35,14 @@ function start(isShown: () => boolean, other: () => string = () => 'Page') {
   const container = document.createElement('div')
   document.body.appendChild(container)
   stop = mount(
-    h(HeadProvider, null, h(ColorModeToggle, null), h(Other, null), () => (isShown() ? h(Meta, { favicon }) : null)),
+    h(
+      HeadProvider,
+      null,
+      isToggleLast ? null : h(ColorModeToggle, null),
+      h(Other, null),
+      () => (isShown() ? h(Meta, { favicon }) : null),
+      isToggleLast ? h(ColorModeToggle, null) : null,
+    ),
     container,
   )
 }
@@ -92,5 +99,27 @@ describe('<Meta favicon> with a darkSource follows the theme', () => {
     setColorMode('system')
 
     expect(icons()).toEqual(['(prefers-color-scheme: light)', '(prefers-color-scheme: dark)'])
+  })
+
+  it('gives the same answers when the toggle comes after <Meta>', () => {
+    localStorage.setItem('zero-theme', 'dark')
+    start(() => true, undefined, true)
+    expect(icons()).toEqual(['not all', 'all'])
+
+    setColorMode('light')
+    expect(icons()).toEqual(['all', 'not all'])
+
+    setColorMode('system')
+    expect(icons()).toEqual(['(prefers-color-scheme: light)', '(prefers-color-scheme: dark)'])
+  })
+
+  it('an icon link of the HTML template follows the resolved theme', () => {
+    document.head.innerHTML = '<link rel="icon" data-favicon-theme="light"><link rel="icon" data-favicon-theme="dark" media="not all">'
+    start(() => false)
+    setColorMode('dark')
+    expect(icons()).toEqual(['not all', ''])
+
+    setColorMode('system')
+    expect(icons()).toEqual(['', 'not all'])
   })
 })

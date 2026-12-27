@@ -87,7 +87,7 @@ const Popover = (props: { close: () => void }) => (
 // elementRef — one value that is both the ref AND the () => T | null accessor
 const Card = () => {
   const cardEl = elementRef<HTMLDivElement>()
-  onMount(() => queueMicrotask(() => cardEl()?.focus()))  // one microtask later the card is in the page
+  onMount(() => cardEl()?.focus())  // the card is in the page
   return <div ref={cardEl} tabIndex={0} />
 }`,
   features: [
@@ -158,7 +158,7 @@ h(Fragment, null, h("h1", null, "Title"), h("p", null, "Content"))`,
       kind: 'function',
       signature: 'onMount(fn: () => CleanupFn | void): void',
       summary:
-        'Register a callback that runs once, in the browser, when the elements of the component exist. Its parent may not have inserted them into the page yet, so focus and measure one microtask later. The callback can optionally return a cleanup function that runs on unmount — this is the idiomatic pattern for event listeners, timers, and subscriptions. Must be called during component setup (the synchronous function body), not inside effects or async callbacks. In an async component, call it before the first `await`: it runs when the promise has answered and the elements exist, and not at all when the component is removed before that.',
+        'Register a callback that runs once, in the browser. `onMount` runs when the new content is in the page: first all its components are set up, then it is inserted, then the hooks run, children before their parents. So an element can take the focus there, and it has its size. Inside `<Suspense>` it waits until the content is shown. The callback can optionally return a cleanup function that runs on unmount — this is the idiomatic pattern for event listeners, timers, and subscriptions. Must be called during component setup (the synchronous function body), not inside effects or async callbacks. In an async component, call it before the first `await`: it runs when the promise has answered and the elements are in the page, and not at all when the component is removed before that.',
       example: `const Timer = () => {
   const count = signal(0)
 
@@ -173,7 +173,8 @@ h(Fragment, null, h("h1", null, "Title"), h("p", null, "Content"))`,
         'Forgetting cleanup: `onMount(() => { const id = setInterval(...) })` leaks the interval. Return cleanup: `return () => clearInterval(id)`',
         'Using `onMount` + separate `onUnmount` for paired setup/teardown — prefer returning cleanup from `onMount` instead',
         'Calling `onMount` inside an `effect()` or async callback — it only works during synchronous component setup',
-        'Focusing or measuring directly in `onMount`: the element may not be in the page yet, so `focus()` does nothing and its size is 0. Do it one microtask later: `onMount(() => queueMicrotask(() => ref.current?.focus()))`',
+        'Focusing or measuring in a `ref` callback: the element exists, but it may not be in the page yet, so `focus()` does nothing and its size is 0. Do it in `onMount`: `onMount(() => ref.current?.focus())`',
+        'Reading in the body of a parent or a sibling what a child sets in its `onMount`: all components are set up before the first hook runs. Read it in `onMount`, or as a signal in the JSX',
       ],
       seeAlso: ['onUnmount', 'onUpdate'],
     },
@@ -704,7 +705,7 @@ const doubled = mapArray(() => items(), (item) => item.id, (item) => item.n * 2)
       summary:
         'Create a mutable ref object (`{ current: T | null }`) for holding DOM element references. Pass as the `ref` prop on JSX elements — the runtime sets `.current` after mount and clears it on unmount. Callback refs (`(el: T | null) => void`) are also supported via `RefProp<T>`.',
       example: `const inputRef = createRef<HTMLInputElement>()
-onMount(() => queueMicrotask(() => inputRef.current?.focus()))
+onMount(() => inputRef.current?.focus())
 return <input ref={inputRef} />`,
       seeAlso: ['onMount'],
     },

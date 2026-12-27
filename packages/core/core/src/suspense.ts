@@ -1,7 +1,7 @@
 import { isServer, signal } from '@pyreon/reactivity'
 import { _currentScope } from '@pyreon/reactivity/internal'
 import { nativeCompat } from './compat-marker'
-import { provide } from './context'
+import { provide, useContext } from './context'
 import { Fragment, h } from './h'
 import { attachSuspenseBoundary } from './suspense-attach'
 import { SUSPENSE_ATTACH, type SuspenseBoundary, SuspenseBoundaryContext } from './suspense-context'
@@ -71,8 +71,11 @@ export function _suspenseHydrating(): boolean {
   return _hydrating
 }
 
-function createSuspenseBoundary(fallback: () => VNodeChild): SuspenseBoundary {
+function createSuspenseBoundary(fallback: () => VNodeChild, outer: SuspenseBoundary | null): SuspenseBoundary {
   const count = signal(0)
+  // The hooks that wait until all loads are over and the content is on the page; null while they need not wait.
+  let held: (() => void)[] | null = null
+
   return {
     register(settled, scope = _currentScope()) {
       // Hydrating over server content: the server already waited for this load
@@ -95,6 +98,19 @@ function createSuspenseBoundary(fallback: () => VNodeChild): SuspenseBoundary {
     },
     pending: count,
     fallback,
+    hold(run) {
+      // From the first load on: the content is still on the page then, and about to leave it.
+      if (held === null && count.peek() === 0) return outer !== null && outer.hold(run)
+      held ??= []
+      held.push(run)
+
+      return true
+    },
+    hide(hidden) {
+      const runs = held
+      held = hidden ? (runs ?? []) : null
+      if (!hidden && runs !== null) for (const run of runs) run()
+    },
   }
 }
 
@@ -125,7 +141,7 @@ function Suspense(props: { fallback: VNodeChild; children?: VNodeChild }): VNode
   }
   // Descendants below the direct child register with this boundary (see
   // `SuspenseBoundary`); the DOM renderer shows the fallback while any is pending.
-  provide(SuspenseBoundaryContext, createSuspenseBoundary(fallback))
+  provide(SuspenseBoundaryContext, createSuspenseBoundary(fallback, useContext(SuspenseBoundaryContext)))
 
   // This boundary's view of the lazy it holds, for as long as it holds it.
   let held: Partial<LazyComponent> | null = null
