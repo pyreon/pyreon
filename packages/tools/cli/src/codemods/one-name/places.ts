@@ -3,6 +3,7 @@ import type { ByHand } from '../types'
 import { type ByType, Declarations, type Hit } from './declarations'
 import type { Edit } from './edits'
 import type { NameChange } from './names'
+import { Together } from './together'
 
 type TS = typeof ts
 
@@ -51,8 +52,11 @@ export class Places extends Declarations {
   protected closing: Edit[] = []
   protected file!: ts.SourceFile
 
+  protected readonly together: Together
+
   constructor(protected readonly input: RenameInput) {
     super(input.ts, input.program.getTypeChecker(), input.changes, input.isExport, input.isNew)
+    this.together = new Together(input.ts, this.checker, input.link ? [] : input.files, (f) => this.packageOf(f))
   }
 
   protected leave(node: ts.Node, message: string): void {
@@ -113,12 +117,12 @@ export class Places extends Declarations {
 
   /**
    * The packages an untyped `x.word` in this file could come from: those the file imports. A name of two words
-   * (`isSubmitting`) is rare enough to ask about when another file of the project imports the package.
+   * (`isSubmitting`) is rare enough to ask about when another file that can run together with it imports the package.
    */
   protected packagesWith(word: string): string[] {
     const isTelling = !this.input.link && /[a-z][A-Z]/.test(word)
 
-    return [...(this.packagesOf.get(word) ?? [])].filter((p) => namesPackage(this.file, p) || (isTelling && this.input.files.some((f) => namesPackage(f, p))))
+    return [...(this.packagesOf.get(word) ?? [])].filter((p) => namesPackage(this.file, p) || (isTelling && this.input.files.some((f) => namesPackage(f, p) && this.together.has(this.file.fileName, f.fileName))))
   }
 
   // ---- a name the project gives itself -------------------------------------------------------------------------------

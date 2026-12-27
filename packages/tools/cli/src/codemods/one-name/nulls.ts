@@ -8,28 +8,28 @@ type TS = typeof ts
  * decided by type, not by following the value, so the way it took does not matter.
  */
 export class NullWatch {
-  /** What the changed accessors of this project give when it is not nothing. */
-  private readonly given = new Set<ts.Type>()
+  /** What the changed accessors give when it is not nothing, for each package that reads one. */
+  private readonly given = new Map<string, Set<ts.Type>>()
 
   constructor(private readonly ts: TS, private readonly checker: ts.TypeChecker) {}
 
   /** A read of a changed accessor or field: remember the type of its value. */
-  add(read: ts.Type): void {
+  add(read: ts.Type, readBy: string): void {
     const type = this.checker.getNonNullableType(read)
     const calls = type.getCallSignatures()
-    if (calls.length === 0) this.addValue(type)
-    for (const call of calls) this.addValue(call.getReturnType())
+    const given = this.given.get(readBy) ?? new Set()
+    this.given.set(readBy, given)
+    for (const value of calls.length === 0 ? [type] : calls.map((call) => call.getReturnType())) {
+      for (const part of partsOf(this.checker.getNonNullableType(value))) given.add(part)
+    }
   }
 
-  private addValue(type: ts.Type): void {
-    for (const part of partsOf(this.checker.getNonNullableType(type))) this.given.add(part)
-  }
-
-  /** Whether `value` could be one of them. In doubt: yes. */
-  mayHold(value: ts.Expression): boolean {
+  /** Whether `value` could be one that a package of `among` read. In doubt: yes. */
+  mayHold(value: ts.Expression, among: ReadonlySet<string>): boolean {
     // A cast says what the author wants the type to be, not what the value is.
-    if (this.ts.isAsExpression(value) || this.ts.isParenthesizedExpression(value)) return this.mayHold(value.expression)
-    if (this.given.size === 0 || this.isFromElsewhere(value)) return false
+    if (this.ts.isAsExpression(value) || this.ts.isParenthesizedExpression(value)) return this.mayHold(value.expression, among)
+    const given = [...among].flatMap((name) => [...(this.given.get(name) ?? [])])
+    if (given.length === 0 || this.isFromElsewhere(value)) return false
     const { TypeFlags } = this.ts
     const type = this.typeOf(value)
     if (type.flags & (TypeFlags.Any | TypeFlags.Unknown | TypeFlags.TypeParameter)) return true
@@ -37,7 +37,7 @@ export class NullWatch {
     // TypeScript is sure that it is never null here.
     if (!parts.some((p) => p.flags & TypeFlags.Null)) return false
 
-    return parts.some((p) => !(p.flags & (TypeFlags.Null | TypeFlags.Undefined)) && [...this.given].some((g) => g === p || this.checker.isTypeAssignableTo(g, p)))
+    return parts.some((p) => !(p.flags & (TypeFlags.Null | TypeFlags.Undefined)) && given.some((g) => g === p || this.checker.isTypeAssignableTo(g, p)))
   }
 
   /** The declared type of a variable: after `let last = null` TypeScript would say `null` only. */

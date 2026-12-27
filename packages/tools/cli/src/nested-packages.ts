@@ -12,6 +12,8 @@ export interface NestedPackage {
   manifest: Record<string, unknown> | null
   /** Its files, without those of a package below it. */
   files: string[]
+  /** What of it is left out of `files`. */
+  skipped: SkippedFile[]
 }
 
 /** The files below a folder, by the package they belong to. */
@@ -42,10 +44,23 @@ export function readWorkspace(root: string): Workspace {
   }
   const own: string[] = []
   for (const path of files) (ownerOf(path)?.files ?? own).push(path)
-  const ownSkipped: SkippedFile[] = skipped.filter(({ path }) => ownerOf(path) === undefined)
+  const ownSkipped: SkippedFile[] = []
+  for (const file of skipped) (ownerOf(file.path)?.skipped ?? ownSkipped).push(file)
 
-  return { nested: [...nested.values()], own, skipped: (only) => namesOf(ownSkipped.filter(({ path }) => only(path))) }
+  return { nested: [...nested.values()], own, skipped: namesAmong(ownSkipped) }
 }
+
+const namesAmong =
+  (skipped: SkippedFile[]): Workspace['skipped'] =>
+  (only) =>
+    namesOf(skipped.filter(({ path }) => only(path)))
+
+/** The folder and `members` as one: their code is migrated together, so a place that several of them use is found once. */
+export const withMembers = ({ nested, own, skipped }: Workspace, members: readonly NestedPackage[]): Workspace => ({
+  nested: nested.filter((p) => !members.includes(p)),
+  own: [...own, ...members.flatMap(({ files }) => files)],
+  skipped: (only) => [...skipped(only), ...members.flatMap((p) => namesAmong(p.skipped)(only))],
+})
 
 function packageAt(root: string, path: string): NestedPackage | undefined {
   if (!path.endsWith('/package.json')) return undefined
@@ -53,11 +68,11 @@ function packageAt(root: string, path: string): NestedPackage | undefined {
   const manifest = parsed(text)
   const isPackage = manifest === null ? new RegExp(`"(?:name|${DEPENDENCIES.join('|')})"\\s*:`).test(text) : ['name', ...DEPENDENCIES].some((key) => key in manifest)
 
-  return isPackage ? { folder: path.slice(0, -'/package.json'.length), manifest, files: [] } : undefined
+  return isPackage ? { folder: path.slice(0, -'/package.json'.length), manifest, files: [], skipped: [] } : undefined
 }
 
 /** Whether a source file of the package names a `@pyreon/*` package. */
-export function usesPyreon(root: string, { files }: NestedPackage): boolean {
+export function usesPyreon(root: string, { files }: Pick<NestedPackage, 'files'>): boolean {
   return files.some((path) => /\.[mc]?[jt]sx?$/.test(path) && readFileSync(join(root, path), 'utf8').includes('@pyreon/'))
 }
 

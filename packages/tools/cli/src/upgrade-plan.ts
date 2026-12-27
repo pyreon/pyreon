@@ -14,6 +14,14 @@ export interface UpgradeChange {
   to: string
 }
 
+/** A change, and where it is written. */
+export interface PlacedChange extends UpgradeChange {
+  /** From the folder of the run: `package.json`, `apps/web/package.json`, `pnpm-workspace.yaml`. */
+  file: string
+  /** The catalog it is an entry of. `default` is the one without a name. */
+  catalog?: string
+}
+
 const VERSION_RE = /^\d+\.\d+\.\d+(?:[-+].*)?$/
 
 /** Strip a leading range operator (`^`/`~`/`>=`/`=`) to bare `x.y.z`. */
@@ -148,7 +156,13 @@ export function rangesIn(pkg: Record<string, unknown> | null, fields: readonly s
 /** Those the command raises. */
 export const collectDeclared = (pkg: Record<string, unknown> | null): Record<string, string> => rangesIn(pkg, ['dependencies', 'devDependencies'])
 
-export const isCatalog = (range: string): boolean => range.startsWith('catalog:')
+/** `catalog:next` names the catalog `next`, `catalog:` the one without a name. `null`: the range is written out. */
+export const catalogOf = (range: string): string | null => (range.startsWith('catalog:') ? range.slice('catalog:'.length).trim() || 'default' : null)
+
+export const isCatalog = (range: string): boolean => catalogOf(range) !== null
+
+export const usesCatalog = (pkg: Record<string, unknown> | null): boolean =>
+  Object.values(rangesIn(pkg, ['dependencies', 'devDependencies', ...OTHER_FIELDS])).some(isCatalog)
 
 /** The version each `@pyreon/*` dependency of the package in `folder` is on at least; without those that name none. */
 export function startsOf(declared: Record<string, string>, folder?: string): string[] {

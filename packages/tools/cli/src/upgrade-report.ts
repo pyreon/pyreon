@@ -1,10 +1,12 @@
 /** What `pyreon upgrade` prints. */
+import { join } from 'node:path'
 import { nameSkipped, term } from '@pyreon/ansi'
+import type { Catalogs } from './catalogs'
 import type { CodemodResult } from './codemods'
 import { detectPackageManager } from './package-manager'
 import { rangeStart } from './range-start'
 import type { UpgradeOptions } from './upgrade'
-import { collectDeclared, isCatalog, OTHER_FIELDS, rangesIn, type UpgradeChange } from './upgrade-plan'
+import { collectDeclared, isCatalog, OTHER_FIELDS, type PlacedChange, rangesIn } from './upgrade-plan'
 
 const { bold, gray, info: cyan, ok: green } = term
 const colorEnabled = term.color
@@ -89,13 +91,36 @@ export function printNoTarget(options: UpgradeOptions): void {
   }
 }
 
-export function printPlan(changes: readonly UpgradeChange[], target: string): void {
+/** Where a change is written: `package.json`, or a catalog in it. */
+const placeOf = ({ file, catalog }: PlacedChange): string => (catalog === undefined ? file : `${file}, ${catalog === 'default' ? 'catalog' : `catalog \`${catalog}\``}`)
+
+/** The packages of a workspace by the version their codemods start from: a place can be due in one of them and not in another. */
+export function printStarts(packages: readonly { file: string; from: string }[] | undefined, codemods: readonly CodemodResult[], target: string): void {
+  if (packages === undefined || codemods.length === 0) return
+  const byVersion = new Map<string, string[]>()
+  for (const { file, from } of packages) byVersion.set(from, [...(byVersion.get(from) ?? []), file])
+  const all = `\n  ${heading('packages')}: this run takes the ${packages.length} packages of the workspace that use @pyreon/* to ${target}.`
+  if (byVersion.size === 1) return console.log(`${all} The codemods start from ${packages[0]!.from} in all of them.`)
+  console.log(`${all} The codemods start from the version each one is on:`)
+  for (const [from, files] of byVersion) {
+    console.log(`    ${from}`)
+    for (const file of files) console.log(muted(`      ${file}`))
+  }
+}
+
+export function printPlan(changes: readonly PlacedChange[], target: string): void {
   console.log(`\n  ${heading('pyreon upgrade')} → align ${changes.length} package(s) to ${colorEnabled ? cyan(target) : target}`)
   console.log('')
   const widest = Math.max(...changes.map((ch) => ch.name.length))
+  const isOnePlace = changes.every((ch) => placeOf(ch) === 'package.json')
+  let place = ''
   for (const ch of changes) {
+    if (!isOnePlace && placeOf(ch) !== place) {
+      place = placeOf(ch)
+      console.log(`    ${place}`)
+    }
     const arrow = colorEnabled ? gray('→') : '→'
-    console.log(`    ${ch.name.padEnd(widest)}  ${muted(ch.from)} ${arrow} ${colorEnabled ? green(ch.to) : ch.to}`)
+    console.log(`    ${isOnePlace ? '' : '  '}${ch.name.padEnd(widest)}  ${muted(ch.from)} ${arrow} ${colorEnabled ? green(ch.to) : ch.to}`)
   }
   console.log('')
 }
@@ -155,6 +180,20 @@ function whatIsThere(pkg: Record<string, unknown> | null): string {
   return 'No @pyreon/* dependencies found in this package.json.'
 }
 
+/** The versions of this package are in a catalog of the workspace: one package alone cannot be raised. */
+export function raisedAbove(root: string, { all }: Catalogs, command: string, isJson: boolean): number {
+  const files = [...new Set(all.map(({ file }) => join(root, file)))].join(' and ')
+  const message = `The @pyreon/* versions of this package are in a catalog, in ${files}, and that is one for all packages of the workspace. Run the command there: it raises the catalog and migrates the code of every package that uses it. Nothing was changed.`
+  const there = `cd ${root} && ${command}`
+  if (isJson) console.log(JSON.stringify({ ok: false, reason: 'no-version', message, changes: [], command: there }, null, 2))
+  else {
+    console.error(`  ! ${message}`)
+    console.error(`\n    ${there}`)
+  }
+
+  return 1
+}
+
 /** There is no version here to compare, so nothing can be said about it: neither what to raise, nor that all is well. */
 export function nothingToCompare(pkg: Record<string, unknown> | null, others: OtherPackages, target: string, command: string, isJson: boolean): number {
   const message = `${whatIsThere(pkg)} Nothing was changed.`
@@ -168,9 +207,15 @@ export function nothingToCompare(pkg: Record<string, unknown> | null, others: Ot
   return 1
 }
 
-export function printBehind(names: readonly string[], declared: Record<string, string>, target: string): void {
-  if (names.length === 0) return
-  const list = names.map((name) => `${name} (\`${declared[name]}\`)`).join(', ')
+const withRange = (ranges: Record<string, string>): string => Object.entries(ranges).map(([name, range]) => `${name} (\`${range}\`)`).join(', ')
+
+export function printNotCompared(ranges: Record<string, string>): void {
+  if (Object.keys(ranges).length > 0) console.log(`\n  ${heading('not compared')}, because the range names no version: ${withRange(ranges)}`)
+}
+
+export function printBehind(ranges: Record<string, string>, target: string): void {
+  const list = withRange(ranges)
+  if (list === '') return
   console.log(`\n  ${heading('update these')}: ${list}. The range stays in package.json, so your package manager has to raise the version to ${target}, for example with \`bun update\`.`)
 }
 

@@ -66,12 +66,12 @@ describe('--json is a machine surface', () => {
       ok: boolean
       target: string
       write: boolean
-      changes: { name: string; from: string; to: string }[]
+      changes: { name: string; from: string; to: string; file: string }[]
     }
     expect(out.ok).toBe(true)
     expect(out.target).toBe('0.37.0')
     expect(out.write, 'a dry run must report write:false').toBe(false)
-    expect(out.changes).toEqual([{ name: '@pyreon/core', from: '^0.30.0', to: '^0.37.0' }])
+    expect(out.changes).toEqual([{ name: '@pyreon/core', from: '^0.30.0', to: '^0.37.0', file: 'package.json' }])
   })
 
   it('--json --write ACTUALLY writes the file', () => {
