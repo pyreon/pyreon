@@ -284,7 +284,7 @@ Each request has its own state, and it is gone when the request ends. `resetScop
 
 ## An app without users
 
-An app that signs nobody out does not carry the code for it, which is 7.5 KB gzipped with a call of `resetScope` and 8.2 KB with a zero session. `perUser` without a sign-out keeps 1.9 KB of it. The build (`@pyreon/vite-plugin`, with or without zero) looks for `resetScope`, `<UserScope>`, `perUser`, zero's sessions and a sign-in of `@pyreon/auth` (`createAuth`, `useOidc`) in your source and in the packages it depends on, and keeps the code whenever it cannot tell. It then checks the finished files. The build stops when `resetScope` or `<UserScope>` is in them all the same: a plugin generated the call, a file outside the project has it, or a dependency has it that does not list the `@pyreon/*` package it uses in its `package.json`. It also stops when a file loads Pyreon itself from outside the build (`https://esm.sh/@pyreon/reactivity`, or a plugin that leaves every dependency out), because other code on the page can then share it. Keep Pyreon in the bundle there. A module that is not Pyreon is fine. An app whose module federation shares a `@pyreon/*` package (`shared`) keeps the code from the start, because a remote can sign the user out with it. The build asks for one line:
+An app that signs nobody out does not carry the code for it, which is 7.5 KB gzipped with a call of `resetScope` and 8.2 KB with a zero session. `perUser` without a sign-out keeps 1.9 KB of it. The build (`@pyreon/vite-plugin`, with or without zero) looks for `resetScope`, `<UserScope>`, `perUser`, zero's sessions and a sign-in of `@pyreon/auth` (`createAuth`, `useOidc`) in your source and in the packages it depends on, and keeps the code whenever it [cannot tell](#when-the-build-cannot-tell). It then checks the finished files. The build stops when `resetScope` or `<UserScope>` is in them all the same: a plugin generated the call, a file outside the project has it, or a dependency has it that does not list the `@pyreon/*` package it uses in its `package.json`. It also stops when a file loads Pyreon itself from outside the build (`https://esm.sh/@pyreon/reactivity`, or a plugin that leaves every dependency out), because other code on the page can then share it. Keep Pyreon in the bundle there. A module that is not Pyreon is fine. An app whose module federation shares a `@pyreon/*` package (`shared`) keeps the code from the start, because a remote can sign the user out with it. The build asks for one line:
 
 ```ts
 zero({ users: true })
@@ -294,6 +294,32 @@ pyreon({ users: true }) // in an app without zero
 Set it too when another script on the page, or another app on the same origin, signs the user out, because no build can see that. Without it, such an app keeps what it holds in memory when a user signs out in another tab.
 
 If `resetScope('user')` is called in a build without that code after all (an obfuscator hid the call from the check), it works like [a reset that failed](#when-something-fails): it deletes what is stored, loads the page again as a document at the address where it is, and rejects with an error that names this option. Nothing of the user stays either way. With the option there is no page load, and the code after the `await` runs.
+
+### When the build cannot tell
+
+When the code stays only because the build cannot tell, the build log has one line with the file and the reason:
+
+```txt
+[Pyreon] The build keeps the code for signing a user out, because it cannot tell whether the app needs it: scripts/shoot.mjs loads a module whose name is only known when it runs. If nobody signs out, set `users: false` in the options of pyreon() in the Vite config. `users: true` keeps the code without this line.
+```
+
+The build reads every script in the folder of the app, a test aside, and also one that no page loads. This one is run by hand, and what it loads can be anything:
+
+```js
+// scripts/shoot.mjs
+const { serve } = await import(join(process.argv[2], 'test/serve.mjs'))
+```
+
+If nobody signs out in your app, say so, and the build leaves the code out whatever it cannot tell:
+
+```ts
+zero({ users: false })
+pyreon({ users: false }) // in an app without zero
+```
+
+The finished files are checked all the same. If `resetScope` or `<UserScope>` is in one of them, the build stops and names the file. Do not set it when another script on the page, or another app on the same origin, signs the user out.
+
+### Libraries, servers and other builds
 
 The app decides, not a library: a library build keeps the code, and the app that uses the library leaves it out or not. A server build, the dev server, tests and Storybook keep it, and so does an app that another bundler builds.
 

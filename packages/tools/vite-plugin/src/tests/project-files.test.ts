@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { dependencyMatches, dependencyNames, findInDependencies, packageDir, readPackageJson, treeMatches } from '../project-files'
+import { dependencyMatches, dependencyNames, findInDependencies, noteDoubts, packageDir, readPackageJson, treeMatches } from '../project-files'
 
 // A wrong "no" of these searches leaves code out of an app that needs it, so
 // each doubt has a test that it answers `true`, and each `false` a test that
@@ -85,6 +85,28 @@ describe('treeMatches', () => {
     symlinkSync(join(root, 'outside'), join(root, 'src/linked'))
 
     expect(treeMatches(join(root, 'src'), NEEDLE)).toBe(true)
+  })
+
+  it('goes on after a doubt when somebody takes note of it', () => {
+    write({ 'src/a.ts': 'hay', 'src/deep/b.ts': 'hay', 'outside/c.ts': 'hay' })
+    symlinkSync(join(root, 'outside'), join(root, 'src/linked'))
+    const doubts: string[] = []
+    const search = (pattern: RegExp | (() => boolean)) => treeMatches(join(root, 'src'), pattern, [], noteDoubts(root, doubts))
+
+    expect(search(NEEDLE)).toBe(false)
+    expect(doubts.splice(0)).toEqual(['src/linked is a link, and the search does not follow links'])
+    expect(
+      search(() => {
+        throw new Error('cannot be parsed')
+      }),
+    ).toBe(false)
+    expect(doubts.splice(0).sort()).toEqual(['src/a.ts cannot be read', 'src/deep/b.ts cannot be read', 'src/linked is a link, and the search does not follow links'])
+    expect(treeMatches(join(root, 'src/a.ts'), NEEDLE, [], noteDoubts(join(root, 'src/a.ts'), doubts))).toBe(false)
+    expect(doubts.splice(0)).toEqual(['the folder of the app cannot be read'])
+
+    // A match behind a doubt is still found.
+    write({ 'src/z/found.ts': 'needle' })
+    expect(search(NEEDLE)).toBe(true)
   })
 
   it('answers true when it cannot read what it was given', () => {

@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { _NO_USERS } from '@pyreon/reactivity/internal'
-import { build, type InlineConfig, type Plugin, resolveConfig } from 'vite'
+import { build, createLogger, type InlineConfig, type Plugin, resolveConfig } from 'vite'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import pyreon, { type PyreonPluginApi, type PyreonPluginOptions } from '../index'
 
@@ -84,6 +84,9 @@ async function app({ files, options, vite, before }: App): Promise<string> {
 }
 
 const SIGN_OUT = "import { resetScope } from '@pyreon/reactivity'\nexport const signOut = () => resetScope('user')\n"
+
+/** A script that runs beside the app: nobody can tell what it loads. */
+const LOADS = "const { serve } = await import(process.argv[2] + '/test/serve.mjs')\nvoid serve\n"
 
 /** A module that is in no file: only the finished build knows what it does. */
 const generated: Plugin = {
@@ -193,6 +196,17 @@ describe('the flag', () => {
     expect(await told({ define: { [NAME]: 'false' } }, { users: true })).toBe('true')
   })
 
+  it('is what the app says with `users`, whatever else speaks for the other answer', async () => {
+    const loads = { 'scripts/shoot.mjs': LOADS }
+    const federation: Plugin = { name: 'originjs:federation' }
+    const says = (vite: InlineConfig, files?: Record<string, string>) => Promise.all([false, true].map((users) => told(vite, { users }, 'build', files)))
+    expect(await says({}, loads)).toEqual(['false', 'true'])
+    expect(await says({}, { 'src/session.ts': SIGN_OUT })).toEqual(['false', 'true'])
+    expect(await says({ define: { [NAME]: 'true' } })).toEqual(['false', 'true'])
+    expect(await says({ plugins: [federation] })).toEqual(['false', 'true'])
+    expect(await says({ build: { rolldownOptions: { external: ['our-widget'] } } })).toEqual(['false', 'true'])
+  })
+
   it('is not written into a server that the same config builds', async () => {
     const { environments } = await resolveConfig(config(project(), {}, { environments: { server: {} } }), 'build')
     expect(environments.client?.define?.[NAME]).toBe('false')
@@ -240,6 +254,82 @@ describe('the flag', () => {
     // The one an earlier build wrote is still known, the other one is a folder of the project now.
     expect(await flag('dist')).toBe('true')
   })
+})
+
+describe('the build log', () => {
+  /** What the build of a project says about its users. */
+  async function log(files: Record<string, string>, options?: PyreonPluginOptions, vite: InlineConfig = {}, command: 'build' | 'serve' = 'build'): Promise<string[]> {
+    const said: string[] = []
+    const customLogger = { ...createLogger('silent'), info: (text: string) => void said.push(text) }
+    await resolveConfig({ ...config(project(files), options, vite), customLogger }, command)
+
+    return said.filter((text) => text.includes('[Pyreon]'))
+  }
+  const shoot = { 'scripts/shoot.mjs': LOADS }
+
+  it('has one line that names the file and the reason when the code stays because nobody can tell', async () => {
+    expect(await log(shoot)).toEqual([
+      '[Pyreon] The build keeps the code for signing a user out, because it cannot tell whether the app needs it: ' +
+        'scripts/shoot.mjs loads a module whose name is only known when it runs. ' +
+        'If nobody signs out, set `users: false` in the options of pyreon() in the Vite config. `users: true` keeps the code without this line.',
+    ])
+    // Also for a config with several browser builds.
+    expect(await log(shoot, {}, { environments: { admin: { consumer: 'client' } } })).toHaveLength(1)
+  })
+
+  it('names three reasons at most', async () => {
+    const [line = ''] = await log(Object.fromEntries(['a', 'b', 'c', 'd', 'e'].map((name) => [`scripts/${name}.mjs`, LOADS])))
+    expect(line.match(/scripts\/\w\.mjs loads a module/g)).toHaveLength(3)
+    expect(line).toContain('when it runs (and 2 more). If nobody signs out')
+  })
+
+  it.each<[string, InlineConfig, string]>([
+    ['leaves modules to the browser', { build: { rolldownOptions: { external: ['our-widget'] } } }, '`build.rolldownOptions.external` leaves modules to the browser'],
+    ['shares Pyreon', { plugins: [{ name: 'originjs:federation' }] }, 'a module federation shares Pyreon with other builds, or does not say what it shares'],
+  ])('says so too for a build that %s', async (_what, vite, why) => {
+    expect(await log({}, {}, vite)).toEqual([expect.stringContaining(`needs it: ${why}. If`)])
+    expect(await log({ 'src/session.ts': SIGN_OUT }, {}, vite)).toEqual([])
+  })
+
+  it.each<[string, Parameters<typeof log>]>([
+    ['nobody signs out', [{}]],
+    ['the app signs a user out, whatever else cannot be told', [{ ...shoot, 'src/session.ts': SIGN_OUT }]],
+    ['the app says `users: true`', [shoot, { users: true }]],
+    ['the app says `users: false`', [shoot, { users: false }]],
+    ['the config defines the name', [shoot, {}, { define: { [NAME]: 'true' } }]],
+    ['it is the dev server', [shoot, {}, {}, 'serve']],
+  ])('says nothing when %s', async (_when, args) => {
+    expect(await log(...args)).toEqual([])
+  })
+})
+
+describe('the build of an app that says `users: false`', () => {
+  const options: PyreonPluginOptions = { users: false }
+  const SAYS = 'but `users: false` in the options of pyreon() in the Vite config says that nobody signs out'
+
+  it('has nothing of a reset, also with a script that loads what it is told to', async () => {
+    const files = { 'scripts/shoot.mjs': LOADS }
+    const code = await app({ files, options })
+    expect(code).toContain('addEventListener')
+    expect(code).not.toContain(REGISTRY)
+    expect(code).toBe(await app({}))
+    expect(code.length).toBeLessThan((await app({ files })).length)
+  }, 60_000)
+
+  it('stops with the name of the file when it signs a user out all the same', async () => {
+    const files = { 'src/account.ts': SIGN_OUT, 'src/main.tsx': `${FILES['src/main.tsx']}addEventListener('sign-out', () => void import('./account').then((it) => it.signOut()))\n` }
+    const failed = app({ files, options, vite: { build: { rolldownOptions: { output: { chunkFileNames: '[name].js' } } } } })
+    await expect(failed).rejects.toThrow(`account.js uses resetScope() or <UserScope>, itself or through a sign-in of \`@pyreon/auth\`, ${SAYS}`)
+    await expect(app({ ...GENERATED, options })).rejects.toThrow(SAYS)
+    // Seen in the written files only.
+    await expect(app({ ...GENERATED, options, before: [singleFile({ enforce: 'pre', order: 'pre', into: 'app.html' })] })).rejects.toThrow(`app.html uses resetScope()`)
+  }, 60_000)
+
+  it('may load Pyreon from outside the build, but not resetScope', async () => {
+    const page = (code: string) => ({ files: { 'index.html': `${FILES['index.html']}<script type="module">${code}</script>` }, options })
+    expect(await app(page("import { signal } from 'https://esm.sh/@pyreon/reactivity'; signal(0)"))).toContain('https://esm.sh/@pyreon/reactivity')
+    await expect(app(page("import { resetScope } from 'https://esm.sh/@pyreon/reactivity'; resetScope('user')"))).rejects.toThrow(SAYS)
+  }, 60_000)
 })
 
 describe('the build of an app without zero', () => {
