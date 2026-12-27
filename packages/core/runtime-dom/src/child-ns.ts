@@ -130,6 +130,6 @@ export function warnPlaced(item: object, parent: Node): void {
   if (wanted === built) return
   const tag = (item as { el: Element }).el.localName
   console.warn(
-    `[Pyreon] A compiled <${tag}>, a tag HTML shares with SVG, is inserted under a parent that takes ${NS_NAMES[wanted]} children, but it was already built as ${NS_NAMES[built]}: the component that returns it was called before, somewhere else. It stays ${NS_NAMES[built]}. Use the component as JSX, or call it inside the element it belongs to.`,
+    `[Pyreon] A compiled <${tag}>, a tag HTML shares with SVG, is inserted under a parent that takes ${NS_NAMES[wanted]} children, but it was already built as ${NS_NAMES[built]}: the component that returns it was called before, somewhere else. It stays ${NS_NAMES[built]}. Use the component as JSX, or call it inside the element it belongs to. If you do that already, an older @pyreon/compiler made the library that has the element around it: build that library again.`,
   )
 }

@@ -412,6 +412,7 @@ describe('api-reference', () => {
       'runtime-dom/TransitionGroup',
       'runtime-dom/KeepAlive',
       'runtime-dom/_tpl',
+      'runtime-dom/_tplNs',
       'runtime-dom/_bindText',
       'runtime-dom/sanitizeHtml',
     ]

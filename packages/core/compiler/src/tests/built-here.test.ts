@@ -218,13 +218,13 @@ describe.each(backends)('an element that calls something (%s)', (_, transform) =
     for (const body of [`return ${parts}`, `return <Show><For each={list} by={(k) => k}>{(k) => ${parts}}</For></Show>`]) {
       const code = emitted(body, false)
       expect(code).toContain('_tpl("<b>x</b>", () => null, 1)')
-      expect(code).toContain('_tpl("<a>y</a>", () => null, 65)')
+      expect(code).toContain('_tplNs("<a>y</a>", () => null, 65)')
       expect(code).toMatch(/_tpl\("<i>z<\/i>"[^]*?\}, 1\)/)
     }
   })
 
   it('is built at once behind a template, in a fragment that is a root', () => {
-    expect(emitted('return <><p title={format(1)}>t</p><b>x</b><a>y</a></>', false)).toMatch(/_tpl\("<b>x<\/b>", \(\) => null, 8\)[^]*_tpl\("<a>y<\/a>", \(\) => null, 72\)/)
+    expect(emitted('return <><p title={format(1)}>t</p><b>x</b><a>y</a></>', false)).toMatch(/_tpl\("<b>x<\/b>", \(\) => null, 8\)[^]*_tplNs\("<a>y<\/a>", \(\) => null, 72\)/)
   })
 
   it.each([

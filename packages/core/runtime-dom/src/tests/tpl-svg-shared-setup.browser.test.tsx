@@ -4,7 +4,7 @@
  */
 import { h, lazy, type VNode } from '@pyreon/core'
 import { setErrorHandler, signal } from '@pyreon/reactivity'
-import { _rsCollapse, _rsCollapseDyn, _rsCollapseDynH, _rsCollapseH, hydrateRoot, mount } from '@pyreon/runtime-dom'
+import { _rsCollapse, _rsCollapseDyn, _rsCollapseDynH, _rsCollapseH, _tplNs, hydrateRoot, mount } from '@pyreon/runtime-dom'
 import { flush } from '@pyreon/test-utils/browser'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as F from './fixtures/svg-shared-setup.fixture'
@@ -272,7 +272,7 @@ describe('a shared-tag root is built for the parent it goes into', () => {
   })
 
   it('a collapsed rocketstyle link', () => {
-    const link = _rsCollapse('<a data-testid="rs">x</a>', 'c', 'c', () => false, null, 64)
+    const link = _rsCollapse('<a data-testid="rs">x</a>', 'c', 'c', () => false, null, _tplNs)
     const { el } = render(h('div', null, h('svg', null, link as never), h('p', null, link as never)))
     expect(nsOf(el, 'rs')).toEqual(['svg', 'xhtml'])
   })
@@ -280,12 +280,12 @@ describe('a shared-tag root is built for the parent it goes into', () => {
   // `className` of an SVG element cannot be set: every helper writes the attribute.
   const HTML = '<a data-testid="rs">x</a>'
   const COLLAPSED: Record<string, (dark: () => boolean) => unknown> = {
-    'one class': () => _rsCollapse(HTML, 'l', 'l', () => false, null, 64),
-    'a class per mode': (dark) => _rsCollapse(HTML, 'l', 'd', dark, null, 64),
-    handlers: (dark) => _rsCollapseH(HTML, 'l', 'd', dark, { onClick: () => F.log.push('click') }, null, 64),
-    'a dynamic value': (dark) => _rsCollapseDyn(HTML, ['l', 'd'], () => 0, dark, null, 64),
+    'one class': () => _rsCollapse(HTML, 'l', 'l', () => false, null, _tplNs),
+    'a class per mode': (dark) => _rsCollapse(HTML, 'l', 'd', dark, null, _tplNs),
+    handlers: (dark) => _rsCollapseH(HTML, 'l', 'd', dark, { onClick: () => F.log.push('click') }, null, _tplNs),
+    'a dynamic value': (dark) => _rsCollapseDyn(HTML, ['l', 'd'], () => 0, dark, null, _tplNs),
     'a dynamic value and handlers': (dark) =>
-      _rsCollapseDynH(HTML, ['l', 'd'], () => 0, dark, { onClick: () => F.log.push('click') }, null, 64),
+      _rsCollapseDynH(HTML, ['l', 'd'], () => 0, dark, { onClick: () => F.log.push('click') }, null, _tplNs),
   }
 
   for (const [name, link] of Object.entries(COLLAPSED)) {

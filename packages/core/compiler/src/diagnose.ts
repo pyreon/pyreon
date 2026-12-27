@@ -3449,7 +3449,7 @@ export const collections = {
     pattern: /A compiled <([a-z]+)>, a tag HTML shares with SVG, is inserted under a parent that takes (HTML|SVG|MathML) children, but it was already built as (HTML|SVG|MathML)/,
     diagnose: (m) => ({
       cause: `\`<${m[1]}>\` exists in HTML and in SVG, and an element cannot change its namespace. The component that returns this one was called as a function before the element had its place, so it was built as ${m[3]}, and its parent takes ${m[2]} children. The browser may not draw it or follow its link.`,
-      fix: 'Use the component as JSX (`<Label />`), or call it inside the element it belongs to (`<svg>{Label()}</svg>`). Do not call it first and keep the element in a variable.',
+      fix: 'Use the component as JSX (`<Label />`), or call it inside the element it belongs to (`<svg>{Label()}</svg>`). Do not call it first and keep the element in a variable. If it is JSX in its place already, the element around it comes from a library that an older @pyreon/compiler compiled: build that library again with the @pyreon/compiler version of the app.',
       fixCode: `// const label = Label({ to: '/docs' })   // built here, in no element
 <svg>
   <Label to="/docs" />
@@ -3478,6 +3478,17 @@ export const collections = {
         m[2] === 'change'
           ? `const rows = items.map((item) => {\n  ${m[1]}.total += item.price\n  const total = format(${m[1]}.total)\n\n  return <li key={item.id}>{total}</li>\n})`
           : `const rows = items.map((item) => {\n  ${m[1]}++\n  const number = ${m[1]}\n\n  return <li key={item.id}>{format(number)}</li>\n})`,
+    }),
+  },
+  {
+    // @pyreon/runtime-dom `outdated` (template.ts): compiled output that gives `_tpl` the
+    // namespace flags, or `_rsCollapse*` one of them, which `_tplNs` takes now.
+    pattern: /\[Pyreon\] Compiled by an older @pyreon\/compiler/,
+    diagnose: () => ({
+      cause:
+        'A library ships JSX that an older @pyreon/compiler compiled. A template that is SVG or MathML content, or that has a link or a title for its root, is made by `_tplNs` now. The older output asks `_tpl` for it, which makes HTML only, so an icon or a chart of the library would be on the page and show nothing. The stack names the component.',
+      fix: 'Build the library again with the @pyreon/compiler version of the app, and publish it. If it is not yours, look for a newer version of it. Code of the app itself is compiled with the app, so there a clean build is enough.',
+      fixCode: '# In the library, with the @pyreon version of the app:\nbun update @pyreon/vite-plugin @pyreon/runtime-dom\nbun run build',
     }),
   },
   {

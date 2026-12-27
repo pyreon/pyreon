@@ -30,12 +30,11 @@ import {
   devAdoptedTextWrite,
   reportTextWrite,
 } from './hydration-debug'
-import { _at, _call, _intoNs, devBuiltIn, readChildNs } from './child-ns'
+import { _at, _call, devBuiltIn, NS_HTML } from './child-ns'
 import { bindPolymorphicText, createPolyTextCore, mountChild, mountChildAsUnit, type PolyTextCore } from './mount'
 import { clearContent, contentEnd } from './portal-targets'
 import { _bindEvent } from './props'
-import { _findTpl, _tplCache, type CachedTemplate } from './template-cache'
-import { bindForeign, setRootClass } from './template-foreign'
+import { _parseTpl, _tplCache, type CachedTemplate } from './template-cache'
 
 // Dev-mode gates in this file use the bare bundler-agnostic
 // `process.env.NODE_ENV !== 'production'` form — see the
@@ -687,20 +686,18 @@ let _freshBind = false
  * })
  */
 /** `_tpl` flag: the element is a value, built where it is mounted ({@link LateItem}). */
-const TPL_LATE = 1
-/** `_tpl` flag: the template is rooted at a bare SVG element — parse it as SVG. */
-const TPL_SVG_ROOT = 2
-/** `_tpl` flag: the template is rooted at a bare MathML element — parse it as MathML. */
-const TPL_MATHML_ROOT = 4
-/** `_tpl` flag: something stands in front of the element in the fragment that is the root. */
-export const TPL_BEHIND = 8
+export const TPL_LATE = 1
 /**
- * `_tpl` flag: the template is rooted at a tag HTML shares with SVG (`<a>`,
+ * `_tplNs` flag: the template is rooted at a tag HTML shares with SVG (`<a>`,
  * `<title>`, …), so its namespace is that of the parent it goes into (#5285).
  */
-const TPL_PLACED = 64
-/** `_tpl` flag, for the warning in development: such a tag that is HTML. */
-const TPL_SHOWN_IN_HTML = 128
+export const TPL_PLACED = 64
+/** The flags of a template that `_tplNs` makes (`template-ns.ts`): `_tpl` had them once, and says so. */
+const TPL_NS_ROOT = 2 | 4 | TPL_PLACED
+/** `_tpl` flag: something stands in front of the element in the fragment that is the root. */
+export const TPL_BEHIND = 8
+/** `_tpl` flag, for the warning in development: a tag HTML shares with SVG that is HTML. */
+export const TPL_SHOWN_IN_HTML = 128
 /** Not from the compiler: a component that decorates the root said so ({@link ROOT_DECORATED}). */
 export const TPL_DECORATED = 256
 // DECLARED ROOT DECORATION (#4382): the brand `_declareRootDecoration`
@@ -740,35 +737,17 @@ export function _mountChild(
  * - `TPL_LATE` (1): the element is a value (a `const`, a prop, a child of a
  *   component), not what a component returns. It is built where it is mounted,
  *   once per mount: see {@link LateItem}.
- * - `TPL_SVG_ROOT` (2): the template is rooted at a bare SVG element (`<g>`,
- *   `<path>`, `<linearGradient>`, … not enclosed in an `<svg>`). Setting
- *   `innerHTML` runs the HTML parser, which enters SVG foreign content only at a
- *   literal `<svg>`, so such a string would parse as inert HTML elements that
- *   render nothing (the `@pyreon/flow` edge bug: edges lower to
- *   `_tpl("<g><path…")`). With the flag the string is parsed inside an `<svg>`
- *   wrapper and the children are lifted back out, correctly namespaced.
- * - `TPL_MATHML_ROOT` (4): the same for a template rooted at a bare MathML
- *   element (`<mi>`, `<mrow>`, `<annotation-xml>`, … not enclosed in a
- *   `<math>`), parsed inside a `<math>` wrapper (#5279). The parser's MathML
- *   rules then hold inside it: a text integration point (`<mi>`, `<mtext>`, …)
- *   and an HTML-encoded `<annotation-xml>` keep HTML children HTML, as the
- *   browser does for the server's markup under the document's `<math>`.
  * - `TPL_BEHIND` (8): a part of the fragment that a component or a `<For>` row returns,
  *   with something in front of it. The server node that waits for the root belongs to
  *   that, also when it has the same tag.
+ * - `TPL_SHOWN_IN_HTML` (128): the template is rooted at a tag HTML shares with SVG
+ *   (`<a>`, `<title>`, …), kept in a variable that this component shows in HTML only.
+ *   Only the development build reads this bit, to warn when the element goes into an
+ *   `<svg>` after all.
  *
- * - `TPL_PLACED` (64): the template is rooted at a tag HTML shares with SVG
- *   (`<a>`, `<title>`, `<script>`, `<style>`, `<font>`), whose namespace is
- *   its parent's: `_intoNs` says which parent is being mounted into. The same
- *   component is HTML under a `<div>` and SVG under an `<svg>`, as the HTML
- *   parser builds the server's markup.
- * - `TPL_SHOWN_IN_HTML` (128): the same tags, kept in a variable that this component shows
- *   in HTML only. It is HTML. Only the development build reads this bit, to warn
- *   when the element goes into an `<svg>` after all.
- *
- * The compiler decides the foreign root at build time from the tag (its tables
- * are every SVG and MathML element name that is not also an HTML one),
- * so the runtime carries no tag list.
+ * What is mounted into SVG or MathML content of a template needs to know that, and so
+ * does a root that is such content itself: the compiler calls `_tplNs` for these. A
+ * whole `<svg>` with nothing to mount in it is made here, as HTML is.
  *
  * `key` is the JSX `key` of a KEYED root (`<tr key={row.id}>`). The compiler
  * passes it with `TPL_LATE` set, and the item carries it as `key`, the
@@ -785,19 +764,11 @@ export function _tpl(
   flags = 0,
   key: Key | (() => Key | undefined) = null,
 ): NativeItem {
+  if ((flags & TPL_NS_ROOT) !== 0) outdated()
   if ((flags & TPL_LATE) !== 0) return new LateItem(html, bind, flags & ~TPL_LATE, key)
   if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('runtime.tpl')
-  // One test and one lookup for plain HTML: this is the hot path.
-  let tpl = (flags & (TPL_SVG_ROOT | TPL_MATHML_ROOT | TPL_PLACED)) === 0 ? _tplCache.get(html) : undefined
-  let placed = false
-  if (tpl === undefined) {
-    placed = (flags & TPL_PLACED) !== 0
-    // Every other bit stays: the namespace takes the place of this one.
-    if (placed) flags = (flags & ~TPL_PLACED) | (_intoNs() << 1)
-    tpl = _findTpl(html, (flags >> 1) & 3)
-    // It holds SVG or MathML content, and what its bindings mount may go into that.
-    if (tpl !== _tplCache.get(html)) bind = bindForeign(bind)
-  }
+  // One lookup: this is the hot path.
+  const tpl = _tplCache.get(html) ?? _parseTpl(html)
   // Cache-HIT is a no-op — no LRU touch. The previous `delete + set` re-insert
   // cost 2 Map ops per call and dominated the hot path (a 10,000-row create paid
   // 20,000 Map ops on LRU bookkeeping alone). FIFO can evict a frequently-used
@@ -805,9 +776,14 @@ export function _tpl(
   // full; no realistic app approaches 1024 distinct templates, and the worst
   // case is a one-time re-parse.
   const item = _hydration.slot === null ? _cloneTpl(tpl, bind) : _hydration.tpl(tpl, html, bind, flags)
-  if (process.env.NODE_ENV !== 'production' && (placed || (flags & TPL_SHOWN_IN_HTML) !== 0)) devBuiltIn(item, (flags >> 1) & 3)
+  if (process.env.NODE_ENV !== 'production' && (flags & TPL_SHOWN_IN_HTML) !== 0) devBuiltIn(item, NS_HTML)
 
   return item
+}
+
+/** Output of a compiler that gave these flags to `_tpl`: it would be made as HTML now. */
+function outdated(): never {
+  throw new Error('[Pyreon] Compiled by an older @pyreon/compiler. Build this library again with the current one.')
 }
 
 /**
@@ -827,7 +803,7 @@ export function _tpl(
  * `.map()` makes an item for EVERY row on each change and mounts only the new
  * keys, so most items are thrown away (a literal was 85% of a swap's time).
  */
-class LateItem extends Late {
+export class LateItem extends Late {
   // One-letter fields: property names survive minification, and this class
   // ships in every bundle that compiles an element used as a value.
   /** The latest build. */
@@ -836,25 +812,27 @@ class LateItem extends Late {
   constructor(
     /** Hydration reads the name of the element from it before there is one (`nameOf`). */
     readonly h: string,
-    private b: (el: HTMLElement) => (() => void) | null,
+    protected b: Bind,
     private f: number,
     key: Key | (() => Key | undefined),
   ) {
     super(key)
   }
 
-  /** What a mount inserts into `parent`, which decides the namespace of a root whose tag HTML shares with SVG. */
+  /** What a mount inserts into `parent`. */
   t(parent?: Node): NativeItem {
-    const { f } = this
-    const placed = parent !== undefined && (f & TPL_PLACED) !== 0
     // A declaration made on the recipe belongs to the build that adopts: this one, when
     // the element of the server is there already, or the one of `__adoptAt`.
     const decorated = (this as unknown as DecoratedItem)[ROOT_DECORATED] === true
-    const flags = placed ? (f & ~TPL_PLACED) | (readChildNs(parent) << 1) : f
-    const item = _tpl(this.h, this.b, decorated ? flags | TPL_DECORATED : flags)
+    const item = this.m(decorated ? this.f | TPL_DECORATED : this.f, parent)
     if (decorated) (item as DecoratedItem)[ROOT_DECORATED] = true
 
     return (this.c = item)
+  }
+
+  /** One build. That of `_tplNs` asks `parent` for its namespace. */
+  protected m(flags: number, _parent?: Node): NativeItem {
+    return _tpl(this.h, this.b, flags)
   }
 
   /** The element of the latest mount (a transition reads it in `onMount`). */
@@ -885,6 +863,23 @@ export function _bindTo(el: HTMLElement, bind: Bind, isFresh: boolean): NativeIt
   // Nothing bound (every static setter returned `_noopDispose`): no cleanup at all, so the
   // mount registers nothing for this item, as for a template that returned `null`.
   return { $$pyreon: NATIVE_MARK, el, cleanup: cleanup === _noopDispose ? null : cleanup }
+}
+
+/** A collapsed call site is made by `make`, where it is mounted. */
+function collapsed(make: typeof _tpl, html: string, bind: Bind): NativeItem {
+  // The flag that older output has here.
+  if (typeof make !== 'function') outdated()
+
+  return make(html, bind, make === _tpl ? TPL_LATE : TPL_LATE | TPL_PLACED)
+}
+
+/**
+ * The class of a collapsed root. An SVG element's `className` cannot be set, so a root that may be one
+ * takes the attribute; the property is faster (12% of a mode change) for all others.
+ */
+function setRootClass(el: HTMLElement, make: typeof _tpl, name: string): void {
+  if (make === _tpl) el.className = name
+  else el.setAttribute('class', name)
 }
 
 /**
@@ -921,32 +916,32 @@ export function _bindTo(el: HTMLElement, bind: Bind, isFresh: boolean): NativeIt
  * @param darkClass   resolved styler class string for dark mode
  * @param isDark  app mode accessor — `() => boolean` (true ⇒ dark)
  * @param bind  standard _tpl binder for children/events (or null)
- * @param flags  `TPL_PLACED` when the root is a tag HTML shares with SVG, else 0 (every `_rsCollapse*` takes it last)
+ * @param make  `_tplNs` when the root is a tag HTML shares with SVG, else `_tpl` (every `_rsCollapse*` takes it last)
  */
-// oxlint-disable-next-line max-params -- compiler ABI: operands are positional so a call site allocates nothing; `flags` comes last so older output still runs
+// oxlint-disable-next-line max-params -- compiler ABI: operands are positional so a call site allocates nothing; `make` comes last, few sites have it
 export function _rsCollapse(
   html: string,
   lightClass: string,
   darkClass: string,
   isDark: () => boolean,
   bind?: ((el: HTMLElement) => (() => void) | null) | null,
-  flags = 0,
+  make = _tpl,
 ): NativeItem {
   // Single-class fast path: under cssVariables theming the resolver's light/dark
   // renders produce IDENTICAL classes (mode lives in the CSS cascade, not the
   // class), so skip the mode binding entirely.
   if (lightClass === darkClass) {
-    return _tpl(html, (el) => {
-      setRootClass(el, flags, lightClass)
+    return collapsed(make, html, (el) => {
+      setRootClass(el, make, lightClass)
       return bind ? bind(el) : null
-    }, TPL_LATE | flags)
+    })
   }
 
-  return _tpl(html, (el) => {
+  return collapsed(make, html, (el) => {
     // Reactive class: `_bindDirect`'s plain-callable fallback wraps this in a
     // renderEffect, so a mode swap re-runs ONLY this class assignment.
     const disposeClass = _bindDirect(isDark as unknown as { _v?: unknown }, (v) => {
-      setRootClass(el, flags, v ? darkClass : lightClass)
+      setRootClass(el, make, v ? darkClass : lightClass)
     })
     if (process.env.NODE_ENV !== 'production') _rdLabelBinding(disposeClass, 'class', el, undefined, null)
     const disposeChildren = bind ? bind(el) : null
@@ -956,7 +951,7 @@ export function _rsCollapse(
       disposeClass()
       disposeChildren()
     }
-  }, TPL_LATE | flags)
+  })
 }
 
 /**
@@ -978,7 +973,7 @@ export function _rsCollapse(
  *   residual handlers; compiler PR 3 emits this object literal from the
  *   sliced source spans `detectPartialCollapsibleShape` returned.
  */
-// oxlint-disable-next-line max-params -- compiler ABI: operands are positional so a call site allocates nothing; `flags` comes last so older output still runs
+// oxlint-disable-next-line max-params -- compiler ABI: operands are positional so a call site allocates nothing; `make` comes last, few sites have it
 export function _rsCollapseH(
   html: string,
   lightClass: string,
@@ -986,11 +981,11 @@ export function _rsCollapseH(
   isDark: () => boolean,
   handlers: Record<string, unknown>,
   bind?: ((el: HTMLElement) => (() => void) | null) | null,
-  flags = 0,
+  make = _tpl,
 ): NativeItem {
-  return _tpl(html, (el) => {
+  return collapsed(make, html, (el) => {
     const disposeClass = _bindDirect(isDark as unknown as { _v?: unknown }, (v) => {
-      setRootClass(el, flags, v ? darkClass : lightClass)
+      setRootClass(el, make, v ? darkClass : lightClass)
     })
     if (process.env.NODE_ENV !== 'production') _rdLabelBinding(disposeClass, 'class', el, undefined, null)
     // Inline-first-disposer slot (mirrors the signal `_d1`->`_d` idiom): the
@@ -1013,7 +1008,7 @@ export function _rsCollapseH(
       if (dRest) for (const d of dRest) d()
       if (disposeChildren) disposeChildren()
     }
-  }, TPL_LATE | flags)
+  })
 }
 
 /**
@@ -1068,16 +1063,16 @@ export function _rsCollapseH(
  * @param isDark  app mode accessor — reactive
  * @param bind  standard _tpl binder for children/events (or null)
  */
-// oxlint-disable-next-line max-params -- compiler ABI: operands are positional so a call site allocates nothing; `flags` comes last so older output still runs
+// oxlint-disable-next-line max-params -- compiler ABI: operands are positional so a call site allocates nothing; `make` comes last, few sites have it
 export function _rsCollapseDyn(
   html: string,
   classes: readonly string[],
   valueIndex: () => number,
   isDark: () => boolean,
   bind?: ((el: HTMLElement) => (() => void) | null) | null,
-  flags = 0,
+  make = _tpl,
 ): NativeItem {
-  return _tpl(html, (el) => {
+  return collapsed(make, html, (el) => {
     // One `renderEffect` drives the className from both accessors, subscribing to
     // both signals — a change to EITHER re-runs only this assignment, no remount.
     // Direct `renderEffect` rather than `_bindDirect` so `valueIndex()` runs
@@ -1086,7 +1081,7 @@ export function _rsCollapseDyn(
     // side-effecting cond expression twice.
     const disposeClass = _renderBind(() => {
       const idx = (valueIndex() << 1) | (isDark() ? 1 : 0)
-      setRootClass(el, flags, classes[idx] ?? '')
+      setRootClass(el, make, classes[idx] ?? '')
     })
     if (process.env.NODE_ENV !== 'production') _rdLabelBinding(disposeClass, 'class', el, undefined, null)
     const disposeChildren = bind ? bind(el) : null
@@ -1096,7 +1091,7 @@ export function _rsCollapseDyn(
       disposeClass()
       disposeChildren()
     }
-  }, TPL_LATE | flags)
+  })
 }
 
 /**
@@ -1151,7 +1146,7 @@ export function _rsCollapseDyn(
  *                    expressions a single value)
  * @param bind        standard _tpl binder for children/events (or null)
  */
-// oxlint-disable-next-line max-params -- compiler ABI: operands are positional so a call site allocates nothing; `flags` comes last so older output still runs
+// oxlint-disable-next-line max-params -- compiler ABI: operands are positional so a call site allocates nothing; `make` comes last, few sites have it
 export function _rsCollapseDynH(
   html: string,
   classes: readonly string[],
@@ -1159,15 +1154,15 @@ export function _rsCollapseDynH(
   isDark: () => boolean,
   handlers: Record<string, unknown>,
   bind?: ((el: HTMLElement) => (() => void) | null) | null,
-  flags = 0,
+  make = _tpl,
 ): NativeItem {
-  return _tpl(html, (el) => {
+  return collapsed(make, html, (el) => {
     // Reactive class — identical shape to `_rsCollapseDyn`: one `renderEffect`
     // reads both accessors, so a change to EITHER re-runs only this className
     // assignment, no remount.
     const disposeClass = _renderBind(() => {
       const idx = (valueIndex() << 1) | (isDark() ? 1 : 0)
-      setRootClass(el, flags, classes[idx] ?? '')
+      setRootClass(el, make, classes[idx] ?? '')
     })
     if (process.env.NODE_ENV !== 'production') _rdLabelBinding(disposeClass, 'class', el, undefined, null)
     // Handler attachment — identical to `_rsCollapseH`: routes through the
@@ -1186,7 +1181,7 @@ export function _rsCollapseDynH(
       for (const d of handlerDisposers) d()
       if (disposeChildren) disposeChildren()
     }
-  }, TPL_LATE | flags)
+  })
 }
 
 export { _clearTplCache, _tplCacheSize } from './template-cache'

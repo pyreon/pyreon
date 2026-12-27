@@ -1,5 +1,5 @@
 /**
- * `_tpl` flag 2 — a template rooted at a bare SVG element is marked at COMPILE
+ * `_tplNs` flag 2 — a template rooted at a bare SVG element is marked at COMPILE
  * time, in both backends.
  *
  * `innerHTML` enters SVG foreign content only at a literal `<svg>`, so a
@@ -15,6 +15,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { transformJSX_JS } from '../jsx'
+import { tplFlags } from './_tpl-calls'
 
 type NativeTransform = (code: string, filename: string, ssr: boolean, knownSignals: string[] | null) => {
   code: string
@@ -36,21 +37,12 @@ try {
 const js = (code: string): string => transformJSX_JS(code, 'c.tsx').code
 const rust = (code: string): string | null => nativeTransform?.(code, 'c.tsx', false, null).code ?? null
 
-/** The flag argument of the single `_tpl(...)` call in `out`, or null when it has none. */
+/** The flag argument of the single template call in `out`, or null when it has none. */
 function tplFlag(out: string): string | null {
-  const start = out.indexOf('_tpl(')
-  expect(start, out).toBeGreaterThanOrEqual(0)
-  // Walk to the call's closing paren (strings in these fixtures hold no parens).
-  let depth = 0
-  for (let i = start + 4; i < out.length; i++) {
-    const c = out[i]
-    if (c === '(') depth++
-    else if (c === ')' && --depth === 0) {
-      const m = /, (\d)$/.exec(out.slice(start, i))
-      return m ? (m[1] as string) : null
-    }
-  }
-  throw new Error(`unterminated _tpl call in ${out}`)
+  const flags = tplFlags(out)
+  expect(flags, out).toHaveLength(1)
+
+  return flags[0] as string | null
 }
 
 const CASES: { name: string; src: string; flag: string | null }[] = [
@@ -71,7 +63,7 @@ const CASES: { name: string; src: string; flag: string | null }[] = [
   { name: 'an <svg> root opens SVG content by itself', src: 'export const E = () => <svg viewBox="0 0 1 1"><g><path /></g></svg>', flag: null },
   { name: 'HTML root', src: 'export const E = () => <div class="a"><span>{t()}</span></div>', flag: null },
   { name: 'HTML-shared <a> stays HTML', src: 'export const E = () => <a href="x"><span /></a>', flag: null },
-  { name: 'HTML-shared <title> stays HTML', src: 'export const E = () => <title>T</title>', flag: null },
+  { name: 'HTML-shared <title> is placed', src: 'export const E = () => <title>T</title>', flag: '64' },
   { name: 'HTML root as a component child', src: 'export const E = () => <Show when={x}><div class="a"><span /></div></Show>', flag: '1' },
   // #4453: the root list must be complete — a missing SVG name parses as inert HTML.
   ...['feDropShadow', 'feFuncA', 'feDistantLight', 'mpath', 'switch', 'view', 'animateColor'].map((tag) => ({

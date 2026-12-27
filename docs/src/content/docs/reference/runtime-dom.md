@@ -84,6 +84,7 @@ const TabExample = () => (
 | [`TransitionGroup`](#transitiongroup-component) | component | Animate list item additions and removals with CSS transitions. |
 | [`KeepAlive`](#keepalive-component) | component | Mount children ONCE and keep them alive when hidden — when `active` is false the children are CSS-hidden… |
 | [`_tpl`](#_tpl-function) | function | Compiler-internal: instantiate a cached template and run its bindings. |
+| [`_tplNs`](#_tplns-function) | function | Compiler-internal: `_tpl` for a template that needs to know its namespace. |
 | [`_bindText`](#_bindtext-function) | function | Compiler-internal: bind a SIGNAL (anything carrying `._v` + `.direct`) to a text node via `TextNode.data` assignment,… |
 | [`sanitizeHtml`](#sanitizehtml-function) | function | Sanitize an HTML string. |
 | [`onHydrationMismatch`](#onhydrationmismatch-function) | function | Register a handler for every hydration mismatch, for telemetry (Sentry, Datadog) without parsing `console.warn`. |
@@ -253,7 +254,7 @@ Mount children ONCE and keep them alive when hidden — when `active` is false t
 _tpl(html: string, bind: (root: Element) => (() => void) | undefined, flags?: number, key?: string | number | null): NativeItem
 ```
 
-Compiler-internal: instantiate a cached template and run its bindings. The html string is parsed into a `<template>` ONCE per distinct string (module-level cache); every call `cloneNode(true)`s the content and invokes `bind(root)` — which wires reactive bindings and returns the cleanup. Returns a `NativeItem` (the element and its cleanup) that `mountChild`/`hydrateRoot` consume directly. Sole-dynamic-text children arrive with a BAKED `" "` placeholder text node in the html (grabbed via `.firstChild` — no createTextNode/appendChild per instantiation). The optional third argument is a bit set the compiler computes: `1` when the element is built where it is mounted, once for each mount, and not where its JSX stands: one with a `key`, a direct child of an element, a fragment or a component, and any other element that is a value (a `const`, a prop) when it shows only what the compiler knows (fixed text, components, signals that the file makes); `2` when the template is rooted at a bare SVG element such as `<g>` or `<path>` (the string is parsed inside an `<svg>` wrapper so it lands in the SVG namespace); `4` when it is rooted at a bare MathML element such as `<mi>` or `<mrow>` (parsed inside a `<math>` wrapper). The compiler decides both from the root tag, so the runtime carries no tag list. `8` marks a part of a root fragment that has something in front of it, so that hydration does not give it the server node of that. `64` marks a root at a tag HTML shares with SVG (`<a>`, `<title>`, `<script>`, `<style>`, `<font>`): it is built in the namespace of the parent that is being mounted into (each template string is cached once per namespace), so the same component is HTML under a `<div>` and SVG under an `<svg>`, as the browser reads the server's markup. The optional fourth argument is the JSX `key` of a keyed root (`<tr key={row.id}>`, flag `1` always set): the item carries it as `key`, the same field a VNode carries its key in, so the keyed `.map()` reconciler and components reading the keys of their children see it unchanged. `bind` reads what it reads when the element is built. A plain value that belongs to the place where the JSX stands is an argument of a function around the call: `((__v0) => _tpl(html, (__root) => { … __v0 … }, 1))(n)`. Not intended for direct use — the JSX compiler emits `_tpl()` calls automatically.
+Compiler-internal: instantiate a cached template and run its bindings. The html string is parsed into a `<template>` ONCE per distinct string (module-level cache); every call `cloneNode(true)`s the content and invokes `bind(root)` — which wires reactive bindings and returns the cleanup. Returns a `NativeItem` (the element and its cleanup) that `mountChild`/`hydrateRoot` consume directly. Sole-dynamic-text children arrive with a BAKED `" "` placeholder text node in the html (grabbed via `.firstChild` — no createTextNode/appendChild per instantiation). The optional third argument is a bit set the compiler computes: `1` when the element is built where it is mounted, once for each mount, and not where its JSX stands: one with a `key`, a direct child of an element, a fragment or a component, and any other element that is a value (a `const`, a prop) when it shows only what the compiler knows (fixed text, components, signals that the file makes); `8` marks a part of a root fragment that has something in front of it, so that hydration does not give it the server node of that. A template that is SVG or MathML content, or that something is mounted into such content of, is made by `_tplNs` instead; `_tpl` with one of its flags (output of an older compiler) throws. The optional fourth argument is the JSX `key` of a keyed root (`<tr key={row.id}>`, flag `1` always set): the item carries it as `key`, the same field a VNode carries its key in, so the keyed `.map()` reconciler and components reading the keys of their children see it unchanged. `bind` reads what it reads when the element is built. A plain value that belongs to the place where the JSX stands is an argument of a function around the call: `((__v0) => _tpl(html, (__root) => { … __v0 … }, 1))(n)`. Not intended for direct use — the JSX compiler emits `_tpl()` calls automatically.
 
 **Example**
 
@@ -272,7 +273,31 @@ _tpl("<div class=\"box\"> </div>", (__root) => {
 - The html is parsed + cached per DISTINCT string (module-level) then `cloneNode(true)`d — a dynamically-built html string defeats the cache (a `<template>` parse per unique string)
 - Bindings run against the CLONE after ALL node references are captured (the two-phase ref-hoist) — this is what keeps a dynamic slot before static siblings from corrupting their walks; the capture-before-mutate ordering is load-bearing, not cosmetic
 
-**See also:** `_bindText` · `_bindDirect`
+**See also:** `_tplNs` · `_bindText` · `_bindDirect`
+
+---
+
+### `_tplNs` `function`
+
+```ts
+_tplNs(html: string, bind: (root: Element) => (() => void) | undefined, flags?: number, key?: string | number | null): NativeItem
+```
+
+Compiler-internal: `_tpl` for a template that needs to know its namespace. An app whose templates are all HTML, icons with their whole `<svg>` included, does not carry it. It takes the flags of `_tpl` and four more: `2` when the template is rooted at a bare SVG element such as `<g>` or `<path>` (the string is parsed inside an `<svg>` wrapper so it lands in the SVG namespace); `4` when it is rooted at a bare MathML element such as `<mi>` or `<mrow>` (parsed inside a `<math>` wrapper); `16` when an expression or a component stands in an `<svg>` or `<math>` of the template; `64` when the root is a tag HTML shares with SVG (`<a>`, `<title>`, `<script>`, `<style>`, `<font>`): it is built in the namespace of the parent that is being mounted into (each template string is cached once per namespace), so the same component is HTML under a `<div>` and SVG under an `<svg>`, as the browser reads the server's markup. The compiler decides all of this from the tags, so the runtime carries no tag list. Not intended for direct use.
+
+**Example**
+
+```tsx
+// Compiler output for <path d="M0 0h8" />, a component of its own:
+_tplNs("<path d=\"M0 0h8\"></path>", () => null, 2)
+```
+
+**Common mistakes**
+
+- COMPILER-EMITTED — never hand-write `_tplNs()`; write the JSX, or use `h()`, which asks the parent for its namespace
+- A library that ships compiled output has to be built with the compiler of the same release: older output asks `_tpl` for these templates, and that throws
+
+**See also:** `_tpl`
 
 ---
 
