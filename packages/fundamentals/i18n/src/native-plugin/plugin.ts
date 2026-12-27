@@ -370,12 +370,22 @@ function valueText(e: ExprIR, ctx: ValueContext, spelling: ValueSpelling, nil: '
     return nil === null ? toJson(ctx.expr(e)) : spelling.whenPresent(ctx.expr(e), toJson)
   }
 
-  return type.kind === 'typeRef' ? ctx.asString(e) : ctx.expr(e)
+  return ctx.asString(e)
 }
 
 /** The nil a value can be: the one that is written, or the one its type has. */
-const nilOf = (e: ExprIR, ctx: ValueContext): 'undefined' | 'null' | null =>
-  writtenNil(e, ctx.inferType) === 'undefined' ? 'undefined' : interpolandAbsentSpelling(e, ctx.inferType)
+function nilOf(e: ExprIR, ctx: ValueContext): 'undefined' | 'null' | null {
+  if (e.kind === 'paren') return nilOf(e.inner, ctx)
+  // The branches differ (`flag ? nick : 'you'`), so the whole has no type: ask each of them.
+  if (e.kind === 'ternary' && ctx.inferType(e).kind === 'unknown') {
+    const nils = [nilOf(e.then, ctx), nilOf(e.otherwise, ctx)].filter((nil) => nil !== null)
+    const branches = nils.map((kind) => ({ kind }))
+
+    return interpolandAbsentSpelling(e, () => ({ kind: 'union', branches }))
+  }
+
+  return writtenNil(e, ctx.inferType) === 'undefined' ? 'undefined' : interpolandAbsentSpelling(e, ctx.inferType)
+}
 
 /**
  * `i18n.t('items', { count: n() })` — the VALUES argument is an object literal the runtime takes as a

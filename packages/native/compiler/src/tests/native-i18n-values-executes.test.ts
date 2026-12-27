@@ -43,10 +43,27 @@ const PROPS: Record<string, Prop> = {
   rival: { type: 'Team | null', web: { name: 'B', size: 3 }, absent: null, swift: ['Team?', 'Team(name: "B", size: 3)'], kotlin: ['Team?', 'Team("B", 3L)'] },
   points: { type: 'Record<string, number>', web: { z: 1, a: 2 }, swift: ['PyreonMap<String, Int>', '["z": 1, "a": 2]'], kotlin: ['Map<String, Long>', 'mapOf("z" to 1L, "a" to 2L)'] },
   born: { type: 'Date', web: new Date(AT), swift: ['Double', `${AT}`], kotlin: ['Double', `${AT}.0`] },
+  name: { type: 'string', web: 'Bo', swift: ['String', '"Bo"'], kotlin: ['String', '"Bo"'] },
   left: { type: 'Date | undefined', web: new Date(AT), swift: ['Double?', `${AT}`], kotlin: ['Double?', `${AT}.0`] },
 }
 
 const NAMES = Object.keys(PROPS)
+
+type Values = Record<string, unknown>
+/** Values that are a union in one branch and a string in another, and the same on the web. */
+const MIXED: [source: string, web: (p: Values) => unknown][] = [
+  ["props.flag ? props.role : 'none'", (p) => (p.flag ? p.role : 'none')],
+  ["props.second ?? 'none'", (p) => p.second ?? 'none'],
+  ["props.flag ? (props.on ? props.role : 'x') : 'y'", (p) => (p.flag ? (p.on ? p.role : 'x') : 'y')],
+  ["props.on ? 'y' : (props.flag ? props.role : 'x')", (p) => (p.on ? 'y' : p.flag ? p.role : 'x')],
+  ["props.flag ? (props.on ? props.role : 'x') : undefined", (p) => (p.flag ? (p.on ? p.role : 'x') : undefined)],
+  ["props.flag ? props.second : 'none'", (p) => (p.flag ? p.second : 'none')],
+  ["props.on ? 'none' : props.second", (p) => (p.on ? 'none' : p.second)],
+  ["props.flag ? 'you' : props.nick", (p) => (p.flag ? 'you' : p.nick)],
+  ["props.second ?? props.name", (p) => p.second ?? p.name],
+  ["props.second ?? (props.on ? props.role : 'x')", (p) => p.second ?? (p.on ? p.role : 'x')],
+  ["props.flag ? props.role : undefined", (p) => (p.flag ? p.role : undefined)],
+]
 
 const SRC = `
 import { createI18n } from '@pyreon/i18n/core'
@@ -54,7 +71,7 @@ import { Stack, Text } from '@pyreon/primitives'
 
 type Role = 'admin' | 'read-only'
 interface Team { name: string; size: number }
-interface Props { ${NAMES.map((n) => `${n}: ${PROPS[n]!.type}`).join('; ')} }
+interface Props { flag: boolean; on: boolean; ${NAMES.map((n) => `${n}: ${PROPS[n]!.type}`).join('; ')} }
 
 export function Greeting(props: Props) {
   const i18n = createI18n({ locale: 'en', messages: { en: { m: 'say {{ v }}' } } })
@@ -62,6 +79,7 @@ export function Greeting(props: Props) {
   return (
     <Stack>
 ${NAMES.map((n) => `      <Text>{i18n.t('m', { v: props.${n} })}</Text>`).join('\n')}
+${MIXED.map(([value]) => `      <Text>{i18n.t('m', { v: ${value} })}</Text>`).join('\n')}
       <Text>{i18n.t('m', { v: [] })}</Text>
       <Text>{i18n.t('m', { v: { a: 1, b: 'x' } })}</Text>
       <Text>{i18n.t('m', { v: undefined })}</Text>
@@ -77,7 +95,7 @@ function emitted(target: 'swift' | 'kotlin'): { types: string; calls: string[] }
   expect(warnings, target).toEqual([])
   const page = code.search(target === 'swift' ? /^(?:public )?struct Greeting: View/m : /^@Composable/m)
   const calls = [...code.matchAll(/pyreonOptionalText\((i18n\.t\(.*\)), ""\)/g)].map((m) => m[1]!)
-  expect(calls).toHaveLength(NAMES.length + 4)
+  expect(calls).toHaveLength(NAMES.length + MIXED.length + 4)
 
   const types = code
     .slice(0, page)
@@ -88,31 +106,44 @@ function emitted(target: 'swift' | 'kotlin'): { types: string; calls: string[] }
   return { types, calls }
 }
 
-/** The text of every call on the web, with all values and then without those that can be absent. */
-function webTexts(): string[] {
-  const { t } = createI18n({ locale: 'en', messages: { en: { m: 'say {{ v }}' } } })
-  const literals = [{ v: [] }, { v: { a: 1, b: 'x' } }, { v: undefined }, { v: null }]
-  const of = (value: (p: Prop) => unknown): string[] => [...NAMES.map((n) => ({ v: value(PROPS[n]!) as string })), ...literals].map((values) => t('m', values))
-
-  return [...of((p) => p.web), ...of((p) => (isOptional(p) ? p.absent : p.web))]
-}
+/** Every call runs once in each: with all values or without those that can be absent, and with both conditions. */
+const ROUNDS = [
+  { isAbsent: false, flag: true, on: true },
+  { isAbsent: true, flag: false, on: false },
+  { isAbsent: true, flag: true, on: false },
+  { isAbsent: false, flag: true, on: false },
+  { isAbsent: false, flag: false, on: false },
+]
 
 const isOptional = (p: Prop): boolean => p.swift[0].endsWith('?')
 
-/** Two rounds of the calls, with the props as locals. */
+/** The texts of every call on the web: of the props, of the mixed values and of the literals. */
+function webTexts({ isAbsent, flag, on }: (typeof ROUNDS)[number]): { props: string[]; mixed: string[]; literals: string[] } {
+  const { t } = createI18n({ locale: 'en', messages: { en: { m: 'say {{ v }}' } } })
+  const props: Values = Object.fromEntries(NAMES.map((n) => [n, isAbsent && isOptional(PROPS[n]!) ? PROPS[n]!.absent : PROPS[n]!.web]))
+  const texts = (values: unknown[]): string[] => values.map((v) => t('m', { v: v as string }).slice('say '.length))
+
+  return {
+    props: texts(NAMES.map((n) => props[n])),
+    mixed: texts(MIXED.map(([, web]) => web({ ...props, flag, on }))),
+    literals: texts([[], { a: 1, b: 'x' }, undefined, null]),
+  }
+}
+
+const ALL_TEXTS = (): string[] => ROUNDS.map(webTexts).flatMap(({ props, mixed, literals }) => [...props, ...mixed, ...literals].map((text) => `say ${text}`))
+
+/** The calls in every round, with the props as locals. */
 const rounds = (calls: readonly string[], target: 'swift' | 'kotlin', round: (body: string) => string): string =>
-  [false, true]
-    .map((isAbsent) => {
-      const [declare, nil] = target === 'swift' ? ['let', 'nil'] : ['val', 'null']
-      const locals = NAMES.map((n) => {
-        const [type, value] = PROPS[n]![target]
+  ROUNDS.map(({ isAbsent, flag, on }) => {
+    const [declare, nil] = target === 'swift' ? ['let', 'nil'] : ['val', 'null']
+    const locals = NAMES.map((n) => {
+      const [type, value] = PROPS[n]![target]
 
-        return `${declare} ${n}: ${type} = ${isAbsent && isOptional(PROPS[n]!) ? nil : value}`
-      })
-
-      return round([...locals, ...calls.map((call) => `${target === 'swift' ? 'print' : 'println'}(${call})`)].join('\n  '))
+      return `${declare} ${n}: ${type} = ${isAbsent && isOptional(PROPS[n]!) ? nil : value}`
     })
-    .join('\n')
+
+    return round([`${declare} flag = ${flag}`, `${declare} on = ${on}`, ...locals, ...calls.map((call) => `${target === 'swift' ? 'print' : 'println'}(${call})`)].join('\n  '))
+  }).join('\n')
 
 let dir: string
 
@@ -133,12 +164,17 @@ const write = (name: string, source: string): string => {
 describe('the values of t()', () => {
   it('what the web writes, for reference', () => {
     const iso = '"2026-01-02T03:04:05.006Z"'
-    expect(webTexts().map((text) => text.slice('say '.length))).toEqual([
-      ...['Ada', 'King', '5', '7', 'read-only', 'read-only', '["a","b\\"c"]', '["a"]', '{"name":"A","size":2}', '{"name":"B","size":3}', '{"z":1,"a":2}', iso, iso],
-      ...['[]', '{"a":1,"b":"x"}', '{{ v }}', 'null'],
-      ...['{{ v }}', 'null', '5', 'null', 'read-only', '{{ v }}', '["a","b\\"c"]', '{{ v }}', '{"name":"A","size":2}', 'null', '{"z":1,"a":2}', iso, '{{ v }}'],
-      ...['[]', '{"a":1,"b":"x"}', '{{ v }}', 'null'],
-    ])
+    const literals = ['[]', '{"a":1,"b":"x"}', '{{ v }}', 'null']
+    expect(webTexts(ROUNDS[0]!)).toEqual({
+      props: ['Ada', 'King', '5', '7', 'read-only', 'read-only', '["a","b\\"c"]', '["a"]', '{"name":"A","size":2}', '{"name":"B","size":3}', '{"z":1,"a":2}', iso, 'Bo', iso],
+      mixed: ['read-only', 'read-only', 'read-only', 'y', 'read-only', 'read-only', 'none', 'you', 'read-only', 'read-only', 'read-only'],
+      literals,
+    })
+    expect(webTexts(ROUNDS[1]!)).toEqual({
+      props: ['{{ v }}', 'null', '5', 'null', 'read-only', '{{ v }}', '["a","b\\"c"]', '{{ v }}', '{"name":"A","size":2}', 'null', '{"z":1,"a":2}', iso, 'Bo', '{{ v }}'],
+      mixed: ['none', 'none', 'y', 'x', '{{ v }}', 'none', '{{ v }}', '{{ v }}', 'Bo', 'x', '{{ v }}'],
+      literals,
+    })
   })
 
   it('the calls the compiler writes', () => {
@@ -156,7 +192,19 @@ describe('the values of t()', () => {
         "i18n.t("m", ["v": rival.map { PyreonJSON.stringify($0) }])",
         "i18n.t("m", ["v": PyreonJSON.stringify(points)])",
         "i18n.t("m", ["v": PyreonJSON.stringify(pyreonDateISO(born))])",
+        "i18n.t("m", ["v": name])",
         "i18n.t("m", ["v": left.map { PyreonJSON.stringify(pyreonDateISO($0)) }], undefined: ["v"])",
+        "i18n.t("m", ["v": flag ? role.rawValue : "none"])",
+        "i18n.t("m", ["v": (second?.rawValue ?? "none")])",
+        "i18n.t("m", ["v": flag ? (on ? role.rawValue : "x") : "y"])",
+        "i18n.t("m", ["v": on ? "y" : (flag ? role.rawValue : "x")])",
+        "i18n.t("m", ["v": flag ? (on ? role.rawValue : "x") : nil], undefined: ["v"])",
+        "i18n.t("m", ["v": flag ? second?.rawValue : "none"], undefined: ["v"])",
+        "i18n.t("m", ["v": on ? "none" : second?.rawValue], undefined: ["v"])",
+        "i18n.t("m", ["v": flag ? "you" : nick], undefined: ["v"])",
+        "i18n.t("m", ["v": (second?.rawValue ?? name)])",
+        "i18n.t("m", ["v": (second?.rawValue ?? (on ? role.rawValue : "x"))])",
+        "i18n.t("m", ["v": (flag ? role : nil)?.rawValue], undefined: ["v"])",
         "i18n.t("m", ["v": "[]"])",
         "i18n.t("m", ["v": PyreonJSON.stringify(__Obj0(a: 1, b: "x"))])",
         "i18n.t("m", ["v": nil], undefined: ["v"])",
@@ -177,7 +225,19 @@ describe('the values of t()', () => {
         "i18n.t("m", mapOf("v" to rival?.let { PyreonJson.stringify(it) }))",
         "i18n.t("m", mapOf("v" to PyreonJson.stringify(points)))",
         "i18n.t("m", mapOf("v" to PyreonJson.stringify(pyreonDateISO(born))))",
+        "i18n.t("m", mapOf("v" to name))",
         "i18n.t("m", mapOf("v" to left?.let { PyreonJson.stringify(pyreonDateISO(it)) }), undefined = setOf("v"))",
+        "i18n.t("m", mapOf("v" to if (flag) role.rawValue else "none"))",
+        "i18n.t("m", mapOf("v" to (second?.rawValue ?: "none")))",
+        "i18n.t("m", mapOf("v" to if (flag) (if (on) role.rawValue else "x") else "y"))",
+        "i18n.t("m", mapOf("v" to if (on) "y" else (if (flag) role.rawValue else "x")))",
+        "i18n.t("m", mapOf("v" to if (flag) (if (on) role.rawValue else "x") else null), undefined = setOf("v"))",
+        "i18n.t("m", mapOf("v" to if (flag) second?.rawValue else "none"), undefined = setOf("v"))",
+        "i18n.t("m", mapOf("v" to if (on) "none" else second?.rawValue), undefined = setOf("v"))",
+        "i18n.t("m", mapOf("v" to if (flag) "you" else nick), undefined = setOf("v"))",
+        "i18n.t("m", mapOf("v" to (second?.rawValue ?: name)))",
+        "i18n.t("m", mapOf("v" to (second?.rawValue ?: (if (on) role.rawValue else "x"))))",
+        "i18n.t("m", mapOf("v" to (if (flag) role else null)?.rawValue), undefined = setOf("v"))",
         "i18n.t("m", mapOf("v" to "[]"))",
         "i18n.t("m", mapOf("v" to PyreonJson.stringify(__Obj0(a = 1L, b = "x"))))",
         "i18n.t("m", mapOf("v" to null), undefined = setOf("v"))",
@@ -208,7 +268,7 @@ describe('the values of t()', () => {
       const runtime = ['PyreonJSON', 'PyreonNumber', 'PyreonDate', 'PyreonCollections'].map((name) => join(SWIFT_RUNTIME, `${name}.swift`))
       const exe = join(dir, 'run')
       execFileSync('swiftc', [main, app, i18n, ...runtime, '-o', exe], { stdio: 'pipe' })
-      expect(execFileSync(exe, { encoding: 'utf8' }).trim().split('\n')).toEqual(webTexts())
+      expect(execFileSync(exe, { encoding: 'utf8' }).trim().split('\n')).toEqual(ALL_TEXTS())
     },
     600_000,
   )
@@ -244,7 +304,7 @@ describe('the values of t()', () => {
       const runtime = [join(I18N_NATIVE, 'kotlin/com/pyreon/runtime/PyreonI18n.kt'), ...['PyreonNumber', 'PyreonDate'].map((name) => join(KOTLIN_RUNTIME, `${name}.kt`))]
       const jar = join(dir, 'run.jar')
       execFileSync('kotlinc', [app, json, state, main, ...runtime, '-include-runtime', '-d', jar], { stdio: 'pipe' })
-      expect(execFileSync(JAVA, ['-cp', jar, 'com.pyreon.runtime.MainKt'], { encoding: 'utf8' }).trim().split('\n')).toEqual(webTexts())
+      expect(execFileSync(JAVA, ['-cp', jar, 'com.pyreon.runtime.MainKt'], { encoding: 'utf8' }).trim().split('\n')).toEqual(ALL_TEXTS())
     },
     600_000,
   )
