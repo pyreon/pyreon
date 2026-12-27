@@ -14,7 +14,7 @@
  *   Never Kotlin's `.name`: an entry is renamed when Kotlin cannot name the value (`'pt-br.v2'`), so its name is not
  *   the string.
  *
- * Anything else (a String, a `string[]`, an optional) is emitted as it is.
+ * An optional enum gives an optional string (`role?.rawValue`). Anything else (a String, a `string[]`) is emitted as it is.
  *
  * This is the ONE place a plugin's String parameter reads a union value. `native-i18n-match-union-executes.test.ts`
  * compiles the emit against the real `PyreonLocales` runtimes and RUNS it with a renamed member, so a read that
@@ -60,9 +60,17 @@ function compileTimeStrings(e: ExprIR, env: EnumRawStringEnv, seen: ReadonlySet<
   return undefined
 }
 
+/** `Lang | undefined`, `Lang | null` or both. */
+function isOptionalEnum({ branches }: Extract<TypeIR, { kind: 'union' }>, env: EnumRawStringEnv): boolean {
+  const values = branches.filter((b) => b.kind !== 'null' && b.kind !== 'undefined')
+
+  return values.length === 1 && values.length < branches.length && env.isEnum(values[0]!)
+}
+
 /** `e` as the String (or list of Strings) TypeScript reads it: see the module comment. */
 export function emitEnumAsString(e: ExprIR, env: EnumRawStringEnv): string {
   const type = env.inferType(e)
+  if (type.kind === 'union' && isOptionalEnum(type, env)) return enumRawValue(env.expr(e), true)
   const single = env.isEnum(type)
   const list = type.kind === 'array' && env.isEnum(type.element)
   if (!single && !list) return env.expr(e)
