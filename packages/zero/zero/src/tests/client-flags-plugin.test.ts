@@ -8,7 +8,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync }
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import pyreon from '@pyreon/vite-plugin'
-import { resolveConfig } from 'vite'
+import { createLogger, resolveConfig } from 'vite'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { allPagesIslandsOnly, clientFlagsPlugin, isSpaEverywhere, mayDeclareIslandsOnly, mayDeclareServerIslands, mayStorePages, mayUseSessions } from '../client-flags-plugin'
 import type { ZeroConfig } from '../types'
@@ -320,7 +320,37 @@ describe('every page islands-only', () => {
     expect(await flags("import { getSession } from '@pyreon/zero/session'")).toEqual(['true', 'true', 'true'])
     expect(await flags('export {}')).toEqual(['false', 'false', 'false'])
     expect(await flags('export {}', { users: true })).toEqual(['false', 'true', 'true'])
+    expect(await flags('export const load = (name) => import(name)')).toEqual(['false', 'true', 'true'])
+    expect(await flags('export const load = (name) => import(name)', { users: false })).toEqual(['false', 'false', 'false'])
+    // The app's word counts for its sessions too: the check of the finished files stops such a build.
+    expect(await flags("import { getSession } from '@pyreon/zero/session'", { users: false })).toEqual(['true', 'false', 'false'])
     expect(await flags('export {}', {}, 'serve')).toEqual([undefined, undefined, undefined])
+  })
+
+  it('the build log names what the search for sessions could not look into, and zero as the place for the option', async () => {
+    const log = async (files: (root: string) => void, config: ZeroConfig = {}) => {
+      const root = withDeps({})
+      files(root)
+      const said: string[] = []
+      const customLogger = { ...createLogger('silent'), info: (text: string) => void said.push(text) }
+      const { environments } = await resolveConfig({ root, configFile: false, customLogger, plugins: [{ name: 'pyreon-zero' }, clientFlagsPlugin(config, 'ssr'), pyreon()] }, 'build')
+
+      return { users: environments.client?.define?.['globalThis.__PYREON_USERS__'], said }
+    }
+    // A build wrote it: only the search for sessions reads that folder.
+    const linked = (root: string) => {
+      mkdirSync(join(root, 'dist'))
+      symlinkSync(join(root, 'src'), join(root, 'dist/linked'))
+    }
+    const found = await log(linked)
+    expect(found.users).toBe('true')
+    expect(found.said).toEqual([expect.stringMatching(/needs it: dist\/linked is a link, .*set `users: false` in the options of zero\(\)/)])
+    expect(await log(linked, { users: false })).toEqual({ users: 'false', said: [] })
+    const sessions = (root: string) => writeFileSync(join(root, 'src/app.ts'), "import { getSession } from '@pyreon/zero/session'")
+    expect(await log(sessions)).toEqual({ users: 'true', said: [] })
+    // Sessions for certain: what the search could not look into before it found them does not matter.
+    const besideSrc = (root: string) => symlinkSync(join(root, 'src'), join(root, 'linked'))
+    expect(await log((root) => (besideSrc(root), sessions(root)))).toEqual({ users: 'true', said: [] })
   })
 
   /** A project whose package.json depends on `deps`, each installed under node_modules. */

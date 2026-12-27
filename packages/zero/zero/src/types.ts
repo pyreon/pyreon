@@ -471,17 +471,18 @@ export interface ZeroConfig {
 
   /**
    * `true`: the build always carries what `resetScope('user')` and
-   * `<UserScope>` need. Unset: the build decides. It is kept when the app's source,
+   * `<UserScope>` need. `false`: nobody signs out, and it is compiled out.
+   * Unset: the build decides. It is kept when the app's source,
    * or a package it depends on, uses one of them, `perUser`, zero's sessions
    * or a sign-in of `@pyreon/auth` (`createAuth`, `useOidc`), and when the build
-   * cannot tell, and compiled out otherwise.
+   * cannot tell (the build log then names the file), and compiled out otherwise.
    * If `resetScope` or `<UserScope>` ends up in a build without it (from
    * generated code, a file outside the project, or a dependency that does not
    * list the `@pyreon/*` package it uses), or a file loads such a package from
-   * outside the build, the build fails with an error naming this option. Set it when another script on the page, or another app on the
-   * same origin, signs the user out: no build can see that.
+   * outside the build, the build fails with an error naming this option. Set `true` when another script on the page, or another app on the
+   * same origin, signs the user out: no build can see that. With `false`, the finished files are checked for the two all the same.
    */
-  users?: true | undefined
+  users?: boolean | undefined
 
   /**
    * @internal Set by `zero()` after resolving `mode: 'auto'` — tells the
