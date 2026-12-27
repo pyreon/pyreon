@@ -272,8 +272,12 @@ function _guard(): void {
  */
 // oxlint-disable-next-line typescript/no-unsafe-declaration-merging -- the interface below only retypes methods TanStack's class has
 export class QueryClient extends CoreQueryClient {
-  /** @internal The name its data travels under: `''` for an app's one unnamed client, `false` for none. */
-  declare readonly _transferKey: string | false
+  /**
+   * @internal The name its data travels under: `''` for an app's one unnamed client, `false` for none. A client made
+   * with TanStack's own class has no such field. It is optional so that such a client, and every client TanStack
+   * hands to a callback, is a `QueryClient` for TypeScript too.
+   */
+  declare readonly _transferKey?: string | false
 
   constructor(config: QueryClientConfig = {}) {
     _guard()

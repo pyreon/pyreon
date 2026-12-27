@@ -218,6 +218,70 @@ it('every package of Pyreon that signs out is known to the build', () => {
   expect(callers.sort()).toEqual(['fundamentals/auth/src/auth.ts', 'tools/testing/src/vitest.ts', 'zero/zero/src/signed-out.ts'])
 })
 
+describe('what mayHaveUsers could not tell', () => {
+  /** The texts for a project with these files. */
+  const doubtsOf = (root: string): string[] => {
+    const doubts: string[] = []
+    expect(mayHaveUsers(root, undefined, doubts)).toBe(doubts.length > 0)
+
+    return doubts.sort()
+  }
+  const write = (root: string, files: Record<string, string>): string => {
+    for (const [file, source] of Object.entries(files)) {
+      mkdirSync(dirname(join(root, file)), { recursive: true })
+      writeFileSync(join(root, file), source)
+    }
+
+    return root
+  }
+
+  it.each([
+    ['a script beside the app', "const { serve } = await import(join(process.argv[2], 'test/serve.mjs'))\n", 'loads a module whose name is only known when it runs'],
+    ['everything of Pyreon', "import * as r from '@pyreon/reactivity'\n", 'takes everything of `@pyreon/reactivity`'],
+    ['everything of @pyreon/auth', "export * from '@pyreon/auth'\n", 'takes everything of `@pyreon/auth`'],
+    ['an entry that is not known', "import { x } from '@pyreon/auth/server'\n", 'imports `@pyreon/auth/server`'],
+    ['@pyreon/auth in a text', "export const alias = { '#auth': '@pyreon/auth' }\n", 'names `@pyreon/auth` outside of an import'],
+    ['Pyreon twice', "process.env.PYREON_SINGLE_INSTANCE = 'silent'\n", 'names `PYREON_SINGLE_INSTANCE`, with which a page can carry Pyreon twice'],
+    ['a syntax error', "import { signal } from '@pyreon/reactivity'\nconst = 3\n", 'cannot be parsed'],
+  ])('names the file and the reason: %s', (_name, source, why) => {
+    expect(doubtsOf(write(withDeps({}), { 'scripts/shoot.mjs': source }))).toEqual([`scripts/shoot.mjs ${why}`])
+  })
+
+  it('names what it could not look into', () => {
+    const root = write(withDeps({}, ['missing']), { 'src/a.ts': PAGE })
+    symlinkSync(join(root, 'src/a.ts'), join(root, 'src/link.ts'))
+    expect(doubtsOf(root)).toEqual(['package.json lists `missing`, which is not installed', 'src/link.ts is a link, and the search does not follow links'])
+    expect(doubtsOf(project())).toEqual(['package.json is missing or cannot be read'])
+    expect(doubtsOf(withDeps({ '@pyreon/auth': { pkg: {}, files: {} } }))).toEqual(['package.json lists `@pyreon/auth`, and no source names it'])
+  })
+
+  it('names the file of a dependency, and goes on to the next one', () => {
+    const kit = (source: string) => ({ pkg: { dependencies: { '@pyreon/core': '*' } }, files: { 'lib/index.js': source } })
+    const loads = 'export const load = (name) => import(name)\n'
+    expect(doubtsOf(write(withDeps({ kit: kit(loads), more: kit(loads) }), { 'src/app.ts': loads }))).toEqual([
+      'node_modules/kit/lib/index.js loads a module whose name is only known when it runs',
+      'node_modules/more/lib/index.js loads a module whose name is only known when it runs',
+      'src/app.ts loads a module whose name is only known when it runs',
+    ])
+  })
+
+  it('is nothing when another file, or the same one, signs a user out for certain', () => {
+    const loads = 'export const load = (name) => import(name)\n'
+    const signsOut = "import { resetScope } from '@pyreon/reactivity'\nexport const out = () => resetScope('user')\n"
+    const doubts = (files: Record<string, string>): string[] => {
+      const found = ['src/before the search is a link']
+      expect(mayHaveUsers(write(withDeps({}), files), undefined, found)).toBe(true)
+
+      return found
+    }
+    expect(doubts({ 'a.mjs': loads, 'src/z.ts': signsOut })).toEqual([])
+    expect(doubts({ 'src/z.ts': loads + signsOut })).toEqual([])
+    expect(doubts({ 'a.mjs': loads, 'src/z.ts': "import { useOidc } from '@pyreon/auth'\n" })).toEqual([])
+    // One the caller has found before.
+    expect(doubts({})).toEqual(['src/before the search is a link'])
+  })
+})
+
 describe('usesReset', () => {
   it('what is built in carries its name', () => {
     expect(usesReset(`function r(){s[${JSON.stringify(_NO_USERS)}]=t}`)).toBe(true)

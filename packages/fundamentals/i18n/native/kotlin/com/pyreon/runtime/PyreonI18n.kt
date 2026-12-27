@@ -60,7 +60,8 @@ class PyreonI18n(
 
     /**
      * Two-arg `t(key, values)` — interpolation + plurals, mirroring the web
-     * contract: `{{name}}` placeholders, and when `values["count"]` is present
+     * contract: `{{name}}` placeholders (a number reads as on the web: `5`, not
+     * `5.0`), and when `values["count"]` is present
      * the candidates `key_zero` (count == 0 only), `key_<CLDR category>`, then
      * — the bare key being the singular form — `key` before `key_other` when
      * the category is `one`, and `key_other` before `key` otherwise.
@@ -83,9 +84,15 @@ class PyreonI18n(
         }
         var out = lookup(candidates) ?: key
         for ((name, value) in values) {
-            out = out.replace("{{${name}}}", value?.toString() ?: "")
+            out = out.replace("{{${name}}}", text(value))
         }
         return out
+    }
+
+    private fun text(value: Any?): String = when (value) {
+        null -> ""
+        is Double -> pyreonNumberString(value)
+        else -> value.toString()
     }
 
     companion object {

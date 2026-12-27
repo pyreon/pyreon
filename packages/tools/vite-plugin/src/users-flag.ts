@@ -8,6 +8,9 @@
  * when to leave it out: the finished files are checked as well, and a build
  * that has one of the two in it all the same fails.
  *
+ * When the search cannot tell, the code stays in, and the build log says which
+ * file is behind that. The option `users` answers instead of the search.
+ *
  * It is the app that knows. The name stays as it is, and the code stays in, in
  * a library (`build.lib`: the app that uses it decides), in Storybook and in a
  * build that keeps watching (both show sources that were not there when the
@@ -20,40 +23,93 @@ import { dirname, isAbsolute, join, relative } from 'node:path'
 import { _NO_USERS } from '@pyreon/reactivity/internal'
 import type { Plugin, ResolvedConfig } from 'vite'
 import { configuredOutputDirs, recordedOutputDirs } from './build-output-dirs'
+import type { PyreonPluginApi } from './index'
 import { parseOxc } from './oxc-parse'
-import { findInDependencies, treeMatches } from './project-files'
+import { findInDependencies, noteDoubts, type SourceMatch, treeMatches } from './project-files'
 
 export const USERS_FLAG = 'globalThis.__PYREON_USERS__'
 
 /**
- * Writes the flag into the browser builds of a resolved config. `users`: the
- * option of the plugin. Returns what it wrote, nothing when the name stays.
+ * What another plugin knows about the users of the app: the `api.pyreonUsers`
+ * of zero. `said`: its option `users`. `doubts`: what it could not look into
+ * in a search of its own, one text each.
  */
-export function defineUsers(config: ResolvedConfig, users: true | undefined): Record<string, string> {
-  if (!buildsApp(config)) return {}
+export interface KnownUsers {
+  said: boolean | undefined
+  doubts: readonly string[]
+}
+
+interface PluginLike {
+  name: string
+  api?: Partial<PyreonPluginApi> & { pyreonUsers?: KnownUsers }
+}
+
+/** The option `users`, and the plugin it was given to. */
+function saidUsers(plugins: readonly PluginLike[]): { users: boolean | undefined; plugin: string } {
+  const own = plugins.find(({ name, api }) => name === 'pyreon' && api?.pyreonOptions?.users !== undefined)?.api?.pyreonOptions?.users
+  const zeros = plugins.find(({ api }) => api?.pyreonUsers !== undefined)?.api?.pyreonUsers?.said
+  const zero = plugins.some(({ name }) => name === 'pyreon-zero')
+
+  return own === undefined ? { users: zeros, plugin: zero ? 'zero()' : 'pyreon()' } : { users: own, plugin: 'pyreon()' }
+}
+
+/** A production build of an app: not of a server or a library, not one that is watched, and no Storybook. */
+export function buildsAnApp({ command, build, plugins }: ResolvedConfig): boolean {
+  return command === 'build' && !build.ssr && !build.lib && !build.watch && !plugins.some(({ name }) => name.startsWith('storybook:'))
+}
+
+/** Why code that nobody can see here may call Pyreon in this environment. */
+function openTo({ build }: ResolvedConfig['environments'][string], shared: boolean): string[] {
+  const open: string[] = []
+  if (shared) open.push('a module federation shares Pyreon with other builds, or does not say what it shares')
+  // It may leave Pyreon itself to the browser, a copy that knows nothing of the flag.
+  if (build.rolldownOptions.external !== undefined) open.push('`build.rolldownOptions.external` leaves modules to the browser')
+
+  return open
+}
+
+/**
+ * Writes the flag into the browser builds of a resolved config, as the app says
+ * (`users`), or as its files do. Returns what it wrote, nothing when the name stays.
+ */
+export function defineUsers(config: ResolvedConfig): Record<string, string> {
+  if (!buildsAnApp(config)) return {}
+  const { plugins } = config
   const told: Record<string, string> = {}
-  const shared = sharesPyreon(config.plugins)
+  const said = saidUsers(plugins)
+  const shared = sharesPyreon(plugins)
+  const doubts = plugins.flatMap(({ api }: PluginLike) => api?.pyreonUsers?.doubts ?? [])
   let found: boolean | undefined
+  const reasons = new Set<string>()
   for (const environment of Object.values(config.environments)) {
     if (environment.consumer !== 'client') continue
     const given: unknown = environment.define?.[USERS_FLAG]
-    // It may leave Pyreon itself to the browser, a copy that knows nothing of the flag.
-    const has =
-      users === true ||
-      shared ||
-      environment.build.rolldownOptions.external !== undefined ||
-      (given === undefined ? (found ??= mayHaveUsers(projectDir(config), outputDirs(config))) : String(given) !== 'false')
+    const open = openTo(environment, shared)
+    let has = said.users
+    if (has === undefined && given !== undefined && (open.length === 0 || String(given) !== 'false')) has = String(given) !== 'false'
+    if (has === undefined) {
+      found ??= mayHaveUsers(projectDir(config), outputDirs(config), doubts)
+      has = found || open.length > 0
+      // Found without a doubt: the app has users, and there is nothing to say.
+      if (!found || doubts.length > 0) for (const why of [...open, ...doubts]) reasons.add(why)
+    }
     environment.define = { ...environment.define, [USERS_FLAG]: String(has) }
     // One server may answer for all of them.
     if (told[USERS_FLAG] !== 'true') told[USERS_FLAG] = String(has)
   }
+  if (reasons.size > 0) config.logger.info(whyItStays([...reasons], said.plugin))
 
   return told
 }
 
-/** Whether this builds all of an app for the browser: no library, no server, no Storybook, and no build that goes on with other sources. */
-export function buildsApp({ command, build, plugins }: ResolvedConfig): boolean {
-  return command === 'build' && !build.ssr && !build.lib && !build.watch && !plugins.some(({ name }) => name.startsWith('storybook:'))
+/** The line for the build log. It names three reasons at most. */
+function whyItStays(reasons: readonly string[], plugin: string): string {
+  const more = reasons.length > 3 ? ` (and ${reasons.length - 3} more)` : ''
+
+  return (
+    `[Pyreon] The build keeps the code for signing a user out, because it cannot tell whether the app needs it: ${reasons.slice(0, 3).join('; ')}${more}. ` +
+    `If nobody signs out, set \`users: false\` in the options of ${plugin} in the Vite config. \`users: true\` keeps the code without this line.`
+  )
 }
 
 /**
@@ -80,26 +136,28 @@ type Bundle = Parameters<Extract<NonNullable<Plugin['generateBundle']>, { handle
  * the app shares it with code nobody can look into. A plugin can give Pyreon an
  * address that does not name it: then the names that are imported from there say
  * it. Any other module would need a Pyreon of its own to sign a user out, and a
- * second one on a page throws.
+ * second one on a page throws. An app that says `users: false` has answered that
+ * itself: for it only the two in its own files count.
  */
 export const checkUsers: Extract<NonNullable<Plugin['generateBundle']>, { handler: unknown }> = {
   order: 'pre',
   handler(_options, bundle) {
     if (!isWithoutUsers(this)) return
+    const { users } = saidUsers(this.environment.config.plugins)
     for (const file of Object.values(bundle)) {
       if (file.type !== 'chunk') continue
-      if (usesReset(file.code)) stop(this, `${file.fileName} uses ${MISSED}`)
+      if (usesReset(file.code)) stopAt(this, file.fileName)
       // A server build leaves packages outside as a rule: there the names it imports say it (`usesReset`).
       if (this.environment.config.consumer !== 'client') continue
       const outside = [...file.imports, ...file.dynamicImports].filter((name) => !(name in bundle))
       const pyreon = outside.find((name) => name.includes('@pyreon/'))
-      if (pyreon !== undefined) {
+      if (pyreon !== undefined && users === undefined) {
         stop(this, `${file.fileName} loads ${JSON.stringify(pyreon)} from outside the build, so nobody can tell whether something else on the page signs a user out with it. Keep it in the bundle, or say that the app has users.`)
       }
       // Not seen: all of a module (`import * as r`, `import('…').then(({ resetScope }) => …)`), where the name may be in a text only,
       // and a relative address (`external: 'relative'`), which the code writes from its own folder and `imports` does not.
       if (outside.length > 0 && importsOf(file.code, 'chunk.js').some(({ from, name }) => outside.includes(from ?? '') && RESET_NAME.test(name ?? ''))) {
-        stop(this, `${file.fileName} uses ${MISSED}`)
+        stopAt(this, file.fileName)
       }
     }
   },
@@ -110,23 +168,31 @@ export function checkWritten(context: HookContext, bundle: Bundle): void {
   if (!isWithoutUsers(context)) return
   for (const file of Object.values(bundle)) {
     const found = file.type === 'chunk' ? usesReset(file.code) : /\.(?:[cm]?js|html?)$/.test(file.fileName) && hasReset(textOf(file.source))
-    if (found) stop(context, `${file.fileName} uses ${MISSED}`)
+    if (found) stopAt(context, file.fileName)
   }
 }
-
-const MISSED =
-  'resetScope() or <UserScope>, itself or through a sign-in of `@pyreon/auth`, but they were not found in the app: they come from generated code, from a file outside the project, or from a ' +
-  'dependency that does not list the `@pyreon/*` package it uses in its package.json.'
 
 const isWithoutUsers = ({ environment }: HookContext): boolean => String(environment.config.define?.[USERS_FLAG]) === 'false'
 
 const textOf = (source: string | Uint8Array): string => (typeof source === 'string' ? source : new TextDecoder().decode(source))
 
 function stop(context: HookContext, why: string): never {
-  const plugin = context.environment.config.plugins.some(({ name }) => name === 'pyreon-zero') ? 'zero' : 'pyreon'
+  const { plugin } = saidUsers(context.environment.config.plugins)
 
-  return context.error(
-    `[Pyreon] ${why} This build leaves out what a sign-out needs. Set \`users: true\` in the options of ${plugin}() in the Vite config and build again.`,
+  return context.error(`[Pyreon] ${why} This build leaves out what a sign-out needs. Set \`users: true\` in the options of ${plugin} in the Vite config and build again.`)
+}
+
+/** Stops at a file with one of the two in it: against what the app says, or against what the search found. */
+function stopAt(context: HookContext, fileName: string): never {
+  const { users, plugin } = saidUsers(context.environment.config.plugins)
+  const uses = `${fileName} uses resetScope() or <UserScope>, itself or through a sign-in of \`@pyreon/auth\``
+  if (users === false) {
+    return context.error(`[Pyreon] ${uses}, but \`users: false\` in the options of ${plugin} in the Vite config says that nobody signs out. This build leaves out what a sign-out needs. Take the option out and build again.`)
+  }
+
+  return stop(
+    context,
+    `${uses}, but they were not found in the app: they come from generated code, from a file outside the project, or from a dependency that does not list the \`@pyreon/*\` package it uses in its package.json.`,
   )
 }
 
@@ -233,37 +299,53 @@ function importsOf(source: string, file: string, told: Range[] = []): Import[] {
   return imports
 }
 
-/** The names of the reset, `@pyreon/auth` in a text, and the switch that lets a page carry Pyreon twice: the other copy may sign the user out. */
-const USERS_NAME = /\b(?:resetScope|registerReset|resetSignal|UserScope|perUser|PYREON_SINGLE_INSTANCE)\b|['"`]@pyreon\/auth\b/
+/** The names of the reset: only an app with users has them. */
+const RESET = /\b(?:resetScope|registerReset|resetSignal|UserScope|perUser)\b/
+/** `@pyreon/auth` in a text, and the switch that lets a page carry Pyreon twice: the other copy may sign the user out. */
+const AUTH_TEXT = /['"`]@pyreon\/auth\b/
+const TWICE = /\bPYREON_SINGLE_INSTANCE\b/
 /** What is worth a look into the imports of a file. */
 const LOADS = /['"`]@pyreon\/|\bimport\s*\(|\bimport\s*\/\*/
 
-/**
- * Whether a source file says that the app has users, or leaves it open: it has
- * a name of the reset outside its comments, a sign-in of `@pyreon/auth`, takes
- * everything of the package that has `resetScope` or `<UserScope>`, or loads a
- * module whose name is only known when it runs. So does one that has
- * `'@pyreon/auth'` anywhere else, or that cannot be parsed.
- */
-function saysUsers(source: string, file: string): boolean {
-  if (!USERS_NAME.test(source) && !LOADS.test(source)) return false
-  try {
-    const told: Range[] = []
-    const open = importsOf(source, file, told).some(
-      (one) => one.from === null || bringsSignIn(one) || (one.name === null && HAS_RESET.test(one.from)),
-    )
-    if (open) return true
-    let code = ''
-    let at = 0
-    for (const { start, end } of told.toSorted((a, b) => a.start - b.start)) {
-      code += source.slice(at, start)
-      at = end
-    }
+/** Why nobody can tell what an import brings, if so: everything of a package that can sign a user out, or a module that is only known when it runs. */
+function openImport({ from, name }: Import): string | undefined {
+  if (from === null) return 'loads a module whose name is only known when it runs'
+  if (from.startsWith('@pyreon/auth/')) return `imports \`${from}\``
 
-    return USERS_NAME.test(code + source.slice(at))
+  return name === null && (HAS_RESET.test(from) || from === '@pyreon/auth') ? `takes everything of \`${from}\`` : undefined
+}
+
+/**
+ * Whether a source file says that the app has users: it has a name of the reset
+ * outside its comments, or a sign-in of `@pyreon/auth`. What leaves that open
+ * goes to `doubt`: an import nobody can tell the content of (`openImport`),
+ * `'@pyreon/auth'` anywhere else in it, or a file that cannot be parsed.
+ */
+function saysUsers(source: string, file: string, doubt: (why: string) => void): boolean {
+  if (!RESET.test(source) && !TWICE.test(source) && !LOADS.test(source)) return false
+  const told: Range[] = []
+  let imports: Import[]
+  try {
+    imports = importsOf(source, file, told)
   } catch {
-    return true
+    doubt('cannot be parsed')
+
+    return false
   }
+  let code = ''
+  let at = 0
+  for (const { start, end } of told.toSorted((a, b) => a.start - b.start)) {
+    code += source.slice(at, start)
+    at = end
+  }
+  code += source.slice(at)
+  if (RESET.test(code) || imports.some(({ from, name }) => from === '@pyreon/auth' && name !== null && SIGN_IN_NAME.test(name))) return true
+  const open = imports.map(openImport).find((why) => why !== undefined)
+  if (open !== undefined) doubt(open)
+  else if (AUTH_TEXT.test(code)) doubt('names `@pyreon/auth` outside of an import')
+  else if (TWICE.test(code)) doubt('names `PYREON_SINGLE_INSTANCE`, with which a page can carry Pyreon twice')
+
+  return false
 }
 
 const isPyreon = (name: string): boolean => name.startsWith('@pyreon/')
@@ -277,16 +359,30 @@ const isPyreon = (name: string): boolean => name.startsWith('@pyreon/')
  * (`createAuth` and `useOidc` of `@pyreon/auth` and `@pyreon/zero/session` are
  * what signs out, and zero says it itself when an app has the last one), nor
  * are `outputs`, the folders that builds write to.
+ *
+ * `doubts`: gets a text for each place that left it open, and is empty when
+ * something says for certain that the app has users. One that is in it before
+ * the search counts as well.
  */
-export function mayHaveUsers(root: string, outputs: readonly string[] = [join(root, 'dist')]): boolean {
-  if (treeMatches(root, saysUsers, outputs)) return true
+export function mayHaveUsers(root: string, outputs: readonly string[] = [join(root, 'dist')], doubts: string[] = []): boolean {
+  const doubt = noteDoubts(root, doubts)
+  const says: SourceMatch = (source, _file, path) => saysUsers(source, path, (why) => doubt(path, why))
+  const certain =
+    treeMatches(root, says, outputs, doubt) ||
+    findInDependencies(root, isPyreon, (found, from, missing) => {
+      const list = join(from, 'package.json')
+      if (found === null) {
+        doubt(list, missing === undefined ? 'is missing or cannot be read' : `lists \`${missing}\`, which is not installed`)
 
-  return findInDependencies(root, isPyreon, (found) => {
-    if (found === null) return true
-    const { dir, names } = found
-    // Listed, but no source names it: an alias or a plugin brings it, or a script in the HTML. Nobody sees here what of it.
-    if (names.includes('@pyreon/auth') && !treeMatches(dir, /['"`]@pyreon\/auth\b/, outputs)) return true
+        return false
+      }
+      const { dir, names } = found
+      // Listed, but no source names it: an alias or a plugin brings it, or a script in the HTML. Nobody sees here what of it.
+      if (names.includes('@pyreon/auth') && !treeMatches(dir, AUTH_TEXT, outputs)) doubt(list, 'lists `@pyreon/auth`, and no source names it')
 
-    return dir !== root && names.some(isPyreon) && treeMatches(dir, saysUsers)
-  })
+      return dir !== root && names.some(isPyreon) && treeMatches(dir, says, [], doubt)
+    })
+  if (certain) doubts.length = 0
+
+  return certain || doubts.length > 0
 }

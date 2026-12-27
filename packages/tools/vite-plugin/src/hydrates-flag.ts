@@ -10,11 +10,11 @@
  * Every doubt answers `true`, and then all works as without the plugin. So does
  * a server in the project: `mount()` on a page that came from it draws the page
  * again, with the data that is in it. The name stays as it is where the app is
- * not known (`buildsApp`), and in the dev server and in tests.
+ * not known (`buildsAnApp`), and in the dev server and in tests.
  */
 import type { Plugin, ResolvedConfig } from 'vite'
 import { findInDependencies } from './project-files'
-import { buildsApp, projectDir, sharesPyreon } from './users-flag'
+import { buildsAnApp, projectDir, sharesPyreon } from './users-flag'
 
 export const HYDRATES_FLAG = 'globalThis.__PYREON_HYDRATES__'
 
@@ -27,7 +27,7 @@ export const answerHydrates: RenderChunk = {
   filter: { code: HYDRATES_FLAG },
   handler(code, _chunk, _options, { chunks }) {
     const { config } = this.environment
-    if (!buildsApp(config)) return null
+    if (!buildsAnApp(config)) return null
     const answer = String(isOpen(config) || mayHydrate(chunks) || mayHaveServer(projectDir(config)))
 
     // As long as the name was, so the source map stays right.

@@ -2,7 +2,7 @@ import { onUnmount } from '@pyreon/core'
 import type { Signal } from '@pyreon/reactivity'
 import { batch, effect, isServer, signal } from '@pyreon/reactivity'
 import { _holdsUntil } from '@pyreon/reactivity/internal'
-import type { QueryClient } from '@tanstack/query-core'
+import type { QueryClient } from './client'
 import { useQueryClient } from './query-client'
 
 // ─── Types ───────────────────────────────────────────────────────────────────

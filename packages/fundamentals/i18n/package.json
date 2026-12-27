@@ -102,6 +102,13 @@
     "native": {
       "swift": "native/swift",
       "kotlin": "native/kotlin",
+      "kotlinServices": {
+        "PyreonI18n": [
+          "@base/PyreonNumber.kt",
+          "PyreonI18n.kt",
+          "PyreonLocales.kt"
+        ]
+      },
       "plugin": "./lib/native-plugin.js",
       "modules": [
         "@pyreon/i18n"

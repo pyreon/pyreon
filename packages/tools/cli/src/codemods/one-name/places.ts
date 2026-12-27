@@ -32,9 +32,15 @@ export interface RenameInput {
 /** A name in the source: a word, or a quoted key. */
 export type Name = ts.Identifier | ts.StringLiteralLike
 
-/** A place the engine leaves to the author. */
-export interface Place extends ByHand {
+export interface Spot {
   fileName: string
+  line: number
+}
+
+/** A place the engine leaves to the author. */
+export interface Place extends ByHand, Spot {
+  /** The other places that need the change, when one here does for all of them. */
+  seenIn?: readonly Spot[]
 }
 
 /** The file at hand: what is changed in it, what is left to the author, and the names that are not Pyreon's to change. */

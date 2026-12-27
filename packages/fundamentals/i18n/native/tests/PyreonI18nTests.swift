@@ -11,6 +11,9 @@
 // package's vitest suite (`native-plural-cases.test.ts`) asserts the two
 // copies are identical AND that every expected category equals what
 // `Intl.PluralRules` returns, so these expectations are real CLDR data.
+//
+// The `<number-text-cases>` block is shared the same way: every text in it is what the
+// web `t()` writes for that number.
 
 import Foundation
 
@@ -291,6 +294,27 @@ struct PyreonI18nTests {
     ]
     // </plural-cases>
 
+    // <number-text-cases>
+    static let numberTextCases: [(Double, String)] = [
+        (0.0, "0"),
+        (-0.0, "0"),
+        (1.0, "1"),
+        (5.0, "5"),
+        (-3.0, "-3"),
+        (5.5, "5.5"),
+        (0.1, "0.1"),
+        (1234567.0, "1234567"),
+        (1234567.89, "1234567.89"),
+        (1e15, "1000000000000000"),
+        (1e20, "100000000000000000000"),
+        (1e21, "1e+21"),
+        (1.5e300, "1.5e+300"),
+        (0.000001, "0.000001"),
+        (1e-7, "1e-7"),
+        (-2.5e-9, "-2.5e-9"),
+    ]
+    // </number-text-cases>
+
     static func main() {
         // single-arg t(): active-locale lookup, fallback chain, key-verbatim miss
         var i18n = PyreonI18n(
@@ -329,6 +353,31 @@ struct PyreonI18nTests {
         eq(i18n.t("items", ["count": 1.5]), "1.5 items", "en 1.5 → other")
         eq(i18n.t("empty", ["count": 0]), "nothing", "explicit _zero wins at count == 0")
         eq(i18n.t("plain", ["count": 5]), "no plural 5", "no suffixed entries → bare key")
+
+        // a number in a text reads as on the web, as `{{name}}` and as `{{count}}`
+        i18n = PyreonI18n(locale: "en", messages: ["en": ["value": "{{v}} m", "counted": "{{count}} m"]])
+        for (number, text) in numberTextCases + [(.nan, "NaN"), (.infinity, "Infinity"), (-.infinity, "-Infinity")] {
+            eq(i18n.t("value", ["v": number]), "\(text) m", "{{v}} with \(number)")
+            eq(i18n.t("counted", ["count": number]), "\(text) m", "{{count}} with \(number)")
+        }
+        eq(i18n.t("value", ["v": 5]), "5 m", "an Int")
+        eq(i18n.t("value", ["v": Int.max]), "9223372036854775807 m", "a large Int")
+        eq(i18n.t("value", ["v": true]), "true m", "a Bool")
+        for text in ["5.0", "1e21", "-0", "nan", "007"] {
+            eq(i18n.t("value", ["v": text]), "\(text) m", "a String stays as it is")
+            eq(i18n.t("counted", ["count": text]), "\(text) m", "a String count stays as it is")
+        }
+
+        // the text of the count does not change which plural form is chosen
+        i18n = PyreonI18n(locale: "en", messages: [
+            "en": ["items_zero": "none", "items_one": "{{count}} item", "items_other": "{{count}} items"],
+        ])
+        eq(i18n.t("items", ["count": 1.0]), "1 item", "1.0 → one")
+        eq(i18n.t("items", ["count": 2.0]), "2 items", "2.0 → other")
+        eq(i18n.t("items", ["count": -0.0]), "none", "-0 → _zero")
+        eq(i18n.t("items", ["count": 1e21]), "1e+21 items", "1e21 → other")
+        eq(i18n.t("items", ["count": Double.nan]), "NaN items", "NaN → other")
+        eq(i18n.t("items", ["count": "1.0"]), "1.0 item", "a String count picks its form by its number")
 
         // CLDR categories beyond one/other — the issue's Czech repro
         let files: [String: [String: String]] = [
