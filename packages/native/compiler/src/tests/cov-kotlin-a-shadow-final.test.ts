@@ -226,8 +226,9 @@ describe('Kotlin: enum resolution in a file of pure top-level helpers', () => {
     // enum can only come from the file-level struct table. Without that
     // fallback the `??` default and the comparison keep a raw String, which
     // kotlinc rejects against an `enum class`.
+    // `side` can be missing: only then the `??` and its default stay.
     const out = kt(`type Side = 'left' | 'right'
-type Shape = { side: Side; n: number }
+type Shape = { side?: Side; n: number }
 export function pick(s: Shape): Side {
   return s.side ?? 'left'
 }
