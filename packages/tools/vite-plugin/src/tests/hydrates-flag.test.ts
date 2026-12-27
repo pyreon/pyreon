@@ -49,6 +49,7 @@ const APP = `
   }
   export const App = () => <QueryClientProvider client={client}><Name /></QueryClientProvider>
 `
+
 const MOUNT = "import { mount } from '@pyreon/runtime-dom'\nimport { App } from './app'\nmount(<App />, document.body)\n"
 const HYDRATE = "import { hydrateRoot } from '@pyreon/runtime-dom'\nimport { App } from './app'\nhydrateRoot(document.body, <App />)\n"
 
