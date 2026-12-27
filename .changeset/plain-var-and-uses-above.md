@@ -1,5 +1,5 @@
 ---
-'@pyreon/compiler': patch
+'@pyreon/compiler': minor
 ---
 
 `pyreon plain --write` converts a signal that is used above its declaration, for example in a function written before `const count = signal(0)`. It used to leave such a signal as it was. Uses in a class `static` block are converted too, and a signal declared with `var` in an inner block is converted with its uses in the whole function.
