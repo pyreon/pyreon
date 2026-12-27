@@ -331,7 +331,162 @@ fun testSetQueryDataIsOptimisticAndRollsBack() {
     check(PyreonQueryCache.setQueryData<String>("todo:1") { it + "x" } == null) { "a value of another type is not patched" }
 }
 
+// `queryClient.clear()`, case for case with PyreonQueryClearTests.swift.
+
+private fun offline() = RuntimeException("offline")
+
+/** A query as Compose has it on screen. */
+private fun query(key: String, staleMillis: Long = 60_000) = PyreonQuery<Int>(key, staleMillis).also { it.onRemembered() }
+
+fun testClearEmptiesWhatIsOnScreen() {
+    PyreonQueryCache.clearAll()
+    var calls = 0
+    val one = query("one")
+    one.runNow { calls++; 1 }
+    val failed = query("failed", 0)
+    failed.runNow { calls++; throw offline() }
+    // Not `enabled`: it shows what the cache has and never registered a request.
+    val idle = query("one")
+    check(one.data.value == 1 && idle.data.value == 1 && failed.error.value != null) { "on screen" }
+    check(PyreonQueryCache.count == 1 && PyreonQueryCache.liveCount == 2) { "one entry, two live queries" }
+    PyreonQueryCache.clear()
+    check(one.data.value == null && idle.data.value == null && failed.error.value == null) { "data and error leave the screen" }
+    check(!one.isPending.value && !one.isFetching.value && !failed.isFetching.value) { "nothing is loading" }
+    check(PyreonQueryCache.count == 0 && PyreonQueryCache.liveCount == 0) { "the cache is empty, no query is live" }
+    PyreonQueryCache.invalidateAllQueries()
+    PyreonQueryCache.invalidateQueries("one")
+    check(calls == 2 && one.data.value == null) { "nothing asks by itself, and an invalidation does not reach a cut off query" }
+    check(PyreonQueryCache.setQueryData<Int>("one") { it + 1 } == null) { "there is nothing to patch" }
+}
+
+fun testACutOffQueryComesBack() {
+    PyreonQueryCache.clearAll()
+    var calls = 0
+    val one = query("one")
+    one.runNow { calls++; 1 }
+    PyreonQueryCache.clear()
+    one.refetch()
+    check(one.data.value == 1 && calls == 2) { "its own refetch() loads it again" }
+    check(PyreonQueryCache.liveCount == 1) { "and it is live again" }
+    PyreonQueryCache.invalidateQueries("one")
+    check(calls == 3) { "so an invalidation reaches it" }
+
+    PyreonQueryCache.clear()
+    one.setKey("two")
+    one.runNow { calls++; 2 }
+    check(one.data.value == 2 && PyreonQueryCache.liveCount == 1) { "a new key loads it" }
+
+    PyreonQueryCache.clear()
+    one.runNow { calls++; 3 }
+    check(one.data.value == 3) { "its screen opening again loads it" }
+
+    // Another screen loaded the key since: opening again takes that, without a request.
+    PyreonQueryCache.clear()
+    query("two").runNow { 4 }
+    val before = calls
+    one.runNow { calls++; 5 }
+    check(one.data.value == 4 && calls == before) { "a fresh entry is shown without a request" }
+}
+
+fun testWhatWasOnItsWaySettlesNothing() {
+    // The first run, and a refetch, each with an answer and with a failure.
+    for (failing in listOf(false, true)) {
+        for (refetching in listOf(false, true)) {
+            val what = "${if (refetching) "refetch" else "first run"}, ${if (failing) "a failure" else "an answer"}"
+            PyreonQueryCache.clearAll()
+            val gates = Gates()
+            var loaded = !refetching
+            val q = query("k", 0)
+            q.runNow { if (!loaded) { loaded = true; 1 } else gates.wait() }
+            if (refetching) q.refetch()
+            check(q.isFetching.value) { "$what: on its way" }
+            PyreonQueryCache.clear()
+            check(!q.isFetching.value && !q.isPending.value && q.data.value == null) { "$what: the query is empty at once" }
+            if (failing) gates.parked[0].resumeWithException(offline()) else gates.parked[0].resume(7)
+            check(q.data.value == null && q.error.value == null && PyreonQueryCache.count == 0) { "$what: it settles nothing, on screen or in the cache" }
+        }
+    }
+
+    // Asked again in between: the answer from before is not the one that counts.
+    PyreonQueryCache.clearAll()
+    val gates = Gates()
+    val q = query("k", 0)
+    q.runNow { gates.wait() }
+    PyreonQueryCache.clear()
+    q.refetch()
+    gates.parked[0].resume(1)
+    check(q.data.value == null && q.isPending.value && PyreonQueryCache.count == 0) { "the answer from before the clear is dropped" }
+    gates.parked[1].resume(2)
+    check(q.data.value == 2 && PyreonQueryCache.count == 1) { "the one from after it counts" }
+
+    // Its screen has just gone: the query is in no list any more, the request still ends.
+    for (failing in listOf(false, true)) {
+        PyreonQueryCache.clearAll()
+        val late = Gates()
+        val gone = query("k", 0)
+        gone.runNow { late.wait() }
+        gone.onForgotten()
+        PyreonQueryCache.clear()
+        if (failing) late.parked[0].resumeWithException(offline()) else late.parked[0].resume(7)
+        check(PyreonQueryCache.count == 0 && gone.data.value == null && gone.error.value == null) { "a request of a screen that has gone writes nothing" }
+    }
+}
+
+fun testWhatWasAskedForJustBeforeDoesNotStart() {
+    PyreonQueryCache.clearAll()
+    var calls = 0
+    val waiting = ArrayList<suspend () -> Unit>()
+    val q = query("k")
+    // A launcher that starts its work later, as a coroutine scope may.
+    start { q.run({ waiting.add(it) }) { calls++; 1 } }
+    q.refetch()
+    PyreonQueryCache.invalidateQueries("k")
+    check(waiting.size == 2) { "two refetches wait" }
+    PyreonQueryCache.clear()
+    for (work in waiting) start(work)
+    check(calls == 1) { "a refetch and an invalidation from right before the clear send nothing" }
+    check(q.data.value == null && PyreonQueryCache.count == 0 && PyreonQueryCache.liveCount == 0) { "and the query stays cut off" }
+}
+
+fun testAnOptimisticWriteFromBeforeIsNotRolledBack() {
+    PyreonQueryCache.clearAll()
+    var calls = 0
+    val q = query("todo:1")
+    q.runNow { calls++; 10 }
+    val rollback = PyreonQueryCache.setQueryData<Int>("todo:1") { 11 }
+    check(q.data.value == 11) { "optimistic" }
+    PyreonQueryCache.clear()
+    var thrown = false
+    start {
+        try {
+            PyreonQueryCache.settleMutation<Int>("todo", rollback) { throw offline() }
+        } catch (_: RuntimeException) {
+            thrown = true
+        }
+    }
+    check(thrown) { "a failed mutation throws" }
+    check(q.data.value == null && PyreonQueryCache.count == 0) { "the rollback writes nothing back, on screen or into the cache" }
+
+    // It loaded again since: a rollback from before does not touch what is there now.
+    q.refetch()
+    val patch = PyreonQueryCache.setQueryData<Int>("todo:1") { 12 }
+    PyreonQueryCache.clear()
+    q.runNow { calls++; 20 }
+    patch?.rollback()
+    check(q.data.value == 20 && PyreonQueryCache.lookup<Int>("todo:1")?.first == 20) { "what was loaded after the clear stays" }
+
+    // A mutation that succeeds after the clear invalidates what is live by then.
+    val asked = calls
+    start { PyreonQueryCache.settleMutation("todo") { 1 } }
+    check(calls == asked + 1) { "its invalidation reaches a query that was loaded again" }
+}
+
 fun main() {
+    testClearEmptiesWhatIsOnScreen()
+    testACutOffQueryComesBack()
+    testWhatWasOnItsWaySettlesNothing()
+    testWhatWasAskedForJustBeforeDoesNotStart()
+    testAnOptimisticWriteFromBeforeIsNotRolledBack()
     testUrlRootCoversPathsBelowAndQueryStrings()
     testQueryFetchesOnMissThenServesFromCache()
     testQueryStaleServesCachedThenRefetches()

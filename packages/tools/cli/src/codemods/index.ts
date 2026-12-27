@@ -93,13 +93,18 @@ function isProjectWide(c: AnyCodemod): c is ProjectCodemod {
   return 'transformProject' in c
 }
 
-const isWanted = (codemods: readonly AnyCodemod[]) => (path: string): boolean => codemods.some((c) => c.matches(path))
+export type IsDue = (codemod: AnyCodemod, path: string) => boolean
+
+const isWanted =
+  (codemods: readonly AnyCodemod[], isDue: IsDue = () => true) =>
+  (path: string): boolean =>
+    codemods.some((c) => c.matches(path) && isDue(c, path))
 
 /**
  * The files `codemods` would read, but for where they are: build output by its
  * folder name, and files git tracks but ignores. A folder ends with `/`.
  */
-export const unreadCode = (workspace: Workspace, codemods: readonly AnyCodemod[]): string[] => workspace.skipped(isWanted(codemods))
+export const unreadCode = (workspace: Workspace, codemods: readonly AnyCodemod[], isDue?: IsDue): string[] => workspace.skipped(isWanted(codemods, isDue))
 
 export interface CodemodResult {
   id: string
@@ -111,21 +116,31 @@ export interface CodemodResult {
   note?: string
 }
 
+export interface RunOptions {
+  /** Whether the caller writes the new contents: the lines under `byHand` are those of the files the author opens. */
+  isWritten?: boolean | undefined
+  workspace?: Workspace
+  /** The upgrade that runs them, as a command to copy. */
+  command?: string
+  /** Which codemods the code of a file still needs, when packages on several versions are migrated together. */
+  isDue?: IsDue
+}
+
 /**
  * Run `codemods` over the project at `root`. Pure w.r.t. the filesystem: returns
- * new contents. `isWritten` tells whether the caller writes them, so the lines
- * under `byHand` are those of the files the author opens.
+ * new contents.
  *
  * A package below `root` has versions of its own and is left out: its code changes together with them, by a run in its
  * folder.
  */
-export function runCodemods(root: string, codemods: readonly AnyCodemod[], isWritten = false, workspace: Workspace = readWorkspace(root), command = upgradeCommand({ target: newestChange() })): CodemodResult[] {
+export function runCodemods(root: string, codemods: readonly AnyCodemod[], options: RunOptions = {}): CodemodResult[] {
+  const { isWritten = false, workspace = readWorkspace(root), command = upgradeCommand({ target: newestChange() }), isDue = () => true } = options
   const paths = workspace.own.filter(isWanted(codemods))
   const onDisk = (path: string): string => readFileSync(join(root, path), 'utf-8')
   const current = new Map<string, string>()
   const seen: { result: CodemodResult; sources: ReadonlyMap<string, string> }[] = []
   for (const cm of codemods) {
-    const files = paths.filter((path) => cm.matches(path)).map((path) => ({ path, source: current.get(path) ?? onDisk(path) }))
+    const files = paths.filter((path) => cm.matches(path) && isDue(cm, path)).map((path) => ({ path, source: current.get(path) ?? onDisk(path) }))
     const found = isProjectWide(cm) ? wholeProject(cm, root, files, command) : eachFile(cm, files)
     for (const f of found.files) current.set(f.path, f.next)
     const hasFound = found.files.length + found.byHand.length > 0

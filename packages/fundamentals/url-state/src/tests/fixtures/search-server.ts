@@ -14,7 +14,7 @@ const routes: RouteRecord[] = Object.entries(searches).flatMap(([name, schema]) 
     loader: async ({ search }: { search: unknown }) => JSON.stringify(search),
     component: () => h('p', null, useLoaderData<string>()),
   } as unknown as RouteRecord,
-  { path: `/${name}/cells`, component: () => h('p', null, JSON.stringify({ filter: useUrlState(schema).filter() })) },
+  { path: `/${name}/cells`, component: () => h('p', null, JSON.stringify({ filter: useUrlState(defineSearch(schema)).filter() })) },
 ])
 
 const server = createServer((req, res) => {

@@ -636,14 +636,31 @@ By default the target is the **highest** `@pyreon/*` version already present (al
 
 Each dependency keeps the form it has: `0.59.1` becomes `0.60.0`, `^0.59.1` becomes `^0.60.0`, and `~0.59.1` becomes `~0.60.0`. Any other range becomes `^0.60.0`. With `--exact` every one becomes `0.60.0`.
 
-**In a workspace** the command works on one package: the versions in the `package.json` of the folder you run it in, and the code that belongs to it. Packages below that folder (a `package.json` with a name or dependencies) are left alone. The report names those that need a run of their own, with the command: `not raised` when their versions are below the target, `not read` when they use `@pyreon/*` without a version to start from, as with a `catalog:` (`notRaised` and `noVersion` in `--json`). For a `catalog:`, write the version you have now into the `package.json` of the package, run the command there, put `catalog:` back, and raise the catalog. When no `@pyreon/*` dependency of the folder has a version to start from, nothing is changed.
+**In a workspace** the command works on one package: the versions in the `package.json` of the folder you run it in, and the code that belongs to it. Packages below that folder (a `package.json` with a name or dependencies) are left alone. The report names those that need a run of their own, with the command: `not raised` when their versions are below the target, `not read` when they use `@pyreon/*` without a version to start from (`notRaised` and `noVersion` in `--json`). When no `@pyreon/*` dependency of the folder has a version to start from, nothing is changed.
 
-A range is read as npm reads it: `^0.59` and `0.59.x` start at 0.59.0. For `latest` and `*` the installed version counts. Such a range stays in `package.json`, and the report names the packages your package manager has to update (`toUpdate` in `--json`). A dependency whose range names no version, such as a `catalog:` or a `file:`, is named under "not compared" (`notCompared`).
+**In a workspace with a version catalog** run it in the root, once: it raises the catalog and migrates the code of every package in the same run.
+
+```text
+  packages: this run takes the 12 packages of the workspace that use @pyreon/* to 0.60.0. The codemods start from 0.59.1 in all of them.
+
+  pyreon upgrade → align 2 package(s) to 0.60.0
+
+    pnpm-workspace.yaml, catalog
+      @pyreon/core    ^0.59.1 → ^0.60.0
+      @pyreon/router  ^0.59.1 → ^0.60.0
+```
+
+- It reads the catalogs of Bun (`catalog` and `catalogs` in the root `package.json`, also under `workspaces`) and of pnpm (`catalog` and `catalogs` in `pnpm-workspace.yaml`). Of the named ones it raises those that a package uses.
+- A package that has versions of its own is raised with the others. When packages come from different versions, the report says which version the codemods start from in each (`packages` in `--json`), and each entry of `changes` has the `file` it is in.
+- In `pnpm-workspace.yaml` only the versions change; comments and quotes stay. It is read line by line, so a catalog written in another way (`catalog: { … }`, an anchor) ends the command with the line, before anything is changed.
+- In the folder of one package whose versions are in the catalog, the command changes nothing and prints the one to run in the root.
+
+A range is read as npm reads it: `^0.59` and `0.59.x` start at 0.59.0. For `latest` and `*` the installed version counts. Such a range stays in `package.json`, and the report names the packages your package manager has to update (`toUpdate` in `--json`). A dependency whose range names no version, such as a `file:` or a `catalog:` entry that no catalog has, is named under "not compared" (`notCompared`).
 
 | Exit code | Meaning |
 | --- | --- |
 | 0 | Done. |
-| 1 | Not finished: there was nothing to start from, a file could not be written, a codemod could not work here, or packages below this folder still need a run (`notRaised`). |
+| 1 | Not finished: there was nothing to start from, a file could not be written, a codemod could not work here, the versions are in a catalog of the folder above, or packages below this folder still need a run (`notRaised`). |
 | 2 | Done, and the codemods left places to you (`byHand`). When packages below still need a run, the code is 1, and the places are listed all the same. |
 
 After `--write`, run `npm update`, or `bun install`, `pnpm install` or `yarn install`. With npm, `npm install` can stop with `ERESOLVE` here, because the packages in your lockfile still ask for each other in the old version. `npm update` also raises your other packages, within the ranges in your `package.json`.

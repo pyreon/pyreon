@@ -15,11 +15,14 @@
 
 import {
   swiftStr,
+  type AstNode,
   type CallRecognizer,
   type CompilerPlugin,
   type DeclEmitter,
   type ExtDecl,
+  type ExtItemSpec,
   type MemberCallLowering,
+  type ModuleParseContext,
   type TypeIR,
 } from '@pyreon/native-compiler/plugin-api'
 
@@ -252,7 +255,7 @@ const recognizeUrlState: CallRecognizer = (_call, ctx) => {
     // Dropping the declaration silently left every later reference pointing at a binding that no longer existed, so
     // both targets failed to compile with nothing naming the cause.
     ctx.report(
-      `const ${name} = useUrlState(…) needs a statically-known key: an inline string, or a module-scope \`const\` holding one. The key is BAKED into the native emit (there is no runtime key lookup in the lowered value), so a computed or imported key cannot be resolved at build time. Move the key into a module-scope const in this file, or keep the call behind a \`<Web>\` escape hatch. The forms that make several cells at once (\`useUrlState(search)\` with a schema, \`useUrlState({ page: 1 })\` with defaults) are not lowered: give each parameter its own call, \`const page = useUrlState('page', 1)\`.`,
+      `const ${name} = useUrlState(…) needs a statically-known key: an inline string, or a module-scope \`const\` holding one. The key is BAKED into the native emit (there is no runtime key lookup in the lowered value), so a computed or imported key cannot be resolved at build time. Move the key into a module-scope const in this file, or keep the call behind a \`<Web>\` escape hatch. The forms that make several cells at once (\`useUrlState(search)\` with what \`defineSearch\` made, \`useUrlState({ page: 1 })\` with defaults) are not lowered: give each parameter its own call, \`const page = useUrlState('page', 1)\`.`,
     )
     return null
   }
@@ -340,6 +343,19 @@ const reportUpdate: MemberCallLowering['swift'] = (call, ctx) => {
   return undefined
 }
 
+const NO_SEARCH = 'it says what the address may hold, and that does not run on iOS/Android. Give each parameter its own call there: `useUrlState(\'page\', 1)`.'
+
+/** `const search = defineSearch(…)` of this package: left out, as the one of the router is. `useUrlState(search)` says what to write. */
+const recognizeSearch = (node: AstNode, ctx: ModuleParseContext): ExtItemSpec | undefined => {
+  const declaration: AnyNode = node.type === 'ExportNamedDeclaration' ? node.declaration : node
+  const [own, ...others]: AnyNode[] = declaration?.type === 'VariableDeclaration' ? declaration.declarations : []
+  const callee = own?.init?.type === 'CallExpression' ? own.init.callee : undefined
+  if (others.length > 0 || own?.id.type !== 'Identifier' || callee?.type !== 'Identifier') return undefined
+  const from = ctx.binding(callee.name)
+
+  return from?.kind === 'import' && from.module === URL_STATE_PLUGIN_NAME && from.name === 'defineSearch' ? { type: 'search', name: own.id.name, noValue: NO_SEARCH } : undefined
+}
+
 /**
  * The `@pyreon/url-state` native plugin. Shipped by `@pyreon/url-state` itself and discovered from its manifest
  * (`pyreon.native.plugin`) when a source file imports the package.
@@ -349,6 +365,8 @@ export const urlStatePlugin: CompilerPlugin = Object.freeze({
   apiVersion: 2,
   modules: Object.freeze([URL_STATE_PLUGIN_NAME]),
   calls: Object.freeze({ useUrlState: recognizeUrlState }),
+  topLevel: recognizeSearch,
+  items: Object.freeze({ search: { swift: () => [], kotlin: () => [] } }),
   memberCalls: Object.freeze({ reset: clearCall, remove: clearCall, update: { swift: reportUpdate, kotlin: reportUpdate } }),
   decls: Object.freeze({ [DECL_TYPE]: urlStateDecl }),
 })

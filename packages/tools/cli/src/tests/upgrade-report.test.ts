@@ -105,7 +105,7 @@ describe('byHand: a place left to the author', () => {
     expect(selected.map((c) => c.id)).toEqual(['rename-old', 'a-typed'])
     // It read the line as 3, below the line that `rename-old` adds.
     expect(runCodemods(root, selected)[1]!.byHand).toEqual([{ path: 'src/a.ts', line: 2, message: 'after' }])
-    expect(runCodemods(root, selected, true)[1]!.byHand).toEqual([{ path: 'src/a.ts', line: 3, message: 'after' }])
+    expect(runCodemods(root, selected, { isWritten: true })[1]!.byHand).toEqual([{ path: 'src/a.ts', line: 3, message: 'after' }])
   })
 
   it('a codemod for the whole project that fails stops the upgrade: with raised versions it would never run again', () => {

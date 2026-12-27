@@ -309,6 +309,7 @@ import {
   unnarrowableWarning,
   type Narrowing,
 } from './optional-narrowing'
+import { hiddenNames } from './hidden-names'
 import {
   blockBodiedRenderCallbackWarning,
   isRenderArrow,
@@ -505,6 +506,8 @@ let _synthExprStructKeys: Map<string, string> = new Map()
 // object-literal case (which doesn't receive it as a param) so a
 // non-literal field (`{ id: count() }`) can have its type inferred for
 // data-class synthesis. Set per `emitKotlinComponent`; empty otherwise.
+/** The names of this file that mean more than one thing (hidden-names.ts). */
+let _hiddenNamesKt: ReadonlySet<string> = new Set()
 let _kotlinExprInferCtx: ReturnType<typeof buildInferenceCtx> = buildInferenceCtx([])
 /** Mirror of emit-swift's `_componentNames`. See that file for rationale. */
 let _componentNames: Set<string> = new Set()
@@ -942,6 +945,7 @@ function kotlinIntoEnumFallback(expected: TypeIR, name: string, value: ExprIR, i
   if (value.kind !== 'logical' || value.op !== '??' || spellsEnumCase(value.right, name, _kotlinExprInferCtx)) return undefined
   if (unwrapOptionalType(inferType(value.right, _kotlinExprInferCtx)).kind !== 'string') return undefined
   if (namedEnum(inferType(value.left, _kotlinExprInferCtx), _enumTypingKotlin) !== name) return undefined
+  if (coalesceNeverFires(value.left, _kotlinExprInferCtx, _hiddenNamesKt) !== null) return emitKotlinExpr(value, indent)
   const left = withExpectedTypeKotlin(expected, () => emitKotlinExpr(value.left, indent))
 
   return `(${kotlinElvisOperand(left, 'left')} ?: ${kotlinElvisOperand(emitKotlinAgainst(unwrapOptionalType(expected), value.right, indent), 'right')})`
@@ -977,7 +981,12 @@ function kotlinIntoEnum(expected: TypeIR | undefined, value: ExprIR, indent: num
 /** Mirror of emit-swift's `swiftEnumRaw`: an enum where a String is read is its raw value, `.rawValue` (enum-string.ts). */
 function kotlinEnumRaw(sub: ExprIR, emitted: string): string | undefined {
   const fallback = enumWithStringFallback(sub, enumTypeOfExpr)
-  if (fallback !== undefined) return `(${enumRawValue(emitKotlinExpr(fallback.left, 0), true)} ?: ${kotlinStr(fallback.text)})`
+  if (fallback !== undefined) {
+    const sure = coalesceNeverFires(fallback.left, _kotlinExprInferCtx, _hiddenNamesKt)
+    if (sure !== null) return enumRawValue(emitKotlinExpr(sure, 0), false)
+
+    return `(${enumRawValue(emitKotlinExpr(fallback.left, 0), true)} ?: ${kotlinStr(fallback.text)})`
+  }
   if (enumTypeOfExpr(sub) === undefined) {
     const branches = enumBranchesAsString(sub, enumTypeOfExpr)
     return branches === undefined ? undefined : emitKotlinExpr(branches, 0)
@@ -1473,6 +1482,12 @@ export function emitKotlin(
   _moduleStateNamesKt = new Set(moduleState.map((d) => (d as { name: string }).name))
   _moduleStateShadowKt = new Set()
   _moduleStateAllKt = moduleState
+  _hiddenNamesKt = hiddenNames({
+    components,
+    helperFns,
+    moduleItems,
+    moduleDecls: [...moduleState, ...moduleDecls, ...(crossFile?.moduleDecls ?? [])],
+  })
   _effectFileKt = { stateOwner: moduleStateClassName(), state: moduleState, functions: helperFns, items: moduleItems, imported: crossFile?.homes ?? new Map() }
   // Per-FILE hook-binding-name sets. They are populated by the pre-pass
   // below (which walks EVERY component at once), so they are file-scoped,
@@ -6345,9 +6360,8 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
         // `x ?? null` (the web's undefined → null) is just `x` natively: one nullable stands for both, and kotlinc
         // flags `x ?: null` ("right operand of elvis operator is useless if it is null").
         if (e.right.kind === 'literal' && e.right.value === null) return emitKotlinExpr(e.left, indent)
-        // `subject?.items ?? []` in a branch that narrowed `subject`, `items` non-optional: the fallback never fires
-        // (kotlinc: "elvis operator always returns the left operand of non-nullable type").
-        const sure = coalesceNeverFires(e.left, _kotlinExprInferCtx)
+        // A left side that is never absent: the fallback never fires.
+        const sure = coalesceNeverFires(e.left, _kotlinExprInferCtx, _hiddenNamesKt)
         if (sure !== null) return `(${emitKotlinExpr(sure, indent)})`
         // Mirror of the Swift branch: an enum-typed optional's DEFAULT is
         // written as the literal the union declares, and Kotlin rejects the
@@ -12203,6 +12217,7 @@ function emitKotlinArrowBody(e: Extract<ExprIR, { kind: 'arrow' }>, indent: numb
  */
 function resetKotlinEmitState(): void {
   _judged = false
+  _hiddenNamesKt = new Set()
   _kotlinVarNames = new Set()
   _enumNames = new Set()
   _enumCasesKotlin = new Map()
