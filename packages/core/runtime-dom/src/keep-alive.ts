@@ -2,6 +2,7 @@ import type { Props, VNodeChild } from '@pyreon/core'
 import { createRef, h, nativeCompat, onMount } from '@pyreon/core'
 import { effect, runUntracked } from '@pyreon/reactivity'
 import { mountOwned } from './mount'
+import { runMount } from './on-mount'
 
 export interface KeepAliveProps extends Props {
   /**
@@ -59,10 +60,12 @@ function KeepAlive(props: KeepAliveProps): VNodeChild {
         // disposes the children's inner effects (collected as inner effects of
         // this run), and the `if (!childMounted)` guard skips re-mount, leaving
         // the children permanently un-reactive while still rendered.
-        childCleanup = runUntracked(() => mountOwned(props.children ?? null, container, null))
-        childMounted = true
-        // Unmounted while they were built: nobody else will end them.
-        if (gone) childCleanup()
+        runMount(container, runUntracked, () => {
+          childCleanup = mountOwned(props.children ?? null, container, null)
+          childMounted = true
+          // Unmounted while they were built: nobody else will end them.
+          if (gone) childCleanup()
+        })
       }
 
       // Show/hide without unmounting — state is fully preserved

@@ -125,8 +125,8 @@ When `mount` is called, the following lifecycle occurs:
 4. **DOM elements created** -- `document.createElement` for element VNodes (or `cloneNode` for template-optimized elements).
 5. **Props applied** -- Event listeners registered, reactive effects created for dynamic attributes.
 6. **Children mounted** -- Recursive depth-first mount of child VNodes.
-7. **Refs populated** -- `ref.current` is set after the element is inserted into the DOM.
-8. **onMount hooks fired** -- Cleanup functions returned from `onMount` callbacks are tracked.
+7. **Refs set** -- `ref.current` is the element. It may not be in the document yet.
+8. **onMount hooks run** -- `onMount` runs when the new content is in the page: first all its components are set up, then it is inserted, then the hooks run, children before their parents. A function that a hook returns runs at the unmount.
 9. **DevTools registration** -- Component entries registered for the Pyreon DevTools panel.
 
 ### How mountChild Works

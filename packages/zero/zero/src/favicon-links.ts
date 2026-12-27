@@ -2,7 +2,7 @@ import { getActiveRouter } from '@pyreon/router'
 import { actionBase } from './action-wire'
 import type { FaviconPluginConfig } from './favicon'
 import { joinBase } from './join-base'
-import { currentTheme } from './color-mode-state'
+import { mediaFor } from './color-mode-state'
 
 /** A `<link>` for a favicon or the web manifest. */
 interface FaviconLink {
@@ -12,14 +12,6 @@ interface FaviconLink {
   href: string
   'data-favicon-theme'?: string
   media?: string
-}
-
-/** The `media` of the icon for `mode`: the visitor's choice of theme decides, and without one the system does. */
-function mediaFor(mode: 'light' | 'dark'): string {
-  const chosen = currentTheme()
-  if (chosen === 'system') return `(prefers-color-scheme: ${mode})`
-
-  return chosen === mode ? 'all' : 'not all'
 }
 
 /**

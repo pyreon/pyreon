@@ -285,11 +285,11 @@ describe.each(['compiled', 'h()'] as const)('a page unmounted by the content tha
     expectEnded(run(page))
   })
 
-  // Known gap (0.61): the old content is ended by the update and once more by the unmount in its own `onUnmount`.
-  it.fails.each(Object.entries({
+  // The update ends the old content, and the unmount in its own `onUnmount` comes in the middle of that.
+  it.each(Object.entries({
     Show: '<main><Show when={() => !on()} fallback={<b>off</b>}><Bye /></Show></main>',
     'a <For>': '<main><For each={() => on() ? [2] : [1]} by={(n) => n}>{(n) => n === 1 ? <Bye /> : <b>off</b>}</For></main>',
-  }))('known gap: %s: an onUnmount of the old content that unmounts the page runs once', (_, page) => {
+  }))('%s: an onUnmount of the old content that unmounts the page runs once', (_, page) => {
     expect(run(page).log).toEqual(['setup', 'unmount'])
   })
 })

@@ -21,6 +21,8 @@ function setup() {
     register: () => {},
     pending: () => pending(),
     fallback: () => 'loading',
+    hold: () => false,
+    hide() {},
   }
   const host = document.createElement('div')
   const start = document.createComment('suspense')
