@@ -54,13 +54,28 @@ function saidUsers(plugins: readonly PluginLike[]): { users: boolean | undefined
   return own === undefined ? { users: zeros, plugin: zero ? 'zero()' : 'pyreon()' } : { users: own, plugin: 'pyreon()' }
 }
 
+/** A production build of an app: not of a server or a library, not one that is watched, and no Storybook. */
+function buildsAnApp({ command, build, plugins }: ResolvedConfig): boolean {
+  return command === 'build' && !build.ssr && !build.lib && !build.watch && !plugins.some(({ name }) => name.startsWith('storybook:'))
+}
+
+/** Why code that nobody can see here may call Pyreon in this environment. */
+function openTo({ build }: ResolvedConfig['environments'][string], shared: boolean): string[] {
+  const open: string[] = []
+  if (shared) open.push('a module federation shares Pyreon with other builds, or does not say what it shares')
+  // It may leave Pyreon itself to the browser, a copy that knows nothing of the flag.
+  if (build.rolldownOptions.external !== undefined) open.push('`build.rolldownOptions.external` leaves modules to the browser')
+
+  return open
+}
+
 /**
  * Writes the flag into the browser builds of a resolved config, as the app says
  * (`users`), or as its files do. Returns what it wrote, nothing when the name stays.
  */
 export function defineUsers(config: ResolvedConfig): Record<string, string> {
-  const { command, build, plugins } = config
-  if (command !== 'build' || build.ssr || build.lib || build.watch || plugins.some(({ name }) => name.startsWith('storybook:'))) return {}
+  if (!buildsAnApp(config)) return {}
+  const { plugins } = config
   const told: Record<string, string> = {}
   const said = saidUsers(plugins)
   const shared = sharesPyreon(plugins)
@@ -70,10 +85,7 @@ export function defineUsers(config: ResolvedConfig): Record<string, string> {
   for (const environment of Object.values(config.environments)) {
     if (environment.consumer !== 'client') continue
     const given: unknown = environment.define?.[USERS_FLAG]
-    const open: string[] = []
-    if (shared) open.push('a module federation shares Pyreon with other builds, or does not say what it shares')
-    // It may leave Pyreon itself to the browser, a copy that knows nothing of the flag.
-    if (environment.build.rolldownOptions.external !== undefined) open.push('`build.rolldownOptions.external` leaves modules to the browser')
+    const open = openTo(environment, shared)
     let has = said.users
     if (has === undefined && given !== undefined && (open.length === 0 || String(given) !== 'false')) has = String(given) !== 'false'
     if (has === undefined) {
