@@ -1,7 +1,7 @@
 ---
 title: "Pyreon 0.61: the page does what your code says"
 description: "Pyreon 0.61 has almost no new names. A button calls the handler it has now, hydration corrects only what differs, a table leaves the field you type in alone, and a route shows what its loader did. What changed, and how to upgrade."
-date: 2026-12-28
+date: 2026-12-27
 slug: pyreon-0-61
 tags: [javascript, webdev, typescript, release]
 cover: /blog/covers/pyreon-0-61.png
