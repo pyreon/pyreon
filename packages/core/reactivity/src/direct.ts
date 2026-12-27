@@ -1,4 +1,4 @@
-import { _dropRunner, type QueuedEffect } from './batch'
+import { _b, _dropRunner, type QueuedEffect } from './batch'
 import { _rdDirect } from './reactive-devtools'
 import { _boundListener } from './scope'
 
@@ -64,6 +64,9 @@ export function _directFn(this: DirectHost, updater: () => void, isBinding?: tru
   }
 }
 
+/** A run is called only to say where it belongs (`_placeOf`). That is no run. */
+const isAsked = (): boolean => _b.f === 3
+
 /**
  * What `direct()` stores for `updater`, so what a flush queues for it: always the same
  * function for the same updater. A text slot owns its content under this one.
@@ -74,5 +77,5 @@ export function _directFn(this: DirectHost, updater: () => void, isBinding?: tru
 export function _directRunner(updater: () => void): () => void {
   const bound = _boundListener(updater)
 
-  return process.env.NODE_ENV !== 'production' ? _rdDirect(bound) : bound
+  return process.env.NODE_ENV !== 'production' ? _rdDirect(bound, isAsked) : bound
 }
