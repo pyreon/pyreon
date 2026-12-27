@@ -133,7 +133,9 @@ function warnOutsideSetup(hookName: string): void {
 }
 
 /**
- * Register a callback to run after the component is mounted to the DOM.
+ * Register a callback that runs once, only in the browser.
+ * `onMount` runs when the new content is in the page: first all its components are set up, then it is inserted, then the
+ * hooks run, children before their parents.
  * Optionally return a cleanup function — it will run on unmount.
  */
 export function onMount(fn: () => CleanupFn | void | undefined) {
