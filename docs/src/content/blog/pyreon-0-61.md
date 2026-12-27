@@ -193,6 +193,8 @@ npx @pyreon/cli@latest upgrade --to 0.61.1 --exact --write  # does it
 npm update                                                  # or bun install, pnpm install, yarn install
 ```
 
+Already on 0.61.0? Take 0.61.1 too. In 0.61.0, a `<For each={state.items}>` in Solid mode kept the old rows when `setState` put another list in their place.
+
 The [upgrade guide](https://pyreon.dev/docs/upgrading-to-v1#upgrading-from-060-to-061) names every change that needs you. The ones most apps should look at:
 
 1. **Props that move now.** If you kept a first value on purpose, read the prop into a `let`.
