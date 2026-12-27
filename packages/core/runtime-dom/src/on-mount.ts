@@ -9,7 +9,7 @@
  * What this module holds is a pointer to the open list, restored in a `finally`: a mount that throws leaves nothing
  * behind, its list is garbage. A component that is removed while its hooks wait clears its own entry.
  */
-import type { LifecycleHooks } from '@pyreon/core'
+import { type LifecycleHooks, SuspenseBoundaryContext, useContext } from '@pyreon/core'
 import { type EffectScope, runWithContextOwner } from '@pyreon/reactivity'
 import { _captureOwners, _devOwner, _leaveOwnerFrame, _of, _openOwnerFrame, _swapPendingOwner } from '@pyreon/reactivity/internal'
 import { guardHook } from './teardown'
@@ -96,8 +96,8 @@ export function enqueue(m: Mounted): void {
   const owners = runWithContextOwner(m.s, _captureOwners)
   const run = (): void =>
     owners(() => {
-      // Removed while it waited.
-      if (!m.f) return
+      // Removed while it waited. Or a `<Suspense>` keeps it off-screen, so it is not on the page yet.
+      if (!m.f || useContext(SuspenseBoundaryContext)?.hold(() => later(run))) return
       for (const fn of m.f) {
         const hook = (): void => {
           // An earlier hook removed the component.

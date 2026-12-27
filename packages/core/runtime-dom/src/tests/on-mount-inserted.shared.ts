@@ -119,6 +119,58 @@ export function onMountInsertedCases(options: { layout: boolean }): void {
     })
   })
 
+  describe('<Suspense>', () => {
+    it('hooks of the content wait until the content is shown, and run once', async () => {
+      const page = shapes.createLazyPage()
+      const root = host()
+      show(page.App, null, root)
+      expect(root.textContent).toBe('Loading')
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(seen).toEqual([])
+      page.load()
+      await vi.waitFor(() => expect(root.querySelectorAll('input')).toHaveLength(2))
+      expectInserted('sibling', 'a')
+    })
+
+    it('content that is shown, hidden for another load and shown again runs its hooks once', async () => {
+      const page = shapes.createSecondLoad()
+      const on = signal(false)
+      const root = host()
+      show(page.App, { on }, root)
+      expectInserted('sibling')
+      on.set(true)
+      expect(root.textContent).toBe('Loading')
+      page.load()
+      await vi.waitFor(() => expect(root.querySelectorAll('input')).toHaveLength(2))
+      expectInserted('sibling', 'a')
+    })
+
+    for (const isChartFirst of [false, true]) {
+      it(`a new part that loads something keeps the focus its hook set, the load ${isChartFirst ? 'before' : 'after'} it`, async () => {
+        const page = shapes.createNewPart()
+        const on = signal(false)
+        const root = host()
+        show(page.App, { on, isChartFirst }, root)
+        on.set(true)
+        expect(root.textContent).toBe('Loading')
+        expect(seen).toEqual([])
+        page.load()
+        await vi.waitFor(() => expect(root.textContent).toBe('Chart'))
+        expectInserted('field')
+        expect(document.activeElement).toBe(root.querySelector('input'))
+      })
+    }
+
+    it('content that is removed while it waits never runs its hooks', async () => {
+      const page = shapes.createLazyPage()
+      const dispose = show(page.App)
+      dispose()
+      page.load()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(seen).toEqual([])
+    })
+  })
+
   describe('order', () => {
     it('every setup, then every hook: children before parents, siblings in document order', () => {
       show(shapes.Family)

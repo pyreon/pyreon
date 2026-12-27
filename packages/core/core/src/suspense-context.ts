@@ -33,6 +33,13 @@ export interface SuspenseBoundary {
   register(settled: Promise<unknown>, scope?: EffectScope | null): (() => void) | undefined
   readonly pending: () => number
   readonly fallback: () => VNodeChild
+  /**
+   * `onMount` hooks of the content wait until it is on the page to stay. While something in this boundary, or in one
+   * around it, loads, `run` is kept and the answer is `true`; it runs when the content is shown.
+   */
+  hold(run: () => void): boolean
+  /** The content leaves the page (`true`), or it is there and nothing loads (`false`): what was kept runs. */
+  hide(hidden: boolean): void
 }
 
 export const SuspenseBoundaryContext = /* @__PURE__ */ createContext<SuspenseBoundary | null>(null)

@@ -2604,7 +2604,7 @@ function hydrateComponent(
         const boundary = useContext(SuspenseBoundaryContext)
         const detach =
           boundary !== null
-            ? suspenseAttach!(boundary, boundaryStart, boundaryEnd, mountChild)
+            ? suspenseAttach!(boundary, boundaryStart, boundaryEnd, mountChild, runMount)
             : (endContent: Cleanup) => {
                 endContent()
                 boundaryStart.remove()

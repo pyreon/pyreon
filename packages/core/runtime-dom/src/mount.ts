@@ -853,7 +853,7 @@ function mountComponent(
     if (boundaryEnd !== null) {
       const boundary = useContext(SuspenseBoundaryContext)
       if (boundary !== null) {
-        const detach = suspenseAttach!(boundary, boundaryStart!, boundaryEnd, mountChild)
+        const detach = suspenseAttach!(boundary, boundaryStart!, boundaryEnd, mountChild, runMount)
         const inner = subtreeCleanup
         subtreeCleanup = () => detach(inner)
       }
