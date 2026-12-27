@@ -15,6 +15,7 @@ import {
 } from '@pyreon/reactivity/internal'
 import { _at, _call, _inParent, warnPlaced } from './child-ns'
 import { _take } from './late'
+import { runMount } from './on-mount'
 
 type MountFn = (child: VNodeChild, parent: Node, anchor: Node | null) => Cleanup
 
@@ -210,7 +211,7 @@ export function mountReactive(
   accessor: (() => VNodeChild) | null,
   parent: Node,
   anchor: Node | null,
-  mount: (child: VNodeChild, p: Node, a: Node | null) => Cleanup,
+  mount: MountFn,
   first?: FirstRun<VNodeChild>,
 ): Cleanup {
   if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('runtime.mountReactive')
@@ -325,11 +326,11 @@ export function mountReactive(
       // Content that writes what the accessor reads (an ErrorBoundary that
       // catches its child's throw) asks for the NEXT run: a run is never
       // entered inside itself, so nothing can have mounted meanwhile.
-      currentCleanup = _inParent(into, runUntracked, () =>
-        runWithContextOwner(ownerAtSetup, () => mount(value, liveParent, marker)),
-      )
-      // Unmounted while it was built: nobody else will end it (`_cond` does the same).
-      if (!accessor) currentCleanup()
+      runMount(liveParent, _inParent, into, runUntracked, () => {
+        currentCleanup = runWithContextOwner(ownerAtSetup, () => mount(value, liveParent, marker))
+        // Unmounted while it was built: nobody else will end it (`_cond` does the same).
+        if (!accessor) currentCleanup()
+      })
     }
   })
   // Dev: name this boundary's graph node; its creation site is this file.
@@ -1395,9 +1396,10 @@ export function mountFor<T>(
     // signal re-runs For, runCleanup() disposes ALL inner effects, and the
     // incremental update skips re-mount on key match — leaving the subtree's
     // inner effects gone forever. Locked by fanout-repro.test.tsx.
+    // One operation for the run: the rows' `onMount` hooks run when all rows are in.
     // What a row callback builds goes into the list's parent: said once for all rows.
-    try {
-      _inParent(into && liveParent, runUntracked, () => {
+    runMount(liveParent, _inParent, into && liveParent, runUntracked, () => {
+      try {
         // Hydration adoption — first run only (one-shot). On a 1:1 key match the
         // SSR rows are adopted in place; any mismatch clears the SSR block and
         // falls through to the normal dispatch (fresh render / fast clear) — the
@@ -1437,11 +1439,11 @@ export function mountFor<T>(
           else handleIncrementalUpdate(items, n, newKeys, liveParent)
         }
         startOver = false
-      })
-    } finally {
-      // Unmounted while a row was built: nobody else will end the rows since.
-      if (!source) end()
-    }
+      } finally {
+        // Unmounted while a row was built: nobody else will end the rows since.
+        if (!source) end()
+      }
+    })
   })
   // Dev: name this boundary's graph node; its creation site is this file.
   if (process.env.NODE_ENV !== 'production') {

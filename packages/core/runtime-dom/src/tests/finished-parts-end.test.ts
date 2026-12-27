@@ -112,11 +112,13 @@ for (const path of ['compiled', 'h()'] as const) {
         const before = document.body.childNodes.length
         const end = mount(Core.h(w.App, null), el)
         expect(el.textContent).toBe('failed')
-        expect(w.log).toEqual(['setup', 'unmount'])
+        // `<KeepAlive>` builds its content in `onMount`, and a page that throws while it is built has none.
+        const log = name === 'KeepAlive' ? [] : ['setup', 'unmount']
+        expect(w.log).toEqual(log)
         expect(readers(w.text)).toBe(0)
         expect(document.body.childNodes.length).toBe(before)
         end()
-        expect(w.log).toEqual(['setup', 'unmount'])
+        expect(w.log).toEqual(log)
       })
 
       it(`${name}: without a throw it lives until the page goes`, () => {

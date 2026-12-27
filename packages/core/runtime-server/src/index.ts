@@ -3302,6 +3302,8 @@ const IN_BOUNDARY: SuspenseBoundary = {
   register() {},
   pending: () => 0,
   fallback: () => null,
+  hold: () => false,
+  hide() {},
 }
 
 /** Stream what stands in a `<Suspense>`, with the context that the string renderer gets by running the component. */

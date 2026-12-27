@@ -2734,7 +2734,7 @@ You rarely need it. In Pyreon, `props.onSave` and a signal always give the curre
 
 ### useIsomorphicLayoutEffect
 
-Another name for [`onMount`](/docs/core#onmount), for code that comes from React. To measure an element, wait one microtask, [as in `onMount`](/docs/core#focus-and-measure):
+Another name for [`onMount`](/docs/core#onmount), for code that comes from React. You can measure an element in it, [as in `onMount`](/docs/core#focus-and-measure):
 
 ```tsx
 import { elementRef } from '@pyreon/core'
@@ -2746,7 +2746,7 @@ function Measured() {
   const width = signal(0)
 
   useIsomorphicLayoutEffect(() => {
-    queueMicrotask(() => width.set(box()?.getBoundingClientRect().width ?? 0))
+    width.set(box()?.getBoundingClientRect().width ?? 0)
   })
 
   return <div ref={box}>{width()} px wide at the start</div>

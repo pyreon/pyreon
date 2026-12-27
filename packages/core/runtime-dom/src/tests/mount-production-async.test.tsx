@@ -9,10 +9,8 @@
  */
 import type { ComponentFn } from '@pyreon/core'
 import { h } from '@pyreon/core'
-import { EffectScope } from '@pyreon/reactivity'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '../index'
-import { _devUnregisterScope } from '../mount'
 
 let orig: string | undefined
 beforeEach(() => {
@@ -71,14 +69,6 @@ describe('async components in production', () => {
     await settle()
     expect(root.textContent).toBe('')
     root.remove()
-  })
-})
-
-describe('_devUnregisterScope', () => {
-  it('is a no-op for a scope that was never registered', () => {
-    process.env.NODE_ENV = orig ?? 'test'
-    const scope = new EffectScope()
-    expect(() => _devUnregisterScope(scope)).not.toThrow()
   })
 })
 

@@ -62,7 +62,7 @@ npm create @pyreon/zero@latest my-app
 | `output()`, `@Output()` | a function in the props | `props.onSave?.(value)` |
 | `model()` | a value and a function in the props | `value={name()} onChange={(value) => name.set(value)}` |
 | `viewChild()` | `createRef()` | `ref={field}`, then `field.current` |
-| `afterNextRender`, `ngAfterViewInit` | `onMount` | It runs once, in the browser, when the elements of the component exist. [Focus and measure one microtask later](/docs/core#onmount). |
+| `afterNextRender`, `ngAfterViewInit` | `onMount` | It runs once, in the browser, when the elements of the component are in the page. [Focus and measure there](/docs/core#focus-and-measure). |
 | `ngOnDestroy`, `DestroyRef` | `onUnmount` | Or return a cleanup from `onMount`. |
 | A service, `inject()` | a module that exports signals, or [`@pyreon/store`](/docs/store) | For a value that belongs to one part of the page, use `provide` and `useContext`. |
 

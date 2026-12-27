@@ -315,14 +315,14 @@ describe('an async component that waits longer than what is around it', () => {
     const stop = mount(h('main', null, h(Suspense, { fallback: 'waits' }, h(Page, null), h(Slow, null))), host)
     await settle()
     expect(host.textContent).toBe('waits')
-    // `<Suspense>` holds the content off the page until the slower one is there too.
-    expect(log).toEqual(['mount', 'effect 0'])
+    // `<Suspense>` holds the content off the page until the slower one is there too: `onMount` waits with it.
+    expect(log).toEqual([])
     slow.give('!')
     await settle()
     expect(host.textContent).toBe('page!')
-    expect(log).toEqual(['mount', 'effect 0'])
+    expect(log).toEqual(['mount on page', 'effect 0'])
     stop()
-    expect(log).toEqual(['mount', 'effect 0', ...ENDED])
+    expect(log).toEqual(['mount on page', 'effect 0', ...ENDED])
   })
 })
 
