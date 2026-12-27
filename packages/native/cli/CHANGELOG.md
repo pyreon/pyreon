@@ -1,5 +1,12 @@
 # @pyreon/native-cli
 
+## 0.61.1
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @pyreon/native-compiler@0.61.1
+
 ## 0.61.0
 
 ### Patch Changes

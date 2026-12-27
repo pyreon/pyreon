@@ -12,6 +12,8 @@
  *    store's lifetime. Dynamic key spaces (dictionaries, pagination,
  *    log streams) leaked one signal per key ever accessed.
  */
+import { setFlagsFromString } from 'node:v8'
+import { runInNewContext } from 'node:vm'
 import { describe, expect, it } from 'vitest'
 import { createResource, createStore } from '../index'
 import { _STORE_SIGNAL_CACHE } from '../internal'
@@ -192,5 +194,51 @@ describe('createStore sweep — tier-aware liveness (the inline-slot hole)', () 
     expect(observed).toBe(77)
 
     dispose?.dispose()
+  })
+})
+
+describe('createStore, a list that is replaced 10,000 times', () => {
+  interface Row {
+    id: number
+    name: string
+  }
+  const row = (id: number): Row => ({ id, name: `n${id}` })
+  const later = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
+  setFlagsFromString('--expose-gc')
+  const collect = runInNewContext('gc') as () => void
+  /** What the store keeps for a list, the same for all its proxies. */
+  const partOf = (list: object) => (list as Record<symbol, object>)[_STORE_SIGNAL_CACHE] as object
+
+  it('leaves no list, no row and no proxy behind', async () => {
+    const [state, set] = createStore({ items: [row(0)] })
+    const held = state.items
+    const old: WeakRef<object>[] = []
+    for (let id = 1; id <= 10_000; id++) {
+      set('items', [row(id)])
+      if (id % 1000 === 0) old.push(new WeakRef(state.items), new WeakRef(state.items[0] as Row))
+    }
+    set('items', [row(1), row(2)])
+    await later()
+    collect()
+    expect(old.filter((it) => it.deref())).toEqual([])
+
+    // The first proxy reads the list of now directly, and not through those between.
+    expect(held.map(({ name }) => name)).toEqual(['n1', 'n2'])
+    expect(partOf(held)).toBe(partOf(state.items))
+  })
+
+  it('at a new key each time, neither', async () => {
+    const [state, set] = createStore<{ byId: Record<string, Row[]> }>({ byId: {} })
+    const old: WeakRef<object>[] = []
+    for (let id = 1; id <= 10_000; id++) {
+      set('byId', `k${id}`, [row(id)])
+      old.push(new WeakRef(partOf(state.byId[`k${id}`] as Row[])))
+      set('byId', `k${id}`, undefined)
+    }
+    await later()
+    collect()
+    // Some wait for a list that takes their place.
+    expect(old.filter((it) => it.deref()).length).toBeLessThanOrEqual(64)
+    expect(Object.keys(state.byId)).toEqual([])
   })
 })

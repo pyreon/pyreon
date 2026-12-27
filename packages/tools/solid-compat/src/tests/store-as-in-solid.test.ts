@@ -331,6 +331,7 @@ describe('as in Solid', () => {
  * All for one reason. In Solid an object keeps its proxy for good, and the compiler of Solid keeps
  * every read in JSX live. Here `{row.name}` is read once, so a changed object is a new one to
  * its readers, and so is every object around it: that is how a row of a `<For>` gets the change.
+ * `each={state.items}` is read once too, so what is at a key goes on with the key.
  */
 describe('not as in Solid: an object that changed is a new one', () => {
   const patterns: Record<string, { run: (api: Api) => unknown; solid: unknown; layer: unknown }> = {
@@ -363,17 +364,28 @@ describe('not as in Solid: an object that changed is a new one', () => {
       solid: [0, 1, 'ANN'],
       layer: [0, -1, 'ANN'],
     },
-    'a list that left the store keeps the values it had then': {
+    'a list or an object at a key goes on with the key, and a copy of the list does not': {
       run: (api) => {
         const [state, set] = api.createStore(start())
-        const { items } = state
-        set('items', [...items])
-        set('items', 0, 'name', 'ANN')
+        const { items, user } = state
+        const copy = [...items]
+        set({ items: [{ id: 4, name: 'dan' }], user: { name: 'eva', address: { city: 'Praha' } } })
 
-        return [items[0]?.name, state.items[0]?.name]
+        return [plain(items), user.name, user.address.city, copy.length, copy[0]?.name]
       },
-      solid: ['ANN', 'ANN'],
-      layer: ['ann', 'ANN'],
+      solid: [start().items, 'ann', 'Brno', 3, 'ann'],
+      layer: [[{ id: 4, name: 'dan' }], 'eva', 'Praha', 3, 'ann'],
+    },
+    'an object at two keys has the same values at both, and is not the same object': {
+      run: (api) => {
+        const [state, set] = api.createStore(start())
+        set('picked', state.items[1])
+        set('picked', 'name', 'BOB')
+
+        return [state.items[1]?.name, state.picked === state.items[1]]
+      },
+      solid: ['BOB', true],
+      layer: ['BOB', false],
     },
   }
 
@@ -535,6 +547,7 @@ function twelveSteps(seed: number): void {
   const [theirs, setTheirs] = solid.createStore<any>(structuredClone(data))
   const [ours, setOurs] = layer.createStore<any>(structuredClone(data))
   const list = Array.from({ length: 12 }, () => randomStep(random))
+  const held: Record<string, unknown> = { a: ours.a, list: ours.list, m: ours.m }
   const seen = follow(layer, () => text(ours), () => {
     for (const step of list) {
       // Solid throws for a path through nothing, and may have done a part of the step by then. This layer has not.
@@ -546,12 +559,19 @@ function twelveSteps(seed: number): void {
       }
       step(ours, setOurs, layer)
       expect(text(ours), `seed ${seed}`).toBe(text(theirs))
+      for (const [key, before] of Object.entries(held)) {
+        const now = ours[key]
+        const isObject = typeof now === 'object' && now !== null
+        if (isObject && Array.isArray(now) !== Array.isArray(before)) held[key] = now
+        const place = isObject ? now : Array.isArray(before) ? [] : {}
+        expect(text(held[key]), `seed ${seed}, held at ${key}`).toBe(text(place))
+      }
     }
   })
   expect(seen.at(-1), `seed ${seed}`).toBe(text(ours))
 }
 
-it('300 times twelve random steps leave the state that Solid has, and an effect has seen it', () => {
+it('300 times twelve random steps leave the state that Solid has, an effect has seen it, and what is held has gone with its key', () => {
   for (let seed = 1; seed <= 300; seed++) limited(() => twelveSteps(seed))
 }, 30_000)
 

@@ -1,5 +1,19 @@
 # @pyreon/lathe
 
+## 0.61.1
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @pyreon/reactivity@0.61.1
+  - @pyreon/http@0.61.1
+  - @pyreon/query@0.61.1
+  - @pyreon/store@0.61.1
+  - @pyreon/validate@0.61.1
+  - @pyreon/validation@0.61.1
+  - @pyreon/native-compiler@0.61.1
+  - @pyreon/config@0.61.1
+
 ## 0.61.0
 
 ### Patch Changes

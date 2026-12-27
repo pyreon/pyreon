@@ -1,5 +1,14 @@
 # @pyreon/mcp
 
+## 0.61.1
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @pyreon/compiler@0.61.1
+  - @pyreon/native-compiler@0.61.1
+  - @pyreon/lathe@0.61.1
+
 ## 0.61.0
 
 ### Patch Changes

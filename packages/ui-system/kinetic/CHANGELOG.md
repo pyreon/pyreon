@@ -1,5 +1,14 @@
 # @pyreon/kinetic
 
+## 0.61.1
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @pyreon/core@0.61.1
+  - @pyreon/runtime-dom@0.61.1
+  - @pyreon/sized-map@0.61.1
+
 ## 0.61.0
 
 ### Patch Changes
