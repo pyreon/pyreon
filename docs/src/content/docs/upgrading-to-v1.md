@@ -2354,6 +2354,17 @@ The command lists with file and line what it leaves to you, and ends with exit c
 
 After that, run the type checker. It finds most of the places that you change by hand. The table names the rest: the first groups concern most apps, the last ones only apps that use the package.
 
+**Expect a larger bundle,** also when nothing in the table concerns you. Our small production builds grew by these amounts from 0.59.1 to 0.60.1, gzipped:
+
+| | 0.59.1 | 0.60.1 |
+| --- | ---: | ---: |
+| an app that mounts | 14.7 KB | 16.4 KB |
+| an app that hydrates | 20.6 KB | 22.9 KB |
+| a small Zero app, what its first page loads | 34.0 KB | 37.7 KB |
+| a counter in React mode | 15.7 KB | 24.7 KB |
+
+An app that uses `@pyreon/url-state`, `@pyreon/form`, `@pyreon/i18n` and `@pyreon/query` grows more, because these packages grew too. If your CI has a size limit, raise it in the same change.
+
 ### 0.60 summary
 
 | Change | Packages | Who has to act |
@@ -2364,7 +2375,8 @@ After that, run the type checker. It finds most of the places that you change by
 | [A set of CSS variables colours every package](#a-set-of-css-variables-colours-every-package) | calendar, command, flow, toast, zero-content, kinetic | apps that set `--pcal-…`, `--pcmd-…`, `--stagger-…` or `--kinetic-…`: the same codemod |
 | [One `<Link>`](#one-link) | router, zero | every app with a link: codemod `link-unify`; by hand for `createLink` and `prefetchRoute` |
 | [One `search` for a route](#one-search-for-a-route) | router, zero | routes with `validateSearch`: codemod `router-search`; by hand for `useSearchParams`, `useTypedSearchParams` and loaders that read `query` |
-| [URL cells find the router](#url-cells-find-the-router) | url-state | code that calls `setUrlRouter` or `batchUrlUpdates`: codemod `url-state-own-router` |
+| [A page that the next navigation overtakes is not shown](#a-page-that-the-next-navigation-overtakes-is-not-shown) | router | code and tests with two `push()` or `replace()` in a row, the first without `await` |
+| [URL cells find the router](#url-cells-find-the-router) | url-state | code that calls `setUrlRouter` or `batchUrlUpdates`: codemod `url-state-own-router`; by hand for cells under a router in hash mode |
 | [An object in the address has the shape of its default](#an-object-in-the-address-has-the-shape-of-its-default) | url-state | a `useUrlState` cell whose default is an object |
 | [A redirect on the server leads to the path with the base](#a-redirect-on-the-server-leads-to-the-path-with-the-base) | router, server, zero | apps with a `base` other than `/` that write the base into `redirect()`, put it into the `Location` header themselves, or sign in at a page outside the app |
 | [A refused page answers 403, an address without a route 404](#a-refused-page-answers-403-an-address-without-a-route-404) | server, zero | monitors and tests that expect status 200 there; a static site with a guard |
@@ -2653,6 +2665,17 @@ That is a route file. `defineSearch` comes from `@pyreon/router`. A route table 
 - **`resolveRoute(path, routes)`** answers which records serve the path, whatever the query says.
 - **ISR** stores one page per result of the `search`, and pages of addresses with a query take at most a fifth of `maxEntries` in any store. A `cacheKey` you wrote to drop `utm_*` from the key of such a route can go. Parameters a `cacheKey` does not tell apart are not in the address while the page renders.
 
+#### A page that the next navigation overtakes is not shown
+
+**Write `await` before a `push()` whose page must be shown.** `router.push('/')` directly followed by `router.push('/signin')` now goes only to the last page. In 0.59, `/` was shown for a moment and stayed in the history when the route had no loader and no async guard. Routes with one always worked as every route does now.
+
+```ts
+await router.push('/')
+await router.push('/signin')
+```
+
+The `push()` that was overtaken resolves to `'superseded'`.
+
 #### URL cells find the router
 
 **What changed.** What `useUrlState` returns is a writable `Signal`. It finds the router above the component by itself, also on the server, where it now shows what the address of the request says; and all writes of one tick are one navigation. `setUrlRouter`, `batchUrlUpdates` and the types `UrlRouter` and `UrlNavigateOptions` are gone.
@@ -2670,6 +2693,15 @@ q.set('tea') // ?q=tea, and the page is 1 again: one history entry
 ```
 
 **Codemod `url-state-own-router`** removes `setUrlRouter(router)` and turns `batchUrlUpdates(fn)` into `batch(fn)` of `@pyreon/reactivity`. **By hand:** a router object you wrote yourself is not asked any more; use `createRouter`, or let the cells write `history`. Writes inside a batch now wait for `debounceMs` like any other write.
+
+**Under a router in hash mode**, a cell reads and writes the parameters behind the `#`, where the router keeps them: `/#/products?q=tea`. Without `setUrlRouter` it used `location.search` before, so for an address such as `/?q=tea#/products` it shows its default now, without an error. If such links are in use, move their parameters before you create the router:
+
+```ts
+const { pathname, search, hash } = location
+if (search && !hash.includes('?')) history.replaceState(null, '', `${pathname}${hash || '#/'}${search}`)
+
+const router = createRouter({ mode: 'hash', routes })
+```
 
 A server-rendered page shows the parameters of its address. If you rendered such a part in the browser only, to avoid a mismatch, you can render it normally now. A cell made at the top level of a module belongs to no request: on the server it shows its default, and a write to it is ignored. Make it in the component that needs it, or in a store.
 
@@ -3518,7 +3550,7 @@ An island with `hydrate: 'never'` keeps every prop. Use it when the browser has 
 
 #### Signing out clears the browser
 
-**What it does.** `resetScope('user')` from `@pyreon/reactivity` clears everything that belongs to the signed-in user, in every Pyreon package, and `auth.signOut()` and the end of a zero session call it. That includes what the app stored: `useStorage`, `useSessionStorage`, `useCookie` and `useIndexedDB` values, the persisted query cache and `useDatabase`. An app that never signs anybody out sees no change. An app that does gets about 8 KB of JavaScript for it, gzipped.
+**What it does.** `resetScope('user')` from `@pyreon/reactivity` clears everything that belongs to the signed-in user, in every Pyreon package, and `auth.signOut()` and the end of a zero session call it. That includes what the app stored: `useStorage`, `useSessionStorage`, `useCookie` and `useIndexedDB` values, the persisted query cache and `useDatabase`. An app that never signs anybody out behaves as before. An app that does gets about 8 KB of JavaScript for it, gzipped.
 
 **By hand:**
 
@@ -4303,6 +4335,7 @@ import { validateSwiftWithStubs } from '@pyreon/native-compiler/validators'
 
 ### Smaller changes in 0.60
 
+- **Lists in Markdown** have a `<p>` in their items only when there are blank lines between the items, as CommonMark says. If your stylesheet sets the space between items through `li p`, set it on `li` too, or the items move closer together.
 - **Data attributes** need their dashes: `dataTestId` is `datatestid` in the HTML of the server, as in the browser. Write `data-test-id`.
 - **`false` is written out as the text `"false"`** on `aria-*`, `draggable`, `spellcheck` and `contenteditable`. A selector such as `[aria-expanded]` matches it too: write `[aria-expanded='true']`.
 - **An empty string switches a boolean attribute on**, as in HTML: `disabled={''}` disables. Pass `false` or `undefined` where it has to be off.
@@ -4339,7 +4372,7 @@ npm update                                                   # or bun install / 
 | Change | Packages | Who has to act |
 | --- | --- | --- |
 | [Every way to read a prop follows the prop](#every-way-to-read-a-prop-follows-the-prop) | compiler | code that copies a prop into a `const` to keep its first value; components inside a call, such as `withFrame((props) => …)`, that spread another call |
-| [An element without children is empty after hydration](#an-element-without-children-is-empty-after-hydration) | runtime-dom | server-rendered apps where a script fills an element before the page is hydrated |
+| [An element without children is empty after hydration](#an-element-without-children-is-empty-after-hydration) | runtime-dom | server-rendered apps where a script fills an element before the page is hydrated, or where a component leaves out in the browser what the server rendered |
 | [The first page runs its loaders](#the-first-page-runs-its-loaders) | router, server, zero | apps without a server whose first page has a `loader`; tests that mount such a route |
 | [`router.revalidate()` can reject](#routerrevalidate-can-reject) | router | every call of `router.revalidate()` |
 | [Plain Mode: a default is made once](#plain-mode-a-default-is-made-once) | compiler | components in Plain Mode with a default such as `items = []`, or with one that calls a function which reads a later prop |
@@ -4393,7 +4426,9 @@ npm update                                                   # or bun install / 
 
 **What changed.** Hydration corrects each place where the server's HTML differs from what the browser renders, and leaves what stands beside it alone. An element that the browser renders without children is empty afterwards, as it is after a navigation in the browser. In development a warning names the element.
 
-**By hand,** only if a script fills an element **before** the page is hydrated, with a chart for example. Fill it in a `ref`, or in the `onMount` of the component that renders it:
+**By hand,** in two cases.
+
+A script fills an element **before** the page is hydrated, with a chart for example. Fill it in a `ref`, or in the `onMount` of the component that renders it:
 
 ```tsx
 // before: a script outside the app fills it while the page loads
@@ -4408,6 +4443,22 @@ If the script has to run earlier, tell hydration to keep what the element holds:
 ```tsx
 <div id="chart" dangerouslySetInnerHTML={{ __html: '' }} />
 ```
+
+Or a component leaves out in the browser, on purpose, what the server rendered, for example so that the browser does not load the code for a drawing. Tell hydration to keep it in the same way:
+
+```tsx
+// before
+if (!import.meta.env.SSR) return <div class="figure" />
+
+return <div class="figure"><Drawing /></div>
+
+// after
+if (!import.meta.env.SSR) return <div class="figure" dangerouslySetInnerHTML={{ __html: '' }} />
+
+return <div class="figure"><Drawing /></div>
+```
+
+A visitor who comes to such a page by a link inside the app has no HTML from the server, so the element is empty for them, as before.
 
 Custom elements, `<textarea>` and elements with `contenteditable` keep their content without this.
 
