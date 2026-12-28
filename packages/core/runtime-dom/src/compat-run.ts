@@ -12,10 +12,10 @@ import {
   _currentScope,
   _dropRun,
   _effectOwned,
+  _newRun,
   _releaseRun,
   _requestOwner,
   _t,
-  type RunCapture,
 } from '@pyreon/reactivity/internal'
 import { ANSWER, type CompatInstance } from './compat-instance'
 import { endMounted, noop, runUnmountHooks } from './mount'
@@ -238,7 +238,7 @@ function tracked(x: CompatInstance, render: () => VNodeChild): Ran {
     if (!x.waits) error = { err }
   }
   if (_requestOwner()) {
-    const made: RunCapture = { inner: null, cleanups: null }
+    const made = _newRun()
     try {
       x.out = _captureRun(render, made)
       _releaseRun(made)
