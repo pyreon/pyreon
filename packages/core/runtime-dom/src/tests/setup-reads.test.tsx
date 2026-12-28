@@ -21,25 +21,27 @@ import { bindPolymorphicText } from '../mount'
 type Backend = (source: string, ssr: boolean) => string
 
 const backends: [string, Backend][] = [
-  ['JavaScript', (source, ssr) => transformJSX_JS(source, 'reads.tsx', { ssr, templatizeComponentChildren: true }).code],
+  [
+    'JavaScript',
+    (source, ssr) =>
+      transformJSX_JS(source, 'reads.tsx', { ssr, templatizeComponentChildren: true }).code,
+  ],
   // Only the compiler makes an accessor of a list that is written without one.
   ['h()', (source) => source.replace('{s.rows()', '{() => s.rows()')],
 ]
 
 try {
-  const native = createRequire(import.meta.url)('../../../compiler/native/pyreon-compiler.node') as {
-    transformJsx: (
-      source: string,
-      filename: string,
-      ssr: boolean,
-      known: null,
-      lens: boolean,
-      collapse: null,
-      ssrTemplate: boolean,
-      templatizeComponentChildren: boolean,
-    ) => { code: string }
+  const native = createRequire(import.meta.url)(
+    '../../../compiler/native/pyreon-compiler.node',
+  ) as {
+    // source, file name, ssr, known signals, lens, collapse, SSR template, templatizeComponentChildren
+    transformJsx: (...options: unknown[]) => { code: string }
   }
-  backends.push(['Rust', (source, ssr) => native.transformJsx(source, 'reads.tsx', ssr, null, false, null, false, true).code])
+  backends.push([
+    'Rust',
+    (source, ssr) =>
+      native.transformJsx(source, 'reads.tsx', ssr, null, false, null, false, true).code,
+  ])
 } catch {
   // The JavaScript backend runs without the optional addon; Rust runs when built.
 }
@@ -60,7 +62,9 @@ function evalApp(out: string, scope: object): () => unknown {
   }).code
   const all = { ...RUNTIME, ...scope }
 
-  return new Function(...Object.keys(all), `${body}\nreturn App`)(...Object.values(all)) as () => unknown
+  return new Function(...Object.keys(all), `${body}\nreturn App`)(
+    ...Object.values(all),
+  ) as () => unknown
 }
 
 const makeState = () => ({ a: signal(0), b: signal(0), rows: signal(['x']), log: [] as string[] })
@@ -76,7 +80,9 @@ async function start(compile: Backend, src: string, mode: 'mount' | 'hydrate') {
   const s = makeState()
   const App = evalApp(compile(src, false), { s })
   if (mode === 'hydrate') {
-    host.innerHTML = await server.renderToString(core.h(evalApp(compile(src, true), { s: makeState() }) as never, null) as never)
+    host.innerHTML = await server.renderToString(
+      core.h(evalApp(compile(src, true), { s: makeState() }) as never, null) as never,
+    )
     end = dom.hydrateRoot(host, core.h(App as never, null))
   } else end = dom.mount(core.h(App as never, null), host)
 
@@ -101,7 +107,10 @@ const COUNTER = `const Counter = (p) => {
 const ROWS: [string, string][] = [
   ['no child', `<div><Counter/></div>`],
   ['a child that is a function', `<div><Counter>{(c) => <b>{c.text}</b>}</Counter></div>`],
-  ['a child that is a function and shows the row', `<div><Counter>{(c) => <b>{c.text}{id}</b>}</Counter></div>`],
+  [
+    'a child that is a function and shows the row',
+    `<div><Counter>{(c) => <b>{c.text}{id}</b>}</Counter></div>`,
+  ],
   ['the component is the row', `<Counter>{(c) => <b>{c.text}</b>}</Counter>`],
   ['deeper in the row', `<div><i>x</i><p><Counter>{(c) => 1}</Counter></p></div>`],
 ]
@@ -111,7 +120,11 @@ for (const [backend, compile] of backends) {
     describe(`${backend}, ${mode}`, () => {
       for (const [label, row] of ROWS) {
         it(`a component of a row keeps its state: ${label}`, async () => {
-          const { s, host, logged } = await start(compile, `${COUNTER}const App = () => <main>{s.rows().map((id) => ${row})}</main>`, mode)
+          const { s, host, logged } = await start(
+            compile,
+            `${COUNTER}const App = () => <main>{s.rows().map((id) => ${row})}</main>`,
+            mode,
+          )
           const button = host.querySelector('button')!
           button.click()
           button.click()
@@ -152,11 +165,21 @@ for (const [backend, compile] of backends) {
 
       for (const [label, element] of [
         ['a function', `<div><i>{s.b()}</i><p ref={(el) => { if (el) s.a() }}>x</p></div>`],
-        ['a function in a spread', `<div><i>{s.b()}</i><p {...{ ref: (el) => { if (el) s.a() } }}>x</p></div>`],
-        ['an object whose setter reads', `<div><i>{s.b()}</i><p ref={{ set current(el) { if (el) s.a() } }}>x</p></div>`],
+        [
+          'a function in a spread',
+          `<div><i>{s.b()}</i><p {...{ ref: (el) => { if (el) s.a() } }}>x</p></div>`,
+        ],
+        [
+          'an object whose setter reads',
+          `<div><i>{s.b()}</i><p ref={{ set current(el) { if (el) s.a() } }}>x</p></div>`,
+        ],
       ] as const) {
         it(`a ref that reads: ${label}`, async () => {
-          const { s, logged } = await start(compile, `const App = () => <main>{() => { s.log.push('run'); return ${element} }}</main>`, mode)
+          const { s, logged } = await start(
+            compile,
+            `const App = () => <main>{() => { s.log.push('run'); return ${element} }}</main>`,
+            mode,
+          )
           expect(logged()).toBe('run')
           s.a.set(1)
           expect(logged()).toBe('')
@@ -202,7 +225,9 @@ for (const [backend, compile] of backends) {
           mode,
         )
         s.a.set(1)
-        expect(host.querySelector('div')!.outerHTML.replace(/<!--[^>]*-->/g, '')).toBe('<div class="c1">c1</div>')
+        expect(host.querySelector('div')!.outerHTML.replace(/<!--[^>]*-->/g, '')).toBe(
+          '<div class="c1">c1</div>',
+        )
       })
 
       it('an effect that shows a page does not follow what its components read', async () => {
@@ -210,11 +235,17 @@ for (const [backend, compile] of backends) {
         const host = document.body.appendChild(document.createElement('div'))
         const s = makeState()
         const App = evalApp(compile(src, false), { s })
-        if (mode === 'hydrate') host.innerHTML = await server.renderToString(core.h(evalApp(compile(src, true), { s: makeState() }) as never, null) as never)
+        if (mode === 'hydrate')
+          host.innerHTML = await server.renderToString(
+            core.h(evalApp(compile(src, true), { s: makeState() }) as never, null) as never,
+          )
         let runs = 0
         const shown = reactivity.effect(() => {
           if (++runs > 5) return
-          end = mode === 'mount' ? dom.mount(core.h(App as never, null), host) : dom.hydrateRoot(host, core.h(App as never, null))
+          end =
+            mode === 'mount'
+              ? dom.mount(core.h(App as never, null), host)
+              : dom.hydrateRoot(host, core.h(App as never, null))
         })
         s.a.set(1)
         s.b.set(1)
@@ -235,7 +266,14 @@ describe('elements without a component around them, shown by an effect', () => {
     ['an element', () => core.h('p', { ref }, 'x')],
     [
       'the rows of a list',
-      () => core.h('ul', null, core.h(core.For as never, { each: () => rows, by: (i: number) => i }, (i: number) => core.h('li', { ref }, i))),
+      () =>
+        core.h(
+          'ul',
+          null,
+          core.h(core.For as never, { each: () => rows, by: (i: number) => i }, (i: number) =>
+            core.h('li', { ref }, i),
+          ),
+        ),
     ],
   ]
 

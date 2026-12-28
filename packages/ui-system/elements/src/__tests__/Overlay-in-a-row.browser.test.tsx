@@ -30,7 +30,9 @@ const row = (id: string) =>
   })
 
 const list = (ids: string[]) =>
-  _tpl('<main><!></main>', (root) => _mountSlot(() => ids.map(row) as unknown as VNodeChild, root, root.firstChild!, true))
+  _tpl('<main><!></main>', (root) =>
+    _mountSlot(() => ids.map(row) as unknown as VNodeChild, root, root.firstChild!, true),
+  )
 
 describe('Overlay in a row of a list', () => {
   it('shows its layer on a click, and closes on the next one', async () => {
