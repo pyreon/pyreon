@@ -120,7 +120,7 @@ describe.each<[name: string, zero: ZeroConfig]>([
 
 describe('assets of a page are those its component uses', { timeout: TIMEOUT_MS }, () => {
   const ROOT = join(import.meta.dirname, 'fixture-page-files')
-  const SHOWN = ['component', 'helper', 'meta', 'error', 'loader']
+  const SHOWN = ['component', 'helper', 'meta', 'error', 'loader', 'post']
   /** Whose files are in the output: the export that uses them. */
   const of = (dist: string): string[] =>
     readdirSync(join(dist, 'assets')).flatMap((file) => {
@@ -138,9 +138,38 @@ describe('assets of a page are those its component uses', { timeout: TIMEOUT_MS 
     const { dist, page } = await buildApp(zero, {}, ROOT)
     expect(of(dist).sort()).toEqual([...SHOWN].sort())
     expect(hrefs(await page('/report/1'))).toEqual([])
-    const pictures = [...(await page('/report/1')).matchAll(/<img src="([^"]*)"/g)].map((m) => m[1]!)
-    expect(pictures.map((src) => /of-(\w+)-/.exec(src)?.[1])).toEqual(['loader', 'component', 'helper'])
+    // The page loads its text with `lazy()` from a template import.
+    expect(stylesOf(dist, await page('/post/first'))).toEqual(['post'])
+    const pictures = [...`${await page('/report/1')}${await page('/post/first')}`.matchAll(/<img src="([^"]*)"/g)].map((m) => m[1]!)
+    expect(pictures.map((src) => /of-(\w+)-/.exec(src)?.[1])).toEqual(['loader', 'component', 'helper', 'post'])
     for (const src of pictures) expect(readFileSync(join(dist, src), 'utf8')).toContain('<svg')
+  })
+
+  it('and those that a plugin gives the page when its file is written', async () => {
+    const source = '<svg xmlns="http://www.w3.org/2000/svg"><title>late</title></svg>'
+    const late: UserConfig = {
+      plugins: [
+        {
+          name: 'late',
+          renderChunk(code) {
+            if (!code.includes('of-post-')) return null
+            const file = this.getFileName(this.emitFile({ type: 'asset', name: 'of-late.svg', source }))
+
+            return code.replace(/\/assets\/of-post-[\w-]+\.svg/, `/${file}`)
+          },
+        },
+      ],
+      build: { sourcemap: true },
+    }
+    const { dist, page } = await buildApp({ mode: 'ssg', ...ISLANDS_ONLY }, late, ROOT)
+    const [, src] = /<img src="([^"]*)"/.exec(await page('/post/first'))!
+    expect(src).toMatch(/of-late-/)
+    expect(readFileSync(join(dist, src!), 'utf8')).toBe(source)
+    expect(of(dist).sort()).toEqual([...SHOWN, 'late'].sort())
+    // A source map lies beside its script: none came over from the server.
+    const maps = readdirSync(dist, { recursive: true, encoding: 'utf8' }).filter((file) => file.endsWith('.map'))
+    expect(maps.length).toBeGreaterThan(0)
+    for (const map of maps) expect(existsSync(join(dist, map.slice(0, -4))), map).toBe(true)
   })
 
   // The browser opens these pages itself: it runs their loader and their guard.

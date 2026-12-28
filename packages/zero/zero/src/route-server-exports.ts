@@ -89,7 +89,7 @@ function isLabel(node: AstNode, parent: AstNode | null): boolean {
 }
 
 /** The names the code under `node` uses. */
-function namesUsed(node: unknown, into = new Set<string>()): Set<string> {
+export function namesUsed(node: unknown, into = new Set<string>()): Set<string> {
   walk(node, null, (n, parent) => {
     if (n.type === 'MetaProperty') return false
     if (TS_VALUE_WRAPPERS.has(n.type)) {
@@ -150,10 +150,16 @@ interface RouteFile {
 
 /**
  * `code` of a route file as the browser gets it, or `null` when it is the same.
- * `serverNames` are the route exports that go.
+ * `serverNames` are the route exports that go. `usedBefore` are the names that
+ * code used which is gone already: what they lead to goes as well, in a helper too.
  */
-export function withoutServerExports(code: string, filename: string, serverNames = SERVER_ROUTE_EXPORTS): string | null {
-  if (!(serverNames === SERVER_ROUTE_EXPORTS ? MAY_HAVE_SERVER_EXPORT : mentions(serverNames)).test(code)) return null
+export function withoutServerExports(
+  code: string,
+  filename: string,
+  serverNames: ReadonlySet<string> = SERVER_ROUTE_EXPORTS,
+  usedBefore: ReadonlySet<string> = new Set(),
+): string | null {
+  if (usedBefore.size === 0 && !(serverNames === SERVER_ROUTE_EXPORTS ? MAY_HAVE_SERVER_EXPORT : mentions(serverNames)).test(code)) return null
   const parsed = parseSync(filename, code, { sourceType: 'module', lang: routeLang(filename) })
   // Vite's own transform reports a syntax error.
   if (parsed.errors.length > 0) return null
@@ -161,7 +167,7 @@ export function withoutServerExports(code: string, filename: string, serverNames
   const statements = (parsed.program as unknown as AstNode).body as AstNode[]
   const file: RouteFile = { serverNames, parts: [], usedByRest: new Set(), serverSpecifiers: [], isRoute: false }
   for (const statement of statements) readStatement(file, statement)
-  const gone = file.isRoute ? whatGoes(file) : new Set<AstNode>()
+  const gone = file.isRoute || usedBefore.size > 0 ? whatGoes(file, usedBefore) : new Set<AstNode>()
   if (gone.size === 0) return null
 
   let out = code
@@ -236,8 +242,8 @@ const isFunction = (node: AstNode): boolean =>
   ((node.id as AstNode | null)?.type === 'Identifier' && /^(?:Arrow)?FunctionExpression$/.test((node.init as AstNode | null)?.type ?? ''))
 
 /** The server exports the rest of the file does not use, and the parts only they used. */
-function whatGoes({ parts, usedByRest, serverSpecifiers }: RouteFile): Set<AstNode> {
-  const exported = [...serverSpecifiers.flatMap(({ local }) => local ?? []), ...parts.flatMap((part) => (part.serverExport ? part.names : []))]
+function whatGoes({ parts, usedByRest, serverSpecifiers }: RouteFile, usedBefore: ReadonlySet<string>): Set<AstNode> {
+  const exported = [...usedBefore, ...serverSpecifiers.flatMap(({ local }) => local ?? []), ...parts.flatMap((part) => (part.serverExport ? part.names : []))]
   const forServer = reachable(parts, exported)
   // What the server exports don't lead to stays in the file. Where that runs, what it uses stays too.
   const used = new Set(usedByRest)

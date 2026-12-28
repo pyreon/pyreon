@@ -99,12 +99,12 @@ export function pageFilesPlugin(client: BuiltClient, files: ReadonlyMap<string, 
     buildStart() {
       shown = undefined
     },
-    transform: {
-      order: 'pre',
-      filter: { id: /\.[cm]?[jt]sx?$/ },
-      async handler(code, id) {
-        await modules.read(code, toPosixPath(id), (specifier, importer) => this.resolve(specifier, importer))
-      },
+    async buildEnd(error) {
+      if (error) return
+      for (const id of this.getModuleIds()) {
+        const code = this.getModuleInfo(id)?.code
+        if (code) await modules.read(code, id, (specifier, importer) => this.resolve(specifier, importer))
+      }
     },
     // Vite writes one stylesheet for a chunk, so what no page uses goes into a chunk of its own.
     outputOptions(options) {
@@ -225,7 +225,7 @@ function assetsOf(ctx: Rolldown.PluginContext, bundle: Rolldown.OutputBundle, ro
   const files = new Set(ids.map(fileOf))
   const shownFiles = new Set([...shown].map(fileOf))
   const inStyles = new Set([...stylesheets].flatMap((file) => String((bundle[file] as Rolldown.OutputAsset).source).match(FILE_NAME) ?? []))
-  const emitted = emittedFiles(ctx, ids, shown)
+  const emitted = emittedFiles(ctx, bundle, ids, shown)
 
   return Object.values(bundle).flatMap((output) => {
     if (output.type !== 'asset' || STYLESHEET.test(output.fileName)) return []
@@ -237,20 +237,42 @@ function assetsOf(ctx: Rolldown.PluginContext, bundle: Rolldown.OutputBundle, ro
   })
 }
 
-/** Says of a file that a plugin made (the sizes of an image, a font) whether a page names it. */
-function emittedFiles(ctx: Rolldown.PluginContext, ids: readonly string[], shown: ReadonlySet<string>): (file: string) => boolean {
-  const named = new Set<string>()
-  const code: string[] = []
-  for (const id of ids) {
-    const text = shown.has(id) ? ctx.getModuleInfo(id)?.code : undefined
-    if (!text) continue
-    code.push(text)
-    for (const [, reference] of text.matchAll(FILE_REFERENCE)) named.add(ctx.getFileName(reference as string))
-  }
+/**
+ * Says of a file that a plugin made (the sizes of an image, a font) whether a page may name it: the code of a shown
+ * module does, or a file that shown modules are in, and then no module says for whom the plugin added it.
+ */
+function emittedFiles(
+  ctx: Rolldown.PluginContext,
+  bundle: Rolldown.OutputBundle,
+  ids: readonly string[],
+  shown: ReadonlySet<string>,
+): (file: string) => boolean {
+  const inModules = (some: readonly string[]): ((file: string) => boolean) => {
+    const code = some.flatMap((id) => ctx.getModuleInfo(id)?.code ?? [])
+    const named = new Set(code.flatMap((text) => [...text.matchAll(FILE_REFERENCE)].map(([, reference]) => fileNameOf(ctx, reference as string))))
 
-  // The original of an image for a CDN has the address that zero gave it.
-  return (file) => named.has(file) || code.some((text) => text.includes(`/${encodeURI(file)}`))
+    // The original of an image for a CDN has the address that zero gave it.
+    return (file) => named.has(file) || code.some((text) => text.includes(`/${encodeURI(file)}`))
+  }
+  const ofPages = inModules(ids.filter((id) => shown.has(id)))
+  const ofServer = inModules(ids.filter((id) => !shown.has(id)))
+  const written = Object.values(bundle).flatMap((output) => (output.type === 'chunk' && output.moduleIds.some((id) => shown.has(id)) ? output.code : []))
+  const isWritten = (file: string): boolean => !SOURCE_MAP.test(file) && written.some((text) => text.includes(encodeURI(basename(file))))
+
+  return (file) => ofPages(file) || (isWritten(file) && !ofServer(file))
 }
+
+/** Undefined for a reference that this build does not know: text that only looks like one. */
+function fileNameOf(ctx: Rolldown.PluginContext, reference: string): string | undefined {
+  try {
+    return ctx.getFileName(reference)
+  } catch {
+    return undefined
+  }
+}
+
+/** A script names its source map, and a page does not. */
+const SOURCE_MAP = /\.map$/
 
 /** The stylesheet of the entry has the layouts, and its name comes from the entry's file. */
 const publicName = (file: string): string => file.replace(SYNTHETIC_ENTRY_NAME, 'layouts')
