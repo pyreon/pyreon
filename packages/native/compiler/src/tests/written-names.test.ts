@@ -24,9 +24,11 @@ function names(...entries: [name: string, written: string, module?: string][]): 
 }
 
 describe('WrittenNames', () => {
-  const all = names(['Stack', 'Box', PRIMITIVES], ['signal', 'cell', '@pyreon/reactivity'], ['useOnline', 'useNet', '@pyreon/hooks'], ['useQuery_', 'useQuery'])
+  const all = names(['Stack', 'Box', PRIMITIVES], ['signal', 'cell', '@pyreon/reactivity'], ['useOnline', 'useNet', '@pyreon/hooks'], ['useQuery_', 'useQuery'], ['toast', 'notify', '@pyreon/toast'])
 
   it.each([
+    ['a computed `toast[…]` call', 'a computed `notify[…]` call'],
+    ['`toast.bogus(…)` is not in toast(…), and a toast. is a word', '`notify.bogus(…)` is not in notify(…), and a toast. is a word'],
     ['<Stack gap={…}> in a <Stack>…</Stack>, not in a <StackItem>', '<Box gap={…}> in a <Box>…</Box>, not in a <StackItem>'],
     ['`Stack(…)` is what the Swift code calls', '`Stack(…)` is what the Swift code calls'],
     ['a signal holds it: `signal` or signal(1) or signal<number>(1)', 'a signal holds it: `cell` or cell(1) or cell<number>(1)'],

@@ -96,7 +96,8 @@ export class ElementNames {
 }
 
 /**
- * Where a message means the export `name`: `<Stack …>`, `signal(…)`, `` `signal` ``, and `onMount` wherever it stands.
+ * Where a message means the export `name`: `<Stack …>`, `signal(…)`, `` `signal` ``, `` `toast.error(…)` ``, and `onMount`
+ * wherever it stands.
  * `Text(…)` is Swift, "a signal" is a word, `'signal'` is quoted from another compiler, and beside its package
  * (`import { signal } from …`, `signal() (from @pyreon/…)`) an export has the name that the package gives it.
  */
@@ -104,5 +105,5 @@ function placeInMessage(name: string): RegExp {
   if (/^[A-Z]/.test(name)) return elementInMessage(name)
   const word = `(?<![\\w$./@'-])${escapeRegExp(name)}(?![\\w$'])(?!(?:\\(\\))? \\(from )(?![^\`{]*\\} from)`
 
-  return new RegExp(/[a-z][A-Z]|_$/.test(name) ? word : `(?<=\`)${word}(?=\`)|${word}(?=[(<])`)
+  return new RegExp(/[a-z][A-Z]|_$/.test(name) ? word : `(?<=\`)${word}(?=[\`.[])|${word}(?=[(<])`)
 }
