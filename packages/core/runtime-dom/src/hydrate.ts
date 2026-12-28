@@ -807,16 +807,17 @@ function adoptReactiveRange(
   child: () => VNodeChild,
   initial: VNodeChild,
   parent: Node,
-  rangeFirst: ChildNode,
+  rangeFirst: ChildNode | null,
   end: ChildNode | null,
   path: string,
+  isRoot?: boolean,
 ): Cleanup {
   // Keyed arrays decline adoption (see `needsKeyedReconcile`) and go to the KEYED reconciler, as `mountChild`'s own dispatcher
   // decides: `mountReactive` would mount the rows with no cache per key, and every later render would build them again.
   if (needsKeyedReconcile(initial)) {
     // Taken note of FIRST: the mount puts its marker and content into this same parent.
     const stale: ChildNode[] = []
-    for (let n: ChildNode | null = rangeFirst; n && n !== end; n = n.nextSibling) stale.push(n)
+    for (let n = rangeFirst; n && n !== end; n = n.nextSibling) stale.push(n)
     const keyed = mountKeyedList(child as () => VNode[], parent, end, mountOwned)
     for (const n of stale) n.remove()
 
@@ -830,7 +831,7 @@ function adoptReactiveRange(
     if (boundary !== null) return mountOwned(value, p, a)
     boundary = a as ChildNode
 
-    return hydrateRegion(value, rangeFirst, p, end, path, boundary)
+    return hydrateRegion(value, rangeFirst, p, end, path, boundary, isRoot)
   })
   if (boundary === null) {
     // The first value is nothing, so nothing was mounted: the server's content goes now, not on the first change.
@@ -934,7 +935,7 @@ function hydrateReactiveChild(
   }
   const boundary = (source as { [EB_RENDER]?: ErrorBoundaryRender })[EB_RENDER]
   if (boundary) adoptServerFallback(boundary, open)
-  if (!open || !end) return hydrateUnmarked(source, domNode, parent, anchor, path)
+  if (!open || !end) return hydrateUnmarked(source, domNode, parent, anchor as ChildNode | null, path)
   const shown = (): unknown => boundary?.error.peek()
   const before = shown()
   // Its run after the error comes before the walk is back here. It shows nothing yet: the fallback is mounted once, below.
@@ -1020,15 +1021,16 @@ function hydrateReactiveChild(
 
 /**
  * Hydrate a reactive accessor that has no range of its own: HTML of an older
- * `@pyreon/runtime-server`, or a function that is the whole page. Its container
- * is its range then, and the first range in there belongs to something inside.
+ * `@pyreon/runtime-server`, or a function that is the whole page (`isRoot`). Its
+ * container is its range then, and the first range in there belongs to something inside.
  */
 function hydrateUnmarked(
   source: () => VNodeChild,
   domNode: ChildNode | null,
   parent: Node,
-  anchor: Node | null,
+  anchor: ChildNode | null,
   path: string,
+  isRoot?: boolean,
 ): [Cleanup, ChildNode | null] {
   return primeAccessor(source, parent, (child, initial) => {
     if (initial == null || typeof initial === 'boolean') {
@@ -1037,7 +1039,9 @@ function hydrateUnmarked(
       return [cleanup, domNode]
     }
 
-    if (typeof initial === 'string' || typeof initial === 'number' || typeof initial === 'boolean') {
+    if (isRoot) return [adoptReactiveRange(child, initial, parent, domNode, anchor, path, isRoot), null]
+
+    if (typeof initial === 'string' || typeof initial === 'number') {
       return hydrateReactiveText(
         child as () => string | number | boolean | null | undefined,
         domNode,
@@ -1939,7 +1943,8 @@ function hydrateRegion(
       if (boundary.nextSibling !== stop) parent.insertBefore(boundary, stop)
     }
 
-    const isUntouched = isRoot && rest === start && rest !== refused
+    // Not when the walk reported it, or a component left it standing.
+    const isUntouched = isRoot && rest === start && rest !== refused && rest !== standing
     const close = closeRegion(cleanup, rest === end || isUntouched ? null : rest, parent, boundary ?? end, path)
     _leaveOwnerFrame(frame)
 
@@ -2746,7 +2751,6 @@ function hydrateWalk(container: Element | ShadowRoot, vnode: VNodeChild): () => 
   const outerKept = kept
   const wasRoot = atRoot
   const prevHydrationActive = setHydrating(true, false)
-  atRoot = true
   // The context owner is ambient walk state too: restored with the flags, so
   // a throw that escapes the walk never leaves it pointing into the tree.
   const prevOwner = getContextOwner()
@@ -2759,13 +2763,12 @@ function hydrateWalk(container: Element | ShadowRoot, vnode: VNodeChild): () => 
   const prevInto = _enter(_rootAt(container))
   try {
     const stop = contentEnd(container)
-    const [cleanup, residual] =
-      typeof vnode === 'function'
-        ? hydrateUnmarked(vnode as () => VNodeChild, firstChild, container, stop, 'root')
-        : hydrateChild(vnode, firstChild, container, stop)
     // The container is the root's region. Only here content stays that nothing was rendered over: a tree that renders
     // nothing says nothing about the container, which can hold more than this page.
-    const end = residual === firstChild && residual !== refused ? cleanup : closeRegion(cleanup, residual, container, stop, 'root')
+    const end =
+      typeof vnode === 'function'
+        ? hydrateUnmarked(vnode as () => VNodeChild, firstChild, container, stop, 'root', true)[0]
+        : hydrateRegion(vnode, firstChild, container, stop, 'root', undefined, true)
 
     return heldBy(container, () => {
       end()

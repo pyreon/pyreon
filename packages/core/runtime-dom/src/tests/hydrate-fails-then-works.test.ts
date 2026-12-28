@@ -40,6 +40,7 @@ const PLACES: Record<string, (part: () => VNodeChild) => VNodeChild> = {
   'between others': (part) => h('main', null, h('b', null, 'before'), part, h('b', null, 'behind')),
   'next to one like it': (part) => h('main', null, part, part),
   'what a component returns': (part) => h(() => part, null),
+  'the whole page': (part) => part,
 }
 
 function open(place: (part: () => VNodeChild) => VNodeChild, part: Part, html?: string) {
@@ -134,4 +135,47 @@ describe.each(Object.entries(PLACES))('a part that fails while the page hydrates
     open(place, PARTS['a text']!, await fromServer(place, PARTS['a text']!))
     expect(errors.map(String)).toEqual(place === PLACES['next to one like it'] ? ['Error: bad', 'Error: bad'] : ['Error: bad'])
   })
+})
+
+it('a component that is the whole page and fails: the server\'s content stays until the page ends', async () => {
+  const html = await renderToString(h(() => h('p', null, 'x'), null))
+  setErrorHandler(() => {})
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const el = document.createElement('div')
+  el.innerHTML = html
+  const App = (): VNodeChild => {
+    throw new Error('bad')
+  }
+  const stop = hydrateRoot(el, h(App, null))
+  expect(seen(el)).toBe('<p>x</p>')
+  stop()
+  expect(seen(el)).toBe('')
+  vi.restoreAllMocks()
+})
+
+it.each<[string, VNodeChild]>([
+  ['a text', () => 'a'],
+  ['an element', () => h('p', null, 'a')],
+])('a function that is the whole page and shows %s: what is left over goes', async (_name, page) => {
+  const el = document.createElement('div')
+  el.innerHTML = `${await renderToString((page as () => VNodeChild)() as never)}<hr>`
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const stop = hydrateRoot(el, page)
+  expect(el.querySelector('hr')).toBe(null)
+  stop()
+  expect(seen(el)).toBe('')
+  vi.restoreAllMocks()
+})
+
+it.each<[string, VNodeChild]>([
+  ['a function', () => null],
+  ['a function with a component', () => h(() => null, null)],
+  ['a component', h(() => null, null)],
+])('%s that renders nothing leaves what was in the container', (_name, page) => {
+  const el = document.createElement('div')
+  el.innerHTML = '<p>other</p>'
+  const stop = hydrateRoot(el, page)
+  expect(seen(el)).toBe('<p>other</p>')
+  stop()
+  expect(seen(el)).toBe('<p>other</p>')
 })
