@@ -83,6 +83,7 @@ const BODIES = [
   `return <Rows data={[1]} />`,
   `return <When when={() => true} fallback={3}>{3}</When>`,
   `const n = cell(1); R.untrack(1); return <Label>{n()}</Label>`,
+  `const d = derive(1); return <Label>{d()}</Label>`,
   `R.effect(1); return <Label>a</Label>`,
   `ready(1); return <Label>a</Label>`,
   `const wide = useWide(); return <Label>{wide() ? 'a' : 'b'}</Label>`,

@@ -5257,7 +5257,7 @@ function tryDeclFromVarDeclarator(node: AnyNode, ctx: ParseCtx): DeclIR | null {
     const arg = init.arguments?.[0]
     if (!arg || arg.type !== 'ArrowFunctionExpression') {
       ctx.warnings.push(
-        `Declaration ${name}: computed expected an arrow function argument; got ${arg?.type ?? 'nothing'}.`,
+        `Declaration ${name}: computed() expected an arrow function argument; got ${arg?.type ?? 'nothing'}.`,
       )
 
       return null
