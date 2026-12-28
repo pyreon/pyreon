@@ -517,6 +517,7 @@ export interface PyreonHTMLAttributes<E extends Element = HTMLElement> {
   onAnimationStart?: ((e: TargetedEvent<E, AnimationEvent>) => void) | undefined
   onAnimationEnd?: ((e: TargetedEvent<E, AnimationEvent>) => void) | undefined
   onAnimationIteration?: ((e: TargetedEvent<E, AnimationEvent>) => void) | undefined
+  onAnimationCancel?: ((e: TargetedEvent<E, AnimationEvent>) => void) | undefined
   onToggle?: ((e: TargetedEvent<E, ToggleEvent>) => void) | undefined
   onLoad?: ((e: TargetedEvent<E>) => void) | undefined
   onError?: ((e: TargetedEvent<E>) => void) | undefined
@@ -533,6 +534,8 @@ export interface PyreonHTMLAttributes<E extends Element = HTMLElement> {
   onScrollEnd?: ((e: TargetedEvent<E>) => void) | undefined
   // A `<details>`, a popover or a `<dialog>` that is about to open or close; `onToggle` runs after it.
   onBeforeToggle?: ((e: TargetedEvent<E, ToggleEvent>) => void) | undefined
+  /** Fired before the browser shows an element with `hidden="until-found"`, because a search on the page found it. */
+  onBeforeMatch?: ((e: TargetedEvent<E>) => void) | undefined
   // Text that an input method (Chinese, Japanese, an accent) puts together over several keys
   onCompositionStart?: ((e: TargetedEvent<E, CompositionEvent>) => void) | undefined
   onCompositionUpdate?: ((e: TargetedEvent<E, CompositionEvent>) => void) | undefined
@@ -595,6 +598,8 @@ export interface InputAttributes extends PyreonHTMLAttributes<HTMLInputElement> 
   maxLength?: InputAttributes['maxlength']
   pattern?: string | undefined
   multiple?: boolean | undefined
+  /** `type="file"`: the user picks a folder and gets all files in it. */
+  webkitdirectory?: boolean | undefined
   name?: string | (() => string | undefined) | undefined
   accept?: string | undefined
   autocomplete?: string | undefined
@@ -634,6 +639,11 @@ export interface InputAttributes extends PyreonHTMLAttributes<HTMLInputElement> 
   colorspace?: 'limited-srgb' | 'display-p3' | undefined
   /** `type="checkbox"`: shown as a switch. */
   switch?: boolean | undefined
+  /**
+   * `type="file"`: the user closed the file picker, or picked the same files again. It bubbles, so a `<dialog>` around
+   * the input hears it in its own `onCancel`.
+   */
+  onCancel?: ((e: TargetedEvent<HTMLInputElement>) => void) | undefined
 }
 
 export interface AnchorAttributes extends PyreonHTMLAttributes<HTMLAnchorElement> {
@@ -775,6 +785,8 @@ export interface FormAttributes extends PyreonHTMLAttributes<HTMLFormElement> {
   /** Same as `accept-charset`. */
   acceptCharset?: FormAttributes['accept-charset']
   rel?: string | undefined
+  /** Fired when the data of the form is collected. `e.formData` can be changed before it is sent. */
+  onFormData?: ((e: TargetedEvent<HTMLFormElement, FormDataEvent>) => void) | undefined
 }
 
 export interface ImgAttributes extends PyreonHTMLAttributes<HTMLImageElement> {
@@ -830,6 +842,8 @@ interface VideoAttributes extends PyreonHTMLAttributes<HTMLVideoElement> {
   disableremoteplayback?: boolean | undefined
   /** Same as `disableremoteplayback`. */
   disableRemotePlayback?: VideoAttributes['disableremoteplayback']
+  onEnterPictureInPicture?: ((e: TargetedEvent<HTMLVideoElement, PictureInPictureEvent>) => void) | undefined
+  onLeavePictureInPicture?: ((e: TargetedEvent<HTMLVideoElement, PictureInPictureEvent>) => void) | undefined
 }
 
 interface AudioAttributes extends PyreonHTMLAttributes<HTMLAudioElement> {
@@ -997,6 +1011,8 @@ interface TrackAttributes extends PyreonHTMLAttributes<HTMLTrackElement> {
   srclang?: string | undefined
   label?: string | undefined
   default?: boolean | undefined
+  /** Fired when another cue is shown. */
+  onCueChange?: ((e: TargetedEvent<HTMLTrackElement>) => void) | undefined
 }
 
 /** `<embed>` — an external resource handled by a plugin or the browser. */
@@ -1046,6 +1062,8 @@ interface AreaAttributes extends PyreonHTMLAttributes<HTMLAreaElement> {
 /** `<slot name>` — a named slot in a shadow tree. */
 interface SlotAttributes extends PyreonHTMLAttributes<HTMLSlotElement> {
   name?: string | undefined
+  /** Fired when other nodes are put into the slot. */
+  onSlotChange?: ((e: TargetedEvent<HTMLSlotElement>) => void) | undefined
 }
 
 /** `<template>` — declarative shadow DOM attributes. */
@@ -1130,6 +1148,9 @@ interface DataAttributes extends PyreonHTMLAttributes<HTMLDataElement> {
 interface CanvasAttributes extends PyreonHTMLAttributes<HTMLCanvasElement> {
   width?: number | string | undefined
   height?: number | string | undefined
+  /** Fired when the browser takes the drawing back, for example because the graphics card was reset. */
+  onContextLost?: ((e: TargetedEvent<HTMLCanvasElement>) => void) | undefined
+  onContextRestored?: ((e: TargetedEvent<HTMLCanvasElement>) => void) | undefined
 }
 
 /**
