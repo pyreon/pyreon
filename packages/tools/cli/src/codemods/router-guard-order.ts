@@ -2,6 +2,7 @@ import { type Ctx, isMemberName, moduleOf, parse } from './bindings'
 import { declaredBy, isConstant, resolved, unwrap, walk } from './scope'
 import { placeAt } from './taken-from'
 import type { ByHand, ProjectCodemod, ProjectFile } from './types'
+import { viewsBeside } from './views-beside'
 
 type Node = import('typescript').Node
 type ObjectLiteral = import('typescript').ObjectLiteralExpression
@@ -12,9 +13,14 @@ const DOCS = 'https://pyreon.dev/docs/router#guard-execution-order'
 const GUARD =
   'This global guard runs before the `middleware` and the `beforeEnter` of the routes now. If it reads something that one of them writes, ' +
   `write that in a global guard in front of this one: ${DOCS}`
+
 const LEAVE =
   'The `beforeLeave` of a route with `children` is asked when the visitor leaves all of them, no longer for every page inside. ' +
   `To ask for every page, use a global guard: ${DOCS}`
+
+const VIEW =
+  'Two `<RouterView>` in one component show the same page now. If this one showed the child of the page in the first one, ' +
+  'move it into the component of that page: https://pyreon.dev/docs/router#nested-routes'
 
 const propertyOf = ({ ts }: Ctx, object: ObjectLiteral, name: string): Node | undefined =>
   object.properties.find((p) => p.name !== undefined && ts.isIdentifier(p.name) && p.name.text === name)
@@ -88,6 +94,7 @@ interface Found {
   hasRouteStep: boolean
   guards: ByHand[]
   leaves: ByHand[]
+  views: ByHand[]
 }
 
 function read({ path, source }: ProjectFile): Found {
@@ -105,7 +112,7 @@ function read({ path, source }: ProjectFile): Found {
   const usesRouter = sf.statements.some((st) => ts.isImportDeclaration(st) && /^@pyreon\/(?:router|zero)/.test(moduleOf(ts, st.moduleSpecifier)))
   const guards = usesRouter || /router/i.test(source) ? globalGuards(ctx).filter((guard) => !readsNoState(ctx, guard)) : []
 
-  return { hasRouteStep, leaves, guards: guards.map((guard) => placeAt(ctx, guard, GUARD)) }
+  return { hasRouteStep, leaves, guards: guards.map((guard) => placeAt(ctx, guard, GUARD)), views: usesRouter ? viewsBeside(ctx).map((view) => placeAt(ctx, view, VIEW)) : [] }
 }
 
 /**
@@ -114,23 +121,25 @@ function read({ path, source }: ProjectFile): Found {
  * is left. No code can be changed for that without knowing what a guard reads,
  * so this lists the places: each global guard that reads anything but its
  * routes, in a project whose routes have steps of their own, and each
- * `beforeLeave` of a route with children.
+ * `beforeLeave` of a route with children. And the second `<RouterView>` of a
+ * component: each one shows the record after the one it is in, so both show
+ * the same.
  */
 export const routerGuardOrder: ProjectCodemod = {
   id: ID,
   package: '@pyreon/router',
   introducedIn: '0.62.0',
-  description: 'List the global guards that read state, which run before the steps of the routes now, and each `beforeLeave` of a route with children.',
+  description: 'List the global guards that read state, which run before the steps of the routes now, each `beforeLeave` of a route with children, and a second `<RouterView>` in one component.',
   matches: (p) => /\.[mc]?[jt]sx?$/.test(p) && !/\.(?:test|spec)\.[mc]?[jt]sx?$|\.d\.[mc]?ts$/.test(p),
   transformProject: (_root, files) => {
     const found = files
-      .filter(({ source }) => /\b(?:beforeEach|beforeEnter|middleware|beforeLeave|guard)\b/.test(source))
+      .filter(({ source }) => /\b(?:beforeEach|beforeEnter|middleware|beforeLeave|guard|RouterView)\b/.test(source))
       .map((file) => ({ path: file.path, ...read(file) }))
     const hasRouteStep = found.some((file) => file.hasRouteStep)
 
     return {
       files: [],
-      byHand: found.flatMap(({ path, guards, leaves }) => [...(hasRouteStep ? guards : []), ...leaves].map((place) => ({ path, ...place }))),
+      byHand: found.flatMap(({ path, guards, leaves, views }) => [...(hasRouteStep ? guards : []), ...leaves, ...views].map((place) => ({ path, ...place }))),
     }
   },
 }

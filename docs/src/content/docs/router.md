@@ -516,9 +516,24 @@ function AnalyticsLayout() {
 }
 ```
 
-**How depth tracking works:**
+**Which route a `RouterView` shows:**
 
-A `RouterView` shows the record after the one whose component it is in, on the web, iOS and Android. It does not matter when it mounts or where in that component it is, and two of them in one component show the same record (since 0.62).
+A `RouterView` shows the child of the route in whose component it is, and outside every other `RouterView` the first route of the chain. This is the same on the web, iOS and Android. It does not matter when it mounts or where in that component it is, and two of them in one component show the same page (since 0.62).
+
+So a list with the page of one entry beside it is a parent and its child, and the view is in the component of the list:
+
+```tsx
+const routes = [{ path: '/mail', component: MailList, children: [{ path: ':id', component: Message }] }]
+
+function MailList() {
+  return (
+    <div class="columns">
+      <Messages />
+      <RouterView /> {/* Message on /mail/42, nothing on /mail */}
+    </div>
+  )
+}
+```
 
 ### Route Metadata
 

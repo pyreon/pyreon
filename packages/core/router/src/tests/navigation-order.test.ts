@@ -12,6 +12,7 @@ beforeEach(() => {
   vi.spyOn(console, 'warn').mockImplementation(() => {})
   vi.spyOn(console, 'error').mockImplementation(() => {})
 })
+
 afterEach(() => vi.restoreAllMocks())
 
 /** A router for the app at `url`, and how it stands once its first page is there. */

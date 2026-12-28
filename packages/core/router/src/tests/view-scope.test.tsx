@@ -6,7 +6,7 @@
 import { h, lazy, Show, Suspense } from '@pyreon/core'
 import type { ComponentFn, VNodeChild } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
-import { mount } from '@pyreon/runtime-dom'
+import { KeepAlive, mount, Transition } from '@pyreon/runtime-dom'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { onBeforeRouteLeave, RouterProvider, RouterView, routerTabs } from '../index'
 import { createRouter, setActiveRouter } from '../router'
@@ -204,5 +204,35 @@ describe('a view shows the record after the one around it', () => {
     Outer = () => h('section', null, View(), h('hr', null), View())
     const { el } = await open(chain, '/a/b/c')
     expect(el.textContent).toBe('middle leafmiddle leaf')
+  })
+
+  /** Two frames around the same place: `active` says which one is shown. */
+  const frames = (frame: (name: string) => VNodeChild): ComponentFn => () => h('main', null, frame('left'), frame('right'))
+
+  test('while one frame leaves with a transition and the next one comes in', async () => {
+    const active = signal('left')
+    Outer = frames((name) => h(Transition, { name: 'slide', show: () => active() === name }, h('section', { id: name }, View())))
+    const { el } = await open(chain, '/a/b/c')
+    const texts = () => [...el.querySelectorAll('section')].map((section) => `${section.id}: ${section.textContent}`)
+    expect(texts()).toEqual(['left: middle leaf'])
+    active.set('right')
+    // Both are on the page until the transition is over.
+    expect(texts()).toEqual(['left: middle leaf', 'right: middle leaf'])
+    active.set('left')
+    expect(texts()).toEqual(['left: middle leaf', 'right: middle leaf'])
+  })
+
+  test('kept in the background by <KeepAlive>, it follows the page as well', async () => {
+    const active = signal('left')
+    Outer = frames((name) => h(KeepAlive, { active: () => active() === name }, h('section', { id: name }, View())))
+    const routes: RouteRecord[] = [{ path: '/', component: () => h(Outer, null), children: [{ path: 'one', component: leaf('one') }, { path: 'two', component: leaf('two') }] }]
+    const { router, el } = await open(routes, '/one')
+    active.set('right')
+    expect(el.textContent).toBe('oneoneoneone')
+    await router.push('/two')
+    active.set('left')
+    expect(el.textContent).toBe('twotwotwotwo')
+    // Each of the two frames shows a page of its own, and each one is asked.
+    expect(asked).toEqual(['one → /two', 'one → /two'])
   })
 })

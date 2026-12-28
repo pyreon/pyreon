@@ -29,9 +29,9 @@ SwiftUI does not support nested stacks, and every Pyreon screen is already insid
 
 ---
 
-### A shared counter that numbers views in mount order cannot describe PARALLEL stacks
+### A shared counter that numbers views in mount order cannot say where a view is
 
-The web `RouterView` claims its depth from `router._viewDepth`, a counter every view bumps at setup — fine for one chain, wrong for N tab panels that each start at depth 0 and mount lazily at different times. Per-tab stacks (#4060) give each tab a context scope (`RouterTabContext`, depth from the scope) instead. Same PR: a per-tab route computed must return the SAME object when a recompute finds the same top path (memoize on the string) — a fresh `ResolvedRoute` passes the equality gate and remounts the hidden tab's page. Reference: `packages/core/router/src/{router.ts,components.tsx}`; bisect-locked in `tests/tab-stacks.test.tsx`.
+A counter that every `RouterView` bumps at setup fits one chain that mounts once, not N tab panels that mount lazily, a part of a layout that is set up later, or a hook that asks which record its component belongs to. The place comes from context: each view provides its depth, its router and its tab (`ViewScopeContext`, `packages/core/router/src/tab-context.ts`), and the views and hooks inside read them with `viewScopeOf(router)`. Related: a per-tab route computed must return the SAME object when a recompute finds the same top path (memoize on the string), or a fresh `ResolvedRoute` passes the equality gate and remounts the hidden tab's page. Locked in `tests/view-scope.test.tsx` and `tests/tab-stacks.test.tsx`.
 
 ---
 

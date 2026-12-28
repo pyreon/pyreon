@@ -118,7 +118,7 @@ const User = () => {
 | [`isRedirectError`](#isredirecterror-function) | function | Type guard for errors thrown by `redirect()`. |
 | [`getRedirectInfo`](#getredirectinfo-function) | function | Extract the redirect URL and status from a thrown RedirectError. |
 | [`useBlocker`](#useblocker-hook) | hook | Block navigations while a condition holds. |
-| [`onBeforeRouteLeave`](#onbeforerouteleave-function) | function | Register a per-component navigation guard that fires before the current page is left: another page, or another value of… |
+| [`onBeforeRouteLeave`](#onbeforerouteleave-function) | function | Register a per-component navigation guard that fires before the route that the component belongs to is left: another… |
 | [`onBeforeRouteUpdate`](#onbeforerouteupdate-function) | function | Register a per-component navigation guard that fires when the route updates but the same component stays mounted (e.g.,… |
 | [`useNavigate`](#usenavigate-function) | function | Returns an imperative navigate function. |
 | [`useParams`](#useparams-function) | function | Returns a SNAPSHOT map of the current route's path params (`{ id: '42' }` for `/user/:id`). |
@@ -720,7 +720,7 @@ blocker.dispose()
 onBeforeRouteLeave(guard: NavigationGuard): () => void
 ```
 
-Register a per-component navigation guard that fires before the current page is left: another page, or another value of a path param. A new query or hash alone does not call it (since 0.62), and in the component of a layout it is called for every page inside the layout. Return `false` to cancel, a string path to redirect, or `undefined` to allow. Must be called during component setup.
+Register a per-component navigation guard that fires before the route that the component belongs to is left: another page, or another value of a path param. Since 0.62 a new query or hash alone does not call it, and in a layout it is called when the layout is left, not for another page inside it. Return `false` to cancel, a string path to redirect, or `undefined` to allow. Must be called during component setup.
 
 **Example**
 

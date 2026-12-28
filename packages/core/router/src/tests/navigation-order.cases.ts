@@ -14,6 +14,7 @@ const Page = () => null
 
 /** The steps of leaving `/`: only a navigation from a page has them. */
 export const LEAVE = ['home.leave1', 'home.leave2']
+
 /** Every step of entering `/admin/users`, in the order it runs. */
 export const ENTER = [
   'global.option',

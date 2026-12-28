@@ -7,7 +7,7 @@ function listed(files: Record<string, string>): string[] {
   const found = routerGuardOrder.transformProject('/app', Object.entries(files).map(([path, source]) => ({ path, source })), 'pyreon upgrade')
   expect(found.files).toEqual([])
 
-  return found.byHand.map(({ path, line, message }) => `${path}:${line} ${message.startsWith('This global guard') ? 'guard' : 'leave'}`)
+  return found.byHand.map(({ path, line, message }) => `${path}:${line} ${message.startsWith('This global guard') ? 'guard' : message.startsWith('Two') ? 'view' : 'leave'}`)
 }
 
 const ROUTES = `export const routes = [{ path: '/app', component: App, middleware: loadSession, children: [] }]\n`
@@ -92,5 +92,42 @@ const hooks = { beforeLeave: ask, children: [] }
 `,
       }),
     ).toEqual(['src/routes.ts:6 leave'])
+  })
+})
+
+describe('two views in one component', () => {
+  const file = (body: string): Record<string, string> => ({ 'src/app.tsx': `import { RouterView } from '@pyreon/router'\n${body}\n` })
+
+  it.each([
+    ['beside each other', 'const App = () => <div><RouterView /><RouterView /></div>'],
+    ['in parts of the page', 'function App() {\n  return <div><aside><RouterView /></aside><main><RouterView>{null}</RouterView></main></div> }'],
+    ['one that comes and goes', 'const App = () => <div><RouterView /><Show when={() => open()}>{() => <RouterView />}</Show></div>'],
+    ['with h()', "const App = () => h('div', null, h(RouterView, null), h(RouterView, null))"],
+    ['in a wrapped component', 'export const App = nativeCompat(() => <div><RouterView /><RouterView /></div>)'],
+  ])('lists the second one: %s', (_name, body) => {
+    expect(listed(file(body))).toEqual([expect.stringMatching(/^src\/app\.tsx:[23] view$/)])
+  })
+
+  it.each([
+    ['one', 'const App = () => <div><RouterView /></div>'],
+    ['two components', 'const Layout = () => <main><RouterView /></main>\nconst App = () => <div><RouterView /></div>'],
+    ['two components in one function', 'function start() {\n  const Layout = () => <main><RouterView /></main>\n  const App = () => <div><RouterView /></div>\n}'],
+    ['two routes', 'const routes = [{ component: () => <a><RouterView /></a> }, { component: () => <b><RouterView /></b> }]'],
+    ['one or the other', 'const App = () => <div>{() => (wide() ? <main><RouterView /></main> : <RouterView />)}</div>'],
+    ['two returns', 'function App() {\n  if (wide) return <main><RouterView /></main>\n  return <RouterView />\n}'],
+    ['a Match each', '<Switch><Match when={a}><RouterView /></Match><Match when={b}><RouterView /></Match></Switch>'],
+    ['a fallback and its content', 'const App = () => <Show when={() => ok()} fallback={<RouterView />}><RouterView /></Show>'],
+    ['a tab each', 'const App = () => <Tabs router={router}><Tab><RouterView /></Tab><Tab><RouterView /></Tab></Tabs>'],
+    ['a tab each, with h()', "const App = () => h(Tabs, { router }, h(Tab, null, h(RouterView, null)), h(Tab, null, h(RouterView, null)))"],
+    ['a tab each, with the function of the router', "const App = () => h('div', null, router.withTab('a', () => h(RouterView, null)), router.withTab('b', () => h(RouterView, null)))"],
+    ['the one of another router', 'const App = () => <div><RouterView /><RouterView router={wizard} /></div>'],
+    ['the one in a provider of its own', 'const App = () => <div><RouterView /><RouterProvider router={wizard}><RouterView /></RouterProvider></div>'],
+    ['the one of another router with h()', "const App = () => h('div', null, h(RouterView, null), h(RouterView, { router: wizard }))"],
+  ])('not: %s', (_name, body) => {
+    expect(listed(file(body))).toEqual([])
+  })
+
+  it('not the views of another library', () => {
+    expect(listed({ 'src/app.tsx': `import { RouterView } from 'vue-router'\nconst App = () => <div><RouterView /><RouterView /></div>\n` })).toEqual([])
   })
 })
