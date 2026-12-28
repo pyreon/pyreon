@@ -25,9 +25,6 @@ import { _t } from './tracking'
 //
 // Cascade-graph invariants are fuzzed in `tests/batch.test.ts`.
 
-/** The owner of a run, and the context it was made in. */
-type Answer = readonly [owner?: QueuedEffect | null | undefined, place?: unknown]
-
 /**
  * Batch / drain state as fields of one `const` object, not module-level `let`s:
  * V8 pays a context load plus a TDZ hole check per access to a module `let` and
@@ -72,7 +69,7 @@ interface BatchState {
   /** Hears every error first, and says whether it takes it. The other two only in a browser. */
   h: ErrorListener | null
   /** Handles a computed that threw (`evalThrew` in ./computed). Says whether its last value is dropped. */
-  t: ((c: LazyTarget, err: unknown, place: unknown) => boolean) | null
+  t: ((c: LazyTarget, err: unknown, at: Answer) => boolean) | null
   /**
    * Told of an effect or a listener that is over, or that runs without being queued (what is queued has `_vg`): it may be
    * one that threw. There only while something has.
@@ -89,12 +86,15 @@ interface BatchState {
   e: boolean
   /**
    * Put here by the first error boundary (error-boundary.ts in @pyreon/core): shows what `part` threw in the nearest
-   * one. `place` is where a computed without a reader was read. Says whether a boundary took it.
+   * one. `at` is where a computed without a reader was read. Says whether a boundary took it.
    */
-  x: ((err: unknown, part: PagePart, place?: unknown) => boolean) | null
+  x: ((err: unknown, part: PagePart, at?: Answer) => boolean) | null
   /** Not `null` while a run is called only to answer: what it has answered (`_placeOf`). */
   q: Answer | null
 }
+/** What a run answers when it is asked where it belongs: the owner of its content, and the context it was made in. */
+export type Answer = readonly [owner?: QueuedEffect | null | undefined, place?: unknown]
+
 export const _b: BatchState = {
   d: 0,
   g: 1,
@@ -158,6 +158,8 @@ export interface QueuedEffect {
   _vg?: number
   /** The owner of an owner: what was running when it was created. */
   _o?: QueuedEffect | null
+  /** Only {@link _alone}: the context of the code that this content does not belong to. */
+  _at?: unknown
   /** The pass in which it runs whatever its owners do: it has waited one pass. */
   _w?: number
   /** A binding that was asked for another run in its first one (`askedBinding` in effect.ts). */
@@ -348,7 +350,7 @@ export function enqueueEagerRefresh(refresh: () => void): void {
 /**
  * Did `run` have to wait for an owner? Then it has been taken care of (run after
  * its owners, queued for the next pass, or kept because its content rests) and the caller returns. The same when it
- * is only asked for its `place` or its owner (`_placeOf`).
+ * is only asked where it belongs (`_placeOf`).
  */
 export function _waits(owner: QueuedEffect | null | undefined, run: QueuedEffect, place?: unknown): boolean {
   return (_b.f !== 0 && !!owner && owner._eq !== _b.v && runOwners(owner, run)) || (_b.l !== null && _b.l(run, owner, place))
@@ -500,8 +502,8 @@ function readerFailed(run: QueuedEffect, err: unknown): void {
 }
 
 /**
- * @internal The owner of a binding or an effect, and the context it was made in: the error boundary around it is found
- * there. That one is `null` for an effect that belongs to no component, or that is over.
+ * @internal Where a binding or an effect was made: its owner, and its context. The error boundary around it is found
+ * there. Empty for one that is over.
  *
  * A run keeps its context in its closure, because a field on each binding would cost an allocation. So it is called
  * here, in a state in which it does nothing but answer. Never for a listener of the application (`_l`), and only when
@@ -528,6 +530,13 @@ const answers: NonNullable<BatchState['l']> = (_run, owner, place) => {
 
   return true
 }
+
+/**
+ * The owner of what a scope that lives on its own creates (a store, a shared theme): nothing, and it never runs. It says
+ * what is around that scope: the context `at` of the code that used it first. An error in the scope is not one of the
+ * boundaries there. A boundary in an app that the scope mounts is further in, and takes it.
+ */
+export const _alone = (at: unknown): QueuedEffect => ({ _eq: EQ.Idle, _o: null, _at: at }) as unknown as QueuedEffect
 
 /** Is it a binding or a listener? A computed goes before its readers, and an `effect()` or a slot before its content. */
 export function ownsNothing(run: QueuedEffect): boolean {

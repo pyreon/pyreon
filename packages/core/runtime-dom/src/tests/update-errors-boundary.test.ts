@@ -5,7 +5,7 @@
  */
 import * as Core from '@pyreon/core'
 import { ErrorBoundaryContext } from '@pyreon/core/internal'
-import { batch, computed, effect, setErrorHandler, signal, wrapSignal } from '@pyreon/reactivity'
+import { batch, computed, createSelector, effect, effectScope, onScopeDispose, renderEffect, setErrorHandler, signal, wrapSignal } from '@pyreon/reactivity'
 import { renderToString } from '@pyreon/runtime-server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { _bindDirect, _setText, _tpl, hydrateRoot, KeepAlive, mount, Transition } from '../index'
@@ -71,14 +71,14 @@ interface User {
   name: string
 }
 
-function world(path: Path, page: string, more = '', ssr = false) {
+function world(path: Path, page: string, more = '', ssr = false, extra: Record<string, unknown> = {}) {
   const user = signal<User | null>({ name: 'Ann' })
   const Reads2 = () => {
     throw new TypeError(`Cannot read properties of null (reading 'name')`)
   }
   const w = { log: [] as string[], user, other: signal(1) }
   const { ErrorBoundary, For, Match, onMount, onUnmount, Show, Switch } = Core
-  const names = { ...w, computed, effect, ErrorBoundary, ErrorBoundaryContext, For, KeepAlive, Match, onMount, onUnmount, provide: Core.provide, Reads2, Show, signal, Switch, Transition }
+  const names = { ...w, ...extra, computed, effect, ErrorBoundary, ErrorBoundaryContext, For, KeepAlive, Match, onMount, onUnmount, provide: Core.provide, Reads2, Show, signal, Switch, Transition }
   // Only the compiler makes a plain read follow its signal.
   const parts = path === 'compiled' ? PARTS : PARTS.replace(/\{(n|twice)\(\)\}/g, '{() => $1()}')
   const App = build(path, `${parts}\n${more}\nexport const App = () => <main>${page}<i>{() => 'other ' + other()}</i></main>`, names, ssr)
@@ -212,6 +212,63 @@ describe('what the compiler binds in a way of its own', () => {
   })
 })
 
+describe('a binding of createSelector()', () => {
+  const ROW: Record<string, string> = {
+    'a class': `<p class={isChosen(props.id) ? user().name : 'off'}>row</p>`,
+    'a text': `<p>{isChosen(props.id) ? user().name : 'off'}</p>`,
+  }
+  // Made outside every boundary, as for the rows of a list. The compiler binds each row with `isChosen.subscribe()`.
+  const more = (row: string) => `const isChosen = createSelector(chosen)
+const Row = (props) => ${row}
+const Rows = () => <Bounded><Row id={1} /><Row id={2} /></Bounded>`
+
+  function rows(row: string, page = '<Bounded><Rows /></Bounded>', first = 0) {
+    const chosen = signal(first)
+    const w = world('compiled', page, more(row), false, { chosen, createSelector })
+    if (first) w.user.set(null)
+    stop = mount(Core.h(w.App, null), host)
+
+    return { ...w, chosen }
+  }
+
+  it.each(Object.keys(ROW))('%s: the nearest boundary shows what it throws, once', (name) => {
+    const { chosen, user } = rows(ROW[name]!)
+    user.set(null)
+    expect(hasFailed()).toBeUndefined()
+    chosen.set(1)
+    expect(host.innerHTML.match(/<b>/g)).toHaveLength(1)
+    expect(host.querySelector('p')).toBeNull()
+    expect([hasFailed(), reports, told]).toEqual([NO_USER, ['ErrorBoundary render'], []])
+  })
+
+  it('without a boundary: the handler hears it, and the row that is chosen instead shows it', () => {
+    const { chosen, user } = rows(`<p class={isChosen(props.id) ? 'on' : user().name}>row</p>`, '<div><Row id={1} /><Row id={2} /></div>')
+    chosen.set(1)
+    user.set(null)
+    chosen.set(2)
+    expect([...host.querySelectorAll('p')].map((p) => p.className)).toEqual(['on', 'on'])
+    expect(told).toEqual(["Cannot read properties of null (reading 'name')"])
+  })
+
+  it('that the same update removes: nobody is told', () => {
+    const { chosen, other, user } = rows(ROW['a class']!, '<Bounded><div>{() => other() > 1 ? null : <Row id={1} />}</div></Bounded>')
+    batch(() => {
+      user.set(null)
+      chosen.set(1)
+      other.set(2)
+    })
+    expect([hasFailed(), reports, told]).toEqual([undefined, [], []])
+  })
+
+  it('that fails while it is built: the boundary shows it, and it does not run again', () => {
+    const { chosen } = rows(ROW['a class']!, '<ErrorBoundary fallback={() => <u>outside</u>}><Rows /></ErrorBoundary>', 1)
+    expect(hasFailed()).toBe(NO_USER)
+    chosen.set(2)
+    chosen.set(1)
+    expect([hasFailed(), host.querySelector('u'), told]).toEqual([NO_USER, null, []])
+  })
+})
+
 describe('which boundary, and how often', () => {
   it('several parts fail in one update: one fallback, one report', async () => {
     const w = await start('mounted', 'compiled', '<Bounded><p>{user().name}</p><p title={user().name}>a</p><Reads /></Bounded>')
@@ -295,6 +352,32 @@ describe('which boundary, and how often', () => {
 })
 
 describe('the fallback', () => {
+  it.each(['build', 'update'])('shows also a thrown undefined and null, as an error (%s)', (when) => {
+    for (const value of [undefined, null]) {
+      const bad = signal(when === 'build')
+      const text = () => {
+        if (bad()) throw value
+
+        return 'fine'
+      }
+      let reset = (): void => {}
+      const fallback = (error: unknown, again: () => void) => {
+        reset = again
+
+        return Core.h('b', null, (error as Error).message)
+      }
+      stop = mount(Core.h(Core.ErrorBoundary, { fallback }, Core.h('p', null, text)), host)
+      bad.set(true)
+      expect(hasFailed()).toBe(String(value))
+      bad.set(false)
+      reset()
+      expect(host.textContent).toBe('fine')
+      stop()
+    }
+    expect(told).toEqual([])
+    expect(reports).toHaveLength(2)
+  })
+
   it('that throws goes to the boundary outside, and the first error is not reported again', async () => {
     const page = `<section><Bounded><ErrorBoundary fallback={(error) => { throw error }}><p>{user().name}</p></ErrorBoundary></Bounded></section>`
     const w = await start('mounted', 'compiled', page)
@@ -418,6 +501,103 @@ describe('not for a boundary', () => {
     expect(hasFailed()).toBeUndefined()
     expect(told).toHaveLength(1)
     e.dispose()
+  })
+})
+
+describe('a scope that lives on its own (a store) belongs to nobody who uses it', () => {
+  type Use = (name: () => string) => void
+  const MAKES: Record<string, Use> = {
+    'an effect': (name) => void effect(() => void name()),
+    'an effect in an effect': (name) => void effect(() => void effect(() => void name())),
+    'a renderEffect': (name) => void renderEffect(() => void name()),
+    'a computed that an effect reads': (name) => {
+      const read = computed(name)
+      effect(() => void read())
+    },
+    'an effect of a scope in it': (name) => effectScope().runInScope(() => void effect(() => void name())),
+  }
+
+  /** `useStore()` in a component of a panel, and before that in the app when `first` says so. */
+  function page(make: Use, first: 'panel' | 'app') {
+    const user = signal<User | null>({ name: 'Ann' })
+    const isOpen = signal(true)
+    const scope = effectScope()
+    let isMade = false
+    const useStore = () => {
+      if (!isMade) scope.runInScope(() => make(() => user()!.name))
+      isMade = true
+    }
+    const User = () => {
+      useStore()
+
+      return Core.h('p', null, 'panel')
+    }
+    const App = () => {
+      if (first === 'app') useStore()
+
+      return Core.h(
+        Core.ErrorBoundary,
+        { fallback: () => Core.h('b', null, 'failed') },
+        Core.h('u', null, 'content'),
+        Core.h(Core.Show, { when: () => isOpen() }, Core.h(User, null)),
+      )
+    }
+    stop = mount(Core.h(App, null), host)
+
+    return { user, isOpen, scope }
+  }
+
+  describe.each(Object.keys(MAKES))('%s', (name) => {
+    it.each([
+      ['the panel', 'panel', true],
+      ['a panel that is gone', 'panel', false],
+      ['the app', 'app', true],
+    ] as const)('first used by %s: the page stays, and the handler hears it', (_, first, isOpen) => {
+      const w = page(MAKES[name]!, first)
+      w.isOpen.set(isOpen)
+      w.user.set(null)
+      expect(host.textContent).toBe(isOpen ? 'contentpanel' : 'content')
+      expect(told).toHaveLength(1)
+      w.scope.dispose()
+    })
+  })
+
+  it('an effect whose first run fails: the panel is built all the same', () => {
+    const w = page(() => {
+      effect(() => {
+        throw new Error('first run')
+      })
+    }, 'panel')
+    expect([host.textContent, told]).toEqual(['contentpanel', ['first run']])
+    w.scope.dispose()
+  })
+
+  it('a computed that is read while the scope is set up', () => {
+    const w = page((name) => {
+      const broken = computed(() => (name() as unknown as { missing: string }).missing.length)
+      broken()
+    }, 'panel')
+    expect(host.textContent).toBe('contentpanel')
+    expect(told).toHaveLength(1)
+    w.scope.dispose()
+  })
+
+  it('an app that it mounts has boundaries of its own', () => {
+    const inner = document.createElement('div')
+    const bad = signal(false)
+    const text = () => {
+      if (bad()) throw new Error('inner')
+
+      return 'fine'
+    }
+    const w = page(() => {
+      const failed = () => Core.h('b', null, 'failed inside')
+      const end = mount(Core.h(Core.ErrorBoundary, { fallback: failed }, Core.h('p', null, text)), inner)
+      onScopeDispose(end)
+    }, 'panel')
+    bad.set(true)
+    expect([inner.textContent, host.textContent, told]).toEqual(['failed inside', 'contentpanel', []])
+    w.scope.dispose()
   })
 })
 

@@ -43,6 +43,13 @@ const { onErrorCaptured: c } = await import('@pyreon/core')
     ])
   })
 
+  it('lists what a file takes with require()', () => {
+    expect(listed(`const { onUpdate } = require('@pyreon/core')\nrequire('@pyreon/core').onErrorCaptured(f)\nrequire('./own').onUpdate(f)\n`, 'a.cjs')).toEqual([
+      [1, 'onUpdate'],
+      [2, 'onErrorCaptured'],
+    ])
+  })
+
   it('says what takes the place', () => {
     const { byHand } = applyCodemod(coreUpdateHooks, `import { onErrorCaptured, onUpdate } from '@pyreon/core'\nonUpdate(f)\nonErrorCaptured(g)\n`, 'a.ts')
     expect(byHand.map(({ message }) => message)).toEqual([expect.stringContaining('`effect()`'), expect.stringContaining('`<ErrorBoundary fallback={…}>`')])

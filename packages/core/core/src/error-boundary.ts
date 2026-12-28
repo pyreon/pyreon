@@ -1,5 +1,5 @@
 import { type EffectScope, isClient, type Signal, signal } from '@pyreon/reactivity'
-import { _b, _isFlowControl, _placeOf, _readers, type LazyNotify, type LazyTarget, type QueuedEffect } from '@pyreon/reactivity/internal'
+import { type Answer, _b, _isFlowControl, _placeOf, _readers, type LazyNotify, type LazyTarget, type PagePart, type QueuedEffect } from '@pyreon/reactivity/internal'
 import { nativeCompat } from './compat-marker'
 import { ErrorBoundaryContext, type ErrorBoundaryHandler } from './component'
 import { provide, useContext } from './context'
@@ -159,23 +159,25 @@ export function createErrorBoundary(options: ErrorBoundaryOptions): (props: Erro
  * Something failed in an update: a binding, an effect, a computed. The nearest boundary shows it, as it shows what a
  * component throws while it is built. A computed has no place on the page, so it is the boundary of everything that
  * reads it, also through other computeds, each asked once. When nothing on the page reads it yet, it is the one around
- * the code that asked for the value (`place`).
+ * the code that asked for the value (`read`).
  */
-const showError: NonNullable<typeof _b.x> = (err, part, place) => {
+const showError: NonNullable<typeof _b.x> = (err, part, read) => {
   const asked = new Set<unknown>()
   /** How many boundaries have taken it. */
   let taken = 0
   let isRead = false
-  const ask = (at: unknown): void => {
-    if (!at || asked.has(at)) return
+  const askAt = ([owner, place]: Answer): void => {
+    // Up to the scope that lives on its own, if it is in one (`_alone`): what is around that has nothing to do with it.
+    while (owner && !owner._at) owner = owner._o
+    const handler = (place as EffectScope | null)?.lookupContext(ErrorBoundaryContext.id, owner?._at).value as ErrorBoundaryHandler | undefined
+    if (!handler || asked.has(handler)) return
+    asked.add(handler)
+    if (handler(err, taken > 0)) taken++
+  }
+  const ask = (at: PagePart): void => {
+    if (asked.has(at)) return
     asked.add(at)
-    if (typeof at !== 'function') {
-      const { value } = (at as EffectScope).lookupContext(ErrorBoundaryContext.id)
-      const handler = value as ErrorBoundaryHandler | undefined
-      if (!handler || asked.has(handler)) return
-      asked.add(handler)
-      if (handler(err, taken > 0)) taken++
-    } else if ('_dirty' in at) {
+    if ('_dirty' in at) {
       const readers = _readers(at as unknown as LazyTarget)
       let left = readers
       let before = taken
@@ -189,16 +191,25 @@ const showError: NonNullable<typeof _b.x> = (err, part, place) => {
       }
     } else {
       isRead = true
-      if (!(at as QueuedEffect)._l) ask(_placeOf(at as QueuedEffect)[1])
+      if (!(at as QueuedEffect)._l) askAt(_placeOf(at as QueuedEffect))
     }
   }
   // Not for a boundary, also not for one that takes a `notFound()` while the page is built.
   if (!_isFlowControl(err)) {
     ask(part)
-    if (!isRead) ask(place)
+    if (!isRead && read) askAt(read)
   }
 
   return taken > 0
+}
+
+/**
+ * @internal Whatever provides a handler in {@link ErrorBoundaryContext} calls this, in a layer of another framework too:
+ * from then on a part that fails in an update asks for its boundary. A page without any does not carry the question.
+ */
+export function _takesUpdateErrors(): void {
+  // A server runs nothing again: there the renderer asks.
+  if (isClient) _b.x = showError
 }
 
 function boundary(props: ErrorBoundaryProps, rules: BoundaryRules): VNodeChild {
@@ -210,8 +221,7 @@ function boundary(props: ErrorBoundaryProps, rules: BoundaryRules): VNodeChild {
     )
   }
 
-  // A server runs nothing again: there the renderer asks.
-  if (isClient) _b.x = showError
+  _takesUpdateErrors()
 
   const error = signal<unknown>(null)
   const reset = () => error.set(null)
@@ -233,8 +243,8 @@ function boundary(props: ErrorBoundaryProps, rules: BoundaryRules): VNodeChild {
     // effect run (the run that mounted the throwing child), or later from a
     // rejected promise. The two-tier flush handles both: the write enqueues
     // the boundary's run, and that run swaps to the fallback subtree.
-    // The first error is the fallback's. A thrown `undefined` shows none, so a later error takes its place.
-    if (error.peek() == null) error.set(err)
+    // The first error is the fallback's. `null` says that there is none, so a thrown `null` or `undefined` comes as an error.
+    if (error.peek() === null) error.set(err ?? new Error(String(err)))
     if (!isReported) reportError({ component: 'ErrorBoundary', phase: 'render', error: err, timestamp: Date.now() })
 
     return true
@@ -252,7 +262,7 @@ function boundary(props: ErrorBoundaryProps, rules: BoundaryRules): VNodeChild {
   // does not handle) goes to the boundary outside.
   const render = (): VNodeChildAtom => {
     const err = error()
-    isShown = err != null
+    isShown = err !== null
     if (isShown) {
       try {
         return props.fallback(err, reset) as VNodeChildAtom
