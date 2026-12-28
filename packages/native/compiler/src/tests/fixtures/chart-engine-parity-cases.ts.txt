@@ -223,6 +223,17 @@ function halfGrown(kind: string, horizontal: boolean, b: Double): string {
   return renderChart(spec, (t: string, s: Double): Double => 10.0).filter((c) => c.kind === 'rect').map((c) => rectText(c)).join(' ')
 }
 
+/** The finished bars of a chart with only negative values: -100 is full, -50 is half, both from zero. */
+function negativeBars(kind: string, horizontal: boolean): string {
+  const series: Series[] = [{ kind: kind, label: 'a', values: [-100.0, -50.0], color: '#111', width: 1.0, radius: 1.0 }]
+  const spec: ChartSpec = { width: 400.0, height: 300.0, series: series, categories: ['p', 'q'], theme: defaultTheme, showXAxis: false, showYAxis: false, showGrid: false, horizontal: horizontal }
+  return renderChart(spec, (t: string, s: Double): Double => 10.0).filter((c) => c.kind === 'rect').map((c) => rectText(c)).join(' ')
+}
+
+export function c_negative_bars(): string {
+  return negativeBars('bars', false) + '|' + negativeBars('bars', true) + '|' + negativeBars('grouped', false) + '|' + negativeBars('grouped', true)
+}
+
 export function c_stacked_half_grown(): string {
   return halfGrown('stacked', false, 100.0) + '|' + halfGrown('stacked', true, 100.0) + '|' + halfGrown('stacked', true, -60.0)
 }

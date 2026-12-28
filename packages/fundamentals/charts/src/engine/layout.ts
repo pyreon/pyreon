@@ -1,6 +1,6 @@
 // Plot-area layout and per-mark geometry.
 
-import { barThickness, isFiniteNumber, makeTicks, xPx, yPx } from './scale'
+import { barThickness, isFiniteNumber, makeTicks, xPx, yPx, zeroLine } from './scale'
 import { logViewTicks, timeTicks } from './scale-extra'
 import type { Formatter } from './format'
 import type { Domain, MeasureText, Pt, Rect, Tick, Double } from './types'
@@ -334,6 +334,7 @@ export function computeLayout(cfg: LayoutConfig, measure: MeasureText): PlotLayo
       const perLabel = cfg.fontSize + 2.0
       if (bandH < perLabel) yEvery = ceilRatio(perLabel, bandH)
     }
+
     return { plot, xTicks, yTicks, y2Ticks: [], xDomainUsed: cfg.xDomain, xLabelRotate: 0.0, xLabelEvery: 1, yLabelEvery: yEvery, gutters }
   }
 
@@ -381,6 +382,7 @@ function labelSample(labels: string[], fontSize: Double, gap: Double, measure: (
     i = i + step
   }
   if (step > 1 && sampled > 0.0) need = (need * (n * 1.0)) / sampled
+
   return { widest, need }
 }
 
@@ -419,6 +421,7 @@ function intRatio(num: Double, den: Double): IntRatio {
       kd = nd
     }
   }
+
   return { k, kd }
 }
 
@@ -432,6 +435,7 @@ function ceilRatio(need: Double, room: Double): number {
   if (!(room > 0.0)) return 1
   const r = intRatio(need, room)
   if (r.kd * room < need) return r.k + 1
+
   return r.k > 0 ? r.k : 1
 }
 
@@ -449,6 +453,7 @@ export function bandTicksY(categories: string[], plot: Rect): Tick[] {
       label: categories[i]!,
     })
   }
+
   return out
 }
 
@@ -464,6 +469,7 @@ export function bandTicks(categories: string[], plot: Rect): Tick[] {
       label: categories[i]!,
     })
   }
+
   return out
 }
 
@@ -488,9 +494,9 @@ export function layoutBars(
   const ratio = gapRatio < 0.0 ? 0.0 : gapRatio > 0.9 ? 0.9 : gapRatio
   const band = plot.w / n
   const bw = barThickness(band * (1.0 - ratio), 1.0, 0.0, barWidth)
-  // Bars are measured from the axis zero line when the domain straddles zero,
-  // so a negative value draws downward from it rather than up from the floor.
-  const zero = yDomain.min < 0.0 && yDomain.max > 0.0 ? 0.0 : yDomain.min
+  // Bars are measured from the axis' zero line, so a negative value draws
+  // downward from it rather than up from the floor.
+  const zero = zeroLine(yDomain)
   const zeroY = yPx(yDomain, plot, zero)
   for (let i = 0; i < n; i++) {
     const raw = values[i]!
@@ -503,6 +509,7 @@ export function layoutBars(
     const h = Math.abs(zeroY - vy)
     out.push({ x: plot.x + band * i + (band - bw) / 2.0, y: top, w: bw, h })
   }
+
   return out
 }
 
@@ -522,6 +529,7 @@ export function layoutSeriesPoints(values: Double[], plot: Rect, yDomain: Domain
       y: yPx(yDomain, plot, values[i]!),
     })
   }
+
   return out
 }
 
@@ -543,6 +551,7 @@ export function layoutSeriesPointsEdge(values: Double[], plot: Rect, yDomain: Do
       y: yPx(yDomain, plot, values[i]!),
     })
   }
+
   return out
 }
 
@@ -580,6 +589,7 @@ export function layoutSeriesPointsH(values: Double[], plot: Rect, vDomain: Domai
       y: plot.y + band * i + band / 2.0,
     })
   }
+
   return out
 }
 
@@ -598,6 +608,7 @@ export function layoutSeriesPointsAt(
       y: yPx(yDomain, plot, values[i]!),
     })
   }
+
   return out
 }
 
@@ -619,7 +630,7 @@ export function layoutBarsH(
   const ratio = gapRatio < 0.0 ? 0.0 : gapRatio > 0.9 ? 0.9 : gapRatio
   const band = plot.h / n
   const bh = barThickness(band * (1.0 - ratio), 1.0, 0.0, barWidth)
-  const zero = vDomain.min < 0.0 && vDomain.max > 0.0 ? 0.0 : vDomain.min
+  const zero = zeroLine(vDomain)
   const zeroX = xPx(vDomain, plot, zero)
   for (let i = 0; i < n; i++) {
     const raw = values[i]!
@@ -633,6 +644,7 @@ export function layoutBarsH(
       h: bh,
     })
   }
+
   return out
 }
 
@@ -642,6 +654,7 @@ export function hitBar(bars: Rect[], px: Double, py: Double): number {
     const b = bars[i]!
     if (px >= b.x && px <= b.x + b.w && py >= b.y && py <= b.y + b.h) return i
   }
+
   return -1
 }
 
@@ -662,5 +675,6 @@ export function hitNearestX(points: Pt[], px: Double): number {
       best = i
     }
   }
+
   return best
 }
