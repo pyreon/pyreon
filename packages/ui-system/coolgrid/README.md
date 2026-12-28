@@ -51,7 +51,7 @@ Sets max-width and seeds the configuration context for descendants.
 | `contentAlignX` | `'center' \| 'left' \| 'right' \| 'spaceAround' \| 'spaceBetween' \| 'spaceEvenly'` | Horizontal alignment |
 | `width` | `ContainerWidth \| (widths) => ContainerWidth` | Container max-width override |
 | `as` | tag string | The tag of the container, `'div'` by default |
-| `component` | `ComponentFn` | A component of your own as the container |
+| `component` | `HTMLTags \| ComponentFn` | A component of your own or another tag as the container |
 | `css` | `ExtraStyles` | Extend container styling |
 
 Container-level configuration props cascade to every nested Row and Col through context.
@@ -91,7 +91,7 @@ Width is calculated as `(size / columns)` of the parent Row.
 | `size` | `ValueType` | Column span (of `columns`) |
 | `padding` | `ValueType` | Override inner padding |
 | `as` | tag string | The tag of the column, `'div'` by default |
-| `component` | `ComponentFn` | A component of your own as the column |
+| `component` | `HTMLTags \| ComponentFn` | A component of your own or another tag as the column |
 | `css` | `ExtraStyles` | Extend column styling |
 
 ## Responsive values
@@ -164,7 +164,7 @@ Each level pushes its overrides into the context; children read the merged stack
 
 ## Custom underlying elements
 
-`as` sets the tag of any layer, `component` puts a component of your own in its place:
+`as` sets the tag of any layer, `component` puts a component of your own or another tag in its place:
 
 ```tsx
 <Container component={MyContainerWrapper}>

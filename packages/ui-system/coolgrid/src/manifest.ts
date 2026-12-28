@@ -69,7 +69,7 @@ import { Container, Row, Col, theme } from '@pyreon/coolgrid'
       name: 'Container',
       kind: 'component',
       signature:
-        '(props: { columns?: ValueType; size?: ValueType; gap?: ValueType; gutter?: ValueType; padding?: ValueType; contentAlignX?: ContentAlignX; colCss?: ExtraStyles; colComponent?: ComponentFn; rowCss?: ExtraStyles; rowComponent?: ComponentFn; width?: ContainerWidth; component?: ComponentFn; css?: ExtraStyles }) => VNodeChild',
+        '(props: { columns?: ValueType; size?: ValueType; gap?: ValueType; gutter?: ValueType; padding?: ValueType; contentAlignX?: ContentAlignX; colCss?: ExtraStyles; colComponent?: GridElement; rowCss?: ExtraStyles; rowComponent?: GridElement; width?: ContainerWidth; component?: GridElement; css?: ExtraStyles }) => VNodeChild',
       summary:
         'Outermost grid boundary. Renders a centered flex column (`width: 100%`, auto horizontal margins) with a responsive `max-width` resolved from the `width` prop → `theme.grid.container` → `theme.coolgrid.container` → the coolgrid default widths (only when the theme has no breakpoints of its own), and provides the grid config (`columns`, `size`, `gap`, `padding`, `gutter`, `colCss`/`colComponent`, `rowCss`/`rowComponent`, `contentAlignX`) to descendant Row / Col via context. `ValueType` = `number | number[] | { [breakpoint]: number }` (responsive); `width` also accepts a function that receives the theme-resolved container-width record and returns the final `ContainerWidth`. `columns` defaults to the theme value, else 12. A theme with no `breakpoints` renders against the coolgrid default xs–xl breakpoints, so `<PyreonUI theme={appTheme}>` works without any grid keys.',
       example: `import { Container, Row, Col } from '@pyreon/coolgrid'
@@ -130,8 +130,8 @@ import { Container, Row, Col, theme } from '@pyreon/coolgrid'
         },
         {
           name: 'component',
-          type: 'ComponentFn',
-          description: "A component of your own as the container. For another tag, use `as`: `as=\"main\"`.",
+          type: 'HTMLTags | ComponentFn',
+          description: "A component of your own or another tag as the container: `component=\"main\"`. Comes before `as`.",
           optional: true,
         },
         {
@@ -153,7 +153,7 @@ import { Container, Row, Col, theme } from '@pyreon/coolgrid'
       name: 'Row',
       kind: 'component',
       signature:
-        '(props: { size?: ValueType; columns?: ValueType; gap?: ValueType; gutter?: ValueType; padding?: ValueType; contentAlignX?: ContentAlignX; component?: ComponentFn; css?: ExtraStyles }) => VNodeChild',
+        '(props: { size?: ValueType; columns?: ValueType; gap?: ValueType; gutter?: ValueType; padding?: ValueType; contentAlignX?: ContentAlignX; component?: GridElement; css?: ExtraStyles }) => VNodeChild',
       summary:
         'Flex-wrap row. Reads the Container config from context, merges its own props over it, and re-provides the result (`columns`, `gap`, `gutter`, `size`, `padding`, `colCss`, `colComponent`) for Col children. Applies the classic negative-margin gutter technique: horizontal margin `-gap/2` on each side cancels the per-Col gap margins at the row edges; vertical margin is `gutter − gap/2` when `gutter` is set, else `gap/2`. `size` on a Row becomes the DEFAULT span for every Col inside. `contentAlignX` maps to `justify-content`.',
       example: `<Row contentAlignX="center" gap={[8, 16, 24]}>
@@ -211,9 +211,9 @@ import { Container, Row, Col, theme } from '@pyreon/coolgrid'
         },
         {
           name: 'component',
-          type: 'ComponentFn',
+          type: 'HTMLTags | ComponentFn',
           description:
-            "A component of your own as the row. For another tag, use `as`: `as=\"section\"`. Falls back to the Container's `rowComponent`.",
+            "A component of your own or another tag as the row: `component=\"section\"`. Comes before `as`. Falls back to the Container's `rowComponent`.",
           optional: true,
         },
         {
@@ -235,7 +235,7 @@ import { Container, Row, Col, theme } from '@pyreon/coolgrid'
       name: 'Col',
       kind: 'component',
       signature:
-        '(props: { size?: ValueType; padding?: ValueType; component?: ComponentFn; css?: ExtraStyles }) => VNodeChild',
+        '(props: { size?: ValueType; padding?: ValueType; component?: GridElement; css?: ExtraStyles }) => VNodeChild',
       summary:
         "Individual column. Reads `columns` / `gap` / default `size` / `padding` from the Row context and computes its width as `calc(size / columns · 100% − gap)` (plain percentage when no gap). Without a `size` it is an auto column (`flex-grow: 1; flex-basis: 0`) sharing the leftover space. `gap` and `padding` are HALVED and applied as per-side margin / padding (the Row's negative margin cancels the outer halves). `size: 0` hides the column at that breakpoint.",
       example: `<Col size={4}>1/3 width on every breakpoint</Col>
@@ -260,9 +260,9 @@ import { Container, Row, Col, theme } from '@pyreon/coolgrid'
         },
         {
           name: 'component',
-          type: 'ComponentFn',
+          type: 'HTMLTags | ComponentFn',
           description:
-            "A component of your own as the column. For another tag, use `as`: `as=\"article\"`. Falls back to the cascade's `colComponent`.",
+            "A component of your own or another tag as the column: `component=\"article\"`. Comes before `as`. Falls back to the cascade's `colComponent`.",
           optional: true,
         },
         {

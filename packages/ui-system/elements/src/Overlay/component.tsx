@@ -46,6 +46,12 @@ type TriggerRenderer = (
     active: boolean
     showContent: () => void
     hideContent: () => void
+    /** Follows `active`. */
+    'aria-expanded': boolean
+    /** What opens, by the `type` of the overlay. Not for a tooltip and not for `custom`. */
+    'aria-haspopup': 'dialog' | 'menu' | undefined
+    /** The `id` of the content of a tooltip. */
+    'aria-describedby': string | undefined
   }>,
 ) => VNodeChild
 
@@ -58,6 +64,12 @@ type ContentRenderer = (
     align: Align
     alignX: AlignX
     alignY: AlignY
+    /** For a modal and a tooltip. */
+    role: 'dialog' | 'tooltip' | undefined
+    /** For a tooltip: the trigger names it in `aria-describedby`. */
+    id: string | undefined
+    /** For a modal. */
+    'aria-modal': 'true' | undefined
   }>,
 ) => VNodeChild
 
