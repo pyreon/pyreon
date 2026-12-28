@@ -1,6 +1,7 @@
 ---
 "@pyreon/native-compiler": minor
 "@pyreon/native-cli": patch
+"@pyreon/charts": patch
 "@pyreon/elements": patch
 "@pyreon/flow": patch
 "@pyreon/store": patch
@@ -15,7 +16,13 @@ An element, and a function of a Pyreon package, lowers for iOS and Android as wh
 - the same through a file of the app: `export const Row = Stack` in `./ui`
 - `attrs({ component: P.Stack })`, and a base imported under another name because the component has the name of the element (`const Stack = attrs({ component: Base })`)
 
-What your app itself calls like an export is yours, in every scope: a prop `effect`, a store key `batch`, a constant `signal`, a function `announce`, a type `useOnline`. It keeps its name in Swift and Kotlin, and an alias of the export beside it (`announce as say`) is lowered. Only an own `useNavigate`, `useParams`, `useRouter` or `useLoaderData` is `useParams_` there, because the native router declares these names.
+What your app itself calls like an export is yours, in every scope: a prop `effect`, a store key `batch`, a constant `signal`, a function `announce`, a type `useOnline`. It keeps its name in Swift and Kotlin, and an alias of the export beside it (`announce as say`) is lowered.
+
+Where a native runtime has a function of that name itself (`compact`, `step`, `date`, `useParams`), yours has a `_` at its end in Swift and Kotlin: `compact_`. So `format={compact}` with your own function and `format={short}` with `import { compact as short } from '@pyreon/charts'` are two formats. A prop, a store key and a type keep their name. Swift or Kotlin that you write by hand and that calls such a function of your app needs the `_`.
+
+A component that takes its props apart with another name or a default (`function Card({ label: title = 'a' }: Props)`) lowers also where a function or a block inside declares `title` again.
+
+An import of `fillBy` or `shadeBy` from `@pyreon/charts` no longer warns that it has no native lowering: both have one.
 
 Warnings and errors have the names of the file: `<Grid …>` and `cell(…)`, not `<Stack …>` and `signal(…)`.
 
