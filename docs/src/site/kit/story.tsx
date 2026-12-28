@@ -1,6 +1,6 @@
 import type { VNodeChild } from '@pyreon/core'
 import { For, Show } from '@pyreon/core'
-import { breakpoints, font, radius, text, touch, weight } from '../theme'
+import { breakpoints, font, media, radius, space, text, touch, weight } from '../theme'
 import { el, focusRing, tone, txt, type LinkAttrs } from './bases'
 import { CodeBlock } from './code'
 import { GlowCard } from './cards'
@@ -10,7 +10,9 @@ import { artBox } from './media'
 import { Eyebrow, Heading, Lede, renderInline } from './type'
 import { Badge } from './badge'
 import { Note } from './note'
-import { keepRanges } from './stat'
+import { barChartOf } from './bar-chart'
+import { BarList } from './bars'
+import { keepRanges } from './keep-ranges'
 
 /**
  * Blocks for the story, migrate and project pages (visual-alignment.md,
@@ -66,6 +68,10 @@ const Figure = el
     extendCss: `
       & > [data-svg] { border-radius: ${radius.card}px; border: 1px solid ${tone(m, 'line')}; background: ${tone(m, 'well')}; overflow: hidden; }
       & > [data-svg] svg { display: block; width: 100%; height: auto; }
+      & > [data-bars] { border-radius: ${radius.card}px; border: 1px solid ${tone(m, 'line')}; background: ${tone(m, 'well')}; padding: ${space[225]}px; }
+      & > [data-svg]:has(+ [data-bars]) { padding: ${space[300]}px; }
+      ${media.down.md} { & > [data-svg]:has(+ [data-bars]) { display: none; } }
+      ${media.up.md} { & > [data-bars] { display: none; } }
     `,
   }))
 
@@ -75,7 +81,9 @@ const Figure = el
  * follows the site theme. The SVG carries its own `<title>` / `<desc>` and
  * `role="img"` (its text alternative) and stops animating under reduced
  * motion. `svg` is repo-owned build-time content (09-site/assets), never
- * user input.
+ * user input. Below the md breakpoint a bar chart is a list with the same
+ * figures (`BarList`): there the drawing would cut off the longest bar and
+ * its value.
  */
 export function Diagram(props: {
   svg: string
@@ -84,6 +92,8 @@ export function Diagram(props: {
   /** The name of the box when it scrolls sideways (a wide chart on a phone); defaults to the SVG's title. */
   scrollLabel?: string | undefined
 }) {
+  const bars = barChartOf(props.svg)
+
   return (
     <Figure id={props.id}>
       <div
@@ -92,6 +102,7 @@ export function Diagram(props: {
         aria-label={props.scrollLabel ?? artBox(props.svg)['aria-label']}
         dangerouslySetInnerHTML={{ __html: props.svg }}
       />
+      {bars ? <BarList chart={bars} /> : null}
       <Show when={() => !!props.caption}>
         <Note tag="figcaption">{keepRanges(props.caption ?? '')}</Note>
       </Show>
