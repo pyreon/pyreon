@@ -96,7 +96,7 @@ jobs:
       # Supply-chain hardening — audit network egress to catch exfil
       # attempts during npm publish (which uses long-lived OIDC tokens).
       - name: Harden runner
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
 
@@ -149,7 +149,7 @@ jobs:
           fetch-depth: 0
           token: ${{ steps.token.outputs.use-pat == 'true' && secrets.RELEASE_PAT || secrets.GITHUB_TOKEN }}
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           registry-url: 'https://registry.npmjs.org'
@@ -227,7 +227,7 @@ jobs:
 
       - name: Create Release PR or Publish
         id: changesets
-        uses: changesets/action@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2
+        uses: changesets/action@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2.2.0
         # v2 renamed every root input (v1 `version`/`publish`/`title`/`commit`
         # are silently IGNORED by v2 — the action would fall back to its own
         # defaults) and stopped reading the token from `env.GITHUB_TOKEN`;
@@ -487,7 +487,7 @@ jobs:
       actions: read # release.ts looks for the release-native.yml run
     steps:
       - name: Harden runner
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
       - name: Announce
@@ -496,7 +496,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: refs/tags/v${{ needs.resume-detect.outputs.version }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           registry-url: 'https://registry.npmjs.org'
@@ -622,7 +622,7 @@ jobs:
       id-token: write
     steps:
       - name: Harden runner
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
 
@@ -630,7 +630,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           registry-url: 'https://registry.npmjs.org'
