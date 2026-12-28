@@ -266,6 +266,31 @@ it('one of several queries fails and another is loaded later: the failure is tol
   end()
 })
 
+it('the queries of a component change their places: a failure that was told is not told again', async () => {
+  const keys = signal(['fails', 'loads'])
+  show(() => {
+    const all = useQueries(() =>
+      keys().map((key) => ({
+        queryKey: [key],
+        queryFn: key === 'fails' ? fails() : async () => key,
+        staleTime: Number.POSITIVE_INFINITY,
+        retryOnMount: false,
+        throwOnError: true,
+      })),
+    )
+
+    return h('p', null, () => all().map((one) => one.status).join())
+  }, false)
+  await tick(20)
+  expect(el.textContent).toBe('error,success')
+  expect(told).toEqual(['offline'])
+
+  keys.set(['loads', 'fails'])
+  await tick(20)
+  expect(el.textContent).toBe('success,error')
+  expect(told).toEqual(['offline'])
+})
+
 it('two queries of one component that fail together: the boundary outside is not asked', async () => {
   const Two = () => {
     useQueries(() => ['a', 'b'].map((key) => ({ queryKey: [key], queryFn: () => answer(), throwOnError: true })))

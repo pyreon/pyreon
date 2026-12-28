@@ -26,18 +26,19 @@ export type Observed = FailingObserver | { getObservers(): FailingObserver[] }
 export function watchFailure(observed: Observed): (isSetup?: boolean) => void {
   // Asked now: when a request fails, the component is not the current one any more.
   const boundary = nearestErrorBoundary()
-  const told: unknown[] = []
+  // By observer and not by place: `useQueries` keeps its observers when its queries are put in another order.
+  const told = new WeakMap<FailingObserver, unknown>()
 
   return (isSetup) => {
     const observers = 'getObservers' in observed ? observed.getObservers() : [observed]
-    for (const [i, observer] of observers.entries()) {
+    for (const observer of observers) {
       const result = observer.getCurrentResult()
       // The error of the request before does not count: not while it is loaded again, and not when one of several queries has
       // not been started yet.
       const error = result.isFetching || !observer.hasListeners() ? undefined : errorOf(result)
-      if (error === undefined) told[i] = undefined
-      else if (told[i] !== error && shouldThrowError(observer.options.throwOnError as () => boolean, [error, observer.getCurrentQuery?.()] as never)) {
-        told[i] = error
+      if (error === undefined) told.delete(observer)
+      else if (told.get(observer) !== error && shouldThrowError(observer.options.throwOnError as () => boolean, [error, observer.getCurrentQuery?.()] as never)) {
+        told.set(observer, error)
         if (isSetup && boundary) throw error
         // A boundary that takes it ends this component, and with it the other observers.
         if (!boundary?.(error)) _errorHandler(error)
