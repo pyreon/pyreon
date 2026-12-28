@@ -1,4 +1,4 @@
-import type { Router, RouterInstance } from './types'
+import type { NavigationGuard, Router, RouterInstance } from './types'
 
 /**
  * @internal Ask before the first wait, and call the answer before anything is
@@ -16,6 +16,15 @@ export function _lifeOf(router: Router | RouterInstance): () => boolean {
 
   // `_cancel` replaces the map and nothing else does.
   return () => flights === (router as RouterInstance)._loaderInflight
+}
+
+/**
+ * @internal A global guard that is asked twice: with the others, and when the steps of
+ * the records have run, before any loader. By then it is known what they did.
+ */
+export function _askAgain(router: Pick<Router, 'beforeEach'>, guard: NavigationGuard): void {
+  router.beforeEach(guard)
+  ;(router as RouterInstance)._askAgain = guard
 }
 
 /**

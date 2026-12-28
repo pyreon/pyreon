@@ -1414,7 +1414,7 @@ The blocker is automatically removed when the component unmounts. To remove it e
 
 ### onBeforeRouteLeave
 
-In-component guard called before the user leaves the route that the component belongs to. Since 0.62 it follows the [same rule as `beforeLeave`](#guard-execution-order): a new query or hash alone does not call it, and in a layout, or a part of one, it is called when the user leaves the layout, not for another page inside it. In a component outside every `<RouterView>` it is called whenever a page is left:
+In-component guard called before the user leaves the route that the component belongs to. Since 0.62 it follows the [same rule as `beforeLeave`](#guard-execution-order): in a layout, or a part of one, it is called when the layout is left, not for another page inside it that keeps the layout. A new query or hash alone calls it only when the route has a `loaderKey` that reads the query. In a component outside every `<RouterView>` it is called whenever a page is left:
 
 ```ts
 function onBeforeRouteLeave(guard: NavigationGuard): () => void
@@ -1560,7 +1560,7 @@ Since 0.62, every navigation runs its steps in this order:
 
 The first step that refuses ends the navigation, and nothing after it runs. So no step of a route runs before the app's own guards let the visitor through, and no step of a child before its parent did. The order is the same for `push()` and `replace()`, for Back and Forward, for the first page, on the server and for a data request. On iOS and Android it is steps 2 and 3, without `middleware`.
 
-A **record is left** when the new page does not match it, or matches it with another value of a path param of its own. Everything inside a record that is left is left too:
+A **record is left** when the new page does not match it, matches it with another value of a path param of its own, or builds its view anew. Everything inside a record that is left is left too:
 
 | Navigation | Asked |
 | --- | --- |
@@ -1568,11 +1568,15 @@ A **record is left** when the new page does not match it, or matches it with ano
 | `/teams/1/board` to `/teams/1/members` | the board. The layout stays |
 | `/teams/1/board` to `/teams/2/board` | the layout of the team, then the board |
 | `/users/1` to `/users/2` | the page of the user |
-| only a new query or hash | nobody |
+| only a new query or hash | nobody, except a record whose `loaderKey` reads the query |
+
+A layout stays as long as its key stays. With a `loader` the key holds all params of the address, or what `loaderKey` returns: a layout at `/teams` whose loader has no `loaderKey` is built anew, and so asked, when `/teams/1` becomes `/teams/2`. With `loaderKey: () => 'teams'` it stays.
+
+When a loader or a guard answers `notFound()`, the not-found page can take down a layout that the address itself would have kept. That layout is asked before the page shows. If it refuses, the address and the page stay.
 
 `onBeforeRouteLeave` follows the same rule for the record in whose component it is called. A layout that wants a say about every page inside it asks in a global `beforeEach`. `beforeLeave` runs on the web only.
 
-**A global guard does not see what a route's steps write**, because it runs before them. Load what it needs in a global guard as well:
+**A global guard does not see what a route's steps write**, because it runs before them. That holds for any shared state: a store, a signal, a module variable. Load what the guard needs in a global guard as well:
 
 ```ts
 const router = createRouter({
@@ -1584,7 +1588,9 @@ const router = createRouter({
 })
 ```
 
-A check of what a route's own step loads belongs behind that step, in the same record: `middleware: [loadProject, checkProject]`.
+A check of what a route's own step loads belongs behind that step, in the same record: `middleware: [loadProject, checkProject]`. So does one of a parent: its `beforeEnter` runs before the `middleware` of its child, so it does not see what the child loads.
+
+A global guard also runs for a navigation that a step of the route refuses. What counts visits or marks a page as seen belongs in `afterEach`, which runs after a navigation that shows its page. It does not run for the first page: count that one when the app starts.
 
 `export const middleware` in a route file of Zero runs on the server, in front of the router and so before all of these steps.
 
