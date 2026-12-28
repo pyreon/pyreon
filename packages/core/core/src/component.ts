@@ -1,4 +1,5 @@
-import { _enterCleanupFrame, _exitCleanupFrame } from '@pyreon/reactivity/internal'
+import { getContextOwner } from '@pyreon/reactivity'
+import { _claimContextOwner, _enterCleanupFrame, _exitCleanupFrame } from '@pyreon/reactivity/internal'
 import { createContext, useContext } from './context'
 import { _peekCurrentHooks, EMPTY_HOOKS, PENDING_HOOKS, setCurrentHooks } from './lifecycle'
 import type { ComponentFn, LifecycleHooks, VNodeChild } from './types'
@@ -167,4 +168,16 @@ export function dispatchToErrorBoundary(err: unknown, isReported?: boolean): boo
   const handler = nearestErrorBoundary()
 
   return handler ? handler(err, isReported) : false
+}
+
+/**
+ * @internal For a component that keeps content on the page, or in it, after it is no longer shown (a `<Transition>` that
+ * leaves, a hidden `<KeepAlive>`). While `isOut` says so, what fails in there does not replace the page around it: no
+ * boundary outside hears of it, and the error handler does. Called in the setup of that component.
+ */
+export function _keepErrorsIn(isOut: () => boolean): void {
+  const outer = nearestErrorBoundary()
+  if (!outer) return
+  _claimContextOwner()
+  getContextOwner()?.provideContext(ErrorBoundaryContext.id, ((err, isReported) => !isOut() && outer(err, isReported)) satisfies ErrorBoundaryHandler)
 }

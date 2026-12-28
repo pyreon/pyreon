@@ -1,4 +1,5 @@
 import { reportError } from '@pyreon/core'
+import { dispatchToErrorBoundary } from '@pyreon/core/internal'
 import { _t } from '@pyreon/reactivity/internal'
 
 type Phase = Parameters<typeof reportError>[0]['phase']
@@ -14,7 +15,8 @@ export function report(component: string, phase: Phase, error: unknown, props?: 
  * name), or a ref receiving `null` (`component` = null). A throw is logged as
  * `[Pyreon] Error in onMount hook of <Name>`, `… onUnmount hook of <Name>` or
  * `[Pyreon] Error in ref callback` and reported (`phase: 'mount' | 'unmount'`);
- * the label is built only then. It never stops the work around it: the next
+ * the label is built only then. An error boundary around the component takes what an
+ * `onMount` hook throws, and reports it. It never stops the work around it: the next
  * hook, the rest of the component unmount, the `<For>` update or root dispose
  * that triggered it. Without it, one throwing callback escaped a `<For>` update
  * as an unhandled effect error and left every row on screen, or threw out of a
@@ -31,6 +33,7 @@ export function guardHook<A>(fn: (arg: A) => unknown, component: string | null, 
   try {
     fn(arg as A)
   } catch (err) {
+    if (mounting && dispatchToErrorBoundary(err)) return
     // `diagnose` (ERROR_PATTERNS) matches these messages.
     if (component === null) console.error('[Pyreon] Error in ref callback:', err)
     else if (mounting) console.error(`[Pyreon] Error in onMount hook of <${component}>:`, err)

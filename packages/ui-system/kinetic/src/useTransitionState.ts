@@ -1,4 +1,5 @@
 import { createRef } from '@pyreon/core'
+import { _keepErrorsIn } from '@pyreon/core/internal'
 import { computed, runUntracked, signal, watch } from '@pyreon/reactivity'
 import { showAccessorFrom } from './show-accessor'
 import type { TransitionStage, TransitionStateResult } from './types'
@@ -20,6 +21,9 @@ const useTransitionState: UseTransitionState = (options) => {
   const stage = signal<TransitionStage>(initialShow ? 'entered' : 'hidden')
   const elementRef = createRef<HTMLElement>()
   let isInitialMount = true
+  // What is on its way out, or hidden, does not replace the page around it when it fails.
+  let isOut = false
+  _keepErrorsIn(() => isOut)
   let appearTriggered = false
 
   // Ref callback that triggers the appear animation once the element is wired
@@ -39,6 +43,7 @@ const useTransitionState: UseTransitionState = (options) => {
         // appear case is handled by refCallback above
         return
       }
+      isOut = !showVal
 
       // `show` is a computed boolean (`showAccessorFrom`), so each run after the
       // first is a change of it: to true only when the stage is hidden or

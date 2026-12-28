@@ -1354,7 +1354,6 @@ Different from Solid:
 - **The browser asks again after hydration.** The page a server sends carries the content, not the data behind it. The content stays on the page, but it reacts to no click or key until the browser has its own copy of the data. Solid puts the data into the page and does not ask again.
 - **The first request of a resource shows the fallback, also inside `startTransition`.** Solid keeps the page as it was until the data is there.
 - **A failed resource without an `<ErrorBoundary>`** makes `renderToString` reject with the error, and a stream keeps the fallback.
-- **An error read by a function child or a function attribute** (`{() => user()}`, `title={() => user()}`) does not reach the `<ErrorBoundary>`. It is reported in the console, and that place stays empty until the next answer. Read the resource in the component (`{user()}`), or show `user.error`.
 - **`renderToString` waits as long as the request takes.** Give a request that may never answer a time limit of its own.
 - **A resource made outside a component**, in a module or directly in `render()`, updates only what reads it in a function: `{() => user()}`. The same goes for [every signal made outside a component](#signals-made-outside-a-component).
 - **After an error the page tries again when the component that writes the `<ErrorBoundary>` renders again**, with a new request. Solid keeps the error until `reset()`.

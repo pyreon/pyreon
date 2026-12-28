@@ -884,12 +884,13 @@ const _directWrap = /* @__PURE__ */ new WeakMap<object, () => void>()
  * in the source's `_d1`/`_d` slot: a wrapper that records each notification
  * as a fire, registered once as an `effect` node. Called by `signal.direct` /
  * `computed.direct` behind the dev gate; production stores the raw updater.
+ * `isAsked`: it is called only to say where it belongs, and that is no fire.
  */
-export function _rdDirect(updater: () => void): () => void {
+export function _rdDirect(updater: () => void, isAsked: () => boolean): () => void {
   let w = _directWrap.get(updater)
   if (w === undefined) {
     const wrapped = (): void => {
-      _rdRecordFire(wrapped)
+      if (!isAsked()) _rdRecordFire(wrapped)
       updater()
     }
     // fires = 0: `direct()` itself runs nothing. A binding helper that wrote

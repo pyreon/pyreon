@@ -316,7 +316,7 @@ interface RouteRecord<TPath extends string = string> {
 | `staleWhileRevalidate` | `boolean` | When true, show cached loader data immediately and revalidate in the background |
 | `loaderKey` | `(ctx) => string` | Cache-identity function for loader data. Default: path + params + the checked `search`; on a route without one, path + params + the whole query; with `createRouter({ loaderKeys: queryReadKeys() })`, path + params + the raw values of the query parameters the loader READ on its last run |
 | `gcTime` | `number` | Time in ms to keep cached loader data before GC. Default `300000` (5 min); `0` disables caching |
-| `errorComponent` | `ComponentFn` | Component shown when the loader fails (also catches render errors; a server render that shows it answers HTTP 500) |
+| `errorComponent` | `ComponentFn` | Component shown when the loader fails (also catches errors of the page, while it renders and in later updates; a server render that shows it answers HTTP 500) |
 | `notFoundComponent` | `ComponentFn` | Component rendered for unmatched URLs under this layout (the `_404.tsx` "404 within layout" pattern) |
 | `pendingComponent` | `ComponentFn` | Component shown on the first page of an app while its loader is running. See [Pending Components](#pending-components) |
 | `pendingMs` | `number` | Delay in ms before showing `pendingComponent` (default `0`) — prevents flash on fast loaders |
@@ -2926,7 +2926,7 @@ When navigating to a URL with a hash fragment (e.g., `/docs#installation`), the 
 
 ## Route Error Boundaries
 
-The `errorComponent` on a route record catches render errors (not just loader errors). When a route component throws during rendering, the error component is shown instead:
+The `errorComponent` on a route record catches errors of the page (not just loader errors). When a route component throws, or something on the page fails in a later update, the error component is shown instead:
 
 ```tsx
 {
