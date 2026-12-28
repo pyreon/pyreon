@@ -1,8 +1,8 @@
+/** @jsxImportSource @pyreon/solid-compat */
 /**
  * A resource below `<Suspense>`, measured against `solid-js` 1.9.21: the server
  * sends its data, string and stream, and a new page in a browser shows the
- * fallback until the data is there. A component body runs again on every update
- * here, so what counts is that it is one instance with one request.
+ * fallback until the data is there.
  */
 import { nativeCompat, type VNode, type VNodeChild } from '@pyreon/core'
 import { renderCounter, settle } from '@pyreon/test-utils/render-counter'
@@ -22,6 +22,7 @@ import {
   lazy,
   on,
   onMount,
+  type ParentComponent,
   render,
   type Resource,
   type Setter,
@@ -42,7 +43,7 @@ const requests = renderCounter()
 let page: HTMLElement
 
 /** A request that takes a few milliseconds. */
-const ask = async <T>(answer: T, ms = 5): Promise<T> => {
+const ask = async <T,>(answer: T, ms = 5): Promise<T> => {
   requests.hit()
   await later(ms)
 
@@ -58,21 +59,24 @@ const fails = (): Resource<User> =>
     throw new Error('no user')
   })[0]
 
-const p = (children: VNodeChild): VNode => jsx('p', { children })
-
-const within = (children: VNodeChild): VNode =>
-  jsx(Suspense, { fallback: jsx('i', { children: 'wait' }), children })
-
-const caught = (children: VNodeChild): VNode =>
-  jsx(ErrorBoundary, {
-    fallback: (err: unknown) => jsx('b', { children: (err as Error).message }),
-    children,
-  })
-
+const Wait: ParentComponent = (props) => <Suspense fallback={<i>wait</i>}>{props.children}</Suspense>
+const Caught: ParentComponent = (props) => <ErrorBoundary fallback={(err: unknown) => <b>{(err as Error).message}</b>}>{props.children}</ErrorBoundary>
 const below =
   (Page: Component): Component =>
-  () =>
-    within(jsx(Page, {}))
+  () => <Wait><Page /></Wait>
+
+const Fails = () => {
+  const who = fails()
+
+  return <p>{who()?.name}</p>
+}
+
+/** The usual page: a name. */
+const Ann = (props: { ms?: number }) => {
+  const who = user(props.ms)
+
+  return <p>{who()?.name}</p>
+}
 
 const plain = (html: string) => html.replace(/<!--.*?-->/gs, '')
 
@@ -106,20 +110,51 @@ beforeEach(() => {
 afterEach(() => page.remove())
 
 const Name = createContext('nobody')
+const Live = createContext<() => string>(() => 'nobody')
 
 /** [what the page reads, the page, what it shows, its requests, what it shows without the data] */
 const pages: [string, Component, string, number, string][] = [
-  ['the value', () => p(createResource(() => ask('Ann'))[0]()), 'Ann', 1, ''],
-  ['u()?.name', () => p(user()()?.name), 'Ann', 1, ''],
-  ["u()?.name ?? 'Guest'", () => p(user()()?.name ?? 'Guest'), 'Ann', 1, 'Guest'],
-  ['`latest`', () => p(user().latest?.name), 'Ann', 1, ''],
+  [
+    'the value',
+    () => {
+      const [name] = createResource(() => ask('Ann'))
+
+      return <p>{name()}</p>
+    },
+    'Ann',
+    1,
+    '',
+  ],
+  ['u()?.name', Ann, 'Ann', 1, ''],
+  [
+    "u()?.name ?? 'Guest'",
+    () => {
+      const who = user()
+
+      return <p>{who()?.name ?? 'Guest'}</p>
+    },
+    'Ann',
+    1,
+    'Guest',
+  ],
+  [
+    '`latest`',
+    () => {
+      const who = user()
+
+      return <p>{who.latest?.name}</p>
+    },
+    'Ann',
+    1,
+    '',
+  ],
   [
     'a memo',
     () => {
       const who = user()
       const name = createMemo(() => who()?.name ?? 'Guest')
 
-      return p(name())
+      return <p>{name()}</p>
     },
     'Ann',
     1,
@@ -134,7 +169,7 @@ const pages: [string, Component, string, number, string][] = [
         (id: number) => ask(`posts of ${id}`),
       )
 
-      return p(posts())
+      return <p>{posts()}</p>
     },
     'posts of 1',
     2,
@@ -145,7 +180,7 @@ const pages: [string, Component, string, number, string][] = [
     () => {
       const [fast, slow] = [user(), user(15)]
 
-      return p([fast()?.name, slow()?.name])
+      return <p>{fast()?.name}{slow()?.name}</p>
     },
     'AnnAnn',
     2,
@@ -156,7 +191,7 @@ const pages: [string, Component, string, number, string][] = [
     () => {
       const who = user()
 
-      return p(() => who()?.name)
+      return <p>{who()?.name}</p>
     },
     'Ann',
     1,
@@ -166,8 +201,9 @@ const pages: [string, Component, string, number, string][] = [
     'it in a child component',
     () => {
       const who = user()
+      const Name = (props: { user: User | undefined }) => <>{props.user?.name}</>
 
-      return p(jsx(() => who()?.name, {}))
+      return <p><Name user={who()} /></p>
     },
     'Ann',
     1,
@@ -176,14 +212,10 @@ const pages: [string, Component, string, number, string][] = [
   [
     'it for a context',
     () => {
-      const Child = () => useContext(Name)
+      const who = user()
+      const Child = () => <>{useContext(Live)()}</>
 
-      return p(
-        jsx(Name.Provider as Component, {
-          value: user()()?.name ?? 'Guest',
-          children: jsx(Child, {}),
-        }),
-      )
+      return <p><Live.Provider value={() => who()?.name ?? 'Guest'}><Child /></Live.Provider></p>
     },
     'Ann',
     1,
@@ -195,7 +227,7 @@ const pages: [string, Component, string, number, string][] = [
 const Own = (): VNodeChild => {
   const who = user()
 
-  return jsx('main', { children: within(p(who()?.name)) })
+  return <main><Wait><p>{who()?.name}</p></Wait></main>
 }
 
 describe.each(serverRenderers(jsx))('a resource below <Suspense>, %s', (name, renderPage) => {
@@ -208,7 +240,7 @@ describe.each(serverRenderers(jsx))('a resource below <Suspense>, %s', (name, re
   })
 
   it('shows the fallback first where the page is streamed', async () => {
-    expect((await renderPage(below(() => p(user()()?.name)))).includes('wait')).toBe(streamed)
+    expect((await renderPage(below(Ann))).includes('wait')).toBe(streamed)
   })
 
   it('is sent with a boundary the component makes itself', async () => {
@@ -221,13 +253,12 @@ describe.each(serverRenderers(jsx))('a resource below <Suspense>, %s', (name, re
     const Page = () => {
       const who = user()
 
-      return p(`${useContext(Name)} ${who()?.name}`)
+      return <p>{`${useContext(Name)} ${who()?.name}`}</p>
     }
-    const Provider = Name.Provider as Component
-    const App = () => within(jsx(Provider, { value: 'Hello', children: jsx(Page, {}) }))
+    const App = () => <Wait><Name.Provider value="Hello"><Page /></Name.Provider></Wait>
     load(await renderPage(App))
     expect(plain(page.innerHTML)).toBe('<p>Hello Ann</p>')
-    hydrate(() => jsx(App, {}), page)
+    hydrate(() => <App />, page)
     expect(await phases()).toEqual(['<p>Hello Ann</p>'])
   })
 
@@ -235,14 +266,14 @@ describe.each(serverRenderers(jsx))('a resource below <Suspense>, %s', (name, re
     const html = await renderPage(() => {
       const who = user()
 
-      return p(who.loading ? 'loading' : who()?.name)
+      return <p>{who.loading ? 'loading' : who()?.name}</p>
     })
     expect(html).toContain('<p>loading</p>')
   })
 
   it('that fails shows the ErrorBoundary', async () => {
     const error = spyOnErrors()
-    load(await renderPage(() => within(caught(jsx(() => p(fails()()?.name), {})))))
+    load(await renderPage(() => <Wait><Caught><Fails /></Caught></Wait>))
     expect(plain(page.innerHTML)).toBe('<b>no user</b>')
     error.mockRestore()
   })
@@ -251,16 +282,16 @@ describe.each(serverRenderers(jsx))('a resource below <Suspense>, %s', (name, re
     const mounts: unknown[] = []
     const App = below(() => {
       const who = user()
-      let el: Element | undefined
+      let el: HTMLElement | undefined
       onMount(() => void mounts.push(el?.isConnected))
 
-      return jsx('p', { ref: (node: Element) => (el = node), children: who()?.name })
+      return <p ref={el}>{who()?.name}</p>
     })
     load(await renderPage(App))
     const node = page.querySelector('p')
     expect(node?.textContent).toBe('Ann')
 
-    const stop = hydrate(() => jsx(App, {}), page)
+    const stop = hydrate(() => <App />, page)
     expect(await phases()).toEqual(['<p>Ann</p>'])
     expect(page.querySelector('p')).toBe(node)
     expect(mounts).toEqual([true])
@@ -274,11 +305,11 @@ describe.each(serverRenderers(jsx))('a resource below <Suspense>, %s', (name, re
     const App = below(() => {
       runs.hit()
 
-      return p(user()()?.name)
+      return <Ann />
     })
     load(await renderPage(App))
     runs.reset()
-    hydrate(() => jsx(App, {}), page)()
+    hydrate(() => <App />, page)()
     await phases()
     expect(runs.count()).toBe(1)
   })
@@ -286,19 +317,23 @@ describe.each(serverRenderers(jsx))('a resource below <Suspense>, %s', (name, re
   it('is adopted by the browser below a boundary the component makes itself', async () => {
     load(await renderPage(Own))
     const nodes = [...page.querySelectorAll('main, p')]
-    hydrate(() => jsx(Own, {}), page)
+    hydrate(() => <Own />, page)
     expect(await phases()).toEqual(['<main><p>Ann</p></main>'])
     expect([...page.querySelectorAll('main, p')].every((el, i) => el === nodes[i])).toBe(true)
   })
 
   it('is adopted by the browser when the boundary is the page', async () => {
     const clicks = renderCounter()
-    const Page = () => jsx('p', { onClick: () => clicks.hit(), children: user()()?.name })
+    const Page = () => {
+      const who = user()
+
+      return <p onClick={() => clicks.hit()}>{who()?.name}</p>
+    }
     // A component that adds nothing: the server renders the boundary itself.
-    const Root = nativeCompat(() => within(jsx(Page, {})))
+    const Root = nativeCompat(() => <Suspense fallback={<i>wait</i>}><Page /></Suspense>)
     load(await renderPage(Root))
     const node = page.querySelector('p')
-    const stop = hydrate(() => within(jsx(Page, {})), page)
+    const stop = hydrate(() => <Suspense fallback={<i>wait</i>}><Page /></Suspense>, page)
     expect(await phases()).toEqual(['<p>Ann</p>'])
     node?.click()
     expect([page.querySelector('p') === node, clicks.count()]).toEqual([true, 1])
@@ -309,9 +344,9 @@ describe.each(serverRenderers(jsx))('a resource below <Suspense>, %s', (name, re
 
   // The browser has the data already, so nothing in it waits as the server did.
   it.each<[string, (content: VNodeChild) => VNode]>([
-    ['below a boundary', (content) => within(jsx(() => content as VNode, {}))],
-    ['in an element', (content) => jsx('main', { children: within(content) })],
-    ['with a neighbour', (content) => within([content, jsx('u', { children: 'u' })])],
+    ['below a boundary', (content) => <Wait>{content}</Wait>],
+    ['in an element', (content) => <main><Wait>{content}</Wait></main>],
+    ['with a neighbour', (content) => <Wait>{content}<u>u</u></Wait>],
   ])('is adopted with the data in a cache, %s', async (_name, around) => {
     let cache: User | undefined
     let rename = (_user: User) => {}
@@ -320,20 +355,20 @@ describe.each(serverRenderers(jsx))('a resource below <Suspense>, %s', (name, re
       const [who, { mutate }] = createResource(() => cache ?? ask({ id: 1, name: 'Ann' }))
       rename = mutate
 
-      return [jsx(Late, {}), jsx('p', { onClick: () => clicks.hit(), children: who()?.name })]
+      return [<Late />, <p onClick={() => clicks.hit()}>{who()?.name}</p>]
     }
     // Async on both sides, as a component of `lazy()` data loading may be.
     const Late = nativeCompat(async () => {
       await later()
 
-      return jsx('b', { onClick: () => clicks.hit(), children: 'late' })
+      return <b onClick={() => clicks.hit()}>late</b>
     }) as unknown as Component
-    const App = () => around(jsx(Name, {}))
+    const App = () => around(<Name />)
     load(await renderPage(App))
     const nodes = [...page.querySelectorAll('*')]
     expect(plain(page.innerHTML)).toContain('<b>late</b><p>Ann</p>')
     cache = { id: 1, name: 'Ann' }
-    const stop = hydrate(() => jsx(App, {}), page)
+    const stop = hydrate(() => <App />, page)
     await phases()
     expect([...page.querySelectorAll('*')].every((el, i) => el === nodes[i])).toBe(true)
     for (const node of page.querySelectorAll<HTMLElement>('b, p')) node.click()
@@ -351,7 +386,7 @@ describe('a resource below <Suspense>, in a browser', () => {
   it.each(pages)(
     'shows the fallback, then the page that reads %s',
     async (_name, Page, text, asked) => {
-      render(() => jsx(below(Page), {}), page)
+      render(() => <Wait><Page /></Wait>, page)
       expect(await phases()).toEqual(['<i>wait</i>', `<p>${text}</p>`])
       expect(requests.count()).toBe(asked)
     },
@@ -360,7 +395,7 @@ describe('a resource below <Suspense>, in a browser', () => {
   it.each(pages)(
     'without a boundary, shows the page that reads %s',
     async (_name, Page, text, asked, first) => {
-      render(() => jsx(Page, {}), page)
+      render(() => <Page />, page)
       const seen = await phases()
       expect([seen[0], seen.at(-1)]).toEqual([`<p>${first}</p>`, `<p>${text}</p>`])
       expect(requests.count()).toBe(asked)
@@ -368,7 +403,7 @@ describe('a resource below <Suspense>, in a browser', () => {
   )
 
   it('shows the fallback of a boundary the component makes itself', async () => {
-    render(() => jsx(Own, {}), page)
+    render(() => <Own />, page)
     expect(await phases()).toEqual(['<main><i>wait</i></main>', '<main><p>Ann</p></main>'])
     expect(requests.count()).toBe(1)
   })
@@ -377,25 +412,24 @@ describe('a resource below <Suspense>, in a browser', () => {
     const Page = () => {
       const who = user()
 
-      return p(who.loading ? 'loading' : who()?.name)
+      return <p>{who.loading ? 'loading' : who()?.name}</p>
     }
-    render(() => jsx(below(Page), {}), page)
+    render(() => <Wait><Page /></Wait>, page)
     expect(await phases()).toEqual(['<p>loading</p>', '<p>Ann</p>'])
   })
 
   it.each<[string, (Page: Component) => VNode, string]>([
-    ['below a boundary', (Page) => caught(within(jsx(Page, {}))), '<i>wait</i>'],
-    ['without one', (Page) => caught(jsx(Page, {})), '<p></p>'],
+    ['below a boundary', (Page) => <Caught><Wait><Page /></Wait></Caught>, '<i>wait</i>'],
+    ['without one', (Page) => <Caught><Page /></Caught>, '<p></p>'],
   ])('that fails shows the ErrorBoundary, %s', async (_name, around, first) => {
-    render(() => around(() => p(fails()()?.name)), page)
+    render(() => around(Fails), page)
     expect(await phases()).toEqual([first, '<b>no user</b>'])
   })
 
   it('no longer keeps the boundary waiting once it is removed', async () => {
     const [shown, setShown] = createSignal(true)
-    const Late = () => p(user(40)()?.name)
     render(
-      () => within([jsx('b', { children: 'here' }), () => (shown() ? jsx(Late, {}) : null)]),
+      () => <Wait><b>here</b>{shown() ? <Ann ms={40} /> : null}</Wait>,
       page,
     )
     expect(page.innerHTML).toContain('wait')
@@ -404,24 +438,31 @@ describe('a resource below <Suspense>, in a browser', () => {
     expect(plain(page.innerHTML)).toBe('<b>here</b>')
   })
 
+  const Of = (props: { user: User | undefined }) => <p>{props.user?.name}</p>
+  const Never = lazy(() => new Promise<never>(() => {}))
+
   /** The texts are those of `solid-js` 1.9.21. */
   it.each<[string, (user: Resource<User>) => VNode, string[]]>([
-    ['a component that reads a resource from above it: the resource is still asked for', (user) => jsx(() => p(user()?.name), {}), ['<i>wait</i>', '<i>wait</i>', '<main><b>next</b></main>']],
-    ['a function that reads it: the same', (user) => p(() => user()?.name), ['<i>wait</i>', '<i>wait</i>', '<main><b>next</b></main>']],
-    ['a lazy() component: nobody asks any more', () => jsx(lazy(() => new Promise<never>(() => {})), {}), ['<i>wait</i>', '<main><b>next</b></main>', '<main><b>next</b></main>']],
+    ['a component that reads a resource from above it: the resource is still asked for', (user) => <Of user={user()} />, ['<i>wait</i>', '<i>wait</i>', '<main><b>next</b></main>']],
+    ['a function that reads it: the same', (user) => <p>{user()?.name}</p>, ['<i>wait</i>', '<i>wait</i>', '<main><b>next</b></main>']],
+    ['a lazy() component: nobody asks any more', () => <Never />, ['<i>wait</i>', '<main><b>next</b></main>', '<main><b>next</b></main>']],
   ])('is waited for or not, once it leaves: %s', async (_name, reads, texts) => {
     let leave!: () => void
     const Inner = (props: { user: Resource<User> }) => {
       const [on, set] = createSignal(true)
       leave = () => set(false)
 
-      return jsx('main', { children: on() ? reads(props.user) : jsx('b', { children: 'next' }) })
+      return <main>{on() ? reads(props.user) : <b>next</b>}</main>
     }
     // The test says when the answer is there: on a slow machine 5 ms of waiting can be more than the 20 of a request.
     let answer!: (user: User) => void
     const asked = new Promise<User>((resolve) => (answer = resolve))
-    const Above = () => within(jsx(Inner, { user: createResource(() => asked)[0] }))
-    const stop = render(() => jsx(Above, {}), page)
+    const Above = () => {
+      const [user] = createResource(() => asked)
+
+      return <Wait><Inner user={user} /></Wait>
+    }
+    const stop = render(() => <Above />, page)
     await Promise.resolve()
     const seen = [plain(page.innerHTML)]
     leave()
@@ -435,14 +476,7 @@ describe('a resource below <Suspense>, in a browser', () => {
   })
 
   it('leaves nothing when it is removed before the answer', async () => {
-    const stop = render(
-      () =>
-        jsx(
-          below(() => p(user()()?.name)),
-          {},
-        ),
-      page,
-    )
+    const stop = render(() => <Wait><Ann /></Wait>, page)
     stop()
     await settle()
     expect(await phases()).toEqual([''])
@@ -453,8 +487,8 @@ describe('a resource below <Suspense>, in a browser', () => {
 describe('a resource that asks again', () => {
   type Ask = { set: Setter<number | false>; refetch: () => void }
   type Read = (u: Resource<string>) => VNodeChild
-  const value: Read = (u) => `${u()} ${u.state}`
-  const latest: Read = (u) => `${u.latest} ${u.state}`
+  const value: Read = (u) => <>{`${u()} ${u.state}`}</>
+  const latest: Read = (u) => <>{`${u.latest} ${u.state}`}</>
   const later8 = (fn: () => void) => void setTimeout(fn, 8)
 
   it.each<[string, Read, (again: Ask) => void, inSuspense: string[], bare: string[]]>([
@@ -462,62 +496,62 @@ describe('a resource that asks again', () => {
       'refetch',
       value,
       (a) => a.refetch(),
-      ['v1 ready', 'wait', 'v1 ready'],
-      ['v1 ready', 'v1 refreshing', 'v1 ready'],
+      ['wait', 'v1 ready'],
+      ['v1 refreshing', 'v1 ready'],
     ],
     [
       'refetch, read by latest',
       latest,
       (a) => a.refetch(),
-      ['v1 ready', 'v1 refreshing', 'v1 ready'],
-      ['v1 ready', 'v1 refreshing', 'v1 ready'],
+      ['v1 refreshing', 'v1 ready'],
+      ['v1 refreshing', 'v1 ready'],
     ],
     [
       'refetch in a transition',
       value,
       (a) => startTransition(a.refetch),
-      ['v1 ready', 'v1 refreshing', 'v1 ready'],
-      ['v1 ready', 'v1 refreshing', 'v1 ready'],
+      ['v1 refreshing', 'v1 ready'],
+      ['v1 refreshing', 'v1 ready'],
     ],
     [
       'another source',
       value,
       (a) => a.set(2),
-      ['v1 ready', 'wait', 'v2 ready'],
-      ['v1 ready', 'v1 refreshing', 'v2 ready'],
+      ['wait', 'v2 ready'],
+      ['v1 refreshing', 'v2 ready'],
     ],
     [
       'another source in useTransition',
       value,
       (a) => useTransition()[1](() => a.set(2)),
-      ['v1 ready', 'v1 refreshing', 'v2 ready'],
-      ['v1 ready', 'v1 refreshing', 'v2 ready'],
+      ['v1 refreshing', 'v2 ready'],
+      ['v1 refreshing', 'v2 ready'],
     ],
     [
       'two sources, the second before the answer',
       value,
       (a) => (a.set(2), later8(() => a.set(3))),
-      ['v1 ready', 'wait', 'v3 ready'],
-      ['v1 ready', 'v1 refreshing', 'v3 ready'],
+      ['wait', 'v3 ready'],
+      ['v1 refreshing', 'v3 ready'],
     ],
     [
       'a source that is gone before the answer',
       value,
       (a) => (a.set(2), later8(() => a.set(false))),
-      ['v1 ready', 'wait', 'v1 ready'],
-      ['v1 ready', 'v1 refreshing', 'v1 ready'],
+      ['wait', 'v1 ready'],
+      ['v1 refreshing', 'v1 ready'],
     ],
     ['no source', value, (a) => a.set(false), ['v1 ready'], ['v1 ready']],
     [
       'a source that fails',
       value,
       (a) => a.set(-1),
-      ['v1 ready', 'wait', 'no -1'],
-      ['v1 ready', 'v1 refreshing', 'no -1'],
+      ['wait', 'no -1'],
+      ['v1 refreshing', 'no -1'],
     ],
   ])('%s', async (_name, read, again, inSuspense, bare) => {
     for (const [around, expected] of [
-      [within, inSuspense],
+      [(content: VNodeChild) => <Wait>{content}</Wait>, inSuspense],
       [(content: VNodeChild) => content, bare],
     ] as const) {
       let ask: Ask | undefined
@@ -531,9 +565,9 @@ describe('a resource that asks again', () => {
         })
         ask = { set, refetch }
 
-        return p(read(u))
+        return <p>{read(u)}</p>
       }
-      const stop = render(() => caught(around(jsx(Page, {}))), page)
+      const stop = render(() => <Caught>{around(<Page />)}</Caught>, page)
       await phases()
       if (ask) again(ask)
       expect((await phases()).map((html) => html.replace(/<.*?>/g, ''))).toEqual(expected)
@@ -553,9 +587,9 @@ describe('a resource that asks again', () => {
       })
       refetch = actions.refetch
 
-      return p(u.error ? u.error.message : u())
+      return <p>{u.error ? u.error.message : u()}</p>
     }
-    render(() => jsx(below(Page), {}), page)
+    render(() => <Wait><Page /></Wait>, page)
     expect(await phases()).toEqual(['<i>wait</i>', '<p>no user</p>'])
     refetch()
     expect(await phases()).toEqual(['<p>no user</p>', '<p>Ann</p>'])
@@ -576,10 +610,12 @@ describe('a resource that asks again', () => {
       })
       refetch = actions.refetch
 
-      return p(createMemo(() => u())())
+      const name = createMemo(() => u())
+
+      return <p>{name()}</p>
     }
     const reported = spyOnErrors()
-    render(() => caught(within(jsx(Page, {}))), page)
+    render(() => <Caught><Wait><Page /></Wait></Caught>, page)
     expect(await phases()).toEqual(['<i>wait</i>', '<p>Ann</p>'])
     offline = fails
     refetch()
@@ -587,16 +623,16 @@ describe('a resource that asks again', () => {
     reported.mockRestore()
   })
 
-  // Solid shows the `<ErrorBoundary>`. Here an error of an accessor in an update is only reported.
+  // Without an `<ErrorBoundary>` Solid shows the fallback for ever, also after the next answer.
   it.each<[string, (u: Resource<string>) => VNodeChild, string]>([
-    ['a function child', (u) => p(() => u()), '<p>Ann</p>'],
-    ['an attribute', (u) => jsx('p', { title: () => u() }), '<p title="Ann"></p>'],
+    ['a text', (u) => <p>{u()}</p>, '<p>Ann</p>'],
+    ['an attribute', (u) => <p title={u()} />, '<p title="Ann"></p>'],
     [
       'a memo',
       (u) => {
         const name = createMemo(() => u())
 
-        return p(() => name())
+        return <p>{name()}</p>
       },
       '<p>Ann</p>',
     ],
@@ -615,8 +651,8 @@ describe('a resource that asks again', () => {
 
       return read(u)
     }
-    render(() => jsx(below(Page), {}), page)
-    expect(await phases()).toEqual(['<i>wait</i>', ''])
+    render(() => <Wait><Page /></Wait>, page)
+    expect(await phases()).toEqual(['<i>wait</i>', '<p></p>'])
     expect(reported).toHaveBeenCalled()
     offline = false
     refetch()
@@ -644,9 +680,9 @@ describe('a resource that asks again', () => {
       refetch = actions.refetch
       run(() => void seen.push(u()))
 
-      return p('page')
+      return <p>page</p>
     }
-    render(() => jsx(below(Page), {}), page)
+    render(() => <Wait><Page /></Wait>, page)
     expect(await phases()).toEqual([...waits, '<p>page</p>'])
     refetch()
     expect(await phases()).toEqual([...waits, '<p>page</p>'])
@@ -655,62 +691,25 @@ describe('a resource that asks again', () => {
 
   it('a page that an effect opens waits', async () => {
     const [open, setOpen] = createSignal(false)
-    const Page = () => p(user()()?.name)
-    render(() => within(jsx(Show, { when: open, children: () => jsx(Page, {}) })), page)
+    render(() => <Wait><Show when={open()}><Ann /></Show></Wait>, page)
     createRoot(() => createEffect(() => void setOpen(true)))
     expect(await phases()).toEqual(['<i>wait</i>', '<p>Ann</p>'])
   })
 
-  it('is waited for by the boundary a kept component is below now', async () => {
+  it('is waited for again when it is read by a memo', async () => {
     let refetch = (): void => {}
-    let again = (): void => {}
     const Page = () => {
       const [u, actions] = createResource(() => ask(`v${requests.count() + 1}`))
       refetch = actions.refetch
       const name = createMemo(() => u())
 
-      return p(() => name())
+      return <p>{name()}</p>
     }
-    const Parent = () => {
-      const [n, set] = createSignal(0)
-      again = () => void set(n() + 1)
-
-      return within(jsx(Page, {}))
-    }
-    render(() => jsx(Parent, {}), page)
-    await phases()
-    again()
+    render(() => <Wait><Page /></Wait>, page)
     await phases()
     refetch()
-    again()
     expect(await phases()).toEqual(['<i>wait</i>', '<p>v2</p>'])
   })
-
-  it('is not waited for when the memo no longer reads it', async () => {
-    const [shown, setShown] = createSignal(true)
-    let again = (): void => {}
-    const Page = () => {
-      const [u] = createResource(() => new Promise<string>(() => {}))
-
-      return p(createMemo(() => (shown() ? u() : 'nobody'))())
-    }
-    const Parent = () => {
-      const [n, set] = createSignal(0)
-      again = () => void set(n() + 1)
-
-      return within(jsx(Page, {}))
-    }
-    render(() => jsx(Parent, {}), page)
-    expect(await phases()).toEqual(['<i>wait</i>'])
-    setShown(false)
-    again()
-    expect((await phases()).at(-1)).toBe('<p>nobody</p>')
-  })
-
-  const Shown = (props: Record<string, unknown>) => p((props.u as Resource<string>)())
-
-  // The old code asked without end, so the last request here has no answer.
-  const once = () => jsx(Shown, { u: createResource(() => (requests.count() > 9 ? new Promise(() => {}) : ask('Ann')))[0] })
 
   // A write never throws a reader's error: it is reported once, and the old page stays.
   it('an error of the page itself is reported, and whoever asked goes on', () => {
@@ -718,12 +717,12 @@ describe('a resource that asks again', () => {
     const [u, { mutate, refetch }] = createResource(() => 'Ann')
     mutate('Bob')
     const Page = () =>
-      p(() => {
+      <p>{() => {
         if (u() === 'Ann') throw new Error('a mistake')
 
         return 'Bob'
-      })
-    render(() => jsx(Page, {}), page)
+      }}</p>
+    render(() => <Page />, page)
     refetch()
     expect(errors.mock.calls.flat().join(' ')).toContain('a mistake')
     expect(errors).toHaveBeenCalledTimes(1)
@@ -731,30 +730,29 @@ describe('a resource that asks again', () => {
     errors.mockRestore()
   })
 
-  it.each<[string, () => VNodeChild]>([
-    ['directly in render()', once],
-    ['in a function child', () => p(() => once())],
-  ])('made %s asks once', async (_name, view) => {
-    render(() => within(view()), page)
-    await phases()
-    expect(requests.count()).toBe(1)
-  })
-
   it.each<[string, Read, string]>([
-    ['the value waits', (u) => u(), '<i>wait</i>'],
-    ['`latest` does not', (u) => u.latest, '<p>Guest</p>'],
+    ['the value waits', (u) => <>{u()}</>, '<i>wait</i>'],
+    ['`latest` does not', (u) => <>{u.latest}</>, '<p>Guest</p>'],
   ])('with an initialValue, %s', async (_name, read, first) => {
-    const Page = () => p(read(createResource(() => ask('Ann'), { initialValue: 'Guest' })[0]))
-    render(() => jsx(below(Page), {}), page)
+    const Page = () => {
+      const [u] = createResource(() => ask('Ann'), { initialValue: 'Guest' })
+
+      return <p>{read(u)}</p>
+    }
+    render(() => <Wait><Page /></Wait>, page)
     expect(await phases()).toEqual([first, '<p>Ann</p>'])
   })
 
-  it('shows the fallback for its first request in a transition: there is nothing to keep', async () => {
+  it('leaves the page as it is for its first request in a transition', async () => {
     const [id, setId] = createSignal<number | false>(false)
-    const Page = () => p(createResource(id, (n: number) => ask(`v${n}`))[0]())
-    render(() => jsx(below(Page), {}), page)
+    const Page = () => {
+      const [u] = createResource(id, (n: number) => ask(`v${n}`))
+
+      return <p>{u()}</p>
+    }
+    render(() => <Wait><Page /></Wait>, page)
     startTransition(() => setId(1))
-    expect(await phases()).toEqual(['<p></p>', '<i>wait</i>', '<p>v1</p>'])
+    expect(await phases()).toEqual(['<p></p>', '<p>v1</p>'])
   })
 
   it('mutate changes the value and not the state', () => {

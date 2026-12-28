@@ -57,6 +57,25 @@ export function createSignal<T>(
 
 // ─── createEffect ────────────────────────────────────────────────────────────
 
+/** The content of a component that waits for its data, while the page of a server is taken over. */
+export interface Waiting {
+  /** The effects that the body has made. They run when the content is there. `null`: it is. */
+  effects: (() => void)[] | null
+}
+
+let waiting: Waiting | null = null
+
+/** Run a body whose effects may have to wait for its content. */
+export function runWaiting<T>(own: Waiting, body: () => T): T {
+  const outer = waiting
+  waiting = own
+  try {
+    return body()
+  } finally {
+    waiting = outer
+  }
+}
+
 /** It gets what its last run returned. */
 export type EffectFunction<Prev, Next extends Prev = Prev> = (prev: Prev) => Next
 
@@ -69,6 +88,7 @@ export function createEffect<Next, Init = Next>(fn: EffectFunction<Init | Next, 
 export function createEffect(fn: EffectFunction<unknown>, initialValue?: unknown): void {
   if (_requestOwner()) return
   const boundary = useContext(SuspenseBoundaryContext)
+  const own = waiting
   const runs = new Runs(true)
   const again = signal(0)
   let value = initialValue
@@ -76,7 +96,7 @@ export function createEffect(fn: EffectFunction<unknown>, initialValue?: unknown
   const later = (): void => _afterPage(run)
   function run(): void {
     // A `<Suspense>` keeps its content off the page until all of it is there.
-    if (state === 'ended' || boundary?.hold(later)) return
+    if (state === 'ended' || own?.effects?.push(later) || boundary?.hold(later)) return
     state = 'due'
     again.update((n) => n + 1)
   }

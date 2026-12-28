@@ -16,6 +16,10 @@ interface Page {
   steps: [name: string, run: (page: HTMLElement) => unknown][]
   /** Where a step is not what it is in Solid, and why. The layer and Solid have to do exactly this. */
   differs?: { step: string; why: string; what: 'log' | 'dom'; solid: string; layer: string }[]
+  /** Called for a page of a server, which has to get its answers without a step. */
+  sent?: () => void
+  /** What the layer says in the console of a developer while it takes the page of a server over, and Solid does not. */
+  says?: string[]
 }
 
 declare global {
@@ -144,10 +148,12 @@ describe.each(names)('pages/%s', (name) => {
 
   it.each(['string', 'stream'] as const)('goes on from the page of a server, sent as a %s, as it does in Solid', async (how) => {
     const theirs = await read(sentPages[how].solid)(name)
+    theirs.sent?.()
     const solid = await run(theirs, inSolid(theirs), SETTLED)
     for (const { step, what, layer } of theirs.differs ?? []) if (what === 'dom') (solid.find((it) => it.step === step) as Shown).dom = layer
     page.remove()
     const ours = await read(sentPages[how].layer)(name)
+    ours.sent?.()
     const app = () => jsx(ours.default, {})
     const html = how === 'string' ? await renderToString(app()) : await readAll(renderToStream(app()))
     page = loadStreamed(html)
@@ -156,6 +162,6 @@ describe.each(names)('pages/%s', (name) => {
     const layer = await run(ours, () => Layer.hydrate(app, page), SETTLED)
     expect(layer.map(({ step, dom }) => ({ step, dom }))).toEqual(solid.map(({ step, dom }) => ({ step, dom })))
     expect(sent.size).toBeGreaterThan(0)
-    expect(errors.filter(isNoReport)).toEqual([])
+    expect(errors.filter(isNoReport).map(String)).toEqual(ours.says ?? [])
   })
 })

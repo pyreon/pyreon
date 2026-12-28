@@ -1,6 +1,7 @@
 import { h } from '@pyreon/core'
 import { effect, signal } from '@pyreon/reactivity'
 import { _tpl, mount } from '@pyreon/runtime-dom'
+import { query } from '@pyreon/test-utils'
 import { describe, expect, it } from 'vitest'
 
 /**
@@ -89,7 +90,7 @@ describe('mountReactive honours in-place mutation', () => {
     mount((() => h('div', null, (() => (count() > 0 ? native : 'none')) as never)) as never, host)
     expect(host.textContent).toBe('none')
     count.set(1)
-    const input = host.querySelector('input') as HTMLInputElement
+    const input = query<HTMLInputElement>(host, 'input')
     input.focus()
     count.set(2)
     name.set('Bob')

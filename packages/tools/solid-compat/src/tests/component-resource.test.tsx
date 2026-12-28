@@ -1,8 +1,7 @@
+/** @jsxImportSource @pyreon/solid-compat */
 /**
- * What a Solid body starts, it starts once. Here the body runs again on every
- * update, and `createResource` without a source function sent a request in each
- * run, whose answer asked for the next one, without end (#5448). `from()` had
- * the same fault.
+ * A resource that a component makes sends one request, whatever changes on the
+ * page (#5448), and `from()` starts its producer once.
  */
 import type { VNodeChild } from '@pyreon/core'
 import { renderToString } from '@pyreon/runtime-server'
@@ -22,7 +21,6 @@ import { jsx } from '../jsx-runtime'
 
 type Fetcher = () => Promise<string>
 
-const renders = renderCounter()
 const requests = renderCounter()
 let el: HTMLElement
 
@@ -33,18 +31,17 @@ const load: Fetcher = async () => {
 }
 
 const mounted = async (App: Component) => {
-  const stop = render(() => jsx(App, {}), el)
+  const stop = render(() => <App />, el)
   await settle()
 
   return stop
 }
 
 const hydrated = async (App: Component) => {
-  el.innerHTML = await renderToString(jsx(App, {}))
+  el.innerHTML = await renderToString(<App />)
   await settle()
-  renders.reset()
   requests.reset()
-  const stop = hydrate(() => jsx(App, {}), el)
+  const stop = hydrate(() => <App />, el)
   await settle()
 
   return stop
@@ -57,10 +54,9 @@ const starts: [string, typeof mounted][] = [
 
 /** The usual page: a loading text, then the value. */
 const show = (user: Resource<string>): VNodeChild =>
-  jsx('p', { children: user.loading ? 'Loading' : user() })
+  <p>{user.loading ? 'Loading' : user()}</p>
 
 beforeEach(() => {
-  renders.reset()
   requests.reset()
   el = document.createElement('div')
   document.body.append(el)
@@ -78,19 +74,16 @@ const forms: [string, () => ResourceReturn<string>][] = [
 describe.each(starts)('createResource in a component, %s', (_name, start) => {
   it.each(forms)('%s sends one request', async (_form, create) => {
     await start(() => {
-      renders.hit()
       const [user] = create()
 
       return show(user)
     })
     expect(requests.count()).toBe(1)
-    expect(renders.count()).toBe(2)
     expect(el.textContent).toBe('Ann 1')
   })
 
   it('takes a fetcher that returns its value at once', async () => {
     await start(() => {
-      renders.hit()
       const [user] = createResource(() => {
         requests.hit()
 
@@ -100,19 +93,17 @@ describe.each(starts)('createResource in a component, %s', (_name, start) => {
       return show(user)
     })
     expect(requests.count()).toBe(1)
-    expect(renders.count()).toBe(1)
     expect(el.textContent).toBe('Ann')
   })
 
   it('stops after a request that failed', async () => {
     await start(() => {
-      renders.hit()
       const [user] = createResource(async (): Promise<string> => {
         requests.hit()
         throw new Error('offline')
       })
 
-      return jsx('p', { children: user.error ? user.error.message : 'Loading' })
+      return <p>{user.error ? user.error.message : 'Loading'}</p>
     })
     expect(requests.count()).toBe(1)
     expect(el.textContent).toBe('offline')
@@ -134,20 +125,19 @@ describe('createResource in a component, during a server render', () => {
         )[0],
       )
 
-    expect(await renderToString(jsx(Page, {}))).toContain('<p>Ann</p>')
+    expect(await renderToString(<Page />)).toContain('<p>Ann</p>')
   })
 })
 
 describe('createResource in a component, on updates', () => {
-  it('keeps its value and sends nothing when the component renders again', async () => {
+  it('keeps its value and sends nothing when something else on the page changes', async () => {
     let setN!: Setter<number>
     await mounted(() => {
-      renders.hit()
       const [n, set] = createSignal(0)
       setN = set
       const [user] = createResource(load)
 
-      return jsx('p', { children: [`${n()} `, user.loading ? 'Loading' : user.latest] })
+      return <p>{`${n()} `}{user.loading ? 'Loading' : user.latest}</p>
     })
     expect(el.textContent).toBe('0 Ann 1')
     setN(1)
@@ -156,10 +146,9 @@ describe('createResource in a component, on updates', () => {
     expect(el.textContent).toBe('1 Ann 1')
   })
 
-  it('is kept when a parent builds the component again', async () => {
+  it('is kept when the page around the component changes', async () => {
     let setN!: Setter<number>
     const Child = () => {
-      renders.hit()
       const [user] = createResource(load)
 
       return show(user)
@@ -168,7 +157,7 @@ describe('createResource in a component, on updates', () => {
       const [n, set] = createSignal(0)
       setN = set
 
-      return jsx('div', { children: [`${n()} `, jsx(Child, {})] })
+      return <div>{`${n()} `}<Child /></div>
     })
     setN(1)
     await settle()
@@ -179,7 +168,6 @@ describe('createResource in a component, on updates', () => {
   it('sends another request for refetch() and none for mutate()', async () => {
     let actions!: ResourceReturn<string>[1]
     await mounted(() => {
-      renders.hit()
       const [user, own] = createResource(load)
       actions = own
 
@@ -200,7 +188,6 @@ describe('createResource in a component, on updates', () => {
     const [id, setId] = createSignal(1)
     const asked: number[] = []
     const stop = await mounted(() => {
-      renders.hit()
       const [user] = createResource(id, async (which) => {
         asked.push(which)
 
@@ -223,7 +210,6 @@ describe('createResource in a component, on updates', () => {
     const [id, setId] = createSignal(1)
     const [n, setN] = createSignal(0)
     await mounted(() => {
-      renders.hit()
       const [user] = createResource(id, async (which) => {
         requests.hit()
         setN(n() + 1)
@@ -248,7 +234,6 @@ describe('createResource in a component, on updates', () => {
     const [query, setQuery] = createSignal('a')
     let actions!: ResourceReturn<string>[1]
     await mounted(() => {
-      renders.hit()
       const [user, own] = create(async () => {
         requests.hit()
 
@@ -271,15 +256,14 @@ describe('createResource in a component, on updates', () => {
 
   it('sends one request outside a component, read in a function child', async () => {
     const [user] = createResource(load)
-    await mounted(() => jsx('p', { children: () => (user.loading ? 'Loading' : user()) }))
+    await mounted(() => <p>{() => (user.loading ? 'Loading' : user())}</p>)
     expect(requests.count()).toBe(1)
     expect(el.textContent).toBe('Ann 1')
   })
 
-  it('renders nothing for an answer that comes after the removal', async () => {
+  it('shows nothing of an answer that comes after the removal', async () => {
     let answer!: (value: string) => void
     const stop = await mounted(() => {
-      renders.hit()
       const [user] = createResource(() => new Promise<string>((resolve) => (answer = resolve)))
 
       return show(user)
@@ -287,7 +271,6 @@ describe('createResource in a component, on updates', () => {
     stop()
     answer('late')
     await settle()
-    expect(renders.count()).toBe(1)
     expect(el.textContent).toBe('')
   })
 })
@@ -298,7 +281,6 @@ describe.each(starts)('from() in a component, %s', (_name, start) => {
     let starting = 0
     let ending = 0
     const stop = await start(() => {
-      renders.hit()
       const n = from<number>((set) => {
         starting++
         send = set
@@ -309,9 +291,8 @@ describe.each(starts)('from() in a component, %s', (_name, start) => {
         }
       })
 
-      return jsx('p', { children: `n ${n()}` })
+      return <p>{`n ${n()}`}</p>
     })
-    expect(renders.count()).toBe(1)
     expect(el.textContent).toBe('n 1')
 
     const before = { starting, ending }
@@ -328,7 +309,6 @@ describe.each(starts)('from() in a component, %s', (_name, start) => {
   it('subscribes to an observable once', async () => {
     const observers = new Set<(value: number) => void>()
     const stop = await start(() => {
-      renders.hit()
       const n = from<number>({
         subscribe(observer) {
           observers.add(observer)
@@ -338,7 +318,7 @@ describe.each(starts)('from() in a component, %s', (_name, start) => {
         },
       })
 
-      return jsx('p', { children: `n ${n()}` })
+      return <p>{`n ${n()}`}</p>
     })
     const before = observers.size
     for (const observer of observers) observer(2)

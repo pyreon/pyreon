@@ -1,11 +1,11 @@
 /** Resources: data that is loaded, and who waits for it. */
-import { createContext, h, nativeCompat, provide, SuspenseBoundaryContext, useContext, type VNodeChild } from '@pyreon/core'
+import { createContext, h, nativeCompat, onMount, provide, SuspenseBoundaryContext, useContext, type VNodeChild } from '@pyreon/core'
 import { _suspenseHydrating } from '@pyreon/core/internal'
 import { batch, computed, getContextOwner, runUntracked, runWithContextOwner } from '@pyreon/reactivity'
 import { _requestOwner } from '@pyreon/reactivity/internal'
 import { on } from './on'
 import { runAtEnd, Runs } from './owner'
-import { type Accessor, createRenderEffect, createSignal, isReadByEffect, noteOpen, type Setter } from './primitives'
+import { type Accessor, createRenderEffect, createSignal, isReadByEffect, noteOpen, runWaiting, type Setter, type Waiting } from './primitives'
 
 // Dev-mode counter sink — see packages/internals/perf-harness for contract.
 const _countSink = globalThis as { __pyreon_count__?: (name: string, n?: number) => void }
@@ -154,6 +154,8 @@ function makeResource<T, S, R>(
   const place = getContextOwner()
   /** End with the value of the source that they ask for, or with the resource. */
   const runs = new Runs()
+  /** Later than this, a request in a transition leaves the page as it is. */
+  let isMade = false
   /** There was an answer, or an initial value stands for one. */
   let resolved = options !== undefined && 'initialValue' in options
   const [data, setData] = createSignal<T | undefined>(options?.initialValue)
@@ -224,7 +226,7 @@ function makeResource<T, S, R>(
       isNew = false
     })
     running ??= waiting()
-    running.keeps = resolved && _transition !== null
+    running.keeps = (resolved || isMade) && _transition !== null
     _transition?.push(running.until)
     setState(resolved ? 'refreshing' : 'pending')
 
@@ -260,6 +262,7 @@ function makeResource<T, S, R>(
       }),
     )
   } else start()
+  isMade = true
 
   const shown = { data: asInBrowser(data), error: asInBrowser(error), state: asInBrowser(state) }
   const isLoading = () => shown.state() === 'pending' || shown.state() === 'refreshing'
@@ -295,6 +298,8 @@ function makeResource<T, S, R>(
 
 /** The requests of the running transition, from its start until the updates it asked for have run. */
 let _transition: Promise<void>[] | null = null
+/** How many transitions wait for their requests. */
+const [pending, setPending] = createSignal(0)
 
 /**
  * Solid-compatible `startTransition`: runs a function as a transition.
@@ -312,17 +317,17 @@ export async function startTransition(fn: () => void): Promise<void> {
     await Promise.resolve()
     if (_transition === requests) _transition = null
   }
+  if (requests.length === 0) return
+  setPending((many) => many + 1)
   await Promise.all(requests)
+  setPending((many) => many - 1)
 }
 
 export type Transition = [Accessor<boolean>, (fn: () => void) => Promise<void>]
 
-/**
- * Solid-compatible `useTransition`: returns `[isPending, startTransition]`.
- * In Pyreon, transitions are not deferred: isPending is always false.
- */
+/** Solid's `useTransition`: whether a transition waits for its requests, and `startTransition`. */
 export function useTransition(): Transition {
-  return [() => false, startTransition]
+  return [() => pending() > 0, startTransition]
 }
 
 // ─── Who waits ───────────────────────────────────────────────────────────────
@@ -358,39 +363,55 @@ export const isHeld = (): boolean => _requestOwner() !== null || _suspenseHydrat
 async function settled(resources: Held[], content: VNodeChild): Promise<() => VNodeChild> {
   for (;;) {
     for (const { start } of resources) start()
-    const pending = resources.flatMap((resource) => resource.pending() ?? [])
-    if (pending.length === 0) return () => content
-    await Promise.allSettled(pending)
+    const requests = resources.flatMap((resource) => resource.pending() ?? [])
+    if (requests.length === 0) return () => content
+    await Promise.allSettled(requests)
   }
 }
 
 /** An async component: every renderer waits for it and keeps its place. */
-const Waiting = /* @__PURE__ */ nativeCompat((props: { content: Promise<unknown> }) => props.content as unknown as VNodeChild)
+const Arrives = /* @__PURE__ */ nativeCompat((props: { content: Promise<unknown> }) => props.content as unknown as VNodeChild)
 
-const held = (resources: Held[], content: VNodeChild): VNodeChild =>
-  h(Waiting, { content: settled(resources, content) })
+const waitFor = (resources: Held[], content: VNodeChild): VNodeChild =>
+  h(Arrives, { content: settled(resources, content) })
+
+/** Lets the effects of the component run that waited for this content. */
+const Content = /* @__PURE__ */ nativeCompat(({ content, own }: { content: VNodeChild; own: Waiting }): VNodeChild => {
+  onMount(() => {
+    const { effects } = own
+    own.effects = null
+    for (const run of effects ?? []) run()
+  })
+
+  return content
+})
 
 /** The content of a `<Suspense>` waits for what was made above it, too. */
 export const Awaits = /* @__PURE__ */ nativeCompat((props: { children?: VNodeChild }): VNodeChild => {
   const resources: Held[] = []
   for (let at = useContext(Frames); at; at = at.above) resources.push(...at.made)
 
-  return resources.length > 0 ? held(resources, props.children) : props.children
+  return resources.length > 0 ? waitFor(resources, props.children) : props.children
 })
 
 /** Run a body whose content waits for the resources that the body makes. */
 export function runHeld(body: () => VNodeChild): VNodeChild {
   const outer = frame
   const own: Frame = { made: [], above: useContext(Frames) }
+  const held: Waiting = { effects: null }
   frame = own
   let content: VNodeChild
   try {
-    content = body()
+    content = runWaiting(held, body)
   } finally {
     frame = outer
   }
   if (own.made.length === 0) return content
-  if (useContext(SuspenseBoundaryContext)) return held(own.made, content)
+  if (useContext(SuspenseBoundaryContext)) {
+    held.effects = []
+
+    return waitFor(own.made, h(Content, { content, own: held }))
+  }
   provide(Frames, own)
 
   return content

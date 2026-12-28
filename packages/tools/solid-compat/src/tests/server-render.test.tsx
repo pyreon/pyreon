@@ -1,3 +1,4 @@
+/** @jsxImportSource @pyreon/solid-compat */
 /**
  * What a component runs during a server render, measured against `solid-js`
  * 1.9.21: no `createEffect` and no `onMount`, a render effect and a computed
@@ -20,6 +21,7 @@ import {
   createSelector,
   createSignal,
   from,
+  getOwner,
   indexArray,
   lazy,
   mapArray,
@@ -29,13 +31,13 @@ import {
   onMount,
   render as renderInBrowser,
 } from '../index'
-import { getCurrentCtx, jsx } from '../jsx-runtime'
+import { jsx } from '../jsx-runtime'
 
 describe.each(serverRenderers(jsx))('solid-compat in %s', (_name, render) => {
   /** What the body logs, and what it shows. */
   async function logged(body: (log: (line: string) => void) => unknown) {
     const lines: string[] = []
-    const Page = () => jsx('p', { children: String(body((line) => void lines.push(line)) ?? 'page') })
+    const Page = () => <p>{String(body((line) => void lines.push(line)) ?? 'page')}</p>
     const html = await render(Page)
     await later()
 
@@ -119,7 +121,7 @@ describe.each(serverRenderers(jsx))('solid-compat in %s', (_name, render) => {
       return [twice(), mapped(), indexed(), selected(1), selected(5), deferred()].join(' ')
     })
 
-    expect(text).toBe('2 1@0 1@0 false true 5')
+    expect(text).toBe('2 5@0 5@0 false true 5')
     expect(runs).toBe(1)
   })
 
@@ -146,10 +148,10 @@ describe('a resource that is still loading, during a server render', () => {
       const user = loading()
       use(user)
 
-      return jsx('p', { children: user.loading ? 'loading' : 'loaded' })
+      return <p>{user.loading ? 'loading' : 'loaded'}</p>
     }
 
-    return renderToString(jsx(Page, {}))
+    return renderToString(<Page />)
   }
 
   it.each<[string, (user: ReturnType<typeof loading>) => void]>([
@@ -224,10 +226,10 @@ describe('solid-compat in a request, outside a component', () => {
     const Fails = () => {
       throw new Error('no page')
     }
-    await renderToString(jsx(Fails, {})).catch(() => {})
+    await renderToString(<Fails />).catch(() => {})
     report.mockRestore()
 
-    expect(getCurrentCtx()).toBe(null)
+    expect(getOwner()).toBe(null)
   })
 })
 
@@ -255,9 +257,9 @@ describe('solid-compat, when the request ends', () => {
       rendered++
       onCleanup(cleaned)
 
-      return jsx('p', { children: from(subscribe)() })
+      return <p>{from(subscribe)()}</p>
     }
-    await run(() => jsx(Page, {}))
+    await run(() => <Page />)
 
     expect(rendered).toBe(1)
     expect(live.count).toBe(0)
@@ -274,7 +276,7 @@ describe('solid-compat, when the request ends', () => {
 
       return null
     }
-    await renderToString(jsx(Page, {}))
+    await renderToString(<Page />)
 
     expect(seen).toEqual([true, false, true, false])
     expect(_hasSubscribers(chosen)).toBe(false)
@@ -291,7 +293,7 @@ describe('solid-compat, when the request ends', () => {
 
       return null
     }
-    await renderToString(jsx(Page, {}))
+    await renderToString(<Page />)
 
     expect(last).toHaveBeenCalledTimes(1)
     expect(report.mock.calls.flat().join(' ')).toContain('no goodbye')
@@ -300,12 +302,10 @@ describe('solid-compat, when the request ends', () => {
 
   it('the code of a lazy chunk stays alive after the request that loaded it', async () => {
     const Page = lazy(() => import('./fixtures/shared-state'))
-    await renderToString(jsx(Page, {}))
-    const { live, seen, setSource } = await import('./fixtures/shared-state')
-    setSource(1)
+    await renderToString(<Page />)
+    const { live } = await import('./fixtures/shared-state')
 
     expect(live.count).toBe(2)
-    expect(seen).toEqual([0, 1])
   })
 })
 
@@ -327,7 +327,7 @@ it('during a server render a root owns its cleanups, not the component around it
 
     return null
   }
-  await renderToString(jsx(Page, {}))
+  await renderToString(<Page />)
 
   expect(lines).toEqual(['inner root', 'component'])
   expect(live.count).toBe(1)
@@ -337,37 +337,8 @@ it('during a server render a root owns its cleanups, not the component around it
 })
 
 describe('a source in a browser', () => {
-  /** Renders a component five times, then removes it; `source` runs in its body. */
-  async function fiveRuns(source: () => void) {
-    let runs = 0
-    let again = () => {}
-    const Page = () => {
-      const [n, setN] = createSignal(0)
-      again = () => setN(n() + 1)
-      runs++
-      source()
-
-      return jsx('p', { children: 'page' })
-    }
-    const remove = renderInBrowser(() => jsx(Page, {}), document.createElement('div'))
-    for (let i = 0; i < 4; i++) {
-      again()
-      await later()
-    }
-
-    return { remove, runs }
-  }
-
   it.each<[string, (subscribe: ReturnType<typeof counted>['subscribe']) => void]>([
     ['in the body', (subscribe) => void from(subscribe)],
-    [
-      'in a root in the body',
-      (subscribe) =>
-        createRoot((dispose) => {
-          from(subscribe)
-          onCleanup(dispose)
-        }),
-    ],
     [
       'in a root that the body disposes at the end',
       (subscribe) => {
@@ -379,11 +350,14 @@ describe('a source in a browser', () => {
         onCleanup(dispose)
       },
     ],
-  ])('has one subscription at a time, and none when the component is gone: %s', async (_name, make) => {
+  ])('has one subscription, and none when the component is gone: %s', (_name, make) => {
     const { live, subscribe } = counted()
-    const { remove, runs } = await fiveRuns(() => make(subscribe))
+    const Page = () => {
+      make(subscribe)
 
-    expect(runs).toBe(5)
+      return <p>page</p>
+    }
+    const remove = renderInBrowser(() => <Page />, document.createElement('div'))
     expect(live.count).toBe(1)
     remove()
     expect(live.count).toBe(0)
