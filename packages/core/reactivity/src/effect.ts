@@ -1,4 +1,4 @@
-import { _b, _reportLater, _waits, type Owner, type QueuedEffect } from './batch'
+import { _b, _reportLater, _waits, type OwnerToBe, type QueuedEffect } from './batch'
 import { isServer } from './environment'
 import { _isFlowControl } from './flow-control'
 import {
@@ -605,11 +605,9 @@ function registerEffectHere(e: Effect, owned = false): void {
  * content that run built: it stands for the run that will take the content over.
  * @internal
  */
-export interface RunCapture extends Owner {
+export interface RunCapture extends OwnerToBe {
   inner: Effect[] | null
   cleanups: (() => void)[] | null
-  _eq: number
-  _o: Owner | null
 }
 
 /** @internal All fields at once: one shape, and no second allocation. */

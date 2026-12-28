@@ -137,16 +137,20 @@ const enum EQ {
   Gone = 3,
 }
 
-/** What content belongs to: a run, or what stands for one that is not there yet (`RunCapture`), which is never queued. */
-export interface Owner {
-  _eq?: number
-  /** The owner of an owner: what was running when it was created. */
-  _o?: Owner | null
+/** Stands for an owner that is not there yet (`RunCapture`). It is never queued. */
+export interface OwnerToBe {
+  _eq: number
+  _o: Owner | null
 }
 
-export interface QueuedEffect extends Owner {
+/** What content belongs to. */
+export type Owner = QueuedEffect | OwnerToBe
+export interface QueuedEffect {
   (): void
+  _eq?: number
   _vg?: number
+  /** The owner of an owner: what was running when it was created. */
+  _o?: Owner | null
   /** The pass in which it runs whatever its owners do: it has waited one pass. */
   _w?: number
   /** A binding that was asked for another run in its first one (`askedBinding` in effect.ts). */
