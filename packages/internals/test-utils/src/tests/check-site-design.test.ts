@@ -66,6 +66,7 @@ describe('site design — literals', () => {
 
   it('treats interpolations, var() reads, hairlines and calc arithmetic as tokens', () => {
     expect(rules('const s = `padding: ${space[150]}px; margin: var(--s-space-100); top: 1px; left: -1px; gap: 0`')).toEqual([])
+    expect(rules('.attrs({ gap: space[225] }).theme(() => ({ rowGap: space[50], padding: { xs: space[100], md: 20 } }))')).toEqual(['literal/space padding: 20'])
     expect(rules('.a { padding-top: calc((44px - 1em) / 2) }', true)).toEqual(['literal/space padding-top: 44px', 'literal/space padding-top: 1em'])
     expect(tokensOut('a ${b ? `${c}` : d} var(--x, 2px) e')).not.toMatch(/[bcd]|2px/)
   })
