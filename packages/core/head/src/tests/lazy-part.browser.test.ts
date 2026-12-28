@@ -5,6 +5,7 @@
 import type { ComponentFn } from '@pyreon/core'
 import { h, lazy, Suspense } from '@pyreon/core'
 import { hydrateRoot } from '@pyreon/runtime-dom'
+import { query } from '@pyreon/test-utils'
 import { afterEach, describe, expect, it } from 'vitest'
 import { HeadProvider, useHead } from '../index'
 
@@ -35,7 +36,7 @@ describe.each(['lazy', 'async'] as const)('a part with %s code', (kind) => {
     const [open, close] = ranges[kind]
     const root = document.body.appendChild(document.createElement('div'))
     root.innerHTML = `<main>${open}<section class="reviews">Reviews</section>${close}</main>`
-    const section = root.querySelector('section') as HTMLElement
+    const section = query(root, 'section')
     const sent = [...document.head.querySelectorAll('[data-pyreon-head]')]
     const look = () => [getComputedStyle(section).color, getComputedStyle(section).width, section.isConnected]
     const styled = ['rgb(1, 2, 3)', '123px', true]
