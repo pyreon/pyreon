@@ -9550,6 +9550,8 @@ const SSR_NS_CODES = new Map([
   ['desc', 'd'],
   ['title', 't'],
   ['textarea', 't'],
+  ['template', 'c'],
+  ['iframe', 'c'],
 ])
 
 /**
