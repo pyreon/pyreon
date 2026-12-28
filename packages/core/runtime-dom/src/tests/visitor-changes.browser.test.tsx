@@ -62,8 +62,10 @@ function serve(html: string) {
 const state = (): FormState => ({ text: signal('a'), area: signal('a'), box: signal(false), radio: signal('x'), one: signal('b') })
 const values = (from: FormState): unknown[] => [from.text(), from.area(), from.box(), from.radio(), from.one()]
 
-const HandWritten: ComponentFn<{ state: FormState }> = ({ state: { text, area, box, radio, one } }) =>
-  h('form', null,
+const HandWritten: ComponentFn<{ state: FormState }> = (props) => {
+  const { text, area, box, radio, one } = props.state
+
+  return h('form', null,
     h('input', { name: 'text', value: () => text(), onInput: (e: Event) => text.set((e.currentTarget as HTMLInputElement).value) }),
     h('textarea', { name: 'area', value: () => area(), onInput: (e: Event) => area.set((e.currentTarget as HTMLTextAreaElement).value) }),
     h('input', { name: 'box', type: 'checkbox', checked: () => box(), onChange: (e: Event) => box.set((e.currentTarget as HTMLInputElement).checked) }),
@@ -71,6 +73,7 @@ const HandWritten: ComponentFn<{ state: FormState }> = ({ state: { text, area, b
     h('input', { name: 'r', value: 'y', type: 'radio', checked: () => radio() === 'y', onChange: () => radio.set('y') }),
     h('select', { name: 'one', value: () => one(), onChange: (e: Event) => one.set((e.currentTarget as HTMLSelectElement).value) },
       ...['a', 'b', 'c'].map((value) => h('option', { value }, value))))
+}
 
 const shown = ({ field }: ReturnType<typeof serve>): unknown[] => [
   field('[name=text]').value,
