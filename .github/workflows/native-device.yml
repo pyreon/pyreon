@@ -1244,19 +1244,13 @@ jobs:
       )
     name: Android — gradlew assembleDebug
     runs-on: ubuntu-latest
-    # 60, not 40: the fetch-arc run data showed 40 is AT the wire —
-    # attempt 1 timed out BOTH jobs at ~40:01/40:30; attempt 2's iOS
-    # finished at 38.8 and Android timed out INSIDE the final (tasks)
-    # Espresso step with every prior step green.
-    #
-    # DERIVED 2026-11-12 from seven runs (2026-11-11/12). Slowest green value
-    # of each part: prelude 3m, todomvc build 3.0 + emulator lanes 11.1,
-    # finance 0.6 + 2.8, counter 0.5 + 4.8, router-demo 0.4 + 5.8, tasks
-    # 0.6 + 6.2 => 39m if every step is at its worst at once (observed totals
-    # 25-37m). 60 is that sum +54%: the emulator steps are the noisy part
-    # (each cold-boots its own emulator, 60-65 s of every step), and the
-    # per-step timeouts below are what catch a hang, in 15-20 minutes.
-    timeout-minutes: 60
+    # DERIVED 2026-12-27 from five runs of that day. Slowest value of each part, in
+    # seconds: todomvc 868, finance 305, counter 629, router-demo 812, tasks 657 (the
+    # emulator steps), everything else 467 => 3738 s, 62m if every step is at its worst
+    # at once. Green runs of that day took 42-57m; one run whose steps were all green
+    # until then ended at 60m, the limit of that day. 80 is that sum +28%. The per-step
+    # timeouts below (at least 1.35x their slowest value) are what catch a hang, in 15-20 minutes.
+    timeout-minutes: 80
     permissions:
       contents: read
     # Which apps this run tests (see the `changes` job). EMPTY → `all`,
@@ -1478,7 +1472,7 @@ jobs:
         # SHA-pinned per PinnedDependenciesID supply-chain hardening.
         # reactivecircus/android-emulator-runner@v2
         # A hang after the tests (see the kill line in `script`) fails in
-        # minutes instead of consuming the 60-minute job budget.
+        # minutes instead of consuming the job's budget.
         timeout-minutes: 20
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         env:
@@ -1576,7 +1570,7 @@ jobs:
         # iOS XCUITest, so the "one source → both platforms" claim covers a real
         # app rather than a demo.
         # A hang after the tests (see the kill line in `script`) fails in
-        # minutes instead of consuming the 60-minute job budget.
+        # minutes instead of consuming the job's budget.
         timeout-minutes: 15
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         env:
@@ -1625,7 +1619,7 @@ jobs:
         # multiple times in the same job) — an acceptable cost for this
         # job's runtime budget.
         # A hang after the tests (see the kill line in `script`) fails in
-        # minutes instead of consuming the 60-minute job budget.
+        # minutes instead of consuming the job's budget.
         timeout-minutes: 15
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         env:
@@ -1677,8 +1671,9 @@ jobs:
       - name: Run Espresso test on Android Emulator — native-router-demo/android
         if: env.ANDROID_APPS == 'all' || contains(format(' {0} ', env.ANDROID_APPS), ' router-demo ')
         # A hang after the tests (see the kill line in `script`) fails in
-        # minutes instead of consuming the 60-minute job budget.
-        timeout-minutes: 15
+        # minutes instead of consuming the job's budget.
+        # 20, not 15: this step took 572-812 s on 2026-12-27.
+        timeout-minutes: 20
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         env:
           GRADLE_OPTS: -Dorg.gradle.daemon=false # see the todomvc emulator step
@@ -1740,7 +1735,7 @@ jobs:
       - name: Run Espresso test on Android Emulator — native-tasks/android
         if: env.ANDROID_APPS == 'all' || contains(format(' {0} ', env.ANDROID_APPS), ' tasks ')
         # A hang after the tests (see the kill line in `script`) fails in
-        # minutes instead of consuming the 60-minute job budget.
+        # minutes instead of consuming the job's budget.
         timeout-minutes: 15
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         env:

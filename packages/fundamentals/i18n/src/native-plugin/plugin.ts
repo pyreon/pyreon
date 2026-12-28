@@ -18,8 +18,11 @@
 // (`{ 'section.title': 'Report' }`).
 
 import {
+  interpolandAbsentSpelling,
+  isObjectValue,
   staticPropKey,
   unwrapTypeLayers,
+  writtenNil,
   type CallRecognizer,
   type CompilerPlugin,
   type DeclEmitter,
@@ -30,6 +33,7 @@ import {
   type ParseContext,
   type ReceiverLowering,
   type ReceiverSite,
+  type TypeIR,
 } from '@pyreon/native-compiler/plugin-api'
 import { i18nStubs } from './stubs'
 
@@ -321,18 +325,75 @@ const i18nDecl: DeclEmitter = {
 
 type ObjectExpr = Extract<ExprIR, { kind: 'object' }>
 
+/** What the lowering of a `t()` call asks the emitter. */
+interface ValueContext {
+  ident(name: string): string
+  expr(e: ExprIR): string
+  asString(e: ExprIR): string
+  stringLiteral(value: string): string
+  inferType(e: ExprIR): TypeIR
+  rowFields(element: TypeIR): readonly { name: string; type: TypeIR }[]
+}
+
+/** How a target writes the values. */
+interface ValueSpelling {
+  entry(name: string, value: string): string
+  dictionary(entries: string): string
+  /** The third argument: the names whose nil is an `undefined`. */
+  undefined(names: string): string
+  /** `use` of what `emitted` holds, and nil when it is nil. */
+  whenPresent(emitted: string, use: (value: string) => string): string
+  /** The runtime's `JSON.stringify`. */
+  readonly stringify: string
+}
+
+const withoutNils = (t: TypeIR): TypeIR => {
+  if (t.kind !== 'union') return t
+  const branches = t.branches.filter((b) => b.kind !== 'null' && b.kind !== 'undefined')
+
+  return branches.length === 1 ? branches[0]! : { ...t, branches }
+}
+
+/**
+ * A value as the runtime takes it. A string, a number and a boolean go as they are, and a nil stays one. What the web writes
+ * as JSON (a list, an object, a `Date`) is written as JSON here, where its type is known, and a string union as its string.
+ */
+function valueText(e: ExprIR, ctx: ValueContext, spelling: ValueSpelling, nil: 'undefined' | 'null' | null): string {
+  if (e.kind === 'object') return ctx.expr({ kind: 'json-stringify', arg: e })
+  // An empty list has no element type to encode.
+  if (e.kind === 'array' && e.elements.length === 0) return ctx.stringLiteral('[]')
+  const type = withoutNils(ctx.inferType(e))
+  // A `Date` is its milliseconds natively; its JSON is the text of `toISOString()`.
+  const isDate = type.kind === 'number' && type.date === true
+  const toJson = (value: string): string => `${spelling.stringify}(${isDate ? `pyreonDateISO(${value})` : value})`
+  if (isDate || type.kind === 'array' || type.kind === 'map' || isObjectValue(type, ctx)) {
+    return nil === null ? toJson(ctx.expr(e)) : spelling.whenPresent(ctx.expr(e), toJson)
+  }
+
+  return ctx.asString(e)
+}
+
+/** The nil a value can be: the one that is written, or the one its type has. */
+function nilOf(e: ExprIR, ctx: ValueContext): 'undefined' | 'null' | null {
+  if (e.kind === 'paren') return nilOf(e.inner, ctx)
+  // The branches differ (`flag ? nick : 'you'`), so the whole has no type: ask each of them.
+  if (e.kind === 'ternary' && ctx.inferType(e).kind === 'unknown') {
+    const nils = [nilOf(e.then, ctx), nilOf(e.otherwise, ctx)].filter((nil) => nil !== null)
+    const branches = nils.map((kind) => ({ kind }))
+
+    return interpolandAbsentSpelling(e, () => ({ kind: 'union', branches }))
+  }
+
+  return writtenNil(e, ctx.inferType) === 'undefined' ? 'undefined' : interpolandAbsentSpelling(e, ctx.inferType)
+}
+
 /**
  * `i18n.t('items', { count: n() })` — the VALUES argument is an object literal the runtime takes as a
  * dictionary (`t(_:_:[String: …])` / `t(key, Map<String, Any?>)`). The general object-literal emit would
  * build a struct, or a labelled tuple (a single-field one is a Swift PARSE error), in this call position.
  * `t(key)` flows through unchanged; the `locale()` read is {@link localeRead}.
  */
-function interpolatedT(
-  site: ReceiverSite,
-  ctx: { ident(name: string): string; expr(e: ExprIR): string; stringLiteral(value: string): string },
-  entry: (name: string, value: string) => string,
-  wrap: (entries: string) => string,
-): string | undefined {
+function interpolatedT(site: ReceiverSite, ctx: ValueContext, spelling: ValueSpelling): string | undefined {
   if (site.kind !== 'call') return undefined
   const { callee, args } = site.expr
   if (
@@ -347,9 +408,16 @@ function interpolatedT(
     return undefined
   }
   const keyArg = ctx.expr(args[0]!)
-  const entries = (args[1]! as ObjectExpr).fields.map((f) => entry(ctx.stringLiteral(f.name), ctx.expr(f.value))).join(', ')
+  const fields = (args[1]! as ObjectExpr).fields.map(({ name, value }) => ({
+    name: ctx.stringLiteral(name),
+    value,
+    nil: nilOf(value, ctx),
+  }))
+  const entries = fields.map(({ name, value, nil }) => spelling.entry(name, valueText(value, ctx, spelling, nil))).join(', ')
+  const unset = fields.filter(({ nil }) => nil === 'undefined').map(({ name }) => name)
+  const last = unset.length === 0 ? '' : `, ${spelling.undefined(unset.join(', '))}`
 
-  return `${ctx.ident(callee.object.name)}.t(${keyArg}, ${wrap(entries)})`
+  return `${ctx.ident(callee.object.name)}.t(${keyArg}, ${spelling.dictionary(entries)}${last})`
 }
 
 /**
@@ -373,15 +441,28 @@ function localeRead(site: ReceiverSite, ctx: { ident(name: string): string }): s
   return `${ctx.ident(callee.object.name)}.locale`
 }
 
+/** `a.b` takes `.map` and `?.let` as it is; anything else in parentheses. */
+const receiver = (emitted: string): string => (/^[\w.`]+$/.test(emitted) ? emitted : `(${emitted})`)
+
+const SWIFT_VALUES: ValueSpelling = {
+  entry: (name, value) => `${name}: ${value}`,
+  dictionary: (entries) => `[${entries === '' ? ':' : entries}]`,
+  undefined: (names) => `undefined: [${names}]`,
+  whenPresent: (emitted, use) => `${receiver(emitted)}.map { ${use('$0')} }`,
+  stringify: 'PyreonJSON.stringify',
+}
+
+const KOTLIN_VALUES: ValueSpelling = {
+  entry: (name, value) => `${name} to ${value}`,
+  dictionary: (entries) => `mapOf(${entries})`,
+  undefined: (names) => `undefined = setOf(${names})`,
+  whenPresent: (emitted, use) => `${receiver(emitted)}?.let { ${use('it')} }`,
+  stringify: 'PyreonJson.stringify',
+}
+
 const i18nReceiver: ReceiverLowering = {
-  swift: {
-    expr: (site, ctx) =>
-      localeRead(site, ctx) ?? interpolatedT(site, ctx, (k, v) => `${k}: ${v}`, (entries) => `[${entries}]`),
-  },
-  kotlin: {
-    expr: (site, ctx) =>
-      localeRead(site, ctx) ?? interpolatedT(site, ctx, (k, v) => `${k} to ${v}`, (entries) => `mapOf(${entries})`),
-  },
+  swift: { expr: (site, ctx) => localeRead(site, ctx) ?? interpolatedT(site, ctx, SWIFT_VALUES) },
+  kotlin: { expr: (site, ctx) => localeRead(site, ctx) ?? interpolatedT(site, ctx, KOTLIN_VALUES) },
 }
 
 /**

@@ -45,6 +45,7 @@ import {
 } from './ast'
 import { BuiltHere } from './built-here'
 import { BuiltInCalls } from './built-in-calls'
+import { findControls, hookCall } from './controls'
 import { detectPlain, SIGNAL_OF_MARK, transformPlain, type PlainTransformResult } from './plain'
 import { parseSync } from 'oxc-parser'
 import { REACT_EVENT_REMAP } from './event-names'
@@ -1524,80 +1525,6 @@ function toNativeCollapse(
 }
 
 /** JS fallback implementation — used when the native binary isn't available. */
-/**
- * `<select … value=…>` or `<select {...spread}>` (a plain `select` tag with a
- * `value` attribute, or a spread that may carry one — the compiler cannot see
- * inside it). Mirrors Rust `is_select_with_value`.
- */
-function isSelectWithValue(opening: N): boolean {
-  if (opening.name?.type !== 'JSXIdentifier' || opening.name.name !== 'select') return false
-  for (const a of opening.attributes ?? []) {
-    if (a.type === 'JSXSpreadAttribute') return true
-    if (a.type === 'JSXAttribute' && a.name?.type === 'JSXIdentifier' && a.name.name === 'value') return true
-  }
-
-  return false
-}
-
-/**
- * The text of a string literal, `''` for a number, `null` for anything that can
- * change. Mirrors Rust `literal_input_text`.
- */
-function literalInputText(attr: N): string | null {
-  if (!attr.value) return ''
-  if (attr.value.type !== 'JSXExpressionContainer') return typeof attr.value.value === 'string' ? attr.value.value : null
-  const expr = unwrapTypeLayers(attr.value.expression)
-  if (typeof expr.value === 'string') return expr.value
-  if (expr.type === 'TemplateLiteral' && expr.expressions.length === 0) return expr.quasis[0].value.cooked ?? ''
-  const number = expr.type === 'UnaryExpression' ? unwrapTypeLayers(expr.argument) : expr
-
-  return typeof number.value === 'number' ? '' : null
-}
-
-/** `visible() ? 'text' : 'password'`: both take any text. Mirrors Rust `is_password_toggle`. */
-function isPasswordToggle(attr: N): boolean {
-  if (attr.value?.type !== 'JSXExpressionContainer') return false
-  const expr = unwrapTypeLayers(attr.value.expression)
-  const takesAnyText = (side: N) => /^(text|password)$/.test(unwrapTypeLayers(side).value)
-
-  return expr.type === 'ConditionalExpression' && takesAnyText(expr.consequent) && takesAnyText(expr.alternate)
-}
-
-/** The attributes of an `<input>` by which the browser changes its value. */
-const INPUT_LIMITS = new Set(['type', 'min', 'max', 'step'])
-
-/**
- * An `<input>` whose value the browser may change when another attribute is
- * written: its `type` is an expression, or it is a range with a limit that is an
- * expression or stands behind the value. A spread may carry the value and the
- * limits. It does not count as a `type`: `{...form.register('email')}` is how
- * most fields are written, so every app with a form would pay for a range.
- * Mirrors Rust `is_input_with_limits`.
- */
-function isInputWithLimits(opening: N): boolean {
-  if (opening.name?.type !== 'JSXIdentifier' || opening.name.name !== 'input') return false
-  let hasValue = false
-  let isRange = false
-  let isTypeOpen = false
-  let isLimitOpen = false
-  for (const a of opening.attributes ?? []) {
-    if (a.type === 'JSXSpreadAttribute') {
-      hasValue = isLimitOpen = true
-      continue
-    }
-    const { name } = a.name
-    if (name === 'value' || name === 'defaultValue') hasValue = true
-    if (!INPUT_LIMITS.has(name)) continue
-    const text = literalInputText(a)
-    if (text === null || hasValue) isLimitOpen = true
-    if (name !== 'type') continue
-    isRange = text?.toLowerCase() === 'range'
-    isTypeOpen = text === null && !isPasswordToggle(a)
-  }
-
-  return hasValue && (isTypeOpen || (isRange && isLimitOpen))
-}
-
 /** `<input>`, `<textarea>`, `<select>`: their `value` goes through the runtime `_setValue`. Mirrors Rust `is_value_control_tag`. */
 function isValueControlTag(tag: string): boolean {
   return tag === 'input' || tag === 'textarea' || tag === 'select'
@@ -1716,19 +1643,12 @@ export function transformJSX_JS(
   const hasVars = /\bvar\b/.test(code)
   const childrenMap = new WeakMap<object, N[]>()
 
-  // A `<select value>` (or `<select {...spread}>`) anywhere in the module: the client emit turns on the
-  // runtime's late-option handling (`trackSelectOptions()`, #4820), so apps without
-  // one never ship it. The same for an `<input>` whose limits can change its
-  // value (`trackInputLimits()`). Mirrors Rust `find_controls`.
-  let hasSelectValue = false
-  let hasInputLimits = false
+  // The handlers of the runtime its `<select>` and `<input>` elements need (`controls.ts`).
+  const controls = findControls(program)
 
   /** Build parent pointers + cached children arrays for the entire AST. */
   function buildMaps(node: N): void {
-    if (node.type === 'JSXOpeningElement') {
-      hasSelectValue ||= isSelectWithValue(node)
-      hasInputLimits ||= isInputWithLimits(node)
-    }
+    controls.see(node)
     const kids: N[] = []
     const keys = Object.keys(node)
     for (let i = 0; i < keys.length; i++) {
@@ -6649,7 +6569,7 @@ export function transformJSX_JS(
     for (const it of found) warn(it.read, readOnceMessage(it, locate(it.write).line), it.code)
   }
 
-  const controlHooks = ssr ? [] : [...(hasSelectValue ? ['trackSelectOptions'] : []), ...(hasInputLimits ? ['trackInputLimits'] : [])]
+  const controlHooks = ssr ? [] : controls.hooks()
   if (replacements.length === 0 && hoists.length === 0 && controlHooks.length === 0) {
     return collectLens ? { code, warnings, reactivityLens } : { code, warnings }
   }
@@ -6681,10 +6601,7 @@ export function transformJSX_JS(
     preamble = hoists.map((h) => `const ${h.name} = /*@__PURE__*/ ${h.text};\n`).join('') + preamble
   }
 
-  // Under a name of their own: an app may import the public one itself.
-  for (const hook of controlHooks) {
-    preamble = `import { ${hook} as _$${hook} } from "@pyreon/runtime-dom";\n_$${hook}();\n` + preamble
-  }
+  for (const hook of controlHooks) preamble = hookCall(hook) + preamble
 
   if (domHelpers.size > 0) {
     const reactivitySpecs = [

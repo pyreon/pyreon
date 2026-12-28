@@ -1,4 +1,5 @@
 import { defineNodeConfig } from '@pyreon/vitest-config'
+import { compiledFixtures } from './src/tests/compiled-fixtures-plugin'
 
 export default defineNodeConfig({
   category: 'ui',
@@ -34,6 +35,7 @@ export default defineNodeConfig({
   // chains that had evaluated but never RUN.
   coverageThresholds: { statements: 98, branches: 94, functions: 97, lines: 98 },
   overrides: {
+    plugins: [compiledFixtures()],
     // The browser tests of this package also run here, under happy-dom. Not one that asks for
     // a computed style or streams a page: that takes real stylesheets, with layers.
     test: { exclude: ['src/tests/clear-all.browser.test.tsx', 'src/tests/streamed-page.browser.test.ts'] },
