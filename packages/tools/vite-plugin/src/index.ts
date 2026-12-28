@@ -52,7 +52,7 @@ import {
   COMPAT_ALIASES,
   type CompatFramework,
 } from './compat-aliases'
-import { _handleSsrRequest } from './dev-ssr'
+import { _handleSsrRequest, askedAddress, withoutBase } from './dev-ssr'
 import { _isTruthyEnv } from './env'
 import { clientCommonjs } from './client-commonjs'
 import { linkedSource, linkedSourcePlugin, mayHaveModuleUrl } from './linked-source'
@@ -955,6 +955,9 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
             importSource: jsxSource,
           },
         },
+        // The server entry answers the pages, so Vite's own fallback to index.html stays out of its way.
+        // An app that sets a type keeps it, and `vite preview` serves the files of a build as before.
+        ...(ssrConfig && !isBuild && !env.isPreview && userConfig.appType === undefined ? { appType: 'custom' as const } : {}),
         // In SSR build mode, configure the entry
         ...(env.isSsrBuild && ssrConfig
           ? {
@@ -1699,8 +1702,8 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
       return () => {
         server.middlewares.use(async (req, res, next) => {
           if (req.method !== 'GET') return next()
-          const url = req.url ?? '/'
-          if (isAssetRequest(url)) return next()
+          const url = askedAddress(req)
+          if (isAssetRequest(withoutBase(url, server.config.base))) return next()
 
           try {
             await _handleSsrRequest(server, ssrConfig.entry, url, req, res, next)

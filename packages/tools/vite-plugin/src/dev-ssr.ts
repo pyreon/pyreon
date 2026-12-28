@@ -40,6 +40,20 @@ export function _requestUrlFromTarget(target: string | undefined, origin: string
   }
 }
 
+/**
+ * The address the browser asked for. Not `req.url`: Vite's HTML fallback runs
+ * before the plugin's middleware and puts the name of a file there
+ * (`/index.html`), without the query, and Vite takes its `base` off.
+ */
+export function askedAddress(req: IncomingMessage & { originalUrl?: string }): string {
+  return req.originalUrl ?? req.url ?? '/'
+}
+
+/** `address` as Vite names a page and a module: without its `base`. */
+export function withoutBase(address: string, base: string): string {
+  return base !== '/' && address.startsWith(base) ? address.slice(base.length - 1) : address
+}
+
 export async function _handleSsrRequest(
   server: ViteDevServer,
   entry: string,
@@ -52,6 +66,10 @@ export async function _handleSsrRequest(
   const handler = mod.handler ?? mod.default
 
   if (typeof handler !== 'function') {
+    server.config.logger.warnOnce(
+      `[Pyreon] \`${entry}\` exports no \`handler\` function, so it answers no page. ` +
+        'Export one, `(request: Request) => Promise<Response>`, as `handler` or as the default.',
+    )
     next()
     return
   }
@@ -68,16 +86,19 @@ export async function _handleSsrRequest(
   })
 
   const response: Response = await handler(request)
-  let html = await response.text()
-
-  html = await server.transformIndexHtml(url, html)
+  // Vite adds its client to a page. Any other answer (JSON, an image, a redirect) goes out byte for byte.
+  const isPage = /^text\/html\b/i.test(response.headers.get('content-type') ?? '')
+  const body = isPage
+    ? await server.transformIndexHtml(withoutBase(url, server.config.base), await response.text(), url)
+    : new Uint8Array(await response.arrayBuffer())
 
   res.statusCode = response.status
   // Every Set-Cookie value: `setHeader` per entry kept only the last one (#5176).
+  // The length of a page is no longer the one that the entry gave.
   response.headers.forEach((v, k) => {
-    if (k !== 'set-cookie') res.setHeader(k, v)
+    if (k !== 'set-cookie' && !(isPage && k === 'content-length')) res.setHeader(k, v)
   })
   const cookies = response.headers.getSetCookie()
   if (cookies.length > 0) res.setHeader('set-cookie', cookies)
-  res.end(html)
+  res.end(body)
 }
