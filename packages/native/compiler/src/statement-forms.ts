@@ -4,7 +4,7 @@
 //
 // The rule: the value of the web, or the build stops and says what to write instead. Nothing is left out.
 
-import { MUTATING_METHODS } from './write-sites'
+import { COLLECTION_METHODS, MUTATING_METHODS } from './write-sites'
 
 // oxlint-disable-next-line typescript/no-explicit-any -- ESTree nodes are read structurally, as in the parser.
 type AnyNode = any
@@ -395,16 +395,26 @@ const labelled = (loop: AnyNode, label: string | undefined): AnyNode =>
 
 // ---- `for … of` and `for … in` --------------------------------------------------------------------------------------------
 
-/** Does the body change which entries `source` has, in a way that the web's walk would see? The entry of this turn (`key`) may change. */
-function changesWhatItWalks(body: AnyNode, source: string, key: string | undefined): boolean {
+/** Does the body change `source` in a way that the web's walk would see? The entry of this turn (`source[key]`) has had its turn. */
+export function changesWhatItWalks(body: AnyNode, source: string, key: string | undefined): boolean {
   return someNode(body, (at) => {
-    if (at.type === 'UnaryExpression' && at.operator === 'delete') return rootNameOf(at.argument) === source && at.argument.property?.name !== key
+    const target = at.type === 'UnaryExpression' && at.operator === 'delete' ? at.argument : writtenBy(at)
+    if (target !== undefined) return rootNameOf(target) === source && !(key !== undefined && target.type === 'MemberExpression' && target.computed && target.property.name === key)
     if (at.type !== 'CallExpression' || at.callee.type !== 'MemberExpression' || rootNameOf(at.callee.object) !== source) return false
     const method = at.callee.property.name as string
-    if (method === 'delete' || method === 'set') return at.arguments[0]?.name !== key || key === undefined
+    if (key !== undefined && (method === 'delete' || method === 'set') && at.arguments[0]?.name === key) return false
 
-    return MUTATING_METHODS.has(method) || method === 'add' || method === 'clear'
+    return MUTATING_METHODS.has(method) || COLLECTION_METHODS.has(method)
   })
+}
+
+/** The variable whose list or `Map` a loop walks over itself: `xs` of `xs` and `xs.entries()`. Any other call gives a list of its own. */
+function walkedInPlace(of: AnyNode): string | undefined {
+  const isWalk = of.type === 'CallExpression' && of.callee.type === 'MemberExpression' && /^(?:entries|keys|values)$/.test(of.callee.property.name as string)
+  const source = isWalk ? of.callee.object : of
+  const name = someNode(source, (at) => at.type === 'CallExpression') ? undefined : rootNameOf(source)
+
+  return name === 'Object' ? undefined : name
 }
 
 /** `for (const { a, b } of xs)`, `for (const [k, v] of m)`, `for (x of xs)`: one name for the item, then what the author wrote. */
@@ -412,14 +422,16 @@ function patternOf(loop: AnyNode, label: string | undefined, place: StatementPla
   if (loop.await === true) return { stop: '`for await` has no form there. Wait for the whole list first, then walk over it.', at: loop }
   const { left, right } = loop
   const pattern = left.type === 'VariableDeclaration' ? left.declarations[0].id : left
-  if (left.type === 'VariableDeclaration' && pattern.type === 'Identifier') return undefined
+  const isName = pattern.type === 'Identifier'
+  // What a plain name walks over is judged with every other write (`value-alias.ts`).
+  const source = isName && right.type !== 'CallExpression' ? undefined : walkedInPlace(right)
+  if (source !== undefined && changesWhatItWalks(loop.body, source, isName ? pattern.name : pattern.type === 'ArrayPattern' ? pattern.elements[0]?.name : undefined)) {
+    return { stop: `this \`for…of\` changes \`${source}\` while it walks over it. The web walks over what is there at each turn, the platforms over what was there at the start. Collect the changes, and make them after the loop.`, at: loop }
+  }
+  if (isName && left.type === 'VariableDeclaration') return undefined
   const names = namesIn(pattern)
   const again = left.type === 'VariableDeclaration' ? statementsOf(loop.body).flatMap(declaredBy).find((name) => names.includes(name)) : undefined
   if (again !== undefined) return { stop: `the body of this \`for…of\` declares \`${again}\` again. Give the inner \`${again}\` another name.`, at: loop }
-  const source = rootNameOf(right)
-  if (pattern.type === 'ArrayPattern' && source !== undefined && source !== 'Object' && changesWhatItWalks(loop.body, source, pattern.elements[0]?.name)) {
-    return { stop: `this \`for…of\` changes \`${source}\` while it walks over it. The web walks over the new entries too, the platforms over the ones from the start. Collect the changes, and make them after the loop.`, at: loop }
-  }
   const item = place.fresh()
   const first =
     left.type === 'VariableDeclaration'
@@ -432,10 +444,10 @@ function patternOf(loop: AnyNode, label: string | undefined, place: StatementPla
 
 /** `for (const k in record)`: its keys. The emitter stops the build when it is no record (`walksNothing`). */
 function keysOf(loop: AnyNode, label: string | undefined): StatementForm {
-  const source = rootNameOf(loop.right)
+  const source = walkedInPlace(loop.right)
   const pattern = loop.left.type === 'VariableDeclaration' ? loop.left.declarations[0].id : loop.left
   if (source !== undefined && changesWhatItWalks(loop.body, source, pattern.name)) {
-    return { stop: `this \`for…in\` removes entries of \`${source}\` that it has not come to. Collect them, and remove them after the loop.`, at: loop }
+    return { stop: `this \`for…in\` changes entries of \`${source}\` while it walks over them. Collect the changes, and make them after the loop.`, at: loop }
   }
 
   return { statements: [labelled({ ...loop, type: 'ForOfStatement', right: objectCall(loop.right, 'keys', loop.right) }, label)] }
@@ -523,6 +535,10 @@ const withoutParens = (expression: AnyNode): AnyNode => (expression.type === 'Pa
 function severalInOne(written: AnyNode, place: StatementPlace): StatementForm | undefined {
   const inner = withoutParens(written.expression)
   if (inner.type === 'SequenceExpression') return { statements: (inner.expressions as AnyNode[]).map((part) => statement(part, part)) }
+
+  if (inner.type === 'UnaryExpression' && inner.operator === 'delete') {
+    return { stop: '`delete` has no form there. Keep the entries in a `Map`, which has `delete(key)`, or make a new object without the field.', at: inner }
+  }
 
   return inner.type === 'AssignmentExpression' && PATTERNS.has(inner.left.type as string) ? patternAssigned(inner, place) : undefined
 }

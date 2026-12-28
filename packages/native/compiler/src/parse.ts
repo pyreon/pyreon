@@ -7308,8 +7308,8 @@ function parseStatementBlock(block: AnyNode, ctx: ParseCtx): StatementIR[] {
   }
 }
 
-/** `scope`: the block the statements stand in, when `block` holds one of them only. */
-function parseStatementBlockBody(block: AnyNode, ctx: ParseCtx, scope: AnyNode = block): StatementIR[] {
+/** `scope`: the block the statements stand in, when `block` holds some of them only. */
+function parseStatements(block: AnyNode, ctx: ParseCtx, scope: AnyNode = block): StatementIR[] {
   const out: StatementIR[] = []
   for (const stmt of withFunctionsFirst((block.body as AnyNode[] | undefined) ?? [])) {
     const around = (scope.body as AnyNode[] | undefined) ?? []
@@ -7322,7 +7322,7 @@ function parseStatementBlockBody(block: AnyNode, ctx: ParseCtx, scope: AnyNode =
       const written = { type: 'BlockStatement', body: form.statements }
       const names = form.statements.flatMap((s) => (s.type === 'VariableDeclaration' ? (s.declarations as AnyNode[]).map((d) => d.id as AnyNode) : []))
       const place = { type: 'BlockStatement', body: [...around.filter((other) => other !== stmt), ...form.statements] }
-      out.push(...withoutAliases(names, ctx, () => parseStatementBlockBody(written, ctx, place)))
+      out.push(...withoutAliases(names, ctx, () => parseStatements(written, ctx, place)))
       continue
     }
     // Multi-declarator (`const a = 1, b = 2`) → split into N single-decl
@@ -7341,7 +7341,7 @@ function parseStatementBlockBody(block: AnyNode, ctx: ParseCtx, scope: AnyNode =
       // leaving every later read of `b` undeclared.
       for (const d of stmt.declarations as AnyNode[]) {
         out.push(
-          ...parseStatementBlockBody(
+          ...parseStatements(
             { type: 'BlockStatement', body: [{ ...stmt, declarations: [d] }] },
             ctx,
             scope,
@@ -7379,6 +7379,13 @@ function parseStatementBlockBody(block: AnyNode, ctx: ParseCtx, scope: AnyNode =
       if (parsed.kind === 'let' && typeof stmt.start === 'number') statementOffsets.set(parsed, stmt.start as number)
     }
   }
+
+  return out
+}
+
+/** The statements of a block, and what is judged of all of them together. */
+function parseStatementBlockBody(block: AnyNode, ctx: ParseCtx): StatementIR[] {
+  const out = parseStatements(block, ctx)
   splitAbsenceGuards(out)
   foldAbsenceDefaults(out)
   markReassignedLocalsMutable(out)

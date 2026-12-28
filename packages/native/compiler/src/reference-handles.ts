@@ -7,6 +7,7 @@
 // `clear` are writes.
 
 import { lowersToReference } from './framework-calls'
+import { changesWhatItWalks } from './statement-forms'
 
 type Node = Record<string, unknown> & { type?: string }
 
@@ -359,6 +360,8 @@ export function collectHandedOnCollections(program: Node, names: ReadonlySet<str
         parent?.type === 'ImportSpecifier' ||
         parent?.type === 'ExportSpecifier' ||
         (parent?.type === 'FunctionDeclaration' && key === 'id') ||
+        // A loop hands on what is in it, and not the collection.
+        (parent?.type === 'ForOfStatement' && key === 'right' && !changesWhatItWalks(parent.body, node.name, undefined)) ||
         key === 'typeName'
       if (!inPlace) out.add(node.name)
       return
