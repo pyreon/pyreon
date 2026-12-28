@@ -31,6 +31,7 @@
 import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
+import { usesOwnJsx } from './own-jsx.mjs'
 
 /** Bump when the hashing scheme changes, to invalidate every stale manifest. */
 export const HASH_SCHEME_VERSION = 'v2'
@@ -93,6 +94,7 @@ function collectFiles(
     }
   }
   files.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+
   return files
 }
 
@@ -121,6 +123,7 @@ export function computeGlobalSalt(root: string): string {
       // Missing (unexpected) — salt still varies by scheme version + the rest.
     }
   }
+
   return h.digest('hex')
 }
 
@@ -148,6 +151,7 @@ export function findInlinedPackages(root: string): Map<string, string> {
     }
     if (isPrivate && !scripts?.build) found.set(name, folder)
   }
+
   return found
 }
 
@@ -174,6 +178,7 @@ function inlinedInto(files: Array<[string, Buffer]>, inlined: ReadonlyMap<string
       }
     }
   }
+
   return [...reached].sort()
 }
 
@@ -181,11 +186,18 @@ function inlinedInto(files: Array<[string, Buffer]>, inlined: ReadonlyMap<string
  * Content hash of a package's build INPUTS: its src/** file contents +
  * package.json + tsconfig.json + its own build config (`vl-tools.config.mjs`,
  * which can set the lib chunking) + the source of the private packages that
- * the build writes into its lib/ + the global salt. Deterministic. Without
+ * the build writes into its lib/ + `ownJsx`, the version of our compiler, when the
+ * build compiles its JSX with it + the global salt. Deterministic. Without
  * the build config, a change to only that file left the old lib/ in place.
  */
-export function computePkgHash(pkgPath: string, salt: string, inlined: ReadonlyMap<string, string> = new Map()): string {
+export function computePkgHash(
+  pkgPath: string,
+  salt: string,
+  inlined: ReadonlyMap<string, string> = new Map(),
+  ownJsx = '',
+): string {
   const h = createHash('sha1').update(salt)
+  if (usesOwnJsx(pkgPath)) h.update(ownJsx)
   const source = readSource(pkgPath)
   updateWithFiles(h, source)
   for (const folder of inlinedInto(source, inlined)) {
@@ -199,6 +211,7 @@ export function computePkgHash(pkgPath: string, salt: string, inlined: ReadonlyM
       // tsconfig.json and the build config are optional — absent, they contribute nothing.
     }
   }
+
   return h.digest('hex')
 }
 
@@ -216,6 +229,7 @@ export function computeLibHash(pkgPath: string): string {
     h,
     collectFiles(libDir, libDir, (name, isDir) => isDir || !name.endsWith('.map')),
   )
+
   return h.digest('hex')
 }
 
@@ -264,6 +278,7 @@ export function parseManifest(json: string): Manifest {
       out[name] = { src: (value as ManifestEntry).src, lib: (value as ManifestEntry).lib }
     }
   }
+
   return out
 }
 
@@ -294,5 +309,6 @@ export function computeFileListHash(root: string, relPaths: readonly string[], s
       }
     })
   updateWithFiles(h, files)
+
   return h.digest('hex')
 }

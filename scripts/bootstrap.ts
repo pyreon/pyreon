@@ -65,6 +65,7 @@ import {
   serializeManifest,
   staleReason,
 } from './bootstrap-hash'
+import { readCompiler } from './own-jsx.mjs'
 
 const ROOT = resolve(import.meta.dirname, '..')
 
@@ -92,7 +93,9 @@ const ROOT = resolve(import.meta.dirname, '..')
 // from its API change is caught by the dependent's src-based typecheck. A
 // PRIVATE package without a build (`@pyreon/ansi`, `@pyreon/ai-guidance`) is the
 // exception: its code IS written into the lib/ of each package that imports it,
-// so its source is part of their hash (`findInlinedPackages`). The per-package hash
+// so its source is part of their hash (`findInlinedPackages`). So is our own
+// compiler for the packages whose JSX it compiles (`own-jsx.mjs`); they read its
+// source, so no build has to come before theirs. The per-package hash
 // salts in `bun.lock` (third-party dep versions can be BUNDLED) + this script's
 // own version, so a dep bump or build-tooling change rebuilds everything —
 // matching the prior exact-key semantics.
@@ -246,6 +249,7 @@ function maxFileMtime(dir: string): number {
       }
     }
   }
+
   return max
 }
 
@@ -292,9 +296,11 @@ const manifest = readManifest()
 // post-build manifest update (avoids re-hashing).
 const currentHashes: Record<string, string> = {}
 const inlinedPackages = findInlinedPackages(ROOT)
+const ownJsx = readCompiler().version
 const dirty: MissingPackage[] = []
+
 for (const pkg of packages) {
-  const hash = computePkgHash(pkg.path, salt, inlinedPackages)
+  const hash = computePkgHash(pkg.path, salt, inlinedPackages, ownJsx)
   currentHashes[pkg.name] = hash
   // Lib-freshness checks apply ONLY to lib emitters. A non-lib package
   // (e.g. devtools → dist/) has no lib/ by design, so a missing lib/ is
@@ -396,6 +402,7 @@ if (dirty.length === 0 && !forceFail && !forceBuildThrew) {
 const missingCount = dirty.filter((p) => p.reason === 'missing').length
 const staleCount = dirty.filter((p) => p.reason === 'stale').length
 const libChangedCount = dirty.filter((p) => p.reason === 'lib-changed').length
+
 const reasonStr = [
   missingCount > 0 ? `${missingCount} missing lib/` : '',
   staleCount > 0 ? `${staleCount} stale lib/ (source changed since build)` : '',
@@ -410,6 +417,7 @@ const reasonStr = [
 console.log(
   `[bootstrap] ${dirty.length} package${dirty.length === 1 ? '' : 's'} need rebuild — ${reasonStr}.`,
 )
+
 for (const pkg of dirty) {
   // oxlint-disable-next-line no-console
   console.log(`  - ${pkg.name} (${pkg.path}) [${pkg.reason}]`)
@@ -446,6 +454,7 @@ function runBuildAttributed(args: string[], timeoutMs: number): Promise<{ ok: bo
 let buildThrew = false
 /** Packages the batch build REPORTED as failed (`<name> build: Exited with code N`). */
 let failedInBatch = new Set<string>()
+
 try {
   if (forceFail) {
     // Test-only injection — see PYREON_BOOTSTRAP_FORCE_FAIL above.
@@ -556,10 +565,12 @@ function checkPostcondition(pkg: MissingPackage): MissingPackage | null {
   if (srcM > 0 && libM > 0 && srcM > libM + 2_000) {
     return { ...pkg, reason: 'stale' }
   }
+
   return null
 }
 
 let stillDirty: MissingPackage[] = []
+
 for (const pkg of dirty) {
   // A package the batch REPORTED as failed is dirty regardless of what the
   // lib/ postcondition says: that check is mtime-based and blind whenever
@@ -609,6 +620,7 @@ if (forceFail && stillDirty.length === 0) {
 // so the test harness can verify retry doesn't loop forever.
 const firstPassDirtyCount = stillDirty.length
 let retryFixedCount = 0
+
 if (stillDirty.length > 0 && !forceFail) {
   // oxlint-disable-next-line no-console
   console.log(
@@ -656,6 +668,7 @@ if (stillDirty.length > 0 && !forceFail) {
 // Regardless of `stillDirty`: a SIGKILL'd batch under a mtime-blind lib/ can
 // put SOME packages in stillDirty while the rest never built either.
 const unattributedFailure = buildThrew && failedInBatch.size === 0
+
 if (!forceFail && !forceBuildThrew && !unattributedFailure) {
   const stillDirtyNames = new Set(stillDirty.map((p) => p.name))
   let manifestChanged = false
