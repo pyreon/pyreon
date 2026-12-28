@@ -8,7 +8,7 @@ import type { ComponentFn, VNodeChild } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { KeepAlive, mount, Transition } from '@pyreon/runtime-dom'
 import { afterEach, describe, expect, test, vi } from 'vitest'
-import { onBeforeRouteLeave, RouterProvider, RouterView, routerTabs } from '../index'
+import { lazy as lazyRoute, onBeforeRouteLeave, RouterProvider, RouterView, routerTabs, useLoaderData } from '../index'
 import { createRouter, setActiveRouter } from '../router'
 import type { Router, RouteRecord } from '../types'
 
@@ -234,5 +234,58 @@ describe('a view shows the record after the one around it', () => {
     expect(el.textContent).toBe('twotwotwotwo')
     // Each of the two frames shows a page of its own, and each one is asked.
     expect(asked).toEqual(['one → /two', 'one → /two'])
+  })
+})
+
+describe('through a route without a component', () => {
+  const eager = (component: ComponentFn): ComponentFn => component
+  const deferred = (component: ComponentFn) => lazyRoute(async () => ({ default: component }))
+  const Frame: ComponentFn = () => h('main', null, h(Asks, { name: 'layout' }), ' ', View())
+  /** A page that shows the data of the nearest loader. */
+  const Data: ComponentFn = () => {
+    const data = useLoaderData<string>()
+
+    return h('b', null, () => String(data()), ' ', h(Asks, { name: 'page' }))
+  }
+
+  const Broken: ComponentFn = () => {
+    throw new Error('broken')
+  }
+
+  describe.each([
+    ['eager', eager],
+    ['lazy', deferred],
+  ] as const)('%s pages', (_how, page) => {
+    const pages = (): RouteRecord[] => [
+      { path: 'page', component: page(Data) },
+      { path: 'own', component: page(Data), loader: async () => 'own' },
+      { path: 'broken', component: page(Broken), errorComponent: leaf('sorry') },
+    ]
+
+    test.each<[where: string, routes: () => RouteRecord[]]>([
+      ['a group inside a layout', () => [{ path: '/', component: Frame, children: [{ path: 'team', loader: async () => 'team', children: pages() }] }]],
+      ['two groups in each other', () => [{ path: '/', component: Frame, children: [{ path: '', loader: async () => 'outer', children: [{ path: 'team', loader: async () => 'team', children: pages() }] }] }]],
+      ['a layout between two groups', () => [{ path: '/', children: [{ path: '', component: Frame, children: [{ path: 'team', loader: async () => 'team', children: pages() }] }] }]],
+    ])('%s: data, error page and the hook belong to the right route', async (_where, routes) => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      const { router, el } = await open([...routes(), { path: '/away', component: leaf('away') }], '/team/page')
+      await vi.waitFor(() => expect(el.textContent).toBe('layout team page'))
+
+      expect(await router.push('/team/own')).toBe('committed')
+      expect(el.textContent).toBe('layout own page')
+      expect(asked.splice(0)).toEqual(['page → /team/own'])
+
+      await router.push('/team/broken')
+      await vi.waitFor(() => expect(el.textContent).toBe('layout sorrysorry'))
+      expect(asked.splice(0)).toEqual(['page → /team/broken'])
+
+      await router.push('/team/page')
+      expect(el.textContent).toBe('layout team page')
+      expect(asked.splice(0)).toEqual(['sorry → /team/page'])
+
+      await router.push('/away')
+      expect(asked.sort()).toEqual(['layout → /away', 'page → /away'])
+      vi.restoreAllMocks()
+    })
   })
 })
