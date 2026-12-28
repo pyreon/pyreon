@@ -3,7 +3,7 @@
 // optional handling and the emitters know one form.
 
 import type { CompilerModule, DeclIR, ExprIR } from '@pyreon/native-compiler/plugin-api'
-import { AUTH_TYPE, CLIPBOARD_TYPE, GEOLOCATION_TYPE, MAP_TYPE, WEBSOCKET_TYPE } from './containers'
+import { AUTH_TYPE, GEOLOCATION_TYPE, MAP_TYPE, WEBSOCKET_TYPE } from './containers'
 import { plainType } from './hook-options'
 
 /** The native member of a web accessor: a property, or a method that stays a call. */
@@ -18,7 +18,6 @@ const READS: Readonly<Record<string, Readonly<Record<string, Native>>>> = {
   [MAP_TYPE]: properties('camera markers selectedMarkerId selectedMarker'),
   [AUTH_TYPE]: { ...properties('status user isAuthenticated error'), pending: { property: 'isSigningIn' } },
   [GEOLOCATION_TYPE]: properties('latitude longitude accuracy isTracking error'),
-  [CLIPBOARD_TYPE]: properties('copied text'),
   usePayments: properties('products ownedProductIds purchasing error'),
   usePush: properties('token lastNotification notifications isAuthorized isRegistered error'),
   useBackgroundTasks: properties('runs lastRun'),

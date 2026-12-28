@@ -470,6 +470,15 @@ export const mapReceiver: ReceiverLowering = {
 export const authReceiver = stateFieldsReceiver(AUTH_FIELDS)
 export const geolocationReceiver = stateFieldsReceiver(GEOLOCATION_FIELDS)
 
+/** `clip.text()` and `clip.copied()` are plain properties of both containers. Until here they stay calls, which an effect watches. */
+const clipboardRead = (site: ReceiverSite, ctx: SwiftEmitContext | KotlinEmitContext): string | undefined => {
+  const read = zeroArgMethodOf(site)
+
+  return read === 'text' || read === 'copied' ? `${ctx.ident(site.receiver.name)}.${read}` : undefined
+}
+
+export const clipboardReceiver: ReceiverLowering = { swift: { expr: clipboardRead }, kotlin: { expr: clipboardRead } }
+
 // ---------------------------------------------------------------------------------------------------------------------
 // the implicit connect
 // ---------------------------------------------------------------------------------------------------------------------
@@ -490,7 +499,10 @@ function connectStatements(name: string, auto: AutoConnect): Statement[] {
   const connect = wsCall(name, 'connect')
   if (auto === true) return [connect]
 
-  return [{ kind: 'if', cond: { kind: 'comparison', op: '!=', left: auto, right: { kind: 'literal', value: false }, strict: true }, then: [connect] }]
+  const isOn: ExprIR = { kind: 'comparison', op: '!=', left: auto, right: { kind: 'literal', value: false }, strict: true }
+
+  // oxlint-disable-next-line unicorn/no-thenable -- `then` is what the compiler calls the branch of an `if`
+  return [{ kind: 'if', cond: isOn, then: [connect] }]
 }
 
 /**
@@ -549,6 +561,7 @@ export const containerPlugin = {
     ...bothTypes(MAP_TYPE, mapReceiver),
     [AUTH_TYPE]: authReceiver,
     ...bothTypes(GEOLOCATION_TYPE, geolocationReceiver),
+    ...bothTypes(CLIPBOARD_TYPE, clipboardReceiver),
   },
   prepareEmit: connectOnMount,
 } satisfies Pick<CompilerPlugin, 'calls' | 'destructureCalls' | 'decls' | 'receivers' | 'prepareEmit'>

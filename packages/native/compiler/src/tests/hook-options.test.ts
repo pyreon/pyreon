@@ -55,7 +55,7 @@ const CALLS: Readonly<Record<WithOptions, (options: string) => string>> = {
 const TARGETS = ['swift', 'kotlin'] as const
 type Target = (typeof TARGETS)[number]
 
-const component = (body: string, { props = '', module = '', jsx = '<Text>ok</Text>' } = {}): string => `import { signal, computed } from '@pyreon/reactivity'
+const component = (body: string, { props = '', module = '', jsx = '<Text>ok</Text>' } = {}): string => `import { signal, computed, effect } from '@pyreon/reactivity'
 import { onMount } from '@pyreon/core'
 import { Button, Stack, Text } from '@pyreon/primitives'
 import { useClipboard, useCounter, useDatabase, useFetch, useGeolocation, useKeyboard, useMap, useSecureStorage, useWebSocket } from '@pyreon/hooks'
@@ -134,6 +134,12 @@ describe('where an option gets its value from', () => {
     const body = 'const { copied } = useClipboard({ timeoutMs: props.ms })'
     expect(compile('swift', body, rest).code).toContain('.copied ? "yes" : "no"')
     expect(compile('kotlin', body, rest).code).toContain('.copied) "yes" else "no"')
+  })
+
+  it('an effect that reads the clipboard runs again when it changes', () => {
+    const body = "const clip = useClipboard({ timeoutMs: 500 }); const log = signal(''); effect(() => { log.set(clip.text()) })"
+    expect(lineOf('swift', '.onChange(', body)).toContain('of: String(describing: clip.text))')
+    expect(lineOf('kotlin', 'DisposableEffect(', body)).toBe('DisposableEffect(clip.text) {')
   })
 
   it('an option that is undefined is left out', () => {
