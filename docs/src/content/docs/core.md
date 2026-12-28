@@ -1478,7 +1478,7 @@ The spread is last, so a prop of the caller wins over the same attribute here. A
 
 ### mergeProps
 
-Merges props objects. A later one wins, unless its value is `undefined`, so you can use it for defaults. Reading the result is a plain property read, so write a function in JSX. Declare the props as a `type`; TypeScript does not accept an `interface` here:
+Merges props objects. A later one wins, unless its value is `undefined`, so you can use it for defaults. Reading the result is a plain property read, so write a function in JSX. In the result, a prop with a default is always there:
 
 ```tsx
 import { mergeProps } from '@pyreon/core'

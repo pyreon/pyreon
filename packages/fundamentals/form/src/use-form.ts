@@ -303,7 +303,7 @@ export function orphanSchemaErrorKeys(
  * `@pyreon/store` throws for the identical input (`extractParseFn` in
  * `@pyreon/validation`, whose message this mirrors).
  */
-export function resolveSchemaValidator<TValues extends Record<string, unknown>>(
+export function resolveSchemaValidator<TValues extends object>(
   schemaInput: unknown,
 ): SchemaValidateFn<TValues> | undefined {
   if (schemaInput == null) return undefined
@@ -372,7 +372,7 @@ export function isRealError(err: FieldError): boolean {
  * // h('input', { type: 'checkbox', ...form.register('remember', { type: 'checkbox' }) })
  */
 // oxlint-disable-next-line no-unnecessary-type-arguments
-export function useForm<TValues extends Record<string, unknown> = Record<string, unknown>>(
+export function useForm<TValues extends object = Record<string, unknown>>(
   options: UseFormOptions<TValues>,
 ): FormState<TValues> {
   const opts = options as UseFormOptions<Record<string, unknown>>
@@ -1304,7 +1304,7 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
 
   /** A field is on the page when something was bound to it (`register()`, `errorProps()`, `labelProps()`) or took its `error`. */
   const isOnPage = (name: string): boolean =>
-    _fieldIds.has(name) || ((fields[name] as FieldStateImpl<unknown> | undefined)?._errorTaken ?? false)
+    _fieldIds.has(name) || ((fields as Partial<Record<string, FieldStateImpl<unknown>>>)[name]?._errorTaken ?? false)
 
   /**
    * An error on a field that is not on the page refuses the submit without a word: the user pressed the button, and
@@ -1363,7 +1363,7 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
       // `issues` (from `@pyreon/form/issues`) decides whether what `onSubmit`
       // returned or threw carries field issues; when it does, they are on the
       // fields and the submit failed. Without it the core knows no carriers.
-      const result = await onSubmit(getSubmitValues())
+      const result = await onSubmit(getSubmitValues() as Record<string, unknown>)
       if (issues?.(result, false, startedAt === resets ? form : undefined)) return { threw: false }
       if (submit === submits) isSubmitSuccessful.set(true)
 
