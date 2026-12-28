@@ -1,8 +1,9 @@
 /** Type-only fixture, checked by `tsc --noEmit`: what the two render functions of `Overlay` get. */
 import { Overlay } from '..'
 
-export const dropdown = (
+export const modal = (
   <Overlay
+    type="modal"
     trigger={(t) => (
       <button
         type="button"
@@ -25,7 +26,8 @@ export const dropdown = (
 
 export const wrong = (
   // @ts-expect-error the trigger gets no `aria-controls`
-  <Overlay trigger={(t) => <button type="button" aria-controls={t['aria-controls']} />}>text</Overlay>
+  <Overlay type="modal" trigger={(t) => <button type="button" aria-controls={t['aria-controls']} />}>text</Overlay>
 )
+
 // @ts-expect-error the content gets no `aria-expanded`
-export const wrongContent = <Overlay trigger="Open">{(c) => <div aria-expanded={c['aria-expanded']} />}</Overlay>
+export const wrongContent = <Overlay type="modal" trigger="Open">{(c) => <div aria-expanded={c['aria-expanded']} />}</Overlay>
