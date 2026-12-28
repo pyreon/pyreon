@@ -1146,7 +1146,7 @@ plugins: [
 function validateEnv<T>(schema: T, env?: ProcessEnv): ValidatedEnv<T> // server-only
 ```
 
-Env-variable validation with type coercion. Schema accepts primitives (`String`, `Number`, `Boolean`) for default coercion + `schema()` for custom parsers. `publicEnv()` returns a client-safe subset (no secrets). Catches missing-required-env errors at startup instead of mid-request runtime crashes.
+Env-variable validation with type coercion. Schema accepts primitives (`String`, `Number`, `Boolean`) for default coercion + `schema()` for custom parsers. `publicEnv()` returns a client-safe subset (no secrets). Catches missing-required-env errors at startup instead of mid-request runtime crashes. On your machine `process.env` has the app's `.env` files too (`zero dev`, `zero build`, `zero preview`; a variable of the shell wins); a deployed server has what its host sets.
 
 **Example**
 

@@ -45,15 +45,16 @@ export async function fillFromEnvFiles(
   bun = process.versions.bun !== undefined,
 ): Promise<void> {
   if (folder === false) return
+  const { env } = process
   const { loadEnv } = await import('vite')
   const fromFiles = (shared[FROM_FILES] ??= new Map())
   const earlier = fromFiles.get(folder) ?? (bun ? readByBun(mode, folder, loadEnv) : [])
   for (const [key, value] of earlier) {
     // Vite has settled `NODE_ENV` before any plugin runs.
-    if (key !== 'NODE_ENV' && process.env[key] === value) delete process.env[key]
+    if (key !== 'NODE_ENV' && env[key] === value) delete env[key]
   }
-  const own = Object.entries(loadEnv(mode, folder, '')).filter(([key]) => process.env[key] === undefined)
-  for (const [key, value] of own) process.env[key] = value
+  const own = Object.entries(loadEnv(mode, folder, '')).filter(([key]) => env[key] === undefined)
+  for (const [key, value] of own) env[key] = value
   fromFiles.set(folder, own)
 }
 
