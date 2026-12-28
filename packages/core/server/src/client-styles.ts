@@ -34,28 +34,41 @@ export function pageStylesheets(styles: ClientStyles | undefined, router: Router
 
 const inAttribute = (value: string): string => value.replaceAll('&', '&amp;').replaceAll('"', '&quot;')
 
-/** One link per stylesheet, written as Vite writes its own: its loader finds the link by the address and does not ask for the file again. */
-export function stylesheetLinks(hrefs: readonly string[], nonce?: string): string {
-  const own = nonce ? ` nonce="${inAttribute(nonce)}"` : ''
+/** Written as Vite writes its own: its loader finds the link by the address and does not ask for the file again. */
+const link = (href: string, nonce: string | undefined, more = ''): string =>
+  `<link rel="stylesheet" crossorigin href="${inAttribute(href)}"${nonce ? ` nonce="${inAttribute(nonce)}"` : ''}${more}>`
 
-  return hrefs.map((href) => `<link rel="stylesheet" crossorigin href="${inAttribute(href)}"${own}>\n`).join('')
+/** One link per stylesheet. */
+export function stylesheetLinks(hrefs: readonly string[], nonce?: string): string {
+  return hrefs.map((href) => `${link(href, nonce)}\n`).join('')
 }
 
 export interface StreamedLinks {
   /** Takes the names of the islands as they render. */
   shown: Set<string>
   inHead: () => string
+  /** What stands in front of an island that renders after the head went out. */
   late: () => string
 }
 
-/** Adds links to the `<head>`, then takes itself and the `<noscript>` before it out: they stand in the element that the app starts on. */
+/** Marks a link that is there only until its stylesheet has loaded. */
+const LATE = ' data-pyreon-late'
+
+/** Puts links into the `<head>`, where they stay when the app starts on the elements around this script. */
 const ADD_TO_HEAD =
   'function(a,n){var d=document,c=d.currentScript;a.forEach(function(h){var l=d.createElement("link");l.rel="stylesheet";l.crossOrigin="";'
-  + 'if(n)l.nonce=n;l.href=h;d.head.appendChild(l)});c.previousSibling.remove();c.remove()}'
+  + 'if(n)l.nonce=n;l.href=h;d.head.appendChild(l)});c.remove()}'
+
+/** The document is then as if none of it was ever there. */
+const TAKE_OUT = 'document.querySelectorAll("[data-pyreon-late]").forEach(function(l){l.remove()});document.currentScript.remove()'
 
 /**
  * The links of a page that streams: those known when its head goes out, then those of the islands that render later.
  * Each stylesheet is given once. `nonceAttr` is what an inline script of the page needs.
+ *
+ * A late link stands in front of what it styles. The parser waits at the script behind it until the stylesheet has
+ * loaded or failed, as it does for one in the `<head>`, so the island is never on the screen without its styles.
+ * Without scripts the link stays where it is.
  */
 export function streamedLinks(styles: ClientStyles | undefined, router: Router, nonceAttr: string): StreamedLinks {
   const shown = new Set<string>()
@@ -74,8 +87,9 @@ export function streamedLinks(styles: ClientStyles | undefined, router: Router, 
       const hrefs = fresh()
       if (hrefs.length === 0) return ''
       const args = escapeJsonForScript(JSON.stringify([hrefs, styles?.nonce]).slice(1, -1))
+      const links = hrefs.map((href) => link(href, styles?.nonce, LATE)).join('')
 
-      return `<noscript>${stylesheetLinks(hrefs, styles?.nonce)}</noscript><script${nonceAttr}>(${ADD_TO_HEAD})(${args})</script>`
+      return `<script${nonceAttr}>(${ADD_TO_HEAD})(${args})</script>${links}<script${nonceAttr}>${TAKE_OUT}</script>`
     },
   }
 }

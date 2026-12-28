@@ -90,10 +90,10 @@ describe.each<[name: string, zero: ZeroConfig]>([
       expect(new Set(styles.slice(0, 4)), path).toEqual(new Set(['entry', 'shell', 'team', 'missing']))
       expect(styles.slice(4, 4 + own.length), path).toEqual(own)
       expect(styles.slice(4 + own.length).sort(), path).toEqual([...islands].sort())
-      // A stream sends its head before the last islands render: their links follow, for browsers without scripts as well.
-      const head = html.replace(/<noscript>(?:<link rel="stylesheet"[^>]*>\n)+<\/noscript><script>/g, '').split('</head>')
-      expect(head[1], path).not.toContain('<link rel="stylesheet"')
-      if (zero.ssr?.mode !== 'stream') expect(html, path).not.toContain('<noscript>')
+      // A stream sends its head before the last islands render: their links stand in front of them.
+      const late = html.slice(html.indexOf('</head>')).match(/<link rel="stylesheet"[^>]*>/g) ?? []
+      if (zero.ssr?.mode === 'stream') expect(late.every((link) => link.includes(' data-pyreon-late')), path).toBe(true)
+      else expect(late, path).toEqual([])
     }
     // The pages' images and the files that their stylesheets name are there as well.
     const [picture] = /\/assets\/picture-[\w-]+\.svg/.exec(await page('/')) ?? []

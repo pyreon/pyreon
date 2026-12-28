@@ -5,10 +5,8 @@ import { waitForHydration } from './hydration-barrier'
 // Every rule of the fixture sets another `order`, so one computed value says
 // which stylesheet reached an element.
 
-const SITES = [
-  { name: 'static files', root: 'http://localhost:5240' },
-  { name: 'a streaming server below a base path', root: 'http://localhost:5241/app' },
-]
+const STREAM = { name: 'a streaming server below a base path', root: 'http://localhost:5241/app' }
+const SITES = [{ name: 'static files', root: 'http://localhost:5240' }, STREAM]
 
 /** No page starts the app here, only its islands run. */
 const ISLANDS_ONLY = { name: 'every page islands-only', root: 'http://localhost:5242' }
@@ -63,13 +61,16 @@ function askedStyles(page: Page): string[] {
 test.describe('without JavaScript', () => {
   test.use({ javaScriptEnabled: false })
 
-  for (const { name, root } of [...SITES, ISLANDS_ONLY]) {
+  for (const site of [...SITES, ISLANDS_ONLY]) {
+    const { name, root } = site
     test(`${name}: each page has the styles of its layouts, its own and those of its islands`, async ({ page }) => {
       for (const [path, element, order] of PAGES) {
         await page.goto(`${root}${path}`)
         expect(await orderOf(page, element), path).toBe(order)
         expect(await orderOf(page, '.shell'), path).toBe('2')
-        for (const [island, styled] of [...(ISLANDS[path] ?? []), FOOTER]) expect(await orderOf(page, island), path).toBe(styled)
+        // The islands of `/article` stand in a `<Suspense>`: a stream puts them into the page with a script.
+        const islands = site === STREAM && path === '/article' ? [] : (ISLANDS[path] ?? [])
+        for (const [island, styled] of [...islands, FOOTER]) expect(await orderOf(page, island), path).toBe(styled)
       }
       await page.goto(`${root}/`)
       expect(await orderOf(page, '.card')).toBe('10')
@@ -135,3 +136,46 @@ for (const { name, root } of SITES) {
     })
   })
 }
+
+test.describe('an island that a stream sends after its head', () => {
+  /** Notes every `order` that `element` has on the screen, frame by frame. */
+  async function watchOrder(page: Page, element: string): Promise<() => Promise<string[]>> {
+    await page.addInitScript((selector) => {
+      const seen: string[] = []
+      Object.assign(window, { seen })
+      const look = (): void => {
+        const found = document.querySelector(selector)
+        if (found) seen.push(getComputedStyle(found).order)
+        requestAnimationFrame(look)
+      }
+      requestAnimationFrame(look)
+    }, element)
+
+    return async () => [...new Set(await page.evaluate(() => (window as unknown as { seen: string[] }).seen))]
+  }
+
+  const LATE: [what: string, path: string, element: string, file: RegExp, order: string][] = [
+    ['in the page', '/live', '.footer', /\/Footer-[^/]*\.css$/, '12'],
+    ['in a <Suspense>', '/article', '.panel', /\/Panel-[^/]*\.css$/, '11'],
+  ]
+
+  for (const [what, path, element, file, order] of LATE) {
+    test(`${what}: it is never on the screen without its styles`, async ({ page }) => {
+      const orders = await watchOrder(page, element)
+      await page.route(file, async (route) => {
+        await new Promise((done) => setTimeout(done, 300))
+        await route.continue()
+      })
+      await page.goto(`${STREAM.root}${path}`)
+      await expect(page.locator(element)).toBeVisible()
+      await expect.poll(orders).toEqual([order])
+    })
+
+    test(`${what}: it is there also when its stylesheet fails`, async ({ page }) => {
+      await page.route(file, (route) => route.abort())
+      await page.goto(`${STREAM.root}${path}`)
+      await expect(page.locator(element)).toBeVisible()
+      expect(await page.locator('[data-pyreon-late]').count()).toBe(0)
+    })
+  }
+})

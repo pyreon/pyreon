@@ -83,6 +83,7 @@ import { styleText } from './style-text'
 // aid, not a load-bearing identity check. A server refuses a second copy
 // whatever `PYREON_SINGLE_INSTANCE` says (see `_registerServerCopy`).
 _registerServerCopy(__pkgName, __pkgVersion, import.meta.url)
+
 // What other packages set for the renderer stays with the server that runs.
 for (const name of [
   '__PYREON_HTTP_REQUESTS__',
@@ -414,6 +415,8 @@ interface StreamCtx {
   trees: OpenTree[]
   /** Write `RenderToStreamOptions.interleave()` here, at the top level of the output. */
   interleave: (last?: boolean) => void
+  /** Write `RenderToStreamOptions.beforePart()` here. */
+  beforePart: () => void
   /** `RenderToStreamOptions.onFlowControl`. */
   onFlowControl: ((thrown: unknown) => void) | undefined
   /** Whether the swap helper (`__NS`) was written: once, ahead of the first script that calls it. */
@@ -440,6 +443,14 @@ function flushStream(): void {
     tree.node = undefined
   }
   ctx.wait()
+}
+
+/**
+ * Behind a wait of the shell, in front of what it waited for (`RenderToStreamOptions.beforePart`). A wait in a late
+ * Suspense boundary has it in front of the swap.
+ */
+function writeBeforePart(): void {
+  if (_requests.renderer()?.inBoundary !== true) _streamCtxAls.getStore()?.beforePart()
 }
 
 const _streamCtxAls = new AsyncLocalStorage<StreamCtx>()
@@ -811,7 +822,9 @@ _setRequestOwnerReader(
     enter: (place, fn) => inRequest(place && (place.home.views?.get(place) ?? place.home.req), fn),
   }),
 )
+
 setActiveScopeReader(() => _requests.renderer()?.scope)
+
 // `@pyreon/core` installs the browser's pair. A render has no context owner, so
 // here a computed gets the one a browser would have at its place.
 setSnapshotCapture({
@@ -1919,6 +1932,19 @@ export interface RenderToStreamOptions {
    */
   interleave?: (last: boolean) => string
   /**
+   * Called before the content of each part that the stream had to wait for,
+   * once the prefix went out: an awaited component of the shell, and the swap
+   * of a resolved Suspense boundary. A non-empty return is written in front of
+   * it, so the browser reads it first. `@pyreon/server` uses it for the
+   * stylesheets that the part needs. The place can be anywhere in the shell:
+   * what is written must take itself out of the document again, because the
+   * app starts on the elements around it. A throwing `beforePart` is logged
+   * and skipped.
+   *
+   * Added in 0.62.
+   */
+  beforePart?: () => string
+  /**
    * Called with each `redirect()` or `notFound()` a component threw that the
    * stream contained: the component was left out in place, or a late Suspense
    * boundary kept its fallback. Once the response has started the stream can
@@ -1998,10 +2024,11 @@ interface StreamOutput {
   /** `end`: nothing comes behind it, so the first half of a character goes out too. */
   flush: (end?: boolean) => void
   interleave: (last?: boolean) => void
+  beforePart: () => void
   enqueue: (chunk: string) => void
 }
 
-/** The batched output of one `renderToStream`: the shell hold, the flush points, `interleave`. */
+/** The batched output of one `renderToStream`: the shell hold, the flush points, `interleave` and `beforePart`. */
 function createStreamOutput(
   write: ChunkWriter,
   signal: AbortSignal,
@@ -2033,11 +2060,15 @@ function createStreamOutput(
     pendingOut = ''
     if (!signal.aborted) pendingOut = write(out, end)
   }
-  const interleaveHook = options.interleave
+  const { interleave: interleaveHook, beforePart: beforePartHook } = options
   const interleave = (last = false): void => {
     if (shellHeld || interleaveHook === undefined || signal.aborted) return
     const out = callStreamHook(() => interleaveHook(last), 'interleave')
     if (out !== '') pendingOut += out
+  }
+  const beforePart = (): void => {
+    if (shellHeld || beforePartHook === undefined || signal.aborted) return
+    pendingOut += callStreamHook(beforePartHook, 'beforePart')
   }
   const enqueue = (chunk: string): void => {
     if (signal.aborted) return // stop appending after abort
@@ -2045,7 +2076,7 @@ function createStreamOutput(
     if (pendingOut.length >= STREAM_FLUSH_BYTES) flush()
   }
 
-  return { releaseShell, hasOutput, flush, interleave, enqueue }
+  return { releaseShell, hasOutput, flush, interleave, beforePart, enqueue }
 }
 
 /**
@@ -2071,7 +2102,7 @@ export function renderToStream(
 
   return new ReadableStream<Uint8Array<ArrayBuffer>>({
     start(controller) {
-      const { releaseShell, hasOutput, flush, interleave, enqueue } = createStreamOutput(chunkWriter(controller, options), signal, options)
+      const { releaseShell, hasOutput, flush, interleave, beforePart, enqueue } = createStreamOutput(chunkWriter(controller, options), signal, options)
       let bid = 0
       const held: HeldBoundary[] = []
       // Not in the resolution of a late Suspense boundary.
@@ -2099,6 +2130,7 @@ export function renderToStream(
         held,
         trees: [],
         interleave,
+        beforePart,
         onFlowControl: options.onFlowControl,
         swapHelperWritten: false,
         lateSwaps: [],
@@ -2392,6 +2424,7 @@ async function streamComponentNode(
       asyncOpen = true
       flushStream()
       const resolved = await output
+      writeBeforePart()
       tree = openTree(resolved)
       if (resolved !== null) await streamNode(resolved, enqueue)
       enqueue('<!--$pae-->')
@@ -2657,6 +2690,7 @@ async function streamNode(
     // A real wait: a flush point of the shell (`shellPrefix`).
     flushStream()
     const value = await (node as PromiseLike<VNodeChild>)
+    writeBeforePart()
     await streamTree(value, enqueue, at)
 
     return
@@ -3472,6 +3506,7 @@ async function streamSuspenseBoundary(vnode: VNode, enqueue: (s: string) => void
         // The styles this boundary used, BEFORE its content: `__NS` moves them
         // into the `<head>` and then swaps the content in, so it never shows
         // without them. Without a range of its own: that one is in the document.
+        ctx.beforePart()
         mainEnqueue(takeStreamStyles(id, nonceAttr))
         mainEnqueue(`<template id="pyreon-t-${id}">${templateContent(inRoot(root, html))}</template>`)
         mainEnqueue(`<script${nonceAttr}>__NS("pyreon-s-${id}","pyreon-t-${id}"${root === '' ? '' : ',1'})</script>`)

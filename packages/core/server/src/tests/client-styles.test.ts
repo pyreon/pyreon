@@ -51,6 +51,7 @@ const routes = [
       { path: 'plain', ...page('/src/plain.tsx', text('plain')) },
       { path: 'counts', ...page('/src/about.tsx', () => h('main', null, h(Outer, null), h(Outer, null), h(Bare, null))) },
       { path: 'waits', ...page('/src/plain.tsx', () => h('main', null, h(Suspense, { fallback: 'wait' }, h(Later, null)))) },
+      { path: 'slow', ...page('/src/plain.tsx', () => h('main', null, h(Later, null))) },
       { path: 'islands', ...page('/src/islands.tsx', text('islands'), { meta: { hydrate: 'islands' } as never }) },
       { path: 'fails', ...page('/src/about.tsx', throws, { errorComponent: errorPage }) },
       { path: 'no-data', ...page('/src/about.tsx', text('about'), { errorComponent: errorPage, loader: () => Promise.reject(new Error('no data')) }) },
@@ -120,8 +121,6 @@ describe.each(['string', 'stream'] as const)('a page links the stylesheets of wh
     ['a page without styles', '/plain', 200, []],
     ['a page inside two layouts', '/shop/cart', 200, ['shop', 'cart']],
     ['a page that hydrates only its islands', '/islands', 200, ['islands']],
-    ['a page with islands, one inside another', '/counts', 200, ['card', 'about', 'outer', 'inner']],
-    ['a page with an island that has to wait', '/waits', 200, ['still']],
     ['the not-found page of an address without a route', '/nope', 404, []],
     ['the not-found page of a loader', '/gone', 404, []],
     ['the error page of a page that threw', '/fails', 500, []],
@@ -189,40 +188,64 @@ describe.each(['string', 'stream'] as const)('a page links the stylesheets of wh
 })
 
 describe('the islands that render after the head of a stream went out', () => {
-  const SCRIPT = /<noscript>((?:<link[^>]*>\n)+)<\/noscript><script([^>]*)>(.*?)<\/script>/g
+  const LATE = /<script([^>]*)>(\(function[^<]*)<\/script>((?:<link[^>]* data-pyreon-late>)+)<script([^>]*)>[^<]*<\/script>/g
+  const lateIn = (html: string) =>
+    [...html.matchAll(LATE)].map(([all, nonce, code, links, nonceBehind]) => ({
+      nonce,
+      nonceBehind,
+      code: code!,
+      links: links!,
+      styles: [...links!.matchAll(/\/assets\/([\w-]+)\.css/g)].map((m) => m[1]),
+      behind: html.slice(html.indexOf(all) + all.length),
+    }))
 
   it.each([
-    ['inside another island', '/counts', ['outer'], ['inner']],
-    ['in a part that waits', '/waits', [], ['still']],
-  ])('%s: a script puts their links into the head, and a browser without scripts reads them in place', async (_what, path, inHead, late) => {
+    ['inside another island', '/counts', ['outer'], ['inner'], '<pyreon-island data-component="Inner"'],
+    ['in a part that waits', '/waits', [], ['still'], '<template id="pyreon-t-0">'],
+    ['behind a component that waits', '/slow', [], ['still'], '<pyreon-island data-component="Still"'],
+  ])('%s: its links stand in front of it', async (_what, path, inHead, late, part) => {
     const { html } = await get(path, { mode: 'stream' })
     const head = html.slice(0, html.indexOf('</head>'))
-    const [found, ...others] = [...html.matchAll(SCRIPT)]
+    const [found, ...others] = lateIn(html)
 
     expect(namesIn(head)).toEqual(expect.arrayContaining(['entry', ...LAYOUT, ...inHead]))
-    expect(namesIn(html.slice(head.length))).toEqual(late)
+    expect(namesIn(html)).toEqual(namesIn(head))
+    expect(found!.styles).toEqual(late)
+    expect(found!.behind.startsWith(part)).toBe(true)
     expect(others).toEqual([])
-    expect(namesIn(found![1]!)).toEqual(late)
   })
 
   it('nothing is written when the head had them all', async () => {
     const { html } = await get('/about', { mode: 'stream' })
 
-    expect(html).not.toContain('<noscript>')
+    expect(lateIn(html)).toEqual([])
+    expect(html).not.toContain('data-pyreon-late')
   })
 
-  it('the script and the links have the nonces of the page', async () => {
+  it('the scripts and the links have the nonces of the page', async () => {
     const { html } = await get('/waits', {
       mode: 'stream',
       clientStyles: { ...STYLES, nonce: 'BUILD' },
       middleware: [(ctx) => void (ctx.locals.cspNonce = 'REQUEST')],
     })
-    const [[, links, attrs, code]] = [...html.matchAll(SCRIPT)] as unknown as [[string, string, string, string]]
+    const [late] = lateIn(html)
 
-    expect(links).toBe('<link rel="stylesheet" crossorigin href="/assets/still.css" nonce="BUILD">\n')
-    expect(attrs).toBe(' nonce="REQUEST"')
-    expect(code).toContain('(["/assets/still.css"],"BUILD")')
+    expect(late!.links).toBe('<link rel="stylesheet" crossorigin href="/assets/still.css" nonce="BUILD" data-pyreon-late>')
+    expect([late!.nonce, late!.nonceBehind]).toEqual([' nonce="REQUEST"', ' nonce="REQUEST"'])
+    expect(late!.code).toContain('(["/assets/still.css"],"BUILD")')
   })
+
+  it('an address cannot end the script or the attribute', async () => {
+    const { html } = await get('/waits', { mode: 'stream', clientStyles: { islands: { Still: ['/a"b</script>.css'] } } })
+
+    expect(html).toContain(String.raw`(["/a\"b\u003C/script>.css"],null)</script>`)
+    expect(html).toContain('<link rel="stylesheet" crossorigin href="/a&quot;b</script>.css" data-pyreon-late>')
+  })
+})
+
+it('a page that is sent as one string has the links of all its islands in the head', async () => {
+  expect((await get('/counts')).styles).toEqual(['entry', ...LAYOUT, 'card', 'about', 'outer', 'inner'])
+  expect((await get('/waits')).styles).toEqual(['entry', ...LAYOUT, 'still'])
 })
 
 describe('renderPage', () => {

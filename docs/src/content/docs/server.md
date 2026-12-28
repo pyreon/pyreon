@@ -216,7 +216,7 @@ createHandler({
 })
 ```
 
-The addresses are ready for a link, base and host included. An error page or a not-found page links the stylesheets of what is shown, not of the page that was asked for. In streaming mode, an island that renders after the first part went out brings its link with it: an inline script puts it into the `<head>`. `nonce` is for a client build with Vite's `html.cspNonce`. `@pyreon/zero` fills all of it from the manifest of the client build.
+The addresses are ready for a link, base and host included. An error page or a not-found page links the stylesheets of what is shown, not of the page that was asked for. In streaming mode, the link of an island that renders after the first part went out stands in front of the island, or in front of the content of its `<Suspense>`. The browser waits for the stylesheet there, as it does for one in the `<head>`, and an inline script then leaves the link in the `<head>` only. `nonce` is for a client build with Vite's `html.cspNonce`. `@pyreon/zero` fills all of it from the manifest of the client build.
 
 ### Streaming mode
 

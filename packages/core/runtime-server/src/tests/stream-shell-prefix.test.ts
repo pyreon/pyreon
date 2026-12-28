@@ -1,5 +1,5 @@
 /**
- * #5013 review — `renderToStream({ shellPrefix, interleave })`.
+ * #5013 review — `renderToStream({ shellPrefix, interleave, beforePart })`.
  *
  * The first design held EVERY flush until the whole shell had rendered, so a
  * shell that awaited (an async component outside Suspense) sent nothing,
@@ -11,7 +11,7 @@
  * children is not a flush point of the shell. Chunk boundaries are observed
  * with controlled promises, never timers.
  */
-import { type ComponentFn, h, Suspense } from '@pyreon/core'
+import { type ComponentFn, ErrorBoundary, For, h, Suspense } from '@pyreon/core'
 import { vi } from 'vitest'
 import { renderToStream } from '../index'
 
@@ -182,5 +182,72 @@ describe('renderToStream interleave', () => {
     }
     const app = () => h('main', null, h('p', null, 'a'), h('p', null, 'b'))
     expect(await read(renderToStream(app()))).toEqual(await read(renderToStream(app(), { interleave: () => '' })))
+  })
+})
+
+describe('renderToStream beforePart', () => {
+  const Late = (async (props: { text: string }) => {
+    await new Promise((done) => setImmediate(done))
+
+    return h('p', null, props.text)
+  }) as unknown as ComponentFn<{ text: string }>
+
+  /** The whole stream, with `[1]`, `[2]`, … where the hook was called. */
+  async function read(root: ReturnType<typeof h>, options: Parameters<typeof renderToStream>[1] = {}): Promise<string> {
+    let n = 0
+    let html = ''
+    for await (const chunk of renderToStream(root, { beforePart: () => `[${++n}]`, ...options }).pipeThrough(new TextDecoderStream())) html += chunk
+
+    return html
+  }
+
+  it('is written in front of each awaited component of the shell', async () => {
+    const html = await read(h('main', null, h('b', null, 'top'), h(Late, { text: 'one' }), h(Late, { text: 'two' })))
+
+    expect(html).toBe('<main><b>top</b><!--$pas-->[1]<p>one</p><!--$pae--><!--$pas-->[2]<p>two</p><!--$pae--></main>')
+  })
+
+  it('is written in front of a promise that is a child', async () => {
+    expect(await read(h('main', null, Promise.resolve(h('p', null, 'one')) as never))).toContain('[1]<p>one</p>')
+  })
+
+  it('is written in front of the rows of a list that waited', async () => {
+    const html = await read(h('ul', null, h(For, { each: ['one', 'two'], by: (text: string) => text, children: (text: string) => h(Late, { text }) })))
+
+    expect(html.indexOf('[1]')).toBeGreaterThan(0)
+    expect(html.indexOf('[1]')).toBeLessThan(html.indexOf('<p>one</p>'))
+    expect(html.indexOf('[2]')).toBeLessThan(html.indexOf('<p>two</p>'))
+  })
+
+  it('is written in front of a boundary that catches errors, whose child waited', async () => {
+    const html = await read(h('main', null, h(ErrorBoundary, { fallback: () => 'failed' }, h(Late, { text: 'one' }))))
+
+    expect(html).toMatch(/\[1\]<p>one<\/p>/)
+  })
+
+  it('is written in front of the swap of a `<Suspense>`, once, and not for the waits inside it', async () => {
+    const html = await read(h('main', null, h(Suspense, { fallback: 'wait' }, h('div', null, h(Late, { text: 'one' }), h(Late, { text: 'two' })))))
+
+    expect(html).toContain('[1]<template id="pyreon-t-0">')
+    expect(html).not.toContain('[2]')
+  })
+
+  it('waits for the prefix', async () => {
+    const html = await read(h(Late, { text: 'one' }), { shellPrefix: () => '<head/>' })
+
+    expect(html).toBe('<head/><!--$pas-->[1]<p>one</p><!--$pae-->')
+  })
+
+  it('a hook that throws is logged and skipped', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const html = await read(h(Late, { text: 'one' }), {
+      beforePart: () => {
+        throw new Error('no')
+      },
+    })
+
+    expect(html).toBe('<!--$pas--><p>one</p><!--$pae-->')
+    expect(String(error.mock.calls[0]![0])).toContain('options.beforePart threw')
+    error.mockRestore()
   })
 })

@@ -551,7 +551,7 @@ Since 0.62 a built page links what its layouts and the page itself import, with 
 - **Order.** The client entry, the layouts, the page, its islands. What a file imports comes before its own rules. A click in the app adds the stylesheets of the next page in the same order.
 - **Once.** The app in the browser finds the links of the HTML: it asks for no file twice, and the links stay when the page changes.
 - **Layouts.** The layouts, the error pages and the not-found page load with the list of routes, so their styles are one file, on every page.
-- **Islands.** A page links the stylesheets of the islands that are in its HTML, also of one with `hydrate: 'never'`, and of no others that its code only imports. In a stream, an island that renders after the head went out brings its link with it.
+- **Islands.** A page links the stylesheets of the islands that are in its HTML, also of one with `hydrate: 'never'`, and of no others that its code only imports. In a stream, the link of an island that renders after the head went out stands in front of the island, and the browser shows the island when its stylesheet has loaded.
 - **`lazy()` components.** A stylesheet that only a `lazy()` component imports comes with the script of that component. A page with `hydrate = 'islands'` loads no such script, so its HTML links these as well.
 - **Hints.** `ssg: { earlyHints: true }` names the stylesheets of a page as well.
 
