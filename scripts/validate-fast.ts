@@ -213,6 +213,8 @@ const GATES: Gate[] = [
   // entry crashes a clean install on load (the @pyreon/ambient / @pyreon/core failure). Reads lib/, like check-bundle-budgets.
   { name: 'check-app-components', cmd: 'bun scripts/check-app-components.ts' },
   { name: 'check-declared-imports', cmd: 'bun scripts/check-declared-imports.ts' },
+  // The compiler knows the components of our packages that are a form field by name.
+  { name: 'check-field-components', cmd: 'bun scripts/check-field-components.ts' },
   { name: 'check-declarations', cmd: 'bun scripts/check-declarations.ts' },
   { name: 'check-esm-only', cmd: 'bun scripts/check-esm-only.ts' },
   // `pending`, `error`, `by`, `dispose`, `…Ms`: what one package calls a thing, all of them do.

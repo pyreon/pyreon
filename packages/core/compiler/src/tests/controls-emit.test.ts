@@ -27,6 +27,9 @@ try {
 
 const CALL = /^import \{ (\w+) as _\$\1 \} from "@pyreon\/runtime-dom";\n_\$\1\(\);\n/gm
 
+/** Of any field; see `visitor-changes-emit.test.ts`. */
+const FOR_ANY_FIELD = 'trackVisitorChanges'
+
 /** The functions the module `source` calls, after both backends agreed on its code. */
 function hooks(source: string): string[] {
   const { code } = transformJSX_JS(source, 'a.tsx')
@@ -37,7 +40,7 @@ function hooks(source: string): string[] {
     expect(server).not.toContain('_$track')
   }
 
-  return [...code.matchAll(CALL)].map((m) => m[1]!)
+  return [...code.matchAll(CALL)].map((m) => m[1]!).filter((name) => name !== FOR_ANY_FIELD)
 }
 
 const OPTIONS = ['trackSelectOptions']
