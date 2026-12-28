@@ -1,6 +1,6 @@
 import { onMount } from '@pyreon/core'
 import { isClient, signal } from '@pyreon/reactivity'
-import { _lasting } from '@pyreon/reactivity/internal'
+import { _browserSignal, _lasting } from '@pyreon/reactivity/internal'
 
 export interface WindowSize {
   width: number
@@ -21,10 +21,11 @@ export function useWindowResize({ debounceMs = 200 }: UseWindowResizeOptions = {
 }
 
 function makeWindowResize(debounceMs: () => number): () => WindowSize {
-  const size = signal<WindowSize>({
-    width: isClient ? window.innerWidth : 0,
-    height: isClient ? window.innerHeight : 0,
-  })
+  const onServer: WindowSize = { width: 0, height: 0 }
+  const size = _browserSignal(
+    signal(isClient ? { width: window.innerWidth, height: window.innerHeight } : onServer),
+    onServer,
+  )
 
   // Define listener inside `onMount` so the `window` reference is
   // co-located with its registration (both run only in the browser).
@@ -32,11 +33,19 @@ function makeWindowResize(debounceMs: () => number): () => WindowSize {
   // and keeps `onResize` in closure for `removeEventListener`.
   onMount(() => {
     let timer: ReturnType<typeof setTimeout> | undefined
+    const update = () => {
+      const { width, height } = size.peek()
+      if (width !== window.innerWidth || height !== window.innerHeight) {
+        size.set({ width: window.innerWidth, height: window.innerHeight })
+      }
+    }
+    // Sync once in case the window was resized between setup and mount.
+    update()
     const onResize = () => {
       if (timer !== undefined) clearTimeout(timer)
       timer = setTimeout(() => {
         timer = undefined
-        size.set({ width: window.innerWidth, height: window.innerHeight })
+        update()
       }, debounceMs())
     }
     window.addEventListener('resize', onResize)

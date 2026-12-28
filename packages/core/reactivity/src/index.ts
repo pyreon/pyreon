@@ -11,7 +11,8 @@ registerSingleton(__pkgName, __pkgVersion, import.meta.url)
 
 export { batch, nextTick } from './batch'
 export { Cell, cell } from './cell'
-export { type Computed, type ComputedOptions, computed } from './computed'
+// `_propConst` is compiler ABI, like `_bind` below.
+export { _propConst, type Computed, type ComputedOptions, computed } from './computed'
 export { createSelector } from './createSelector'
 export { defineCrossModuleState } from './cross-module-state'
 export { isClient, isServer } from './environment'
@@ -66,7 +67,7 @@ export type {
 } from './type-helpers'
 export { clearReactiveTrace, getReactiveTrace } from './reactive-trace'
 // `_bind` is compiler ABI (emitted by `@pyreon/compiler`), so it stays here.
-// Every other `_` helper is on `@pyreon/reactivity/internal`.
+// Every `_` helper that the compiler does not emit is on `@pyreon/reactivity/internal`.
 export {
   _bind,
   type CleanupFrameToken,

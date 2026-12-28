@@ -1,6 +1,6 @@
 {
   "name": "@pyreon/query",
-  "version": "0.60.1",
+  "version": "0.61.1",
   "description": "Pyreon adapter for TanStack Query",
   "license": "MIT",
   "homepage": "https://github.com/pyreon/pyreon/tree/main/packages/fundamentals/query#readme",
@@ -133,13 +133,11 @@
       "kotlin": "native/kotlin",
       "kotlinServices": {
         "PyreonQuery": [
-          "PyreonQuery.kt"
+          "PyreonQuery.kt",
+          "PyreonInfiniteQuery.kt"
         ],
         "PyreonMutation": [
           "PyreonMutation.kt"
-        ],
-        "PyreonInfiniteQuery": [
-          "PyreonInfiniteQuery.kt"
         ]
       },
       "plugin": "./lib/native-plugin.js",

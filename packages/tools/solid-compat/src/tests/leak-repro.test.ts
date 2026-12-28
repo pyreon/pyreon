@@ -12,6 +12,8 @@
  *    store's lifetime. Dynamic key spaces (dictionaries, pagination,
  *    log streams) leaked one signal per key ever accessed.
  */
+import { setFlagsFromString } from 'node:v8'
+import { runInNewContext } from 'node:vm'
 import { describe, expect, it } from 'vitest'
 import { createResource, createStore } from '../index'
 import { _STORE_SIGNAL_CACHE } from '../internal'
@@ -103,45 +105,24 @@ describe('createResource — stale-resolution race (#730 Class F shape)', () => 
 })
 
 describe('createStore — subscriber-aware signal eviction (#733 Class C shape)', () => {
-  it('REGRESSION: signal map shrinks after subscriber-less reads beyond sweep threshold', () => {
-    // Build a store with a large enough surface for the sweep to fire.
-    const items: Record<string, number> = {}
-    for (let i = 0; i < 500; i++) items[`k${i}`] = i
+  it('REGRESSION: the signals of an object do not pile up when nobody follows them any more', async () => {
+    const { effect } = await import('@pyreon/reactivity')
+    const [store] = createStore({ items: Object.fromEntries(Array.from({ length: 500 }, (_, i) => [`k${i}`, i])) })
+    const { items } = store
+    const signals = () => (items as unknown as Record<symbol, Map<string, unknown>>)[_STORE_SIGNAL_CACHE] as Map<string, unknown>
 
-    const [store, setStore] = createStore({ items })
+    // A read that nothing follows needs no signal at all.
+    for (const key of Object.keys(items)) expect(items[key]).toBeTypeOf('number')
+    expect(signals().size).toBe(0)
 
-    // Read 500 distinct paths WITHOUT subscribing — no effect tracks
-    // these, so they should all be eligible for eviction.
-    for (let i = 0; i < 500; i++) {
-      // eslint-disable-next-line @typescript-eslint/no-unused-expressions
-      ;(store.items as Record<string, number>)[`k${i}`]
+    // Each key is followed for a moment, as by a row that comes and goes.
+    let most = 0
+    for (const key of Object.keys(items)) {
+      const follower = effect(() => void items[key])
+      most = Math.max(most, signals().size)
+      follower.dispose()
     }
-
-    // Reach into the internal Map via the @internal debug symbol.
-    const cache
-      = (store as unknown as Record<symbol, Map<string, unknown> | undefined>)[_STORE_SIGNAL_CACHE]
-    if (!cache) throw new Error('store should expose _STORE_SIGNAL_CACHE')
-    const beforeSweepSize = cache.size
-
-    // The proxy walk touched ALL 500 leaf paths PLUS the intermediate
-    // `items` path. Pre-fix the cache grows unbounded with each unique
-    // read. Trigger a write so the sweep fires (post-fix).
-    setStore('items', { ...items, kNew: 999 })
-    const afterSweepSize = cache.size
-
-    // The critical assertion: the sweep reclaimed the subscriber-less
-    // entries. We use a generous bound — anything below 100 proves
-    // the bulk of the 500 ad-hoc reads were reclaimed. Pre-fix size
-    // grows monotonically (~500+); post-fix drops dramatically.
-    expect(beforeSweepSize).toBeGreaterThan(400)
-    expect(afterSweepSize).toBeLessThan(100)
-
-    // Correctness check: each subsequent read returns the current
-    // value (signals lazily re-created after eviction).
-    for (let i = 0; i < 10; i++) {
-      expect((store.items as Record<string, number>)[`k${i}`]).toBe(i)
-    }
-    expect((store.items as Record<string, number>).kNew).toBe(999)
+    expect(most).toBeLessThanOrEqual(64)
   })
 
   it('REGRESSION: actively-subscribed signals survive the sweep (correctness preserved)', async () => {
@@ -213,5 +194,51 @@ describe('createStore sweep — tier-aware liveness (the inline-slot hole)', () 
     expect(observed).toBe(77)
 
     dispose?.dispose()
+  })
+})
+
+describe('createStore, a list that is replaced 10,000 times', () => {
+  interface Row {
+    id: number
+    name: string
+  }
+  const row = (id: number): Row => ({ id, name: `n${id}` })
+  const later = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
+  setFlagsFromString('--expose-gc')
+  const collect = runInNewContext('gc') as () => void
+  /** What the store keeps for a list, the same for all its proxies. */
+  const partOf = (list: object) => (list as Record<symbol, object>)[_STORE_SIGNAL_CACHE] as object
+
+  it('leaves no list, no row and no proxy behind', async () => {
+    const [state, set] = createStore({ items: [row(0)] })
+    const held = state.items
+    const old: WeakRef<object>[] = []
+    for (let id = 1; id <= 10_000; id++) {
+      set('items', [row(id)])
+      if (id % 1000 === 0) old.push(new WeakRef(state.items), new WeakRef(state.items[0] as Row))
+    }
+    set('items', [row(1), row(2)])
+    await later()
+    collect()
+    expect(old.filter((it) => it.deref())).toEqual([])
+
+    // The first proxy reads the list of now directly, and not through those between.
+    expect(held.map(({ name }) => name)).toEqual(['n1', 'n2'])
+    expect(partOf(held)).toBe(partOf(state.items))
+  })
+
+  it('at a new key each time, neither', async () => {
+    const [state, set] = createStore<{ byId: Record<string, Row[]> }>({ byId: {} })
+    const old: WeakRef<object>[] = []
+    for (let id = 1; id <= 10_000; id++) {
+      set('byId', `k${id}`, [row(id)])
+      old.push(new WeakRef(partOf(state.byId[`k${id}`] as Row[])))
+      set('byId', `k${id}`, undefined)
+    }
+    await later()
+    collect()
+    // Some wait for a list that takes their place.
+    expect(old.filter((it) => it.deref()).length).toBeLessThanOrEqual(64)
+    expect(Object.keys(state.byId)).toEqual([])
   })
 })

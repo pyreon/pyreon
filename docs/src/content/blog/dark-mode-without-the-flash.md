@@ -99,20 +99,20 @@ import pyreon from '@pyreon/vite-plugin'
 import zero from '@pyreon/zero/server'
 
 export default {
-  plugins: [pyreon(), zero({ mode: 'ssg', theme: true })],
+  plugins: [pyreon(), zero({ mode: 'ssg', colorMode: true })],
 }
 ```
 
-`theme: true` injects the script at the top of every page's `<head>`, so it runs before the stylesheets paint. It reads the saved choice (or the system preference), then sets `data-theme` and `color-scheme` on `<html>`. Style against the attribute as above, and use the theme signals in components:
+`colorMode: true` injects the script at the top of every page's `<head>`, so it runs before the stylesheets paint. It reads the saved choice (or the system preference), then sets `data-theme` and `color-scheme` on `<html>`. Style against the attribute as above, and use the signals in components:
 
 ```tsx
-import { ThemeToggle, setTheme, theme } from '@pyreon/zero'
+import { ColorModeToggle, colorMode, setColorMode } from '@pyreon/zero'
 
 export function ThemeControls() {
   return (
     <div class="theme-controls">
-      <ThemeToggle />
-      <button type="button" aria-pressed={theme() === 'system' ? 'true' : 'false'} onClick={() => setTheme('system')}>
+      <ColorModeToggle />
+      <button type="button" aria-pressed={colorMode() === 'system' ? 'true' : 'false'} onClick={() => setColorMode('system')}>
         Use system setting
       </button>
     </div>
@@ -120,12 +120,14 @@ export function ThemeControls() {
 }
 ```
 
-`theme()` is the stored preference (`'light'`, `'dark'` or `'system'`) and `resolvedTheme()` is what it resolves to, following the operating system live when the preference is `'system'`. `<ThemeToggle>` starts the theme system for you; without one, call `initTheme()` in a layout. Dual favicons marked with `data-favicon-theme` switch with the theme, before paint and after.
+`colorMode()` is the stored preference (`'light'`, `'dark'` or `'system'`) and `resolvedColorMode()` is what it resolves to, following the operating system live when the preference is `'system'`. `<ColorModeToggle>` starts it for you; without one, call `initColorMode()` in a layout. Dual favicons marked with `data-favicon-theme` switch with the mode, before paint and after.
+
+*Updated for Pyreon 0.60. Up to 0.59 the option is `theme: true`, and the exports are called `theme`, `setTheme`, `resolvedTheme`, `initTheme`, `ThemeToggle` and `themeScriptCspHash`. `pyreon upgrade` renames them.*
 
 A few details that save time:
 
-- **Strict CSP:** add `themeScriptCspHash` (exported from `@pyreon/zero`) to `script-src`, for example `cspMiddleware({ directives: { scriptSrc: ["'self'", themeScriptCspHash] } })` from `@pyreon/zero/csp`. The hash is checked against the script by a test, so it cannot go stale.
-- **On the server**, `resolvedTheme()` returns the server default (light, or whatever `setSSRThemeDefault()` sets), because the server does not know the visitor. That is why visuals belong in CSS keyed on `data-theme`.
+- **Strict CSP:** add `colorModeScriptCspHash` (exported from `@pyreon/zero`) to `script-src`, for example `cspMiddleware({ directives: { scriptSrc: ["'self'", colorModeScriptCspHash] } })` from `@pyreon/zero/csp`. The hash is checked against the script by a test, so it cannot go stale.
+- **On the server**, `resolvedColorMode()` returns the server default (light, or whatever `setSSRColorModeDefault()` sets), because the server does not know the visitor. That is why visuals belong in CSS keyed on `data-theme`.
 - **Writing it on the server (fix 3):** from 0.56, `useHead({ htmlAttrs })` from `@pyreon/head` is written into the served `<html>` tag, so a route rendered per request can put a theme it read from a cookie there. Do not do that on an ISR or prerendered route: the cached HTML carries the attribute of whichever render filled it.
 
 ## Checklist: dark mode without a flash

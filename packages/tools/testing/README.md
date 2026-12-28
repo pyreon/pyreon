@@ -5,7 +5,7 @@
 Official testing utilities for [Pyreon](https://github.com/pyreon/pyreon) — a Testing-Library-style API for mounting and asserting on components, plus reactive-native matchers that read Pyreon's fine-grained reactive graph.
 
 ```bash
-bun add -d @pyreon/testing
+bun add -D @pyreon/testing
 ```
 
 ## Render + query

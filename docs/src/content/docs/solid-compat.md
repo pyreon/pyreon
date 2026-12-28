@@ -990,11 +990,11 @@ Renders a list. An item keeps its row while it is in the list. A row that takes 
 </For>
 ```
 
-**`by`, for items that are new objects each time.** The items of a `createStore` list and of an answer from a server are new objects after every change, so their rows are made again. Give `<For>` a key and they stay. A row that stays keeps the item it was made with, so read what changes from its source.
+**`by`, for items that are new objects each time.** The items of an answer from a server are all new objects, and in a `createStore` list the one that changed is. Its row is made again. Give `<For>` a key and the row stays, with what is in it, such as the text somebody types into an input. A row that stays keeps the item it was made with. An item of a store always has the values of now, so read them in a function:
 
 ```tsx
 <For each={state.users} by={(user) => user.id}>
-  {(user) => <li>{user.name}</li>}
+  {(user) => <li>{() => user.name}</li>}
 </For>
 ```
 
@@ -1615,7 +1615,7 @@ function SearchBox() {
 
 ## Stores (`solid-js/store`)
 
-`createStore`, `produce`, `reconcile` and `unwrap` work as in Solid. Read a store in JSX through a function, `{() => state.count}`: a plain `{state.count}` keeps its first value ([#5450](https://github.com/pyreon/pyreon/issues/5450)).
+`createStore`, `produce`, `reconcile` and `unwrap` work as in Solid. Read a store in JSX through a function, `{() => state.count}`: a plain `{state.count}` keeps its first value ([#5450](https://github.com/pyreon/pyreon/issues/5450)). A list or an object may be handed on as it is: `<For each={state.users}>` and `<Card user={state.user} />` go on with what you set there later.
 
 ```tsx
 import { createStore, produce, reconcile } from '@pyreon/solid-compat'
@@ -1632,7 +1632,32 @@ setState(
 setState('items', reconcile([{ id: 2 }]))
 ```
 
-Path setters support keys, array indexes and filter functions. `unwrap(state)` returns a plain deep copy. If you would rather mutate directly, `@pyreon/reactivity`'s `createStore` returns a single mutable proxy (`state.count++`) instead of a tuple.
+Paths take keys, array indexes, lists of keys, ranges (`{ from, to, by }`) and filter functions. Setting a key to `undefined` takes it away, as in Solid. The store has a copy of what you give it, and `unwrap(state)` returns a plain deep copy. If you would rather mutate directly, `@pyreon/reactivity`'s `createStore` returns a single mutable proxy (`state.count++`) instead of a tuple.
+
+### A changed object is a new one
+
+This is the one difference in how a store behaves. In Solid, `state.users[1]` is the same object before and after `setState('users', 1, 'name', 'Bob')`. Here it is a new one, and so are `state.users` and `state`. Everything beside it stays the same object. That is how `<For>` knows which row to make again, as `{user.name}` in a row is read once.
+
+What it means for your code:
+
+- **A row that you hold** has the values of now, but it is not the one in the list once it has changed. `state.users.indexOf(row)`, `includes(row)` and `selected() === row` find only a row that has not changed. Compare a key: `state.users.findIndex((user) => user.id === row.id)`.
+- **An effect** that reads `state.user.city` also runs when `state.user.name` changes. If that is too often, read the value through a `createMemo`.
+- **A list or an object that you hold** goes with its key. After `setState('users', others)`, a `const before = state.users` has the new rows too, so keep a copy to go back to: `const before = [...state.users]`. While nothing is at the key, it is empty.
+- **An object at two places**, such as a row of `state.users` that is also `state.picked`, has the same values at both, but `state.picked === row` is not true. Compare by id: `state.picked.id === row.id`.
+- **What you read through an index** belongs to the row that is there at that time. When another row may take its place, read it in a function: `each={() => state.users[0].tags}`.
+
+```tsx
+const [state, setState] = createStore({ users: [{ id: 1, name: 'Ann' }, { id: 2, name: 'Bob' }] })
+const bob = state.users[1]
+
+setState('users', 0, 'name', 'Anna')
+state.users.indexOf(bob) // 1, Bob has not changed
+
+setState('users', 1, 'name', 'Bobby')
+bob.name // 'Bobby'
+state.users.indexOf(bob) // -1, in Solid 1
+state.users.findIndex((user) => user.id === bob.id) // 1
+```
 
 ## Other exports
 

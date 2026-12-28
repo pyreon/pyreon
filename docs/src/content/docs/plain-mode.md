@@ -62,11 +62,26 @@ Classic `signal()` code keeps working unchanged in a plain project — the pre-p
 | `count += n` · `count++` · `count \|\|= x` | `.set(...)` forms with exact JS value semantics (postfix returns the old value) |
 | `const d = derived(count * 2)` | `const d = computed(() => (count() * 2))` |
 | `effect(() => { ... })` | `effect` with **total tracking** (below) |
-| `function C({ name, size = 'm' })` | `(props)` with live `props.name` / `(props.size ?? 'm')` reads |
+| `function C({ name, size = 'm' })` | `(props)` with live `props.name` / `(props.size ?? 'm')` reads ([defaults](#defaults-of-props)) |
 | `function C({ user: { name } })` | live `props.user.name` |
 | `function C({ label, ...rest })` | `const rest = splitProps(props, ['label'])[1]` — `{...rest}` stays reactive |
+| `<Tag>`, `<ui.Row>`, where `Tag` or `ui` is a prop or state | a live tag: another component or element name renders in its place |
 | `[a, b] = [b, a]` | each target written through its signal, with exact JS destructuring semantics |
 | `if (loading) return <Spinner/>` in a component | the statement tail becomes a returned accessor — the branch re-evaluates |
+
+## Defaults of props
+
+A default gives the value JavaScript gives it, and what it reads stays live:
+
+```tsx
+function Field({ id = createId(), label = t('field'), items = [], icon = <Star /> }) { … }
+```
+
+- `id` is made once for each `Field` that is called without one. Every read gets the same value, so a label and its input can share it.
+- `label` follows the locale that `t` reads, like a `derived` value does.
+- `items` is one array for each `Field`: what you push into it is there in the next read.
+- `icon` is made for each place that reads it, because an element has one place in the page.
+- `null` counts as not given: `<Field label={null} />` shows the default. In JavaScript it stays `null`. The rule is the same on the web, in Swift and in Kotlin.
 
 ## Deep state
 
@@ -86,6 +101,9 @@ user.name = 'Grace'                       // notifies .name subscribers
 user = { name: 'Bo' }                     // whole replace — every subscriber re-reads
 ```
 
+Replacing it with a copy works too: `user = { ...user, name: 'Bo' }`. The nested
+objects you did not replace are shared with the old value, as in plain JavaScript.
+
 Member reads track **per key**: an effect reading `user.name` does not re-run
 when `user.age` changes. Total tracking extends to static member paths — a
 branch-gated `user.name` read is subscribed from the first run.
@@ -99,7 +117,20 @@ Two escapes, both static and visible at the declaration:
 
 ## Total tracking
 
-Classic fine-grained tracking subscribes to what a run actually **reads** — so a read hidden behind a false branch, an `await`, or a nested callback is silently not subscribed (the "conditional reads hide tracking" trap). Plain Mode's `effect` and `derived` subscribe to every state binding the callback **statically mentions**: conditionally-read state is hoisted into a prologue read, so the subscription exists from the first run. Write-only bindings are never hoisted — an effect that assigns state does not retrigger itself.
+Classic fine-grained tracking subscribes to what a run actually **reads** — so a read hidden behind a false branch or an `await` is silently not subscribed (the "conditional reads hide tracking" trap). Plain Mode's `effect` and `derived` subscribe to every state binding and destructured prop the callback **statically mentions** in its own body: a conditional read is hoisted into a prologue read, so the subscription exists from the first run. A prop read behind a condition (`if (user) log(name)`) is followed from the start: the prologue reads it, never fails where your condition would have kept the read from running, and never calls a function, so a default like `size = measure()` runs only where you read it. A read in a nested function stays where it is; it belongs to whoever calls that function. Write-only bindings are never hoisted — an effect that assigns state does not retrigger itself.
+
+Deep state of the same file is followed by the key you read (`cart.items`). A prop, state from another file and a `derived` are followed as a whole: when `cart` is a prop and `cart.n` is read after an `await`, or behind a condition that did not hold in the last run, a change of `cart.n` alone does not start the effect. Read it at the top, before the condition or the `await`:
+
+```tsx
+effect(async () => {
+  const n = cart.n // followed
+  await save(n)
+})
+```
+
+A `derived` that fails while the prologue reads it reports its own error, also when your condition would have kept it from being read.
+
+What you read through the whole props (`props.title`), or through a rest (`rest.title`), is not a binding of its own, so it follows the classic rule: read after an `await`, it is not subscribed. Read it before the `await`, or destructure it.
 
 The trade: an effect may re-run when a branch it will not take changes its dependency. That is deliberate — predictability over minimal re-runs.
 
@@ -134,6 +165,10 @@ All three compile to the bare signal — no wrapper, no copy. `signalOf(x)` stay
 - **Compound assignment / `++` on a deep-state binding** (`user += 1`) — mutate a property or assign a full value.
 - **`for (x of …)` heads writing state** — use a local loop variable and assign once.
 - **Rest inside a nested props pattern, computed props keys, and a default on a nested props object** — they have no live form; take `props` and read directly.
+- **A default with `await`, or one that reads a name declared after it** (`{ a = b, b }`): the destructuring stays as you wrote it, so its props are read once.
+- **`const { a } = props` below a function that reads `a`**: it stays as you wrote it too. Destructure at the start of the component.
+- **An early return above a state that a function further up uses** (`const add = () => { count++ }`, then `if (loading) return …`, then `let count = state(0)`): the condition is checked once. Declare the state above the condition.
+- **A `var` that is a state in one block and something else in the same function** (`function setup(n) { if (n > 1) { var n = state(1) } … }`): it is a state in its block only. Declare it with `let`, under a name of its own.
 - **Assigning to `derived`, to props, or to imported state** (directly or through destructuring).
 
 These are compiler warnings, printed in the Vite terminal. The
@@ -178,11 +213,13 @@ plain form, and the output always compiles back to the original classic code.
 - `.peek()` → `untrack(() => x)`
 - a signal passed as a value, stored, or used through its API (`.subscribe`,
   `.direct`) → `signalOf(x)`; a bare signal in a JSX child stays a plain read
+- a use above the declaration converts as one below it, and a `var` signal of an
+  inner block converts with its uses in the whole function
 - object-literal signals become `state.raw(...)`, never deep state
 
 What still declines, with a named reason: calling a signal with arguments, a
-`.set` result used as a value, reassigning the binding itself, and **exported**
-signals — their importers still call `x()`, so they migrate together by hand.
+`.set` result used as a value, reassigning the binding itself, a `var` that is
+declared twice, and **exported** signals — their importers still call `x()`, so they migrate together by hand.
 A file that already declares a `state` / `derived` / `signalOf` binding gets
 the markers under a `plainState`-style alias. The codemod is one half of a
 round-trip fuzz oracle (classic → codemod → compile → behavioral DOM diff
@@ -191,11 +228,10 @@ against the direct classic compile) that gates both directions in CI.
 ## Native targets
 
 Plain Mode crosses to iOS/Android for free: the native compiler runs the same
-`transformPlain` pre-pass before its own parse. Total tracking's `void (…)`
-dependency hints have no native meaning (SwiftUI and Compose track reads
-themselves) and lower to the plain value, so a plain shared-source file emits
-the same Swift and Compose as its classic twin — checked against every
-migrated `native-*` example.
+`transformPlain` pre-pass before its own parse. It writes no prologue there: the
+native compiler tells SwiftUI and Compose every name an effect reads, behind a
+condition or not. So a plain shared-source file emits the same Swift and Compose
+as its classic twin — checked against every migrated `native-*` example.
 
 An object or an array in `state({ … })` is web only. For iOS and Android, write
 `let user = state.raw({ name: 'Ada', age: 3 })` and set a new object:

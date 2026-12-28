@@ -30,10 +30,10 @@ const routerStub = {
   // startClient uses this when present (W13 from #960) to preserve query
   // strings on SPA cold-start without double-prepending the base prefix.
   _currentPath: Object.assign(currentPathMock, { peek: () => '/users/42' }),
-  // The SSR path pre-resolves the matched chain before mounting. Without
-  // this the stub throws and `startClient` never mounts at all — which is
-  // how the missing guard for an absent `preloadComponents` was found.
+  // The SSR path waits for the matched chain and its data before it mounts
+  // (`_beforeHydration`).
   preloadComponents: vi.fn(() => Promise.resolve(true)),
+  _loadFirst: vi.fn(() => Promise.resolve()),
   // The islands-only navigation guard (#4371) is registered on every start.
   beforeEach: vi.fn(() => () => {}),
 }

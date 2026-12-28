@@ -10,7 +10,7 @@ SolidJS-compatible API shim — write Solid-style code that runs on Pyreon's rea
 
 ```bash
 bun add @pyreon/solid-compat @pyreon/core @pyreon/reactivity @pyreon/runtime-dom
-bun add -d vite @pyreon/vite-plugin
+bun add -D vite @pyreon/vite-plugin
 ```
 
 ## Quick start
@@ -124,7 +124,7 @@ Several real SolidJS APIs are not implemented. Importing them will fail (they ar
 
 - **A signal, memo or store made outside a component** updates the page only where you read it in a function: `{() => count()}`. `{count()}` shows the first value and never changes.
 - **Solid's babel-plugin-jsx-dom-expressions is NOT used.** This package relies on Pyreon's own JSX compiler. Components re-run on state change (coarse, per-component) rather than Solid's fine-grained per-node updates — output and lifecycle are correct, the codegen + update granularity differ.
-- **`createStore` mutation tracking covers the common shapes** (top-level set, nested path set, function updaters). Deep proxy semantics in unusual edge cases may diverge from Solid's implementation.
+- **An object of a store that changed is a new one**, so `state.users.indexOf(row)` finds only a row that has not changed. Compare a key instead. The [docs](https://pyreon.dev/docs/solid-compat#a-changed-object-is-a-new-one) say what else it means.
 - **`createResource` differs from Solid in a few places**: the browser asks again after hydration, and an error read in `{() => user()}` does not reach the `<ErrorBoundary>`. The [full list](https://pyreon.dev/docs/solid-compat#resources-and-suspense) is in the docs.
 - **`render`'s cleanup return value** maps to Pyreon's `mount()` cleanup function — semantically equivalent.
 

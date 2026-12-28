@@ -21,6 +21,7 @@ interface Presence {
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
 const names = (peers: ReadonlyArray<{ state: Presence }>): string[] =>
   peers.map((p) => p.state.name).sort()
 
@@ -32,6 +33,7 @@ async function openRaw(url: string, opts?: { autoPong?: boolean }): Promise<WsCl
     sock.once('open', () => res())
     sock.once('error', (e) => rej(e))
   })
+
   return sock
 }
 
@@ -46,11 +48,13 @@ function trackClose(sock: WsClient): { wait: (what: string) => Promise<number> }
   sock.once('close', (c) => {
     code = c
   })
+
   return {
     async wait(what) {
       await waitFor(what, () => code !== null, {
         describe: () => `readyState=${sock.readyState} code=${String(code)}`,
       })
+
       return code as unknown as number
     },
   }
@@ -68,6 +72,7 @@ function settle(p: Promise<unknown>): { state: 'pending' | 'resolved' | 'rejecte
       out.error = err
     },
   )
+
   return out
 }
 
@@ -162,7 +167,7 @@ describe('sync relay + transport hardening', { timeout: TEST_TIMEOUT_MS }, () =>
 
   // ── 2. heartbeat ───────────────────────────────────────────────────────────
   it('terminates a half-open socket that stops answering pings, purging its presence', async () => {
-    server = await createSyncServer({ port: 0, heartbeatIntervalMs: 50 })
+    server = await createSyncServer({ port: 0, heartbeatIntervalMs: 50, authorize: 'everyone' })
     const url = `ws://127.0.0.1:${server.port}/heartbeat`
     const b = createYjsDoc()
     const pb = syncedAwareness<Presence>(b, { name: 'Bob' })
@@ -195,7 +200,7 @@ describe('sync relay + transport hardening', { timeout: TEST_TIMEOUT_MS }, () =>
   })
 
   it('heartbeatIntervalMs: 0 disables the heartbeat', async () => {
-    server = await createSyncServer({ port: 0, heartbeatIntervalMs: 0 })
+    server = await createSyncServer({ port: 0, heartbeatIntervalMs: 0, authorize: 'everyone' })
     const quiet = await openRaw(`ws://127.0.0.1:${server.port}/no-hb`, { autoPong: false })
     await sleep(200)
     expect(quiet.readyState).toBe(WsClient.OPEN)
@@ -205,7 +210,7 @@ describe('sync relay + transport hardening', { timeout: TEST_TIMEOUT_MS }, () =>
   // ── 3. presence spoofing ───────────────────────────────────────────────────
   it("rejects an awareness update for another socket's clientId (no spoof, no purge-by-proxy)", async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    server = await createSyncServer({ port: 0 })
+    server = await createSyncServer({ port: 0, authorize: 'everyone' })
     const url = `ws://127.0.0.1:${server.port}/spoof`
     const a = createYjsDoc()
     const c = createYjsDoc()
@@ -257,7 +262,7 @@ describe('sync relay + transport hardening', { timeout: TEST_TIMEOUT_MS }, () =>
 
   it('drops a malformed awareness frame (truncated / unterminated / oversized varint) without crashing', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    server = await createSyncServer({ port: 0 })
+    server = await createSyncServer({ port: 0, authorize: 'everyone' })
     const url = `ws://127.0.0.1:${server.port}/aw-garbage`
     const b = createYjsDoc()
     const pb = syncedAwareness<Presence>(b, { name: 'Bob' })
@@ -283,7 +288,7 @@ describe('sync relay + transport hardening', { timeout: TEST_TIMEOUT_MS }, () =>
 
   // ── 4. awareness created AFTER the transport connected ─────────────────────
   it('WS: a syncedAwareness created after connect is still sent + received', async () => {
-    server = await createSyncServer({ port: 0 })
+    server = await createSyncServer({ port: 0, authorize: 'everyone' })
     const url = `ws://127.0.0.1:${server.port}/late-aw`
     const a = createYjsDoc()
     const b = createYjsDoc()
@@ -377,7 +382,7 @@ describe('sync relay + transport hardening', { timeout: TEST_TIMEOUT_MS }, () =>
 
   // ── 7. limits + read-only ──────────────────────────────────────────────────
   it('maxRooms refuses a connection that would open a NEW room past the cap (1013)', async () => {
-    server = await createSyncServer({ port: 0, maxRooms: 1 })
+    server = await createSyncServer({ port: 0, maxRooms: 1, authorize: 'everyone' })
     const first = await openRaw(`ws://127.0.0.1:${server.port}/r1`)
     const sameRoom = await openRaw(`ws://127.0.0.1:${server.port}/r1`)
     const other = await openRaw(`ws://127.0.0.1:${server.port}/r2`)
@@ -388,7 +393,7 @@ describe('sync relay + transport hardening', { timeout: TEST_TIMEOUT_MS }, () =>
   })
 
   it('maxPayload closes a socket that sends an oversized frame (1009)', async () => {
-    server = await createSyncServer({ port: 0, host: '127.0.0.1', maxPayload: 64 })
+    server = await createSyncServer({ port: 0, host: '127.0.0.1', maxPayload: 64, authorize: 'everyone' })
     const sock = await openRaw(`ws://127.0.0.1:${server.port}/big`)
     const closed = trackClose(sock)
     sock.send(new Uint8Array(1024))

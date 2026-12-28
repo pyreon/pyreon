@@ -39,6 +39,7 @@
 
 import { isClient } from '@pyreon/reactivity'
 
+import { browserOnly } from './browser-only'
 import { createFilePicker } from './file-picker'
 
 export interface UseFilePickerResult {
@@ -89,6 +90,6 @@ export function useFilePicker(): UseFilePickerResult {
   return {
     pick: (accept) =>
       base(accept !== undefined && accept.length > 0 ? (input) => (input.accept = accept.join(',')) : undefined),
-    supported: () => isClient,
+    supported: browserOnly(() => isClient),
   }
 }

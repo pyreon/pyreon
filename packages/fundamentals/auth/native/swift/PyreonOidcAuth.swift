@@ -179,17 +179,30 @@ public final class PyreonOidcAuth {
 
     // MARK: - actions (fire-and-forget for UI; the *Now forms are awaitable)
 
-    public func signIn() { _Concurrency.Task { await signInNow() } }
+    public func signIn() {
+        // The attempt starts with this call, not with the task: a sign-out right after it ends it.
+        guard let my = startAttempt() else { return }
+        _Concurrency.Task { await signIn(my) }
+    }
     public func refresh() { _Concurrency.Task { await refreshNow() } }
 
     public func signInNow() async {
-        guard redirectUriValid else { fail(PyreonAuthError.invalidRedirectUri); return }
+        guard let my = startAttempt() else { return }
+        await signIn(my)
+    }
+
+    private func startAttempt() -> Int? {
+        guard redirectUriValid else { fail(PyreonAuthError.invalidRedirectUri); return nil }
         epoch += 1
-        let my = epoch
         status = PyreonOidcStatus.signingIn
         error = nil
+        return epoch
+    }
+
+    private func signIn(_ my: Int) async {
         do {
             let m = try await metadata()
+            guard my == epoch else { return } // A sign-out or a newer attempt came first: no browser opens.
             redirectClaim.reclaimIfReleased()
             guard redirectClaim.advertise(iss: m.issParameterSupported) else { throw PyreonAuthError.redirectShared }
             let core = PyreonAuthCore(backend: store)
@@ -205,28 +218,37 @@ public final class PyreonOidcAuth {
     }
 
     /// Complete a sign-in from a redirect delivered some other way (a universal link). A URL that
-    /// answers no pending sign-in of this instance (unknown or used state, expired, another provider
-    /// or address) is refused: a session and a sign-in in flight stay as they are, and a signed-out
+    /// answers no pending sign-in of this instance (unknown or used state, expired, another client,
+    /// provider or address) is refused: a session and a sign-in in flight stay as they are, and a signed-out
     /// instance reports the reason in `error`.
     public func handleCallback(_ url: String) {
-        guard let u = URL(string: url) else { return }
-        _Concurrency.Task { await handleCallbackNow(u) }
+        // The attempt starts with this call, not with the task: a sign-out right after it ends it.
+        guard let u = URL(string: url), let (flow, my) = startAttempt(from: u) else { return }
+        _Concurrency.Task { await finish(u, flow, my) }
     }
 
     public func handleCallbackNow(_ url: URL) async {
-        // The flow is taken before the first `await`, on the main actor: of two deliveries of the same URL the
-        // first completes the sign-in, and the second finds no flow.
+        guard let (flow, my) = startAttempt(from: url) else { return }
+        await finish(url, flow, my)
+    }
+
+    /// Taking the flow and starting the attempt are one step: of two deliveries of the same URL the first
+    /// completes the sign-in, and the second finds no flow.
+    private func startAttempt(from url: URL) -> (PyreonAuthFlow, Int)? {
         let flow: PyreonAuthFlow
-        do { flow = try PyreonAuthCore(backend: store).take(callback: url, issuer: issuer) } catch {
+        do { flow = try PyreonAuthCore(backend: store).take(callback: url, issuer: issuer, clientId: clientId) } catch {
             if currentAccessToken == nil && refreshToken == nil && status != PyreonOidcStatus.signingIn {
                 self.error = (error as? PyreonAuthError)?.code ?? "unknown"
                 status = PyreonOidcStatus.error
             }
-            return
+            return nil
         }
         epoch += 1
-        let my = epoch
         status = PyreonOidcStatus.signingIn
+        return (flow, epoch)
+    }
+
+    private func finish(_ url: URL, _ flow: PyreonAuthFlow, _ my: Int) async {
         do { try await complete(url, flow: flow, my: my) } catch { if my == epoch { fail(error) } }
     }
 
@@ -240,6 +262,7 @@ public final class PyreonOidcAuth {
             if let taken, my == epoch { core.restore(taken) }
             throw error
         }
+        guard my == epoch else { return } // A sign-out or a newer attempt came first: the code goes nowhere.
         redirectClaim.reclaimIfReleased()
         _ = redirectClaim.advertise(iss: m.issParameterSupported)
         // On a redirect URI another provider also uses, only `iss` says who answered: require it.
@@ -411,7 +434,8 @@ public final class PyreonOidcAuth {
     deinit { redirectClaim.release() }
 
     /// Clear the session — here and in every other live instance over the same stored session
-    /// (same client and issuer), which shares the record this removes. Then revoke its tokens at the
+    /// (same client and issuer), which shares the record this removes. A sign-in that is still at the
+    /// provider ends too: an answer that comes later is refused (`unknown_flow`). Then revoke the session's tokens at the
     /// provider when it advertises a `revocation_endpoint` (RFC 7009), and with `endProviderSession`
     /// also end the session AT THE PROVIDER (RP-initiated logout) — otherwise the next sign-in
     /// completes without a prompt.
@@ -442,15 +466,15 @@ public final class PyreonOidcAuth {
             take(r["accessToken"] as? String, r["refreshToken"] as? String)
             if hint == nil { hint = r["idToken"] as? String }
         }
-        let others = PyreonOidcInstances.others(of: self).filter {
-            ($0.currentAccessToken != nil || $0.refreshToken != nil) && $0.sharesStore(with: self)
-        }
+        // Also one that is not signed in: its sign-in may be under way, with the flow already out of the store.
+        let others = PyreonOidcInstances.others(of: self).filter { $0.sharesStore(with: self) }
         for o in others {
             take(o.currentAccessToken, o.refreshToken)
             if hint == nil { hint = o.idToken }
         }
         signOutLocally()
         for o in others { o.signOutLocally() }
+        PyreonAuthCore(backend: store).drop(issuer: issuer, clientId: clientId)
         return (access, refresh, hint)
     }
 
@@ -467,6 +491,7 @@ public final class PyreonOidcAuth {
 
     private func signOutLocally() {
         signedOutExplicitly = true
+        launchRefreshPending = false
         epoch += 1
         clear()
         status = PyreonOidcStatus.signedOut

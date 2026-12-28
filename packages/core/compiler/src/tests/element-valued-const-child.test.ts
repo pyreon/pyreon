@@ -10,7 +10,7 @@
  * string-coerces the NativeItem → "[object Object]" instead of the `<h1>`.
  * Only `props.children` / `own.children` reached the correct `_mountSlot`.
  *
- * Fix (jsx.ts): an `elementVars` set tracks `const`/`let` bindings whose
+ * Fix (jsx.ts): an `elementVars` set tracks bindings (any declaration) whose
  * initializer is a JSX element/fragment (optionally parenthesized); a bare
  * `{el}` child of such a binding routes through `_mountSlot` — the same
  * general child-insert `props.children` uses. Tight by construction: only a
@@ -53,9 +53,11 @@ describe('Round 9 — element-valued const used as a bare JSX child', () => {
     expect(out).toMatch(/_mountSlot\(\s*header\b/)
   })
 
-  it('CONTRACT: single bare element-const child, parenthesized init, and let all mount', () => {
+  it('CONTRACT: single bare element-const child, parenthesized init, `let` and `var` all mount', () => {
     expect(emit(`function C(){ const el = <span>hi</span>; return <div>{el}</div> }`)).toMatch(/_mountSlot\(\s*el\b/)
     expect(emit(`function C(){ const el = (<b>x</b>); return <div>{el}</div> }`)).toMatch(/_mountSlot\(\s*el\b/)
     expect(emit(`function C(){ let el = <a/>; return <div>{el}</div> }`)).toMatch(/_mountSlot\(\s*el\b/)
+    expect(emit(`function C(){ var el = <a/>; return <div>{el}</div> }`)).toMatch(/_mountSlot\(\s*el\b/)
+    expect(emit(`function C(){ try { var el = <a/> } finally {} return <div>{el}</div> }`)).toMatch(/_mountSlot\(\s*el\b/)
   })
 })

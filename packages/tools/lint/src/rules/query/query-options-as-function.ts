@@ -1,5 +1,6 @@
 import type { Rule, VisitorCallbacks } from '../../types'
 import { getSpan, isFunction, walkSubtree } from '../../utils/ast'
+import { isImportedFromPyreon } from '../../utils/fix'
 import { isProjectDependency } from '../../utils/project-deps'
 
 /**
@@ -79,7 +80,11 @@ export const queryOptionsAsFunction: Rule = {
       return {}
     }
 
+    let program: any
     const callbacks: VisitorCallbacks = {
+      Program(node: any) {
+        program = node
+      },
       CallExpression(node: any) {
         const callee = node.callee
         if (!callee || callee.type !== 'Identifier') return
@@ -96,7 +101,7 @@ export const queryOptionsAsFunction: Rule = {
         context.report({
           message: `\`${callee.name}(...)\` options must be a FUNCTION, not an object literal — wrap it as \`() => ({ ... })\` so \`queryKey\` (and other fields) can read Pyreon signals and refetch reactively.`,
           span: objSpan,
-          ...(canRunAgain(firstArg, context.getSourceText()) && {
+          ...(isImportedFromPyreon(program, callee.name) && canRunAgain(firstArg, context.getSourceText()) && {
             fix: { span: objSpan, replacement: `() => (${objText})` },
           }),
         })

@@ -25,13 +25,14 @@
  *   3. every WRITE → `.set(...)`: `count = v` → `count.set(v)`,
  *      `count += v` → `count.set(count() + (v))`, `count++` → `count.set(count() + 1)`
  *   4. `const d = derived(expr)` → `const d = computed(() => (expr))`
- *   5. `effect(fn)` → reactivity `effect(fn)` with TOTAL tracking: state the
- *      callback mentions only conditionally (a branch, after an `await`, inside
- *      a nested function) is subscribed via a hoisted prologue read, so a
- *      branch flip or a post-await read can never silently lose its subscription.
+ *   5. `effect(fn)` → reactivity `effect(fn)` with TOTAL tracking: state and
+ *      props the callback reads only conditionally (a branch, after an `await`)
+ *      are subscribed via a hoisted prologue read, so a branch flip or a
+ *      post-await read can never silently lose its subscription.
  *   6. component props destructuring — `function C({ name })` → `(props)` with
  *      body reads rewritten to `props.name`, preserving reactivity through the
  *      existing `_rp` machinery. Also `const { name } = props` in a component body.
+ *      A default that is more than a read is bound once in the component.
  *   7. a component-body `if (<reactive>) return <jsx>` early return wraps the
  *      statement tail in `return () => { ... }` so the branch re-evaluates.
  *
@@ -50,7 +51,7 @@
  */
 import MagicString, { type SourceMap } from 'magic-string'
 import { parseSync } from 'oxc-parser'
-import { collectPatternNames, FUNCTION_NODE_TYPES, someNode, unwrapTypeLayers } from './ast'
+import { collectPatternNames, FUNCTION_NODE_TYPES, type HoistedVar, hoistedVars, isComponentTag, patternBinds, someNode, unwrapTypeLayers } from './ast'
 import type { CompilerWarning } from './jsx'
 
 // oxc-parser's ESTree output is consumed untyped, matching jsx.ts.
@@ -82,6 +83,17 @@ export interface PlainOptions {
    * carrying the `'use classic'` directive opts OUT and is left untouched.
    */
   force?: boolean | undefined
+  /**
+   * The target is Swift or Kotlin (PMTC), not JavaScript. Whatever the pass
+   * does differently there asks this one option:
+   * - no tracking prologue, because SwiftUI and Compose are told what an effect
+   *   depends on by the names in it;
+   * - every props default is written where the prop is read, also the ones that
+   *   are bound otherwise (`bindDefault`), because a Swift or Kotlin value has no
+   *   identity to keep, and an empty list or a closure takes its type from the
+   *   prop it stands in for.
+   */
+  native?: boolean | undefined
 }
 
 const PLAIN_SOURCE = '@pyreon/core/plain'
@@ -139,6 +151,8 @@ type BindingKind =
       propsVar: string
       key: string
       defaultText: string | null
+      /** What its default reads itself. */
+      defaultTracks: Set<Tracked>
       /** Start of the props pattern that declared it (its identity across passes). */
       owner: number
       /** Where \`propsVar\` resolved when the pattern was declared (-1: the pattern's own, synthetic parameter). */
@@ -151,18 +165,32 @@ type BindingKind =
       defaultReads: DefaultRead[]
     }
 
+type PropBinding = Extract<BindingKind, { kind: 'prop' }>
+
+/** A declarator's marker call: its form, and the kind of binding it makes. */
+interface MarkerCall {
+  form: 'call' | 'from'
+  role: 'state' | 'derived'
+  init: N
+  kind: 'state' | 'store' | 'derived' | null
+}
+
+/** A read as a tracking prologue writes it (`count()`, `props.label`), or a prop that stands for what its default reads. */
+type Tracked = string | PropBinding
+
 interface TrackFrame {
-  /** Bindings read at least once unconditionally (sync, top level, pre-await). */
-  unconditional: Set<string>
-  /** Bindings read only under a condition / nested fn / after an await. */
-  conditional: Set<string>
-  /** Deep-state member paths (already rewritten: `user().name`) read
-   *  unconditionally / only conditionally — hoisted like binding reads so a
-   *  branch-gated key read can never silently lose its subscription. */
-  unconditionalPaths: Set<string>
-  conditionalPaths: Set<string>
-  /** Function nesting depth at which the frame was opened. */
+  /** What every run reads (sync, top level, before an `await`), as rewritten: `count()`, `props.label`, `user().name` with each step on the way to it. */
+  certain: Set<string>
+  /** What a run may not reach: under a condition, after an exit or an `await`. */
+  gated: Set<Tracked>
+  /** The steps on the way to a gated path: `user()` for `user().name`. */
+  within: Set<string>
+  /** Function nesting depth of what the frame tracks. */
   funcDepth: number
+  /** Function nesting depth of the code that opened the frame. */
+  openedIn: number
+  /** Open JSX expressions when the frame was opened. */
+  jsxDepth: number
   /** `scopes.length` when the frame opened — a binding resolved at an index
    *  ≥ this was declared INSIDE the frame's body and must not be hoisted
    *  above its own declaration (TDZ). */
@@ -171,6 +199,109 @@ interface TrackFrame {
    *  or null for an expression-bodied arrow (wrapped instead). */
   prologueAt: number | null
   exprBody: { start: number; end: number } | null
+}
+
+const ELEMENTS: ReadonlySet<string> = new Set(['JSXElement', 'JSXFragment'])
+const AWAIT: ReadonlySet<string> = new Set(['AwaitExpression'])
+
+/** What does something when it is evaluated, beyond giving a value. */
+const RUNS_CODE: ReadonlySet<string> = new Set([
+  'CallExpression',
+  'NewExpression',
+  'TaggedTemplateExpression',
+  'ImportExpression',
+  'AssignmentExpression',
+  'UpdateExpression',
+])
+
+/** Is a node of `types` evaluated with `root`? What a function in it holds runs later. */
+const evaluates = (root: N, types: ReadonlySet<string>): boolean =>
+  someNode(root, (n) => types.has(n.type) || (FUNCTION_NODE_TYPES.has(n.type) ? false : undefined))
+
+/** A literal, a name, a member, or an operator or template over them: evaluated again, it gives the same and does nothing. */
+function onlyReads(node: N): boolean {
+  const n = unwrapTypeLayers(node)
+  switch (n?.type) {
+    case 'Literal':
+      return !n.regex
+    case 'Identifier':
+      return n.name !== 'arguments'
+    case 'MetaProperty':
+      return n.meta.name === 'import'
+    case 'TemplateLiteral':
+      return n.expressions.every(onlyReads)
+    case 'UnaryExpression':
+      return n.operator !== 'delete' && onlyReads(n.argument)
+    case 'BinaryExpression':
+    case 'LogicalExpression':
+      return onlyReads(n.left) && onlyReads(n.right)
+    case 'ConditionalExpression':
+      return onlyReads(n.test) && onlyReads(n.consequent) && onlyReads(n.alternate)
+    case 'MemberExpression':
+      return onlyReads(n.object) && (!n.computed || onlyReads(n.property))
+    case 'ChainExpression':
+      return onlyReads(n.expression)
+    default:
+      return false
+  }
+}
+
+/** A function, or an array or object of literals and functions: it can be made before anybody asks for it. */
+function isReadyMade(node: N): boolean {
+  const n = unwrapTypeLayers(node)
+  switch (n?.type) {
+    case 'Literal':
+    case 'ArrowFunctionExpression':
+    case 'FunctionExpression':
+      return true
+    case 'ArrayExpression':
+      return n.elements.every(isReadyMade)
+    case 'ObjectExpression':
+      return n.properties.every((p: N) => p.type === 'Property' && !p.computed && isReadyMade(p.value))
+    default:
+      return false
+  }
+}
+
+/**
+ * The functions and names a default only holds: itself, or in an array, an
+ * object, an element (also as its tag) or a branch of it. Evaluating the
+ * default does not run them. Anything else on the way (a call, a member, an operator, a template, a
+ * spread) may, so what is not found here counts as run.
+ */
+function heldBy(node: N, into = new Set<N>()): Set<N> {
+  const n = unwrapTypeLayers(node)
+  const hold = (parts: N[]): void => parts.forEach((part) => heldBy(part, into))
+  switch (n?.type) {
+    case 'Identifier':
+    case 'JSXIdentifier':
+    case 'ArrowFunctionExpression':
+    case 'FunctionExpression':
+      into.add(n)
+      break
+    case 'ArrayExpression':
+      hold(n.elements)
+      break
+    case 'ObjectExpression':
+      hold(n.properties.map((p: N) => p.value))
+      break
+    case 'ConditionalExpression':
+      hold([n.consequent, n.alternate])
+      break
+    case 'LogicalExpression':
+      hold([n.left, n.right])
+      break
+    case 'JSXElement':
+      hold([n.openingElement.name, ...n.openingElement.attributes.map((a: N) => a.value), ...n.children])
+      break
+    case 'JSXFragment':
+      hold(n.children)
+      break
+    case 'JSXExpressionContainer':
+      heldBy(n.expression, into)
+  }
+
+  return into
 }
 
 export function transformPlain(
@@ -302,13 +433,26 @@ function plainPass(
   for (const name of options.knownSignals ?? []) {
     scopes[0]!.set(name, { kind: 'imported-state' })
   }
+  /**
+   * The names an open body declares further down than the walk is, by
+   * `<scope index>:<name>`: the function depth of the body, and the statement
+   * that used the name first. `declareBinding` takes a name out.
+   */
+  const ahead = new Map<string, { depth: number; usedAt: number | null }>()
+  /** Start of the statement the walk entered last. */
+  let walkedAt = 0
+  /** Index of the scope that resolves `name`, or -1. */
+  const scopeIndexOf = (name: string): number => {
+    for (let i = scopes.length - 1; i >= 0; i--) if (scopes[i]!.has(name)) return i
+    return -1
+  }
   const lookup = (name: string): BindingKind | null => {
-    for (let i = scopes.length - 1; i >= 0; i--) {
-      const b = scopes[i]!.get(name)
-      if (b) return b
-    }
+    const index = scopeIndexOf(name)
+    if (index === -1) return null
+    const later = ahead.get(`${index}:${name}`)
+    if (later) later.usedAt ??= walkedAt
 
-    return null
+    return scopes[index]!.get(name)!
   }
   // Named `declareBinding`, NOT `declare` — `declare` is a TS contextual
   // keyword, and Bun 1.3.14's TypeScript parser treats statement-position
@@ -319,6 +463,7 @@ function plainPass(
   const declareBinding = (name: string, b: BindingKind): void => {
     scopes[scopes.length - 1]!.set(name, b)
     restOwners.delete(`${scopes.length - 1}:${name}`)
+    ahead.delete(`${scopes.length - 1}:${name}`)
   }
   const isMarker = (name: string): 'state' | 'derived' | 'effect' | 'signalOf' | null => {
     if (!markers.has(name)) return null
@@ -330,6 +475,10 @@ function plainPass(
   const trackStack: TrackFrame[] = []
   let funcDepth = 0
   let condDepth = 0
+  /** Open JSX expressions: what is read in one is read by the element. */
+  let jsxDepth = 0
+  /** Inside a member path that is recorded as a whole. */
+  let inPath = false
   let awaitSeen = 0 // count of awaits crossed within the innermost frame
   // Conditional EXITS crossed at the frame's top level. After
   // `if (gate) return a`, a later top-level `return b` only runs on the
@@ -337,15 +486,9 @@ function plainPass(
   // and a first run that takes the branch would never subscribe to it.
   let exitSeen = 0
 
-  /** Index of the scope that resolves `name`, or -1. */
-  const scopeIndexOf = (name: string): number => {
-    for (let i = scopes.length - 1; i >= 0; i--) if (scopes[i]!.has(name)) return i
-    return -1
-  }
-
   /**
-   * Is a read of `name` one the prologue may hoist at all? Two shapes are
-   * NOT, and both used to be classified as merely "conditional":
+   * Is a read of `name` one the prologue may hoist at all? Four shapes are
+   * not, whatever condition they are under:
    *
    * - a read inside a NESTED function (`setTimeout(() => log(b))`, a
    *   listener, the effect's own cleanup) — classic Pyreon never subscribes
@@ -356,71 +499,74 @@ function plainPass(
    * - a binding DECLARED inside the frame (`let local = state(0)` in the
    *   body) — hoisting it above its own declaration is a TDZ
    *   ReferenceError on every run, from mount, so the effect never
-   *   subscribed to anything.
+   *   subscribed to anything;
+   * - a binding that the body which opens the frame declares below it: the
+   *   first run comes before the declaration, so it reads nothing there;
+   * - a read inside JSX: the element follows it, not the effect that makes the
+   *   element.
    *
-   * Both leave the read where it is: classic semantics, no prologue entry.
+   * All leave the read where it is: classic semantics, no prologue entry.
    */
-  const hoistable = (frame: TrackFrame, name: string): boolean =>
-    funcDepth === frame.funcDepth && scopeIndexOf(name) < frame.scopeDepth
+  const hoistable = (frame: TrackFrame, name: string): boolean => {
+    const index = scopeIndexOf(name)
+    if (funcDepth !== frame.funcDepth || jsxDepth !== frame.jsxDepth || index >= frame.scopeDepth) return false
 
-  const recordRead = (name: string): void => {
-    const frame = trackStack[trackStack.length - 1]
-    if (!frame || !hoistable(frame, name)) return
-    const unconditional = condDepth === 0 && awaitSeen === 0 && exitSeen === 0
-    if (unconditional) frame.unconditional.add(name)
-    else frame.conditional.add(name)
+    return ahead.get(`${index}:${name}`)?.depth !== frame.openedIn
   }
 
-  /** Record a deep-state member path (rewritten text, e.g. `user()?.name`) rooted at `root`. */
-  const recordPath = (root: string, expr: string): void => {
+  /** Record a read of `name`, or of the static member path that starts with it (`user.name`, `todos[0].done`). */
+  const recordRead = (name: string, path: string[] = []): void => {
     const frame = trackStack[trackStack.length - 1]
-    if (!frame || !hoistable(frame, root)) return
-    const unconditional = condDepth === 0 && awaitSeen === 0 && exitSeen === 0
-    if (unconditional) frame.unconditionalPaths.add(expr)
-    else frame.conditionalPaths.add(expr)
+    if (!frame || inPath || !hoistable(frame, name)) return
+    const b = lookup(name)
+    const certain = condDepth === 0 && awaitSeen === 0 && exitSeen === 0
+    let read = b?.kind === 'prop' ? `${b.propsVar}.${b.key}` : `${name}()`
+    for (const step of path) {
+      const steps = certain ? frame.certain : frame.within
+      steps.add(read)
+      read += step
+    }
+    if (certain) frame.certain.add(read)
+    else {
+      frame.gated.add(read)
+      // The default of a prop goes in by what it reads itself, never as
+      // written: the prologue calls nothing. (Read for certain, it follows on
+      // its own.) It may not be rendered yet, so the prop stands for it.
+      if (b?.kind === 'prop') frame.gated.add(b)
+    }
   }
 
   /**
-   * Deep-state total tracking: a STATIC member path rooted at a store
-   * binding (`user.name`, `todos[0].done`) records the full path so a
-   * conditionally-reached read can be hoisted into the prologue as
-   * `void (user().name);` — subscribing the effect to the KEY, not just the
-   * root signal. Non-static paths (computed keys, optional chains, calls)
-   * are skipped: the root read's own hoist still covers reassignment, and a
-   * tracked branch condition re-collects per-key deps on flip.
+   * Record a static member path of deep state that this file declares
+   * (`user.name`, `todos[0].done`), so that it is followed by the key and not
+   * only as a whole. Anything else (a prop, imported state, a `derived`) is
+   * followed as a whole: an effect that writes a key in one branch, or after an
+   * `await`, and reads it in another place would run again on its own write,
+   * without end. A path of a prop would also run what getters and libraries do
+   * on the way (`sdk.editor.mount()`, `el.offsetHeight`).
+   *
+   * False when nothing is recorded, or when a step is not a plain static one (a
+   * computed key, `?.`, `user!`, `(user as User)`): what it starts with is
+   * recorded on its own then.
    */
-  function recordStorePathIfStatic(node: N): void {
-    if (trackStack.length === 0) return
-    // The hoisted text is OPTIONALLY chained at every step (`u()?.a?.b`):
-    // the prologue runs before the body, i.e. before whatever null-guard the
-    // body wraps the read in (`if (u.a) log(u.a.b)`, `u.a && …`, an early
-    // return, `items[0].id` on an empty list — the initial state of every
-    // list). A plain chain threw on the nullish case, before the guard's own
-    // signal was ever read, so the effect never subscribed and was dead. `?.`
-    // still fires each EXISTING level's store `get` trap, so the per-key
-    // subscription is identical; where a level is null there is no key to
-    // subscribe to. Both backends emit the identical text.
-    const segments: string[] = []
-    let cur: N = node
+  function recordPath(node: N): boolean {
+    if (trackStack.length === 0) return false
+    const path: string[] = []
+    let cur = node
     while (cur?.type === 'MemberExpression') {
-      if (cur.optional) return
-      if (cur.computed) {
-        const p = cur.property
-        const lit = p?.type === 'Literal' && (typeof p.value === 'number' || typeof p.value === 'string')
-        if (!lit) return
-        segments.push(`?.[${code.slice(p.start, p.end)}]`)
-      } else if (cur.property?.type === 'Identifier') {
-        segments.push(`?.${cur.property.name}`)
-      } else {
-        return
-      }
+      const key = cur.property
+      if (cur.optional) return false
+      if (!cur.computed && key?.type === 'Identifier') path.unshift(`.${key.name}`)
+      else if (cur.computed && key?.type === 'Literal' && (typeof key.value === 'number' || typeof key.value === 'string')) {
+        path.unshift(`[${code.slice(key.start, key.end)}]`)
+      } else return false
       cur = cur.object
     }
-    if (cur?.type !== 'Identifier') return
-    const b = lookup(cur.name)
-    if (!b || b.kind !== 'store') return
-    segments.reverse()
-    recordPath(cur.name, `${cur.name}()${segments.join('')}`)
+    const kind = cur?.type === 'Identifier' ? lookup(cur.name)?.kind : undefined
+    if (kind !== 'store') return false
+    recordRead(cur.name, path)
+
+    return true
   }
 
   /** Rewrite a READ of a tracked binding at an Identifier node. */
@@ -439,27 +585,39 @@ function plainPass(
   /** The warning for a props pattern kept as written: why, what it costs, how to avoid it. */
   const keptMessage = (why: string, fix: string): string => `${why}: props destructuring kept, read once, not live. ${fix}.`
   /**
-   * While a props default is rendered: the names it reads from outside itself,
-   * and the names not yet initialized where JS evaluates it (`tdz`).
+   * While a props default is rendered: the names it reads from outside itself
+   * (`used`: what they hold may run now; `later`: only once it runs), and the
+   * names not yet initialized where JS evaluates it (`tdz`).
    */
-  let defaultSink: { reads: DefaultRead[]; depth: number; tdz: Set<string>; lazy: number; owner: number } | null = null
+  let defaultSink: {
+    reads: DefaultRead[]
+    used: Set<string>
+    later: Set<string>
+    depth: number
+    tdz: Set<string>
+    held: Set<N>
+    lazy: number
+    owner: number
+  } | null = null
   /** Open functions that run later: a read inside one is deferred. */
   let lazy = 0
-  /** Open calls, \`new\` and tags of the default being rendered: a function in one may run now. */
-  let calls = 0
-  const noteDefaultRead = (name: string): void => {
+  const keepUninitialized = (owner: number, name: string): void =>
+    keepPropsLocal(owner, `\`${name}\` is read before it is initialized`, 'Declare it before that default')
+  const noteDefaultRead = (node: N): void => {
+    const name: string = node.name
+    if (laterParamsOf.size > 0) noteLaterParamRead(name)
     if (defaultSink === null) return
+    const index = scopeIndexOf(name)
+    if (index >= defaultSink.depth) return
+    const { reads, later, tdz, held, owner } = defaultSink
     // A read of a later parameter, or of the pattern's own or a later key or
     // rest, that may run while the default is evaluated (not inside a
     // function that runs later): a TDZ error in JS when the prop is missing.
     // Pasted at a read site it would read the initialized binding, so the
     // pattern is kept and still throws.
-    if (defaultSink.lazy === lazy && defaultSink.tdz.has(name)) {
-      keepPropsLocal(defaultSink.owner, `\`${name}\` is read before it is initialized`, 'Declare it before that default')
-    }
-    const index = scopeIndexOf(name)
-    if (index >= defaultSink.depth) return
-    const reads = defaultSink.reads
+    const now = defaultSink.lazy === lazy
+    if (now && tdz.has(name)) keepUninitialized(owner, name)
+    ;(now && !held.has(node) ? defaultSink.used : later).add(name)
     const add = (n: string, i: number): void => {
       if (!reads.some((r) => r.name === n && r.index === i)) reads.push({ name: n, index: i })
     }
@@ -472,6 +630,17 @@ function plainPass(
       for (const r of b.defaultReads) add(r.name, r.index)
     } else {
       add(name, index)
+    }
+  }
+  /** The props patterns whose later parameters are being walked. */
+  const laterParamsOf = new Set<number>()
+  /** The rest and the bound defaults of a pattern are declared in the body, where the default of a later parameter cannot read them. */
+  const noteLaterParamRead = (name: string): void => {
+    const b = lookup(name)
+    const inBody = b?.kind === 'prop' ? defaultPrefix !== null && b.defaultText?.includes(defaultPrefix) : true
+    const owner = b?.kind === 'prop' ? b.owner : restOwners.get(`${scopeIndexOf(name)}:${name}`)
+    if (inBody && owner !== undefined && laterParamsOf.has(owner)) {
+      keepPropsLocal(owner, `\`${name}\` is read in the default of another parameter`, 'Read it in the body')
     }
   }
   /**
@@ -492,8 +661,19 @@ function plainPass(
 
     return `(${access} ?? ${b.defaultText})`
   }
+  /** What the read `node` becomes where it cannot be edited in place; null for a name that stays. */
+  const readText = (node: N): string | null => {
+    const name: string = node.name
+    noteDefaultRead(node)
+    const b = lookup(name)
+    if (!b || b.kind === 'shadow') return null
+    const read = b.kind === 'prop' ? propText(name, b) : `${name}()`
+    recordRead(name)
+
+    return read
+  }
   const rewriteRead = (node: N): void => {
-    noteDefaultRead(node.name)
+    noteDefaultRead(node)
     const b = lookup(node.name)
     if (!b) return
     const tmp = readOverride !== null && funcDepth === readOverrideDepth ? readOverride.get(node.name) : undefined
@@ -535,28 +715,9 @@ function plainPass(
     }
   }
 
-  /**
-   * The \`var\` names a body hoists, from every nested statement (not from
-   * nested functions, classes or namespaces). Only \`var\` leaves a block:
-   * Plain Mode files are ES modules, always strict, where a function
-   * declaration binds in its nearest block (\`enterBody\` binds it there).
-   */
+  /** The names of `hoistedVars`. */
   function hoistScan(stmts: N[], into: Set<string>): void {
-    const visit = (s: N): void => {
-      if (!s || typeof s.type !== 'string') return
-      if (/^(FunctionDeclaration|TSDeclareFunction|ClassDeclaration|TSModuleDeclaration)$/.test(s.type)) return
-      if (s.type === 'VariableDeclaration' && s.kind === 'var') {
-        for (const d of s.declarations ?? []) collectPatternNames(d.id, into)
-      }
-      // Recurse into nested statement containers (blocks, if, loops, try).
-      for (const key of ['body', 'consequent', 'alternate', 'block', 'handler', 'finalizer', 'cases']) {
-        const child = s[key]
-        if (Array.isArray(child)) for (const c of child) visit(c)
-        else if (child && typeof child.type === 'string') visit(child)
-      }
-      if (s.type === 'SwitchCase') for (const c of s.consequent ?? []) visit(c)
-    }
-    for (const s of stmts) visit(s)
+    for (const { d } of hoistedVars(stmts)) collectPatternNames(d.id, into)
   }
 
   /** Does any declaration ANYWHERE inside `node` (nested functions included)
@@ -679,42 +840,120 @@ function plainPass(
     splitPropsUsed = true
     return `${splitPropsName}(${propsVar}, [${pattern.topKeys.map((k) => `'${k}'`).join(', ')}])[1]`
   }
-  /** `pending`: the pattern's names and the later parameters' (each key leaves it once its default is behind it). */
-  const declarePropsPattern = (pattern: PropsPattern, propsVar: string, owner: number, pending: Set<string>): void => {
-    const defaulted: Array<{ binding: Extract<BindingKind, { kind: 'prop' }>; node: N; tdz: Set<string> }> = []
+  let defaultPrefix: string | null = null
+  let defaultCount = 0
+  const defaultName = (): string => {
+    if (defaultPrefix === null) {
+      defaultPrefix = '__default'
+      while (code.includes(defaultPrefix)) defaultPrefix += '_'
+    }
+
+    return `${defaultPrefix}${defaultCount++}`
+  }
+  interface BoundDefault {
+    /** What a read of the prop falls back to. */
+    read: string
+    /** Its declarator is `${name} = ${open}${default}${close}`. */
+    name: string
+    open: string
+    close: string
+    /** It holds code that JS runs when the component is called. */
+    runs: boolean
+  }
+  /**
+   * How a default is bound that is more than a read, so that every read of the
+   * prop gets the one value JS gives it. It follows what it reads. A default
+   * that holds an element makes one for each read: an element has one place in
+   * the page.
+   */
+  const bindDefault = (node: N): BoundDefault => {
+    const name = defaultName()
+    const read = `${name}()`
+    if (isReadyMade(node)) return { name, read: name, open: '', close: '', runs: false }
+    if (evaluates(node, ELEMENTS)) return { name, read, open: '() => (', close: ')', runs: false }
+    used.derived = true
+
+    return { name, read, open: `${emitNames.derived}(() => (`, close: '))', runs: evaluates(node, RUNS_CODE) }
+  }
+  /**
+   * Declare a props pattern whose names become reads of `propsVar`. Returns the
+   * statements that take its place in the component: the declaration of its
+   * rest and its bound defaults, and one for each default whose code runs now.
+   * `pending`: the pattern's names and the later parameters' (each key leaves it
+   * once its default is behind it). `bodyStmts`: the body those statements are
+   * put into, when the pattern is a parameter.
+   */
+  const declarePropsPattern = (pattern: PropsPattern, propsVar: string, owner: number, pending: Set<string>, bodyStmts: N[]): string[] => {
+    const defaulted: Array<{ local: string; binding: PropBinding; node: N; bound: BoundDefault | null; tdz: Set<string> }> = []
     for (const entry of pattern.entries) {
+      const node = entry.defaultNode
+      const bound = node && !options.native && !onlyReads(node) ? bindDefault(node) : null
       const binding = {
         kind: 'prop' as const,
         propsVar,
         key: entry.key,
-        defaultText: entry.defaultText,
+        defaultText: bound?.read ?? entry.defaultText,
+        defaultTracks: new Set<Tracked>(),
         owner,
         propsIndex: scopeIndexOf(propsVar),
         defaultReads: [] as DefaultRead[],
       }
       declareBinding(entry.local, binding)
-      if (entry.defaultNode) defaulted.push({ binding, node: entry.defaultNode, tdz: new Set(pending) })
+      if (node) defaulted.push({ local: entry.local, binding, node, bound, tdz: new Set(pending) })
       pending.delete(entry.local)
     }
+    const declared: string[] = []
+    const running: string[] = []
     if (pattern.rest !== null) {
       declareBinding(pattern.rest, { kind: 'shadow' })
       restOwners.set(`${scopes.length - 1}:${pattern.rest}`, owner)
+      declared.push(`${pattern.rest} = ${restInit(propsVar, pattern)}`)
     }
+    const inBody = bodyNames(bodyStmts)
     // A default is an expression like any other, so its reads are rewritten
-    // (law 1) — with every prop of the pattern in scope, as JS has them. It is
-    // re-emitted at each read site (`(props.k ?? (default))`), so it is
-    // rewritten on a scratch copy rather than in place.
-    for (const { binding, node, tdz } of defaulted) {
+    // (law 1), with every prop of the pattern in scope, as JS has them, on a
+    // scratch copy. The ones a read repeats (`(props.k ?? (default))`) come
+    // first: a bound function may read a prop that is declared after it.
+    const laterOf = new Map<string, Set<string>>()
+    const ran: Array<{ tdz: Set<string>; now: Set<string> }> = []
+    for (const { local, binding, node, bound, tdz } of [...defaulted.filter((d) => !d.bound), ...defaulted.filter((d) => d.bound)]) {
       const saved = defaultSink
-      const savedCalls = calls
       const reads: DefaultRead[] = []
-      defaultSink = { reads, depth: scopes.length, tdz, lazy, owner }
-      calls = 0
-      binding.defaultText = `(${rewrittenText(node)})`
-      binding.defaultReads = reads
+      const now = new Set<string>()
+      const later = new Set<string>()
+      defaultSink = { reads, used: now, later, depth: scopes.length, tdz, held: heldBy(node), lazy, owner }
+      openFrame(funcDepth, null, null)
+      condDepth++
+      const text = rewrittenText(node)
+      condDepth--
+      binding.defaultTracks = trackStack.pop()!.gated
       defaultSink = saved
-      calls = savedCalls
+      ran.push({ tdz, now })
+      laterOf.set(local, later)
+      if (!bound) {
+        binding.defaultText = `(${text})`
+        binding.defaultReads = reads
+      } else {
+        const moved = reads.find((r) => inBody.has(r.name))?.name
+        if (moved !== undefined) keepPropsLocal(owner, `\`${moved}\` is re-bound where \`${local}\` is read`, `Rename that inner \`${moved}\``)
+        if (evaluates(node, AWAIT)) keepPropsLocal(owner, `the default of \`${local}\` is awaited`, 'Await the value in a statement of its own')
+        declared.push(`${bound.name} = ${bound.open}${text}${bound.close}`)
+        // A nested prop has its default made at the first read: its parent may still be missing.
+        if (bound.runs && !binding.key.includes('.')) running.push(`'${binding.key}' in ${propsVar} || ${bound.read}`)
+      }
     }
+    // `{ f = () => b, a = f() }, b`: a default that uses `f` may run what `f`
+    // holds, and so on through what that reads (`now` grows on the way).
+    for (const { tdz, now } of ran) {
+      for (const name of now) {
+        for (const read of laterOf.get(name) ?? []) {
+          if (tdz.has(read)) keepUninitialized(owner, read)
+          now.add(read)
+        }
+      }
+    }
+
+    return declared.length > 0 ? [`const ${declared.join(', ')}`, ...running] : []
   }
   /**
    * Why a props pattern cannot be replaced by `props.x` reads, before its body
@@ -774,10 +1013,9 @@ function plainPass(
 
     // Parameter decorators run where the function is DEFINED, outside its scope.
     for (const p of fn.params ?? []) walkDecorators(p)
-    // A function at any depth in the callee or an argument of a call, \`new\`
-    // or tag may be called there and then (an IIFE, \`[1].map(() => b)\`);
-    // any other one runs later (a closure that is the default value).
-    const deferred = calls > 0 ? 0 : 1
+    // A function that a default only holds runs later; any other one in it may
+    // be called there and then (an IIFE, \`[1].map(() => b)\`).
+    const deferred = defaultSink?.held.has(fn) ? 1 : 0
     lazy += deferred
     funcDepth++
     scopes.push(new Map())
@@ -834,13 +1072,12 @@ function plainPass(
           ms.overwrite(p0.start, annStart ?? p0.end, pv)
           // Declared, so a pasted read that it would re-bind is seen (`propText`).
           declareBinding(pv, { kind: 'shadow' })
-          declarePropsPattern(simple, pv, p0.start, names)
-          if (simple.rest !== null) {
-            const decl = `const ${simple.rest} = ${restInit(propsVar, simple)};`
+          const setup = declarePropsPattern(simple, pv, p0.start, names, bodyStmts).join('; ')
+          if (setup !== '') {
             if (body?.type === 'BlockStatement') {
-              ms.appendRight(body.start + 1, ` ${decl}`)
+              ms.appendRight(body.start + 1, ` ${setup};`)
             } else if (body) {
-              ms.appendRight(body.start, `{ ${decl} return (`)
+              ms.appendRight(body.start, `{ ${setup}; return (`)
               ms.appendLeft(body.end, ') }')
             }
           }
@@ -853,10 +1090,12 @@ function plainPass(
         walkParamDefaults(p0)
         declarePatternAsShadow(p0)
       }
+      laterParamsOf.add(p0.start)
       for (const other of params.slice(1)) {
         walkParamDefaults(other)
         declarePatternAsShadow(other)
       }
+      laterParamsOf.delete(p0.start)
     } else {
       for (const p of params) {
         walkParamDefaults(p)
@@ -865,6 +1104,8 @@ function plainPass(
     }
 
     fnStack.push({ propsVar, isComponent, body })
+    const outerVars = varStates
+    findVarStates(bodyStmts, scopes[scopes.length - 1])
     scopes.push(new Map())
     enterBody(bodyStmts)
 
@@ -886,6 +1127,7 @@ function plainPass(
     }
 
     fnStack.pop()
+    varStates = outerVars
     scopes.pop()
     scopes.pop()
     funcDepth--
@@ -912,25 +1154,91 @@ function plainPass(
     }
   }
 
+  /** The `var` names of the current function that are a state in all of it, and whether they have to stay `var` there. */
+  let varStates = new Map<string, { kind: NonNullable<MarkerCall['kind']>; stays: boolean }>()
+
   /**
-   * Enter a body: declare everything it binds before any of it runs — the
-   * functions at its own level (body-less \`declare\` / overload signatures
-   * included; strict code binds a function in its nearest block, never
-   * further out) and every \`var\` it hoists. EVERY statement list is walked
-   * after this one step (\`walkBody\`, a function body, a switch body, the
-   * module); \`plain-walk-structure.test.ts\` checks there is no other path.
+   * A `var` belongs to the whole function, whatever block it stands in. It is a
+   * state everywhere when each declaration of the name makes the same kind of
+   * state (`var n` alone changes nothing). Otherwise a state stays in its block,
+   * with a warning: outside of it the name is something else.
+   */
+  function findVarStates(stmts: N[], params?: Map<string, BindingKind>): void {
+    varStates = new Map()
+    const vars = hoistedVars(stmts)
+    const seen = new Set<string>()
+    for (const first of vars) {
+      const kind = hoistedKind(first)
+      const name = first.d.id.name
+      if (kind === null || seen.has(name)) continue
+      seen.add(name)
+      const all = vars.filter(({ d }) => patternBinds(d.id, name))
+      const isOther =
+        params?.has(name) ||
+        stmts.some((st) => st.type === 'FunctionDeclaration' && st.id?.name === name) ||
+        all.some((v) => (v.d.init || v.isLoopTarget) && hoistedKind(v) !== kind)
+      if (!isOther) varStates.set(name, { kind, stays: all.length > 1 || first.isNested })
+      else {
+        warn(
+          first.d.start,
+          `\`${name}\` is declared with \`var\` here, and as something else in the same function: outside its block it is not this state. Declare it with \`let\`, under a name of its own.`,
+        )
+      }
+    }
+  }
+
+  /** What a hoisted `var` is made by its marker, or null. */
+  function hoistedKind({ d, within }: HoistedVar): MarkerCall['kind'] {
+    const marker = markerCall(d)
+    if (marker === null) return null
+    const callee = marker.init.callee
+    const name = callee.type === 'Identifier' ? callee.name : callee.object.name
+
+    return within.some((stmts) => bodyNames(stmts).has(name)) ? null : marker.kind
+  }
+
+  /**
+   * Enter a body: declare everything it binds before any of it runs, as JS
+   * does. A function above `let count = state(0)` reads the state, and one
+   * above an inner `const count = 1` reads that, never an outer state. EVERY
+   * statement list is walked after this one step (`walkBody`, a function
+   * body, a switch body, the module); `plain-walk-structure.test.ts` checks
+   * there is no other path.
    */
   function enterBody(stmts: N[]): void {
     for (const n of bodyNames(stmts)) declareBinding(n, { kind: 'shadow' })
+    // Only now what each one is: a local named `state` hides the marker.
+    const below = new Set<string>()
+    for (const st of stmts) {
+      const decl = st.type === 'ExportNamedDeclaration' && st.declaration ? st.declaration : st
+      if (decl.type === 'ClassDeclaration') collectDeclaredNames(decl, below)
+      if (decl.type !== 'VariableDeclaration') continue
+      collectDeclaredNames(decl, below)
+      for (const d of decl.declarations) {
+        const kind = markerCall(d)?.kind
+        if (kind) declareBinding(d.id.name, { kind })
+      }
+    }
+    for (const { d } of varStates.size > 0 ? hoistedVars(stmts) : []) {
+      const state = varStates.get(d.id.name)
+      if (state) declareBinding(d.id.name, { kind: state.kind })
+    }
+    for (const n of below) ahead.set(`${scopes.length - 1}:${n}`, { depth: funcDepth, usedAt: null })
   }
 
-  /** The names `enterBody` binds: the body's level functions and its `var`s. */
+  /**
+   * The names `enterBody` binds: the body's `var`s, and what its own level
+   * declares (body-less `declare` / overload signatures included; strict code
+   * binds a function in its nearest block, never further out). An import is
+   * known already, as a marker or a signal of another file.
+   */
   function bodyNames(stmts: N[]): Set<string> {
     const names = new Set<string>()
     hoistScan(stmts, names)
     for (const st of stmts) {
       const d = st.type === 'ExportNamedDeclaration' && st.declaration ? st.declaration : st
-      if ((d.type === 'FunctionDeclaration' || d.type === 'TSDeclareFunction') && d.id) names.add(d.id.name)
+      if (d.type === 'TSDeclareFunction' || d.type === 'TSEnumDeclaration') names.add(d.id.name)
+      else if (d.type !== 'ImportDeclaration') collectDeclaredNames(d, names)
     }
 
     return names
@@ -994,12 +1302,14 @@ function plainPass(
       const bad = tail.some(
         (t) =>
           t.type === 'FunctionDeclaration' ||
-          (t.type === 'VariableDeclaration' && t.kind === 'var'),
+          (t.type === 'VariableDeclaration' && t.kind === 'var') ||
+          hoistedVars([t]).some(({ d }) => varStates.has(d.id.name)) ||
+          (usedAbove.get(t.start) ?? s.start) < s.start,
       )
       if (bad) {
         warn(
           s.start,
-          'a reactive early return could not be made live: the statement tail declares a hoisted `function`/`var`. Move those above the conditional, or the branch is evaluated ONCE.',
+          'a reactive early return could not be made live: the statement tail declares a hoisted `function`/`var`, or a name that is used above the conditional. Move those above it, or the branch is evaluated ONCE.',
         )
 
         return null
@@ -1030,8 +1340,20 @@ function plainPass(
     })
   }
 
+  /** Where the current body used `name` first, when the walk has not come to its declaration yet. */
+  const usedAt = (name: string): number | null => ahead.get(`${scopes.length - 1}:${name}`)?.usedAt ?? null
+  /** The declarations that were used above themselves: their start, and where they were used first. */
+  const usedAbove = new Map<number, number>()
+  function noteUsedAbove(stmt: N, names: Iterable<string>): void {
+    for (const name of names) {
+      const at = usedAt(name)
+      if (at !== null) usedAbove.set(stmt.start, Math.min(at, usedAbove.get(stmt.start) ?? at))
+    }
+  }
+
   function walkStmt(stmt: N): void {
     if (!stmt || typeof stmt.type !== 'string') return
+    walkedAt = stmt.start
     switch (stmt.type) {
       case 'ExpressionStatement': {
         if (stmt.directive === 'use plain') return // stripped
@@ -1047,7 +1369,10 @@ function plainPass(
         return
       }
       case 'ClassDeclaration': {
-        if (stmt.id?.name) declareBinding(stmt.id.name, { kind: 'shadow' })
+        if (stmt.id?.name) {
+          noteUsedAbove(stmt, [stmt.id.name])
+          declareBinding(stmt.id.name, { kind: 'shadow' })
+        }
         walkClass(stmt)
         return
       }
@@ -1072,7 +1397,7 @@ function plainPass(
       case 'ForStatement': {
         scopes.push(new Map())
         if (stmt.init) {
-          if (stmt.init.type === 'VariableDeclaration') walkVariableDeclaration(stmt.init)
+          if (stmt.init.type === 'VariableDeclaration') walkVariableDeclaration(stmt.init, true)
           else walkExpr(stmt.init, false)
         }
         if (stmt.test) walkExpr(stmt.test, true)
@@ -1199,56 +1524,63 @@ function plainPass(
     }
   }
 
-  function walkVariableDeclaration(stmt: N): void {
+  /**
+   * The marker call that a declarator is initialized with, and what it makes
+   * of the name (null for a `.from()` without its one argument, which is left
+   * as written). Both `enterBody` and the declaration itself ask here.
+   */
+  function markerCall(d: N): MarkerCall | null {
+    const init = d.init ? unwrapTs(d.init) : null
+    if (init?.type !== 'CallExpression' || d.id?.type !== 'Identifier') return null
+    const { callee } = init
+    const args: N[] = init.arguments ?? []
+    if (callee?.type === 'Identifier') {
+      const role = isMarker(callee.name)
+      if (role === 'derived') return { form: 'call', role, init, kind: role }
+      if (role !== 'state') return null
+      const first = args[0] ? unwrapTs(args[0]).type : null
+
+      return { form: 'call', role, init, kind: first === 'ObjectExpression' || first === 'ArrayExpression' ? 'store' : 'state' }
+    }
+    if (callee?.type !== 'MemberExpression' || callee.computed || callee.object?.type !== 'Identifier') return null
+    const role = isMarker(callee.object.name)
+    // `state.raw(v)` — explicit opt-out to a SHALLOW signal (replace-the-
+    // value semantics) even for a literal object/array initializer.
+    if (callee.property?.name === 'raw') return role === 'state' ? { form: 'call', role, init, kind: role } : null
+    if (callee.property?.name !== 'from' || (role !== 'state' && role !== 'derived')) return null
+
+    return { form: 'from', role, init, kind: args.length === 1 && args[0].type !== 'SpreadElement' ? role : null }
+  }
+
+  function walkVariableDeclaration(stmt: N, inForHead = false): void {
     const decls: N[] = stmt.declarations ?? []
     let allMarkers = decls.length > 0
+    const staysVar = stmt.kind === 'var' && decls.some((d) => varStates.get(d.id?.name)?.stays)
+    const names = new Set<string>()
+    collectDeclaredNames(stmt, names)
+    noteUsedAbove(stmt, names)
 
     for (const d of decls) {
-      const init = d.init ? unwrapTs(d.init) : null
-      const markerRole =
-        init?.type === 'CallExpression' && init.callee?.type === 'Identifier'
-          ? isMarker(init.callee.name)
-          : null
-      // `state.raw(v)` — explicit opt-out to a SHALLOW signal (replace-the-
-      // value semantics) even for a literal object/array initializer.
-      const isStateRaw =
-        init?.type === 'CallExpression' &&
-        init.callee?.type === 'MemberExpression' &&
-        !init.callee.computed &&
-        init.callee.object?.type === 'Identifier' &&
-        isMarker(init.callee.object.name) === 'state' &&
-        init.callee.property?.name === 'raw'
-
+      const marker = markerCall(d)
       // `state.from(sig)` / `derived.from(sig)` — ADOPT an existing signal (a
       // hook result, a store field, a library value) as a plain binding. The
       // declaration becomes the bare expression; reads/writes rewrite exactly
       // like a declared binding. The inverse of `signalOf`.
-      const adoptRole =
-        init?.type === 'CallExpression' &&
-        init.callee?.type === 'MemberExpression' &&
-        !init.callee.computed &&
-        init.callee.object?.type === 'Identifier' &&
-        init.callee.property?.name === 'from'
-          ? isMarker(init.callee.object.name)
-          : null
-      if ((adoptRole === 'state' || adoptRole === 'derived') && d.id?.type === 'Identifier') {
-        const args: N[] = init.arguments ?? []
-        if (args.length === 1 && args[0].type !== 'SpreadElement') {
-          ms.remove(init.start, args[0].start)
-          ms.remove(args[0].end, init.end)
-          walkExpr(args[0], true)
-          declareBinding(d.id.name, { kind: adoptRole === 'state' ? 'state' : 'derived' })
+      if (marker?.form === 'from') {
+        const { init, kind } = marker
+        if (kind !== null) {
+          const [arg] = init.arguments
+          ms.remove(init.start, arg.start)
+          ms.remove(arg.end, init.end)
+          walkExpr(arg, true)
+          declareBinding(d.id.name, { kind })
           continue
         }
-        warn(init.start, `${adoptRole}.from() takes exactly one signal argument.`)
-      }
-      if ((markerRole === 'state' || isStateRaw) && d.id?.type === 'Identifier') {
-        const firstArg = init.arguments?.[0] ? unwrapTs(init.arguments[0]) : null
-        const deep =
-          !isStateRaw &&
-          (firstArg?.type === 'ObjectExpression' || firstArg?.type === 'ArrayExpression')
+        warn(init.start, `${marker.role}.from() takes exactly one signal argument.`)
+      } else if (marker?.role === 'state') {
+        const { init, kind } = marker
         used.state = true
-        if (deep) {
+        if (kind === 'store') {
           // DEEP state: `signal(createStore(<literal>))`. The outer signal
           // makes the root read a tracked CALL (so the existing downstream
           // JSX machinery keeps every position live); the store proxy gives
@@ -1256,16 +1588,14 @@ function plainPass(
           used.store = true
           ms.overwrite(init.callee.start, init.callee.end, `${emitNames.state}(${emitNames.store}`)
           ms.appendLeft(init.end, ')')
-          for (const arg of init.arguments ?? []) walkExpr(arg, true)
-          declareBinding(d.id.name, { kind: 'store' })
         } else {
           ms.overwrite(init.callee.start, init.callee.end, emitNames.state)
-          for (const arg of init.arguments ?? []) walkExpr(arg, true)
-          declareBinding(d.id.name, { kind: 'state' })
         }
+        for (const arg of init.arguments ?? []) walkExpr(arg, true)
+        declareBinding(d.id.name, { kind: kind! })
         continue
-      }
-      if (markerRole === 'derived' && d.id?.type === 'Identifier') {
+      } else if (marker?.role === 'derived') {
+        const { init } = marker
         used.derived = true
         ms.overwrite(init.callee.start, init.callee.end, emitNames.derived)
         const arg = init.arguments?.[0]
@@ -1275,11 +1605,11 @@ function plainPass(
             // Thunk form: walk as an effect-grade callback (total tracking).
             walkTrackedCallback(inner)
           } else {
-            ms.appendLeft(arg.start, '() => (')
-            openTrackedExprFrame(arg)
+            // Expression form: a frame without a callback body.
+            openFrame(funcDepth, null, { start: arg.start, end: arg.end })
             walkExpr(arg, true)
-            closeTrackedExprFrame(arg)
-            ms.appendLeft(arg.end, ')')
+            ms.appendLeft(arg.start, '() => ')
+            emitPrologue('(', ')')
           }
         }
         declareBinding(d.id.name, { kind: 'derived' })
@@ -1287,6 +1617,8 @@ function plainPass(
       }
 
       allMarkers = false
+      // `var n` beside `var n = state(0)` declares nothing new.
+      if (!d.init && stmt.kind === 'var' && varStates.has(d.id?.name)) continue
 
       // Body-level `const { a, b } = props` inside a component → live reads.
       const fnInfo = fnStack[fnStack.length - 1]
@@ -1300,18 +1632,17 @@ function plainPass(
         decls.length === 1
       ) {
         const simple = analyzePropsPattern(d.id)
-        const keptReason = kept.get(d.id.start)
+        const above = simple === 'complex' ? undefined : [...simple.entries.map((e) => e.local), simple.rest].find((n) => n !== null && usedAt(n) !== null)
+        const keptReason = above === undefined ? kept.get(d.id.start) : keptMessage(`\`${above}\` is used above its declaration`, 'Move the destructuring up')
         if (simple !== 'complex' && keptReason !== undefined) {
           warnPropsKept(d.id.start, keptReason)
         } else if (simple !== 'complex') {
-          if (simple.rest !== null) {
-            ms.overwrite(stmt.start, stmt.end, `const ${simple.rest} = ${restInit(fnInfo.propsVar, simple)}`)
-          } else {
-            ms.remove(stmt.start, stmt.end)
-          }
-          const names = new Set<string>()
-          collectPatternNames(d.id, names)
-          declarePropsPattern(simple, fnInfo.propsVar, d.id.start, names)
+          const setup = declarePropsPattern(simple, fnInfo.propsVar, d.id.start, names, [])
+          // A `for` head has room for the declaration alone.
+          const text = inForHead ? (setup[0] ?? '') : setup.join('; ')
+          // Up to the declaration, so that the statement keeps its own `;`: the next line may start with `(` or `[`.
+          if (text === '') ms.remove(stmt.start, d.end)
+          else ms.overwrite(stmt.start, d.end, text)
           continue
         } else {
           warn(
@@ -1331,8 +1662,9 @@ function plainPass(
 
     // `let x = state(0)` → `const` (the binding is never reassigned in the
     // OUTPUT — writes went through `.set`). Only when every declarator was a
-    // marker, so a mixed `let a = state(0), b = 1` keeps `let` for `b`.
-    if (allMarkers && stmt.kind !== 'const') {
+    // marker, so a mixed `let a = state(0), b = 1` keeps `let` for `b`. A `var`
+    // that is read outside its block, or stands twice, stays one.
+    if (allMarkers && stmt.kind !== 'const' && !staysVar) {
       const kindEnd = stmt.start + stmt.kind.length
       ms.overwrite(stmt.start, kindEnd, 'const')
     }
@@ -1354,7 +1686,10 @@ function plainPass(
     if (cls.superClass) walkExpr(cls.superClass, true)
     for (const el of cls.body?.body ?? []) {
       if (el.type === 'StaticBlock') {
+        const outerVars = varStates
+        findVarStates(el.body)
         walkBody(el.body)
+        varStates = outerVars
         continue
       }
       walkDecorators(el)
@@ -1370,19 +1705,21 @@ function plainPass(
 
   // ── Tracked-callback machinery (effect / derived) ─────────────────────────
 
+  const openFrame = (depth: number, prologueAt: number | null, exprBody: TrackFrame['exprBody']): void => {
+    trackStack.push({ certain: new Set(), gated: new Set(), within: new Set(), funcDepth: depth, openedIn: funcDepth, jsxDepth, scopeDepth: scopes.length, prologueAt, exprBody })
+  }
+  /** The reads a run may miss. */
+  const unreached = (frame: TrackFrame): string[] => {
+    const reads = new Set(frame.gated)
+    for (const read of reads) if (typeof read !== 'string') read.defaultTracks.forEach((r) => reads.add(r))
+
+    return [...reads].filter((read) => typeof read === 'string' && !frame.certain.has(read) && !frame.within.has(read)) as string[]
+  }
+
   function walkTrackedCallback(fn: N): void {
     const body = fn.body
-    const frame: TrackFrame = {
-      unconditional: new Set(),
-      conditional: new Set(),
-      unconditionalPaths: new Set(),
-      conditionalPaths: new Set(),
-      funcDepth: funcDepth + 1,
-      scopeDepth: scopes.length,
-      prologueAt: body?.type === 'BlockStatement' ? body.start + 1 : null,
-      exprBody: body && body.type !== 'BlockStatement' ? { start: body.start, end: body.end } : null,
-    }
-    trackStack.push(frame)
+    const block = body?.type === 'BlockStatement'
+    openFrame(funcDepth + 1, block ? body.start + 1 : null, body && !block ? { start: body.start, end: body.end } : null)
     const savedAwait = awaitSeen
     const savedExit = exitSeen
     awaitSeen = 0
@@ -1390,51 +1727,38 @@ function plainPass(
     walkFunction(fn, null)
     awaitSeen = savedAwait
     exitSeen = savedExit
-    trackStack.pop()
-    emitPrologue(frame)
+    emitPrologue('', '')
   }
 
-  /** Expression-position derived: `derived(a + b)` — frame without a callback body. */
-  function openTrackedExprFrame(arg: N): void {
-    trackStack.push({
-      unconditional: new Set(),
-      conditional: new Set(),
-      unconditionalPaths: new Set(),
-      conditionalPaths: new Set(),
-      funcDepth,
-      scopeDepth: scopes.length,
-      prologueAt: null,
-      exprBody: { start: arg.start, end: arg.end },
-    })
-  }
-  function closeTrackedExprFrame(_arg: N): void {
+  /**
+   * Close the frame and write its prologue: it reads what a run may miss, each
+   * read on its own. A read can fail where the body would not reach it (a prop
+   * whose expression in the parent needs what the condition checks); where the
+   * body does reach it, the body fails itself. `open` / `close` go around an
+   * expression body that needs no prologue.
+   */
+  function emitPrologue(open: string, close: string): void {
     const frame = trackStack.pop()!
-    emitPrologue(frame)
-  }
-
-  function emitPrologue(frame: TrackFrame): void {
-    const names = [...frame.conditional].filter((n) => !frame.unconditional.has(n))
-    const paths = [...frame.conditionalPaths].filter((p) => !frame.unconditionalPaths.has(p))
-    if (names.length === 0 && paths.length === 0) return
-    const reads = [...names.map((n) => `${n}()`), ...paths].join(', ')
+    const prologue = options.native ? '' : unreached(frame).map((read) => ` try { ${read} } catch {}`).join('')
     if (frame.prologueAt !== null) {
-      ms.appendRight(frame.prologueAt, ` void (${reads});`)
+      if (prologue !== '') ms.appendRight(frame.prologueAt, prologue)
     } else if (frame.exprBody) {
-      ms.appendRight(frame.exprBody.start, `(void (${reads}), `)
-      ms.appendLeft(frame.exprBody.end, ')')
+      ms.appendLeft(frame.exprBody.start, prologue === '' ? open : `{${prologue} return (`)
+      ms.appendLeft(frame.exprBody.end, prologue === '' ? close : ') }')
     }
   }
 
   // ── Expressions ───────────────────────────────────────────────────────────
 
-  function walkExpr(node: N, valueUsed: boolean): void {
-    const type = node?.type
-    const call = +(type === 'CallExpression' || type === 'NewExpression' || type === 'TaggedTemplateExpression')
-    calls += call
-    walkNode(node, valueUsed)
-    calls -= call
+  /** `recorded`: the path as a whole is, so its steps are not recorded on their own. */
+  function walkMember(node: N, recorded: boolean): void {
+    const saved = inPath
+    inPath = recorded
+    walkExpr(node.object, true)
+    inPath = saved
+    if (node.computed && node.property) walkExpr(node.property, true)
   }
-  function walkNode(node: N, valueUsed: boolean): void {
+  function walkExpr(node: N, valueUsed: boolean): void {
     if (!node || typeof node.type !== 'string') return
     switch (node.type) {
       case 'Identifier':
@@ -1494,15 +1818,8 @@ function plainPass(
           }
           if (p.shorthand && p.value?.type === 'Identifier') {
             // `{ count }` — appending `()` in place would be invalid: expand.
-            noteDefaultRead(p.value.name)
-            const b = lookup(p.value.name)
-            if (b && (b.kind === 'state' || b.kind === 'store' || b.kind === 'derived' || b.kind === 'imported-state')) {
-              ms.appendLeft(p.value.end, `: ${p.value.name}()`)
-              recordRead(p.value.name)
-            } else if (b?.kind === 'prop') {
-              ms.appendLeft(p.value.end, `: ${propText(p.value.name, b)}`)
-              recordRead(p.value.name)
-            }
+            const read = readText(p.value)
+            if (read !== null) ms.appendLeft(p.value.end, `: ${read}`)
           } else if (p.value) {
             if (p.value.type === 'FunctionExpression' || p.value.type === 'ArrowFunctionExpression') {
               walkFunction(p.value, null)
@@ -1581,10 +1898,7 @@ function plainPass(
         for (const a of node.arguments ?? []) walkExpr(a, true)
         return
       case 'MemberExpression':
-        recordStorePathIfStatic(node)
-        walkExpr(node.object, true)
-        if (node.computed && node.property) walkExpr(node.property, true)
-
+        walkMember(node, inPath || recordPath(node))
         return
       case 'AssignmentExpression':
         rewriteAssignment(node, valueUsed)
@@ -1637,13 +1951,14 @@ function plainPass(
         if (node.options) walkExpr(node.options, true)
         return
       // ── JSX ──
-      case 'JSXElement': {
+      case 'JSXElement':
+      case 'JSXFragment':
+        jsxDepth++
+        if (node.type === 'JSXElement') walkJsxTag(node)
         walkJsxOpening(node.openingElement)
         for (const c of node.children ?? []) walkJsxChild(c)
-        return
-      }
-      case 'JSXFragment':
-        for (const c of node.children ?? []) walkJsxChild(c)
+        jsxDepth--
+
         return
       case 'JSXExpressionContainer':
         walkExpr(node.expression, true)
@@ -1652,6 +1967,26 @@ function plainPass(
         if (node.type.startsWith('TS')) return
         return
     }
+  }
+
+  let tagUsed = false
+  const tagName = moduleScopeNames.has('__plainTag') ? '__plainTag$' : '__plainTag'
+  /**
+   * A tag that names a prop or state is a read of it: `<Tag>` renders through
+   * `_tag` of `@pyreon/core`, which gets that read, so what it renders follows it.
+   * The read stands behind every attribute: a spread cannot choose the tag.
+   */
+  function walkJsxTag(el: N): void {
+    const { name, typeArguments, attributes } = el.openingElement
+    let root = name
+    while (root.type === 'JSXMemberExpression') root = root.object
+    if (root.type !== 'JSXIdentifier' || (root === name && !isComponentTag(root.name))) return
+    const read = readText(root)
+    if (read === null) return
+    tagUsed = true
+    ms.overwrite(name.start, name.end, tagName)
+    if (el.closingElement) ms.overwrite(el.closingElement.name.start, el.closingElement.name.end, tagName)
+    ms.appendLeft((attributes.at(-1) ?? typeArguments ?? name).end, ` _tag={${read}${code.slice(root.end, name.end)}}`)
   }
 
   function walkJsxOpening(opening: N): void {
@@ -1903,18 +2238,6 @@ function plainPass(
       while (root?.type === 'MemberExpression') root = root.object
       if (root?.type === 'Identifier') {
         const rb = lookup(root.name)
-        if (rb?.kind === 'store') {
-          // Walk the CHILDREN (rewrites the root read → `user().name = v`)
-          // rather than the whole member expression, so the WRITE target's
-          // own path is not recorded as a read — a conditional writer would
-          // otherwise hoist its target into the prologue and re-trigger
-          // itself on every write.
-          walkExpr(left.object, true)
-          if (left.computed && left.property) walkExpr(left.property, true)
-          walkExpr(node.right, true)
-
-          return
-        }
         if (rb && (rb.kind === 'state' || rb.kind === 'derived')) {
           warn(
             left.start,
@@ -1931,7 +2254,10 @@ function plainPass(
           )
         }
       }
-      walkExpr(left, true) // rewrites the root read: `obj().k = v`
+      // Rewrites the root read (`user().name = v`). The path it writes is not
+      // recorded as a read: a conditional writer would hoist its own target
+      // into the prologue and run again on every write.
+      walkMember(left, false)
       walkExpr(node.right, true)
 
       return
@@ -1989,13 +2315,6 @@ function plainPass(
       while (root?.type === 'MemberExpression') root = root.object
       if (root?.type === 'Identifier') {
         const rb = lookup(root.name)
-        if (rb?.kind === 'store') {
-          // Deep state: the proxy's set trap notifies — no warning; walk
-          // children so the WRITE target path is not recorded as a read.
-          walkExpr(arg.object, true)
-          if (arg.computed && arg.property) walkExpr(arg.property, true)
-          return
-        }
         if (rb?.kind === 'state') {
           warn(
             arg.start,
@@ -2008,7 +2327,7 @@ function plainPass(
           )
         }
       }
-      walkExpr(arg, true)
+      walkMember(arg, false)
 
       return
     }
@@ -2016,6 +2335,7 @@ function plainPass(
   }
 
   // ── Run ───────────────────────────────────────────────────────────────────
+  findVarStates(program.body)
   enterBody(program.body)
   for (const stmt of program.body as N[]) walkStmt(stmt)
 
@@ -2040,11 +2360,15 @@ function plainPass(
   if (used.store && !(emitNames.store === 'createStore' && reactivityImported.has('createStore'))) {
     needed.push(emitNames.store === 'createStore' ? 'createStore' : `createStore as ${emitNames.store}`)
   }
-  if (splitPropsUsed) {
-    // `splitProps` lives in `@pyreon/core` (a plain module already depends on
-    // it via `@pyreon/core/plain`); injected under an internal alias so it can
-    // never collide with a user binding.
-    const coreImport = `import { splitProps as ${splitPropsName} } from '@pyreon/core'; `
+  const fromCore = [
+    ...(splitPropsUsed ? [`splitProps as ${splitPropsName}`] : []),
+    ...(tagUsed ? [`_tag as ${tagName}`] : []),
+  ]
+  if (fromCore.length > 0) {
+    // They live in `@pyreon/core` (a plain module already depends on it via
+    // `@pyreon/core/plain`); injected under internal aliases so they can never
+    // collide with a user binding.
+    const coreImport = `import { ${fromCore.join(', ')} } from '@pyreon/core'; `
     ms.appendLeft(stripRanges.length > 0 ? stripRanges[0]!.start : (program.body[0]?.start ?? 0), coreImport)
   }
   if (needed.length > 0) {

@@ -539,6 +539,8 @@ setErrorHandler((err) => {
 
 Without a handler of yours, an error is reported like any uncaught error of the page: the browser prints it and calls `window.onerror`, so error monitoring sees it. On a server, and in a browser without `reportError()`, it goes to `console.error`. An error is never silently swallowed.
 
+Your handler also gets a `redirect()` or a `notFound()` from `@pyreon/router` that nothing took, although it is not an error: without a handler it is only printed.
+
 One failing reader does not stop the others: every reader of an update runs. No error is lost, and none reaches the code that wrote the signal, so `count.set(1)` returns:
 
 - An error inside `effect()` goes to the error handler at once.
@@ -938,6 +940,7 @@ The same holds for a nested read (`{state.user.name}`) and for a component prop:
 - **Array support**: `push`, `pop`, `splice`, and direct index assignment all trigger reactive updates; array `length` changes are tracked via a dedicated signal
 - **Proxy-based**: mutate properties directly with standard JavaScript syntax
 - **Proxy caching**: each raw object gets at most one proxy (cached in a WeakMap)
+- **Copies share what you did not replace**: after `const next = createStore({ ...state, count: 1 })`, `next.items === state.items`, as with plain objects in JavaScript, so a `push` into one is seen in both. Copy the list as well (`items: [...state.items]`) if they should part. The rows in it are still shared; `snapshot(state)` parts everything. A value that is a store already is never wrapped again
 
 ### Complex Nested Mutations
 
@@ -1002,6 +1005,57 @@ filtered.forEach((item) => state.items.push(item))
 const state = createStore({ temp: 'value', keep: 'this' })
 delete state.temp // signal for "temp" fires with undefined, then is removed
 ```
+
+### Getters and Setters
+
+A getter in a store follows what it reads, like a function would, and a setter tells the readers of every field it writes. Both run with the store as `this`:
+
+```ts
+const cart = createStore({
+  items: [{ price: 5, count: 1 }],
+  get total() {
+    return this.items.reduce((sum, item) => sum + item.price * item.count, 0)
+  },
+})
+
+effect(() => console.log(cart.total)) // 5
+cart.items[0].count = 3 // 15
+```
+
+A getter runs again with each read. When it does much work, or many places read it, keep the result in a `computed(() => cart.total)`.
+
+The getters, setters and methods of a **class** work the same way, those of its parent class too:
+
+```ts
+class Counter {
+  count = 0
+  get double() {
+    return this.count * 2
+  }
+  add() {
+    this.count++
+  }
+}
+
+const counter = createStore(new Counter())
+effect(() => console.log(counter.double)) // 0
+counter.add() // 2
+```
+
+A private field (`#count`) belongs to the instance itself, and no store can stand in for that. A getter that reads one runs on the instance and is not followed; a warning in development names it. Use an ordinary field, or keep the instance out of the store with [`markRaw`](#markraw). A method that uses a private field throws, as with any `Proxy`.
+
+### Frozen Objects
+
+A frozen object can be part of a store, an answer from an API client for example. What is nested in it is wrapped and followed as anywhere else. A write to the frozen object itself throws the `TypeError` that JavaScript throws; replace the object instead:
+
+```ts
+const state = createStore({ config: Object.freeze({ theme: 'dark' }) })
+state.config.theme // 'dark'
+state.config.theme = 'light' // TypeError
+state.config = Object.freeze({ theme: 'light' }) // its readers run again
+```
+
+`Object.isFrozen(state.config)` is `false`: the store around the object is not frozen, the object in it is. `Object.freeze(state.config)` freezes the store too. From then on it gives you what is nested in it as it is, and nobody follows that.
 
 ### Store with Effects
 
@@ -1115,6 +1169,10 @@ reconcile({ user: { name: 'Alice', age: 31 }, items: [{ id: 1, text: 'Hello' }] 
 1. **Objects**: walks all keys in the source. For each key, if both source and target values are objects and the target is a store proxy, recurse. Otherwise, assign directly (the store proxy's set trap skips if `Object.is` equal). Keys present in the target but not in the source are deleted.
 
 2. **Arrays**: reconciles by index. Elements at the same index are recursively diffed rather than replaced wholesale. Excess old elements are trimmed by setting `target.length`.
+
+3. **Frozen answers**: plain objects and arrays that are frozen are copied into the store, so that the next answer can be compared with them field by field. Your frozen object stays as it is.
+
+4. **Getters**: a property of the store that has only a getter is left alone. The store makes that value itself.
 
 ### reconcile with API Responses
 

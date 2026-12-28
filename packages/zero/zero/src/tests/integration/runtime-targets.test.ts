@@ -158,8 +158,8 @@ describe('vercel', () => {
     expect(res.body).toContain('node page')
   }, T)
 
-  it('an app with no declarations emits byte-identical output to before (config.json + .vc-config.json)', async () => {
-    // The security headers are routes of their own (security-static.test.ts).
+  it('an app with no declarations and no public files: the exact config.json and .vc-config.json', async () => {
+    // The security headers are routes of their own (security-static.test.ts), and so is each public file (public-static-files.test.ts).
     await buildFixture({ mode: 'ssr', adapter: vercelAdapter(), security: false }, PLAIN_FIXTURE)
     const out = join(PLAIN_FIXTURE, '.vercel', 'output')
     expect(readFileSync(join(out, 'config.json'), 'utf-8')).toBe(
@@ -168,7 +168,6 @@ describe('vercel', () => {
           version: 3,
           routes: [
             { src: '/assets/(.*)', headers: { 'Cache-Control': 'public, max-age=31536000, immutable' } },
-            { src: '/(favicon\\..*|site\\.webmanifest|robots\\.txt|sitemap\\.xml)', dest: '/$1' },
             { src: '/(.*)', dest: '/ssr' },
           ],
         },

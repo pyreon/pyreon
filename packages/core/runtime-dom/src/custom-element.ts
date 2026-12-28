@@ -2,7 +2,7 @@ import type { Ref, VNode } from '@pyreon/core'
 import { _createVNode } from '@pyreon/core/internal'
 import { _liveSpread } from './live-spread'
 import { applyProp, copyAttrs, EVENT_RE, type SpreadAccessor } from './props'
-import { _isHydrationActive } from './template'
+import { _isHydrationActive } from './hydration-seam'
 
 type Attrs = Record<string, unknown>
 

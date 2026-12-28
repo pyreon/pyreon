@@ -610,9 +610,9 @@ The `state` travels in the callback URL, so a store keyed by it cannot tell WHO 
 
 ---
 
-### An unsafe dev-only default documented only in a comment
+### An unsafe default documented only in a comment, or only warned about
 
-`createSyncServer({ port })` without `authorize` accepts every connection. It warns once per instance, in production too, because this is a live misconfiguration an operator must see. When a strict test assertion (`expect(warnSpy).not.toHaveBeenCalled()`) breaks on an unrelated warning, give the test a production config rather than weakening the assertion. Reference: `packages/fundamentals/sync/src/server.ts`; test `server-open-relay-warning.test.ts`.
+A warning in a log is easy to miss, so the unsafe choice has to be written down in code. `createSyncServer` does not start without `authorize`; an open relay says `authorize: 'everyone'`. Make the option required in the type and check it at runtime, because untyped code passes `undefined`. When a strict test assertion (`expect(warnSpy).not.toHaveBeenCalled()`) breaks on an unrelated warning, give the test a production config rather than weakening the assertion. Reference: `packages/fundamentals/sync/src/server.ts`; test `server-authorize-required.test.ts`.
 
 ---
 

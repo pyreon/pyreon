@@ -229,7 +229,7 @@ export type {
   UrlStateOptions,
   UrlStateSignal,
 } from '@pyreon/url-state'
-export { useUrlState } from '@pyreon/url-state'
+export { defineSearch, useUrlState } from '@pyreon/url-state'
 
 // ─── DnD ─────────────────────────────────────────────────────────────────────
 

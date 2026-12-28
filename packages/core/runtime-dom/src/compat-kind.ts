@@ -1,7 +1,8 @@
 /** What a child of a React or Preact app is, for `compat-instance.ts`: a position shows one kind at a time. */
 import type { VNode, VNodeChild } from '@pyreon/core'
-import { Fragment } from '@pyreon/core'
-import { _isVNodeLike } from '@pyreon/core/internal'
+import { Fragment, Match } from '@pyreon/core'
+import { _isVNode, _isVNodeLike } from '@pyreon/core/internal'
+import { keepsItself } from './live-fragment'
 
 export const EMPTY = 0
 export const TEXT = 1
@@ -33,4 +34,12 @@ export function rootKids(out: VNodeChild): VNodeChild[] {
 
 export function listOf(v: VNodeChild): VNodeChild[] {
   return Array.isArray(v) ? v : (v as VNode).children
+}
+
+/** Whether `<Switch>` finds a `<Match>` in it, also in a list or a fragment. Each of them has its own live position. */
+export function holdsMatch(v: unknown): boolean {
+  if (Array.isArray(v)) return v.some(holdsMatch)
+  if (!_isVNode(v) || keepsItself(v)) return false
+
+  return v.type === Match || (v.type === Fragment && (holdsMatch(v.children) || holdsMatch(v.props.children)))
 }

@@ -19,9 +19,12 @@ export function isModuleState(md: ModuleDeclIR): boolean {
   return md.reactive !== undefined
 }
 
+/** A signal or computed. */
+export type StateDecl = Extract<DeclIR, { kind: 'signal' | 'computed' }>
+
 /** The module state as the component-shaped declarations inference already understands. */
-export function moduleStateDecls(mds: readonly ModuleDeclIR[]): DeclIR[] {
-  const out: DeclIR[] = []
+export function moduleStateDecls(mds: readonly ModuleDeclIR[]): StateDecl[] {
+  const out: StateDecl[] = []
   for (const md of mds) {
     if (md.reactive?.kind === 'signal') out.push({ kind: 'signal', name: md.name, type: md.type, initial: md.initial })
     else if (md.reactive?.kind === 'computed') out.push({ kind: 'computed', name: md.name, expr: md.initial, ...(md.type.kind === 'unknown' ? {} : { type: md.type }) })
@@ -29,9 +32,9 @@ export function moduleStateDecls(mds: readonly ModuleDeclIR[]): DeclIR[] {
   return out
 }
 
-/** The per-file singleton's type name. */
-export function moduleStateClassName(): string {
-  return `PyreonModuleState${synthStructSuffix()}`
+/** The type name of a file's singleton: the one being emitted, or the one whose synthesized names end in `suffix`. */
+export function moduleStateClassName(suffix: string = synthStructSuffix()): string {
+  return `PyreonModuleState${suffix}`
 }
 
 /** What a call by its name reaches inside a store or a model: its own functions, and the file's it has no name for. */

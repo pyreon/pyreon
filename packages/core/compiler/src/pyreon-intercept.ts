@@ -118,14 +118,15 @@
  *
  * ## fixable
  *
- * A diagnostic reports `fixable: true` ONLY when `migratePyreonCode`
- * (`pyreon-migrate.ts`) can auto-fix it mechanically — today the three
- * unambiguous codes `signal-write-as-call`, `for-with-key`, and
- * `as-unknown-as-vnodechild` (kept in sync via `AUTO_FIXABLE_PYREON_CODES`).
- * Every other code stays `fixable: false`: the fix needs human judgement,
- * and claiming otherwise would mislead a consumer who wires their UX off the
- * flag. The contract is locked in `tests/pyreon-intercept.test.ts`
- * ("fixable contract") + the round-trip test in `tests/pyreon-migrate.test.ts`.
+ * A diagnostic reports `fixable: true` exactly when it brings an edit, and
+ * `migratePyreonCode` (`pyreon-migrate.ts`) applies those edits. Only three
+ * codes have one (`AUTO_FIXABLE_PYREON_CODES`): `signal-write-as-call`,
+ * `for-with-key` and `as-unknown-as-vnodechild`, and only where the file says
+ * that the name is Pyreon's and the edit keeps what the code does. Every other
+ * finding stays `fixable: false`: the fix needs human judgement, and claiming
+ * otherwise would mislead a consumer who wires their UX off the flag. The
+ * contract is locked in `tests/pyreon-intercept.test.ts` ("fixable contract")
+ * and in `tests/pyreon-migrate.test.ts`.
  *
  * Designed for three consumers:
  *  1. Compiler pre-pass warnings during build
@@ -137,6 +138,7 @@ import { detectPlain, transformPlain } from './plain'
 import { filterSuppressed } from './detector-suppression'
 import ts from 'typescript'
 import { findChartsLegacyImports } from './charts-migration'
+import { canBeKeyFunction, isOneValueWrite, PyreonNames, signalFactoryOf, type SourceOptions } from './pyreon-names'
 import { findStaleForItemReads } from './stale-for-item'
 import { assertClassicTs } from './ts'
 
@@ -188,6 +190,18 @@ export interface PyreonDiagnostic {
   fixable: boolean
 }
 
+/** The repair of one finding: `start` to `end` becomes `text`. */
+export interface PyreonEdit {
+  start: number
+  end: number
+  text: string
+  /** What the change replaces, and what stands there after it. */
+  before: string
+  after: string
+  /** One-line human summary. */
+  description: string
+}
+
 // ═══════════════════════════════════════════════════════════════════════════════
 // Detection context
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -196,6 +210,10 @@ interface DetectContext {
   sf: ts.SourceFile
   code: string
   diagnostics: PyreonDiagnostic[]
+  /** The findings with a safe repair. */
+  edits: Map<PyreonDiagnostic, PyreonEdit>
+  /** Whose the names of the file are. */
+  names: PyreonNames
   /**
    * The module is Plain Mode (`'use plain'` / `@pyreon/core/plain` import).
    * The dialect-aware detectors early-return: destructured props and
@@ -206,17 +224,15 @@ interface DetectContext {
   plainMode: boolean
   /**
    * Identifiers bound to `signal(...)` or `computed(...)` calls anywhere in
-   * the file. Populated by `collectSignalBindings()` before the main
-   * detection walk. Used by `detectSignalWriteAsCall` to flag `sig(value)`
-   * patterns that should be `sig.set(value)`.
+   * the file, by name. Populated by `collectAccessorBindings()` before the main
+   * detection walk, for the detectors of a missing call and of an early return.
    */
   signalBindings: Set<string>
   /**
    * Identifiers bound to a `useX(...)` hook call (`const x = useX(...)` —
    * PascalCase after `use`). Populated by `collectAccessorBindings()`.
-   * Kept SEPARATE from `signalBindings` on purpose: a hook result called
-   * with arguments (`nav('/home')`) is legitimate, so hook bindings must
-   * never feed `detectSignalWriteAsCall`. Consumed by the accessor-uncalled
+   * Kept SEPARATE from `signalBindings`: a hook result can be anything.
+   * Consumed by the accessor-uncalled
    * detectors (evidence-gated, see `zeroArgCalled`) and by the hook tier of
    * `static-early-return-conditional` (zero-arg call in the condition).
    */
@@ -268,18 +284,21 @@ function pushDiag(
   message: string,
   current: string,
   suggested: string,
-  fixable: boolean,
+  /** `false`: the repair needs a human. */
+  edit: PyreonEdit | false,
 ): void {
   const { line, character } = ctx.sf.getLineAndCharacterOfPosition(node.getStart(ctx.sf))
-  ctx.diagnostics.push({
+  const diagnostic: PyreonDiagnostic = {
     code,
     message,
     line: line + 1,
     column: character,
     current: current.trim(),
     suggested: suggested.trim(),
-    fixable,
-  })
+    fixable: edit !== false,
+  }
+  ctx.diagnostics.push(diagnostic)
+  if (edit) ctx.edits.set(diagnostic, edit)
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -309,25 +328,39 @@ export function findJsxAttribute(
 // Pattern: <For> without `by` / with `key`
 // ═══════════════════════════════════════════════════════════════════════════════
 
+function detectForWithKey(ctx: DetectContext, tag: ts.Identifier, keyAttr: ts.JsxAttribute): void {
+  const value = keyAttr.initializer && ts.isJsxExpression(keyAttr.initializer) ? keyAttr.initializer.expression : undefined
+  const isKeyFunction = value !== undefined && canBeKeyFunction(value, ctx.names)
+  const { name } = keyAttr
+  pushDiag(
+    ctx,
+    keyAttr,
+    'for-with-key',
+    '`key` on <For> is reserved by JSX for VNode reconciliation and is extracted before the prop reaches the runtime. In Pyreon, use `by` for list identity.',
+    getNodeText(ctx, keyAttr),
+    isKeyFunction ? getNodeText(ctx, keyAttr).replace(/^key\b/, 'by') : 'by={(item) => item.id}',
+    isKeyFunction &&
+      ctx.names.isPyreons(tag, 'For') && {
+        start: name.getStart(ctx.sf),
+        end: name.getEnd(),
+        text: 'by',
+        before: 'key',
+        after: 'by',
+        description: '`<For key={…}>` → `<For by={…}>`',
+      },
+  )
+}
+
 function detectForKeying(ctx: DetectContext, node: ts.JsxOpeningLikeElement): void {
-  if (getJsxTagName(node) !== 'For') return
+  const tag = node.tagName
+  if (!ts.isIdentifier(tag) || tag.text !== 'For') return
 
   const keyAttr = findJsxAttribute(node, 'key')
-  if (keyAttr) {
-    pushDiag(
-      ctx,
-      keyAttr,
-      'for-with-key',
-      '`key` on <For> is reserved by JSX for VNode reconciliation and is extracted before the prop reaches the runtime. In Pyreon, use `by` for list identity.',
-      getNodeText(ctx, keyAttr),
-      getNodeText(ctx, keyAttr).replace(/^key\b/, 'by'),
-      // Auto-fixable via `migratePyreonCode` (renames the attribute name).
-      true,
-    )
-  }
+  const byAttr = findJsxAttribute(node, 'by')
+  // Beside a `by`, it is the key of the `<For>` itself in a list.
+  if (keyAttr && !byAttr) detectForWithKey(ctx, tag, keyAttr)
 
   const eachAttr = findJsxAttribute(node, 'each')
-  const byAttr = findJsxAttribute(node, 'by')
   if (eachAttr && !byAttr && !keyAttr) {
     // The fix is the author's own tag with `by` added after `each`, so it keeps
     // their expression (`each={visible()}`) instead of a generic `each={items}`.
@@ -936,23 +969,6 @@ function detectCssPropOnComponent(ctx: DetectContext, node: ts.JsxAttribute): vo
 // Pattern: signal-write-as-call (sig(value) instead of sig.set(value))
 // ═══════════════════════════════════════════════════════════════════════════════
 
-/**
- * Walks the file and collects every identifier bound to a `signal(...)` or
- * `computed(...)` call. Only `const` declarations are tracked — `let`/`var`
- * may be reassigned to non-signal values, so a use-site call wouldn't be a
- * reliable signal-write.
- *
- * The collection is intentionally scope-blind: a name shadowed in a nested
- * scope (`const x = signal(0); function f() { const x = 5; x(7) }`) would
- * produce a false positive on `x(7)`. That tradeoff is acceptable because
- * (1) shadowing a signal name with a non-signal is itself unusual and
- * (2) the detector message points at exactly the wrong-shape call so a
- * human reviewer can dismiss the rare false positive in seconds.
- */
-export function collectSignalBindings(sf: ts.SourceFile): Set<string> {
-  return collectAccessorBindings(sf).signals
-}
-
 export interface AccessorBindings {
   /** `const x = signal(...)` / `computed(...)` — definitely accessors. */
   signals: Set<string>
@@ -978,10 +994,9 @@ export interface AccessorBindings {
 
 /**
  * ONE walk collecting the three identifier sets the accessor-shaped
- * detectors share (`signal-write-as-call`, `static-early-return-conditional`,
- * `accessor-uncalled-in-template`, `accessor-uncalled-in-condition`).
- * `collectSignalBindings` (the historical export `pyreon-migrate` consumes)
- * delegates here so the two can never drift.
+ * detectors share (`static-early-return-conditional`,
+ * `accessor-uncalled-in-template`, `accessor-uncalled-in-condition`). It goes by
+ * names, whatever their scope: `signal-write-as-call`, which has a repair, does not.
  */
 export function collectAccessorBindings(sf: ts.SourceFile): AccessorBindings {
   const signals = new Set<string>()
@@ -1053,25 +1068,46 @@ export function collectAccessorBindings(sf: ts.SourceFile): AccessorBindings {
 }
 
 function detectSignalWriteAsCall(ctx: DetectContext, node: ts.CallExpression): void {
-  if (ctx.signalBindings.size === 0) return
   const callee = node.expression
   if (!ts.isIdentifier(callee)) return
-  if (!ctx.signalBindings.has(callee.text)) return
   // `sig()` (zero args) is a READ — that's the intended Pyreon API.
   if (node.arguments.length === 0) return
   // `sig.set(x)` / `sig.update(fn)` / `sig.peek()` — the proper write/read
   // surface — go through PropertyAccess, not direct CallExpression on the
   // identifier. So if we got here, the call is `sig(value)` or
   // `sig(value, ..)` which is the buggy shape.
+  const factory = signalFactoryOf(callee, ctx.names)
+  if (!factory) return
+  const text = getNodeText(ctx, node)
+  if (factory.text === 'computed') {
+    pushDiag(
+      ctx,
+      node,
+      'signal-write-as-call',
+      `\`${callee.text}(value)\` writes nothing: \`${callee.text}\` is a computed, it ignores its arguments and has no \`.set\`. Write the signals that it reads.`,
+      text,
+      `${callee.text}()`,
+      false,
+    )
+    return
+  }
+  const after = `${callee.text}.set(${node.arguments.map((a) => getNodeText(ctx, a)).join(', ')})`
   pushDiag(
     ctx,
     node,
     'signal-write-as-call',
     `\`${callee.text}(value)\` does NOT write the signal — \`signal()\` is the read-only callable surface and ignores its arguments. Use \`${callee.text}.set(value)\` to assign or \`${callee.text}.update((prev) => …)\` to derive from the previous value. Pyreon's runtime warns about this pattern in dev, but the warning fires AFTER the silent no-op.`,
-    getNodeText(ctx, node),
-    `${callee.text}.set(${node.arguments.map((a) => getNodeText(ctx, a)).join(', ')})`,
-    // Auto-fixable via `migratePyreonCode` (`sig(v)` → `sig.set(v)`).
-    true,
+    text,
+    after,
+    ctx.names.isPyreons(factory, 'signal') &&
+      isOneValueWrite(node, ctx.names) && {
+        start: callee.getEnd(),
+        end: callee.getEnd(),
+        text: '.set',
+        before: text,
+        after,
+        description: `\`${callee.text}(…)\` → \`${callee.text}.set(…)\``,
+      },
   )
 }
 
@@ -1767,8 +1803,14 @@ function detectAsUnknownAsVNodeChild(ctx: DetectContext, node: ts.AsExpression):
     '`as unknown as VNodeChild` is unnecessary — `JSX.Element` (the type produced by JSX) is already assignable to `VNodeChild`. Remove the double cast; it is pure noise that hides genuine type issues if they ever appear at this site.',
     getNodeText(ctx, node),
     getNodeText(ctx, inner.expression),
-    // Auto-fixable via `migratePyreonCode` (drops the double cast).
-    true,
+    ctx.names.isPyreons(outerType.typeName, 'VNodeChild') && {
+      start: inner.expression.getEnd(),
+      end: node.getEnd(),
+      text: '',
+      before: getNodeText(ctx, node),
+      after: getNodeText(ctx, inner.expression),
+      description: 'remove `as unknown as VNodeChild`',
+    },
   )
 }
 
@@ -2009,14 +2051,22 @@ function detectPlainModeWarnings(ctx: DetectContext, filename: string): void {
   }
 }
 
-export function detectPyreonPatterns(code: string, filename = 'input.tsx'): PyreonDiagnostic[] {
+/** The findings in `code`, and the repair of those that have a safe one. */
+export function findPyreonPatterns(
+  code: string,
+  filename: string,
+  options?: SourceOptions,
+): { diagnostics: PyreonDiagnostic[]; edits: ReadonlyMap<PyreonDiagnostic, PyreonEdit> } {
+  const isTs = /\.[cm]?ts$/.test(filename)
   assertClassicTs()
-  const sf = ts.createSourceFile(filename, code, ts.ScriptTarget.ESNext, true, ts.ScriptKind.TSX)
+  const sf = ts.createSourceFile(filename, code, ts.ScriptTarget.ESNext, true, isTs ? ts.ScriptKind.TS : ts.ScriptKind.TSX)
   const bindings = collectAccessorBindings(sf)
   const ctx: DetectContext = {
     sf,
     code,
     diagnostics: [],
+    edits: new Map(),
+    names: new PyreonNames(options),
     plainMode: detectPlain(code),
     signalBindings: bindings.signals,
     hookBindings: bindings.hooks,
@@ -2035,7 +2085,15 @@ export function detectPyreonPatterns(code: string, filename = 'input.tsx'): Pyre
   // pattern matcher without a type checker has findings that are correct code
   // it cannot tell apart, and the alternative to an escape hatch is changing
   // correct code to quiet a tool.
-  return filterSuppressed(ctx.diagnostics, code, 'pyreon-patterns')
+  return { diagnostics: filterSuppressed(ctx.diagnostics, code, 'pyreon-patterns'), edits: ctx.edits }
+}
+
+export function detectPyreonPatterns(
+  code: string,
+  filename = 'input.tsx',
+  options?: SourceOptions,
+): PyreonDiagnostic[] {
+  return findPyreonPatterns(code, filename, options).diagnostics
 }
 
 /**

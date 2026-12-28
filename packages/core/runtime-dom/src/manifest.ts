@@ -90,13 +90,14 @@ dispose()`,
       kind: 'function',
       signature: 'hydrateRoot(container: Element | ShadowRoot, root: VNodeChild): () => void',
       summary:
-        'Hydrate server-rendered HTML. Walks the existing DOM and attaches reactive bindings without recreating elements. Expects the DOM to match the VNode tree structure — mismatches emit dev-mode warnings. Returns an unmount function. NOTE the argument order is `(container, root)` — the CONTAINER comes first, which is the REVERSE of `mount(root, container)`.',
+        'Hydrate server-rendered HTML. Walks the existing DOM and attaches reactive bindings without recreating elements. Where the server HTML differs from what the client renders, hydration corrects it: what fits stays, what is missing is created, what is left over is removed, and dev mode warns. Returns an unmount function. NOTE the argument order is `(container, root)` — the CONTAINER comes first, which is the REVERSE of `mount(root, container)`.',
       example: `import { hydrateRoot } from "@pyreon/runtime-dom"
 
 // Hydrate SSR-rendered HTML — container FIRST, then the app:
 hydrateRoot(document.getElementById("app")!, <App />)`,
       mistakes: [
         'Passing arguments in `mount` order — `hydrateRoot(container, root)` takes the container FIRST (opposite of `mount(root, container)`)',
+        'Filling an element from a script before hydration — an element the client renders without children is emptied. Fill it in a `ref`, or in the `onMount` of the component that renders it, or give it `dangerouslySetInnerHTML={{ __html: "" }}` so that hydration keeps what it holds',
       ],
       seeAlso: ['mount', '@pyreon/runtime-server'],
     },
@@ -173,7 +174,7 @@ hydrateRoot(document.getElementById("app")!, <App />)`,
       kind: 'function',
       signature: '_tpl(html: string, bind: (root: Element) => (() => void) | undefined, flags?: number, key?: string | number | null): NativeItem',
       summary:
-        'Compiler-internal: instantiate a cached template and run its bindings. The html string is parsed into a `<template>` ONCE per distinct string (module-level cache); every call `cloneNode(true)`s the content and invokes `bind(root)` — which wires reactive bindings and returns the cleanup. Returns a `NativeItem` (the element and its cleanup) that `mountChild`/`hydrateRoot` consume directly. Sole-dynamic-text children arrive with a BAKED `" "` placeholder text node in the html (grabbed via `.firstChild` — no createTextNode/appendChild per instantiation). The optional third argument is a bit set the compiler computes: `1` when the element is built where it is mounted, once for each mount, and not where its JSX stands: one with a `key`, a direct child of an element, a fragment or a component, and any other element that is a value (a `const`, a prop) when it shows only what the compiler knows (fixed text, components, signals that the file makes); `2` when the template is rooted at a bare SVG element such as `<g>` or `<path>` (the string is parsed inside an `<svg>` wrapper so it lands in the SVG namespace); `4` when it is rooted at a bare MathML element such as `<mi>` or `<mrow>` (parsed inside a `<math>` wrapper). The compiler decides both from the root tag, so the runtime carries no tag list. `8` marks a part of a root fragment that has something in front of it, so that hydration does not give it the server node of that. `64` marks a root at a tag HTML shares with SVG (`<a>`, `<title>`, `<script>`, `<style>`, `<font>`): it is built in the namespace of the parent that is being mounted into (each template string is cached once per namespace), so the same component is HTML under a `<div>` and SVG under an `<svg>`, as the browser reads the server\'s markup. The optional fourth argument is the JSX `key` of a keyed root (`<tr key={row.id}>`, flag `1` always set): the item carries it as `key`, the same field a VNode carries its key in, so the keyed `.map()` reconciler and components reading the keys of their children see it unchanged. `bind` reads what it reads when the element is built. A plain value that belongs to the place where the JSX stands is an argument of a function around the call: `((__v0) => _tpl(html, (__root) => { … __v0 … }, 1))(n)`. Not intended for direct use — the JSX compiler emits `_tpl()` calls automatically.',
+        'Compiler-internal: instantiate a cached template and run its bindings. The html string is parsed into a `<template>` ONCE per distinct string (module-level cache); every call `cloneNode(true)`s the content and invokes `bind(root)` — which wires reactive bindings and returns the cleanup. Returns a `NativeItem` (the element and its cleanup) that `mountChild`/`hydrateRoot` consume directly. Sole-dynamic-text children arrive with a BAKED `" "` placeholder text node in the html (grabbed via `.firstChild` — no createTextNode/appendChild per instantiation). The optional third argument is a bit set the compiler computes: `1` when the element is built where it is mounted, once for each mount, and not where its JSX stands: one with a `key`, a direct child of an element, a fragment or a component, and any other element that is a value (a `const`, a prop) when it shows only what the compiler knows (fixed text, components, signals that the file makes); `8` marks a part of a root fragment that has something in front of it, so that hydration does not give it the server node of that. A template that is SVG or MathML content, or that something is mounted into such content of, is made by `_tplNs` instead; `_tpl` with one of its flags (output of an older compiler) throws. The optional fourth argument is the JSX `key` of a keyed root (`<tr key={row.id}>`, flag `1` always set): the item carries it as `key`, the same field a VNode carries its key in, so the keyed `.map()` reconciler and components reading the keys of their children see it unchanged. `bind` reads what it reads when the element is built. A plain value that belongs to the place where the JSX stands is an argument of a function around the call: `((__v0) => _tpl(html, (__root) => { … __v0 … }, 1))(n)`. Not intended for direct use — the JSX compiler emits `_tpl()` calls automatically.',
       example: `// Compiler output for <div class="box">{text()}</div>:
 _tpl("<div class=\\"box\\"> </div>", (__root) => {
   const __t0 = __root.firstChild as Text
@@ -185,7 +186,21 @@ _tpl("<div class=\\"box\\"> </div>", (__root) => {
         'The html is parsed + cached per DISTINCT string (module-level) then `cloneNode(true)`d — a dynamically-built html string defeats the cache (a `<template>` parse per unique string)',
         'Bindings run against the CLONE after ALL node references are captured (the two-phase ref-hoist) — this is what keeps a dynamic slot before static siblings from corrupting their walks; the capture-before-mutate ordering is load-bearing, not cosmetic',
       ],
-      seeAlso: ['_bindText', '_bindDirect'],
+      seeAlso: ['_tplNs', '_bindText', '_bindDirect'],
+    },
+    {
+      name: '_tplNs',
+      kind: 'function',
+      signature: '_tplNs(html: string, bind: (root: Element) => (() => void) | undefined, flags?: number, key?: string | number | null): NativeItem',
+      summary:
+        'Compiler-internal: `_tpl` for a template that needs to know its namespace. An app whose templates are all HTML, icons with their whole `<svg>` included, does not carry it. It takes the flags of `_tpl` and four more: `2` when the template is rooted at a bare SVG element such as `<g>` or `<path>` (the string is parsed inside an `<svg>` wrapper so it lands in the SVG namespace); `4` when it is rooted at a bare MathML element such as `<mi>` or `<mrow>` (parsed inside a `<math>` wrapper); `16` when an expression or a component stands in an `<svg>` or `<math>` of the template; `64` when the root is a tag HTML shares with SVG (`<a>`, `<title>`, `<script>`, `<style>`, `<font>`): it is built in the namespace of the parent that is being mounted into (each template string is cached once per namespace), so the same component is HTML under a `<div>` and SVG under an `<svg>`, as the browser reads the server\'s markup. The compiler decides all of this from the tags, so the runtime carries no tag list. Not intended for direct use.',
+      example: `// Compiler output for <path d="M0 0h8" />, a component of its own:
+_tplNs("<path d=\\"M0 0h8\\"></path>", () => null, 2)`,
+      mistakes: [
+        'COMPILER-EMITTED — never hand-write `_tplNs()`; write the JSX, or use `h()`, which asks the parent for its namespace',
+        'A library that ships compiled output has to be built with the compiler of the same release: older output asks `_tpl` for these templates, and that throws',
+      ],
+      seeAlso: ['_tpl'],
     },
     {
       name: '_bindText',
@@ -260,7 +275,7 @@ declare function reportToTelemetry(name: string, data: unknown): void`,
       kind: 'function',
       signature: 'trackInputLimits(): void',
       summary:
-        'Keep the value of an `<input>` right when its `type`, `min`, `max` or `step` is written after it or changes later. A range ends at 100 until it has another `max`, so the browser cuts a value of 150 that comes first; with this on, the app\'s value is written again after each of these attributes, until the user changes the field. The compiler emits the call for a module with such an `<input>`, so call it yourself only for a field that the compiler cannot see: `type: \'range\'` in a spread, in `h()`, or with a compat package. Once when the app starts; calling it again does nothing. In development a warning says when a range was cut for that reason.',
+        'Keep the value of an `<input>` right when its `type`, `min`, `max` or `step` is written after it or changes later. A range ends at 100 until it has another `max`, so the browser cuts a value of 150 that comes first; with this on, the app\'s value is written again after each of these attributes, until the user changes the field. The compiler emits the call for a module with such an `<input>`, also in `h()` or as `tag="input"`, and for a component with `type="range"`, such as a styled input. Call it yourself only for a field that the compiler cannot see: `type: \'range\'` in a spread, or an app that is not compiled or uses a compat package. Once when the app starts; calling it again does nothing. In development a warning says when a range was cut for that reason.',
       example: `import { h } from "@pyreon/core"
 import { mount, trackInputLimits } from "@pyreon/runtime-dom"
 
@@ -278,7 +293,7 @@ mount(h("input", { value: 150, type: "range", max: 200 }), document.body) // sho
       kind: 'function',
       signature: 'trackSelectOptions(): void',
       summary:
-        'Let a `<select value>` wait for its option. Setting the value selects an option only if it exists at that moment, so a list that loads after the mount would leave the first option selected. With this on, the select takes the value once the option arrives, unless the user has picked one before. The compiler emits the call for a module with a `<select value>` or a `<select {...spread}>`; call it yourself, once when the app starts, only when you build selects with `h()` or a compat package.',
+        'Let a `<select value>` wait for its option. Setting the value selects an option only if it exists at that moment, so a list that loads after the mount would leave the first option selected. With this on, the select takes the value once the option arrives, unless the user has picked one before. It also gives the option of the first value the `selected` attribute, as the server does, so `form.reset()` goes back to it. The compiler emits the call for a module with a `<select value>` or a `<select {...spread}>`, also in `h()` or as `tag="select"`, and for one that makes a component of it: `styled(\'select\')`. Call it yourself, once when the app starts, only in an app that is not compiled or uses a compat package.',
       example: `import { h, For } from "@pyreon/core"
 import { signal } from "@pyreon/reactivity"
 import { mount, trackSelectOptions } from "@pyreon/runtime-dom"

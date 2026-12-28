@@ -107,14 +107,14 @@ describe.each([['an async component', page, 'aAnnz'], ['a lazy component', lazyP
   },
 )
 
-it('a component that is async on the server only, and shows nothing in the browser, takes its content with it', async () => {
+it('a component that is async on the server only, and shows nothing in the browser, leaves nothing', async () => {
   const Clock = (inBrowser: boolean) => (() => (inBrowser ? null : Promise.resolve(h('b', null, 'noon')))) as never
   const open = signal(true)
   const shape = (inBrowser: boolean) => ['a', h(Show, { when: open }, h(Clock(inBrowser), null)), 'z']
   const page = document.createElement('div')
   page.innerHTML = await renderToString(shape(false) as never)
   const end = hydrateRoot(page, shape(true) as never)
-  expect(page.textContent).toBe('anoonz')
+  expect(page.textContent).toBe('az')
   open.set(false)
   expect(page.textContent).toBe('az')
   end()

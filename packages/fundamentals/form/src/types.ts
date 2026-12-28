@@ -183,7 +183,10 @@ export interface FormState<TValues extends Record<string, unknown>> {
    * parity: `formState.isSubmitSuccessful`.)
    */
   isSubmitSuccessful: Signal<boolean>
-  /** What the SUBMIT failed with: what `onSubmit` threw, or `undefined`. What is wrong with the fields is `errors()`. */
+  /**
+   * What the SUBMIT failed with, or `undefined`: what `onSubmit` threw, or an error that has no place on the page (the
+   * schema refused a key without a field, or a field that nothing is bound to). What is wrong with the fields is `errors()`.
+   */
   error: Signal<unknown>
   /**
    * All current form values as a plain object. Reactive: reads every field's

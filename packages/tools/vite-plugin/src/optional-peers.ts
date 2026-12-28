@@ -117,6 +117,7 @@ interface PackageJsonShape {
   type?: unknown
   module?: unknown
   exports?: unknown
+  imports?: unknown
   dependencies?: unknown
   devDependencies?: unknown
   peerDependencies?: unknown

@@ -38,21 +38,25 @@ try {
 }
 
 const IDENT = /^[A-Za-z_$][\w$]*$/
-const RUNTIME: Scope = { bindPolymorphicText }
+const RUNTIME: Scope = { bindPolymorphicText, _$trackSelectOptions: dom.trackSelectOptions }
 
 for (const ns of [reactivity, core, server, dom] as Scope[]) {
   for (const [k, v] of Object.entries(ns)) if (IDENT.test(k) && !(k in RUNTIME)) RUNTIME[k] = v
 }
 
-/** The component `App` of compiled code, with the runtime and `scope` around it. */
-export function evalApp(out: string, scope: Scope): () => unknown {
+/** Compiled code as a function of its scope, which has these names: it gives the component `App`. */
+export function loadApp(out: string, names: string[]): (scope: Scope) => () => unknown {
   const js = transformSync(out.replace(/^import[^\n]*\n/gm, ''), {
     loader: 'tsx',
     jsx: 'transform',
     jsxFactory: 'h',
     jsxFragment: 'Fragment',
   }).code
-  const all = { ...RUNTIME, ...scope }
+  const all = Object.keys(RUNTIME).filter((name) => !names.includes(name))
+  const make = new Function(...all, ...names, `${js}\nreturn App`)
 
-  return new Function(...Object.keys(all), `${js}\nreturn App`)(...Object.values(all)) as () => unknown
+  return (scope) => make(...all.map((name) => RUNTIME[name]), ...names.map((name) => scope[name])) as () => unknown
 }
+
+/** The component `App` of compiled code, with the runtime and `scope` around it. */
+export const evalApp = (out: string, scope: Scope): (() => unknown) => loadApp(out, Object.keys(scope))(scope)

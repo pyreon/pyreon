@@ -116,8 +116,8 @@ afterEach(() => {
 
 const handler = createServer({ routes, routeMiddleware, config: { mode: 'ssr' } })
 
-const callAction = (id: string, init: RequestInit = {}) =>
-  handler(
+const callAction = (id: string, init: RequestInit = {}, server = handler) =>
+  server(
     req(`/_zero/actions/${id}`, {
       method: 'POST',
       ...init,
@@ -126,8 +126,8 @@ const callAction = (id: string, init: RequestInit = {}) =>
     }),
   )
 
-const postForm = (page: string, id: string, init: RequestInit = {}) =>
-  handler(
+const postForm = (page: string, id: string, init: RequestInit = {}, server = handler) =>
+  server(
     req(`${page}?_action=${id}`, {
       method: 'POST',
       ...init,
@@ -208,6 +208,29 @@ describe('a server action is gated as the route that declares it', () => {
     const res = await callAction('no_such_action')
     expect(res.status).toBe(404)
     expect(runs).toEqual([])
+  })
+})
+
+describe("an action no page declares, in an app where a page exports `action`", () => {
+  // What fs-router generates for the `action` export of `/public`: it guards nothing.
+  const pageAction: RouteMiddlewareEntry = { pattern: '/public', gate: 'gpublic', action: true, middleware: () => {} }
+
+  it('runs when the app has no route middleware', async () => {
+    const server = createServer({ routes, routeMiddleware: [pageAction], config: { mode: 'ssr' } })
+    expect((await callAction('gate_shared_action', {}, server)).status).toBe(200)
+    expect((await postForm('/public', 'gate_shared_action', {}, server)).status).toBe(200)
+    expect(runs).toEqual(['shared', 'shared'])
+  })
+
+  it('is refused when it has, and an action of a guarded page asks its gate', async () => {
+    const server = createServer({ routes, routeMiddleware: [pageAction, ...routeMiddleware], config: { mode: 'ssr' } })
+    expect((await callAction('gate_shared_action', ADMIN, server)).status).toBe(403)
+    expect((await postForm('/public', 'gate_shared_action', ADMIN, server)).status).toBe(403)
+    expect((await callAction('gate_admin_action', {}, server)).status).toBe(401)
+    expect((await postForm('/public', 'gate_admin_action', {}, server)).status).toBe(401)
+    expect(runs).toEqual([])
+    expect((await callAction('gate_admin_action', ADMIN, server)).status).toBe(200)
+    expect(runs).toEqual(['admin'])
   })
 })
 

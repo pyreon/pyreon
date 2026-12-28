@@ -179,7 +179,7 @@ function stop(imports: readonly string[], fix: string, command?: string): never 
 }
 
 /** The module names a file imports, exports from, loads with `import()` or `require()`, or names in `import('x').T`. */
-function specifiersOf(ts: TS, sf: ts.SourceFile): ts.StringLiteralLike[] {
+export function specifiersOf(ts: TS, sf: ts.SourceFile): ts.StringLiteralLike[] {
   const out: ts.StringLiteralLike[] = []
   const visit = (n: ts.Node): void => {
     let given: ts.Node | undefined

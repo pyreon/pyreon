@@ -35,8 +35,11 @@ import {
   _setValue,
   _textSlot,
   _tpl,
+  disableHydrationWarnings,
+  enableHydrationWarnings,
   hydrateRoot,
   mount,
+  onHydrationMismatch,
 } from '../index'
 import { bindPolymorphicText } from '../mount'
 
@@ -264,7 +267,7 @@ describe('production hydration of compiled output', () => {
 
   it('recovers when the server rendered a different branch than the client picks', async () => {
     // Server shows the branch; the client's first read is false: the range is
-    // replaced, not left stale, and nothing is reported in production.
+    // removed, not left stale. An error tracker hears of it, the console does not.
     const serverShow = signal(true)
     const clientShow = signal(false)
     const source =
@@ -276,10 +279,17 @@ describe('production hydration of compiled output', () => {
     hosts.push(host)
     const client = build(source, { show: clientShow }, false)
     process.env.NODE_ENV = 'production'
+    // As in a production build, where the lines are off from the start (`hydration-debug.ts`).
+    disableHydrationWarnings()
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const reports: unknown[] = []
+    const off = onHydrationMismatch(({ expected, actual }) => reports.push([expected, actual]))
     const dispose = hydrateRoot(host, h(client as never, null))
+    off()
     expect(warn).not.toHaveBeenCalled()
     warn.mockRestore()
+    enableHydrationWarnings()
+    expect(reports).toEqual([['', 'p']])
     expect(host.textContent).toBe('after')
     clientShow.set(true)
     expect(host.textContent).toBe('yesafter')

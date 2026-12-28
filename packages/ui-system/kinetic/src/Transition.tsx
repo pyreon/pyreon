@@ -9,7 +9,7 @@ import type {
   TransitionProps,
 } from './types'
 import { isDynamicProp, readCallbacks, readLive, readLiveValue } from './live-prop'
-import { decorationStyle, decoratedProps } from './live-decoration'
+import { decorationStyle, decoratedProps, shownRef } from './live-decoration'
 import { showAccessorFrom } from './show-accessor'
 import { animatedElement } from './animated-element'
 import useAnimationEnd from './useAnimationEnd'
@@ -278,6 +278,10 @@ const Transition = (props: TransitionProps): VNode | null => {
   // The SSR bug (children dropped from prerendered HTML) only fires for
   // the initially-HIDDEN case below, because `<Show when={false}>`
   // renders `null` on the server.
+  const hidden = {
+    class: props.leaveTo ?? props.enterFrom,
+    style: props.leaveToStyle ?? props.enterStyle,
+  }
   const wasInitiallyShown = showAccessorFrom(props)()
 
   if (wasInitiallyShown) {
@@ -304,7 +308,7 @@ const Transition = (props: TransitionProps): VNode | null => {
         // would exist forever to recompute a constant.
         fallback={unmountCanChange ? hiddenFallback : hiddenFallback()}
       >
-        {cloneVNode(child, decoratedProps(childProps, {}, mergedRef, child.type))}
+        {cloneVNode(child, decoratedProps(childProps, {}, shownRef(childProps, hidden, mergedRef), child.type))}
       </Show>
     )
   }
@@ -345,8 +349,6 @@ const Transition = (props: TransitionProps): VNode | null => {
   // mean handing a FUNCTION-valued `class` / `style` to `cloneVNode`, and the
   // child may be a COMPONENT — changing what `props.class` is for that child,
   // to re-render a state the imperative path already overwrites.
-  const hiddenClass = props.leaveTo ?? props.enterFrom
-  const hiddenStyle = props.leaveToStyle ?? props.enterStyle
   // Recorded for the enter to strip — see `bakedHiddenClass` above.
   //
   // The STYLE half is deliberately NOT cleared on enter. `applyEnter` overwrites
@@ -356,8 +358,8 @@ const Transition = (props: TransitionProps): VNode | null => {
   // transition into a jump. A narrow residue therefore remains, unchanged in
   // kind from before this PR: keys present in the baked style and absent from
   // the live `enterStyle`/`enterToStyle` persist.
-  bakedHiddenClass = hiddenClass
-  const extra = decoratedProps(childProps, { class: hiddenClass, style: hiddenStyle }, mergedRef, child.type)
+  bakedHiddenClass = hidden.class
+  const extra = decoratedProps(childProps, hidden, mergedRef, child.type)
 
   return cloneVNode(child, extra)
 }

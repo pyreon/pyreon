@@ -1,10 +1,10 @@
 import { defineNodeConfig } from '@pyreon/vitest-config'
+import { compiledFixtures } from './src/tests/compiled-fixtures-plugin'
 
 export default defineNodeConfig({
   category: 'core',
   environment: 'happy-dom',
   excludeBrowserTests: true,
-  setupFiles: ['./src/tests/happy-dom.setup.ts'],
   // Branch threshold at 86% (post real-test coverage hardening). Lowered
   // from 88 to honest measurement (currently 86.43%). Coverage drifted as
   // template.ts (29 uncov), nodes.ts (27 uncov), hydrate.ts (25 uncov), and
@@ -64,6 +64,8 @@ export default defineNodeConfig({
   // RUNS in CI instead of skipping. One flag, no behavioral change for the
   // rest of the suite.
   overrides: {
+    // `*.fixture.tsx` goes through the real compiler here too, so one set of cases runs in happy-dom and in Chromium.
+    plugins: [compiledFixtures()],
     test: {
       // Vitest 4: pool options are top-level (`poolOptions` was removed).
       execArgv: ['--expose-gc'],

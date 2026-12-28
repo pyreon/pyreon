@@ -40,7 +40,7 @@ import { batch, runUntracked, signal } from '@pyreon/reactivity'
 import { _lasting } from '@pyreon/reactivity/internal'
 
 import { warnIfInsecureContext } from './secure-context'
-import { onHookCleanup } from './lifecycle'
+import { onHookEnd } from './lifecycle'
 
 /** `GeolocationPositionError.PERMISSION_DENIED` — a literal so SSR never touches the global. */
 const PERMISSION_DENIED = 1
@@ -142,7 +142,7 @@ function makeGeolocation(now: () => UseGeolocationOptions): UseGeolocationResult
   }
 
   const start = (): void => {
-    if (watchId !== undefined) return
+    if (watchId !== undefined || gone()) return
     if (typeof navigator === 'undefined' || navigator.geolocation === undefined) {
       // No navigator (SSR) or no Geolocation API. The comment here used to
       // call the non-secure origin "rare" — it is not: it is EVERY time the
@@ -195,7 +195,7 @@ function makeGeolocation(now: () => UseGeolocationOptions): UseGeolocationResult
 
   // A watch left running after unmount keeps the GPS active and holds the
   // callback's closure alive — a battery drain the user cannot see.
-  onHookCleanup(stop)
+  const gone = onHookEnd(stop)
 
   return {
     latitude,

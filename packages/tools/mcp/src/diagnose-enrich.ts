@@ -25,10 +25,10 @@
  * filesystem / server concerns.
  */
 
-import type { PyreonDiagnostic } from '@pyreon/compiler/analyze'
+import type { PyreonDiagnostic, SourceOptions } from '@pyreon/compiler/analyze'
 import { formatDiagnosis } from '@pyreon/compiler/diagnose'
 import type { AntiPatternEntry } from './anti-patterns'
-import { describeUnreadable, prepareSnippet } from './snippet-input'
+import { AS_SNIPPET, describeUnreadable, prepareSnippet } from './snippet-input'
 
 /**
  * Structural mirror of `@pyreon/core`'s `ReactiveTraceEntry` (also
@@ -106,7 +106,7 @@ export interface EnrichDeps {
   /** `diagnoseError` from `@pyreon/compiler` — the v1 regex table. */
   diagnoseError: (error: string) => PatternDiagnosis | null
   /** `detectPyreonPatterns` from `@pyreon/compiler`. */
-  detectPyreonPatterns: (code: string, filename?: string) => PyreonDiagnostic[]
+  detectPyreonPatterns: (code: string, filename?: string, options?: SourceOptions) => PyreonDiagnostic[]
   /** Parsed anti-pattern catalog (from `parseAntiPatterns(loadAntiPatternsDoc())`), or `[]` when unreachable. */
   antiPatterns: AntiPatternEntry[]
 }
@@ -153,7 +153,7 @@ export function enrichDiagnosis(input: DiagnoseInput, deps: EnrichDeps): Enriche
       sourceProblem = describeUnreadable(prepared, fname, 'checked by the static detectors')
     }
     const source = prepared.kind === 'ok' || prepared.kind === 'syntax-error' ? prepared.code : ''
-    detectorHits = source === '' ? [] : deps.detectPyreonPatterns(source, fname)
+    detectorHits = source === '' ? [] : deps.detectPyreonPatterns(source, fname, AS_SNIPPET)
     if (detectorHits.length > 0) {
       const hitCodes = new Set(detectorHits.map((d) => d.code as string))
       // `AntiPatternEntry.detectorCodes` lists the detector codes a

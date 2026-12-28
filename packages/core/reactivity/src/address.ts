@@ -1,4 +1,5 @@
 import { signal } from './signal'
+import { _isUnsafeKey } from './unsafe-key'
 
 /**
  * What `@pyreon/router` and `@pyreon/url-state` share about the address,
@@ -61,6 +62,24 @@ export type InferSearch<S> = S extends { readonly '~standard': { readonly types?
     ? O
     : S
 
+/** What {@link defineSearch} makes: a Standard Schema of the typed search `T` that brings the code that reads an address by it. */
+export interface DefinedSearch<T = unknown> {
+  readonly '~standard': {
+    readonly version: 1
+    readonly vendor: string
+    readonly validate: (value: unknown) => unknown
+    readonly types?: { readonly input: unknown; readonly output: T } | undefined
+  }
+  /** @internal */
+  readonly _defineSearch: AddressCode
+}
+
+/** @internal What every search brings. The one of a route has more (`SearchCode` of the router). */
+export interface AddressCode {
+  readonly parse: typeof _readSearch
+  readonly print: typeof _searchText
+}
+
 /** The longest value a search parameter may have, in characters. */
 export const _MAX_PARAM = 8192
 
@@ -69,10 +88,6 @@ interface Issue {
   /** The keys a strict schema does not know: Zod names them here, for the object at `path`. */
   keys?: readonly unknown[] | undefined
 }
-
-/** The keys that never get from an address into an object. */
-export const _isUnsafeKey = (key: string): boolean =>
-  key === '__proto__' || key === 'constructor' || key === 'prototype'
 
 /** The keys the issues are about, with `undefined` for one that names none. */
 const issueKeys = (issues: readonly Issue[]): unknown[] =>
@@ -193,4 +208,24 @@ export function _searchText(search: Record<string, unknown>): string | null {
   })
 
   return exact ? text : null
+}
+
+/**
+ * What an address may hold, from any synchronous Standard Schema (Zod, Valibot,
+ * ArkType, `s` of `@pyreon/validate`, …) or a function from the search of the
+ * address to the typed search. Both get one string per key (a repeated key
+ * gives its first value). Hand it to `useUrlState`.
+ *
+ * In an app with `@pyreon/router` take `defineSearch` from there: what that one
+ * makes is the `search` of a route as well.
+ *
+ * @example
+ * const search = defineSearch(z.object({ page: z.coerce.number().int().min(1).default(1) }))
+ * const { page } = useUrlState(search)
+ */
+export function defineSearch<S extends SearchSchema | SearchReader>(schema: S): DefinedSearch<InferSearch<S>> {
+  return {
+    '~standard': { version: 1, vendor: 'pyreon', validate: (raw) => _checkSearch(schema, raw as Record<string, string>) },
+    _defineSearch: { parse: _readSearch, print: _searchText },
+  }
 }

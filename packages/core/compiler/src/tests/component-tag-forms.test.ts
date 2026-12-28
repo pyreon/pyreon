@@ -187,13 +187,14 @@ describe('the identifier rule: ASCII lowercase first letter = DOM element, else 
       it(`${b.name}: <${t}> is a component — props branded, never templated`, () => {
         const out = b.run(wrap(`<${t} a={props.b}>{props.x}</${t}>`), MODES[0]!)
         expect(out).toContain(`<${t} a={_pp(props, "b")}>`)
-        expect(out).not.toContain('_tpl(')
+        expect(out).not.toMatch(/_tpl(Ns)?\(/)
       })
     }
     for (const t of DOM_IDENTS) {
       it(`${b.name}: <${t}> is a DOM element — templated`, () => {
         const out = b.run(wrap(`<${t} title={props.b}>{props.x}</${t}>`), MODES[0]!)
-        expect(out).toContain('_tpl(')
+        // Something is mounted into the `<svg>`.
+        expect(out).toContain(t === 'svg' ? '_tplNs(' : '_tpl(')
         expect(out).not.toContain('_pp(')
       })
     }

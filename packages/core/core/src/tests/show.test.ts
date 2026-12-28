@@ -1,4 +1,5 @@
-import { h } from '../h'
+import { vi } from 'vitest'
+import { Fragment, h } from '../h'
 import { Match, MatchSymbol, Show, Switch } from '../show'
 import type { VNodeChild } from '../types'
 
@@ -315,5 +316,73 @@ describe('Switch', () => {
     })
     const getter = result as unknown as () => VNodeChild
     expect(getter()).toBe('b')
+  })
+
+  describe('a <Match> that is no direct child', () => {
+    const when = (is: boolean, text: string) => h(Match, { when: () => is }, text)
+    const shown = (...children: VNodeChild[]) =>
+      (Switch({ fallback: 'none', children }) as unknown as () => VNodeChild)()
+
+    test.each<[string, VNodeChild[]]>([
+      ['a list', [[when(false, 'a'), when(true, 'b')]]],
+      ['a list in a list', [[[when(false, 'a')], [when(true, 'b')]]]],
+      ['a fragment', [h(Fragment, null, when(false, 'a'), when(true, 'b'))]],
+      ['a fragment with one child', [h(Fragment, null, when(true, 'b'))]],
+      ['a fragment whose children are a prop', [h(Fragment, { children: [when(false, 'a'), when(true, 'b')] })]],
+      ['an accessor of a list', [() => [when(false, 'a'), when(true, 'b')]]],
+      ['an accessor in a fragment in an accessor', [() => h(Fragment, null, () => when(true, 'b'))]],
+    ])('is found in %s', (_, children) => {
+      expect(shown(...children)).toBe('b')
+    })
+
+    test('the first one in document order wins, wherever it stands', () => {
+      expect(shown([when(true, 'list')], when(true, 'direct'))).toBe('list')
+      expect(shown(when(true, 'direct'), [when(true, 'list')])).toBe('direct')
+      expect(shown(when(false, 'direct'), h(Fragment, null, [when(true, 'nested')], when(true, 'fragment')))).toBe('nested')
+    })
+
+    test('nothing after the one that applies is asked', () => {
+      const later = vi.fn(() => true)
+      const accessor = vi.fn(() => h(Match, { when: later }, 'later'))
+      expect(shown([when(true, 'first'), h(Match, { when: later }, 'later')], accessor)).toBe('first')
+      expect(later).not.toHaveBeenCalled()
+      expect(accessor).not.toHaveBeenCalled()
+    })
+
+    test('none applies: the fallback, without a warning', () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      expect(shown([when(false, 'a')], h(Fragment, null), null, false, 'text', () => [])).toBe('none')
+      expect(warn).not.toHaveBeenCalled()
+      warn.mockRestore()
+    })
+
+    test('a component or an element around it is named once, when no other one applies', () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const Role = () => when(true, 'admin')
+      const getter = Switch({ fallback: 'none', children: h(Role, null) }) as unknown as () => VNodeChild
+      expect([getter(), getter()]).toEqual(['none', 'none'])
+      expect(warn).toHaveBeenCalledTimes(1)
+      expect(warn.mock.calls[0]![0]).toMatch(/^\[Pyreon\] <Switch> found no <Match> that applies, and it does not look into <Role>\./)
+      expect(shown(h('div', null, when(true, 'a')))).toBe('none')
+      expect(warn.mock.calls[1]![0]).toContain('look into <div>')
+      expect(shown(h(Role, null), when(true, 'b'))).toBe('b')
+      expect(warn).toHaveBeenCalledTimes(2)
+      expect(shown(h((() => () => when(true, 'a'))(), null))).toBe('none')
+      expect(warn.mock.calls[2]![0]).toContain('look into <Component>')
+      warn.mockRestore()
+    })
+
+    test('in production the fallback is shown without a warning', () => {
+      vi.stubEnv('NODE_ENV', 'production')
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      try {
+        expect(shown(h('div', null, when(true, 'a')))).toBe('none')
+        expect(shown(h('div', null), when(true, 'b'))).toBe('b')
+        expect(warn).not.toHaveBeenCalled()
+      } finally {
+        warn.mockRestore()
+        vi.unstubAllEnvs()
+      }
+    })
   })
 })

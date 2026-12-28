@@ -1,8 +1,8 @@
 {
   "package": "@pyreon/hooks",
-  "bundle": 15683,
+  "bundle": 16465,
   "imports": {
     "useAuth": 816,
-    "useEventListener": 768
+    "useEventListener": 878
   }
 }

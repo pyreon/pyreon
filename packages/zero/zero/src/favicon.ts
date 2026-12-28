@@ -51,7 +51,7 @@ function warnSharpMissing() {
   sharpWarned = true
   // oxlint-disable-next-line no-console
   console.warn(
-    '\n[Pyreon] sharp not installed — favicons will not be generated. Install for full support: bun add -D sharp\n',
+    '\n[Pyreon] sharp not installed — favicons will not be generated. Install for full support: bun add -D sharp (or npm/pnpm/yarn)\n',
   )
 }
 
@@ -492,7 +492,7 @@ export function faviconPlugin(config: FaviconPluginConfig): Plugin {
           console.warn(
             '[Pyreon] faviconPlugin: `src/favicon.svg` was auto-detected but ' +
               '`sharp` is not installed — skipping favicon generation.\n' +
-              '  To generate the full favicon set: bun add -D sharp\n' +
+              '  To generate the full favicon set: bun add -D sharp (or npm/pnpm/yarn)\n' +
               '  To silence this warning: zero({ favicon: false })',
           )
           return
@@ -501,7 +501,8 @@ export function faviconPlugin(config: FaviconPluginConfig): Plugin {
           '[Pyreon] faviconPlugin: a favicon `source` is configured but ' +
             '`sharp` is not installed — NO favicons would be generated and ' +
             'the production build would silently ship none.\n' +
-            '  Fix:    bun add -D sharp   (or: npm i -D sharp)\n' +
+            '  Fix (with Bun here; npm, pnpm and yarn work too):\n' +
+            '    bun add -D sharp\n' +
             `  Source: ${config.source}\n` +
             'To intentionally build without favicons, remove faviconPlugin() ' +
             'from your Vite plugins.',

@@ -28,12 +28,14 @@ const Nothing = () => null
 const serverText = (server: boolean): ComponentFn =>
   server ? ((async () => h('p', null, 'from the server')) as unknown as ComponentFn) : Nothing
 
+const ONLY_ON_SERVER = 'one that only the server has, before a button'
+
 const pages: Record<string, (server: boolean) => VNode> = {
   'the page itself': () => h(Later, null),
   'the root of a component': () => h(() => h(Later, null), null),
   'behind a component that renders nothing': () =>
     h(() => [h(Nothing, null), h(Later, null)], null),
-  'one that only the server has, before a button': (server) =>
+  [ONLY_ON_SERVER]: (server) =>
     h(() => [h(serverText(server), null), h(Button, null)], null),
 }
 
@@ -57,7 +59,7 @@ describe('an async component at the root of the page', () => {
     const button = root.querySelector('button')
     const text = root.textContent
     const mismatches: unknown[] = []
-    const stopReports = onHydrationMismatch((mismatch) => void mismatches.push(mismatch))
+    const stopReports = onHydrationMismatch(({ expected, actual }) => void mismatches.push([expected, actual]))
 
     const stop = hydrateRoot(root, provider ? h(HeadProvider, null, page(false)) : page(false))
     await later()
@@ -66,9 +68,11 @@ describe('an async component at the root of the page', () => {
     click.mockClear()
     root.querySelector('button')!.click()
 
-    expect(mismatches).toEqual([])
+    // What the browser does not render goes, and is reported. What stands beside it stays.
+    const isLeftOver = name === ONLY_ON_SERVER
+    expect(mismatches).toEqual(isLeftOver ? [['', 'p']] : [])
     expect(root.querySelector('button')).toBe(button)
-    expect(root.textContent).toBe(text)
+    expect(root.textContent).toBe(isLeftOver ? 'go' : text)
     expect(click).toHaveBeenCalledTimes(1)
     stop()
     root.remove()

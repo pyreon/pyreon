@@ -186,6 +186,37 @@ describe('resolveWorkspaceSpecifier', () => {
   })
 })
 
+describe('what a specifier stands for, by what it is needed for', () => {
+  /** The file of `@acme/ui` that `specifier` leads to, from the folder of the package. */
+  const leadsTo = (specifier: string, exports: unknown, files: string[], want: 'types' | 'source' = 'source'): string | undefined => {
+    const root = tempDir()
+    pkg(root, 'ui', { name: '@acme/ui', exports })
+    for (const file of files) write(root, join('ui', file), '')
+
+    return resolveWorkspaceSpecifier(specifier, buildPackageMap([join(root, 'ui')]), want)?.slice(join(root, 'ui/').length)
+  }
+
+  it.each<[string, string, unknown, string[], string | undefined]>([
+    ['the source under `types`, before a build under `import`', '@acme/ui', { types: './src/a.ts', import: './lib/a.js' }, ['src/a.ts', 'lib/a.js'], 'src/a.ts'],
+    ['a build beside declarations for ES modules', '@acme/ui', { types: './lib/a.d.mts', import: './lib/a.mjs' }, ['lib/a.d.mts', 'lib/a.mjs'], 'lib/a.mjs'],
+    ['no declaration in `src`', '@acme/ui/env', undefined, ['src/env.d.ts'], undefined],
+    ['no declaration by its full name', '@acme/ui/lib/a.d.ts', undefined, ['lib/a.d.ts'], undefined],
+    ['the pattern of its folder', '@acme/ui/icons/arrow', { './themes/*': './lib/themes/*.js', './icons/*': './lib/icons/*.js' }, ['lib/themes/arrow.js', 'lib/icons/arrow.js'], 'lib/icons/arrow.js'],
+    ['no pattern whose two ends overlap', '@acme/ui/ab', { './ab*b': './lib/*.js' }, ['lib/.js'], undefined],
+    ['a pattern with two stars in its file', '@acme/ui/a', { './*': './lib/*/*.js' }, ['lib/a/a.js'], 'lib/a/a.js'],
+    ['a name with dollar signs', '@acme/ui/$$a', { './*': './lib/*.js' }, ['lib/$$a.js', 'lib/$a.js'], 'lib/$$a.js'],
+  ])('to load: %s', (_, specifier, exports, files, expected) => {
+    expect(leadsTo(specifier, exports, files)).toBe(expected)
+  })
+
+  it('to read a contract: the source on disk before the build, and no JavaScript as a last resort', () => {
+    const files = ['lib/token.js', 'src/token.ts']
+    expect(leadsTo('@acme/ui/token', { './token': './lib/token.js' }, files, 'types')).toBe('src/token.ts')
+    expect(leadsTo('@acme/ui', undefined, ['index.js'], 'types')).toBeUndefined()
+    expect(leadsTo('@acme/ui', undefined, ['index.js'])).toBe('index.js')
+  })
+})
+
 describe('resolveFromWorkspace — resolve as a package that DECLARES it would', () => {
   const installed = () => {
     const root = tempDir()

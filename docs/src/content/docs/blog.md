@@ -43,6 +43,8 @@ import { blogCollection } from '@pyreon/zero-content/blog'
 export default defineConfig({ collections: { blog: blogCollection() } })
 ```
 
+Add `.pyreon/**/*` to the `include` of your `tsconfig.json`. The first `dev` or `build` writes the types of your collections there, and the declaration of the module that step 3 imports.
+
 **3. The blog.** One `defineBlog` call holds everything the pages need. The side-effect import fills the collection registry the static build reads.
 
 ```ts

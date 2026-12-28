@@ -2,7 +2,7 @@ import type { VNode } from '@pyreon/core'
 import { Show } from '@pyreon/core'
 import { watch } from '@pyreon/reactivity'
 import { readCallbacks, readLive, resolveLive } from '../live-prop'
-import { decorationStyle, decoratedProps } from '../live-decoration'
+import { decorationStyle, decoratedProps, shownRef } from '../live-decoration'
 import type { ClassTransitionProps, StyleTransitionProps, TransitionCallbacks } from '../types'
 import { animatedElement } from '../animated-element'
 import useAnimationEnd from '../useAnimationEnd'
@@ -219,6 +219,11 @@ const TransitionItem = (props: TransitionItemProps): VNode | null => {
   //
   // Mirrors the fix in `<Transition>` and `TransitionRenderer`.
   // Ecosystem norm: content is structural, animation is visual.
+  const childProps = (child?.props ?? {}) as Record<string, unknown>
+  const hidden = {
+    class: props.leaveTo ?? props.enterFrom,
+    style: props.leaveToStyle ?? props.enterStyle,
+  }
   const wasInitiallyShown = props.show()
 
   if (wasInitiallyShown) {
@@ -231,13 +236,13 @@ const TransitionItem = (props: TransitionItemProps): VNode | null => {
             : cloneVNode(child, {
                 ref: ownRef,
                 style: mergeStyles(
-                  decorationStyle((child?.props ?? {}) as object),
+                  decorationStyle(childProps),
                   { display: 'none' },
                 ),
               })
         }
       >
-        {cloneVNode(child, decoratedProps((child?.props ?? {}) as object, {}, mergedRef, child?.type))}
+        {cloneVNode(child, decoratedProps(childProps, {}, shownRef(childProps, hidden, mergedRef), child?.type))}
       </Show>
     )
   }
@@ -252,10 +257,7 @@ const TransitionItem = (props: TransitionItemProps): VNode | null => {
   // Trade-off: for an initially-hidden item, `unmount: true` no longer
   // triggers a true DOM removal after a later leave animation completes.
   // Initially-visible items keep the unmount semantic.
-  const hiddenClass = props.leaveTo ?? props.enterFrom
-  const hiddenStyle = props.leaveToStyle ?? props.enterStyle
-  const childProps = (child?.props ?? {}) as Record<string, unknown>
-  const extra = decoratedProps(childProps, { class: hiddenClass, style: hiddenStyle }, mergedRef, child?.type)
+  const extra = decoratedProps(childProps, hidden, mergedRef, child?.type)
 
   return cloneVNode(child, extra)
 }

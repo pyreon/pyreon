@@ -14,7 +14,7 @@ import {
   rewriteDeps,
   upgrade,
 } from '../upgrade'
-import { compareVersions } from '../version-order'
+import { compareVersions } from '@pyreon/version-order'
 
 const dirs: string[] = []
 afterAll(() => {

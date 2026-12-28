@@ -725,7 +725,8 @@ const CLASS_SITES = [
  * Containers the Rust walk used to skip (it listed the kinds it entered; the
  * JS walk descends everywhere): parameter and binding-pattern defaults, TS
  * namespaces, decorators, `extends`, `accessor` fields, TS parameter
- * properties, computed keys. Each `@J@` gets its own generated element.
+ * properties, computed keys. And a spread child, which is no direct child of the
+ * element around it. Each `@J@` gets its own generated element.
  */
 const CONTAINER_SITES = [
   'const Card = ({ icon = @J@ }) => <section>{icon}</section>',
@@ -739,6 +740,9 @@ const CONTAINER_SITES = [
   'let la; ({ la = @J@ } = o)',
   'const o2 = { [g(@J@)]: 1, m(a = @J@) { return a } }',
   'xs.map((x = @J@) => x)',
+  'const SA = () => <b>t{...[@J@, @J@]}</b>',
+  'const SC = () => <Comp1>{...(on() ? [@J@] : @J@)}</Comp1>',
+  'const SF = () => <>{...g({ a: @J@ })}</>',
 ]
 
 /** A container site, every element drawn from `r` alone (other streams untouched). */
@@ -969,13 +973,13 @@ const FOUND_SEEDS = [8766]
  * this file tells you to reach for could not finish. A timeout that scales with
  * the work makes the documentation runnable.
  *
- * ~12ms/seed is the measured rate (300 seeds × 4 modes in ~1.6s) rounded up
- * about 2x for a loaded CI runner, plus a flat 20s of headroom so the small
- * committed run keeps exactly the budget it has today. This is a BACKSTOP, not
- * a target: it must EXCEED the work, and it is derived from the same constant
- * the work is, so the two cannot drift (the `ws-relay` lesson).
+ * While coverage is measured, 300 seeds take ~2s on a laptop and took more than
+ * 27s on a machine of GitHub's: ~90ms/seed, rounded up about 2x, plus a flat
+ * minute. This is a BACKSTOP, not a target: it must EXCEED the work, and it is
+ * derived from the same constant the work is, so the two cannot drift (the
+ * `ws-relay` lesson).
  */
-const SWEEP_TIMEOUT_MS = 20_000 + SEEDS * 25
+const SWEEP_TIMEOUT_MS = 60_000 + SEEDS * 200
 
 // Three compilation modes exercised per seed: client (`ssr:false`), SSR h()
 // (`ssr:true`), and SSR compile-to-string (`ssr:true, ssrTemplate:true`). The

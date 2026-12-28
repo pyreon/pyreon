@@ -1,9 +1,11 @@
 /**
  * An accessor whose RESULT is itself an accessor must still resolve to a value.
  *
- * The compiler inlines a prop-derived function-valued const at its use site, so
+ * The compiler puts a function that uses a const from the props in where the
+ * function is used, so
  *
- *     const tabIndexFor = () => (props.active ? 0 : -1)
+ *     const active = props.active
+ *     const tabIndexFor = () => (active ? 0 : -1)
  *     return <div {...rest} tabIndex={tabIndexFor} />
  *
  * lowers to `h('div', { ...rest, tabIndex: () => (() => …) })` on the spread
@@ -87,7 +89,8 @@ describe('applyProp — accessor returning an accessor', () => {
       return <div>{items.map((n) => <Item n={n} rest={{ 'data-n': String(n) }} />)}</div>
     }
     function Item(props) {
-      const tabIndexFor = () => (active() === props.n ? 0 : -1)
+      const mine = props.n
+      const tabIndexFor = () => (active() === mine ? 0 : -1)
       return <span {...props.rest} tabIndex={tabIndexFor}>x</span>
     }`
 

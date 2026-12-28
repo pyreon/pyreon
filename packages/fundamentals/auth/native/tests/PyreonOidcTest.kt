@@ -119,6 +119,8 @@ fun main() {
     testOidcHappyPathAndReplay()
     testOidcRejections()
     testOidcAbandonedFlowsAreSwept()
+    testOidcEntriesOfOlderVersionsGo()
+    testOidcFlowsBelongToAClient()
     testOidcMalformedCallbackIsUnknownFlow()
     testOidcTakenFlowGoesBackWithItsAge()
     println("[PyreonOidcTest] all smoke tests passed")
@@ -132,11 +134,53 @@ fun testOidcAbandonedFlowsAreSwept() {
     val old = System.currentTimeMillis() - 11 * 60 * 1000
     repeat(5) { begin(core, old) }
     val fresh = begin(core)
-    check(store.size == 2) { "expired flows swept on begin (got ${store.size})" }
+    check(store.flows == 1) { "expired flows swept on begin (got ${store.flows})" }
     core.complete(cb(fresh, "&code=c"), ISS)
     check(store.size == 0) { "completing the last flow empties the store (got ${store.size})" }
     repeat(PyreonAuthCore.MAX_PENDING_FLOWS + 5) { begin(core) }
-    check(store.size == PyreonAuthCore.MAX_PENDING_FLOWS + 1) { "live flows are capped (got ${store.size})" }
+    check(store.flows == PyreonAuthCore.MAX_PENDING_FLOWS && store.size == 1) { "live flows are capped (got ${store.flows})" }
+    // The oldest goes first, whatever order they were stored in, and the new one always stays.
+    val now = System.currentTimeMillis()
+    val capped = PyreonAuthCore(CountingStore())
+    val newer = cb(begin(capped, now), "&code=a")
+    val oldest = cb(begin(capped, now - 2000), "&code=a")
+    repeat(PyreonAuthCore.MAX_PENDING_FLOWS - 1) { begin(capped, now - 1000) }
+    raises<PyreonAuthError.UnknownFlow>("the oldest went") { capped.take(oldest, ISS, "app") }
+    capped.take(newer, ISS, "app")
+}
+
+/** An earlier version stored each flow on its own, and an index of them where all of them are now. */
+fun testOidcEntriesOfOlderVersionsGo() {
+    val store = CountingStore()
+    val core = PyreonAuthCore(store)
+    store.entries["pyreon.auth.flows"] = "old1:1,old2:${System.currentTimeMillis()}"
+    store.entries["pyreon.auth.flow.old1"] = "eA.eA.eA.eA.eA.MQ"
+    store.entries["pyreon.auth.flow.old2"] = "eA.eA.eA.eA.eA.MQ"
+    raises<PyreonAuthError.UnknownFlow>("a sign-in of the earlier version") { core.take("https://app.example/cb?state=old2&code=a", ISS, "app") }
+    core.drop(ISS, "app")
+    check(store.size == 3) { "nothing is lost before the first sign-in (got ${store.size})" }
+    val back = cb(begin(core), "&code=a")
+    check(store.entries.keys == setOf("pyreon.auth.flows") && store.flows == 1) { "the first sign-in removes them: ${store.entries.keys}" }
+    core.take(back, ISS, "app")
+    check(store.size == 0) { "nothing left" }
+}
+
+/** A client is an issuer and a client id: one leaves the pending sign-ins of another alone, also at the same address. */
+fun testOidcFlowsBelongToAClient() {
+    val store = CountingStore()
+    val core = PyreonAuthCore(store)
+    val back = cb(begin(core), "&code=a")
+    raises<PyreonAuthError.UnknownFlow>("another client") { core.take(back, ISS, "other") }
+    core.drop(ISS, "other")
+    core.drop("https://other.example", "app")
+    check(store.flows == 1) { "another client's sign-out leaves it" }
+    val flow = core.take(back, ISS, "app")
+    val meta = PyreonOidcMetadata(ISS, EP, "$ISS/token", "$ISS/jwks")
+    val none = object : PyreonAuthTransport { override fun send(request: PyreonAuthRequest): PyreonAuthResponse = error("no request") }
+    for ((client, issuer) in listOf("other" to ISS, "app" to "https://other.example")) {
+        val e = runCatching { PyreonOidcClient.exchangeCode(meta.copy(issuer = issuer), client, flow, "a", none) }.exceptionOrNull()
+        check((e as? PyreonAuthError)?.code == "issuer_mismatch") { "its code is not exchanged for $client at $issuer: $e" }
+    }
 }
 
 fun testOidcMalformedCallbackIsUnknownFlow() {
@@ -149,17 +193,19 @@ fun testOidcTakenFlowGoesBackWithItsAge() {
     val core = PyreonAuthCore(CountingStore())
     val started = System.currentTimeMillis()
     val back = cb(begin(core, started), "&code=a")
-    core.restore(core.take(back, "$ISS/", started))
-    raises<PyreonAuthError.FlowExpired>("restored, then expired") { core.take(back, ISS, started + PyreonAuthCore.FLOW_TTL_MS + 1) }
-    raises<PyreonAuthError.IssuerMismatch>("another issuer") { core.take(back, "${ISS}x") }
-    core.take(back, ISS)
-    raises<PyreonAuthError.UnknownFlow>("taken once") { core.take(back, ISS) }
+    core.restore(core.take(back, "$ISS/", "app", started))
+    raises<PyreonAuthError.FlowExpired>("restored, then expired") { core.take(back, ISS, "app", started + PyreonAuthCore.FLOW_TTL_MS + 1) }
+    raises<PyreonAuthError.IssuerMismatch>("another issuer") { core.take(back, "${ISS}x", "app") }
+    core.take(back, ISS, "app")
+    raises<PyreonAuthError.UnknownFlow>("taken once") { core.take(back, ISS, "app") }
 }
 
 /** The in-memory secure store, counting its entries. */
 class CountingStore : PyreonSecureBackend {
     val entries = HashMap<String, String>()
     val size: Int get() = entries.size
+    /** The sign-ins still at the provider. */
+    val flows: Int get() = entries["pyreon.auth.flows"]?.split(",")?.size ?: 0
     override fun write(key: String, value: String): Boolean { entries[key] = value; return true }
     override fun read(key: String): String? = entries[key]
     override fun remove(key: String): Boolean = entries.remove(key) != null

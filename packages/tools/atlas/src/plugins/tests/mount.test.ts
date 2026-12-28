@@ -12,6 +12,7 @@
 import { effect, signal } from '@pyreon/reactivity'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { h, Portal } from '@pyreon/core'
+import { NotFoundBoundary, notFound, redirect } from '@pyreon/router'
 import { defineComponent } from '../../auto'
 import { makeScenario } from '../../core'
 import type { ComponentIntelligence, Scenario } from '../../core'
@@ -187,6 +188,34 @@ describe('the crash classes it exists to catch', () => {
     const check = await runVerify(Effectful)
     expect(check.status).toBe('fail')
     expect(messages(check)).toContain('boom in effect')
+  })
+
+  // They are no errors, so no error handler hears of them. In development the
+  // place of a setup that threw shows an overlay, which counts as rendered DOM.
+  it.each([
+    ['notFound() in the setup', () => notFound(), 'Not Found'],
+    ['notFound() in a text', () => h('p', {}, () => notFound()), 'Not Found'],
+    ['redirect() in the setup', () => redirect('/login'), 'Redirect to /login'],
+  ])('fails when nothing takes a %s, and names it', async (_what, Page, name) => {
+    const check = await runVerify(Page)
+    expect(check.status).toBe('fail')
+    expect(messages(check)).toBe(`threw while mounted: ${name}`)
+  })
+
+  it('passes a component that shows its own page for a notFound()', async () => {
+    const Missing = () => notFound()
+    const Page = () => h(NotFoundBoundary, { fallback: h('p', {}, 'No such product') }, h(Missing, {}))
+    expect((await runVerify(Page)).status).toBe('pass')
+  })
+
+  it('passes a notFound() that the wrapper shows', async () => {
+    const wrapper = (props: Record<string, unknown>) =>
+      h(NotFoundBoundary, { fallback: h('p', {}, 'No such page') }, props.children as never)
+    const { interaction } = await mountPlugin({ wrapper }).verify!({
+      scenario: scenarioFor({}),
+      component: intelligence(() => notFound()),
+    })
+    expect(interaction!.status).toBe('pass')
   })
 
   it('fails when a CLICK handler throws', async () => {

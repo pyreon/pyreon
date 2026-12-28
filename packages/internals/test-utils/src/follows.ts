@@ -10,7 +10,8 @@
  * is then a type error, so the sweep covers it from its first day.
  */
 import { transformJSX } from '@pyreon/compiler'
-import { _rp, _wrapSpread, h } from '@pyreon/core'
+import * as core from '@pyreon/core'
+import { h } from '@pyreon/core'
 import type { ComponentFn, VNodeChild } from '@pyreon/core'
 import * as reactivity from '@pyreon/reactivity'
 import * as dom from '@pyreon/runtime-dom'
@@ -39,7 +40,7 @@ export interface Finding {
   fresh: string
 }
 
-const RUNTIME: Record<string, unknown> = { ...reactivity, ...dom, h, _rp, _wrapSpread }
+const RUNTIME: Record<string, unknown> = { ...reactivity, ...dom, ...core }
 type Write = (component: ComponentFn, fixed: Record<string, unknown>, prop: string, value: () => unknown) => VNodeChild
 /** The pages of one sweep, which mounts each of them several times. */
 const compiled = new Map<string, (...scope: unknown[]) => VNodeChild>()

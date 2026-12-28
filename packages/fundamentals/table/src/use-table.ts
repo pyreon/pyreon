@@ -2,11 +2,13 @@ import type { Signal } from '@pyreon/reactivity'
 import { effect, getCurrentScope, onScopeDispose, signal, untrack } from '@pyreon/reactivity'
 import {
   constructTable,
+  createCoreRowModel,
   type RowData,
   type Table,
   type TableFeatures,
   type TableOptions,
 } from '@tanstack/table-core'
+import { lastingRows } from './lasting-rows'
 import { pyreonReactivity } from './reactivity'
 
 /**
@@ -21,8 +23,8 @@ export type UseTableOptions<
 /**
  * Fine-grained bridge for a `useTable` result, keyed by the returned `Table`.
  * `flexRenderCell` uses it to subscribe to ONLY the row's own signal instead of
- * the whole row-model atom, so an in-place data edit re-runs just the cells of
- * the rows whose `original` reference changed.
+ * the whole row-model atom, so a change of the data re-runs just the cells of
+ * the rows that hold something else than before (`holdsTheSame`).
  *
  * v9's atoms are per-STATE-SLICE, not per-row, so this row-level layer is still
  * the adapter's own contribution — but it is far smaller than the v8 one,
@@ -35,6 +37,7 @@ interface RowSignalBridge {
   /** Get-or-create this row's version signal. Call it to subscribe. */
   rowSignal(rowId: string): Signal<number>
 }
+
 const rowSignalRegistry = new WeakMap<object, RowSignalBridge>()
 
 /** @internal — used by `flexRenderCell`. */
@@ -80,6 +83,7 @@ export function columnSignature(columns: readonly unknown[] | undefined): string
     out += `${c.id ?? ''}\u0000${String(c.accessorKey ?? '')}\u0000${renderKey(c.header)}\u0000${renderKey(c.cell)}\u0000${renderKey(c.footer)}\u0000`
     if (Array.isArray(c.columns)) out += `\u0002${columnSignature(c.columns)}\u0003`
   }
+
   return out
 }
 
@@ -89,6 +93,95 @@ function renderKey(template: unknown): string {
   if (typeof template === 'function') return `\u0004${Function.prototype.toString.call(template)}`
   return ''
 }
+
+/** The parts of a row that a renderer reads without following anything. */
+interface HeldRow {
+  readonly id: string
+  readonly index: number
+  readonly original: unknown
+  readonly depth: number
+  readonly parentId?: string | undefined
+  readonly subRows: readonly HeldRow[]
+  /** A group has the rows it was made of. */
+  readonly leafRows?: readonly HeldRow[] | undefined
+  /** What a filter function has noted about the row. */
+  readonly columnFiltersMeta?: Readonly<Record<string, unknown>> | undefined
+}
+
+/** A row as it was at one moment: table-core writes to its rows when it groups and filters. */
+interface ShownRow extends Omit<HeldRow, 'index'> {
+  row: HeldRow
+}
+
+function shownRow(row: HeldRow): ShownRow {
+  const { id, original, depth, parentId, subRows, leafRows, columnFiltersMeta } = row
+
+  return { row, id, original, depth, parentId, subRows, leafRows, columnFiltersMeta }
+}
+
+function holdsTheSame(was: ShownRow, now: HeldRow): boolean {
+  return (
+    was.original === now.original &&
+    samePlace(was.row, now) &&
+    was.depth === now.depth &&
+    was.parentId === now.parentId &&
+    sameRows(was.subRows, now.subRows) &&
+    sameRows(was.leafRows, now.leafRows) &&
+    sameNotes(was.columnFiltersMeta, now.columnFiltersMeta)
+  )
+}
+
+const wake = (version: Signal<number> | undefined): void => version?.update((n) => n + 1)
+
+/** Rows came, went or changed places: whose cells have to follow? */
+function followPlaces(versions: Map<string, Signal<number>>, before: readonly ShownRow[], next: readonly ShownRow[], columnsChanged: boolean): void {
+  const was = new Map(before.map((row) => [row.id, row]))
+  const now = new Map(next.map((row) => [row.id, row]))
+  for (const [id, version] of versions) {
+    const [old, row] = [was.get(id), now.get(id)]
+    // No longer rendered: its signal goes (Class-C leak safety).
+    if (row === undefined) versions.delete(id)
+    // A row that comes is rendered with what it holds now.
+    else if (old === undefined) continue
+    // A group, and a parent whose rows were sorted, is a new object each time table-core builds the model. Its cells get
+    // the new one when rows moved, because the old one no longer knows its place.
+    else if (columnsChanged || old.row !== row.row || !holdsTheSame(old, row.row)) wake(version)
+  }
+}
+
+/** The cells of a row that stays the same object follow its `index` themselves. One that is no longer in the table keeps its last one. */
+function samePlace(was: HeldRow, now: HeldRow): boolean {
+  return was === now || was.index === now.index
+}
+
+function sameRows(was: readonly HeldRow[] = [], now: readonly HeldRow[] = []): boolean {
+  return was === now || (was.length === now.length && was.every((row, i) => sameRow(row, now[i]!)))
+}
+
+/** A row stays the same object while its data does (`lasting-rows.ts`). Only one that table-core builds itself has to be looked into. */
+function sameRow(was: HeldRow, now: HeldRow): boolean {
+  return (
+    was === now ||
+    (was.id === now.id && was.index === now.index && was.original === now.original && sameRows(was.subRows, now.subRows) && sameRows(was.leafRows, now.leafRows))
+  )
+}
+
+type Notes = Readonly<Record<string, unknown>>
+
+/** A filter function that ranks notes a new object for each row whenever it runs, so a note is compared by what is in it. */
+function sameNotes(was: Notes = {}, now: Notes = {}): boolean {
+  return sameEntries(was, now, (a, b) => Object.is(a, b) || (isPlain(a) && isPlain(b) && sameEntries(a, b, Object.is)))
+}
+
+function sameEntries(was: Notes, now: Notes, isSame: (a: unknown, b: unknown) => boolean): boolean {
+  for (const id in now) if (!(id in was && isSame(was[id], now[id]))) return false
+  for (const id in was) if (!(id in now)) return false
+
+  return true
+}
+
+const isPlain = (note: unknown): note is Notes =>
+  typeof note === 'object' && note !== null && (Array.isArray(note) || Object.getPrototypeOf(note) === Object.prototype)
 
 /**
  * Create a reactive TanStack Table v9 instance.
@@ -119,28 +212,26 @@ export function useTable<TFeatures extends TableFeatures, TData extends RowData>
   options: UseTableOptions<TFeatures, TData>,
 ): Table<TFeatures, TData> {
   const initial = untrack(options)
+  const lasting = lastingRows()
 
   // Pyreon's bindings go in FIRST so a caller can still override
   // `coreReactivityFeature` deliberately — the convention the official React
-  // adapter uses.
+  // adapter uses. The lasting rows go in LAST: they wrap what the other
+  // features put on a row.
   const table = constructTable<TFeatures, TData>({
     ...initial,
     features: {
       coreReactivityFeature: pyreonReactivity(),
       ...initial.features,
+      coreRowModel: lasting.coreRowModel(initial.features.coreRowModel ?? createCoreRowModel<TFeatures, TData>()),
+      pyreonLastingRows: lasting.feature,
     },
   })
 
   // ── Fine-grained per-row invalidation ──────────────────────────────────────
   const rowVersions = new Map<string, Signal<number>>()
-  let prevOriginals = new Map<string, unknown>()
-  let prevRowObjects = new Map<string, unknown>()
-  // Sub-row id order per row that HAS sub-rows. A sort that reorders only the
-  // sub-rows leaves the top-level ids and every `original` unchanged, so this is
-  // the one signal that such a row's cells (e.g. one reading `row.subRows`)
-  // must refresh.
-  let prevSubRowOrder = new Map<string, string>()
-  let firstSync = true
+  // What each row in the model held when its cells were last asked to follow it.
+  let shown: readonly ShownRow[] | undefined
 
   const getRowSignal = (rowId: string): Signal<number> => {
     let s = rowVersions.get(rowId)
@@ -148,6 +239,7 @@ export function useTable<TFeatures extends TableFeatures, TData extends RowData>
       s = signal(0)
       rowVersions.set(rowId, s)
     }
+
     return s
   }
   rowSignalRegistry.set(table, { rowSignal: getRowSignal })
@@ -168,27 +260,18 @@ export function useTable<TFeatures extends TableFeatures, TData extends RowData>
   // Maintain per-row signals from the live row model.
   //
   // `flexRenderCell` subscribes ONLY to a row's own signal, so this effect owns
-  // every invalidation decision. It tracks the row model and the column list:
+  // every invalidation decision: a row's cells are rendered again when what the
+  // row holds has changed (`holdsTheSame`), or when the columns have. Rows that
+  // come, go or move leave the cells of the others alone.
   //
-  //   structure or columns changed         → bump EVERY live row (such a change
-  //       can affect any rendered cell: correct-by-over-invalidation)
-  //   otherwise, a pure in-place data edit → bump only the rows whose `original`
-  //       reference actually changed (the fine-grained path)
-  //
-  // Table STATE is deliberately NOT tracked here. Any state change that can
-  // alter which rows or cells render (sort, filter, pagination) already flows
-  // through the row model above; ones that cannot (selection, visibility) are
-  // read directly by the cells that care, and those reads are themselves atom
-  // subscriptions. Tracking state here instead makes a data edit's auto-resets
-  // re-fire this effect and cascade into repeated bump-alls (measured: 30
-  // cell re-runs where 2 are correct).
-  //
-  // v9 also retires the v8 hand-written `TableState` structural diff: slices are
-  // atoms now, so a no-op state re-emission never propagates in the first place.
-  let prevRowIds: string[] = []
+  // Everything else a renderer can read, it follows itself, because its reads
+  // are tracked: the state of the table (selection, visibility, the filter), an
+  // option, the number of rows, the place of its row. Tracking state here
+  // instead makes a data edit's auto-resets re-fire this effect and cascade into
+  // repeated bump-alls (measured: 30 cell re-runs where 2 are correct).
   let prevColumns: string | undefined
   const rowSync = effect(() => {
-    const rows = table.getRowModel().rows
+    const rows = lasting.quietly(() => table.getRowModel().rows) as unknown as readonly HeldRow[]
     // Columns are compared by STRUCTURAL SIGNATURE, not by array identity.
     // Identity churns on every sync for the (very common) case of an inline
     // `columns: [...]` literal inside the options function — comparing
@@ -205,89 +288,30 @@ export function useTable<TFeatures extends TableFeatures, TData extends RowData>
       columnSignature(table.options.columns) +
       `\u0001${String((table.options as { groupedColumnMode?: unknown }).groupedColumnMode ?? '')}`
 
-    const currentIds = rows.map((r) => r.id)
-    const nextOriginals = new Map<string, unknown>()
-    const nextRowObjects = new Map<string, unknown>()
-    const nextSubRowOrder = new Map<string, string>()
-    for (const row of rows) {
-      nextOriginals.set(row.id, row.original)
-      nextRowObjects.set(row.id, row)
-      if (row.subRows.length > 0) nextSubRowOrder.set(row.id, row.subRows.map((r) => r.id).join('\u0001'))
-    }
+    const before = shown
+    let placesChanged = before?.length !== rows.length
+    const next = rows.map((row, i) => {
+      const was = before?.[i]
+      if (was?.id !== row.id) placesChanged = true
 
-    if (!firstSync) {
-      const columnsChanged = columns !== prevColumns
-      let structureChanged = currentIds.length !== prevRowIds.length
-      let orderChanged = false
-      if (!structureChanged) {
-        for (let i = 0; i < currentIds.length; i++) {
-          if (currentIds[i] !== prevRowIds[i]) {
-            orderChanged = true
-            break
-          }
-        }
-        // Same length, different order: a REORDER (sort) if every id was
-        // already rendered, otherwise rows were swapped in and out.
-        if (orderChanged) {
-          for (const id of currentIds) {
-            if (!prevOriginals.has(id)) {
-              structureChanged = true
-              break
-            }
-          }
+      return was !== undefined && was.row === row && holdsTheSame(was, row) ? was : shownRow(row)
+    })
+    const columnsChanged = columns !== prevColumns
+    shown = next
+    prevColumns = columns
+    if (before === undefined) return
+
+    untrack(() => {
+      if (placesChanged) followPlaces(rowVersions, before, next, columnsChanged)
+      else if (columnsChanged) for (const version of rowVersions.values()) wake(version)
+      else {
+        for (let i = 0; i < next.length; i++) {
+          const [was, now] = [before[i]!, next[i]!]
+          if (was !== now && !holdsTheSame(was, now.row)) wake(rowVersions.get(now.id))
         }
       }
-
-      untrack(() => {
-        if (orderChanged && !structureChanged && !columnsChanged) {
-          // A pure reorder (sort): the same rows in a new order. `<For>` moves
-          // the rows; no cell's content changed, so bump only rows whose data
-          // OR row object changed. Table-core keeps a flat row's object across
-          // a sort and clones a row only when it reorders that row's sub-rows,
-          // so a flat sort bumps nothing and a cloned parent still refreshes
-          // the cells cached against its old object.
-          for (const [id, row] of nextRowObjects) {
-            if (prevRowObjects.get(id) !== row || prevOriginals.get(id) !== nextOriginals.get(id)) {
-              rowVersions.get(id)?.update((n) => n + 1)
-            }
-          }
-          return
-        }
-        if (structureChanged || orderChanged) {
-          // Evict signals for rows no longer rendered (Class-C leak safety).
-          const live = new Set(currentIds)
-          for (const id of rowVersions.keys()) {
-            if (!live.has(id)) rowVersions.delete(id)
-          }
-        }
-        if (structureChanged || orderChanged || columnsChanged) {
-          for (const s of rowVersions.values()) s.update((n) => n + 1)
-        } else {
-          // A pure in-place data edit: bump ONLY the rows whose object changed.
-          //
-          // There is deliberately no "nothing changed → bump everything"
-          // fallback. This effect can re-run more than once per user change (the
-          // row-model atom and the options atom settle separately), and on the
-          // second pass the baselines below have already been advanced, so such
-          // a fallback fires on a spurious re-run and coarse-invalidates the
-          // whole table (measured: 20 cell re-runs where 2 are correct).
-          for (const [id, original] of nextOriginals) {
-            if (
-              prevOriginals.has(id) &&
-              (prevOriginals.get(id) !== original || prevSubRowOrder.get(id) !== nextSubRowOrder.get(id))
-            ) {
-              rowVersions.get(id)?.update((n) => n + 1)
-            }
-          }
-        }
-      })
-    }
-    firstSync = false
-    prevRowIds = currentIds
-    prevOriginals = nextOriginals
-    prevRowObjects = nextRowObjects
-    prevSubRowOrder = nextSubRowOrder
-    prevColumns = columns
+      lasting.settle()
+    })
   })
 
   // Tear down with the OWNING scope (a component, or any EffectScope). This is

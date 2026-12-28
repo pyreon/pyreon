@@ -35,6 +35,7 @@ import { transformJSX_JS } from './jsx'
 import type { ReactivityKind, ReactivitySpan } from './jsx'
 import { detectPyreonPatterns } from './pyreon-intercept'
 import type { PyreonDiagnosticCode } from './pyreon-intercept'
+import type { SourceOptions } from './pyreon-names'
 
 export type { ReactivityKind, ReactivitySpan } from './jsx'
 
@@ -100,7 +101,8 @@ function spanToFinding(s: ReactivitySpan): ReactivityFinding {
  * @param code      Source text (`.tsx` / `.jsx` / `.ts`).
  * @param filename  Used only for parse-mode (`tsx` vs `jsx`) detection.
  * @param options   `knownSignals` is forwarded to the compiler so
- *                   cross-module imported signals are auto-call-aware.
+ *                   cross-module imported signals are auto-call-aware. `isExcerpt`
+ *                   for a part of a file, whose imports can be missing.
  *
  * @example
  * const { findings } = analyzeReactivity(
@@ -111,7 +113,7 @@ function spanToFinding(s: ReactivitySpan): ReactivityFinding {
 export function analyzeReactivity(
   code: string,
   filename = 'input.tsx',
-  options: { knownSignals?: string[] } = {},
+  options: { knownSignals?: string[] } & SourceOptions = {},
 ): AnalyzeReactivityResult {
   let spans: ReactivitySpan[] = []
   let plainWarnings: Array<{ message: string; line: number; column: number }> = []
@@ -150,7 +152,7 @@ export function analyzeReactivity(
 
   let footguns: ReturnType<typeof detectPyreonPatterns> = []
   try {
-    footguns = detectPyreonPatterns(code, filename)
+    footguns = detectPyreonPatterns(code, filename, options)
   } catch {
     footguns = []
   }

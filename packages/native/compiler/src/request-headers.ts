@@ -130,7 +130,7 @@ const isUploadFile = (t: TypeIR): boolean =>
  * A struct / object value — `encodeMultipart` writes one as a `JSON.stringify` text part. A named type counts only
  * when it is a STRUCT (it has fields): an enum-typed value is a string on the web and goes out as `String(value)`.
  */
-function fieldCount(t: TypeIR, ctx: RequestEmitCtx): number {
+function fieldCount(t: TypeIR, ctx: Pick<RequestEmitCtx, 'rowFields'>): number {
   try {
     return ctx.rowFields?.(t).length ?? 0
   } catch {
@@ -138,7 +138,7 @@ function fieldCount(t: TypeIR, ctx: RequestEmitCtx): number {
   }
 }
 
-const isObjectValue = (t: TypeIR, ctx: RequestEmitCtx): boolean =>
+export const isObjectValue = (t: TypeIR, ctx: Pick<RequestEmitCtx, 'rowFields'>): boolean =>
   t.kind === 'object' || (t.kind === 'typeRef' && !isUploadFile(t) && fieldCount(t, ctx) > 0)
 
 /**

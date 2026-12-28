@@ -291,10 +291,8 @@ export function ArticleList(props: { titles: string[] }) {
   const top = signal(0) // the space above the list
 
   onMount(() => {
-    queueMicrotask(() => {
-      const el = list()
-      if (el) top.set(el.getBoundingClientRect().top + window.scrollY)
-    })
+    const el = list()
+    if (el) top.set(el.getBoundingClientRect().top + window.scrollY)
   })
 
   const virtual = useWindowVirtualizer(() => ({
@@ -330,7 +328,7 @@ export function ArticleList(props: { titles: string[] }) {
 }
 ```
 
-`scrollMargin` is the distance from the top of the page to the list. `start()` counts from the top of the page, so take the same distance off again. The list has its position [one microtask after `onMount`](/docs/core#focus-and-measure). If nothing stands above the list, you can leave out both.
+`scrollMargin` is the distance from the top of the page to the list. `start()` counts from the top of the page, so take the same distance off again. The list has its position [in `onMount`](/docs/core#focus-and-measure). If nothing stands above the list, you can leave out both.
 
 Use `useWindowVirtualizer` when the list is the main content of the page. Use `useVirtualizer` for a list in a panel, a dialog or a sidebar, or when a page has several lists that scroll on their own.
 
@@ -591,7 +589,7 @@ export function ItemFeed() {
 }
 ```
 
-`count` must be the number of items that are loaded. With `useInfiniteQuery`, the query loads the first page itself, and the list asks for the second one right after it ([#5539](https://github.com/pyreon/pyreon/issues/5539)).
+`count` must be the number of items that are loaded. With `useInfiniteQuery`, the query loads the first page itself. The list asks for the next one when the user comes near the end, or when the rows do not fill the box yet.
 
 ### Your own source
 

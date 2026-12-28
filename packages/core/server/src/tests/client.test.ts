@@ -205,8 +205,8 @@ describe('startClient', () => {
         expect(document.querySelectorAll('p')).toHaveLength(1)
         expect(document.querySelector('p')).not.toBe(node)
         expect(loader).toHaveBeenCalledTimes(1)
-        // Page 3 is never shown with the rows of page 2.
-        expect(texts).toEqual(['3 - undefined', '3 - rows of 3'])
+        // Page 3 is never shown with the rows of page 2, nor without its own.
+        expect(texts).toEqual(['3 - rows of 3'])
         expect(window.location.hash).toBe('#row')
         expect(window.scrollTo).not.toHaveBeenCalled()
         const warned = vi.mocked(console.warn).mock.calls.map(String).filter((text) => text.includes('rendered once for several addresses'))

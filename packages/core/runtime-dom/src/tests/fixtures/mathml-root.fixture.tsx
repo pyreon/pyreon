@@ -57,7 +57,7 @@ export function Formula() {
 
 /**
  * Keyed `.map()` rows rooted at `<mi>`: the re-mountable item path (flag 1 +
- * the key, so `_tpl(…, 5, n)`). The hole sits under an HTML element: one whose
+ * the key, so `_tplNs(…, 5, n)`). The hole sits under an HTML element: one whose
  * JSX ancestry shows MathML is foreign content and stays on the h() path, so it
  * would never reach the item.
  */

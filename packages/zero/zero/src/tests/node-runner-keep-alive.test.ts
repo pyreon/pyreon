@@ -11,6 +11,9 @@
  *   fails) is read and dropped, so the next request on the connection is
  *   answered. After an answer below 400 a handler has 1 s to start reading; a
  *   client that goes on sending a body nobody reads is cut off 2 s later.
+ * - A body that was passed on (`request.clone()`, a `fetch`) and that nothing
+ *   reads is dropped when node would close the connection because nothing moves
+ *   on it (5 s, on newer versions 6 s).
  *
  * It rests on how `node:http` ends a connection. It runs on the `node` on the
  * PATH, and also on the binary `PYREON_OLDEST_NODE` names, if it is set.
@@ -20,7 +23,7 @@ import { Agent, request as httpRequest } from 'node:http'
 import { connect } from 'node:net'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nodeAdapter } from '../adapters/node'
 import { raw, startRunner, which } from './runner-harness'
 
@@ -29,6 +32,7 @@ const OUT = join(TMP, 'out')
 const nodes = [...new Set([which('node'), process.env.PYREON_OLDEST_NODE])].filter((bin) => typeof bin === 'string' && bin !== '')
 
 const ENTRY = (lib: string): string => `import { subscribe } from 'node:diagnostics_channel'
+import { createServer as createSocketServer } from 'node:net'
 import { createServer } from '${lib}/server.js'
 import { webVitalsEndpoint } from '${lib}/web-vitals.js'
 
@@ -64,6 +68,19 @@ const readSlowly = async (request) => {
 // The connection of the request that started last.
 let socket
 subscribe('http.server.request.start', (message) => (socket = message.socket))
+
+// Another server: it answers at the first bytes of a request and reads no more.
+const other = createSocketServer((connection) => {
+  connection.on('error', () => {})
+  connection.once('data', () => {
+    connection.pause()
+    connection.write('HTTP/1.1 200 OK\\r\\nContent-Length: 5\\r\\n\\r\\nearly')
+  })
+})
+await new Promise((resolve) => other.listen(0, '127.0.0.1', resolve))
+// What became of the bodies that were passed on.
+const kept = {}
+const outcome = (body) => new Response(body).arrayBuffer().then((b) => 'read ' + b.byteLength, (err) => 'failed: ' + err.message)
 
 const handlers = {
   '/vitals': app,
@@ -120,6 +137,45 @@ const handlers = {
     void body.read().then(() => sleep(1200)).then(() => body.releaseLock())
     return new Response(null, { status: 202 })
   },
+  '/clone': (request) => {
+    kept.clone = request.clone().body
+    return new Response(null, { status: 202 })
+  },
+  '/clone-refuse': (request) => {
+    request.clone()
+    return refused()
+  },
+  '/new-request': (request) => {
+    new Request(request)
+    return new Response(null, { status: 202 })
+  },
+  '/fetch': (request) => fetch('http://127.0.0.1:' + other.address().port, { method: 'POST', body: request.body, duplex: 'half' })
+    .then(async (answer) => new Response(await answer.text())),
+  '/first-chunk': async (request) => {
+    kept.reader = request.body.getReader()
+    await kept.reader.read()
+    return new Response(null, { status: 202 })
+  },
+  '/pause': (request) => {
+    kept.paused = 'reading'
+    const pausing = async () => {
+      const reader = request.body.getReader()
+      let bytes = (await reader.read()).value.byteLength
+      await sleep(3000)
+      for (let next = await reader.read(); !next.done; next = await reader.read()) bytes += next.value.byteLength
+      return 'read ' + bytes
+    }
+    void pausing().catch((err) => 'failed: ' + err.message).then((text) => (kept.paused = text))
+    return new Response(null, { status: 202 })
+  },
+  '/wait': (request) => {
+    kept.waited = 'reading'
+    void outcome(request.body).then((text) => (kept.waited = text))
+    return new Response(null, { status: 202 })
+  },
+  '/what-clone': async () => new Response(await outcome(kept.clone)),
+  '/what-paused': () => new Response(kept.paused),
+  '/what-waited': () => new Response(kept.waited),
   '/reader': () => new Response(reader),
   '/reset': () => {
     reader = 'none'
@@ -198,7 +254,7 @@ describe.each(nodes)('node runner on %s: an answer before the end of the body', 
   }
 
   /** Send `first`, wait for its answer, then send a GET on the same connection. */
-  async function exchange(first: string[]): Promise<{ status: number; body: string; second: string }> {
+  async function exchange(first: string[], ms = 5000): Promise<{ status: number; body: string; second: string }> {
     const socket = connect(port, '127.0.0.1')
     let received = ''
     let closed = false
@@ -225,12 +281,12 @@ describe.each(nodes)('node runner on %s: an answer before the end of the body', 
       const answer = received
       if (!closed) socket.write(head('GET', '/next'))
       const answered = (): boolean => received.slice(answer.length).includes('next answer')
-      await until(() => answered() || closed, 5000)
+      await until(() => answered() || closed, ms)
 
       return {
         status: Number(/^HTTP\/1\.1 (\d+)/.exec(answer)?.[1]),
         body: [...answer.slice(answer.indexOf('\r\n\r\n')).matchAll(/\r\n[\da-f]+\r\n([^\r]+)/g)].map((m) => m[1]).join(''),
-        second: answered() ? 'answered' : closed ? 'closed' : 'nothing for 5 s',
+        second: answered() ? 'answered' : closed ? 'closed' : `nothing for ${ms / 1000} s`,
       }
     } finally {
       socket.destroy()
@@ -260,6 +316,38 @@ describe.each(nodes)('node runner on %s: an answer before the end of the body', 
   ])('%s: the next request on the connection is answered', async (_name, status, body, first) => {
     expect(await exchange(first)).toEqual({ status, body, second: 'answered' })
   }, 10_000)
+
+  // Side by side: each takes as long as node keeps a connection on which nothing moves.
+  describe.concurrent('a body that was passed on', () => {
+    it.each([
+      ['a clone nobody reads', 202, '', '/clone'],
+      ['a clone nobody reads, and a refusal', 401, 'refused', '/clone-refuse'],
+      ['a request made from the request', 202, '', '/new-request'],
+      ['a fetch to a server that answers early', 200, 'early', '/fetch'],
+      ['a reader that stops after the first chunk', 202, '', '/first-chunk'],
+      ['a reader that pauses for 3 s', 202, '', '/pause'],
+    ])('%s: the next request on the connection is answered', async (_name, status, body, path) => {
+      // More than a second connection holds: `fetch` passes the body on to one.
+      expect(await exchange(sized(path, 16 * MIB), 12_000)).toEqual({ status, body, second: 'answered' })
+      const what = async (name: string): Promise<string> => (await raw(port, `/what-${name}`)).body.toString()
+      // Who reads a dropped body after all does not take it for a whole one.
+      if (path === '/clone') expect(await what('clone')).toMatch(/^failed: .*not read for too long/)
+      if (path === '/pause') await vi.waitFor(async () => expect(await what('paused')).toBe(`read ${16 * MIB}`), 5000)
+    }, 20_000)
+
+    it('a client that stops sending while its body is read is cut off', async () => {
+      const socket = connect(port, '127.0.0.1')
+      socket.on('error', () => {})
+      socket.resume()
+      const closed = new Promise<string>((resolve) => {
+        socket.on('close', () => resolve('closed'))
+        setTimeout(() => resolve('open'), 12_000).unref()
+      })
+      socket.write(head('POST', '/wait', 'Content-Length: 100000\r\n') + KIB)
+      expect(await closed).toBe('closed')
+      expect((await raw(port, '/what-waited')).body.toString()).toMatch(/^failed: .*Client disconnected/)
+    }, 20_000)
+  })
 
   // As browsers do: the answer is read once the whole body is out.
   it.each([

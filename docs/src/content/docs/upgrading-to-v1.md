@@ -1,10 +1,11 @@
 ---
 title: Upgrading to 1.0
-description: What to change in your app for each Pyreon release from 0.55 to 0.60, on the way to 1.0, with before-and-after code and the pyreon upgrade codemod that does it, or the step you take by hand.
+description: What to change in your app for each Pyreon release from 0.55 to 0.61, on the way to 1.0, with before-and-after code and the pyreon upgrade codemod that does it, or the step you take by hand.
 ---
 
 This page says what to change in your app when you raise Pyreon, one section per release. Start at the version you have, then work through the sections after it, in order:
 
+- on 0.60: [Upgrading from 0.60 to 0.61](#upgrading-from-060-to-061)
 - on 0.59.1: [Upgrading from 0.59.1 to 0.60](#upgrading-from-0591-to-060)
 - on 0.59.0: [Upgrading from 0.59.0 to 0.59.1](#upgrading-from-0590-to-0591)
 - on 0.58: [Upgrading from 0.58 to 0.59](#upgrading-from-058-to-059)
@@ -13,7 +14,7 @@ This page says what to change in your app when you raise Pyreon, one section per
 - on 0.55: [Upgrading from 0.55 to 0.56](#upgrading-from-055-to-056)
 - on 0.54: the changes of 0.55, from the [summary](#summary) to [Smaller behaviour changes](#smaller-behaviour-changes)
 
-You can install 0.60 in one go. The steps of each section still apply. The [summary of 0.60](#060-summary) begins with what concerns most apps. An app that is older than 0.59.1 looks at these six as well:
+You can install 0.61 in one go. The steps of each section still apply. The [summary of 0.60](#060-summary) begins with what concerns most apps. An app that is older than 0.59.1 looks at these six as well:
 
 1. **Update all `@pyreon/*` packages together**, to [one version](#one-version-for-every-package).
 2. **Check what your guards return.** Only `true`, `false`, nothing or a path [is an answer](#a-guard-answers-with-true-false-or-a-path).
@@ -42,7 +43,7 @@ From 1.0 on, a breaking change to a Stable package ships only in a major release
    With npm, take `npm update` and not `npm install`. The packages of your lockfile still ask for each other in the old version, so `npm install` can stop with `ERESOLVE`. `npm update` also raises your other packages, within the ranges in your `package.json`. To raise only ours, run `npm uninstall` with the names of all your `@pyreon/*` packages, then `npm install` with the same names in the new version, and `npm install -D` for those of your `devDependencies`.
 
    The codemods bring their own TypeScript parser, so the project can be on any TypeScript version. `--exact` pins every `@pyreon/*` dependency to the same version, which the packages require (see [one version for every package](#one-version-for-every-package)).
-3. **Work through the by-hand changes below** that apply to the packages you use. The [summary](#summary) lists them, and each later release has its own: [0.56](#056-summary), [0.57](#057-summary), [0.58](#058-summary), [0.59](#059-summary), [0.59.1](#0591-summary) and [0.60](#060-summary).
+3. **Work through the by-hand changes below** that apply to the packages you use. The [summary](#summary) lists them, and each later release has its own: [0.56](#056-summary), [0.57](#057-summary), [0.58](#058-summary), [0.59](#059-summary), [0.59.1](#0591-summary), [0.60](#060-summary) and [0.61](#061-summary).
 4. **Typecheck, test, and run `pyreon doctor`.** In development, watch the console for `[Pyreon]` warnings: several changes below warn at the exact call site. With an AI assistant, the MCP `diagnose` tool recognises the symptoms of code written for the old `useLoaderData()` shape.
 5. **Rebuild your iOS and Android apps.** Their code is generated from your source at build time, so every Pyreon update reaches them with a new build (`pyreon-native build`) and a new release of the app.
 
@@ -50,7 +51,7 @@ From 1.0 on, a breaking change to a Stable package ships only in a major release
 
 The codemods run when `pyreon upgrade` raises the versions, and `one-name-per-concept` reads the types of the version you come from. If you raised the versions by hand, or installed first, go back one step. Your source files need no change for that.
 
-1. Take `package.json` and the lockfile from the commit before you raised them, for example `git checkout <commit> -- package.json bun.lock`. In a workspace, take the `package.json` of each package.
+1. Take `package.json` and the lockfile from the commit before you raised them, for example `git checkout <commit> -- package.json bun.lock`. In a workspace, take the `package.json` of each package, and the file with your version catalog if you have one (`pnpm-workspace.yaml` with pnpm, the `package.json` in the root with Bun).
 2. Install, so that the old packages are in `node_modules`.
 3. Run the upgrade from the new CLI, and name the version:
 
@@ -2349,9 +2350,20 @@ npx @pyreon/cli@latest upgrade --to {{@version:0.60}} --exact --write  # apply
 npm update                                                   # or bun install / pnpm install / yarn install
 ```
 
-The command lists with file and line what it leaves to you, and ends with exit code 2 then. In a workspace, run it in each package that it names: it ends with exit code 1 until all of them are raised. If your versions are at 0.60 already, see [The versions are raised already](#the-versions-are-raised-already).
+The command lists with file and line what it leaves to you, and ends with exit code 2 then. In a workspace with a version catalog, run it once, in the root. In any other workspace, run it in each package that it names: it ends with exit code 1 until all of them are raised. If your versions are at 0.60 already, see [The versions are raised already](#the-versions-are-raised-already).
 
 After that, run the type checker. It finds most of the places that you change by hand. The table names the rest: the first groups concern most apps, the last ones only apps that use the package.
+
+**Expect a larger bundle,** also when nothing in the table concerns you. Our small production builds grew by these amounts from 0.59.1 to 0.60.1, gzipped:
+
+| | 0.59.1 | 0.60.1 |
+| --- | ---: | ---: |
+| an app that mounts | 14,665 B | 16,447 B |
+| an app that hydrates | 20,564 B | 22,930 B |
+| a small Zero app, what its first page loads | 34,002 B | 37,720 B |
+| a counter in React mode | 15,731 B | 24,733 B |
+
+An app that uses `@pyreon/url-state`, `@pyreon/form`, `@pyreon/i18n` and `@pyreon/query` grows more, because these packages grew too. If your CI has a size limit, raise it in the same change.
 
 ### 0.60 summary
 
@@ -2363,7 +2375,8 @@ After that, run the type checker. It finds most of the places that you change by
 | [A set of CSS variables colours every package](#a-set-of-css-variables-colours-every-package) | calendar, command, flow, toast, zero-content, kinetic | apps that set `--pcal-…`, `--pcmd-…`, `--stagger-…` or `--kinetic-…`: the same codemod |
 | [One `<Link>`](#one-link) | router, zero | every app with a link: codemod `link-unify`; by hand for `createLink` and `prefetchRoute` |
 | [One `search` for a route](#one-search-for-a-route) | router, zero | routes with `validateSearch`: codemod `router-search`; by hand for `useSearchParams`, `useTypedSearchParams` and loaders that read `query` |
-| [URL cells find the router](#url-cells-find-the-router) | url-state | code that calls `setUrlRouter` or `batchUrlUpdates`: codemod `url-state-own-router` |
+| [A page that the next navigation overtakes is not shown](#a-page-that-the-next-navigation-overtakes-is-not-shown) | router | code and tests with two `push()` or `replace()` in a row, the first without `await` |
+| [URL cells find the router](#url-cells-find-the-router) | url-state | code that calls `setUrlRouter` or `batchUrlUpdates`: codemod `url-state-own-router`; by hand for cells under a router in hash mode |
 | [An object in the address has the shape of its default](#an-object-in-the-address-has-the-shape-of-its-default) | url-state | a `useUrlState` cell whose default is an object |
 | [A redirect on the server leads to the path with the base](#a-redirect-on-the-server-leads-to-the-path-with-the-base) | router, server, zero | apps with a `base` other than `/` that write the base into `redirect()`, put it into the `Location` header themselves, or sign in at a page outside the app |
 | [A refused page answers 403, an address without a route 404](#a-refused-page-answers-403-an-address-without-a-route-404) | server, zero | monitors and tests that expect status 200 there; a static site with a guard |
@@ -2495,11 +2508,11 @@ It changes only what the types prove. A name that your own file exports stays to
 **By hand**, listed by the codemod with file and line (`pyreon upgrade` ends with exit code 2 then):
 
 - a value without a type (`any`, an untyped JavaScript file);
-- an object that is built in one place and handed over in another: rename the option where the object is built;
+- an object that is built in one place and handed over in others: it is listed once, where the option is declared, with the number of places that hand it over. Rename it there. An object whose type comes from another package is listed where it is handed over;
 - a comparison with `null` that an `error()` can reach through a variable, a function or a `computed`: it is `undefined` now. The list is by type, so it can name a comparison that needs no change. `== null` is right for both;
 - a name in a string, such as `splitProps(props, ['timeout'])`;
 - the names in the mock of a module, in `declare module`, and a function that is handed on (`const later = useIdle`);
-- a result that goes into a type of your own with the old name, such as `<SaveBar form={form} />` where `SaveBar` takes `{ isSubmitting?: () => boolean }`: change that type and what reads it. TypeScript reports nothing there when the member is optional, so an optional member with an old name is also listed where the type is declared, when a result that the project uses fits the type;
+- a result that goes into a type of your own with the old name, such as `<SaveBar form={form} />` where `SaveBar` takes `{ isSubmitting?: () => boolean }`: change that type and what reads it. It is listed once, at the member of that type. TypeScript reports nothing there when the member is optional, so an optional member with an old name is also listed when a result that the project uses fits the type;
 - an import that TypeScript does not find, because what comes from it has no type.
 
 And two that the codemod does not see:
@@ -2652,6 +2665,17 @@ That is a route file. `defineSearch` comes from `@pyreon/router`. A route table 
 - **`resolveRoute(path, routes)`** answers which records serve the path, whatever the query says.
 - **ISR** stores one page per result of the `search`, and pages of addresses with a query take at most a fifth of `maxEntries` in any store. A `cacheKey` you wrote to drop `utm_*` from the key of such a route can go. Parameters a `cacheKey` does not tell apart are not in the address while the page renders.
 
+#### A page that the next navigation overtakes is not shown
+
+**Write `await` before a `push()` whose page must be shown.** `router.push('/')` directly followed by `router.push('/signin')` now goes only to the last page. In 0.59, `/` was shown for a moment and stayed in the history when the route had no loader and no async guard. Routes with one always worked as every route does now.
+
+```ts
+await router.push('/')
+await router.push('/signin')
+```
+
+The `push()` that was overtaken resolves to `'superseded'`.
+
 #### URL cells find the router
 
 **What changed.** What `useUrlState` returns is a writable `Signal`. It finds the router above the component by itself, also on the server, where it now shows what the address of the request says; and all writes of one tick are one navigation. `setUrlRouter`, `batchUrlUpdates` and the types `UrlRouter` and `UrlNavigateOptions` are gone.
@@ -2669,6 +2693,15 @@ q.set('tea') // ?q=tea, and the page is 1 again: one history entry
 ```
 
 **Codemod `url-state-own-router`** removes `setUrlRouter(router)` and turns `batchUrlUpdates(fn)` into `batch(fn)` of `@pyreon/reactivity`. **By hand:** a router object you wrote yourself is not asked any more; use `createRouter`, or let the cells write `history`. Writes inside a batch now wait for `debounceMs` like any other write.
+
+**Under a router in hash mode**, a cell reads and writes the parameters behind the `#`, where the router keeps them: `/#/products?q=tea`. Without `setUrlRouter` it used `location.search` before, so for an address such as `/?q=tea#/products` it shows its default now, without an error. If such links are in use, move their parameters before you create the router. The snippet moves all of them: if something else reads `location.search`, such as the page a sign-in returns to, move only those that your cells use.
+
+```ts
+const { pathname, search, hash } = location
+if (search && !hash.includes('?')) history.replaceState(null, '', `${pathname}${hash || '#/'}${search}`)
+
+const router = createRouter({ mode: 'hash', routes })
+```
 
 A server-rendered page shows the parameters of its address. If you rendered such a part in the browser only, to avoid a mismatch, you can render it normally now. A cell made at the top level of a module belongs to no request: on the server it shows its default, and a write to it is ignored. Make it in the component that needs it, or in a store.
 
@@ -3517,7 +3550,7 @@ An island with `hydrate: 'never'` keeps every prop. Use it when the browser has 
 
 #### Signing out clears the browser
 
-**What it does.** `resetScope('user')` from `@pyreon/reactivity` clears everything that belongs to the signed-in user, in every Pyreon package, and `auth.signOut()` and the end of a zero session call it. That includes what the app stored: `useStorage`, `useSessionStorage`, `useCookie` and `useIndexedDB` values, the persisted query cache and `useDatabase`. An app that never signs anybody out sees no change. An app that does gets about 8 KB of JavaScript for it, gzipped.
+**What it does.** `resetScope('user')` from `@pyreon/reactivity` clears everything that belongs to the signed-in user, in every Pyreon package, and `auth.signOut()` and the end of a zero session call it. That includes what the app stored: `useStorage`, `useSessionStorage`, `useCookie` and `useIndexedDB` values, the persisted query cache and `useDatabase`. An app that never signs anybody out behaves as before. An app that does gets about 8 KB of JavaScript for it, gzipped.
 
 **By hand:**
 
@@ -3620,7 +3653,7 @@ An `origin` that ends with the base stays as it is.
 
 **Why.** Vercel gets no `node_modules`, so the build puts the npm packages that your server imports into the function. A package with a native addon (a `.node` file), or one that reads its own files at run time, does not work there.
 
-**By hand**, only with `adapter: 'vercel'` and packages of your own monorepo: build these packages before the app. The function takes their built files (`import` in their `exports`), not the sources behind a `bun` entry. Without built files the build stops with `failed to resolve import`. Build them again after every change: with an old build the server runs the old code while the browser gets the new.
+**By hand**, only up to 0.60, with `adapter: 'vercel'` and packages of your own monorepo: build these packages before the app. The function takes their built files (`import` in their `exports`), not the sources behind a `bun` entry. Without built files the build stops with `failed to resolve import`. Build them again after every change: with an old build the server runs the old code while the browser gets the new. From 0.61 on, the function takes the sources, as the browser does.
 
 ### Caching in 0.60
 
@@ -4302,6 +4335,7 @@ import { validateSwiftWithStubs } from '@pyreon/native-compiler/validators'
 
 ### Smaller changes in 0.60
 
+- **Lists in Markdown** have a `<p>` in their items only when there are blank lines between the items, as CommonMark says. If your stylesheet sets the space between items through `li p`, set it on `li` too, or the items move closer together.
 - **Data attributes** need their dashes: `dataTestId` is `datatestid` in the HTML of the server, as in the browser. Write `data-test-id`.
 - **`false` is written out as the text `"false"`** on `aria-*`, `draggable`, `spellcheck` and `contenteditable`. A selector such as `[aria-expanded]` matches it too: write `[aria-expanded='true']`.
 - **An empty string switches a boolean attribute on**, as in HTML: `disabled={''}` disables. Pass `false` or `undefined` where it has to be off.
@@ -4322,3 +4356,342 @@ import { validateSwiftWithStubs } from '@pyreon/native-compiler/validators'
 - **Tabs** of `@pyreon/primitives`: two `<Tab>` with the same `value` count as one on the web, as on iOS and Android. Give each tab its own `value`.
 - **`pyreon-lint` and `pyreon doctor`** read `src/lib/`, which they skipped before, so they may report code there that runs only on the server, for example `pyreon/no-secret-in-shared-module` in a `src/lib/db.ts` that reads `process.env.DATABASE_URL`. Mark such a file: name it `db.server.ts`, or put it into a `server/` folder. `pyreon check` and `pyreon upgrade` read `src/lib/` too.
 - **A click on a page with `middleware`**, its own or that of a layout, makes one request to the server. Middleware that counts or logs page views counts it. An app with route middleware and no loader loads about 3.6 KB more JavaScript (gzip); with a loader in the browser it is about 1.5 KB. Other apps do not change.
+
+## Upgrading from 0.60 to 0.61
+
+Every step of 0.61 is by hand, and most apps have few. Read the first four rows of the table in any case, because they are about code that many apps have. The rest concerns only apps that use the package.
+
+```bash
+npx @pyreon/cli@latest upgrade --to {{@version:0.61}} --exact          # dry run: the version plan
+npx @pyreon/cli@latest upgrade --to {{@version:0.61}} --exact --write  # apply
+npm update                                                   # or bun install / pnpm install / yarn install
+```
+
+### 0.61 summary
+
+| Change | Packages | Who has to act |
+| --- | --- | --- |
+| [Every way to read a prop follows the prop](#every-way-to-read-a-prop-follows-the-prop) | compiler | code that copies a prop into a `const` to keep its first value; components inside a call, such as `withFrame((props) => …)`, that spread another call |
+| [An element without children is empty after hydration](#an-element-without-children-is-empty-after-hydration) | runtime-dom | server-rendered apps where a script fills an element before the page is hydrated, or where a component leaves out in the browser what the server rendered |
+| [The first page runs its loaders](#the-first-page-runs-its-loaders) | router, server, zero | apps without a server whose first page has a `loader`; tests that mount such a route |
+| [`router.revalidate()` can reject](#routerrevalidate-can-reject) | router | every call of `router.revalidate()` |
+| [Plain Mode: a default is made once](#plain-mode-a-default-is-made-once) | compiler | components in Plain Mode with a default such as `items = []`, or with one that calls a function which reads a later prop |
+| [Plain Mode: a state above its declaration](#plain-mode-a-state-above-its-declaration) | compiler | files in Plain Mode where a function above a state uses it as a signal |
+| [Getters in a store follow their data](#getters-in-a-store-follow-their-data) | reactivity | stores that hold instances of a class that is not yours |
+| [`whenSynced` can reject](#whensynced-can-reject) | sync | apps that await `whenSynced` of `persistViaIndexedDB` |
+| [The relay needs `authorize`](#the-relay-needs-authorize) | sync | every server with `createSyncServer`; clients with `reconnect: false` |
+| [A total in a group row uses `aggregatedCell`](#a-total-in-a-group-row-uses-aggregatedcell) | table | grouped tables with an `aggregationFn` and a `cell` that formats the value |
+| [A create form sends no blank `id`](#a-create-form-sends-no-blank-id) | feature | servers that need an `id` in the body of a new record |
+| [A refused field that is not on the page sets `form.error()`](#a-refused-field-that-is-not-on-the-page-sets-formerror) | form | forms that show the error of a field only through `form.errors()` |
+| [What a hook started ends with its component](#what-a-hook-started-ends-with-its-component) | hooks | apps where push, a recording or a socket goes on after a page or a dialog closes |
+| [`useElementSize` gives the content box](#useelementsize-gives-the-content-box) | hooks | code that needs the size of the whole element |
+| [`useInertOthers` disables what is added later](#useinertothers-disables-what-is-added-later) | hooks | dialogs with the popup of another library in them, such as a date picker |
+| [Content types come from `include`](#content-types-come-from-include) | zero-content | projects whose `tsconfig.json` extends `./.pyreon/tsconfig.json`; code that casts the `data` of an entry |
+| [The browser gets no files for the Bun runtime](#the-browser-gets-no-files-for-the-bun-runtime) | vite-plugin, zero | apps that want the `bun` files of installed packages in the browser; workspace packages with a build for the Bun runtime |
+| [The Vercel folders hold only the last build](#the-vercel-folders-hold-only-the-last-build) | zero | scripts that put their own files into `.vercel/output/static` or `.vercel/output/functions` |
+| [A theme without `breakpoints` uses the default ones](#a-theme-without-breakpoints-uses-the-default-ones) | unistyle, rocketstyle | apps whose theme has no `breakpoints` |
+| [`setStore('key', undefined)` takes the key away](#setstorekey-undefined-takes-the-key-away) | solid-compat | code that looks for such a key with `in` or `Object.keys()` |
+| [An effect starts for what it reads itself](#an-effect-starts-for-what-it-reads-itself) | native-compiler | iOS and Android apps with an `effect()` that reads a value only later, in a timer for example |
+| [Smaller changes](#smaller-changes-in-061) | head, hooks, zero-content | titles of pages that call `useHead()` without a `HeadProvider`, wide tables in Markdown |
+
+### Components and JSX in 0.61
+
+#### Every way to read a prop follows the prop
+
+**What changed.** `{props.title}` was always live. `{props['data-id']}`, `{(props as CardProps).title}`, `const p = props` and a `const` that a function in JSX reads kept the first value in some places. They follow the prop now, so a page can change where it stood still.
+
+**By hand:**
+
+- Look for a `const` from the props that a function in JSX reads, such as a row callback. If it should keep its first value, read the prop into a `let`:
+
+  ```tsx
+  // follows the prop
+  const tag = props.tag
+
+  // keeps the first value
+  let firstTag = props.tag
+  ```
+
+- Look for components inside a call, such as `const Card = withFrame((props) => …)`. They are compiled like any other component now. If one makes a signal and hands it bare to a call that it spreads, that call gets the value of the signal, read once. Pass a function where the result has to follow:
+
+  ```tsx
+  // before
+  <Child {...toProps(count)} />
+
+  // after
+  <Child {...toProps(() => count())} />
+  ```
+
+#### An element without children is empty after hydration
+
+**What changed.** Hydration corrects each place where the server's HTML differs from what the browser renders, and leaves what stands beside it alone. An element that the browser renders without children is empty afterwards, as it is after a navigation in the browser. In development a warning names the element.
+
+**By hand,** in two cases.
+
+A script fills an element **before** the page is hydrated, with a chart for example. Fill it in a `ref`, or in the `onMount` of the component that renders it:
+
+```tsx
+// before: a script outside the app fills it while the page loads
+<div id="chart" />
+
+// after: filled when the element is there
+<div ref={(el) => el && drawChart(el)} />
+```
+
+If the script has to run earlier, tell hydration to keep what the element holds:
+
+```tsx
+<div id="chart" dangerouslySetInnerHTML={{ __html: '' }} />
+```
+
+Or a component leaves out in the browser, on purpose, what the server rendered, for example so that the browser does not load the code for a drawing. Tell hydration to keep it in the same way:
+
+```tsx
+// before
+if (!import.meta.env.SSR) return <div class="figure" />
+
+return <div class="figure"><Drawing /></div>
+
+// after
+if (!import.meta.env.SSR) return <div class="figure" dangerouslySetInnerHTML={{ __html: '' }} />
+
+return <div class="figure"><Drawing /></div>
+```
+
+A visitor who comes to such a page by a link inside the app has no HTML from the server, so the element is empty for them, as before.
+
+Custom elements, `<textarea>` and elements with `contenteditable` keep their content without this.
+
+#### Plain Mode: a default is made once
+
+This is only for components in [Plain Mode](/docs/plain-mode).
+
+- **A default such as `items = []` or `id = createId()` is one value for each component.** Before, every place that read the prop made its own. If a component counts on a new array or object at each read, take a copy there: `[...items]`.
+- **A default that reaches a prop declared after it through a function**, `{ f = () => b, a = f(), b }`, throws a `ReferenceError`, as in JavaScript. The compiler warns. Declare that prop first: `{ b, f = () => b, a = f() }`.
+
+#### Plain Mode: a state above its declaration
+
+A function above `let count = state(0)` uses the state as one below it does. Before, it got the signal itself. If you worked with the signal there, write the state:
+
+```tsx
+// before
+const add = () => count.set(count() + 1)
+let count = state(0)
+
+// after
+const add = () => { count++ }
+let count = state(0)
+```
+
+Where an API wants the signal itself, pass `signalOf(count)`.
+
+### Routing and data loading in 0.61
+
+#### The first page runs its loaders
+
+**What changed.** The page an app opens on is loaded like every other one: guards, then loaders, then the page. In an app without a server these loaders now run by themselves, once. A page from the server that came with its data loads nothing again.
+
+**By hand:**
+
+- **A loading state in the component:** a component with a `loader` is not rendered before its first data. Move what it showed while `data()` was missing into the `pendingComponent` of the route.
+- **Tests:** a test that mounts a route with a `loader` awaits `router.isReady()` before it looks at the page.
+- **`router.isReady()` in a guard or a loader:** take the `await` out. It also waits for the loaders of the first page, so there it would wait for itself.
+- **An `await router.replace(location.pathname)` at the start**, there only to run the first loaders, can go. If it stays, they still run once.
+- **Page views counted in `afterEach`:** `startClient` of `@pyreon/server` in an empty container does not call it for the first page any more. Count that one yourself.
+
+A loader that returns nothing has loaded: the route shows its page, and not the `errorComponent`.
+
+#### `router.revalidate()` can reject
+
+When a loader fails in a refresh, the page keeps its data and the loaders that worked bring theirs. The call then rejects with the first error. Before, the page lost its data.
+
+**By hand:** handle the error. A call that nobody awaits needs a `.catch()`:
+
+```ts
+router.revalidate().catch(() => toast('The list could not be refreshed'))
+```
+
+An `onError` that returns `false` does not cancel a refresh: the call rejects all the same, and the page keeps its data.
+
+### State and sync in 0.61
+
+#### Getters in a store follow their data
+
+A getter in `createStore` or `shallowReactive` runs with the store as `this`. `cart.total` updates when `cart.items` changes, also when it is the getter of a class. Only a getter that uses a private field (`#count`) is not followed, and a warning in development says so.
+
+So a getter that returns a part of the store returns the store of that part, and not the bare object. **By hand,** only for an instance of a class that is not yours and that compares its parts by identity: store it as `markRaw(instance)`.
+
+#### `whenSynced` can reject
+
+`whenSynced` of `persistViaIndexedDB` rejects with a `[Pyreon]` error when IndexedDB cannot be opened, or when `dispose()` or a sign-out comes before the stored data was loaded. Before, it stayed pending. The document keeps working in memory. **By hand,** in code that awaits it:
+
+```ts
+// an app that also starts without stored data
+await persist.whenSynced.catch(() => {})
+```
+
+The stored data stays where it is: the layout of the database is the same.
+
+#### The relay needs `authorize`
+
+`createSyncServer` does not start without `authorize`. Pass the function that decides who may join a room, or `'everyone'` for local development and for a relay that is meant to be public:
+
+```ts
+// before
+await createSyncServer({ port: 1234 })
+
+// after
+await createSyncServer({ port: 1234, authorize: 'everyone' })
+```
+
+- **To refuse somebody, return `false`.** An `authorize` that throws or rejects closes the connection, and the client tries again.
+- **A frame can be 16 MiB**, before 100 MiB. A client can send a whole document in one frame, so set `maxPayload` if yours are larger.
+- **With `reconnect: false`,** `whenSynced()` of the client rejects when its one attempt ends before it synced. Handle that.
+
+### Tables, forms and content in 0.61
+
+#### A total in a group row uses `aggregatedCell`
+
+`flexRenderCell` renders grouped tables as TanStack Table does: a total in a group row comes from `aggregatedCell`, and the column that you group by is empty in the rows of a group. **By hand:** a column that formats its value in `cell` needs the format in `aggregatedCell` too.
+
+```tsx
+// before
+columnHelper.accessor('salary', {
+  aggregationFn: 'sum',
+  cell: (info) => money(info.getValue()),
+})
+
+// after
+columnHelper.accessor('salary', {
+  aggregationFn: 'sum',
+  cell: (info) => money(info.getValue()),
+  aggregatedCell: (info) => money(info.getValue()),
+})
+```
+
+#### A create form sends no blank `id`
+
+The create form of a feature leaves the `id` out, because the server makes it, and a schema with `id: z.uuid()` works as it is. **By hand,** only if your server needs the `id` in the body: give the form one.
+
+```ts
+const form = users.useForm({ initialValues: { id: crypto.randomUUID() } })
+```
+
+#### A refused field that is not on the page sets `form.error()`
+
+When a submit is refused because of a field that is not on the page, `form.error()` is set and `formMessage(form, failed)` returns your text. In development the console names the field.
+
+**By hand:** a form that shows the error of a field only through `form.errors()` now shows the message of the form too. Bind the element with `errorProps()`, and only the error of the field is left:
+
+```tsx
+// before
+<p>{() => form.errors().tags}</p>
+
+// after
+<p {...form.errorProps('tags')}>{() => form.errors().tags}</p>
+```
+
+#### Content types come from `include`
+
+`dev` and `build` do not write `.pyreon/tsconfig.json` any more. **By hand:**
+
+- If your `tsconfig.json` extends that file, remove the `extends` entry and add `.pyreon/**/*` to `include`.
+- The `data` of an entry has the type of its collection's schema; it was `unknown`. A cast that contradicts the schema is a type error now: correct it or delete it.
+- A config that you annotate as `ContentConfig` keeps `unknown`. Remove the annotation to get the types.
+
+### Hooks in 0.61
+
+#### What a hook started ends with its component
+
+**What changed.** `usePush()` disconnects when its component is removed; before, the push service stayed connected until you called `push.stop()`. And a start that comes after the component is removed, behind an `await` for example, does nothing:
+
+| Hook | Call |
+| --- | --- |
+| `usePush`, `useCrashReporter`, `useGeolocation`, `useDeviceMotion`, `useAudioRecorder` | `start()` |
+| `useWebSocket` | `connect()` |
+| `useBluetooth` | `scan()` |
+| `useSpeech` | `speak()` |
+| `useWakeLock` | `request()` |
+| `useBackgroundTasks` | `schedule()`, `schedulePeriodic()` |
+| `useScrollLock` | `lock()` |
+
+**By hand,** only if push, a recording or a socket should go on when a page or a dialog closes: call the hook in your top component and pass the result down, with props or [context](/docs/core#context).
+
+#### `useElementSize` gives the content box
+
+The size is the room for the children, without padding and border, from the first value on. Before, the first value was the size of the whole element and later ones were not. **By hand,** where you need the whole element:
+
+```ts
+// before
+const size = useElementSize(panel)
+
+// after
+const size = useElementSize(panel, { box: 'border-box' })
+```
+
+#### `useInertOthers` disables what is added later
+
+It also disables what is added to the page while the panel is open. Messages for a screen reader, such as a toast, and the portals of the panel stay active. **By hand:** the popup of another library that adds itself to `<body>`, such as a date picker in a dialog, needs its name, a CSS selector. In development a warning names the element.
+
+```ts
+useInertOthers(() => dialog(), { keep: '.flatpickr-calendar' })
+```
+
+### Builds in 0.61
+
+#### The browser gets no files for the Bun runtime
+
+**What changed.** The plugins do not add `bun` to `resolve.conditions` any more, so an installed package gives the browser its `browser` file, or the one under `import`. A package that is linked from your workspace still gives its source under `bun`, now to the server bundle as well.
+
+**By hand:**
+
+- **A package of your workspace with a real build for the Bun runtime under `bun`**, one that imports `bun:sqlite` for example: give it a `node` entry beside that one. Each place then takes the file for the runtime it is built for.
+
+  ```json
+  "exports": { "bun": "./dist/bun.js", "node": "./dist/node.js" }
+  ```
+
+- **An app that wants the `bun` files of installed packages in the browser** sets the condition in its own Vite config: `resolve: { conditions: ['bun'] }`.
+
+#### The Vercel folders hold only the last build
+
+`vercelAdapter()` removes `.vercel/output/static` and `.vercel/output/functions` before it writes them, so a page or a function that is no longer part of the app is not deployed. The rest of `.vercel/output` stays.
+
+**By hand:** a script that puts its own files into one of these two folders has to run after the build. Files that belong to every build go into `public/`.
+
+### Styles in 0.61
+
+#### A theme without `breakpoints` uses the default ones
+
+Only an app whose theme has no `breakpoints` changes.
+
+- **A value per breakpoint works there**: `contentDirection={{ xs: 'rows', md: 'inline' }}`, or `columns={[1, 2]}` of a rocketstyle component. The sizes are those of the `breakpoints` export. If you left such values out, or wrote media queries by hand because of it, you can use them now.
+- **A list is a value per breakpoint there too**, in `.theme()` and as the value of a param, as it always was in a theme with `breakpoints`. The same holds for an object with `xs`, `sm`, `md`, `lg`, `xl` or `xxl` in it. If a component of yours keeps other data in one and reads it in `.styles()`, for example the two colors of a gradient, put the parts under names of their own: `gradientFrom` and `gradientTo`.
+- In development a warning says once that `breakpoints` is missing. Spread them into the theme and it is gone: `<PyreonUI theme={{ ...breakpoints, … }}>`, with `breakpoints` from `@pyreon/unistyle`.
+
+### Solid in 0.61
+
+#### `setStore('key', undefined)` takes the key away
+
+As in Solid, a key that you set to `undefined` is gone from the store. **By hand:** search for `in state` and `Object.keys(state)` where you set one to `undefined`.
+
+### iOS and Android in 0.61
+
+#### An effect starts for what it reads itself
+
+An `effect()` on iOS and Android has the rule of the web now: it runs again when something changes that it reads while it runs. That includes a value it reads inside a function it calls, so some effects run where they did not before.
+
+A value that is only read later, in a timer, after an `await` or in `.then(…)`, does not start it again. **By hand:** if an effect relied on that, read the value in the effect itself:
+
+```tsx
+effect(() => {
+  const now = count()
+  setTimeout(() => send(now), 100)
+})
+```
+
+### Smaller changes in 0.61
+
+- **Titles:** `useHead()` works below a `<RouterProvider>` without a `<HeadProvider>`. A call that did nothing until now sets the title and its tags, so look at the titles of such pages once. In a test, what a mounted app wrote stays until you unmount it.
+- **Wide tables in Markdown** stand in a `<div class="table-scroll">`. If your stylesheet gives `table` itself `display: block` and `overflow-x: auto`, move the two to that box.
+- **`useInfiniteScroll`** reports a load that fails to `registerErrorHandler`, once, and tries again on the next scroll. Before, the error was lost.

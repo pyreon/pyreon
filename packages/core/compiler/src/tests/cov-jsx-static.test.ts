@@ -169,12 +169,12 @@ describe('jsx.ts — component CHILD expressions: which references stay bare', (
 
   it('a PROPS-backed child gets the accessor (the getter would freeze if read once)', () => {
     const out = t('function A(props) { return <Comp>{props.title}</Comp> }')
-    expect(out).toContain('<Comp>{() => props.title}</Comp>')
+    expect(out).toContain('<Comp>{_child(() => props.title)}</Comp>')
   })
 
   it('`props.children` gets the accessor too', () => {
     expect(t('function A(props) { return <Comp>{props.children}</Comp> }')).toContain(
-      '{() => props.children}',
+      '{_child(() => props.children)}',
     )
   })
 
@@ -197,12 +197,12 @@ describe('jsx.ts — component CHILD expressions: which references stay bare', (
     // Rooted at `props` so the expression is dynamic and actually reaches the
     // stable-reference test; the non-computed sibling above proves the other arm.
     const out = t('function A(props) { return <Comp>{props.a[k]}</Comp> }')
-    expect(out).toContain('{() => props.a[k]}')
+    expect(out).toContain('{_child(() => props.a[k])}')
   })
 
   it('a NON-computed props chain of the same depth is a stable reference', () => {
     const out = t('function A(props) { return <Comp>{props.a.b}</Comp> }')
-    expect(out).toContain('{() => props.a.b}')
+    expect(out).toContain('{_child(() => props.a.b)}')
   })
 
   it('a CALL child is not a stable reference — it gets the accessor', () => {

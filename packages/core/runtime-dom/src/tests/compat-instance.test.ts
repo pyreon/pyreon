@@ -467,6 +467,10 @@ describe('components of Pyreon', () => {
     ['an element in a prop', (i) => h(Show, { when: false, fallback: a(`${i}`) }, 'x')],
     ['Match', (i) => h(Switch, null, h(Match, { when: false }, 'x'), h(Match, { when: true }, a(`${i}`)))],
     ['only one Match', (i) => h(Switch, null, h(Match, { when: true }, a(`${i}`)))],
+    ['Match in a list', (i) => h(Switch, null, [1, 2].map((n) => h(Match, { when: n === 2 }, a(`${i}`))))],
+    ['Match in one of two lists', (i) => h(Switch, null, [h(Match, { when: false }, 'x')], [h(Match, { when: true }, a(`${i}`))])],
+    ['Match in a fragment', (i) => h(Switch, null, h(Fragment, null, h(Match, { when: true }, a(`${i}`))))],
+    ['Match in a list in a fragment', (i) => h(Switch, null, h(Fragment, null, [h(Match, { when: true }, a(`${i}`))]))],
     ['Transition', (i) => h(Transition, { name: 'fade', show: () => true }, h('p', null, a(`${i}`)))],
     ['KeepAlive', (i) => h(KeepAlive, { active: () => true }, a(`${i}`))],
     ['Portal', (i) => Portal({ target, children: a(`${i}`) })],
@@ -477,6 +481,7 @@ describe('components of Pyreon', () => {
     const stop = await show(views(3, (i) => h('div', null, view(i))), () => {
       seen.push(el.textContent! + target.textContent)
     })
+    expect(seen[0]).toContain('0')
     expect(seen[2]).toBe(seen[0]!.replaceAll('0', '2'))
     expect(log.filter((line) => line.startsWith('-'))).toEqual([])
     stop()

@@ -1,8 +1,9 @@
 import { batch, isClient, signal } from '@pyreon/reactivity'
 import { _lasting } from '@pyreon/reactivity/internal'
 
+import { browserOnly } from './browser-only'
 import { warnIfInsecureContext } from './secure-context'
-import { onHookCleanup } from './lifecycle'
+import { onHookEnd } from './lifecycle'
 
 /** A device seen during a scan. */
 export interface BluetoothDevice {
@@ -76,7 +77,13 @@ function makeBluetooth(): UseBluetoothResult {
     : undefined
   const available = signal(nav?.bluetooth !== undefined)
 
+  const stopScan = (): void => {
+    scanning.set(false)
+  }
+  const gone = onHookEnd(stopScan)
+
   const scan = async (): Promise<void> => {
+    if (gone()) return
     if (!available.peek()) {
       warnIfInsecureContext('useBluetooth')
       error.set('Bluetooth is not available on this platform')
@@ -112,20 +119,12 @@ function makeBluetooth(): UseBluetoothResult {
     }
   }
 
-  const stopScan = (): void => {
-    scanning.set(false)
-  }
-
-  onHookCleanup(() => {
-    scanning.set(false)
-  })
-
   return {
-    supported: () => {
+    supported: browserOnly(() => {
       const ok = available()
       if (!ok) warnIfInsecureContext('useBluetooth')
       return ok
-    },
+    }),
     scanning: () => scanning(),
     devices: () => devices(),
     error: () => error(),

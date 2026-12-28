@@ -113,6 +113,28 @@ export function C() { const k = 'q'; const v = useUrlState(k, ''); return (<Stac
     expect(transform(src, { target: 'swift' }).code).not.toContain('PyreonUrlState(')
   })
 
+  // What the address may hold is said by a function or a schema, which stays on the web. Both packages export `defineSearch`.
+  describe.each(['@pyreon/router', '@pyreon/url-state'])('a `search` made with `defineSearch` of %s', (from) => {
+    const file = (body: string): string => `import { useUrlState } from '@pyreon/url-state'
+import { defineSearch as reads } from '${from}'
+import { Stack, Text } from '@pyreon/primitives'
+export const search = reads((raw) => ({ page: Number(raw.page) || 1 }))
+export function C() { ${body}; return (<Stack><Text>x</Text></Stack>) }`
+
+    it.each(['swift', 'kotlin'] as const)('is left out, and its cells are named with what to write (%s)', (target) => {
+      const { code, warnings } = transform(file('const cells = useUrlState(search)'), { target })
+      expect(code).not.toMatch(/reads|defineSearch|search/)
+      expect(warnings).toHaveLength(1)
+      expect(warnings[0]).toContain("(`useUrlState(search)` with what `defineSearch` made, `useUrlState({ page: 1 })` with defaults) are not lowered: give each parameter its own call, `const page = useUrlState('page', 1)`.")
+    })
+
+    it('stops the build where native code reads it', () => {
+      const read = `${file('')}\nfunction Reader() { return <Text>{String(search)}</Text> }`
+      expect(() => transform(read, { target: 'swift' })).toThrow('does not run on iOS/Android')
+      expect(() => transform(read, { target: 'kotlin' })).toThrow('does not run on iOS/Android')
+    })
+  })
+
   // One instance per binding, and NO helper declaration — the types are the
   // router runtime's, so a second file binding url-state cannot redeclare them.
   it('constructs one instance per binding and declares no helper', () => {

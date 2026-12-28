@@ -10,10 +10,10 @@
 # Triggers:
 #   - after `Release` succeeds on a `chore: version packages` commit (the
 #     publish path; Release also runs on every changeset push, which publishes
-#     nothing), and after `Release Native Binaries` succeeds (the compiler
-#     binaries land minutes after the JS packages). Both pass the released
-#     version as --expect-version, read from the commit the release built, so
-#     a `latest` tag that did not move is a failure, not a pass on the old one.
+#     nothing). It passes the released version as --expect-version, read from
+#     the commit the release built, so a `latest` tag that did not move is a
+#     failure, not a pass on the old one. Not after `Release Native Binaries`:
+#     the platform packages come first, and then nobody can install the version.
 #   - daily against `latest`: npm-side rot (a dependency range that starts
 #     resolving to a broken release) arrives with no commit here.
 #   - manual, with any dist-tag (`rc` for the 1.0 release candidates).
@@ -24,14 +24,11 @@ name: Post-Publish Smoke
 
 on:
   workflow_run:
-    workflows: [Release, Release Native Binaries]
+    workflows: [Release]
     types: [completed]
     # Releases only run on the default branch; without this filter every PR run
     # of the followed workflows would start a run here (check-main-red-watchlist).
-    # `Release Native Binaries` runs on the version TAG, and a tag run reports the
-    # tag as its branch: without the tag patterns (release-native.yml's own) the
-    # smoke never ran after the binaries landed.
-    branches: [main, 'v[0-9]+.[0-9]+.[0-9]+', 'v[0-9]+.[0-9]+.[0-9]+-*']
+    branches: [main]
   schedule:
     # Daily 06:53 UTC — after published-state (05:23) and zero-freshness (06:41).
     - cron: '53 6 * * *'
@@ -60,13 +57,12 @@ concurrency:
 jobs:
   smoke:
     name: Published scaffolds install, build and render
-    # workflow_run: only a SUCCESSFUL release run, and for `Release` only the
-    # publish path. A failed release is the published-state alarm's case.
+    # workflow_run: only a SUCCESSFUL release run on the publish path. A failed
+    # release is the published-state alarm's case.
     if: >-
       github.event_name != 'workflow_run' ||
       (github.event.workflow_run.conclusion == 'success' &&
-       (github.event.workflow_run.name != 'Release' ||
-        startsWith(github.event.workflow_run.head_commit.message, 'chore: version packages')))
+       startsWith(github.event.workflow_run.head_commit.message, 'chore: version packages'))
     runs-on: ubuntu-latest
     # Measured locally: three cells in about 70 s on a warm machine (the
     # monorepo cell, added later, takes about 35 s more), the first

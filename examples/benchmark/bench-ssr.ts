@@ -249,16 +249,14 @@ async function setupPyreon(ssrTemplate = false): Promise<RenderFn> {
     h: core.h,
     Fragment: core.Fragment,
     For: core.For,
-    _rp: coreAny._rp,
-    _wrapSpread: coreAny._wrapSpread,
     _cx: coreAny.cx,
     jsx: (jsxRuntime as Record<string, unknown>).jsx,
     jsxs: (jsxRuntime as Record<string, unknown>).jsxs,
-    // Every `_`-prefixed runtime-server export is a compiler emit helper. A
+    // Every `_`-prefixed export of core and runtime-server is a compiler emit helper. A
     // hand-picked list went stale when the compiler started emitting
     // `_escSole` (sole-accessor marker elision) and every Pyreon cell failed
     // with `_escSole is not defined`.
-    ...Object.fromEntries(Object.entries(rts).filter(([k]) => k.startsWith('_'))),
+    ...Object.fromEntries(Object.entries({ ...coreAny, ...rts }).filter(([k]) => k.startsWith('_'))),
     NAV,
   }
   const fn = new Function(...Object.keys(deps), `${body}\nreturn App`)

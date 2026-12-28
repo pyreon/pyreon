@@ -22,7 +22,9 @@ import { absentSpelling, asReceiver, hasOptionalChain, interpolandAbsentSpelling
 import { callableNames, functionNames, namesDeclared, isModuleState, moduleStateClassName, moduleStateDecls, shadowingNames } from './module-state'
 import { type ComponentScopes, resolveComponentScopes, resolveModuleScopes } from './scope-resolve'
 import { GESTURE_EVENT_NAMES, GESTURE_EVENTS } from './gesture-events'
-import { effectReadCandidates, effectTriggerPaths, isComponentStateName } from './effect-deps'
+import { effectTriggerPaths, effectUse, unseenCallWarning, type EffectRead } from './effect-deps'
+import { NO_FILE, type EffectFile } from './effect-names'
+import { effectRings, kotlinRingEffect, kotlinRingLines, type KotlinEffect } from './effect-ring'
 import {
   computeThrowingFunctions,
   anonymousCatchBinder,
@@ -98,6 +100,7 @@ import {
   isHeadLifecycleDecl,
   midLifecycleDecls,
   earlyLifecycleDecls,
+  lowerItemRead,
   lowerPluginReceiver,
   lowerPluginRefModifiers,
   pluginAsyncState,
@@ -306,6 +309,7 @@ import {
   unnarrowableWarning,
   type Narrowing,
 } from './optional-narrowing'
+import { hiddenNames } from './hidden-names'
 import {
   blockBodiedRenderCallbackWarning,
   isRenderArrow,
@@ -502,6 +506,8 @@ let _synthExprStructKeys: Map<string, string> = new Map()
 // object-literal case (which doesn't receive it as a param) so a
 // non-literal field (`{ id: count() }`) can have its type inferred for
 // data-class synthesis. Set per `emitKotlinComponent`; empty otherwise.
+/** The names of this file that mean more than one thing (hidden-names.ts). */
+let _hiddenNamesKt: ReadonlySet<string> = new Set()
 let _kotlinExprInferCtx: ReturnType<typeof buildInferenceCtx> = buildInferenceCtx([])
 /** Mirror of emit-swift's `_componentNames`. See that file for rationale. */
 let _componentNames: Set<string> = new Set()
@@ -939,6 +945,7 @@ function kotlinIntoEnumFallback(expected: TypeIR, name: string, value: ExprIR, i
   if (value.kind !== 'logical' || value.op !== '??' || spellsEnumCase(value.right, name, _kotlinExprInferCtx)) return undefined
   if (unwrapOptionalType(inferType(value.right, _kotlinExprInferCtx)).kind !== 'string') return undefined
   if (namedEnum(inferType(value.left, _kotlinExprInferCtx), _enumTypingKotlin) !== name) return undefined
+  if (coalesceNeverFires(value.left, _kotlinExprInferCtx, _hiddenNamesKt) !== null) return emitKotlinExpr(value, indent)
   const left = withExpectedTypeKotlin(expected, () => emitKotlinExpr(value.left, indent))
 
   return `(${kotlinElvisOperand(left, 'left')} ?: ${kotlinElvisOperand(emitKotlinAgainst(unwrapOptionalType(expected), value.right, indent), 'right')})`
@@ -974,7 +981,12 @@ function kotlinIntoEnum(expected: TypeIR | undefined, value: ExprIR, indent: num
 /** Mirror of emit-swift's `swiftEnumRaw`: an enum where a String is read is its raw value, `.rawValue` (enum-string.ts). */
 function kotlinEnumRaw(sub: ExprIR, emitted: string): string | undefined {
   const fallback = enumWithStringFallback(sub, enumTypeOfExpr)
-  if (fallback !== undefined) return `(${enumRawValue(emitKotlinExpr(fallback.left, 0), true)} ?: ${kotlinStr(fallback.text)})`
+  if (fallback !== undefined) {
+    const sure = coalesceNeverFires(fallback.left, _kotlinExprInferCtx, _hiddenNamesKt)
+    if (sure !== null) return enumRawValue(emitKotlinExpr(sure, 0), false)
+
+    return `(${enumRawValue(emitKotlinExpr(fallback.left, 0), true)} ?: ${kotlinStr(fallback.text)})`
+  }
   if (enumTypeOfExpr(sub) === undefined) {
     const branches = enumBranchesAsString(sub, enumTypeOfExpr)
     return branches === undefined ? undefined : emitKotlinExpr(branches, 0)
@@ -1470,6 +1482,13 @@ export function emitKotlin(
   _moduleStateNamesKt = new Set(moduleState.map((d) => (d as { name: string }).name))
   _moduleStateShadowKt = new Set()
   _moduleStateAllKt = moduleState
+  _hiddenNamesKt = hiddenNames({
+    components,
+    helperFns,
+    moduleItems,
+    moduleDecls: [...moduleState, ...moduleDecls, ...(crossFile?.moduleDecls ?? [])],
+  })
+  _effectFileKt = { stateOwner: moduleStateClassName(), state: moduleState, functions: helperFns, items: moduleItems, imported: crossFile?.homes ?? new Map() }
   // Per-FILE hook-binding-name sets. They are populated by the pre-pass
   // below (which walks EVERY component at once), so they are file-scoped,
   // not component-scoped — and nothing reset them. Two consequences: the
@@ -2269,18 +2288,22 @@ function emitKotlinComponent(c: ComponentIR): string {
   // disposing the previous run first — whenever a key changes; its `onDispose` is the cleanup the body returned.
   // The keys are the body's reactive reads (`effect-deps.ts`), the same set the Swift `.onChange(of:)` list uses.
   // Emitted BEFORE the onMount hooks: the web runs an effect during setup, before mount.
-  for (const d of c.decls) {
-    if (d.kind !== 'effect') continue
-    const keys = d.tracked ? kotlinEffectDeps(c, d.fn) : []
-    const fn = kotlinIdent(d.fn)
+  const effects = kotlinEffects(c)
+  const rings = effectRings(effects)
+  for (const effect of effects) {
     // An error nothing in the body catches escapes the composition and terminates the app — as on Swift.
-    if (_kotlinThrowingFns.has(d.fn)) _pushKotlinEmitWarning(uncaughtThrowWarning('An `effect()` body, which can throw,'))
-    lines.push(`  DisposableEffect(${keys.length > 0 ? keys.join(', ') : 'Unit'}) {`)
-    if (d.cleanup) {
-      lines.push(`    val cleanup = ${fn}()`)
+    if (_kotlinThrowingFns.has(effect.fn)) _pushKotlinEmitWarning(uncaughtThrowWarning('An `effect()` body, which can throw,'))
+    const ring = rings.find((one) => one.includes(effect))
+    if (ring !== undefined) {
+      for (const line of [...(ring[0] === effect ? kotlinRingLines(ring) : []), ...kotlinRingEffect(effect, ring)]) lines.push(`  ${line}`)
+      continue
+    }
+    lines.push(`  DisposableEffect(${effect.triggers.length > 0 ? effect.triggers.join(', ') : 'Unit'}) {`)
+    if (effect.cleanup) {
+      lines.push(`    val cleanup = ${effect.run}`)
       lines.push(`    onDispose { cleanup?.invoke() }`)
     } else {
-      lines.push(`    ${fn}()`)
+      lines.push(`    ${effect.run}`)
       lines.push(`    onDispose { }`)
     }
     lines.push(`  }`)
@@ -2444,22 +2467,35 @@ function asyncStateKotlin(d: DeclIR, indent: number): { pending: string; error: 
   return pluginAsyncState(d, 'kotlin', kotlinEmitContext(indent))!
 }
 
-/**
- * The `DisposableEffect` keys of effect `fn` in component `c`: its reactive reads, lowered, deduplicated. Compose
- * compares keys with `equals`, which every value has, so no read is ever left out (Swift's `.onChange` can be).
- */
-function kotlinEffectDeps(c: ComponentIR, fn: string): string[] {
-  const decl = c.decls.find((d): d is Extract<DeclIR, { kind: 'function' }> => d.kind === 'function' && d.name === fn)
-  if (decl === undefined) return []
-  const saved = seedHandlerLocals(decl.body, _kotlinExprInferCtx)
-  const out: string[] = []
-  try {
-    out.push(...effectTriggerPaths(effectReadCandidates(decl.body, c.propsParamName, (n) => isComponentStateName(c, n)).map((cand) => emitKotlinExpr(cand, 0))))
-  } finally {
-    _kotlinExprInferCtx.locals = saved
-  }
+/** This file, as its effects reach into it (`effect-deps.ts`). */
+let _effectFileKt: EffectFile = NO_FILE
 
-  return out
+function kotlinEffectRead(r: EffectRead): string {
+  if (r.kind === 'state') return `${r.file.stateOwner}.${kotlinIdent(r.decl.name)}`
+  if (r.kind === 'item') return lowerItemRead(r.item, r.expr, 'kotlin', () => kotlinEmitContext(0)) ?? ''
+
+  return emitKotlinExpr(r.expr, 0)
+}
+
+/**
+ * The effects of component `c` with their `DisposableEffect` keys: what each reads while it runs itself, lowered and
+ * deduplicated. Compose compares keys with `equals`, which every value has, so no read is ever left out (Swift's
+ * `.onChange` can be).
+ */
+function kotlinEffects(c: ComponentIR): KotlinEffect[] {
+  return c.decls.flatMap((d) => {
+    if (d.kind !== 'effect') return []
+    const fn = kotlinIdent(d.fn)
+    const at = sourceLocationOf(d)
+    const name = escapeKotlinStringSegment(at === undefined ? c.name : `${c.name} (${at})`)
+    const none = { fn, run: `${fn}()`, cleanup: d.cleanup, name, triggers: [], reads: [], writes: [] }
+    if (!d.tracked) return [none]
+    const use = effectUse(c, d.fn, _effectFileKt)
+    for (const call of use.unseen) _pushKotlinEmitWarning(unseenCallWarning(c.name, call, 'kotlin'))
+    const triggers = effectTriggerPaths(use.reads.map(kotlinEffectRead))
+
+    return [{ ...none, triggers, reads: [...triggers, ...use.inside.map(kotlinEffectRead)], writes: use.writes.map(kotlinEffectRead) }]
+  })
 }
 
 /** The file's module-state names (module-state.ts) and the names the current component binds itself. */
@@ -4558,7 +4594,12 @@ function kotlinReactivityPassthrough(e: Extract<ExprIR, { kind: 'call' }>, inden
   if (e.callee.kind !== 'identifier' || (e.callee.name !== 'untrack' && e.callee.name !== 'batch')) return undefined
   const fn = e.args[0]
   if (e.args.length !== 1 || fn === undefined || fn.kind !== 'arrow' || fn.params.length !== 0) return undefined
-  if (fn.stmts === undefined) return `(${emitKotlinExpr(fn.body, indent)})`
+  if (fn.stmts === undefined) {
+    const body = emitKotlinExpr(fn.body, indent)
+
+    // `batch(() => n.set(0))`: an assignment is a statement in Kotlin, which parentheses can't hold.
+    return kotlinExprIsAssignment(body) ? `run { ${body} }` : `(${body})`
+  }
   if (fn.stmts.some((st) => st.kind === 'return' && st.expr !== undefined)) {
     _emitWarnings.push(
       `${e.callee.name}(() => { …; return value }): a block body that returns a value has no native lowering — write the value as an expression body (\`${e.callee.name}(() => value)\`), or run the statements and read the value after.`,
@@ -6319,9 +6360,8 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
         // `x ?? null` (the web's undefined → null) is just `x` natively: one nullable stands for both, and kotlinc
         // flags `x ?: null` ("right operand of elvis operator is useless if it is null").
         if (e.right.kind === 'literal' && e.right.value === null) return emitKotlinExpr(e.left, indent)
-        // `subject?.items ?? []` in a branch that narrowed `subject`, `items` non-optional: the fallback never fires
-        // (kotlinc: "elvis operator always returns the left operand of non-nullable type").
-        const sure = coalesceNeverFires(e.left, _kotlinExprInferCtx)
+        // A left side that is never absent: the fallback never fires.
+        const sure = coalesceNeverFires(e.left, _kotlinExprInferCtx, _hiddenNamesKt)
         if (sure !== null) return `(${emitKotlinExpr(sure, indent)})`
         // Mirror of the Swift branch: an enum-typed optional's DEFAULT is
         // written as the literal the union declares, and Kotlin rejects the
@@ -12177,6 +12217,7 @@ function emitKotlinArrowBody(e: Extract<ExprIR, { kind: 'arrow' }>, indent: numb
  */
 function resetKotlinEmitState(): void {
   _judged = false
+  _hiddenNamesKt = new Set()
   _kotlinVarNames = new Set()
   _enumNames = new Set()
   _enumCasesKotlin = new Map()
@@ -12269,6 +12310,7 @@ function resetKotlinEmitState(): void {
   _colorScope = null
   _kotlinRethrowingArrows.clear()
   _kotlinLayout.reset()
+  _effectFileKt = NO_FILE
 }
 
 /** The file-private TS-compat extensions (`xs.length` on a `List`). */

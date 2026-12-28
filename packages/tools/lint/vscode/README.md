@@ -23,7 +23,7 @@ Reload VS Code. The extension activates on any `.ts`, `.tsx`, `.js`, `.jsx` file
 The extension requires `@pyreon/lint` to be installed in your project:
 
 ```bash
-bun add -d @pyreon/lint
+bun add -D @pyreon/lint
 ```
 
 ## Configuration

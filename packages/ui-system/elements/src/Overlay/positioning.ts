@@ -26,6 +26,29 @@ export type PositionResult = {
 
 const sel = <T,>(cond: boolean, a: T, b: T): T => (cond ? a : b)
 
+const ALIGN_X = { start: 'left', center: 'center', end: 'right' } as const
+const ALIGN_Y = { start: 'top', center: 'center', end: 'bottom' } as const
+
+/**
+ * Center a layer of `size` on the trigger, which goes `from` … `to`, in a window of `room`. One that runs out on a
+ * side is lined up with the trigger on that side. Where that does not fit either, it stands at the edge of the window,
+ * and one that is longer than the window shows its start.
+ */
+const centerIn = (
+  from: number,
+  to: number,
+  size: number,
+  room: number,
+  offset: number,
+): { at: number; aligned: keyof typeof ALIGN_X } => {
+  const center = from + (to - from) / 2 - size / 2
+  if (center >= 0 && center + size <= room) return { at: center, aligned: 'center' }
+  const inWindow = (at: number): number => Math.max(0, Math.min(at, room - size))
+  if (center < 0) return { at: inWindow(from + offset), aligned: 'start' }
+
+  return { at: inWindow(to - offset - size), aligned: 'end' }
+}
+
 export const calcDropdownVertical = (
   c: DOMRect,
   t: DOMRect,
@@ -63,20 +86,9 @@ export const calcDropdownVertical = (
     pos.left = sel(fitsRight, rightPos, leftPos)
     resolvedAlignX = sel(fitsRight, 'right', 'left')
   } else {
-    const center = t.left + (t.right - t.left) / 2 - c.width / 2
-    const fitsCL = center >= 0
-    const fitsCR = center + c.width <= window.innerWidth
-
-    if (fitsCL && fitsCR) {
-      resolvedAlignX = 'center'
-      pos.left = center
-    } else if (fitsCL) {
-      resolvedAlignX = 'left'
-      pos.left = leftPos
-    } else if (fitsCR) {
-      resolvedAlignX = 'right'
-      pos.left = rightPos
-    }
+    const { at, aligned } = centerIn(t.left, t.right, c.width, window.innerWidth, offsetX)
+    pos.left = at
+    resolvedAlignX = ALIGN_X[aligned]
   }
 
   return { pos, resolvedAlignX, resolvedAlignY }
@@ -115,20 +127,9 @@ export const calcDropdownHorizontal = (
     pos.top = sel(fitsBottom, bottomPos, topPos)
     resolvedAlignY = sel(fitsBottom, 'bottom', 'top')
   } else {
-    const center = t.top + (t.bottom - t.top) / 2 - c.height / 2
-    const fitsCT = center >= 0
-    const fitsCB = center + c.height <= window.innerHeight
-
-    if (fitsCT && fitsCB) {
-      resolvedAlignY = 'center'
-      pos.top = center
-    } else if (fitsCT) {
-      resolvedAlignY = 'top'
-      pos.top = topPos
-    } else if (fitsCB) {
-      resolvedAlignY = 'bottom'
-      pos.top = bottomPos
-    }
+    const { at, aligned } = centerIn(t.top, t.bottom, c.height, window.innerHeight, offsetY)
+    pos.top = at
+    resolvedAlignY = ALIGN_Y[aligned]
   }
 
   return { pos, resolvedAlignX, resolvedAlignY }

@@ -112,8 +112,8 @@ const app = (
 )
 ```
 
-:::warning{title="Do not forget the breakpoints"}
-A theme does not get screen sizes on its own. Without them, a value such as `{ xs: 8, md: 16 }` has nothing to refer to, and the CSS contains `NaNrem`. Spread `...breakpoints`, or write your own `breakpoints` object.
+:::tip{title="A theme without breakpoints"}
+A value such as `{ xs: 8, md: 16 }` works without `breakpoints` too: it uses the same default screen sizes that `...breakpoints` gives you, and a warning in development says so. For sizes or names of your own, write a `breakpoints` object.
 :::
 
 `PyreonUI` prepares the theme for the other packages. You do not need to call `enrichTheme()` from unistyle yourself.

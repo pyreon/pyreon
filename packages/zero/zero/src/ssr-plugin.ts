@@ -56,7 +56,7 @@ import { term } from '@pyreon/ansi'
 import { existsSync, readFileSync } from 'node:fs'
 import { readFile, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import type { BuildOptions, Plugin, PluginOption, UserConfig } from 'vite'
+import type { BuildOptions, Plugin, PluginOption, ResolvedConfig, UserConfig } from 'vite'
 import { resolveAdapter } from './adapters'
 import { collectDeployTargets } from './adapters/deploy-scan'
 import { checkDeployCapabilities, EDGE_SERVER_SUBDIR, needsEdgeBundle } from './adapters/deploy-targets'
@@ -77,7 +77,8 @@ import {
   innerBuildFlagSet,
 } from './build-flags'
 import { adoptRouteBase } from './adopt-route-base'
-import { lastStep, writtenOutput } from './written-output'
+import { runBeforeAdapter } from './before-adapter'
+import { writtenOutput } from './written-output'
 import { resolveConfig } from './config'
 import { consoleWarn } from './config-code'
 import { checkEntry, findServerEntry, readSecondCache, reportBundle } from './entry-source'
@@ -85,7 +86,7 @@ import { hasServer } from './has-server'
 import { collectFileRouteModes } from './fs-router'
 import { formatRouteModeTable } from './route-modes'
 import { writeServiceWorker } from './pwa'
-import { buildSsrBundle, materializeEntry, renderSsrEntrySource, syntheticEntryPath } from './ssr-build-shared'
+import { buildSsrBundle, materializeEntry, renderSsrEntrySource, runtimeConditions, syntheticEntryPath } from './ssr-build-shared'
 import { computeClientStartPreload, type ViteManifest } from './ssg-modulepreload'
 import { listMiddleware } from './server-config'
 import type { ZeroConfig } from './types'
@@ -158,11 +159,13 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
   // Replaced in configResolved with Vite's logger (honours `logLevel`).
   // oxlint-disable-next-line no-console
   let logInfo: (msg: string) => void = (msg) => console.log(msg)
+  let logWarn: (msg: string) => void = consoleWarn
   // USER plugins captured for forwarding into the inner SSR sub-build.
   // See `ssg-plugin.ts` + `buildSsrBundle`'s `outerPlugins`
   // option for the filtering rules. Same propagation pattern keeps SSR
   // and SSG modes consistent.
   let resolvedPlugins: readonly Plugin[] = []
+  let thisBuild!: ResolvedConfig
   // The raw `plugins` option, read in `config()`: which of the resolved
   // entries the USER supplied (see `pickUserPlugins`).
   let declaredPlugins: PluginOption | undefined
@@ -227,12 +230,14 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
     },
 
     configResolved(resolved) {
+      thisBuild = resolved
       root = resolved.root
       cacheDir = resolved.cacheDir
       distDir = resolve(root, resolved.build.outDir)
       isSsrTargetBuild = Boolean(resolved.build.ssr)
       // Informational output honours `logLevel` (see ssg-plugin).
       logInfo = (msg) => resolved.logger.info(msg)
+      logWarn = (msg) => resolved.logger.warn(msg)
       assetsInlineLimit = resolved.build.assetsInlineLimit
       assetsDir = resolved.build.assetsDir
       cssTarget = resolved.build.cssTarget
@@ -277,7 +282,7 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
       }
     },
 
-    closeBundle: lastStep(async function () {
+    async closeBundle() {
       if (!output.take()) return
       // See `postStepSkipReason` for the full gate catalog. All skips
       // are silent EXCEPT a leaked inner-build env flag on what is
@@ -418,6 +423,8 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
           outerPlugins: { resolved: resolvedPlugins, declared: declaredPlugins, environment: this.environment },
           base: assetBase,
           selfContained: adapter.capabilities?.selfContained === true,
+          conditions: runtimeConditions(adapter.capabilities),
+          warn: logWarn,
           define,
         })
       } catch (buildError) {
@@ -486,6 +493,8 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
         )
       }
 
+      await runBeforeAdapter(thisBuild)
+
       // Invoke the configured adapter with the canonical SSR shape.
       // `validateBuildInputs` (called by each adapter's `build()`)
       // verifies the paths exist before copying — see
@@ -546,7 +555,7 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
       // Per-route mode table (Tier-1 DX): which route ships in which mode,
       // at a glance, on every build.
       for (const line of formatRouteModeTable(modeEntries, tableMode, undefined, term.level)) logInfo(line)
-    }),
+    },
   } satisfies Plugin
 }
 

@@ -2,6 +2,7 @@ import type ts from 'typescript'
 import type { ByType, Exported, Hit } from './declarations'
 import { type Edit, edited } from './edits'
 import { Folding } from './fold'
+import { OwnMembers, spotOf } from './members'
 import { NullWatch } from './nulls'
 import { OwnTypes } from './own-types'
 import { isOnlyResult, isResult, type Name, newName, nowCalled, type Place, type RenameInput, unitOf } from './places'
@@ -22,12 +23,14 @@ export function renameNames(input: RenameInput): RenameOutput {
 class Renamer extends Folding {
   private grew = false
   private readonly nulls: NullWatch
+  private readonly ownMembers: OwnMembers
   /** Members of the project's own types that a listed place names already. */
   private readonly told = new Set<ts.Node>()
 
   constructor(input: RenameInput) {
     super(input)
     this.nulls = new NullWatch(input.ts, this.checker)
+    this.ownMembers = new OwnMembers(input.ts, input.files)
   }
 
   run(): RenameOutput {
@@ -39,19 +42,20 @@ class Renamer extends Folding {
       this.grew = false
       out.files = []
       this.byHand = new Map()
+      this.ownMembers.clear()
       for (const sf of this.input.files) this.renameFile(sf, out)
     } while (this.grew)
     if (!this.input.link) this.listOwnMembers()
-    out.byHand = [...this.byHand.values()]
+    out.byHand = [...this.byHand.values(), ...this.ownMembers.places()]
 
     return out
   }
 
   /** An optional member of a type of the project that a renamed result fits: listed at the member, unless a place that fills it is. */
   private listOwnMembers(): void {
-    const own = new OwnTypes(this.ts, this.checker, this.words)
+    const own = new OwnTypes(this.ts, this.checker, this.words, (f) => this.packageOf(f))
     own.watch(this.input.files)
-    for (const { member, name, types } of own.fitting()) {
+    for (const { member, name, types } of own.fitting((f) => this.together.of(f))) {
       if (this.told.has(member)) continue
       const change = types.map((t) => this.hitIn(t, name)?.change).find((c) => c !== undefined && c.op !== 'empty' && isOnlyResult(c))
       if (change === undefined) continue
@@ -633,7 +637,7 @@ class Renamer extends Folding {
   private leaveNull(at: ts.Node, value: ts.Expression, isSure: boolean): void {
     const { ts } = this
     const say = 'compare with `== null`, or with `undefined`'
-    if ((isSure && this.givesEmpty(value)) || (!this.input.link && this.nulls.mayHold(value))) {
+    if ((isSure && this.givesEmpty(value)) || (!this.input.link && this.nulls.mayHold(value, this.together.of(this.file.fileName)))) {
       return this.leave(at, `\`${value.getText(this.file).slice(0, 40)}\` can be a value that is \`undefined\` now, not \`null\`, when there is none: ${say}`)
     }
     const callee = ts.isCallExpression(value) ? value.expression : value
@@ -646,9 +650,10 @@ class Renamer extends Folding {
   /** Remember what the changed accessors of a file give. */
   private watchNulls(sf: ts.SourceFile): void {
     const { ts } = this
+    const name = this.packageOf(sf.fileName)
     const visit = (n: ts.Node): void => {
       const isRead = ts.isPropertyAccessExpression(n) ? this.isEmptyField(n) : ts.isBindingElement(n) && this.isEmptyNowBound(n)
-      if (isRead) this.nulls.add(this.checker.getTypeAtLocation(n))
+      if (isRead) this.nulls.add(this.checker.getTypeAtLocation(n), name)
       n.forEachChild(visit)
     }
     sf.forEachChild(visit)
@@ -863,7 +868,7 @@ class Renamer extends Folding {
     })
     const declared = names.filter((c) => this.propertiesOf(target, c.from).length > 0)
     for (const c of declared) for (const p of this.propertiesOf(target, c.from)) for (const d of p.declarations ?? []) this.told.add(d)
-    for (const c of declared) this.leave(value, `\`${shown}\` goes where the type of this project says \`${c.from}\`: it is ${nowCalled(c)}, so change that type and what reads it`)
+    for (const c of declared) for (const p of this.propertiesOf(target, c.from)) this.listOwn(value, p, c)
     if (names.length > 0 && declared.length === 0 && this.isOpen(target)) this.leave(value, `\`${shown}\` goes where any name is allowed: look at what reads it there for ${names.slice(0, 3).map((c) => `\`${c.from}\`, which is ${nowCalled(c)}`).join(', ')}`)
     // `FormState[]` where `Loose[]` is expected, `Promise<…>`.
     if (isInside) return
@@ -872,6 +877,12 @@ class Renamer extends Folding {
       const other = expected[i]
       if (other && inner !== other && !this.isUnknown(other)) this.compareOwn(value, inner, other, true)
     })
+  }
+
+  /** `value` goes into a type that has `member` under the old name. */
+  private listOwn(value: ts.Expression, member: ts.Symbol, change: ByType): void {
+    const isListed = this.ownMembers.add(member, spotOf(value), (own) => `${own} is ${nowCalled(change)} in what goes into it: rename it here, and what reads it`)
+    if (!isListed) this.leave(value, `\`${value.getText(this.file).slice(0, 40)}\` goes where the type says \`${change.from}\`: it is ${nowCalled(change)}, so change that type and what reads it`)
   }
 
   /** `Record<string, unknown>`: the type takes any name. */
@@ -911,7 +922,8 @@ class Renamer extends Folding {
     for (const property of this.propertiesOf(own, word)) {
       if (this.memberHit(property)) continue
       if (this.input.link ? this.linkAll(property, change) : this.isSeenWhereBuilt(property, word)) continue
-      this.leave(value, `\`${value.getText(this.file).slice(0, 40)}\` has \`${word}\`, which is \`${newName(change)}\` where it goes${unitOf(change)}: rename it where the object is built`)
+      const isListed = this.ownMembers.add(property, spotOf(value), (member) => `${member} is \`${newName(change)}\` where it goes${unitOf(change)}: rename it here, and what else reads it`)
+      if (!isListed) this.leave(value, `\`${value.getText(this.file).slice(0, 40)}\` has \`${word}\`, which is \`${newName(change)}\` where it goes${unitOf(change)}: rename it where the object is built`)
     }
   }
 

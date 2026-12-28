@@ -30,7 +30,7 @@ const NPM: PackageManager = {
   addArgs: ['install'],
   install: 'npm install',
   afterUpgrade: 'npm update',
-  note: 'This also raises your other packages within their ranges.',
+  note: '`npm update` also raises your other packages within their ranges. `npm install` can stop with ERESOLVE here.',
 }
 
 const LOCKFILES: [string, PackageManager][] = [

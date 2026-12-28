@@ -273,6 +273,16 @@ function Position() {
 }
 ```
 
+A component around it hands the function on like any other child, and it gets its arguments:
+
+```tsx
+function Tracked(props: MouseTrackerProps) {
+  return <MouseTracker>{props.children}</MouseTracker>
+}
+```
+
+The same works for another prop (`{props.row}`) and for a choice (`{props.row ?? defaultRow}`), when it is the only child. A call is read as content (`{props.t('title')}`). When it returns the function to hand on, use the prop: `<MouseTracker children={props.makeRow()} />`.
+
 ### Component types
 
 `ComponentFn<P>` is the type of a component with the props `P`. You need it when a function takes or returns a component:
@@ -294,7 +304,7 @@ function withLogging<P extends object>(Inner: ComponentFn<P>): ComponentFn<P> {
 
 ### defineComponent
 
-`defineComponent(fn)` returns `fn` unchanged, and you do not need it. Write a component as a function of its own, as on this page: that is how the compiler recognizes it and keeps `{props.name}` live. In a function that stands inside a call, such as `defineComponent((props) => …)`, `{props.name}` is read once.
+`defineComponent(fn)` returns `fn` unchanged, and you do not need it: a component is a function. `{props.name}` is live in both. The same is true for a function inside another call, when what the call gives is a component: it gets a capitalized name (`const Card = withFrame((props) => …)`) or is the default export.
 
 ## JSX
 
@@ -423,7 +433,7 @@ function Account() {
 
 ### Switch / Match
 
-Shows the first `<Match>` whose `when` is truthy, or the `fallback` if there is none. Write each `<Match>` directly inside `<Switch>`; one that comes out of a `.map()` is not found.
+Shows the first `<Match>` whose `when` is truthy, or the `fallback` if there is none. The `<Match>` can also come from a list, a fragment or a condition such as `{isAdmin() && <Match …>}`. The first one in the order of the page wins.
 
 <Example file="./examples/core/core-switch-match" title="Switch / Match — cycle the signal, one panel shows at a time" />
 
@@ -446,6 +456,28 @@ function UploadStatus(props: { status: 'waiting' | 'sending' | 'failed' | 'done'
   )
 }
 ```
+
+One `<Match>` for each item of a list:
+
+```tsx
+import { Match, Switch } from '@pyreon/core'
+
+type Tab = { id: string; text: string }
+
+function Panel(props: { tabs: Tab[]; active: string }) {
+  return (
+    <Switch fallback={<p>Choose a tab.</p>}>
+      {props.tabs.map((tab) => (
+        <Match when={() => props.active === tab.id}>
+          <p>{tab.text}</p>
+        </Match>
+      ))}
+    </Switch>
+  )
+}
+```
+
+`<Switch>` does not look into other elements and components, so a `<Match>` inside `<For>` is not found. In development a warning names it.
 
 ### For
 
@@ -835,11 +867,15 @@ Its page also follows a sign-out in another tab. See [Signing out](/docs/guides/
 
 ## Lifecycle Hooks
 
+`onMount` runs when the new content is in the page: first all its components are set up, then it is inserted, then the hooks run, children before their parents.
+
 Call hooks in the body of the component, not in an event handler and not after an `await`. The body also runs on the server. `onMount` and `onUnmount` callbacks run only in the browser, so they are the place for `window`, `document` and timers.
+
+In an async component, call hooks before the first `await`. Its `onMount` runs when the promise has answered and the elements are in the page. When the component is removed before that, `onMount` does not run, and `onUnmount` does.
 
 ### onMount
 
-Runs once, in the browser, when the elements of the component exist. It can return a function that runs when the component is removed:
+`onMount` runs when the new content is in the page: first all its components are set up, then it is inserted, then the hooks run, children before their parents. It runs once, only in the browser, and can return a function that runs when the component is removed:
 
 ```tsx
 import { onMount } from '@pyreon/core'
@@ -883,7 +919,7 @@ function ResponsiveBox() {
 
 #### Focus and measure
 
-In `onMount` the elements of the component exist, but its parent may not have put them into the page yet. Outside the page an element cannot have the focus, and its size is 0. One microtask later it is in the page ([#5537](https://github.com/pyreon/pyreon/issues/5537)):
+In `onMount` an element can take the focus, and it has its size:
 
 ```tsx
 import { createRef, onMount } from '@pyreon/core'
@@ -892,14 +928,16 @@ function SearchField() {
   const input = createRef<HTMLInputElement>()
 
   onMount(() => {
-    queueMicrotask(() => input.current?.focus())
+    input.current?.focus()
   })
 
   return <input ref={input} type="search" aria-label="Search" />
 }
 ```
 
-Keep the `?.`, because the component can be gone by then. A library that measures its element when it starts needs the same step. A `ResizeObserver` does not: it reports when the element gets its size.
+A component inside `<Suspense>` gets its `onMount` when `<Suspense>` shows the content, not while the fallback is there. Content that is removed before it is shown gets no `onMount`.
+
+A `ref` is earlier: the element exists, but it may not be in the page yet.
 
 ### onUnmount
 
@@ -1292,7 +1330,7 @@ function Heading(props: { level: 1 | 2 | 3; text: string }) {
 }
 ```
 
-If `component` is empty, nothing is rendered.
+What is on the page stays, with its focus and its state, until `component` has another value. If `component` is empty, nothing is rendered.
 
 ## lazy
 
@@ -1540,6 +1578,7 @@ registerErrorHandler((context) => {
 ```
 
 - The handler gets errors from components, lifecycle hooks and effects, also those that an `<ErrorBoundary>` caught. It does not get errors from event handlers.
+- `redirect()` and `notFound()` from `@pyreon/router` are not errors, so the handler does not get them.
 - You can register more than one handler. If a handler fails, the app and the other handlers go on.
 - `registerErrorHandler` returns a function that removes the handler.
 - On a server, a handler that you register while a request is handled gets only the errors of that request, and is removed when the request ends.

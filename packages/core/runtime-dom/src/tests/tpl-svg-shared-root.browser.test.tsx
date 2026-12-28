@@ -9,7 +9,7 @@
  */
 import { h } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
-import { _tpl, hydrateRoot, mount, onHydrationMismatch } from '@pyreon/runtime-dom'
+import { _tpl, _tplNs, hydrateRoot, mount, onHydrationMismatch } from '@pyreon/runtime-dom'
 import { flush } from '@pyreon/test-utils/browser'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as F from './fixtures/svg-shared-root.fixture'
@@ -270,7 +270,7 @@ describe('_tpl warns in development when a literal <svg> / <math> root lost an H
       expect(_tpl('<div><p>ok-html</p><span>x</span></div>', () => null)).toBeDefined()
       expect(_tpl('<svg data-q="trailing-space"><circle></circle></svg> ', () => null)).toBeDefined()
       expect(_tpl('<math data-q="trailing-comment"><mi>x</mi></math><!--c-->', () => null)).toBeDefined()
-      expect(_tpl('<g data-q="wrapped-trailing"></g><!--c-->', () => null, 2)).toBeDefined()
+      expect(_tplNs('<g data-q="wrapped-trailing"></g><!--c-->', () => null, 2)).toBeDefined()
       expect(warn).not.toHaveBeenCalled()
     } finally {
       warn.mockRestore()
@@ -311,7 +311,7 @@ async function counted(fn: () => void): Promise<Record<string, number>> {
   return counts
 }
 
-const FAST_PATH_KEYS = ['runtime.mountChild', 'runtime.tpl.adopt', 'runtime.tpl.adoptPlanReplay', 'runtime.mountFor.hydrateAdopt']
+const FAST_PATH_KEYS = ['runtime.mountChild', 'runtime.tpl.adopt', 'runtime.tpl.adoptSameShape', 'runtime.mountFor.hydrateAdopt']
 
 function pick(counts: Record<string, number>): Record<string, number> {
   return Object.fromEntries(FAST_PATH_KEYS.map((k) => [k, counts[k] ?? 0]))
@@ -352,7 +352,7 @@ describe('an element built for one parent and inserted into another', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     try {
       // Called where nothing is mounted: HTML.
-      const item = _tpl('<a href="#w">x</a>', () => null, 64)
+      const item = _tplNs('<a href="#w">x</a>', () => null, 64)
       cleanups.push(mount(item as never, host()))
       expect(warn).not.toHaveBeenCalled()
       const s = document.createElementNS(SVG_NS, 'svg')

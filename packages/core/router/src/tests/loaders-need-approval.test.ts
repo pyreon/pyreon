@@ -176,7 +176,8 @@ describe('revalidate() on a URL the guards refused', () => {
       log.push('guard')
     })
     await router.isReady()
-    expect(log).toEqual(['guard'])
+    // The loader of the first page, once the guard let it in.
+    expect(log).toEqual(['guard', 'open'])
     router.destroy()
   })
 })

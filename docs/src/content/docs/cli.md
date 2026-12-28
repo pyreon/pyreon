@@ -159,7 +159,8 @@ A file that does not parse is a `syntax-error` finding (the parser's first error
 
 Each finding follows the shared terminal theme: symbol and code, the message, `↳ file:line:col` (a clickable link in terminals that support OSC 8), then `fix:`. An empty run prints `ℹ No changed .ts/.tsx files to check · …` rather than a success mark, and Ctrl-C ends the run with `! interrupted` and exit code 130.
 
-**How it differs from the neighbours:** `pyreon doctor` is the whole-project health audit (all gates + a 0-100 score, slower); `pyreon lint` runs the `@pyreon/lint` **rule set** (a different engine). `pyreon check` is the fast, file-scoped **compiler-detector** pass — the quickest way to answer "did I introduce a Pyreon anti-pattern in this file / my diff?" `--fix` applies `migratePyreonCode` + `migrateReactCode` (only the mechanically-safe fixes; anything else stays reported so it still gates).
+**How it differs from the neighbours:** `pyreon doctor` is the whole-project health audit (all gates + a 0-100 score, slower); `pyreon lint` runs the `@pyreon/lint` **rule set** (a different engine). `pyreon check` is the fast, file-scoped **compiler-detector** pass — the quickest way to answer "did I introduce a Pyreon anti-pattern in this file / my diff?" `--fix` applies `migratePyreonCode` + `migrateReactCode` (only the mechanically-safe fixes; anything else stays reported so it still gates). It changes a `signal`, a `<For>` or a `VNodeChild` only when the file imports it from a `@pyreon/*` package. Where the file does not say that, for example for a `<For>` out of `./ui`, the finding stays and the code too.
+
 ## `pyreon add`
 
 Install one or more `@pyreon/*` packages **and print exactly how to wire each one in** — the root provider to add plus a usage snippet, tailored per package.
@@ -167,16 +168,16 @@ Install one or more `@pyreon/*` packages **and print exactly how to wire each on
 ```bash
 pyreon add query              # installs @pyreon/query (bare name → @pyreon/query)
 pyreon add query toast i18n   # several at once
-pyreon add query@0.60.1       # a version of your choice
+pyreon add query@0.60.0       # a version of your choice
 pyreon add @pyreon/form --dry-run   # show the plan + recipe without installing
 pyreon add query --json       # machine-readable plan
 ```
 
-It installs **the version your other `@pyreon/*` packages are on**, not the newest one. They are released together and need each other in exactly one version: with a newer package beside them npm stops with `ERESOLVE`, and Bun installs the two versions side by side. The version comes from the installed `@pyreon/core` (or, with pnpm, from another installed `@pyreon/*` package), before the first install, while there is no lockfile, from the range in `package.json`, and the output says which one it took. A project without a `@pyreon/*` package gets the newest.
+It installs **the version your other `@pyreon/*` packages are on**, not the newest one. They are released together and need each other in exactly one version: with a newer package beside them npm stops with `ERESOLVE`, and Bun installs the two versions side by side. The version comes from the installed `@pyreon/*` packages that the `package.json` of your app names, `@pyreon/core` first, or else from another installed one. Before the first install, while there is no lockfile, it comes from the range in `package.json`. The output says which one it took. A project without a `@pyreon/*` package gets the newest.
 
 Bun writes that exact version into `package.json`, and `bun update` then leaves this package behind the others: raise them with `pyreon upgrade --write` ([below](#pyreon-upgrade)).
 
-When a `@pyreon/*` range in `package.json` does not include the installed version, or a package is not installed although there is a lockfile, `pyreon add` stops and names the step to run first. A version you write yourself (`query@0.60.1`) is not stopped.
+When a `@pyreon/*` range in `package.json` does not include the installed version, a package is not installed although there is a lockfile, or the lockfile has another version than `node_modules` (after a `git pull`), `pyreon add` stops and names the step to run first. A version you write yourself (`query@0.60.0`) is not stopped.
 
 It takes **the package manager** from the nearest folder that names one: `packageManager` in `package.json`, or else the lockfile beside it (`bun.lock` → bun, `pnpm-lock.yaml` → pnpm, `yarn.lock` → yarn, else npm). So you don't have to remember which `add` command this project uses. Then it prints the setup:
 
@@ -622,7 +623,7 @@ The `upgrade` command is the **fix** for the skew `pyreon info` detects — it r
 pyreon upgrade              # dry-run: print the alignment plan
 pyreon upgrade --write      # apply (rewrite package.json), then install
 pyreon upgrade --to {{@version}}  # target a specific version
-pyreon upgrade --exact      # pin without the caret ({{@version}}, not ^{{@version}})
+pyreon upgrade --exact      # pin every one ({{@version}}, not ^{{@version}})
 ```
 
 By default the target is the **highest** `@pyreon/*` version already present (aligning laggards up); pass `--to <version>` to choose. It is **dry-run by default** — it prints what would change and applies nothing until you pass `--write`:
@@ -633,14 +634,33 @@ By default the target is the **highest** `@pyreon/*` version already present (al
     @pyreon/core  ^0.59.1 → ^0.60.0
 ```
 
-**In a workspace** the command works on one package: the versions in the `package.json` of the folder you run it in, and the code that belongs to it. Packages below that folder (a `package.json` with a name or dependencies) are left alone. The report names those that need a run of their own, with the command: `not raised` when their versions are below the target, `not read` when they use `@pyreon/*` without a version to start from, as with a `catalog:` (`notRaised` and `noVersion` in `--json`). For a `catalog:`, write the version you have now into the `package.json` of the package, run the command there, put `catalog:` back, and raise the catalog. When no `@pyreon/*` dependency of the folder has a version to start from, nothing is changed.
+Each dependency keeps the form it has: `0.59.1` becomes `0.60.0`, `^0.59.1` becomes `^0.60.0`, and `~0.59.1` becomes `~0.60.0`. Any other range becomes `^0.60.0`. With `--exact` every one becomes `0.60.0`.
 
-A range is read as npm reads it: `^0.59` and `0.59.x` start at 0.59.0. For `latest` and `*` the installed version counts. Such a range stays in `package.json`, and the report names the packages your package manager has to update (`toUpdate` in `--json`). A dependency whose range names no version, such as a `catalog:` or a `file:`, is named under "not compared" (`notCompared`).
+**In a workspace** the command works on one package: the versions in the `package.json` of the folder you run it in, and the code that belongs to it. Packages below that folder (a `package.json` with a name or dependencies) are left alone. The report names those that need a run of their own, with the command: `not raised` when their versions are below the target, `not read` when they use `@pyreon/*` without a version to start from (`notRaised` and `noVersion` in `--json`). When no `@pyreon/*` dependency of the folder has a version to start from, nothing is changed.
+
+**In a workspace with a version catalog** run it in the root, once: it raises the catalog and migrates the code of every package in the same run.
+
+```text
+  packages: this run takes the 12 packages of the workspace that use @pyreon/* to 0.60.0. The codemods start from 0.59.1 in all of them.
+
+  pyreon upgrade → align 2 package(s) to 0.60.0
+
+    pnpm-workspace.yaml, catalog
+      @pyreon/core    ^0.59.1 → ^0.60.0
+      @pyreon/router  ^0.59.1 → ^0.60.0
+```
+
+- It reads the catalogs of Bun (`catalog` and `catalogs` in the root `package.json`, also under `workspaces`) and of pnpm (`catalog` and `catalogs` in `pnpm-workspace.yaml`). Of the named ones it raises those that a package uses.
+- A package that has versions of its own is raised with the others. When packages come from different versions, the report says which version the codemods start from in each (`packages` in `--json`), and each entry of `changes` has the `file` it is in.
+- In `pnpm-workspace.yaml` only the versions change; comments and quotes stay. It is read line by line, so a catalog written in another way (`catalog: { … }`, an anchor) ends the command with the line, before anything is changed.
+- In the folder of one package whose versions are in the catalog, the command changes nothing and prints the one to run in the root.
+
+A range is read as npm reads it: `^0.59` and `0.59.x` start at 0.59.0. For `latest` and `*` the installed version counts. Such a range stays in `package.json`, and the report names the packages your package manager has to update (`toUpdate` in `--json`). A dependency whose range names no version, such as a `file:` or a `catalog:` entry that no catalog has, is named under "not compared" (`notCompared`).
 
 | Exit code | Meaning |
 | --- | --- |
 | 0 | Done. |
-| 1 | Not finished: there was nothing to start from, a file could not be written, a codemod could not work here, or packages below this folder still need a run (`notRaised`). |
+| 1 | Not finished: there was nothing to start from, a file could not be written, a codemod could not work here, the versions are in a catalog of the folder above, or packages below this folder still need a run (`notRaised`). |
 | 2 | Done, and the codemods left places to you (`byHand`). When packages below still need a run, the code is 1, and the places are listed all the same. |
 
 After `--write`, run `npm update`, or `bun install`, `pnpm install` or `yarn install`. With npm, `npm install` can stop with `ERESOLVE` here, because the packages in your lockfile still ask for each other in the old version. `npm update` also raises your other packages, within the ranges in your `package.json`.

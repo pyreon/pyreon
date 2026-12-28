@@ -491,6 +491,11 @@ describe('Plain Mode signal-bridge warnings are diagnosable', () => {
   })
 })
 
+it('explains a Plain Mode tag that has no value', () => {
+  const d = diagnoseError("[Pyreon] A JSX tag that is a prop or state has no value. Nothing will be rendered. Give it a component or an element name, or a default: `{ as: Tag = 'div' }`.")
+  expect(d?.fix).toContain("{ as: Tag = 'div' }")
+})
+
 describe('diagnoseError — the native audit moved out of the web compiler', () => {
   const shapes = (name: string, from: string): string[] => [
     `Module '"${from}"' has no exported member '${name}'.`,
@@ -732,6 +737,18 @@ describe('diagnoseError — a throw while hydrating a subtree', () => {
     expect(diagnoseError('[Pyreon] <ProfileCard> threw during render: boom')?.cause ?? '').not.toContain(
       'hydrated',
     )
+  })
+})
+
+describe('diagnoseError — a component that failed on mount', () => {
+  test.each([
+    ['setup', 'in its body'],
+    ['render', 'while its content was built'],
+  ])('threw during %s: names the component and what to do', (phase, where) => {
+    const result = diagnoseError(`[Pyreon] <Clock> threw during ${phase}: Error: no answer`)
+    expect(result?.cause).toContain('`<Clock>` threw')
+    expect(result?.cause).toContain(where)
+    expect(result?.fix).toContain('ErrorBoundary')
   })
 })
 

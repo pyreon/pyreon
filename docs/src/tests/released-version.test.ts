@@ -59,13 +59,17 @@ describe('the pages', () => {
     expect(used).toBeGreaterThan(0)
   })
 
-  it('the upgrade chapter: the way for everybody goes to the newest release, a chapter from 0.60 on to the newest of its line', () => {
+  // A chapter is written before its release, when its line has no version to name yet, so it may have no command.
+  it('the upgrade chapter: the way for everybody goes to the newest release, a command in a chapter from 0.60 on to the newest of its line', () => {
     const [general, ...chapters] = readFileSync(join(DOCS, 'upgrading-to-v1.md'), 'utf8').split(/^## Upgrading from \S+ to /m)
     const targets = (text: string): Set<string> => new Set([...text.matchAll(/npx @pyreon\/cli@latest upgrade --to (\S+)/g)].map((m) => m[1]!))
     expect(targets(general!)).toEqual(new Set(['{{@version}}']))
     const newer = chapters.filter((chapter) => !/^0\.5\d/.test(chapter))
-    expect(newer.length).toBeGreaterThan(0)
-    for (const chapter of newer) expect(targets(chapter)).toEqual(new Set([`{{@version:${chapter.split('\n')[0]}}}`]))
+    expect(newer.some((chapter) => targets(chapter).size > 0)).toBe(true)
+    for (const chapter of newer) {
+      const line = chapter.split('\n')[0]
+      for (const target of targets(chapter)) expect(target, `the chapter for ${line}`).toBe(`{{@version:${line}}}`)
+    }
   })
 })
 

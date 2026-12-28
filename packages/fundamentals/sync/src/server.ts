@@ -28,7 +28,7 @@ interface AwarenessChange {
 // Server-only (imports `ws` + `node:http`); kept at this subpath so it never
 // enters a client bundle.
 
-/** Context passed to the {@link SyncServerOptions.authorize} hook. */
+/** Context passed to an {@link AuthorizeHook}. */
 export interface AuthorizeContext {
   /** Room id parsed from the URL path (e.g. `wss://host/my-room` → `my-room`). */
   room: string
@@ -54,7 +54,8 @@ export interface AuthorizeContext {
   req: IncomingMessage
 }
 
-type AuthorizeHook = (ctx: AuthorizeContext) => AuthorizeResult | Promise<AuthorizeResult>
+/** Decides about one connection. See {@link SyncServerOptions.authorize}. */
+export type AuthorizeHook = (ctx: AuthorizeContext) => AuthorizeResult | Promise<AuthorizeResult>
 
 export interface SyncServerOptions {
   /**
@@ -74,13 +75,18 @@ export interface SyncServerOptions {
    */
   server?: HttpServer
   /**
-   * Per-connection authorization — the per-room/per-doc access gate. Return
-   * `false` (or throw) to REJECT the connection: the socket is closed with code
-   * 4401 before any document data is sent or received, and the client stops.
-   * Receives the room + token parsed from the URL. **Default: allow every
-   * connection** — suitable only for local/dev; a real deployment MUST supply this.
+   * Who may join a room. Required: the relay does not start without it.
+   *
+   * - A function decides per connection, from the room and token in the URL.
+   *   Return `false` to REJECT it: the socket is closed with code 4401 before any
+   *   document data is sent or received, and the client stops. A function that
+   *   throws, rejects or does not answer in time has given no answer: that is
+   *   logged and closed with 1013, and the client tries again.
+   * - `'everyone'` lets every client that can reach the relay join every room and
+   *   change its document. For local development, or a relay that is meant to be
+   *   public.
    */
-  authorize?: AuthorizeHook
+  authorize: AuthorizeHook | 'everyone'
   /**
    * How long `authorize` may take, in ms. A hook that has not answered by then
    * gave no answer: that is logged, the connection is closed with 1013, and the
@@ -121,10 +127,10 @@ export interface SyncServerOptions {
   heartbeatIntervalMs?: number
   /**
    * Largest inbound frame accepted, in bytes (the `ws` `maxPayload` option). A
-   * larger frame closes the socket with 1009. Default: `ws`'s own default
-   * (100 MiB). Set it lower for a public room: it is what one frame of one client
-   * can make the relay hold. A client that joins a room which lacks its document
-   * sends the whole document in one frame, so keep it above your largest one.
+   * larger frame closes the socket with 1009. Default 16 MiB. A client that joins
+   * a room which lacks its document sends the whole document in one frame, so
+   * raise this for documents larger than that. It is also what one frame of one
+   * client can make the relay hold.
    */
   maxPayload?: number
   /**
@@ -144,7 +150,7 @@ export interface SyncServerOptions {
 }
 
 /**
- * What {@link SyncServerOptions.authorize} may return. `true` / `'write'` = full
+ * What an {@link AuthorizeHook} may return. `true` / `'write'` = full
  * access; `'read'` = a READ-ONLY client — it receives the document and live
  * updates and may publish presence, but every document update it sends is
  * dropped; `false` = reject (close 4401).
@@ -186,9 +192,6 @@ const REFUSED_MAX_BYTES = MIB
 /** The longest delay a timer can hold; a longer one fires at once. */
 const MAX_TIMER_MS = 2 ** 31 - 1
 
-/** Instead of an answer, when `authorize` took too long. */
-const NO_ANSWER = Symbol('no answer')
-
 /**
  * Read the clientIds an encoded `y-protocols` awareness update touches, WITHOUT
  * applying it (the ownership check has to run first). Format: `varUint count`,
@@ -218,6 +221,7 @@ function awarenessClientIds(payload: Uint8Array): number[] {
     pos += stateBytes
     if (pos > payload.length) throw new Error('[Pyreon] sync server: truncated awareness update')
   }
+
   return ids
 }
 
@@ -385,29 +389,17 @@ function makeOriginCheck(
  * a reconnecting client re-syncs from whichever peer still holds the room.
  */
 export function createSyncServer(options: SyncServerOptions): Promise<SyncServer> {
-  // No `authorize` hook means every connection is accepted, so ANY client that
-  // can reach the port can join ANY room and read + mutate its document — an
-  // open relay. The default is documented as local/dev-only, but a default that
-  // is only ever stated in a doc comment is the one that ships: nothing at
-  // runtime distinguished `localhost` from a public deploy.
-  //
-  // Fires in PRODUCTION too (this is a LIVE misconfiguration the operator must
-  // see, not a developer-time nicety — the same call the ISR `cacheKey`
-  // auth-refusal warning makes), and once per server instance rather than once
-  // per connection, so a busy relay does not spam its logs.
-  if (!options.authorize) {
-    // Deliberately NOT wrapped in a `process.env.NODE_ENV !== 'production'`
-    // gate: the whole point is that the operator of a PRODUCTION relay hears
-    // it. `dev-guard-warnings` is right for a warning that teaches an API and
-    // wrong for one that reports an unsafe running system — the same call the
-    // ISR `cacheKey` auth-refusal warning makes.
-    // pyreon-lint-disable-next-line pyreon/dev-guard-warnings
-    console.warn(
-      '[Pyreon sync] createSyncServer() was called without an `authorize` hook, '
-      + 'so EVERY connection is accepted: any client that can reach this port can '
-      + 'join any room and read and modify its document. That default is for local '
-      + 'development only. To fix: pass `authorize: ({ room, token, req }) => ...` '
-      + 'returning false (or throwing) for a caller that may not access `room`.',
+  // A relay without a rule about who may join is open to everybody who can reach
+  // the port. That is a choice, so it has to be written down: untyped code that
+  // leaves it out (or passes `undefined` from a missing import) does not start.
+  const { authorize } = options
+  if (typeof authorize !== 'function' && authorize !== 'everyone') {
+    return Promise.reject(
+      new Error(
+        '[Pyreon] createSyncServer: `authorize` is missing, so the relay did not start. '
+        + 'Pass `authorize: ({ room, token, req }) => …` and return false for a caller that may not open `room`, '
+        + "or pass `authorize: 'everyone'` when every client that can reach the relay may join every room and change its document.",
+      ),
     )
   }
 
@@ -465,13 +457,13 @@ export function createSyncServer(options: SyncServerOptions): Promise<SyncServer
       rooms.set(name, room)
       r = room
     }
+
     return r
   }
 
   const attached = options.server
   const wssOptions: ServerOptions = {
-    // Only forwarded when set, so the default stays `ws`'s own.
-    ...(options.maxPayload === undefined ? {} : { maxPayload: options.maxPayload }),
+    maxPayload: options.maxPayload ?? 16 * MIB,
     // Attached: the relay only takes the upgrades (below). Given `server`, `ws`
     // would also listen to that server's `error` event and emit it again, which
     // hides the app's own errors (a taken port) or ends the process.
@@ -558,23 +550,24 @@ export function createSyncServer(options: SyncServerOptions): Promise<SyncServer
       }
     }
 
-  /** What `authorize` answers: a hook that throws or rejects says no. */
-  const askAuthorize = async (authorize: AuthorizeHook, ctx: AuthorizeContext): Promise<AuthorizeResult | typeof NO_ANSWER> => {
+  /** What `authorize` answers; rejects when it throws, rejects or takes too long. */
+  const askAuthorize = async (hook: AuthorizeHook, ctx: AuthorizeContext): Promise<AuthorizeResult> => {
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
-      const answer = authorize(ctx)
+      const answer = hook(ctx)
       if (authorizeTimeoutMs === 0 || authorizeTimeoutMs > MAX_TIMER_MS) return await answer
 
       return await Promise.race([
         answer,
-        new Promise<typeof NO_ANSWER>((resolve) => {
-          timer = setTimeout(() => resolve(NO_ANSWER), authorizeTimeoutMs)
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error(`no answer within ${authorizeTimeoutMs} ms. Answer sooner, or raise \`authorizeTimeoutMs\`.`)),
+            authorizeTimeoutMs,
+          )
           // Never keep the process alive just to give up.
           timer.unref?.()
         }),
       ])
-    } catch {
-      return false
     } finally {
       clearTimeout(timer)
     }
@@ -640,6 +633,7 @@ export function createSyncServer(options: SyncServerOptions): Promise<SyncServer
             )
           }
         }
+
         return
       }
 
@@ -662,6 +656,7 @@ export function createSyncServer(options: SyncServerOptions): Promise<SyncServer
                   `[Pyreon] sync relay: dropped an awareness update for clientId ${id}, which belongs to another connection.`,
                 )
               }
+
               return
             }
           }
@@ -675,6 +670,7 @@ export function createSyncServer(options: SyncServerOptions): Promise<SyncServer
             console.warn('[Pyreon] sync relay: dropped a malformed awareness frame:', err)
           }
         }
+
         return
       }
 
@@ -687,6 +683,7 @@ export function createSyncServer(options: SyncServerOptions): Promise<SyncServer
             `[Pyreon] sync relay: dropped document updates from a read-only client in room "${room}" (authorize returned 'read').`,
           )
         }
+
         return
       }
 
@@ -699,6 +696,7 @@ export function createSyncServer(options: SyncServerOptions): Promise<SyncServer
         if (IS_DEV) {
           console.warn('[Pyreon] sync relay: dropped a malformed update from a client:', err)
         }
+
         return
       }
       const frame = encodeSyncMessage(MSG_UPDATE, payload)
@@ -741,22 +739,24 @@ export function createSyncServer(options: SyncServerOptions): Promise<SyncServer
       }
     }))
 
-    const { authorize } = options
-    const access = authorize ? await askAuthorize(authorize, { room, token, origin, req }) : true
+    let access: AuthorizeResult = true
+    if (authorize !== 'everyone') {
+      try {
+        access = await askAuthorize(authorize, { room, token, origin, req })
+      } catch (err) {
+        if (socket.readyState !== 1 /* OPEN */) return
+        // No answer is not a "no": 4401 would stop the client for good because a
+        // database was away for a moment. 1013 is "try again later". The operator
+        // has to see it, in production too.
+        console.error('[Pyreon] sync relay: `authorize` failed, so the connection was closed with 1013 and the client tries again:', err)
+        refuse(socket, req, 1013, 'authorization unavailable')
+
+        return
+      }
+    }
     // The socket closed while `authorize` ran — joining now would register a dead
     // socket whose `close` already fired, leaking the room forever.
     if (socket.readyState !== 1 /* OPEN */) return
-    if (access === NO_ANSWER) {
-      // No answer is not a "no": 4401 would stop the client for good because a
-      // database was slow for a moment. 1013 is "try again later". The operator
-      // has to see it, in production too.
-      // pyreon-lint-disable-next-line pyreon/dev-guard-warnings
-      console.error(
-        `[Pyreon] sync relay: \`authorize\` gave no answer within ${authorizeTimeoutMs} ms, so the connection was closed with 1013 and the client tries again. Answer sooner, or raise \`authorizeTimeoutMs\`.`,
-      )
-      refuse(socket, req, 1013, 'authorization unavailable')
-      return
-    }
     if (access !== true && access !== 'write' && access !== 'read') {
       refuse(socket, req, 4401, 'unauthorized')
       return

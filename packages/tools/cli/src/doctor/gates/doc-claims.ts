@@ -24,6 +24,7 @@ import { type ClaimSpec, SITE_LINT_CATEGORY_CLAIMS, SITE_HOOK_CLAIMS, SITE_LINT_
 import { derivedClaimFindings, findUnknownPlaceholders, SITE_COUNT_CHECKS } from './doc-claims-site-counts'
 import { findUnknownPyreonCommands } from './doc-claims-pyreon-commands'
 import { findUnscopedRunnerCommands } from './doc-claims-runner-commands'
+import { findBunOnlyInstallHints } from './doc-claims-install-hints'
 import { documentFormatIds, findUnknownDocumentFormats } from './doc-claims-document-formats'
 
 export { documentFormatIds, findUnknownDocumentFormats } from './doc-claims-document-formats'
@@ -959,6 +960,7 @@ export const runDocClaimsGate = async (
   }
 
   findings.push(...findUnscopedRunnerCommands(opts.cwd))
+  findings.push(...findBunOnlyInstallHints(opts.cwd))
   findings.push(...findUnknownPyreonCommands(opts.cwd))
   findings.push(...findUnknownDocumentFormats(opts.cwd))
 

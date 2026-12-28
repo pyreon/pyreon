@@ -1,5 +1,5 @@
 import type { ComponentFn, VNodeChild } from '@pyreon/core'
-import type { InferSearch, SearchReader } from '@pyreon/reactivity/internal'
+import type { AddressCode, DefinedSearch, InferSearch, SearchReader } from '@pyreon/reactivity/internal'
 import type { LoaderKeys } from './query-read-keys'
 import type { ServerData } from './server-data'
 import type { RouterTabs } from './tabs'
@@ -117,6 +117,11 @@ export interface ResolvedRoute<
    */
   _loaderNotFound?: boolean | undefined
   /**
+   * @internal Set in a `revalidate()`: what failed. One that fails stops
+   * nothing there, and the page keeps its data.
+   */
+  _failures?: unknown[] | undefined
+  /**
    * @internal The path a navigation was asked for (query as written), so a
    * document load of it keeps repeated keys and spelling the parsed `query`
    * cannot.
@@ -200,9 +205,9 @@ export interface LazyComponent {
   readonly [LAZY_SYMBOL]: true
   readonly loader: () => Promise<ComponentFn | { default: ComponentFn }>
   /** Optional component shown while the lazy chunk is loading */
-  readonly loadingComponent?: ComponentFn
+  readonly loadingComponent?: ComponentFn | undefined
   /** Optional component shown after all retries have failed */
-  readonly errorComponent?: ComponentFn
+  readonly errorComponent?: ComponentFn | undefined
   /**
    * Dev-only module id, emitted by `@pyreon/zero`'s fs-router codegen as
    * `lazy(() => import("/abs/X"), { hmrId: "/abs/X" })`. The HMR coordinator
@@ -213,20 +218,15 @@ export interface LazyComponent {
    * non-invalidated virtual routes module would return the OLD module.
    * Inert in production (no coordinator is registered when not in dev).
    */
-  readonly _hmrId?: string
-}
-
-export function lazy(
-  loader: () => Promise<ComponentFn | { default: ComponentFn }>,
-  options?: { loading?: ComponentFn; error?: ComponentFn; hmrId?: string },
-): LazyComponent {
-  return {
-    [LAZY_SYMBOL]: true,
-    loader,
-    ...(options?.loading ? { loadingComponent: options.loading } : {}),
-    ...(options?.error ? { errorComponent: options.error } : {}),
-    ...(options?.hmrId ? { _hmrId: options.hmrId } : {}),
-  }
+  readonly _hmrId?: string | undefined
+  /**
+   * @internal The navigation to `to` starts the code of `record`. It gives what
+   * the navigation waits for, with an answer like the one of a loader: nothing when
+   * the code is there, or when the route shows a `loading` component meanwhile.
+   */
+  _start: (router: RouterInstance, record: RouteRecord, to: ResolvedRoute, signal: AbortSignal) => Promise<GuardStepOutcome> | undefined
+  /** @internal A view shows `record` of `to` and its code is not there: load it. */
+  _show: (router: RouterInstance, record: RouteRecord, to: ResolvedRoute) => void
 }
 
 export function isLazy(c: RouteComponent): c is LazyComponent {
@@ -242,7 +242,7 @@ export type RouteComponent = ComponentFn | LazyComponent
  * ({@link defineSearch}), so the router does not import it. The answers are
  * plain data: a build tool's own copy of the router reads them as well.
  */
-export interface SearchCode {
+export interface SearchCode extends AddressCode {
   /**
    * `query` through the `search` of every one of `records`: a page's keys over
    * its layout's. `{}` while one is not loaded, `null` when one refuses it.
@@ -273,16 +273,14 @@ export interface SearchCode {
  * A route's `search`, as `defineSearch(schema)` and `lazySearch(load)` make it.
  * It is a Standard Schema of the typed search `T`.
  */
-export interface RouteSearch<T = unknown> {
-  readonly '~standard': {
-    readonly version: 1
-    readonly vendor: string
-    readonly validate: (value: unknown) => unknown
-    readonly types?: { readonly input: unknown; readonly output: T } | undefined
-  }
+export interface RouteSearch<T = unknown> extends DefinedSearch<T> {
   /** @internal */
   readonly _defineSearch: SearchCode
 }
+
+/** Whether `value` is the `search` of a route. The one of `@pyreon/url-state` brings less, and is none. */
+export const isRouteSearch = (value: unknown): value is RouteSearch =>
+  !!(value as Partial<RouteSearch> | null | undefined)?._defineSearch?.address
 
 /** @internal The records of a matched chain whose lazy `search` is not loaded. */
 export const _pendingSearches = (matched: readonly RouteRecord[]): RouteRecord[] =>
@@ -960,8 +958,11 @@ export interface Router<TNames extends string = string> {
   /** True while a navigation (guards + loaders) is in flight */
   readonly pending: () => boolean
   /**
-   * Promise that resolves once the initial navigation is complete.
-   * Useful for SSR and for delaying rendering until the first route is resolved.
+   * Promise that resolves once the first page is ready: its guards have
+   * settled and, in a browser, its loaders have answered (one whose data came
+   * with the page does not run again; on a server none runs, see
+   * `preloadRoute`). Useful for delaying rendering until then, and in tests.
+   * Do not await it in a guard or a loader: on the first page it waits for them.
    * It never rejects: a FAILED initial navigation (a lazy `search`
    * that cannot load) resolves it too, reports through `onError`, and
    * `RouterView` renders the route's `errorComponent` (else a default alert).
@@ -1006,11 +1007,14 @@ export interface Router<TNames extends string = string> {
    *
    * - drops the current chain's cached loader entries, then re-runs its
    *   loaders through the normal pipeline (server-loader records re-fetch
-   *   from the data endpoint; `staleWhileRevalidate` records refresh in the
-   *   background per their contract);
+   *   from the data endpoint) and waits for all of them;
+   * - a loader that fails keeps its data on the page, and the others bring
+   *   theirs. `onError` hears of each failure once (its `false` cancels
+   *   nothing here), then the call REJECTS with the first one: add a
+   *   `.catch()` where you do not await it;
    * - a loader that throws `redirect()` navigates (replace semantics);
-   * - a real navigation starting mid-revalidate supersedes it (the fresh
-   *   navigation's loaders win — no torn state);
+   * - overtaken by a navigation, a sign-out or `destroy()`, it resolves and
+   *   nothing of it is used;
    * - before the first navigation's guards have passed it runs no `loader`:
    *   `await router.isReady()` first.
    *
@@ -1090,9 +1094,9 @@ export interface RouterInstance extends Router {
    * Report a navigation the framework started and nobody awaits (a link
    * click, a locale switch, a form's revalidate): `onError`, else the
    * console; once per error. A rejected `push()` from such a caller goes
-   * here, never to an unhandled rejection.
+   * here, never to an unhandled rejection. Gives what `onError` returned.
    */
-  _reportFailure: (error: unknown, path: string) => void
+  _reportFailure: (error: unknown, path: string) => unknown
   _linkConfig: LinkConfig | undefined
   _maxCacheSize: number
   /**
@@ -1101,8 +1105,8 @@ export interface RouterInstance extends Router {
    * `matched[]` to render. Reset to 0 by RouterProvider.
    */
   _viewDepth: number
-  /** Route records whose lazy chunk permanently failed (all retries exhausted) */
-  _erroredChunks: Set<RouteRecord>
+  /** Why the code of a lazy route did not load (all retries failed). The next visit tries again. */
+  _erroredChunks: Map<RouteRecord, unknown>
   /** Loader data keyed by route record — populated before each navigation commits */
   _loaderData: Map<RouteRecord, unknown>
   /**
@@ -1143,6 +1147,8 @@ export interface RouterInstance extends Router {
    * initial path, or on the microtask after `createRouter`, whichever is first.
    */
   _startInitialNavigation: () => Promise<InitialNavigationOutcome>
+  /** Run the initial navigation, then load what the page on screen came without (a browser only). Never rejects. */
+  _loadFirst: () => Promise<void>
   /**
    * Whether the initial navigation approved `path`. `true` when `path` is not
    * the router's initial path (nothing to gate). On the server a guard
@@ -1192,8 +1198,6 @@ export interface RouterInstance extends Router {
   _destroyed?: boolean
   /** Resolves the isReady() promise after initial navigation completes */
   _readyResolve: (() => void) | null
-  /** The isReady() promise instance */
-  _readyPromise: Promise<void>
   /**
    * When the last navigation started. `resetScope()` sets it to `0` until the
    * next one does: meanwhile, where a step of an ended navigation says to go is

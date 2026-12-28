@@ -1,8 +1,9 @@
 import { isClient, signal } from '@pyreon/reactivity'
 import { _lasting } from '@pyreon/reactivity/internal'
 
+import { browserOnly } from './browser-only'
 import { warnIfInsecureContext } from './secure-context'
-import { onHookCleanup } from './lifecycle'
+import { onHookEnd } from './lifecycle'
 
 /** Three-axis reading. Units are m/s² for acceleration, deg/s for rotation. */
 export type Vec3 = { x: number; y: number; z: number }
@@ -77,14 +78,12 @@ function makeDeviceMotion(): DeviceMotionControls {
     active.set(false)
   }
 
-  if (isClient) {
-    // A sensor left running past its view drains battery for a screen nobody
-    // is looking at — the quiet cost of an unstopped listener here.
-    onHookCleanup(stop)
-  }
+  // A sensor left running past its view drains battery for a screen nobody
+  // is looking at — the quiet cost of an unstopped listener here.
+  const gone = onHookEnd(stop)
 
   return {
-    supported,
+    supported: browserOnly(supported),
     active,
     acceleration,
     rotation,
@@ -95,7 +94,7 @@ function makeDeviceMotion(): DeviceMotionControls {
       // the server, but it is now a BLOCK body, so neither a reader nor the
       // SSR lint can see the guard through the call — and this method touches
       // `window` directly further down.
-      if (!isClient) return false
+      if (!isClient || gone()) return false
       if (!supported()) {
         warnIfInsecureContext('useDeviceMotion')
         return false

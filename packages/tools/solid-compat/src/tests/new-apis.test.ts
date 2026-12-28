@@ -202,7 +202,7 @@ describe('createStore proxy traps', () => {
     const [store] = createStore({ x: 42 })
     const desc = Object.getOwnPropertyDescriptor(store, 'x')
     expect(desc).toBeDefined()
-    expect(desc!.value).toBe(42)
+    expect(desc!.get!()).toBe(42)
   })
 
   it('multiple property updates in one setter call', () => {

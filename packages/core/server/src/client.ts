@@ -38,7 +38,7 @@ import {
   RouterProvider,
   stringifyQuery,
 } from '@pyreon/router'
-import { _hydrateStored, _lifeOf, _otherQuery } from '@pyreon/router/internal'
+import { _beforeHydration, _hydrateStored, _otherQuery } from '@pyreon/router/internal'
 import { decodeIslandJsx, decodeIslandProps } from './island-decode'
 import { hydrateRoot, mount } from '@pyreon/runtime-dom'
 import { isServer, runWithContextOwner, type EffectScope } from '@pyreon/reactivity'
@@ -243,17 +243,16 @@ export function startClient(options: StartClientOptions): () => void {
     guardNotFound: lazyGuardNotFoundPages(() => import('@pyreon/router/guard-not-found')),
   })
   if (islandsOnly) router.beforeEach(islandsOnly.guard)
-  // `resetScope` while the route's code loads: it shows the page again itself.
-  const isAlive = _lifeOf(router)
 
   // Hydrate loader data from SSR (avoids re-fetching on initial render). Only
   // an object literal is server data: on a page whose inline script was not
   // written, markup with `id="__PYREON_LOADER_DATA__"` makes the global an
   // element (named access on Window).
   const loaderData = (window as unknown as Record<string, unknown>).__PYREON_LOADER_DATA__
-  // The data of a page that was rendered with another query is not this address's.
+  // The data of a page that was rendered with another query is not this
+  // address's, and that of somebody who has signed out is nobody's.
   const stated = _otherQuery()
-  const hasLoaderData = stated === null && hydrateLoaderData(router as never, loaderData)
+  if (stated === null && !_resetState().stale) hydrateLoaderData(router as never, loaderData)
 
   // Seed @pyreon/store stores from the SSR snapshot before mount (decoupled
   // bridge set by @pyreon/store on import). Makes cross-island shared state
@@ -269,38 +268,28 @@ export function startClient(options: StartClientOptions): () => void {
   // Build app tree
   const app = h(RouterProvider, { router }, h(_appComponent(App), null))
 
-  // `load`: the page did not come with the data of this address. The router
-  // takes this for the first navigation, and handles a failure as it does for
-  // every other one.
-  const mountFresh = (load: boolean): (() => void) => {
-    const stop = mount(app, el as HTMLElement)
-    if (load) {
-      const { pathname, search, hash } = window.location
-      // The page that is open already: with a fragment it would scroll to the top.
-      router.replace(pathname + search + hash, { scroll: false }).catch(() => {})
-    }
-
-    return stop
-  }
+  // The router loads what the first page came without (#5466).
+  const mountFresh = (): (() => void) => mount(app, el as HTMLElement)
 
   // Mount fresh when the container has no server markup.
-  if (el.childNodes.length === 0) return mountFresh(!hasLoaderData)
+  if (el.childNodes.length === 0) return mountFresh()
 
-  // Hydrate once the route's components are loaded and the initial
-  // navigation's guards have decided, as `@pyreon/zero`'s client does: a lazy
-  // route's first render is otherwise its loading state, and a guarded route
-  // shows nothing while the initial gate is set, so hydrating earlier would
-  // throw the server's DOM away and build the page again (#5262). Meanwhile
-  // the server's markup stays on screen, untouched, and none of the route's
-  // components run, so a guard that refuses or redirects in the browser never
-  // runs the refused page. A failure to load hydrates anyway, as before.
+  // Hydrate once the route's components are loaded, the initial navigation's
+  // guards have decided and its data is there, as `@pyreon/zero`'s client does:
+  // a lazy route's first render is otherwise its loading state, and a guarded
+  // route shows nothing while the initial gate is set, so hydrating earlier
+  // would throw the server's DOM away and build the page again (#5262).
+  // Meanwhile the server's markup stays on screen, untouched, and none of the
+  // route's components run, so a guard that refuses or redirects in the browser
+  // never runs the refused page. A failure to load hydrates anyway, as before.
   let dispose: (() => void) | null = null
   let disposed = false
-  const hydrate = (): void => {
+  const hydrate = (isSamePage: boolean): void => {
     if (disposed) return
-    // The server's markup is of somebody who has signed out.
-    if (_resetState().stale) {
-      dispose = mountFresh(isAlive())
+    // The server's markup is of another page, or of somebody who has signed
+    // out. `resetScope` shows the page again itself.
+    if (!isSamePage || _resetState().stale) {
+      dispose = mountFresh()
 
       return
     }
@@ -319,17 +308,20 @@ export function startClient(options: StartClientOptions): () => void {
     }
     // `null`: the markup is another page's than the address names. `mount`
     // takes it away.
-    dispose = options.storedPages?.(router, stated, loaderData, own) ?? mountFresh(true)
+    dispose = options.storedPages?.(router, stated, loaderData, own) ?? mountFresh()
   }
-  router.preloadComponents(window.location.pathname + window.location.search).then(hydrate, hydrate)
+  void _beforeHydration(router as never, stated !== null).then(hydrate)
 
   return () => {
     if (disposed) return
     disposed = true
     // Before hydration nothing owns the server's markup yet: take it away, as
-    // disposing a hydrated (or mounted) app does.
+    // disposing a hydrated (or mounted) app does, and end what is loading.
     if (dispose) dispose()
-    else el.textContent = ''
+    else {
+      router.destroy()
+      el.textContent = ''
+    }
   }
 }
 

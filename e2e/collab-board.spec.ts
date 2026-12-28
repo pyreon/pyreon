@@ -242,7 +242,7 @@ test.describe('collab-board — relay sync', () => {
     await a.getByTestId('add-todo').click()
     await expect(a.getByTestId('col-todo').getByText('Card 1')).toBeVisible()
 
-    // y-indexeddb writes asynchronously — give the persist a moment to flush
+    // persistViaIndexedDB writes asynchronously — give the persist a moment to flush
     // before the reload, otherwise we'd reload a doc that hasn't been written.
     await a.waitForTimeout(1000)
     await a.reload()

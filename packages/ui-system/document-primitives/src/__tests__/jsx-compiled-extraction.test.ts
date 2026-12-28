@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { transformJSX_JS } from '@pyreon/compiler'
-import { _pp, _rp, _wrapSpread, Fragment } from '@pyreon/core'
+import * as core from '@pyreon/core'
 import { jsx, jsxs } from '@pyreon/core/jsx-runtime'
 import { render } from '@pyreon/document'
 import { signal } from '@pyreon/reactivity'
@@ -108,7 +108,7 @@ function compileReport(source = SOURCE): (props: Record<string, unknown>) => unk
   const body = lowered
     .replace(/^import\s[\s\S]*?from\s*["'][^"']+["'];?$/gm, '')
     .replace(/^export\s+/gm, '')
-  const scope: Record<string, unknown> = { ...primitives, _lateNode, _liveSpread, _pp, _rp, _wrapSpread, jsx, jsxs, Fragment }
+  const scope: Record<string, unknown> = { ...core, ...primitives, _lateNode, _liveSpread, jsx, jsxs }
   const names = Object.keys(scope)
   // oxlint-disable-next-line no-new-func
   return new Function(...names, `${body}\nreturn Report`)(...names.map((n) => scope[n]))

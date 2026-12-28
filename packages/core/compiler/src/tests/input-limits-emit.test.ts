@@ -85,7 +85,7 @@ describe('every other <input> costs nothing', () => {
     ['a spread on a field of another type', '<p><input type="email" {...form.register("mail")} /><input {...p} type="checkbox" /></p>'],
     ['a spread on another element', '<p><textarea {...p} /><button {...p}>x</button></p>'],
     ['a component', '<Input {...p} type={type()} value={v()} />'],
-    ['h()', "h('input', { type: 'range', value: 150, max: 200 })"],
+    ['h() of a text field', "h('input', { type: 'text', value: 150, max: 200 })"],
   ])('%s', (_name, jsx) => {
     expect(installs(jsx)).toBe(0)
   })

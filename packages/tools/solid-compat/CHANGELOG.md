@@ -1,5 +1,62 @@
 # @pyreon/solid-compat
 
+## 0.61.1
+
+### Patch Changes
+
+- [#5709](https://github.com/pyreon/pyreon/pull/5709) [`ce39c3c`](https://github.com/pyreon/pyreon/commit/ce39c3cc00231f1ffefc9df5fc9ffd26d76bff3b) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A list or an object of a store goes on with its key when you hand it on as it is, as Solid code does:
+
+  ```tsx
+  <For each={state.items}>{(item) => <li>{item.name}</li>}</For>
+  <Card user={state.user} />
+
+  setState('items', await load()) // the page shows the new rows
+  setState({ user: other }) // and the new user
+  ```
+
+  The same is true for `<Index>`, for a component that reads `props.items` in a function, and behind `mergeProps` and `splitProps`. Two keys that hold the same list stay apart: `setState('a', other)` leaves what shows `state.b` as it is.
+
+  So a list that you hold in your code has the new rows as well. To go back to the old ones, keep a copy: `const before = [...state.items]`. An object at two places, such as a row that is also `state.picked`, has the same values at both, but is not the same object: compare by id.
+
+- Updated dependencies []:
+  - @pyreon/core@0.61.1
+  - @pyreon/reactivity@0.61.1
+
+## 0.61.0
+
+### Patch Changes
+
+- [#5705](https://github.com/pyreon/pyreon/pull/5705) [`d109685`](https://github.com/pyreon/pyreon/commit/d1096858e0522ef90b7e3c980c5350c92113c699) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `setStore` takes values of its own store, as often as you like:
+
+  ```tsx
+  setState('items', [...state.items, item])
+  setState(
+    'items',
+    state.items.map((it) => (it.id === id ? { ...it, done: true } : it)),
+  )
+  setState('selected', state.items[0])
+  ```
+
+  A list made like this ended in a `RangeError`, or in a loop without an end, when it was read or changed again. The same steps on `solid-js` 1.9.21 now leave the same state.
+
+  What you may also notice:
+
+  - `<For>` over a store makes only the row of a changed item again. It made all of them again after every change.
+  - Getters in a store are followed, a `Date`, a `Map` or a class instance stays what it is, and a key may have a dot in it.
+  - Paths take ranges, `{ from, to, by }`, and lists of keys.
+  - `setStore('key', undefined)` takes the key away, as in Solid.
+  - `Object.getOwnPropertyDescriptor(state, 'key')` gives a getter, as in Solid.
+  - An object that left the store keeps its keys and values for the code that holds it, as in Solid.
+
+  One difference to Solid stays: an object that changed is a new one, so `state.items.indexOf(row)` finds only a row that has not changed. The docs say [what that means for your code](https://pyreon.dev/docs/solid-compat#a-changed-object-is-a-new-one).
+
+  Upgrade: manual — search for `in state` and `Object.keys(state)` where you set a key to `undefined`: the key is gone now. Everything else stays as it is.
+
+- Updated dependencies [[`aa82c2c`](https://github.com/pyreon/pyreon/commit/aa82c2cececbb28a598e8cbaf513ad9751c3f0c5), [`2406527`](https://github.com/pyreon/pyreon/commit/24065277b6322ad2885a4a0b830a8bc0cab23215), [`457bc77`](https://github.com/pyreon/pyreon/commit/457bc777a924f45a0151bb758297187f0bbdfc4c), [`cfc1c1d`](https://github.com/pyreon/pyreon/commit/cfc1c1d8896caa55872d00b2aaa2ea8b87456139), [`942fb3e`](https://github.com/pyreon/pyreon/commit/942fb3e3ce1cbc9b1c45866c00f8e4df2c0d2a37), [`aa82c2c`](https://github.com/pyreon/pyreon/commit/aa82c2cececbb28a598e8cbaf513ad9751c3f0c5), [`fd8650f`](https://github.com/pyreon/pyreon/commit/fd8650f36e8d20c47d9656149524dc677e93189e), [`4379121`](https://github.com/pyreon/pyreon/commit/437912157debdc191edbbd14a90875f7ee07e2cd), [`e0287d3`](https://github.com/pyreon/pyreon/commit/e0287d3af44dbaa356f666fb6778f58fc2774afd), [`97cadf3`](https://github.com/pyreon/pyreon/commit/97cadf333894d226d5cb6a5735300d0761f5dc05), [`546c830`](https://github.com/pyreon/pyreon/commit/546c83026f27de4d95f205b2dc6e7d026134fb17), [`e2f7f8f`](https://github.com/pyreon/pyreon/commit/e2f7f8f940ae0f6692cabee054b4a4ecf9c477cb), [`1368482`](https://github.com/pyreon/pyreon/commit/13684823928a59ac1bba09e6bca6ae8e4659bfe5), [`b0dc728`](https://github.com/pyreon/pyreon/commit/b0dc728663d6f053527adef6cb18734bcd5418a6), [`45cd6e5`](https://github.com/pyreon/pyreon/commit/45cd6e50a4fb430c37e4428260a70d52dda577a3), [`4b84b79`](https://github.com/pyreon/pyreon/commit/4b84b7988bfe4ca365d9e00fd95961516f2b8f0f), [`21fbdbd`](https://github.com/pyreon/pyreon/commit/21fbdbde11f35f2156534afc7d5b72e372b77a02), [`26132a3`](https://github.com/pyreon/pyreon/commit/26132a3261aca8600cbdf20622c7ebbf7c1e6ed1), [`410133b`](https://github.com/pyreon/pyreon/commit/410133b0be6a7257647f6cbe2f6894fa7cc2d080)]:
+  - @pyreon/runtime-dom@0.61.0
+  - @pyreon/core@0.61.0
+  - @pyreon/reactivity@0.61.0
+
 ## 0.60.1
 
 ### Patch Changes

@@ -1,5 +1,5 @@
 import { getCurrentScope, onScopeDispose, type Signal, wrapSignal } from '@pyreon/reactivity'
-import { _forUser, _holds, _ownRequestSource } from '@pyreon/reactivity/internal'
+import { _browserSignal, _forUser, _holds, _ownRequestSource } from '@pyreon/reactivity/internal'
 import type { StorageOptions, StorageSignal } from './types'
 
 // ─── Signal Registry ─────────────────────────────────────────────────────────
@@ -181,7 +181,8 @@ function refuseFormerNames(options: object): void {
  *
  * `wrapSignal` delegates reads (incl. `.direct` + `_v` for the compiler's
  * `_bindText` fast path) to the shared base `sig` and routes writes through
- * the backend; `.update` defaults to `set(fn(peek()))`.
+ * the backend; `.update` defaults to `set(fn(peek()))`. `_browserSignal` keeps a
+ * page of the server free of a hydration mismatch.
  *
  * After its user signed out a signal of a component or a store writes nowhere:
  * the answer it stores came too late. The next `useX(key)` makes a new one.
@@ -197,7 +198,9 @@ export function addSignal<T>(
   if (options) refuseFormerNames(options)
   const userLeft = _forUser()
   const isClosed = (quiet?: true): boolean => !entry.forPage && options?.perUser !== false && userLeft(quiet)
-  const signal = wrapSignal(sig, {
+  // Only this browser has these two. A page of the server shows the default, and that is no mistake of the app.
+  const shared = backend === 'local' || backend === 'session' ? _browserSignal(sig, defaultValue) : sig
+  const signal = wrapSignal(shared, {
     set: (value: T) => {
       if (isClosed()) return
       sig.set(value)

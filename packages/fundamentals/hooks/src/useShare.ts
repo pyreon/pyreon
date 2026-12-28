@@ -14,6 +14,7 @@
 // Web Share API is absent on desktop Safari / older browsers — native
 // always returns true).
 
+import { browserOnly } from './browser-only'
 import { warnIfInsecureContext } from './secure-context'
 
 export interface UseShareResult {
@@ -52,7 +53,6 @@ export function useShare(): UseShareResult {
     text: (text) => webShare({ text }),
     url: (url) => webShare({ url }),
     textUrl: (text, url) => webShare({ text, url }),
-    canShare: () =>
-      typeof navigator !== 'undefined' && typeof navigator.share === 'function',
+    canShare: browserOnly(() => typeof navigator !== 'undefined' && typeof navigator.share === 'function'),
   }
 }

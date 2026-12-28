@@ -3,8 +3,8 @@ import { createContext, nativeCompat, onMount, onUnmount, provide, useContext } 
 import { _showsChildren } from '@pyreon/core/internal'
 import { isClient } from '@pyreon/reactivity'
 import { _bound } from '@pyreon/reactivity/internal'
-import type { MutationCache, QueryCache, QueryClient } from '@tanstack/query-core'
-import { _endHook, _holdClient, _hookClient, _requestClient } from './client'
+import type { MutationCache, QueryCache } from '@tanstack/query-core'
+import { _endHook, _holdClient, _hookClient, _requestClient, type QueryClient } from './client'
 import { _mountClient } from './mounted-clients'
 
 export interface QueryClientProviderProps extends Props {

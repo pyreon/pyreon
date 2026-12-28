@@ -2,14 +2,14 @@
 import type { VNodeChild } from '@pyreon/core'
 import { batch, runUntracked } from '@pyreon/reactivity'
 import type { KeepingEffect } from '@pyreon/reactivity/internal'
-import { _effectOwned, _frameReads, _of, _ownEnd, _rdDropBinding, _rdLabelBinding, _rdLabelDirect } from '@pyreon/reactivity/internal'
-import { _at, _call, _inParent } from './child-ns'
+import { _b, _effectOwned, _frameReads, _of, _ownEnd, _rdDropBinding, _rdLabelBinding, _rdLabelDirect } from '@pyreon/reactivity/internal'
+import { _at, _call } from './child-ns'
 import { mountOwned } from './mount'
+import { runMount } from './on-mount'
 import { _detachAsUnit } from './nodes'
-import { _slotHydrator, type SlotHydrator } from './parked-text'
+import { _hydration, type SlotHydrator } from './hydration-seam'
 import { contentEnd } from './portal-targets'
-import { isMidSlotText } from './slot-brands'
-import { _tpl, serverSlot } from './template'
+import { _tpl } from './template'
 
 // Dev-time counter sink — see packages/internals/perf-harness for contract.
 const _countSink = globalThis as { __pyreon_count__?: (name: string, n?: number) => void }
@@ -131,29 +131,22 @@ export function _cond(
   // to the ARM, not to the run that built it: the next run may keep the arm.
   // `null`: the slot was unmounted, perhaps by user code in the middle of a run.
   let e: KeepingEffect | null | undefined
-  // HYDRATION: an adopted slot (`serverSlot`) is adopted by the boundary's
+  // HYDRATION: an adopted slot (`_hydration.open`) is adopted by the boundary's
   // FIRST run, after that run has read the test: the boundary subscribes before
   // any binding of the adopted branch, so on a flip it tears the branch down
   // before those bindings see the new value, as on a client mount.
   let adopt = false
-  let open: Comment | null | undefined
-  if (_slotHydrator !== null) {
-    open = serverSlot(placeholder, sole)
-    // A MID slot whose server text the verifier collapsed to its text node
-    // (`MID_SLOT_TEXT`): `_mountSlot` mounts before it and removes it; here
-    // the text is swapped for the anchor and the arm mounts fresh below.
-    const midText = open === undefined && isMidSlotText(placeholder)
-    if (open !== undefined || midText) {
+  let open: Comment | Text | null | undefined
+  if (_hydration.slot !== null) {
+    open = _hydration.open(placeholder, sole)
+    if (open !== undefined) {
       const anchor = document.createComment('')
-      if (midText) parent.replaceChild(anchor, placeholder)
-      else {
-        adopt = true
-        // The anchor goes BEFORE the range; a sole slot's goes after it once
-        // the adopting walk is done (the walk owns the parent's whole child
-        // list). Nothing mounts before that: a write during the walk is
-        // delivered after the step (BATCH CONTRACT).
-        if (open) parent.insertBefore(anchor, open)
-      }
+      adopt = true
+      // The anchor goes BEFORE the range; a sole slot's goes after it once
+      // the adopting walk is done (the walk owns the parent's whole child
+      // list). Nothing mounts before that: a write during the walk is
+      // delivered after the step (BATCH CONTRACT).
+      if (open) parent.insertBefore(anchor, open)
       placeholder = anchor
     }
   }
@@ -168,6 +161,7 @@ export function _cond(
   // per-instance closures are what a `_cond` retains for the row's lifetime.
   // oxlint-disable-next-line complexity -- one state machine for mount and hydration; a split would add a closure to each condition
   const update = (): void => {
+    const reads = _b.u
     const v = direct ? test._v : test.call(receiver)
     // Dev: a test that tracked nothing on its first run can never re-run, so
     // its graph node is dropped instead of labelled (the dead-binding rule).
@@ -192,31 +186,40 @@ export function _cond(
       if ((e as KeepingEffect | null) === null) return
       key = COND_UNSET
     }
-    // Otherwise a throw while BUILDING leaves the key and the current arm as they
-    // are, so the next run retries (as `_mountSlot` does).
-    const value: VNodeChild =
-      typeof br === 'string' ? (_tpl(br, NULL_BIND) as unknown as VNodeChild) : br === 0 ? falsyText(v) : br && _call(into, br)
-    // Cleared first: an `onUnmount` that unmounts the page must not end it twice.
-    const old = cl
-    cl = null
-    // No arm is on the page from here until the new one is whole. If that one
-    // throws, the next run builds again, also for the answer the slot had before.
-    key = COND_UNSET
-    if (old) runUntracked(old)
-    // OBTAIN the arm: adopt the server nodes (the first hydrated run: the
-    // value goes to the slot hydrator as an accessor that reads NOTHING, so
-    // adoption and divergence reports are exactly `_mountSlot`'s, #4582 in
-    // production too) or mount it through `mountOwned`, whose cleanup
-    // disposes and removes what it mounted.
-    if (adopt) {
-      adopt = false
-      // (The slot hydrator mounts untracked itself: no wrapper here.)
-      cl = (_slotHydrator as SlotHydrator)((() => value) as unknown as VNodeChild, parent, open as Comment | null)
-      if (!open) parent.insertBefore(placeholder, contentEnd(parent))
-    } else cl = _inParent(into, runUntracked, () => mountOwned(value, placeholder.parentNode as Node, placeholder))
-    key = k
-    // Unmounted while the arm was built or mounted: nobody else will end it.
-    if (e === null && cl) runUntracked(cl)
+    // One operation: a component in a template arm is made while the arm is built, and its hooks wait until that is mounted.
+    // The arm is built in this run's frame, which owns what a ref in it registers, and mounted without one.
+    runMount(placeholder, _call, into, () => {
+      // Otherwise a throw while BUILDING leaves the key and the current arm as they
+      // are, so the next run retries (as `_mountSlot` does).
+      const value: VNodeChild =
+        typeof br === 'string' ? (_tpl(br, NULL_BIND) as unknown as VNodeChild) : br === 0 ? falsyText(v) : br && br()
+      // Cleared first: an `onUnmount` that unmounts the page must not end it twice.
+      const old = cl
+      cl = null
+      // No arm is on the page from here until the new one is whole. If that one
+      // throws, the next run builds again, also for the answer the slot had before.
+      key = COND_UNSET
+      if (old) runUntracked(old)
+      // OBTAIN the arm: adopt the server nodes (the first hydrated run: the
+      // value goes to the slot hydrator as an accessor that reads NOTHING, so
+      // adoption and divergence reports are exactly `_mountSlot`'s, #4582 in
+      // production too) or mount it through `mountOwned`, whose cleanup
+      // disposes and removes what it mounted.
+      if (adopt) {
+        adopt = false
+        // (The slot hydrator mounts untracked itself: no wrapper here.)
+        cl = (_hydration.slot as SlotHydrator)((() => {
+          // What the test read counts as read here (see `primeAccessor`).
+          _b.u += _b.u - reads
+
+          return value
+        }) as unknown as VNodeChild, parent, open as Comment | Text | null)
+        if (!open) parent.insertBefore(placeholder, contentEnd(parent))
+      } else cl = runUntracked(() => mountOwned(value, placeholder.parentNode as Node, placeholder))
+      key = k
+      // Unmounted while the arm was built or mounted: nobody else will end it.
+      if (e === null && cl) runUntracked(cl)
+    })
   }
   if (direct) {
     // Subscribe BEFORE the first run builds the branch (see ORDER above). The

@@ -355,7 +355,7 @@ export const pptxRenderer: DocumentRenderer = {
       PptxGenJS = await import('pptxgenjs')
     } catch {
       throw new Error(
-        '[@pyreon/document] PPTX renderer requires "pptxgenjs" package. Install it: bun add pptxgenjs',
+        '[@pyreon/document] PPTX renderer requires "pptxgenjs" package. Install it: bun add pptxgenjs (or npm/pnpm/yarn)',
       )
     }
     // pptxgenjs always ships a `.default` ESM interop export, so the

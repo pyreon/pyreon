@@ -66,12 +66,12 @@ describe('--json is a machine surface', () => {
       ok: boolean
       target: string
       write: boolean
-      changes: { name: string; from: string; to: string }[]
+      changes: { name: string; from: string; to: string; file: string }[]
     }
     expect(out.ok).toBe(true)
     expect(out.target).toBe('0.37.0')
     expect(out.write, 'a dry run must report write:false').toBe(false)
-    expect(out.changes).toEqual([{ name: '@pyreon/core', from: '^0.30.0', to: '^0.37.0' }])
+    expect(out.changes).toEqual([{ name: '@pyreon/core', from: '^0.30.0', to: '^0.37.0', file: 'package.json' }])
   })
 
   it('--json --write ACTUALLY writes the file', () => {
@@ -212,6 +212,14 @@ describe('what upgrade must never rewrite', () => {
     writePkg(LAGGING)
     upgrade({ cwd, write: true, exact: true })
     expect((readPkg().dependencies as Record<string, string>)['@pyreon/core']).toBe('0.37.0')
+  })
+
+  it('a pinned project stays pinned, and the command to copy is the one that does it', () => {
+    writePkg({ dependencies: { '@pyreon/core': '0.35.0', '@pyreon/router': '~0.35.0' } })
+    upgrade({ cwd, to: '0.37.0' })
+    expect(logs.join('\n')).toContain('upgrade --to 0.37.0 --write')
+    upgrade({ cwd, to: '0.37.0', write: true })
+    expect(readPkg().dependencies).toEqual({ '@pyreon/core': '0.37.0', '@pyreon/router': '~0.37.0' })
   })
 
   it('a missing package.json is a clean failure, not a crash', () => {

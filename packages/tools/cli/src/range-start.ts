@@ -1,5 +1,5 @@
 /** What a declared range says about the version a project is on. */
-import { compareReleases, compareVersions } from './version-order'
+import { compareReleases, compareVersions } from '@pyreon/version-order'
 
 /** One version in a range, with the parts it leaves out: `0.59`, `0.59.x`, `*`. */
 const PART = String.raw`(?:\d+|[xX*])`

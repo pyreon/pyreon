@@ -12,6 +12,7 @@ export { connectViaBroadcastChannel, connectYDocs } from './crdt/yjs-transport'
 export {
   type WebSocketTransport,
   type WebSocketTransportOptions,
+  type WebSocketTransportUrl,
   connectViaWebSocket,
 } from './crdt/yjs-ws-transport'
 export { type YjsPersistence, persistViaIndexedDB } from './crdt/yjs-persistence'

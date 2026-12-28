@@ -142,7 +142,7 @@ const httpError = (res: Response, cause?: unknown): Error =>
  */
 function refuseShownData(host: ServerDataHost, href: string, status: number): ServerDataOutcome {
   const { router } = host
-  if (host.mode === 'history' && router._loadingSignal.peek() === 0 && reloadOnce(host.shownPath())) return { action: 'cancel' }
+  if (host.mode === 'history' && router._busy() === 0 && reloadOnce(host.shownPath())) return { action: 'cancel' }
   const error = new Error(
     `[Pyreon Router] revalidate() of "${href}": the server answered HTTP ${status} without the route's data (its guards or middleware refused it, or a page answered instead), so the data on screen is no longer shown.`,
   )
@@ -366,16 +366,18 @@ function applyData(host: ServerDataHost, request: ServerDataRequest, payload: Da
   const { records, to } = request
   releaseDocumentLoad(beltKey(host))
   if (request.revalidate) clearRefusal(host.router)
-  if (payload.notFound === true) {
-    to._loaderNotFound = true
-    return
-  }
-  const data = payload.data ?? {}
+  if (payload.notFound === true) to._loaderNotFound = true
+  const data = payload.notFound === true ? {} : payload.data
+  // Not the endpoint's answer (a proxy, a maintenance page): the page on screen keeps what it has.
+  if (!data && request.revalidate) return
   for (let i = 0; i < to.matched.length; i++) {
     const r = to.matched[i]
     // Only the records this navigation flagged as remote get applied;
     // isomorphic loaders in the chain ran locally.
-    if (r && records.includes(r) && String(i) in data) setLoaderData(host.router, r, to, data[String(i)])
+    if (!r || !records.includes(r)) continue
+    // JSON leaves out what a loader did not return: it has loaded, too.
+    setLoaderData(host.router, r, to, data?.[String(i)])
+    if (!data) host.router._loaderData.delete(r)
   }
 }
 

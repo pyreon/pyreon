@@ -1,10 +1,10 @@
 import type { ComponentFn } from '@pyreon/core'
 import { h, isServer } from '@pyreon/core'
 import { _appComponent } from '@pyreon/core/internal'
-import type { RouteRecord, Router } from '@pyreon/router'
+import type { RouteRecord } from '@pyreon/router'
 import { _resetState } from '@pyreon/reactivity/internal'
 import { hydrateLoaderData, lazyGuardNotFoundPages, RouterProvider } from '@pyreon/router'
-import { _hydrateStored, _lifeOf, _otherQuery } from '@pyreon/router/internal'
+import { _beforeHydration, _hydrateStored, _otherQuery } from '@pyreon/router/internal'
 import { hydrateRoot, mount } from '@pyreon/runtime-dom'
 import { type CreateAppOptions, createApp } from './app'
 import { type IslandsOnlyOptions, isIslandsOnlyPage, startIslandsOnlyPage } from './client-marker'
@@ -56,10 +56,6 @@ declare const __ZERO_SESSION__: boolean | undefined
 // Build-time flag from `client-flags-plugin.ts`: `false` in an app that signs
 // nobody out. Checked inline, like the ones above.
 declare const __ZERO_USERS__: boolean | undefined
-
-/** Whether a reset came since: never in an app that signs nobody out. */
-const lifeOf = (router: Router): (() => boolean) =>
-  typeof __ZERO_USERS__ === 'undefined' || __ZERO_USERS__ ? _lifeOf(router) : () => true
 
 /** The markup in the document is of somebody who has signed out. */
 const isMarkupStale = (): boolean => (typeof __ZERO_USERS__ === 'undefined' || __ZERO_USERS__) && _resetState().stale === true
@@ -123,17 +119,13 @@ function guardDocumentLoads(router: { beforeEach: (g: ReturnType<typeof islandsO
  *
  * - **SPA cold start (no SSR content)**: no `__PYREON_LOADER_DATA__` was
  *   embedded, so we call `router.replace(currentPath)` after mount to
- *   trigger the loader pipeline for the initial route. The first render
- *   shows whatever the component displays while its `useLoaderData()`
- *   accessor reads `undefined` (typically a loading state or fallback); once
- *   loaders resolve, the accessor's readers update with the data. This matches
- *   standard SPA loading behavior.
+ *   trigger the loader pipeline for the initial route. Until its loaders
+ *   have answered, the route shows its `pendingComponent`, or nothing when it
+ *   has none; its layouts show at once.
  *
- * Without this wiring, direct URL navigation to a loader-backed route
- * (e.g. `/posts/3`) showed the "Post not found" fallback indefinitely
- * because the loader data stayed `undefined` forever. The router
- * only ran loaders on in-app navigation (push/replace), not on initial
- * mount.
+ * - **SSR content without its data** (the inline script was blocked or dropped
+ *   on the way): the markup stays on screen while the router loads the data,
+ *   and is hydrated then (`_beforeHydration`).
  *
  * @example
  * import { routes } from "virtual:zero/routes"
@@ -211,8 +203,6 @@ function start(options: StartClientOptions): () => void {
   })
 
   guardDocumentLoads(router, base ?? '')
-  // `resetScope` while the route's code loads: it shows the page again itself.
-  const isAlive = lifeOf(router)
 
   // ── Loader data hydration (SSR path) ───────────────────────────────────────
   // If the server embedded loader data, hydrate it BEFORE mounting so the
@@ -229,7 +219,7 @@ function start(options: StartClientOptions): () => void {
   // shows that query).
   const stated = typeof __ZERO_HYDRATE__ === 'undefined' || __ZERO_HYDRATE__ ? _otherQuery() : null
   /** The router has the data of the address: nothing is left to load. */
-  let isLoaded = hasSSRLoaderData && stated === null
+  const isLoaded = hasSSRLoaderData && stated === null
   if (isLoaded) {
     // `router` is the public Router<> type; hydrateLoaderData uses the
     // internal RouterInstance shape. The cast is safe because they're
@@ -254,8 +244,8 @@ function start(options: StartClientOptions): () => void {
     (n) => n.nodeType === 1 || (n.nodeType === 3 && n.textContent!.trim().length > 0),
   )
 
-  // The base-stripped pathname + search the router considers current. Shared by
-  // the route pre-resolution below AND the SPA cold-start loader run.
+  // The base-stripped pathname + search the router considers current,
+  // for the SPA cold-start loader run.
   //
   // PATH + query string + hash — `router.currentRoute().path` is JUST the
   // pathname (search/hash stripped by `resolveRoute`). Passing only the
@@ -276,28 +266,22 @@ function start(options: StartClientOptions): () => void {
   const currentPath = (router as unknown as { _currentPath: () => string })._currentPath()
 
   // ── Loader run (SPA cold-start path) ───────────────────────────────────────
-  // If we had no SSR loader data AND no SSR content, this is a true SPA cold
-  // start. Trigger the router's loader pipeline for the current route via
-  // `replace()` with the same path — doesn't change the URL, just kicks off the
-  // loader batch. Guards, middleware, and redirects run too, which matches what
-  // any other route navigation would do.
+  // Without the server's markup this is a true SPA cold start. Trigger the
+  // router's pipeline for the current route via `replace()` with the same path
+  // — doesn't change the URL, just kicks off the loader batch. Guards,
+  // middleware, and redirects run too, which matches what any other route
+  // navigation would do, and the server is asked for its middleware.
   //
-  // If we DID have SSR content but NO loader data — that's an unusual case (SSR
-  // disabled for this route but loader defined). Run loaders anyway so the
-  // client catches up.
+  // A page that hydrates needs none of it: the server's middleware ran for its
+  // HTML, and the router has loaded what the HTML came without.
   //
-  // Runs immediately AFTER the mount/hydrate, exactly as before — it is invoked
-  // from `hydrateOrMount` so that ordering survives the pre-resolution await.
-  //
-  // The router treats this replay as the FIRST navigation of the document: on
-  // an SPA cold start it supersedes the router's own initial pipeline, and a
-  // failure before anything is on screen gets the initial navigation's
-  // handling (error state, one report, a stale chunk reloads once). After the
-  // initial navigation already failed (the hydration path ran it through
-  // `preloadComponents`), the router cancels the replay without a second
-  // attempt.
-  const runInitialLoadersIfNeeded = (): void => {
-    if (isLoaded || !isAlive()) return
+  // The router treats this replay as the FIRST navigation of the document: it
+  // supersedes the router's own initial pipeline, and a failure before
+  // anything is on screen gets the initial navigation's handling (error state,
+  // one report, a stale chunk reloads once). After the initial navigation
+  // already failed (`_beforeHydration` ran it), the router cancels the replay
+  // without a second attempt.
+  const runInitialLoaders = (): void => {
     // The path has no fragment, and `replace` writes what it is given. It is
     // the page that is open already: with a fragment it would scroll to the top.
     router.replace(currentPath + window.location.hash, { scroll: false }).catch((err: unknown) => {
@@ -316,11 +300,12 @@ function start(options: StartClientOptions): () => void {
   let disposed = false
   let innerCleanup: (() => void) | null = null
 
-  const hydrateOrMount = (): void => {
+  // `isSamePage`: see `_beforeHydration`. When it is not, the navigation or the reset loads what is shown.
+  const hydrateOrMount = (isSamePage: boolean): void => {
     // `startClient`'s returned cleanup may be called before pre-resolution
     // settles; do not mount into a container the caller has abandoned.
     if (disposed) return
-    if (hasPageMarkup() && (typeof __ZERO_HYDRATE__ === 'undefined' || __ZERO_HYDRATE__)) {
+    if (isSamePage && hasPageMarkup() && (typeof __ZERO_HYDRATE__ === 'undefined' || __ZERO_HYDRATE__)) {
       const hydrate = (): (() => void) => hydrateRoot(container, vnode)
       // A stored page is hydrated at the query it was rendered with; `null`
       // when the address names another page than the one that is stored. A build
@@ -330,7 +315,6 @@ function start(options: StartClientOptions): () => void {
       if (stated === null) innerCleanup = hydrate()
       else if (typeof __ZERO_STORED_PAGES__ === 'undefined' || __ZERO_STORED_PAGES__) {
         innerCleanup = _hydrateStored(router as never, stated, ssrLoaderData, hydrate)
-        isLoaded = hasSSRLoaderData && innerCleanup !== null
       } else if (process.env.NODE_ENV !== 'production') {
         // oxlint-disable-next-line no-console
         console.warn(
@@ -343,8 +327,10 @@ function start(options: StartClientOptions): () => void {
     // `mount` empties the container first: what is there is not this page's (the
     // 404 page of a static host, the stale shell of an app built
     // SPA-everywhere, a proxy's error page, the page before a reset).
-    innerCleanup ??= mount(vnode, container)
-    runInitialLoadersIfNeeded()
+    if (innerCleanup === null) {
+      innerCleanup = mount(vnode, container)
+      if (isSamePage && !isLoaded) runInitialLoaders()
+    }
 
     // ── Hydration barrier ────────────────────────────────────────────────────
     // Announce that the client has taken ownership of `container`, so a caller
@@ -382,8 +368,8 @@ function start(options: StartClientOptions): () => void {
     // listeners attached by non-Pyreon code) survives, and the client skips DOM
     // construction the server already paid for.
     //
-    // Components only (`preloadComponents` never runs loaders): loader data
-    // was already seeded from `__PYREON_LOADER_DATA__` above.
+    // The page's data came in `__PYREON_LOADER_DATA__`, seeded above; a loader
+    // whose data did not come along runs now, once the guards have decided.
     //
     // Cost: the route chunks are emitted with `<link rel="modulepreload">` by
     // the SSG/SSR build, so this normally resolves from cache. While it does,
@@ -391,43 +377,19 @@ function start(options: StartClientOptions): () => void {
     // previous behaviour, which blanked the route immediately on hydrate and
     // refilled it only once the chunk landed.
     //
-    // A rejection must NOT leave the app dead: fall through and hydrate anyway,
-    // which reproduces exactly the pre-change behaviour for that route.
-    //
-    // An ABSENT `preloadComponents` is the stronger version of that same case and was
-    // unhandled: calling it would throw synchronously out of `startClient`, so
-    // the app never mounts at all — strictly worse than the rejection this
-    // block already defends against. Guarded the way `_currentPath` is guarded
-    // a few lines above, for the same reason: the router is reached through a
-    // structural type here, so its shape is an assumption rather than a
-    // guarantee.
-    const preloadComponents = (router as unknown as { preloadComponents?: typeof router.preloadComponents })
-      .preloadComponents
-    if (typeof preloadComponents !== 'function') {
-      hydrateOrMount()
-    } else {
-      preloadComponents
-        .call(router, currentPath)
-        .then(hydrateOrMount, (err) => {
-          // @ts-ignore — `import.meta.env.DEV` is provided by Vite/Rolldown at build time
-          if (import.meta.env?.DEV === true) {
-            // oxlint-disable-next-line no-console
-            console.warn(
-              '[Pyreon] Route pre-resolution failed; hydrating anyway:',
-              currentPath,
-              err,
-            )
-          }
-          hydrateOrMount()
-        })
-    }
+    // A failure must NOT leave the app dead: it hydrates anyway, and the
+    // router shows what failed.
+    const isHydrated = typeof __ZERO_HYDRATE__ === 'undefined' || __ZERO_HYDRATE__
+    void _beforeHydration(router as never, !isHydrated || stated !== null).then(hydrateOrMount)
   } else {
-    hydrateOrMount()
+    hydrateOrMount(true)
   }
 
   const cleanup = (): void => {
     disposed = true
-    innerCleanup?.()
+    // Stopped before anything is mounted: what is loading ends, too.
+    if (innerCleanup) innerCleanup()
+    else router.destroy()
   }
 
   return cleanup

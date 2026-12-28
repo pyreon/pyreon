@@ -42,8 +42,8 @@ export interface DevServerHandle {
 
 const NO_VITE =
   '[Pyreon] loom dev needs Vite, which is not installed in this project.\n' +
-  '  Install it as a dev dependency:\n\n' +
-  '    bun add -d vite @pyreon/vite-plugin\n\n' +
+  '  Install it as a dev dependency (with Bun here; npm, pnpm and yarn work too):\n\n' +
+  '    bun add -D vite @pyreon/vite-plugin\n\n' +
   '  `loom scan` does not need Vite and keeps working without it.'
 
 const ENTRY_ID = 'virtual:loom/entry'

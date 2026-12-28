@@ -97,7 +97,7 @@ The batched `bun run --filter=… build` exit code is one boolean for N packages
 ### Release-script branches that only run under Actions must still be exercised
 
 - A variable referenced outside its loop in a `GITHUB_STEP_SUMMARY` block typechecks as DOM `window.name` and throws only in CI.
-  - `scripts/heal-release-chain.ts` must read `failed`/`blocked` from `publish-result.json`; an incomplete publish refuses the GitHub Release (with a `::error::` naming packages) but still tags and dispatches native builds. Its registry retry must catch thrown fetches (DNS, ECONNRESET), not only bad statuses.
+  - `scripts/heal-release-chain.ts` must read `failed`/`blocked` from `publish-result.json`; an incomplete publish refuses the GitHub Release (with a `::error::` naming packages). Its registry retry must catch thrown fetches (DNS, ECONNRESET), not only bad statuses.
   - A successful npm publish can still be processing: npm recorded native-cli@0.52.0 about 156s after acceptance, but the gate checked after 11s. `check-published-state --wait-for-publish` gives only the current receipt's successfully submitted packages up to 15m to become visible, then runs the full gate. Bound requests and the outer wait; keep daily/resume-detection checks immediate and preserve real missing/lagging failures.
   - `scripts/cap-changeset-bumps.ts` caps `major` in the frontmatter only (`capChangesetText`); matching the whole file rewrites prose like `Impact: major` in the published changelog.
   - `git diff --name-only` quotes non-ASCII paths. Use the NUL-delimited reader `scripts/changed-files.ts` (`-z`).
@@ -113,6 +113,12 @@ A job killed by `timeout-minutes` reports `cancelled`. Use `result !== 'success'
 ### A `fail-fast: false` publish matrix needs a per-item check
 
 `check-published-state --native` reads the sentinel set from `@pyreon/compiler`'s `optionalDependencies` (all platform binaries), because one lagging target silently falls back to the slow JS transform. `release-native.yml` uses `cancel-in-progress: false`, and its publish job checks out the same ref as the build.
+
+---
+
+### A package published before the exact-version `optionalDependencies` it names
+
+An install in between resolves without them and writes that into the lockfile. npm records entries without a version, and every later `npm ci`, `npm install` and `npm update <pkg>` stops with `Invalid Version`; Bun and pnpm install, but never add the missing packages. A later version of the parent repairs it, waiting does not. Publish the platform packages first and check that npm can INSTALL them (version listed, file there), not that it accepted them: `scripts/platform-packages.ts`, `scripts/release.ts`, `release-order.test.ts`.
 
 ---
 

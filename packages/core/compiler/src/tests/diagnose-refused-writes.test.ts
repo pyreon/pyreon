@@ -12,6 +12,12 @@ describe('diagnose: a write the renderer refuses', () => {
     expect(d?.fix).toContain('textContent')
   })
 
+  it.each(['first name', '2024', ''])('a name the browser refuses (%j) points at a data-* name', (name) => {
+    const d = diagnoseError(`[Pyreon] Left out the attribute "${name}": the browser refuses this name.`)
+    expect(d?.cause).toContain(`refuses \`${name}\` as the name`)
+    expect(d?.fix).toContain('data-*')
+  })
+
   it('a handler name points at the camelCase prop', () => {
     expect(diagnoseError('[Pyreon] Refused to write event-handler attribute "onclick" (string).')?.fix).toContain('onClick')
   })

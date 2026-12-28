@@ -36,6 +36,15 @@ export type PortalWrapper = (children: VNodeChild, target: PortalTarget) => VNod
  */
 export const PortalWrapperContext = /* @__PURE__ */ createContext<PortalWrapper | null>(null)
 
+/** Told about a portal that opens: the comments around its content. Returns what to call when it closes. */
+export type PortalListener = (start: Comment, end: Comment) => () => void
+
+/**
+ * Who asks which portals its component tree opens. The content lies elsewhere in the page, so the DOM does not say whose it is.
+ * A listener tells the one it found, so everybody further up hears of the portal too.
+ */
+export const PortalListenerContext = /* @__PURE__ */ createContext<PortalListener | null>(null)
+
 type MountRoot = (child: VNodeChild, parent: Node, anchor: Node | null) => CleanupFn
 
 /** What `runtime-dom` asks about live Portals while it hydrates. Empty until a Portal has mounted. */
@@ -117,6 +126,7 @@ function mountPortal(props: PortalVNodeProps, mountRoot: MountRoot, delegate: (r
   target.appendChild(portalEnd)
   opened(target, portalStart)
   host.end = firstPortal
+  const closing = useContext(PortalListenerContext)?.(portalStart, portalEnd)
   let disposePortal: CleanupFn = () => {}
   const end = (): void => {
     disposePortal()
@@ -129,6 +139,7 @@ function mountPortal(props: PortalVNodeProps, mountRoot: MountRoot, delegate: (r
     portalStart.remove()
     portalEnd.remove()
     closed(target, portalStart)
+    closing?.()
   }
   // Before the content too: what a failed build leaves in the target, nobody else removes.
   _ownEnd(mark, end)

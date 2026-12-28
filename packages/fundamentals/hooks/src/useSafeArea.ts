@@ -1,5 +1,5 @@
 import { isClient, signal } from '@pyreon/reactivity'
-import { _lasting } from '@pyreon/reactivity/internal'
+import { _browserSignal, _lasting } from '@pyreon/reactivity/internal'
 import { onHookCleanup } from './lifecycle'
 
 /**
@@ -46,7 +46,7 @@ export function useSafeArea(): () => SafeAreaInsets {
 }
 
 function makeSafeArea(): () => SafeAreaInsets {
-  const insets = signal<SafeAreaInsets>(ZERO)
+  const insets = _browserSignal(signal(ZERO), ZERO)
 
   if (isClient) {
     // A probe element is the only way to read env() from script: the values

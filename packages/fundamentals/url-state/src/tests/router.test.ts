@@ -3,12 +3,12 @@
  * router by itself: the app registers nothing.
  */
 import { h, onMount, onUnmount } from '@pyreon/core'
-import { createRouter, defineSearch, type Router, RouterProvider, RouterView, setActiveRouter, useSearch } from '@pyreon/router'
+import { createRouter, defineSearch, lazySearch, type Router, RouterProvider, RouterView, setActiveRouter, useSearch } from '@pyreon/router'
 import { getCurrentScope, setCurrentScope } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
 import type { UrlStateSignal } from '../index'
-import { useUrlState } from '../index'
+import { defineSearch as defineOwnSearch, useUrlState } from '../index'
 import { searches } from './fixtures/json-searches'
 import { ownScope, settle, tick } from './helpers'
 
@@ -332,7 +332,7 @@ describe('a page that shows its cells (#4814)', () => {
     const counts = { mounts: 0, unmounts: 0 }
     let q!: UrlStateSignal<string>
     let shown!: () => object
-    const search = (raw: Record<string, string>) => ({ q: raw.q ?? '' })
+    const search = defineSearch((raw) => ({ q: raw.q ?? '' }))
     const SearchPage = () => {
       q = useUrlState(search).q
       shown = useSearch<typeof search>()
@@ -343,7 +343,7 @@ describe('a page that shows its cells (#4814)', () => {
     }
     const router = createRouter({
       mode,
-      routes: [{ path: '/search', component: SearchPage, search: defineSearch(search) }],
+      routes: [{ path: '/search', component: SearchPage, search }],
       ...(mode === 'memory' ? { initialEntries: ['/search'] } : {}),
     })
     const el = document.createElement('div')
@@ -369,14 +369,14 @@ it('without a router: a path that starts with two slashes stays a path of this h
 })
 
 it('a cell and the route read the same of an odd address: a repeated, an unnamed, an encoded parameter', () => {
-  const search = (raw: Record<string, string>) => ({ q: raw.q ?? '', all: Object.keys(raw).sort().join() })
-  const router = start({ mode: 'history', url: '/products?q=a%20b&q=c&=x&__proto__=y&flag&%71=d', routes: [{ path: '/products', component: () => null, search: defineSearch(search) }] })
+  const search = defineSearch((raw) => ({ q: raw.q ?? '', all: Object.keys(raw).sort().join() }))
+  const router = start({ mode: 'history', url: '/products?q=a%20b&q=c&=x&__proto__=y&flag&%71=d', routes: [{ path: '/products', component: () => null, search }] })
   const cells = useUrlState(search)
   expect({ q: cells.q(), all: cells.all() }).toEqual(router.currentRoute().search)
   expect(cells.q()).toBe('a b')
 })
 
-it('the `search` of a route written by hand gives the same cells as its schema, typed', async () => {
+it('the `search` of a route written by hand gives its cells, typed', async () => {
   const search = defineSearch((raw: Record<string, string>) => ({ q: raw.q ?? '', page: Number(raw.page ?? 1) }))
   const router = start({ mode: 'history', url: '/products?q=tea&page=3', routes: [{ path: '/products', component: () => null, search }] })
   const { q, page } = useUrlState(search, { resets: 'page' })
@@ -387,7 +387,34 @@ it('the `search` of a route written by hand gives the same cells as its schema, 
   expect(router.currentRoute().search).toEqual({ q: 'cup', page: 1 })
 })
 
-describe.each(Object.entries(searches))('a transform that throws, %s', (_, search) => {
+it('a route takes only what the `defineSearch` of the router made, and says so in development', () => {
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+  const search = defineOwnSearch((raw) => ({ page: Number(raw.page ?? 1) }))
+  // @ts-expect-error -- what `defineSearch` of this package makes has nothing for a route
+  start({ routes: [{ path: '/products', component: () => null, search }] })
+  expect(String(error.mock.calls[0]?.[0])).toContain('Write `search: defineSearch(schema)`, with `defineSearch` from "@pyreon/router"')
+
+  // The one of the router takes it over.
+  const both = defineSearch(search)
+  start({ mode: 'history', url: '/products?page=3', routes: [{ path: '/products', component: () => null, search: both }] })
+  const { page } = useUrlState(both)
+  expectTypeOf(page()).toEqualTypeOf<number>()
+  expect(page()).toBe(3)
+})
+
+it('a search that is loaded with its page gives the cells of that page', async () => {
+  const search = lazySearch(async () => defineSearch((raw: Record<string, string>) => ({ page: Number(raw.page ?? 1) })))
+  const router = start({ mode: 'history', url: '/', routes: [{ path: '/', component: () => null }, { path: '/products', component: () => null, search }] })
+  await router.push('/products?page=3')
+  const { page } = useUrlState(search)
+  expect(page()).toBe(3)
+  page.set(4)
+  await settle()
+  expect(router.currentRoute().search).toEqual({ page: 4 })
+})
+
+describe.each(Object.entries(searches))('a transform that throws, %s', (_, schema) => {
+  const search = defineSearch(schema)
   const loader = vi.fn(({ search: read }: { search: unknown }) => read)
   const open = (path: string) => {
     history.replaceState(null, '', path)
@@ -397,7 +424,7 @@ describe.each(Object.entries(searches))('a transform that throws, %s', (_, searc
       mode: 'history',
       routes: [
         { path: '/', component: () => null },
-        { path: '/list', component: () => null, search: defineSearch(search), loader: loader as never },
+        { path: '/list', component: () => null, search, loader: loader as never },
       ],
     })
   }

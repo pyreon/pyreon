@@ -136,9 +136,9 @@ const CASES: Case[] = [
       `effect(() => { if (gate) log(user['name']) })\n` +
       `export class K { #x = 1; m() { effect(() => { log(this.#x) }) } }\n`,
     assert: ({ code }) => {
-      expect(code).toContain(`user()['name'])`) // hoisted into the prologue
-      // The private-field read is NOT a store path — nothing hoisted for it.
-      expect(code).not.toContain('void (this.#x)')
+      expect(code).toContain(`{ try { user()['name'] } catch {} if`)
+      // The private-field read is not a path of a binding: nothing is hoisted.
+      expect(code).toContain('effect(() => { log(this.#x) })')
     },
   },
 
@@ -196,7 +196,7 @@ const CASES: Case[] = [
     code:
       `${HEADER}let gate = state(false)\nlet b = state(2)\n` +
       `effect(() => { if (gate) { const f = () => 1; const rr = /y/; const hl = [, 2]; log(f, rr, hl, b) } })\n`,
-    assert: ({ code }) => expect(code).toContain('void (b())'),
+    assert: ({ code }) => expect(code).toContain('{ try { b() } catch {} if'),
   },
   {
     name: 'mentionsReactive walks arrays, regexes, non-props members and TS layers',

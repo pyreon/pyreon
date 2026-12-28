@@ -77,8 +77,8 @@ describe('startClient on a stored page', () => {
     const { container, node } = open('/list?page=3#row', '')
     await vi.waitFor(() => expect(container.textContent).toBe('3 - rows of 3'))
 
-    // Page 3 is never shown with the rows of page 1.
-    expect(texts).toEqual([keeps ? '1 - rows of 1' : '3 - undefined', '3 - rows of 3'])
+    // Page 3 is never shown with the rows of page 1, nor without its own.
+    expect(texts).toEqual([...(keeps ? ['1 - rows of 1'] : []), '3 - rows of 3'])
     expect(window.location.hash).toBe('#row')
     // The browser went to it when the page opened.
     expect(window.scrollTo).not.toHaveBeenCalled()

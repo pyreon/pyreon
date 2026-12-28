@@ -533,8 +533,10 @@ const App = () => <main>{view()}</main>`
  * Random pages: guards nested in guards, each making some reads safe that would
  * throw without it. After every write the page must be the one a fresh mount
  * shows, and nothing may be thrown or reported.
+ *
+ * While coverage is measured, one takes 2 s on a laptop and took 24 s on a machine of GitHub's.
  */
-describe('random pages', () => {
+describe('random pages', { timeout: 120_000 }, () => {
   // A guard, and the reads it makes safe.
   const GUARDS: [string, string[]][] = [
     ['cur()', ['cur().n', 'find().n', 'items().find((x) => x.id === id()).n']],

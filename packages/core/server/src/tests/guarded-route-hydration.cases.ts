@@ -55,8 +55,9 @@ export function guardedHydrationSuite(entry: string, start: Start): void {
   /**
    * Land on `url` as the server answered it in `mode`: type into the page's
    * input, focus it, start the client. Records every page shown from then on.
+   * `blob`: the loader data the page came with (`null`: none), instead of the server's.
    */
-  function land(url: string, mode: 'string' | 'stream', blob?: Record<string, unknown>) {
+  function land(url: string, mode: 'string' | 'stream', blob?: Record<string, unknown> | null) {
     const answer: Answer = SERVER[mode][url]!
     window.history.replaceState(null, '', url)
     host.innerHTML = answer.html
@@ -64,7 +65,7 @@ export function guardedHydrationSuite(entry: string, start: Start): void {
     const input = host.querySelector<HTMLInputElement>('input')!
     input.value = 'typed'
     input.focus()
-    const data = blob ?? answer.blob
+    const data = blob === undefined ? answer.blob : blob
     if (data) win.__PYREON_LOADER_DATA__ = data
     const pages: string[] = [shown()]
     observer = new MutationObserver(() => {
@@ -138,6 +139,26 @@ export function guardedHydrationSuite(entry: string, start: Start): void {
         expect(host.querySelector('#loaded p')!.textContent).toBe('from the loader')
         expect(ran).not.toContain('loaded-loader')
       })
+
+      for (const [what, blob] of [
+        ['no data at all', null],
+        ['no entry for the loader', {}],
+      ] as const) {
+        it(`the page came with ${what}: its markup stays until the loader answered, then adopted; one run, after the guard`, async () => {
+          const r = land('/loaded', mode, blob)
+          await wait(15)
+          expect(ran).toEqual(['loaded-guard', 'loaded-loader'])
+          expectPending(r, 'loaded')
+          await wait(80)
+          r.off()
+          expect(r.mismatches).toEqual([])
+          expectServerNodes(r.input)
+          expect(r.pages).toEqual(['loaded'])
+          expect(host.querySelector('#loaded p')!.textContent).toBe('from the loader')
+          expect(ran.filter((e) => !e.includes(':'))).toEqual(['loaded-guard', 'loaded-loader'])
+          expect(lifecycleOf('loaded')).toEqual(['loaded:setup', 'loaded:effect', 'loaded:mount'])
+        })
+      }
 
       it('a lazy route component: adopted', async () => {
         const r = land('/lazy', mode)

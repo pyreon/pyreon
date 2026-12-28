@@ -25,8 +25,11 @@ import { infiniteDecl, infiniteReceiver, recognizeInfiniteQuery } from './infini
 import { containerField, INFINITE_QUERY_TYPE, MUTATION_TYPE, QUERY_CLIENT_TYPE, QUERY_PLUGIN_NAME, QUERY_TYPE, STREAM_TYPE } from './names'
 import { recognizeQuery, recognizeStream, scanQuery } from './recognize'
 import {
+  CLEAR_TYPE,
+  clearExpr,
   INVALIDATE_TYPE,
   invalidateQueriesExpr,
+  recognizeClear,
   recognizeInvalidateQueries,
   recognizeQueryClient,
   recognizeUnloweredClientMethod,
@@ -266,9 +269,10 @@ export const queryPlugin: CompilerPlugin = {
     mutate: recognizeMutateCall,
     mutateAsync: recognizeMutateCall,
     invalidateQueries: recognizeInvalidateQueries,
+    clear: recognizeClear,
     ...Object.fromEntries(UNLOWERED_CLIENT_METHODS.map((m) => [m, recognizeUnloweredClientMethod])),
   },
-  exprs: { [MUTATE_TYPE]: mutateExpr, [MUTATE_ASYNC_TYPE]: mutateAsyncExpr, [INVALIDATE_TYPE]: invalidateQueriesExpr },
+  exprs: { [MUTATE_TYPE]: mutateExpr, [MUTATE_ASYNC_TYPE]: mutateAsyncExpr, [INVALIDATE_TYPE]: invalidateQueriesExpr, [CLEAR_TYPE]: clearExpr },
   destructureCalls: ['useQuery'],
   decls: {
     [QUERY_TYPE]: queryDecl,

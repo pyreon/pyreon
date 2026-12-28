@@ -50,7 +50,7 @@ afterEach(() => {
 // ─────────────────────────────── _routes.json ───────────────────────────────
 
 /** Run the REAL cloudflare SSR build over a temp tree and read back the config. */
-async function buildAndReadRoutes(ssgManifest?: unknown): Promise<{
+async function buildAndReadRoutes(ssgManifest?: unknown, files: string[] = []): Promise<{
   version: number
   include: string[]
   exclude: string[]
@@ -60,6 +60,7 @@ async function buildAndReadRoutes(ssgManifest?: unknown): Promise<{
   const clientOutDir = join(root, 'client')
   mkdirSync(outDir, { recursive: true })
   mkdirSync(clientOutDir, { recursive: true })
+  for (const file of files) writeFileSync(join(clientOutDir, file), '')
   writeFileSync(join(clientOutDir, 'index.html'), '<html></html>')
   const serverEntry = join(root, 'entry-server.js')
   writeFileSync(serverEntry, 'export default {}')
@@ -94,13 +95,23 @@ describe('_routes.json excludes the pages the SSG pass already rendered', () => 
     expect(cfg.include, 'the worker still handles everything else').toEqual(['/*'])
   })
 
-  it('always excludes the static asset prefix and the well-known files', async () => {
-    // These are static regardless of prerendering; invoking a worker for
-    // `robots.txt` is pure waste on every crawl.
-    const cfg = await buildAndReadRoutes()
-    for (const path of ['/favicon.*', '/robots.txt', '/sitemap.xml', '/site.webmanifest']) {
-      expect(cfg.exclude, path).toContain(path)
-    }
+  it('always excludes the static asset prefix, and the well-known files that are there', async () => {
+    // These files are static regardless of prerendering; invoking a worker for
+    // `robots.txt` is pure waste on every crawl. Without the file the worker
+    // has to be asked: the app may answer it.
+    const names = ['favicon.ico', 'robots.txt', 'site.webmanifest', 'sitemap.xml']
+    expect((await buildAndReadRoutes()).exclude).toEqual(['/assets/*'])
+    expect(console.warn).not.toHaveBeenCalled()
+    expect((await buildAndReadRoutes(undefined, names)).exclude).toEqual(['/assets/*', ...names.map((name) => `/${name}`)])
+  })
+
+  it('stays within the 100 rules that Cloudflare accepts, with the well-known files first', async () => {
+    const paths = Array.from({ length: 150 }, (_, i) => `/posts/${i}`)
+    const { include, exclude } = await buildAndReadRoutes({ paths }, ['robots.txt', 'humans.txt'])
+    expect(include.length + exclude.length).toBe(100)
+    expect(exclude.slice(0, 3)).toEqual(['/assets/*', '/robots.txt', '/posts/0'])
+    expect(console.warn).toHaveBeenCalledTimes(1)
+    expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('54 of the 152 prerendered pages and static files'))
   })
 
   it('DROPS an entry that is not an absolute path', async () => {

@@ -68,6 +68,26 @@ export function View() { return <span>{n}</span> }`
     cleanup()
   })
 
+  it('state declared below the function that uses it, in a component and in the module', () => {
+    const src = `'use plain'
+import { state, derived } from '@pyreon/core/plain'
+export function Counter() {
+  const add = () => { count++; total += count }
+  let count = state(0)
+  return <button title={double} onClick={add}>{count}|{total}</button>
+}
+const double = derived(total * 2)
+let total = state(10)`
+    const { exports } = compilePlainModule<{ Counter: unknown }>(src, ['Counter'])
+    const { container, cleanup } = mountComponent(exports.Counter)
+    const btn = container.querySelector('button')!
+    expect([btn.textContent, btn.title]).toEqual(['0|10', '20'])
+    click(btn)
+    click(btn)
+    expect([btn.textContent, btn.title]).toEqual(['2|13', '26'])
+    cleanup()
+  })
+
   it('postfix in expression position yields the OLD value and still updates', () => {
     const src = `'use plain'
 import { state } from '@pyreon/core/plain'

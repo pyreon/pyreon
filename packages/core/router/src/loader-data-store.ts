@@ -1,6 +1,15 @@
 import { _jsxPath } from '@pyreon/core/internal'
 import type { ResolvedRoute, RouteRecord, RouterInstance } from './types'
 
+// What a record's loader came to is told by the two maps, never by the value (#5408):
+//
+//   in `_loaderData`            it loaded, also when it returned nothing
+//   only in `_loaderDataKeys`   it failed
+//   in neither                  it has not answered yet
+
+/** Whether `record` has a loader. */
+export const hasLoader = (record: RouteRecord): boolean => !!(record.loader || record.serverLoader || record.hasServerLoader)
+
 /**
  * Store a loader result together with the loader key it was loaded FOR.
  *

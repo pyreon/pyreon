@@ -51,7 +51,7 @@ export default function HomePage() {
     persister.set(createSyncStoragePersister({ storage: localStorage, throttleTime: 0 }))
     const saved = persistViaIndexedDB(plan, 'plan')
     const tabs = connectViaBroadcastChannel(plan, 'plan')
-    void saved.whenSynced.then(() => fill(mine().user))
+    void saved.whenSynced.then(() => fill(mine().user), () => {}) // Left before it was loaded: nothing to fill.
 
     return () => {
       void saved.dispose()

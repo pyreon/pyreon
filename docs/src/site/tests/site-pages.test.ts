@@ -26,7 +26,7 @@ import {
   firstSentence,
   mergeReleases,
   parseChangelog,
-  parseChangeset,
+  parseChangeset, parseNpmVersions,
   summarizeChangesets,
 } from '../releases/parse'
 
@@ -289,14 +289,14 @@ describe('release history', () => {
   })
   it('merges packages per pull request, newest version first, capped', () => {
     const other = CHANGELOG.replace('# @pyreon/core', '# @pyreon/form')
-    const r = mergeReleases(
+    const { releases: r } = mergeReleases(
       [
         { pkg: '@pyreon/core', md: CHANGELOG },
         { pkg: '@pyreon/form', md: other },
       ],
       1,
       (v) => (v === '0.53.0' ? '2026-10-13' : null),
-      1,
+      { maxEntries: 1 },
     )
     expect(r).toHaveLength(1)
     expect(r[0]).toMatchObject({ version: '0.53.0', date: '2026-10-13', minor: 1, patch: 1 })
@@ -304,6 +304,38 @@ describe('release history', () => {
   })
   it('orders versions semantically', () => {
     expect(['0.9.0', '0.10.0', '0.53.1', '0.53.0'].sort(compareVersionsDesc)).toEqual(['0.53.1', '0.53.0', '0.10.0', '0.9.0'])
+    expect(['1.0.0-rc.2', '0.61.0', '1.0.0', '1.0.0-rc.10', '1.0.1'].sort(compareVersionsDesc)).toEqual(['1.0.1', '1.0.0', '1.0.0-rc.10', '1.0.0-rc.2', '0.61.0'])
+  })
+  describe('with the versions npm has', () => {
+    const history = (onNpm: string) => mergeReleases([{ pkg: '@pyreon/core', md: CHANGELOG }], 4, () => null, { onNpm: parseNpmVersions(onNpm) })
+    const shown = (onNpm: string) => history(onNpm).releases.map((r) => ({ version: r.version, includes: r.includes, prs: r.entries.map((e) => e.pr) }))
+
+    it('shows every version when npm has them all', () => {
+      const all = [
+        { version: '0.53.0', includes: [], prs: [3865, 3866] },
+        { version: '0.52.0', includes: [], prs: [3700] },
+      ]
+      expect(shown('0.51.0 0.52.0 0.53.0')).toEqual(all)
+      expect(history('0.51.0 0.52.0 0.53.0').waiting).toEqual([])
+    })
+    it('leaves out a version npm does not have yet, and counts its changes as waiting', () => {
+      expect(shown('0.51.0 0.52.0')).toEqual([{ version: '0.52.0', includes: [], prs: [3700] }])
+      const { waiting } = history('0.51.0 0.52.0')
+      expect(waiting.map((e) => e.pr)).toEqual([3865, 3866])
+      expect(summarizeChangesets(['---\n"@pyreon/form": patch\n---\nx'], waiting)).toEqual({
+        count: 3,
+        minor: 1,
+        patch: 2,
+        packages: [{ name: '@pyreon/core', count: 2 }, { name: '@pyreon/form', count: 1 }],
+      })
+    })
+    it('lists a version that was never published under the one that brought its changes', () => {
+      expect(shown('0.51.0 0.53.0')).toEqual([{ version: '0.53.0', includes: ['0.52.0'], prs: [3865, 3866, 3700] }])
+    })
+    it('shows every version without an answer from npm, or with one that knows none of them', () => {
+      for (const none of ['', '  ', '9.9.9']) expect(shown(none).map((r) => r.version)).toEqual(['0.53.0', '0.52.0'])
+      expect(parseNpmVersions(undefined)).toBeNull()
+    })
   })
   it('summarizes pending changesets', () => {
     expect(parseChangeset('---\n"@pyreon/a": minor\n\'@pyreon/b\': patch\n---\n\nText')).toEqual({

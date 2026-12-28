@@ -18,7 +18,7 @@ describe.each([
 ])('guarded constants in the client template (%s)', (_name, transform) => {
   const compile = (jsx: string): string => transform(`const N = ${jsx}`, 'n.tsx').code
   /** The markup of the emitted `_tpl("…")`. */
-  const markup = (code: string): string => (/_tpl\("((?:[^"\\]|\\.)*)"/.exec(code)?.[1] ?? '').replaceAll('\\"', '"')
+  const markup = (code: string): string => (/_tpl(?:Ns)?\("((?:[^"\\]|\\.)*)"/.exec(code)?.[1] ?? '').replaceAll('\\"', '"')
 
   it.each([
     ['a string attribute', '<a href="javascript:void 0">x</a>', 'href'],
@@ -59,7 +59,7 @@ describe.each([
     ['a handler name with a number', '<button onclick={5}>x</button>'],
     ['a handler name with an expression', '<button onclick={fn}>x</button>'],
   ])('%s keeps the element out of the template', (_case, jsx) => {
-    expect(compile(jsx)).not.toContain('_tpl(')
+    expect(compile(jsx)).not.toMatch(/_tpl(Ns)?\(/)
   })
 
   it('an expression has no entities, so its data URL stays in the template', () => {

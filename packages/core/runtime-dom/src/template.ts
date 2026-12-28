@@ -20,32 +20,21 @@ import {
 import { _tagTextBinding } from './binding-registry'
 import { type Key, Late } from './late-item'
 import { textChanged, textValue, type TextValue } from './text-value'
-import { _takeParkedRange, hasParkedRange, isMidSlotText, peekParkedRange } from './slot-brands'
-import {
-  _adoptParkedText,
-  _beginParkBatch,
-  _endParkBatch,
-  _park,
-  _parkCloser,
-  _parkedPending,
-  _slotHydrator,
-  _takeParked,
-} from './parked-text'
+import { _hydration, type Bind } from './hydration-seam'
 import {
   _adoptingCompiledBind,
   _bindWithAdoption,
   _markServerText,
-  rangeText,
+  _noteReads,
   reportFirstText,
   devAdoptedTextWrite,
   reportTextWrite,
 } from './hydration-debug'
-import { _at, _call, _intoNs, devBuiltIn, readChildNs } from './child-ns'
+import { _at, _call, devBuiltIn, NS_HTML } from './child-ns'
 import { bindPolymorphicText, createPolyTextCore, mountChild, mountChildAsUnit, type PolyTextCore } from './mount'
-import { clearContent, contentEnd, isPortalStart } from './portal-targets'
+import { clearContent, contentEnd } from './portal-targets'
 import { _bindEvent } from './props'
-import { _findTpl, _tplCache, type CachedTemplate } from './template-cache'
-import { bindForeign, setRootClass } from './template-foreign'
+import { _parseTpl, _tplCache, type CachedTemplate } from './template-cache'
 
 // Dev-mode gates in this file use the bare bundler-agnostic
 // `process.env.NODE_ENV !== 'production'` form — see the
@@ -149,7 +138,7 @@ export function _setChild(node: Element, value: unknown): () => void {
   // A #4599 region is claimed there by identity (see `_park`, `regions.ts`),
   // or mounted fresh where user code filled it.
   if (typeof value === 'function' || _isMountableTextValue(value)) {
-    if (!_freshBind && _slotHydrator !== null) return _slotHydrator(value as never, node, null, 1)
+    if (!_freshBind && _hydration.slot !== null) return _hydration.slot(value as never, node, null, 1)
     // The element leaves as a unit with its template, so the mount needs only
     // its effect cleanups (`mountChildAsUnit`): no per-node removers.
     return mountChildAsUnit(value as VNodeChild, node, null)
@@ -228,11 +217,16 @@ export function _setChildAt(parent: Node, placeholder: ChildNode, value: unknown
   // slot's own `<!--$-->` — a trailing range the verifier left in place, or a
   // mid range it parked. Its extent is the range, never the parent's whole
   // child list, so it is handed over as `_mountSlot` hands over its own.
-  const open = isRangeOpen(placeholder)
-  if (_slotHydrator !== null && (open || (!isCloneSlotPlaceholder(placeholder) && !isMidSlotText(placeholder))))
-    return _slotHydrator(value as never, parent as Element, open ? (placeholder as Comment) : null, 1)
+  //
+  // A range the verifier collapsed to its text (`MID_SLOT_TEXT`) is handed over the same way, unless the value is a text too:
+  // that one is written in place, below.
+  const isContent = typeof value === 'function' || _isMountableTextValue(value)
+  const open = _hydration.slot === null ? undefined : _hydration.open(placeholder, null)
+  /** The text a mid range was collapsed to. */
+  const sent = open?.nodeType === 3 ? (open as Text) : null
+  if (open !== undefined && (isContent || sent === null)) return _hydration.slot!(value as never, parent as Element, open, 1)
   // A function is an accessor (see `_setChild`) — mount it reactively.
-  if (typeof value === 'function' || _isMountableTextValue(value)) {
+  if (isContent) {
     const cleanup = mountChildAsUnit(value as VNodeChild, parent, placeholder)
     placeholder.remove()
 
@@ -244,7 +238,7 @@ export function _setChildAt(parent: Node, placeholder: ChildNode, value: unknown
   // renders nothing / `ab`. A number reaches the DOM unconverted (see
   // `_replaceText`); `createTextNode` and `Text.data` convert it per the spec.
   const text = textValue(value) as string
-  if (!isMidSlotText(placeholder)) {
+  if (sent === null) {
     parent.replaceChild(document.createTextNode(text), placeholder)
   } else if (process.env.NODE_ENV !== 'production' && _adoptingCompiledBind) {
     // A verifier-collapsed MID slot (see `MID_SLOT_TEXT`) holding the server's
@@ -253,11 +247,11 @@ export function _setChildAt(parent: Node, placeholder: ChildNode, value: unknown
     // this the element adopts but its one dynamic text is swapped for a fresh
     // node. When server and client agree the value already matches; when they
     // do not, the write is a correction, which dev reports (#4419).
-    const before = (placeholder as Text).data
-    ;(placeholder as Text).data = text
-    reportTextWrite(placeholder, before, 'text')
+    const before = sent.data
+    sent.data = text
+    reportTextWrite(sent, before, 'text')
   } else {
-    ;(placeholder as Text).data = text
+    sent.data = text
   }
 
   return _noopDispose
@@ -373,8 +367,8 @@ function resolveSlowCaller(
  */
 export function _bindProp(props: object, key: string, node: Text, parent: Node): () => void {
   // A parked slot placeholder (#4385): adopt the server content instead.
-  if (_parkedPending > 0) {
-    const adopted = _adoptParkedText(node, () => (props as Record<string, unknown>)[key] as VNodeChild)
+  if (_hydration.parked > 0) {
+    const adopted = _hydration.text(node, () => (props as Record<string, unknown>)[key] as VNodeChild)
     if (adopted !== null) return adopted
   }
   const d = Object.getOwnPropertyDescriptor(props, key)
@@ -394,8 +388,10 @@ export function _bindProp(props: object, key: string, node: Text, parent: Node):
         node.data = next as string
         return _noopDispose
       }
-      if (process.env.NODE_ENV !== 'production' && _adoptingCompiledBind)
+      if (process.env.NODE_ENV !== 'production' && _adoptingCompiledBind) {
+        _noteReads()
         reportFirstText(node, v, next, 'reactive')
+      }
       if (textChanged(next, node.data)) node.data = next as string
 
       return _noopDispose
@@ -421,6 +417,7 @@ function bindTextTracked(fn: () => unknown, node: Text, ownerAtSetup: ReturnType
   let into = _at(node)
   const mark = _of.l.length
   const disposeEffect = _renderBind(() => {
+    if (process.env.NODE_ENV !== 'production') _noteReads()
     const v = _call(into, fn)
     if (core !== null) {
       core.apply(v as VNodeChild)
@@ -468,8 +465,8 @@ export function _bindText(
 ): () => void {
   if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('runtime.bindText')
   // A parked slot placeholder (#4385): adopt the server content instead.
-  if (_parkedPending > 0) {
-    const adopted = _adoptParkedText(node, resolveSlowCaller(source, caller, receiver) as () => VNodeChild)
+  if (_hydration.parked > 0) {
+    const adopted = _hydration.text(node, resolveSlowCaller(source, caller, receiver) as () => VNodeChild)
     if (adopted !== null) return adopted
   }
   // Captured for the upgrade path: components mounted by a LATER upgrade run
@@ -496,6 +493,7 @@ export function _bindText(
     // mount is the error of a slot that is there, and the next value is mounted.
     let core: PolyTextCore | null = null
     const textUpdate = () => {
+      if (process.env.NODE_ENV !== 'production') _noteReads()
       const v = source._v
       if (core !== null) {
         if (!_waits(contentOwner, _directRunner(textUpdate))) core.apply(v as VNodeChild, textUpdate)
@@ -687,182 +685,28 @@ let _freshBind = false
  *   return () => { __d0() };
  * })
  */
-// ─── Compiled-template hydration adoption (SEAM) ────────────────────────────
-// One-shot handoff: the <For> hydration-adoption path sets the SSR row root
-// before invoking renderItem; the _tpl call inside consumes it and — when the
-// registered VERIFIER approves — runs its bind against the EXISTING nodes.
-// The verify/plan machinery lives in hydration-plan.ts and is registered at
-// hydrateRoot CALL time (a module-load registration would be a top-level side
-// effect pinning it into CSR bundles), so compiled CSR apps tree-shake ALL of
-// it — _tpl carries only this slot and a nullable hook check.
-let _tplAdoptTarget: Element | null = null
-
 /** `_tpl` flag: the element is a value, built where it is mounted ({@link LateItem}). */
-const TPL_LATE = 1
-/** `_tpl` flag: the template is rooted at a bare SVG element — parse it as SVG. */
-const TPL_SVG_ROOT = 2
-/** `_tpl` flag: the template is rooted at a bare MathML element — parse it as MathML. */
-const TPL_MATHML_ROOT = 4
-/** `_tpl` flag: something stands in front of the element in the fragment that is the root. */
-const TPL_BEHIND = 8
+export const TPL_LATE = 1
 /**
- * `_tpl` flag: the template is rooted at a tag HTML shares with SVG (`<a>`,
+ * `_tplNs` flag: the template is rooted at a tag HTML shares with SVG (`<a>`,
  * `<title>`, …), so its namespace is that of the parent it goes into (#5285).
  */
-const TPL_PLACED = 64
-/** `_tpl` flag, for the warning in development: such a tag that is HTML. */
-const TPL_SHOWN_IN_HTML = 128
-let _tplAdoptConsumed = false
-let _tplAdoptAllowPlan = false
-
-/**
- * Set/clear the one-shot adoption target.
- *
- * `allowPlanReplay` opts into the verifier's cached-plan FAST PATH, which
- * spot-checks a recorded plan instead of re-walking the skeleton. That is only
- * sound when the caller guarantees successive targets are structurally
- * IDENTICAL — true for `<For>` rows (one `renderItem`, rows 2..N by
- * construction), false for anything else. It defaults OFF: the plan cache is
- * keyed by the TEMPLATE, and the template caches are keyed by the HTML string and is
- * process-global, so two unrelated components that compile to the same
- * template share a plan. With replay unconditional, the second one skipped the
- * static-skeleton gate entirely and could adopt a byte-DIFFERENT server node —
- * reproduced as a local `<div class="other">` coming back as the server's
- * `<div class="root">`.
- */
-export function _setTplAdoptTarget(el: Element | null, allowPlanReplay = false): void {
-  _tplAdoptTarget = el
-  _tplAdoptConsumed = false
-  _tplAdoptAllowPlan = allowPlanReplay
-}
-
-/** Did the last _tpl call adopt the target (vs clone)? */
-export function _tplAdoptDidConsume(): boolean {
-  return _tplAdoptConsumed
-}
-
-/** Verifier hook — registered by hydrateRoot; true = target verified +
- * normalized, the compiled bind may run against it. */
-export type TplAdoptVerifier = (
-  tpl: HTMLTemplateElement,
-  html: string,
-  target: Element,
-  allowPlanReplay?: boolean,
-  rootDecorated?: boolean,
-) => boolean
-
-let _tplAdoptVerifier: TplAdoptVerifier | null = null
-
-export function _setTplAdoptVerifier(v: TplAdoptVerifier): void {
-  _tplAdoptVerifier = v
-}
-
+export const TPL_PLACED = 64
+/** The flags of a template that `_tplNs` makes (`template-ns.ts`): `_tpl` had them once, and says so. */
+const TPL_NS_ROOT = 2 | 4 | TPL_PLACED
+/** `_tpl` flag: something stands in front of the element in the fragment that is the root. */
+export const TPL_BEHIND = 8
+/** `_tpl` flag, for the warning in development: a tag HTML shares with SVG that is HTML. */
+export const TPL_SHOWN_IN_HTML = 128
+/** Not from the compiler: a component that decorates the root said so ({@link ROOT_DECORATED}). */
+export const TPL_DECORATED = 256
 // DECLARED ROOT DECORATION (#4382): the brand `_declareRootDecoration`
 // (`./root-decoration`, exported from `@pyreon/runtime-dom/internal`) sets on
 // an item whose root `class` / `style` its decorating component owns. Read
 // here through the same registry symbol, not an import, so the internal entry
 // shares no chunk with the main one.
-const ROOT_DECORATED: unique symbol = Symbol.for('pyreon.rootDecorated') as never
-type DecoratedItem = NativeItem & { [ROOT_DECORATED]?: true }
-
-// The adoption frame's flag (see `_tplAdoptTarget`): set by `__adoptAt`,
-// consumed one-shot by the `buildTpl` it arms.
-let _tplRootDecorated = false
-
-// ─── Hydration-active window ─────────────────────────────────────────────────
-// True for the duration of `hydrateRoot`'s SYNCHRONOUS walk (save/restored
-// around it — never reset to a constant, hydration roots nest via islands).
-// While active, `_tpl` DEFERS its build (see `_tpl` below) so each compiled
-// template region adopts at ITS OWN DOM cursor when `hydrateChild` reaches it,
-// instead of the first `_tpl` in an h()-argument evaluation window consuming
-// the one-shot arm meant for the component root.
-//
-// Deliberately NOT derived from `_tplAdoptVerifier !== null`: the verifier
-// stays registered after hydration completes, and keying deferral on it would
-// defer every post-hydration client render too.
-//
-// It is also held while an ASYNC component that the walk met is still pending
-// (#4353). Its body's code after an `await` runs in a later microtask, outside
-// the synchronous walk, and builds the templates the component's `.then` then
-// hydrates against the server range; built eagerly they could only clone and
-// swap. The flag `_tpl` reads stays ONE boolean, recomputed here on the cold
-// enter/leave paths, so a mount outside hydration pays nothing for this. A
-// template built for an unrelated client render inside that window defers too,
-// and its first `.el` read builds it un-armed: the same clone, built at mount.
-let _hydrationActive = false
-let _walkActive = false
-let _asyncPending = 0
-
-/** Set the hydration-active flag; returns the PREVIOUS value so callers can
- *  save/restore (frame discipline — hydration roots can nest via islands). */
-export function _setHydrationActive(v: boolean): boolean {
-  const prev = _walkActive
-  _walkActive = v
-  _hydrationActive = v || _asyncPending > 0
-
-  return prev
-}
-
-/** True during a synchronous hydration walk: elements are adopted, not new. */
-export const _isHydrationActive = (): boolean => _walkActive
-
-/**
- * Keep `_tpl` deferring until the returned release runs: called by hydration
- * for an async component whose output is still pending. The release is
- * idempotent, and hydration calls it on every settle path and on unmount, so a
- * hold cannot outlive its component (a promise that never settles holds until
- * the component unmounts; deferral is only slower then, never wrong).
- */
-export function _holdTplDeferral(): () => void {
-  _asyncPending++
-  _hydrationActive = true
-  let held = true
-
-  return () => {
-    if (!held) return
-    held = false
-    _asyncPending--
-    _hydrationActive = _walkActive || _asyncPending > 0
-  }
-}
-
-/**
- * Per-hole DOM cursors for the adopting bind currently running, keyed by the
- * TARGET (server) element. Populated by the verifier — which is the only thing
- * that knows a hole verified — and consumed by `_mountChild`.
- *
- * Module-level frame state: SAVED and RESTORED around each adopting bind, never
- * reset to a constant. Holes nest by construction (a hole's component hydrates
- * into its own template, whose bind has its own holes), and a nested `_tpl`
- * that cleared this to `null` on exit would silently strand the outer frame's
- * remaining holes on the plain mount path — appending a second copy beside the
- * server's.
- */
-let _tplHoleCursors: Map<Element, ChildNode | null> | null = null
-
-/** Verifier → `_tpl` handoff for the match it just approved (one-shot). */
-let _tplPendingHoles: Map<Element, ChildNode | null> | null = null
-
-export function _setTplHoleCursors(m: Map<Element, ChildNode | null> | null): void {
-  _tplPendingHoles = m
-}
-
-/**
- * Hydrator seam — registered by `hydrateRoot` (never at module load, so CSR
- * bundles tree-shake all of hydrate.ts). Consumes `cursor` and returns
- * `[cleanup, nextCursor]`, exactly `hydrateChild`'s contract.
- */
-export type TplHoleHydrator = (
-  child: VNodeChild | VNodeChild[],
-  parent: Node,
-  cursor: ChildNode | null,
-) => [() => void, ChildNode | null]
-
-let _tplHoleHydrator: TplHoleHydrator | null = null
-
-export function _setTplHoleHydrator(h: TplHoleHydrator): void {
-  _tplHoleHydrator = h
-}
+export const ROOT_DECORATED: unique symbol = Symbol.for('pyreon.rootDecorated') as never
+export type DecoratedItem = NativeItem & { [ROOT_DECORATED]?: true }
 
 /**
  * Compiler-emitted append of an absorbed COMPONENT child.
@@ -878,32 +722,13 @@ export function _mountChild(
   parent: Node,
   anchor: Node | null = null,
 ): () => void {
-  if (_tplHoleCursors !== null && anchor === null && _tplHoleHydrator !== null) {
-    const holes = _tplHoleCursors
-    const el = parent as Element
-    if (holes.has(el)) {
-      const [cleanup, next] = _tplHoleHydrator(child, parent, holes.get(el) as ChildNode | null)
-      holes.set(el, next)
-      return cleanup
-    }
+  if (_hydration.slot !== null && anchor === null) {
+    const adopted = _hydration.hole(child, parent as Element)
+    if (adopted !== null) return adopted
   }
   // An absorbed component child appended into the clone — its DOM leaves with
   // the clone, so it needs effect-only cleanups (see `mountChildAsUnit`).
   return typeof child === 'function' ? mountChild(child, parent, anchor) : mountChildAsUnit(child, parent, anchor)
-}
-
-/**
- * Drop whatever the server sent that this render did not claim.
- *
- * A hole whose bind consumed every node leaves the cursor at `null` and this
- * removes nothing. A hole the bind never touched still holds its start cursor,
- * so the whole range goes — which is not a repair but the CORRECT result: the
- * template element is empty, so an element with no children is precisely what
- * the clone-and-swap path would have produced. That is what keeps a
- * mis-declared hole costing an adoption rather than correctness.
- */
-function sweepHoles(holes: Map<Element, ChildNode | null>): void {
-  for (const [el, cursor] of holes) clearContent(el, cursor)
 }
 
 /**
@@ -912,35 +737,17 @@ function sweepHoles(holes: Map<Element, ChildNode | null>): void {
  * - `TPL_LATE` (1): the element is a value (a `const`, a prop, a child of a
  *   component), not what a component returns. It is built where it is mounted,
  *   once per mount: see {@link LateItem}.
- * - `TPL_SVG_ROOT` (2): the template is rooted at a bare SVG element (`<g>`,
- *   `<path>`, `<linearGradient>`, … not enclosed in an `<svg>`). Setting
- *   `innerHTML` runs the HTML parser, which enters SVG foreign content only at a
- *   literal `<svg>`, so such a string would parse as inert HTML elements that
- *   render nothing (the `@pyreon/flow` edge bug: edges lower to
- *   `_tpl("<g><path…")`). With the flag the string is parsed inside an `<svg>`
- *   wrapper and the children are lifted back out, correctly namespaced.
- * - `TPL_MATHML_ROOT` (4): the same for a template rooted at a bare MathML
- *   element (`<mi>`, `<mrow>`, `<annotation-xml>`, … not enclosed in a
- *   `<math>`), parsed inside a `<math>` wrapper (#5279). The parser's MathML
- *   rules then hold inside it: a text integration point (`<mi>`, `<mtext>`, …)
- *   and an HTML-encoded `<annotation-xml>` keep HTML children HTML, as the
- *   browser does for the server's markup under the document's `<math>`.
  * - `TPL_BEHIND` (8): a part of the fragment that a component or a `<For>` row returns,
  *   with something in front of it. The server node that waits for the root belongs to
  *   that, also when it has the same tag.
+ * - `TPL_SHOWN_IN_HTML` (128): the template is rooted at a tag HTML shares with SVG
+ *   (`<a>`, `<title>`, …), kept in a variable that this component shows in HTML only.
+ *   Only the development build reads this bit, to warn when the element goes into an
+ *   `<svg>` after all.
  *
- * - `TPL_PLACED` (64): the template is rooted at a tag HTML shares with SVG
- *   (`<a>`, `<title>`, `<script>`, `<style>`, `<font>`), whose namespace is
- *   its parent's: `_intoNs` says which parent is being mounted into. The same
- *   component is HTML under a `<div>` and SVG under an `<svg>`, as the HTML
- *   parser builds the server's markup.
- * - `TPL_SHOWN_IN_HTML` (128): the same tags, kept in a variable that this component shows
- *   in HTML only. It is HTML. Only the development build reads this bit, to warn
- *   when the element goes into an `<svg>` after all.
- *
- * The compiler decides the foreign root at build time from the tag (its tables
- * are every SVG and MathML element name that is not also an HTML one),
- * so the runtime carries no tag list.
+ * What is mounted into SVG or MathML content of a template needs to know that, and so
+ * does a root that is such content itself: the compiler calls `_tplNs` for these. A
+ * whole `<svg>` with nothing to mount in it is made here, as HTML is.
  *
  * `key` is the JSX `key` of a KEYED root (`<tr key={row.id}>`). The compiler
  * passes it with `TPL_LATE` set, and the item carries it as `key`, the
@@ -957,55 +764,27 @@ export function _tpl(
   flags = 0,
   key: Key | (() => Key | undefined) = null,
 ): NativeItem {
+  if ((flags & TPL_NS_ROOT) !== 0) outdated()
   if ((flags & TPL_LATE) !== 0) return new LateItem(html, bind, flags & ~TPL_LATE, key)
   if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('runtime.tpl')
-  // One test and one lookup for plain HTML: this is the hot path.
-  let tpl = (flags & (TPL_SVG_ROOT | TPL_MATHML_ROOT | TPL_PLACED)) === 0 ? _tplCache.get(html) : undefined
-  let placed = false
-  if (tpl === undefined) {
-    placed = (flags & TPL_PLACED) !== 0
-    // Every other bit stays: the namespace takes the place of this one.
-    if (placed) flags = (flags & ~TPL_PLACED) | (_intoNs() << 1)
-    tpl = _findTpl(html, (flags >> 1) & 3)
-    // It holds SVG or MathML content, and what its bindings mount may go into that.
-    if (tpl !== _tplCache.get(html)) bind = bindForeign(bind)
-  }
+  // One lookup: this is the hot path.
+  const tpl = _tplCache.get(html) ?? _parseTpl(html)
   // Cache-HIT is a no-op — no LRU touch. The previous `delete + set` re-insert
   // cost 2 Map ops per call and dominated the hot path (a 10,000-row create paid
   // 20,000 Map ops on LRU bookkeeping alone). FIFO can evict a frequently-used
   // early template before a rarely-used later one, but only once the cache is
   // full; no realistic app approaches 1024 distinct templates, and the worst
   // case is a one-time re-parse.
-  // ─── Hydration: DEFERRED build ──────────────────────────────────────────
-  // During `hydrateRoot`'s synchronous walk, building here is premature:
-  // h()-argument evaluation reaches a child `_tpl` BEFORE the walk knows which
-  // server node it corresponds to, so an eager build could only (a) consume the
-  // one-shot arm meant for the component root — failing its tag gate and
-  // cloning, with the bind then mounting the whole subtree into the detached
-  // clone (the measured 95%-of-a-page retention loss), or (b) run un-armed and
-  // clone. Instead, return a LAZY NativeItem: `hydrateChild`'s walk calls
-  // `__adoptAt(cursor)` when the item meets its REAL DOM cursor, and only then
-  // does the build run — armed with the right node. The one eager exception is
-  // a live arm whose root tag MATCHES: that is the historical component-root /
-  // `<For>`-row path (plan replay included) and stays byte-identical. A live
-  // arm whose tag MISMATCHES is left UNTOUCHED — it belongs to an element this
-  // call is a descendant/sibling of, and consuming it here is exactly the
-  // theft deferral exists to stop.
-  // One comparison decides: DEFER unless a live arm's tag MATCHES this
-  // template's root (the historical eager path). `null?.tagName` is undefined,
-  // so "no arm" and "arm mismatch" both defer; a rootless template compares
-  // undefined === undefined and builds eagerly, which fails exactly where the
-  // CSR path always has.
-  const item =
-    _hydrationActive && !takesTarget(tpl, flags) ? deferTpl(tpl, html, bind) : buildTpl(tpl, html, bind)
-  if (process.env.NODE_ENV !== 'production' && (placed || (flags & TPL_SHOWN_IN_HTML) !== 0)) devBuiltIn(item, (flags >> 1) & 3)
+  const item = _hydration.slot === null ? _cloneTpl(tpl, bind) : _hydration.tpl(tpl, html, bind, flags)
+  if (process.env.NODE_ENV !== 'production' && (flags & TPL_SHOWN_IN_HTML) !== 0) devBuiltIn(item, NS_HTML)
 
   return item
 }
 
-/** Is the server node that waits for a root the one of this template? */
-const takesTarget = (tpl: HTMLTemplateElement, flags: number): boolean =>
-  (flags & TPL_BEHIND) === 0 && _tplAdoptTarget?.tagName === tpl.content.firstElementChild?.tagName
+/** Output of a compiler that gave these flags to `_tpl`: it would be made as HTML now. */
+function outdated(): never {
+  throw new Error('[Pyreon] Compiled by an older @pyreon/compiler. Build this library again with the current one.')
+}
 
 /**
  * A compiled element that is a VALUE when it is made (a `const`, a prop, a
@@ -1024,34 +803,36 @@ const takesTarget = (tpl: HTMLTemplateElement, flags: number): boolean =>
  * `.map()` makes an item for EVERY row on each change and mounts only the new
  * keys, so most items are thrown away (a literal was 85% of a swap's time).
  */
-class LateItem extends Late {
+export class LateItem extends Late {
   // One-letter fields: property names survive minification, and this class
   // ships in every bundle that compiles an element used as a value.
   /** The latest build. */
   private c: NativeItem | null = null
 
   constructor(
-    private h: string,
-    private b: (el: HTMLElement) => (() => void) | null,
+    /** Hydration reads the name of the element from it before there is one (`nameOf`). */
+    readonly h: string,
+    protected b: Bind,
     private f: number,
     key: Key | (() => Key | undefined),
   ) {
     super(key)
   }
 
-  /** What a mount inserts into `parent`, which decides the namespace of a root whose tag HTML shares with SVG. */
+  /** What a mount inserts into `parent`. */
   t(parent?: Node): NativeItem {
-    const { f } = this
-    const placed = parent !== undefined && (f & TPL_PLACED) !== 0
     // A declaration made on the recipe belongs to the build that adopts: this one, when
     // the element of the server is there already, or the one of `__adoptAt`.
     const decorated = (this as unknown as DecoratedItem)[ROOT_DECORATED] === true
-    _tplRootDecorated = decorated && _tplAdoptTarget !== null
-    const item = _tpl(this.h, this.b, placed ? (f & ~TPL_PLACED) | (readChildNs(parent) << 1) : f)
-    _tplRootDecorated = false
+    const item = this.m(decorated ? this.f | TPL_DECORATED : this.f, parent)
     if (decorated) (item as DecoratedItem)[ROOT_DECORATED] = true
 
     return (this.c = item)
+  }
+
+  /** One build. That of `_tplNs` asks `parent` for its namespace. */
+  protected m(flags: number, _parent?: Node): NativeItem {
+    return _tpl(this.h, this.b, flags)
   }
 
   /** The element of the latest mount (a transition reads it in `onMount`). */
@@ -1060,171 +841,45 @@ class LateItem extends Late {
   }
 }
 
-/**
- * The build half of `_tpl` — armed-adoption attempt + clone fallback.
- * Extracted verbatim so the hydration path can DEFER it (run it later, at the
- * item's real DOM cursor) while CSR and the eager armed path keep today's
- * behavior byte-identically. Adoption is detectable by the caller as
- * `result.el === target` (an adopted build returns the live server node; a
- * clone is a detached fresh element).
- */
-function buildTpl(
-  tpl: HTMLTemplateElement,
-  html: string,
-  bind: (el: HTMLElement) => (() => void) | null,
-): NativeItem {
-  // Hydration adoption: bind against the verified SSR row instead of cloning.
-  // The verifier is registered by hydrateRoot — null in CSR-only bundles.
-  if (_tplAdoptTarget !== null) {
-    const target = _tplAdoptTarget
-    const allowPlan = _tplAdoptAllowPlan
-    const rootDecorated = _tplRootDecorated
-    _tplAdoptTarget = null // one-shot, cleared on ANY outcome
-    _tplAdoptAllowPlan = false
-    _tplRootDecorated = false
-    _tplPendingHoles = null
-    // What this verify and this bind park (#4385, #4599), settled after it.
-    const prevPark = _beginParkBatch()
-    if (_tplAdoptVerifier !== null && _tplAdoptVerifier(tpl, html, target, allowPlan, rootDecorated)) {
-      const holes = _tplPendingHoles
-      _tplPendingHoles = null
-      // Belt-and-braces: a verified hole is only safe if something will
-      // HYDRATE it. Both hooks are registered together, so this cannot fire —
-      // and if it ever does, declining the adoption is the cheap failure.
-      if (holes === null || _tplHoleHydrator !== null) {
-        // Frame state: SAVE the enclosing bind's holes, install ours, RESTORE
-        // on every exit — never reset to a constant. Holes NEST (a hole's
-        // component hydrates into its own template, whose bind has its own
-        // holes), and an exit that cleared this would strand the outer frame's
-        // remaining holes on the plain mount path.
-        const prevHoles = _tplHoleCursors
-        _tplHoleCursors = holes
-        const prevFresh = _freshBind
-        _freshBind = false // an ADOPTED node holds server content — keep every read
-        // Stays `undefined` when the bind throws.
-        let cleanup: (() => void) | null | undefined
-        try {
-          // Dev: the binders report the server text they correct (#4419).
-          cleanup =
-            process.env.NODE_ENV !== 'production'
-              ? _bindWithAdoption(true, bind, target as HTMLElement)
-              : bind(target as HTMLElement)
-          if (holes !== null) sweepHoles(holes)
-        } finally {
-          _tplHoleCursors = prevHoles
-          _freshBind = prevFresh
-          // Settle what this build parked; `cleanup` is unset when the bind threw.
-          sweepParkedTexts(prevPark, cleanup !== undefined)
-        }
-        _tplAdoptConsumed = true
-        if (process.env.NODE_ENV !== 'production')
-          _countSink.__pyreon_count__?.('runtime.tpl.adopt')
+/** Builds the element of a template from a clone. */
+export function _cloneTpl(tpl: CachedTemplate, bind: Bind): NativeItem {
+  const root = tpl._root
 
-        // Nothing bound (every static setter returned `_noopDispose`): no
-        // cleanup at all, so the mount registers nothing for this item.
-        return { $$pyreon: NATIVE_MARK, el: target as HTMLElement, cleanup: cleanup === _noopDispose ? null : cleanup }
-      }
-    }
-    // Not adopted: release what a failed verify parked; nothing is bound.
-    sweepParkedTexts(prevPark, false)
-  }
-  // (adoption falls through to a normal clone on any verification bail)
-  const root = (tpl as CachedTemplate)._root
-  const el = (root !== undefined ? root : tpl.content.firstElementChild)?.cloneNode(
-    true,
-  ) as HTMLElement
+  return _bindTo((root !== undefined ? root : tpl.content.firstElementChild)?.cloneNode(true) as HTMLElement, bind, true)
+}
+
+/** Runs the bind of a template on `el`: a fresh clone, or a node of the server, which holds content. */
+export function _bindTo(el: HTMLElement, bind: Bind, isFresh: boolean): NativeItem {
   const prevFresh = _freshBind
-  _freshBind = true
+  _freshBind = isFresh
   let cleanup: (() => void) | null
   try {
     // Dev: a clone holds no server content, even inside an adopting bind.
-    cleanup = process.env.NODE_ENV !== 'production' ? _bindWithAdoption(false, bind, el) : bind(el)
+    cleanup = process.env.NODE_ENV !== 'production' ? _bindWithAdoption(!isFresh, bind, el) : bind(el)
   } finally {
     _freshBind = prevFresh
   }
-  // A CLONE is not a consumption. Stated on this exit too so `_tplAdoptDidConsume()`
-  // describes THIS call rather than whichever nested `_tpl` ran last inside
-  // `bind` — the reading the `<For>` row loop makes. Skipped entirely when no
-  // verifier is registered, so a CSR-only bundle's hot path is unchanged.
-  if (_tplAdoptVerifier !== null) _tplAdoptConsumed = false
 
-  // Nothing bound: no cleanup, as for a template that returned `null`.
+  // Nothing bound (every static setter returned `_noopDispose`): no cleanup at all, so the
+  // mount registers nothing for this item, as for a template that returned `null`.
   return { $$pyreon: NATIVE_MARK, el, cleanup: cleanup === _noopDispose ? null : cleanup }
 }
 
-/**
- * A `_tpl` NativeItem whose build is LAZY — created only while
- * `_hydrationActive` (see `_tpl`). Three ways it materializes:
- *
- *  • `__adoptAt(domNode)` — `hydrateChild`'s NativeItem branch calls this when
- *    the item meets its real DOM cursor: arm `domNode`, build (the verifier
- *    decides adopt-vs-clone), restore the arm frame. Returns whether adoption
- *    consumed the node (`el === domNode`).
- *  • a bare `.el` read — user/framework code inspecting the item before the
- *    walk reaches it (or a fresh `mountChild` during hydration): builds with
- *    whatever is armed AT THAT MOMENT — for the known paths nothing is, so
- *    this is today's clone.
- *  • `cleanup()` with the item never built — a no-op: nothing was constructed,
- *    so there is nothing to tear down.
- */
-export interface DeferredNativeItem {
-  readonly $$pyreon: symbol
-  readonly __deferred: true
-  readonly el: HTMLElement
-  cleanup: () => void
-  __adoptAt(domNode: Element): boolean
+/** A collapsed call site is made by `make`, where it is mounted. */
+function collapsed(make: typeof _tpl, html: string, bind: Bind): NativeItem {
+  // The flag that older output has here.
+  if (typeof make !== 'function') outdated()
+
+  return make(html, bind, make === _tpl ? TPL_LATE : TPL_LATE | TPL_PLACED)
 }
 
-function deferTpl(
-  tpl: HTMLTemplateElement,
-  html: string,
-  bind: (el: HTMLElement) => (() => void) | null,
-): NativeItem {
-  let built: NativeItem | null = null
-  const ensureBuilt = (): NativeItem => (built ??= buildTpl(tpl, html, bind))
-  const item: DeferredNativeItem = {
-    $$pyreon: NATIVE_MARK,
-    __deferred: true,
-    get el() {
-      return ensureBuilt().el
-    },
-    cleanup: () => {
-      // Never built ⇒ nothing to tear down. `built.cleanup` may itself be
-      // null (a bind with no disposers) — same optional-call as every other
-      // NativeItem consumer.
-      built?.cleanup?.()
-    },
-    __adoptAt(domNode: Element): boolean {
-      if (built !== null) return false
-      // Frame discipline: SAVE the entire arm frame, install ours, RESTORE on
-      // every exit — never reset to a constant. `__adoptAt` runs mid-walk;
-      // nested adoption windows exist (the build's bind hydrates holes, whose
-      // components arm their own targets), and a caller may hold a live arm
-      // across this call.
-      const prevTarget = _tplAdoptTarget
-      const prevAllow = _tplAdoptAllowPlan
-      const prevConsumed = _tplAdoptConsumed
-      const prevPending = _tplPendingHoles
-      const prevDecorated = _tplRootDecorated
-      _tplAdoptTarget = domNode
-      _tplAdoptAllowPlan = false
-      _tplPendingHoles = null
-      _tplRootDecorated = (item as unknown as DecoratedItem)[ROOT_DECORATED] === true
-      try {
-        built = buildTpl(tpl, html, bind)
-      } finally {
-        _tplAdoptTarget = prevTarget
-        _tplAdoptAllowPlan = prevAllow
-        _tplAdoptConsumed = prevConsumed
-        _tplPendingHoles = prevPending
-        _tplRootDecorated = prevDecorated
-      }
-
-      return built.el === domNode
-    },
-  }
-
-  return item as unknown as NativeItem
+/**
+ * The class of a collapsed root. An SVG element's `className` cannot be set, so a root that may be one
+ * takes the attribute; the property is faster (12% of a mode change) for all others.
+ */
+function setRootClass(el: HTMLElement, make: typeof _tpl, name: string): void {
+  if (make === _tpl) el.className = name
+  else el.setAttribute('class', name)
 }
 
 /**
@@ -1261,32 +916,32 @@ function deferTpl(
  * @param darkClass   resolved styler class string for dark mode
  * @param isDark  app mode accessor — `() => boolean` (true ⇒ dark)
  * @param bind  standard _tpl binder for children/events (or null)
- * @param flags  `TPL_PLACED` when the root is a tag HTML shares with SVG, else 0 (every `_rsCollapse*` takes it last)
+ * @param make  `_tplNs` when the root is a tag HTML shares with SVG, else `_tpl` (every `_rsCollapse*` takes it last)
  */
-// oxlint-disable-next-line max-params -- compiler ABI: operands are positional so a call site allocates nothing; `flags` comes last so older output still runs
+// oxlint-disable-next-line max-params -- compiler ABI: operands are positional so a call site allocates nothing; `make` comes last, few sites have it
 export function _rsCollapse(
   html: string,
   lightClass: string,
   darkClass: string,
   isDark: () => boolean,
   bind?: ((el: HTMLElement) => (() => void) | null) | null,
-  flags = 0,
+  make = _tpl,
 ): NativeItem {
   // Single-class fast path: under cssVariables theming the resolver's light/dark
   // renders produce IDENTICAL classes (mode lives in the CSS cascade, not the
   // class), so skip the mode binding entirely.
   if (lightClass === darkClass) {
-    return _tpl(html, (el) => {
-      setRootClass(el, flags, lightClass)
+    return collapsed(make, html, (el) => {
+      setRootClass(el, make, lightClass)
       return bind ? bind(el) : null
-    }, TPL_LATE | flags)
+    })
   }
 
-  return _tpl(html, (el) => {
+  return collapsed(make, html, (el) => {
     // Reactive class: `_bindDirect`'s plain-callable fallback wraps this in a
     // renderEffect, so a mode swap re-runs ONLY this class assignment.
     const disposeClass = _bindDirect(isDark as unknown as { _v?: unknown }, (v) => {
-      setRootClass(el, flags, v ? darkClass : lightClass)
+      setRootClass(el, make, v ? darkClass : lightClass)
     })
     if (process.env.NODE_ENV !== 'production') _rdLabelBinding(disposeClass, 'class', el, undefined, null)
     const disposeChildren = bind ? bind(el) : null
@@ -1296,7 +951,7 @@ export function _rsCollapse(
       disposeClass()
       disposeChildren()
     }
-  }, TPL_LATE | flags)
+  })
 }
 
 /**
@@ -1318,7 +973,7 @@ export function _rsCollapse(
  *   residual handlers; compiler PR 3 emits this object literal from the
  *   sliced source spans `detectPartialCollapsibleShape` returned.
  */
-// oxlint-disable-next-line max-params -- compiler ABI: operands are positional so a call site allocates nothing; `flags` comes last so older output still runs
+// oxlint-disable-next-line max-params -- compiler ABI: operands are positional so a call site allocates nothing; `make` comes last, few sites have it
 export function _rsCollapseH(
   html: string,
   lightClass: string,
@@ -1326,11 +981,11 @@ export function _rsCollapseH(
   isDark: () => boolean,
   handlers: Record<string, unknown>,
   bind?: ((el: HTMLElement) => (() => void) | null) | null,
-  flags = 0,
+  make = _tpl,
 ): NativeItem {
-  return _tpl(html, (el) => {
+  return collapsed(make, html, (el) => {
     const disposeClass = _bindDirect(isDark as unknown as { _v?: unknown }, (v) => {
-      setRootClass(el, flags, v ? darkClass : lightClass)
+      setRootClass(el, make, v ? darkClass : lightClass)
     })
     if (process.env.NODE_ENV !== 'production') _rdLabelBinding(disposeClass, 'class', el, undefined, null)
     // Inline-first-disposer slot (mirrors the signal `_d1`->`_d` idiom): the
@@ -1353,7 +1008,7 @@ export function _rsCollapseH(
       if (dRest) for (const d of dRest) d()
       if (disposeChildren) disposeChildren()
     }
-  }, TPL_LATE | flags)
+  })
 }
 
 /**
@@ -1408,16 +1063,16 @@ export function _rsCollapseH(
  * @param isDark  app mode accessor — reactive
  * @param bind  standard _tpl binder for children/events (or null)
  */
-// oxlint-disable-next-line max-params -- compiler ABI: operands are positional so a call site allocates nothing; `flags` comes last so older output still runs
+// oxlint-disable-next-line max-params -- compiler ABI: operands are positional so a call site allocates nothing; `make` comes last, few sites have it
 export function _rsCollapseDyn(
   html: string,
   classes: readonly string[],
   valueIndex: () => number,
   isDark: () => boolean,
   bind?: ((el: HTMLElement) => (() => void) | null) | null,
-  flags = 0,
+  make = _tpl,
 ): NativeItem {
-  return _tpl(html, (el) => {
+  return collapsed(make, html, (el) => {
     // One `renderEffect` drives the className from both accessors, subscribing to
     // both signals — a change to EITHER re-runs only this assignment, no remount.
     // Direct `renderEffect` rather than `_bindDirect` so `valueIndex()` runs
@@ -1426,7 +1081,7 @@ export function _rsCollapseDyn(
     // side-effecting cond expression twice.
     const disposeClass = _renderBind(() => {
       const idx = (valueIndex() << 1) | (isDark() ? 1 : 0)
-      setRootClass(el, flags, classes[idx] ?? '')
+      setRootClass(el, make, classes[idx] ?? '')
     })
     if (process.env.NODE_ENV !== 'production') _rdLabelBinding(disposeClass, 'class', el, undefined, null)
     const disposeChildren = bind ? bind(el) : null
@@ -1436,7 +1091,7 @@ export function _rsCollapseDyn(
       disposeClass()
       disposeChildren()
     }
-  }, TPL_LATE | flags)
+  })
 }
 
 /**
@@ -1491,7 +1146,7 @@ export function _rsCollapseDyn(
  *                    expressions a single value)
  * @param bind        standard _tpl binder for children/events (or null)
  */
-// oxlint-disable-next-line max-params -- compiler ABI: operands are positional so a call site allocates nothing; `flags` comes last so older output still runs
+// oxlint-disable-next-line max-params -- compiler ABI: operands are positional so a call site allocates nothing; `make` comes last, few sites have it
 export function _rsCollapseDynH(
   html: string,
   classes: readonly string[],
@@ -1499,15 +1154,15 @@ export function _rsCollapseDynH(
   isDark: () => boolean,
   handlers: Record<string, unknown>,
   bind?: ((el: HTMLElement) => (() => void) | null) | null,
-  flags = 0,
+  make = _tpl,
 ): NativeItem {
-  return _tpl(html, (el) => {
+  return collapsed(make, html, (el) => {
     // Reactive class — identical shape to `_rsCollapseDyn`: one `renderEffect`
     // reads both accessors, so a change to EITHER re-runs only this className
     // assignment, no remount.
     const disposeClass = _renderBind(() => {
       const idx = (valueIndex() << 1) | (isDark() ? 1 : 0)
-      setRootClass(el, flags, classes[idx] ?? '')
+      setRootClass(el, make, classes[idx] ?? '')
     })
     if (process.env.NODE_ENV !== 'production') _rdLabelBinding(disposeClass, 'class', el, undefined, null)
     // Handler attachment — identical to `_rsCollapseH`: routes through the
@@ -1526,7 +1181,7 @@ export function _rsCollapseDynH(
       for (const d of handlerDisposers) d()
       if (disposeChildren) disposeChildren()
     }
-  }, TPL_LATE | flags)
+  })
 }
 
 export { _clearTplCache, _tplCacheSize } from './template-cache'
@@ -1555,12 +1210,6 @@ export { _clearTplCache, _tplCacheSize } from './template-cache'
  *  is exactly that case. */
 const SLOT_NOOP = (): void => {}
 
-/** The live `<!--$-->` opening an SSR-emitted accessor range. */
-const isRangeOpen = (n: Node): boolean => n.nodeType === 8 && (n as Comment).data === '$'
-
-/** The `<!--/$-->` closing one. */
-const isRangeClose = (n: Node): boolean => n.nodeType === 8 && (n as Comment).data === '/$'
-
 /**
  * Resolve the text node a compiled MIXED-CONTENT text slot binds into.
  *
@@ -1585,136 +1234,12 @@ const isRangeClose = (n: Node): boolean => n.nodeType === 8 && (n as Comment).da
  * refused by the verifier as an ambiguous shape.
  */
 export function _textSlot(parent: Node, placeholder: Node): Text {
-  // A MID text slot the verifier already collapsed to its server text node
-  // (see `TplSig.midSlots` / `MID_SLOT_TEXT`): the positional ref resolves
-  // straight to the text. Adopt it. Unreachable from the clone path, where the
-  // placeholder is always the template's `<!>` comment.
-  if (isMidSlotText(placeholder)) return placeholder as Text
-  if (isRangeOpen(placeholder)) {
-    // Dev: when this hands the bind a FRESH node, the binder reports against
-    // what the server rendered here (#4419), read before the range goes.
-    if (process.env.NODE_ENV !== 'production') _rangeServerText = _serverTextOfRange(placeholder as Comment)
-    // The shape SSR emits for a reactive text: exactly one text node between
-    // the markers. Adopt it and drop both markers, leaving the DOM identical
-    // to what a fresh client mount would have produced. A PARKED mid range (see
-    // `PARKED_RANGE`) is never that shape: its content AND its close marker are
-    // in the fragment, so the open's siblings are the static skeleton.
-    const parked = hasParkedRange(placeholder)
-    const first = placeholder.nextSibling
-    if (!parked && first !== null && first.nodeType === 3) {
-      const close = first.nextSibling
-      if (close !== null && isRangeClose(close)) {
-        parent.removeChild(placeholder)
-        parent.removeChild(close)
-        return first as Text
-      }
-    }
-    const fresh = document.createTextNode('')
-    parent.insertBefore(fresh, placeholder)
-    if (process.env.NODE_ENV !== 'production') _markServerText(fresh, _rangeServerText)
-    // A range holding CONTENT that is not one text node (a polymorphic value:
-    // `['a ', <Code/>]`, a VNode), parked or in place. #4385: the placeholder
-    // is PARKED against the range, so a polymorphic binding adopts the server's
-    // nodes through the slot hydrator (which puts a parked range back) instead
-    // of re-mounting them; a binding that cannot is swept after the bind.
-    if (parked || (first !== null && !isRangeClose(first))) _park(fresh, placeholder as Comment)
-    // EMPTY range (the accessor rendered ''): nothing to adopt, clear it.
-    else clearSlotRange(placeholder as Comment)
-
-
-    return fresh
-  }
+  const sent = _hydration.slot === null ? null : _hydration.sent(parent, placeholder)
+  if (sent !== null) return sent
   const t = document.createTextNode('')
   parent.replaceChild(t, placeholder)
 
   return t
-}
-
-/**
- * Remove a slot's server range: a parked fragment hung off `open`, or the
- * marked `<!--$-->…<!--/$-->` run. Depth-counted, so a nested range cannot end
- * the walk early.
- */
-function clearSlotRange(open: Comment): void {
-  if (_takeParkedRange(open) !== null) {
-    // The content and the close marker are in the fragment: only `open` is live.
-    open.remove()
-
-    return
-  }
-  let depth = 0
-  for (let n: ChildNode | null = open; n !== null; ) {
-    const next: ChildNode | null = n.nextSibling
-    const d = n.nodeType === 8 ? (n as Comment).data : ''
-    n.remove()
-    if (d === '$') depth++
-    else if (d === '/$' && --depth === 0) break
-    n = next
-  }
-}
-
-/**
- * Close a build's park batch and settle it: regions through the hydration side
- * (`_parkCloser`), then every #4385 text placeholder no binding adopted. After a
- * completed bind (`done`) the placeholder's server content is removed and dev
- * reports the rewrite; after a bind that threw, the mark is only released.
- */
-function sweepParkedTexts(prev: Node[] | null, done: boolean): void {
-  const mine = _endParkBatch(prev)
-  if (mine === null) return
-  // Regions first: what is left marked after that is text placeholders.
-  _parkCloser?.(mine, done)
-  for (const text of mine) {
-    const open = _takeParked(text) as Comment | null | undefined
-    if (open === undefined || !done) continue
-    let server = ''
-    if (open === null) {
-      // Sole slot: every other child of the element is server content.
-      const el = text.parentNode as Element
-      if (process.env.NODE_ENV !== 'production') {
-        for (let n = el.firstChild; n !== null && !isPortalStart(n); n = n.nextSibling) if (n !== text) server += n.textContent
-      }
-      clearContent(el)
-      el.insertBefore(text, el.firstChild)
-    } else {
-      if (process.env.NODE_ENV !== 'production') server = _serverTextOfRange(open)
-      clearSlotRange(open)
-    }
-    if (process.env.NODE_ENV !== 'production') reportTextWrite(text as Text, server, 'reactive')
-  }
-}
-
-// Dev: the server text of the range `_textSlot` is resolving (set and read
-// within one synchronous call).
-let _rangeServerText = ''
-
-function _serverTextOfRange(open: Comment): string {
-  const parked = peekParkedRange(open)
-  return parked !== undefined ? parked.textContent : rangeText(open)
-}
-
-/** The template's own inert `<!>` — an EMPTY comment, which is what a cloned
- * (non-adopted) template hands `_mountSlot`. `null` is not one: an adopted
- * sole slot whose SSR content was empty passes `null`. */
-const isCloneSlotPlaceholder = (n: Node | null): boolean =>
-  n != null && n.nodeType === 8 && (n as Comment).data === ''
-
-export { _markMidSlotText, _parkSlotRange, _takeParkedRange } from './slot-brands'
-
-export { _setSlotHydrator, type SlotHydrator } from './parked-text'
-
-/**
- * Where an ADOPTED slot's server content starts, or `undefined` for a clone's
- * inert `<!>` (see `_mountSlot` for the three adopted states and why their
- * order is load-bearing): the slot's `<!--$-->` (parked or in place), or `null`
- * for a SOLE slot whose markers SSR elided.
- */
-export function serverSlot(placeholder: Node, sole: unknown): Comment | null | undefined {
-  if (placeholder != null && isRangeOpen(placeholder) && hasParkedRange(placeholder)) return placeholder as Comment
-  if (sole && !isCloneSlotPlaceholder(placeholder) && !isMidSlotText(placeholder)) return null
-  if (placeholder != null && isRangeOpen(placeholder)) return placeholder as Comment
-
-  return undefined
 }
 
 export function _mountSlot(
@@ -1728,7 +1253,7 @@ export function _mountSlot(
   // live server node, and mounting here would build a second copy and strand
   // the first — so the value is handed to hydration, which walks it against
   // those nodes. A clone's placeholder has empty comment data, so the two can
-  // never be confused. The adopted placeholder is in one of THREE states, and
+  // never be confused. The adopted placeholder is in one of FOUR states, and
   // the order of the tests is load-bearing:
   //
   //   1. PARKED mid range — the verifier moved a mid slot's element content into
@@ -1760,12 +1285,11 @@ export function _mountSlot(
   //   3. MARKED range — every other adopted slot; its ref resolves to its own
   //      live `<!--$-->`.
   //
-  // A verifier-collapsed mid TEXT slot at index 0 (`MID_SLOT_TEXT`) never
-  // carries `sole` — a mid slot has content after it — and takes the clone
-  // path below like any `_textSlot`-shaped placeholder that reached here.
-  if (_slotHydrator !== null) {
-    const open = serverSlot(placeholder, sole)
-    if (open !== undefined) return _slotHydrator(children, parent, open)
+  //   4. The TEXT a mid range was collapsed to (`MID_SLOT_TEXT`), which never
+  //      carries `sole`: a mid slot has content after it.
+  if (_hydration.slot !== null) {
+    const open = _hydration.open(placeholder, sole)
+    if (open !== undefined) return _hydration.slot(children, parent, open)
   }
   if (children == null || children === false || children === true) {
     parent.removeChild(placeholder)

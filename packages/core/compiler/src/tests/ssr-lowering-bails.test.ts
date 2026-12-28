@@ -104,6 +104,13 @@ describe('it refuses the shapes it cannot prove byte-identical', () => {
     expect(lowered('const a = <textarea value={v} />')).toBe(false)
   })
 
+  it('refuses `children` written as a prop', () => {
+    // It is the content of the element. As an attribute the element stays empty.
+    expect(lowered('const a = <b children="Save" />')).toBe(false)
+    expect(lowered('const a = <b children={v} />')).toBe(false)
+    expect(lowered('const a = <p><b children="Save" />{v}</p>')).toBe(false)
+  })
+
   it('LOWERS a value on an INPUT, where it really is an attribute', () => {
     // The control for the rule above: the refusal is about the TAG, not about
     // the attribute name.

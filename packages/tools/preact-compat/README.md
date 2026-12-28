@@ -10,7 +10,7 @@ Preact-compatible API shim — write Preact-style code that runs on Pyreon's rea
 
 ```bash
 bun add @pyreon/preact-compat @pyreon/core @pyreon/reactivity @pyreon/runtime-dom
-bun add -d vite @pyreon/vite-plugin
+bun add -D vite @pyreon/vite-plugin
 ```
 
 ## Quick start

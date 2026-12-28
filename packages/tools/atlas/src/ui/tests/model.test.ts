@@ -19,7 +19,7 @@
  *
  * @vitest-environment happy-dom
  */
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { WorkbenchCatalog, WorkbenchComponent } from '../catalog'
 import { createModel } from '../model'
 
@@ -322,6 +322,28 @@ describe('restoring from a link', () => {
     const m = withQuery(`c=badge&args=${encodeURIComponent('{"label":"Shipped"}')}`)
     expect(m.selId()).toBe('badge')
     expect(m.vals().label).toBe('Shipped')
+  })
+
+  it('a refused history write does not stop the workbench; the next one puts the address right', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const m = withQuery('c=button')
+    const { replaceState } = history
+    history.replaceState = () => {
+      throw new DOMException('Attempt to use history.replaceState() more than 100 times per 10 seconds', 'SecurityError')
+    }
+    try {
+      m.selId.set('badge')
+      expect(location.search).toContain('c=button')
+      expect(error).not.toHaveBeenCalled()
+    } finally {
+      history.replaceState = replaceState
+      error.mockRestore()
+      warn.mockRestore()
+    }
+    m.selId.set('button')
+    m.selId.set('badge')
+    expect(location.search).toContain('c=badge')
   })
 
   it('falls back to the first component when the link names one that is gone', () => {

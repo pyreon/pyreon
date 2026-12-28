@@ -13,6 +13,7 @@ public struct PyreonAuthFlow: Codable, Equatable {
     public let redirectUri: String
     public let issuer: String
     public let createdAt: TimeInterval
+    public let clientId: String
 }
 
 /// What a redirect URI is matched on — the same rule as the web `redirectTarget`, held to the shared
@@ -242,6 +243,8 @@ public enum PyreonPKCE {
     }
 }
 
+/// On the main actor, as its callers are: from the read of the pending flows to their write nothing comes between.
+@MainActor
 public final class PyreonAuthCore {
     public static let flowTtl: TimeInterval = 10 * 60
     /// Upper bound on pending flows kept in the backend at once.
@@ -250,40 +253,30 @@ public final class PyreonAuthCore {
 
     public init(backend: PyreonSecureBackend) { self.backend = backend }
 
-    private func key(_ state: String) -> String { "pyreon.auth.flow.\(state)" }
-    private static let indexKey = "pyreon.auth.flows"
+    /// ONE entry holds every pending flow of the store, of all its clients. Up to 0.60 it held an index of them,
+    /// and each flow had an entry of its own (`pyreon.auth.flow.<state>`): `begin` removes those, and such a
+    /// version reads this entry as an empty index.
+    private static let key = "pyreon.auth.flows"
 
-    // The backend is persistent (Keychain), and a sign-in the user abandons in the
-    // system browser is never completed — without an index its flow would stay
-    // in the Keychain forever. The index (state -> createdAt) lets `begin` sweep
-    // expired flows and cap how many are kept.
-    private func readIndex() -> [String: TimeInterval] {
-        guard let raw = backend.read(key: Self.indexKey),
-              let m = try? JSONDecoder().decode([String: TimeInterval].self, from: Data(raw.utf8)) else { return [:] }
-        return m
+    private func read() -> [PyreonAuthFlow] {
+        backend.read(key: Self.key).flatMap { try? JSONDecoder().decode([PyreonAuthFlow].self, from: Data($0.utf8)) } ?? []
     }
 
-    private func writeIndex(_ m: [String: TimeInterval]) {
-        if m.isEmpty { _ = backend.remove(key: Self.indexKey); return }
-        if let d = try? JSONEncoder().encode(m) { _ = backend.write(key: Self.indexKey, value: String(decoding: d, as: UTF8.self)) }
+    private func write(_ flows: [PyreonAuthFlow]) {
+        if flows.isEmpty { _ = backend.remove(key: Self.key); return }
+        if let d = try? JSONEncoder().encode(flows) { _ = backend.write(key: Self.key, value: String(decoding: d, as: UTF8.self)) }
     }
 
-    private func save(_ flow: PyreonAuthFlow) throws {
-        let data = try JSONEncoder().encode(flow)
-        _ = backend.write(key: key(flow.state), value: String(decoding: data, as: UTF8.self))
-        var index = readIndex()
-        index[flow.state] = flow.createdAt
-        writeIndex(index)
+    /// Store `flow` beside the others: without the expired ones, and without the oldest where there is no room.
+    private func add(_ flow: PyreonAuthFlow, now: Date) {
+        let others = read().filter { now.timeIntervalSince1970 - $0.createdAt <= Self.flowTtl }.sorted { $0.createdAt < $1.createdAt }
+        write(others.suffix(Self.maxPendingFlows - 1) + [flow])
     }
 
-    private func remove(state: String) {
-        _ = backend.remove(key: key(state))
-        var index = readIndex()
-        if index.removeValue(forKey: state) != nil { writeIndex(index) }
-    }
-
-    private static func decode(_ raw: String?) -> PyreonAuthFlow? {
-        raw.flatMap { try? JSONDecoder().decode(PyreonAuthFlow.self, from: Data($0.utf8)) }
+    private func removeEntriesOfOlderVersions() {
+        guard let raw = backend.read(key: Self.key),
+              let index = try? JSONDecoder().decode([String: TimeInterval].self, from: Data(raw.utf8)) else { return }
+        for state in index.keys { _ = backend.remove(key: "pyreon.auth.flow.\(state)") }
     }
 
     /// Build the authorization URL and persist the pending flow.
@@ -296,19 +289,9 @@ public final class PyreonAuthCore {
         }
         let flow = PyreonAuthFlow(state: PyreonPKCE.randomToken(), nonce: PyreonPKCE.randomToken(),
                                   codeVerifier: PyreonPKCE.randomToken(), redirectUri: redirectUri,
-                                  issuer: issuer, createdAt: now.timeIntervalSince1970)
-        var index = readIndex()
-        let nowS = now.timeIntervalSince1970
-        for (s, t) in index where nowS - t > Self.flowTtl {
-            _ = backend.remove(key: key(s))
-            index[s] = nil
-        }
-        while index.count >= Self.maxPendingFlows, let oldest = index.min(by: { $0.value < $1.value })?.key {
-            _ = backend.remove(key: key(oldest))
-            index[oldest] = nil
-        }
-        writeIndex(index)
-        try save(flow)
+                                  issuer: issuer, createdAt: now.timeIntervalSince1970, clientId: clientId)
+        removeEntriesOfOlderVersions()
+        add(flow, now: now)
         comps.queryItems = (comps.queryItems ?? []) + [
             URLQueryItem(name: "response_type", value: "code"),
             URLQueryItem(name: "client_id", value: clientId),
@@ -324,28 +307,40 @@ public final class PyreonAuthCore {
     }
 
     /// Take the pending flow that `callback` answers, so that one delivery of the URL gets it and the next finds none.
-    /// A URL that answers no pending sign-in of `issuer` throws and leaves the store as it is.
-    func take(callback: URL, issuer: String, now: Date = Date()) throws -> PyreonAuthFlow {
-        let state = PyreonCallbackQuery.parse(callback.absoluteString)["state"] ?? ""
-        guard let flow = Self.decode(backend.read(key: key(state))) else { throw PyreonAuthError.unknownFlow }
-        // Discovery may name the issuer without the final slash the app configured.
-        func bare(_ s: String) -> String { s.hasSuffix("/") ? String(s.dropLast()) : s }
-        try requireAnswer(flow, callback: callback, sameIssuer: bare(flow.issuer) == bare(issuer), now: now)
-        remove(state: state)
+    /// A URL that answers no pending sign-in of this client (issuer and client id) throws and leaves the store as it is.
+    func take(callback: URL, issuer: String, clientId: String, now: Date = Date()) throws -> PyreonAuthFlow {
+        let state = PyreonCallbackQuery.parse(callback.absoluteString)["state"]
+        let flows = read()
+        guard let flow = flows.first(where: { $0.state == state && $0.clientId == clientId }) else { throw PyreonAuthError.unknownFlow }
+        try requireAnswer(flow, callback: callback, sameIssuer: Self.isSameIssuer(flow.issuer, issuer), now: now)
+        write(flows.filter { $0 != flow })
         return flow
     }
 
-    /// Put a taken flow back: its code was not used, so the callback can be delivered again.
-    func restore(_ flow: PyreonAuthFlow) { try? save(flow) }
+    /// Discovery may name the issuer without the final slash the app configured.
+    private static func isSameIssuer(_ a: String, _ b: String) -> Bool {
+        func bare(_ s: String) -> String { s.hasSuffix("/") ? String(s.dropLast()) : s }
+        return bare(a) == bare(b)
+    }
+
+    /// Remove the pending flows of this client (issuer and client id), at whatever redirect URI. A sign-out ends them:
+    /// whatever the provider still answers then finds none, in this launch of the app and in the next.
+    func drop(issuer: String, clientId: String) {
+        let flows = read()
+        let others = flows.filter { !(Self.isSameIssuer($0.issuer, issuer) && $0.clientId == clientId) }
+        if others.count < flows.count { write(others) }
+    }
+
+    /// Put a taken flow back, with its age: its code was not used, so the callback can be delivered again.
+    func restore(_ flow: PyreonAuthFlow, now: Date = Date()) { add(flow, now: now) }
 
     /// Validate the redirect. The flow is read-and-deleted: a callback URL can never be replayed.
     public func complete(callback: URL, issuer: String, issuerParamSupported: Bool = false,
                          now: Date = Date()) throws -> (code: String, flow: PyreonAuthFlow) {
-        let state = PyreonCallbackQuery.parse(callback.absoluteString)["state"] ?? ""
-        guard let raw = backend.read(key: key(state)) else { throw PyreonAuthError.unknownFlow }
-        // Read-and-delete, including an entry that fails to decode.
-        remove(state: state)
-        guard let flow = Self.decode(raw) else { throw PyreonAuthError.unknownFlow }
+        let state = PyreonCallbackQuery.parse(callback.absoluteString)["state"]
+        let flows = read()
+        guard let flow = flows.first(where: { $0.state == state }) else { throw PyreonAuthError.unknownFlow }
+        write(flows.filter { $0 != flow })
         return (try code(callback: callback, flow: flow, issuer: issuer, issuerParamSupported: issuerParamSupported, now: now), flow)
     }
 

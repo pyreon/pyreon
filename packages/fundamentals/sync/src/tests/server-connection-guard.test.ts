@@ -3,6 +3,8 @@
 // relay over loopback sockets: whatever an upgrade asks for, and whatever the
 // app's own hooks do with it, that ONE connection gets an answer (it joins, or
 // it is closed with a code) and the next client is served as usual.
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WebSocket as WsClient } from 'ws'
 import { MSG_UPDATE, encodeSyncMessage } from '../crdt/ws-protocol'
@@ -12,11 +14,9 @@ import { waitFor } from './ws-wait'
 
 describe('sync relay — a connection is answered on its own', () => {
   let server: SyncServer | undefined
+  let cleanup: (() => void) | undefined
   const start = async (options: SyncServerOptions): Promise<number> => {
-    server = await createSyncServer(Object.defineProperties(
-      { host: '127.0.0.1', port: 0, heartbeatIntervalMs: 0 },
-      Object.getOwnPropertyDescriptors(options),
-    ))
+    server = await createSyncServer({ host: '127.0.0.1', port: 0, heartbeatIntervalMs: 0, ...options })
 
     return server.port
   }
@@ -24,6 +24,8 @@ describe('sync relay — a connection is answered on its own', () => {
     vi.restoreAllMocks()
     await server?.close()
     server = undefined
+    cleanup?.()
+    cleanup = undefined
   })
 
   it('reads the request target as a path and a query, whatever it looks like', async () => {
@@ -73,7 +75,7 @@ describe('sync relay — a connection is answered on its own', () => {
     expect(await upgrade(port, '/notes')).toBe('joined')
   })
 
-  it('closes with 4401 when `authorize` says no, throws or rejects, and with 1013 when it does not answer', async () => {
+  it('closes with 4401 when `authorize` says no, and with 1013 when it throws, rejects or does not answer', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
     const port = await start({
       authorizeTimeoutMs: 50,
@@ -86,12 +88,15 @@ describe('sync relay — a connection is answered on its own', () => {
         return room === 'notes'
       },
     })
-    for (const room of ['refused', 'throws', 'rejects']) expect(await upgrade(port, `/${room}`), room).toBe(4401)
+    expect(await upgrade(port, '/refused')).toBe(4401)
     expect(error).not.toHaveBeenCalled()
-    for (const room of ['late', 'late-error']) {
+    for (const room of ['throws', 'rejects', 'late', 'late-error']) {
       error.mockClear()
       expect(await upgrade(port, `/${room}`), room).toBe(1013)
-      expect(error.mock.calls).toEqual([[expect.stringContaining('[Pyreon] sync relay: `authorize` gave no answer within 50 ms')]])
+      expect(error.mock.calls).toEqual([
+        [expect.stringContaining('[Pyreon] sync relay: `authorize` failed'), expect.any(Error)],
+      ])
+      if (room.startsWith('late')) expect(String(error.mock.calls[0]![1])).toContain('no answer within 50 ms')
     }
     expect(await upgrade(port, '/notes')).toBe('joined')
     // An answer after the timeout opens nothing.
@@ -101,16 +106,22 @@ describe('sync relay — a connection is answered on its own', () => {
 
   it('closes only the connection that could not be handled, with 1011', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
-    let failing = false
-    const port = await start({
-      // Read per connection, outside the call the relay already guards.
-      get authorize() {
-        if (failing) throw new Error('unexpected')
+    let failing = true
+    // A request that fails where the relay calls no hook of the app.
+    const http = createServer().prependListener('upgrade', (req) => {
+      const { url } = req
+      Object.defineProperty(req, 'url', {
+        get() {
+          if (failing) throw new Error('unexpected')
 
-        return () => true
-      },
+          return url
+        },
+      })
     })
-    failing = true
+    await new Promise<void>((resolve) => http.listen(0, '127.0.0.1', resolve))
+    cleanup = () => http.close()
+    server = await createSyncServer({ server: http, authorize: 'everyone' })
+    const { port } = http.address() as AddressInfo
     expect(await upgrade(port, '/notes')).toBe(1011)
     expect(error).toHaveBeenCalledWith(expect.stringContaining('[Pyreon] sync relay: closed a connection'), expect.any(Error))
     failing = false

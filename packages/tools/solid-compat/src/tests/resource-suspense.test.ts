@@ -417,18 +417,18 @@ describe('a resource below <Suspense>, in a browser', () => {
 
       return jsx('main', { children: on() ? reads(props.user) : jsx('b', { children: 'next' }) })
     }
-    const Above = () => {
-      const from = user(20)
-
-      return within(jsx(Inner, { user: from }))
-    }
+    // The test says when the answer is there: on a slow machine 5 ms of waiting can be more than the 20 of a request.
+    let answer!: (user: User) => void
+    const asked = new Promise<User>((resolve) => (answer = resolve))
+    const Above = () => within(jsx(Inner, { user: createResource(() => asked)[0] }))
     const stop = render(() => jsx(Above, {}), page)
     await Promise.resolve()
     const seen = [plain(page.innerHTML)]
     leave()
     await later(5)
     seen.push(plain(page.innerHTML))
-    await later(30)
+    answer({ id: 1, name: 'Ann' })
+    await later(5)
     seen.push(plain(page.innerHTML))
     expect(seen).toEqual(texts)
     stop()

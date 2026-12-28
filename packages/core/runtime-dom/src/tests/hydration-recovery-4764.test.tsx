@@ -372,7 +372,7 @@ describe('#4764 (3): a compiled literal slot sweeps the server nodes its value d
   }
 
   it('a value that claims nothing (a throwing component) keeps the server markup', async () => {
-    // `sweepUnclaimed`'s rule, inside a range: nothing adopted and nothing
+    // The rule for a component that throws, inside a range: nothing adopted and nothing
     // mounted means hydration did not happen there; keep the inert markup.
     const src = 'const App = () => <div><s/>{v}<span>after</span></div>'
     const el = host()
@@ -640,7 +640,7 @@ describe('#4764: an adopted reactive range pins none of its nodes', () => {
 })
 
 describe('#4764: no user code, no hiding', () => {
-  // `_userCodeHook` hides a #4599 region's server nodes before user code runs.
+  // `_hydration.hide` hides a #4599 region's server nodes before user code runs.
   // A nullish spread source and a spread without a ref run no user code, so
   // they must not hide (and re-show) anything.
   async function hides(sp: unknown): Promise<number> {

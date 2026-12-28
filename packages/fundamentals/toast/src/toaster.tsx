@@ -1,7 +1,6 @@
 import type { VNodeChild } from '@pyreon/core'
 import { For, nativeCompat, onUnmount, Portal, Show } from '@pyreon/core'
 import { computed, effect, onCleanup } from '@pyreon/reactivity'
-import { setupDelegation } from '@pyreon/runtime-dom'
 import { toastStyles } from './styles'
 import {
   _getDefaultDuration,
@@ -134,25 +133,7 @@ function Toaster(props?: ToasterProps): VNodeChild {
   // mount it was dropped (the host element, the visibilitychange listener and
   // a 'hidden' pause hold all outlived the Toaster), and under a reactive
   // boundary it fired whenever that boundary re-ran.
-  //
-  // Portal HOST + event delegation.
-  //
-  // Toasts render OUTSIDE the app's mount container (a Portal into the body
-  // region). Pyreon delegates common bubbling events (`click`, `submit`,
-  // `focusin`/`focusout`, …) through a SINGLE listener on the mount container
-  // — but a click on a Portal'd dismiss/action button bubbles `button → body`,
-  // never through that container, so the delegated handler never fires (the
-  // dismiss `×`, the action button, and pause-on-FOCUS were all silently
-  // dead). We mount into a per-Toaster host element and install delegation on
-  // IT: clicks inside the host are caught, while the app's own delegated
-  // handlers (outside the host) are NOT — so there's no double-firing that a
-  // listener on `document.body` (an ancestor of the mount root) would cause.
-  // Mirrors @pyreon/elements' per-instance Portal wrapper.
-  const host = document.createElement('div')
-  document.body.appendChild(host)
-  setupDelegation(host)
   onUnmount(() => {
-    host.remove()
     // A pointer or a focus that was in it never leaves it: without this the clock stands still for every later toast.
     _resumeAll('hover')
     _resumeAll('focus')
@@ -233,33 +214,37 @@ function Toaster(props?: ToasterProps): VNodeChild {
     return toasts.slice(Math.max(0, toasts.length - (props?.max ?? 5))).map((t) => t.id)
   })
 
+  // The element around the region is the Portal's content, not appended here: hydration of `document.body` leaves alone
+  // what a Portal put there. The Portal also delegates events on the body, so a click in a toast reaches its handler.
   return (
-    <Portal target={host}>
-      {/* A labeled landmark region (a `<section>` with an accessible name IS a
-          `region`). The live announcement is per-TOAST (each carries `role`
-          alert/status by urgency, which implies its own aria-live) — so the
-          container deliberately does NOT set `aria-live`, which would
-          double-announce every toast. Auto-dismiss pauses on hover (mouse) AND
-          on focus (keyboard): `onFocusIn`/`onFocusOut` are the BUBBLING focus
-          events, so tabbing into any toast (e.g. its close button) pauses the
-          timers the same way hovering does. Both affordances are accessible,
-          so the non-interactive-element rule is suppressed here. */}
-      {/* oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions */}
-      <section
-        class="pyreon-toast-container"
-        style={() => getContainerStyle(props?.position ?? 'top-right', props?.gap ?? 8, props?.offset ?? 16)}
-        aria-label={() => readLabel(props?.label, 'Notifications')}
-        onMouseEnter={() => _pauseAll('hover')}
-        onMouseLeave={() => _resumeAll('hover')}
-        onFocusIn={() => _pauseAll('focus')}
-        onFocusOut={() => _resumeAll('focus')}
-      >
-        <For each={visibleIds} by={(id: string) => id}>
-          {(id: string) => (
-            <ToastItem id={id} dismissLabel={() => readLabel(props?.dismissLabel, 'Dismiss')} />
-          )}
-        </For>
-      </section>
+    <Portal>
+      <div>
+        {/* A labeled landmark region (a `<section>` with an accessible name IS a
+            `region`). The live announcement is per-TOAST (each carries `role`
+            alert/status by urgency, which implies its own aria-live) — so the
+            container deliberately does NOT set `aria-live`, which would
+            double-announce every toast. Auto-dismiss pauses on hover (mouse) AND
+            on focus (keyboard): `onFocusIn`/`onFocusOut` are the BUBBLING focus
+            events, so tabbing into any toast (e.g. its close button) pauses the
+            timers the same way hovering does. Both affordances are accessible,
+            so the non-interactive-element rule is suppressed here. */}
+        {/* oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions */}
+        <section
+          class="pyreon-toast-container"
+          style={() => getContainerStyle(props?.position ?? 'top-right', props?.gap ?? 8, props?.offset ?? 16)}
+          aria-label={() => readLabel(props?.label, 'Notifications')}
+          onMouseEnter={() => _pauseAll('hover')}
+          onMouseLeave={() => _resumeAll('hover')}
+          onFocusIn={() => _pauseAll('focus')}
+          onFocusOut={() => _resumeAll('focus')}
+        >
+          <For each={visibleIds} by={(id: string) => id}>
+            {(id: string) => (
+              <ToastItem id={id} dismissLabel={() => readLabel(props?.dismissLabel, 'Dismiss')} />
+            )}
+          </For>
+        </section>
+      </div>
     </Portal>
   )
 }

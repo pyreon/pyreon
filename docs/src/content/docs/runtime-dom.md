@@ -125,8 +125,8 @@ When `mount` is called, the following lifecycle occurs:
 4. **DOM elements created** -- `document.createElement` for element VNodes (or `cloneNode` for template-optimized elements).
 5. **Props applied** -- Event listeners registered, reactive effects created for dynamic attributes.
 6. **Children mounted** -- Recursive depth-first mount of child VNodes.
-7. **Refs populated** -- `ref.current` is set after the element is inserted into the DOM.
-8. **onMount hooks fired** -- Cleanup functions returned from `onMount` callbacks are tracked.
+7. **Refs set** -- `ref.current` is the element. It may not be in the document yet.
+8. **onMount hooks run** -- `onMount` runs when the new content is in the page: first all its components are set up, then it is inserted, then the hooks run, children before their parents. A function that a hook returns runs at the unmount.
 9. **DevTools registration** -- Component entries registered for the Pyreon DevTools panel.
 
 ### How mountChild Works
@@ -238,6 +238,10 @@ Both hydration paths for a reactive accessor — the marker-delimited range path
 
 During hydration, the walker skips comment nodes and whitespace-only text nodes to find "real" DOM nodes. This ensures that formatting whitespace in server-rendered HTML does not cause mismatches.
 
+#### Styles
+
+When the browser renders a `style` for an element, it replaces the whole `style` the server sent, also what a script or a library wrote there before hydration. What a `ref`, `onMount` or a library sets afterwards stays as long as your style is an object: an update writes the names the object has and removes the ones it no longer has. A style given as text replaces everything. An element without a `style` in the browser's JSX keeps what it has.
+
 #### Hydration with JSX
 
 ```tsx
@@ -276,7 +280,13 @@ A compiled template leaves an element empty when its only child is a value the c
 
 #### Hydration Mismatch Handling
 
-When the server-rendered DOM does not match the client VNode tree, Pyreon falls back to a fresh `mountChild` call for the mismatched subtree. This means hydration is self-healing -- it always produces a correct result, though with a performance cost for the mismatched portion.
+When the server's HTML is not what the client renders, Pyreon reports the difference and corrects it node by node: what fits stays (the element, its text, what a visitor typed), what the server did not have is created, and what the client does not render is removed. A compiled template that differs is replaced as a whole.
+
+Every element, row of a list, accessor (`{() => …}`) and async component has bounds of its own. A difference inside one never touches what stands beside it.
+
+An attribute that only the server sent stays, and a different attribute is not reported.
+
+Two things keep the server's content although the client did not render it: a component that threw without an `<ErrorBoundary>` around it, and one that is still loading. The content stays until the component is there or the part of the page it is in renders again. While a component is loading, what the server sent for it is not connected: a click on it does nothing. Once it has loaded, it is compared with what the component renders, also where the server rendered something else.
 
 Common causes of hydration mismatches:
 
@@ -284,6 +294,24 @@ Common causes of hydration mismatches:
 - **Browser-specific APIs** (e.g., `window.innerWidth`) used during render.
 - **Random values** or UUIDs generated during render.
 - **Conditional rendering** based on client-only state.
+
+#### An element that a script fills
+
+An element that the client renders without children is empty after hydration, as it is after a client-side navigation. What a script put into it before hydration (a map, a widget, a page of its own with `hydrateRoot`) is removed and reported.
+
+Fill it in a `ref`, or in the `onMount` of the component that renders it. Both run after the element was emptied, and what they put in stays:
+
+```tsx
+<div ref={(el) => el && startMap(el)} />
+```
+
+If the content has to be there before, say that the page does not know it. Hydration then leaves the element alone:
+
+```tsx
+<div id="map" dangerouslySetInnerHTML={{ __html: '' }} />
+```
+
+Not emptied are a custom element (a name with a dash, which fills itself), a `<textarea>` (its text is its value), an element with `contenteditable` and what is in it (a visitor may have written there), `<html>`, `<head>`, `<body>` and the container that you hydrate. In a compiled element without children, one text with nothing beside it stays too, and is not reported.
 
 ### Hydration Debug
 
@@ -349,7 +377,7 @@ The hook fires on every hydration mismatch (in addition to the dev-mode console 
 
 Most JSX compiles to `_tpl` templates that adopt the server's DOM in place. In development, a compiled template reports what it corrects with the same message and handler payload as `h()` content: text it rewrites (`root > p > text` for a static child, `> reactive` for a bound one), and an element it cannot adopt because the server rendered a different tag or text there (the first difference, as `tag` or `text`). The rule is that a mismatch is reported exactly when hydration changes what the server rendered. A value the server already rendered is never reported, and any rewrite is, whitespace-only included, as on the `h()` path. Attribute differences are not reported on either path.
 
-These compiled-path reports are development-only, so they cost production bundles nothing. In production, `onHydrationMismatch` still receives `h()`-path mismatches but not compiled-template ones.
+These compiled-path reports are development-only, so they cost production bundles nothing. So are the ones for a text in a row of an `h()` list. In production, `onHydrationMismatch` still receives every other `h()`-path mismatch.
 
 ## Template Cloning
 
@@ -681,8 +709,8 @@ The `style` prop accepts a string or an object:
 
 Object styles are applied per-property via `el.style.setProperty(kebabKey, cssValue)` — **not** `Object.assign(el.style, value)`. This matters for two behaviors `Object.assign` can't give you:
 
-- **Stale-key removal.** The runtime tracks which property keys it wrote on the last pass (a `WeakMap<Element, Set<string>>`, so it dies with the element). If a key present in the *previous* style object is absent from the *new* one, it's explicitly `removeProperty`'d — the property doesn't just linger with its old value. `Object.assign` would leave it stale, since assignment only ever adds/overwrites.
-- **`null`/`undefined` per-property unset.** `style={{ background: active() ? 'red' : null }}` removes the `background` declaration entirely when `active()` is false. `String(null)` is the string `"null"`, an invalid CSS value the browser would otherwise silently ignore (leaving the *previous* value in place) — the runtime special-cases a nullish per-property value into `removeProperty` instead.
+- **Stale-key removal.** The runtime remembers the declarations it wrote on the last pass, per element and only as long as the element lives. If a key present in the *previous* style object is absent from the *new* one, it's explicitly `removeProperty`'d — the property doesn't just linger with its old value. `Object.assign` would leave it stale, since assignment only ever adds/overwrites.
+- **A value that is not set.** `null`, `undefined` and a boolean mean that the object does not set the property: `style={{ background: active() ? 'red' : null }}` and `style={{ background: active() && 'red' }}` remove the `background` declaration entirely when `active()` is false, also one that somebody else has set. `String(null)` is the string `"null"`, an invalid CSS value the browser would otherwise silently ignore (leaving the *previous* value in place) — the runtime calls `removeProperty` for such a value instead.
 
 Object keys are converted from camelCase to kebab-case (`fontSize` → `font-size`) before being set, except custom properties (`--my-var`), which pass through unchanged.
 
@@ -766,10 +794,10 @@ Some important qualifications to "sets the property directly":
 - **`data-*` and `aria-*` are ALWAYS attribute semantics**, even when the tag happens to have a same-named JS property (custom elements in particular). Setting them as attributes keeps `getAttribute`/`dataset`/CSS attribute selectors/SSR-rendered HTML all in agreement.
 - **`value` on `<input>`/`<textarea>` also reflects `defaultValue` on the first write.** A property assignment alone (`el.value = x`) never updates the element's content attribute, but `form.reset()` restores from that attribute — so without this, a client-mounted page's `form.reset()` would clear a field that a *hydrated* page's `form.reset()` correctly restored, purely because SSR could only ever have emitted an attribute. Pyreon establishes `defaultValue` once (not on every keystroke of a controlled input, which would drag the reset target along with typing) so `form.reset()` behaves identically whether the page was hydrated or client-mounted.
 - **`checked` and `selected` work the same way.** The property is the live state, so a signal moves it also after the user has clicked. Its first value becomes the attribute, which is what `form.reset()` returns to.
-- **The order of `value`, `type`, `min`, `max` and `step` does not matter.** A range ends at 100 until it has another `max`, so the browser cuts `value={150}` when it comes first. Pyreon remembers the value and writes it again after each of these attributes: `<input type="range" value={150} max={200} />` shows 150, also when a `max` that comes from a signal rises later. Once the user changes the field, their choice stays until you write another value. A `defaultValue` comes back in the same way. Like the late options of a `<select>` below, this ships only with apps that need it: the compiler emits a `trackInputLimits()` call in each module with a range whose limits can change or stand after its value, or with a `type` that can change. It cannot look into a spread, so write `type="range"` on the element itself: `<input type="range" {...props} />`. An app that gets the type from a spread, builds the field with `h()`, or uses a compat package calls `trackInputLimits()` once itself. A warning in development says so when a range was cut for that reason.
+- **The order of `value`, `type`, `min`, `max` and `step` does not matter.** A range ends at 100 until it has another `max`, so the browser cuts `value={150}` when it comes first. Pyreon remembers the value and writes it again after each of these attributes: `<input type="range" value={150} max={200} />` shows 150, also when a `max` that comes from a signal rises later. Once the user changes the field, their choice stays until you write another value. A `defaultValue` comes back in the same way. Like the late options of a `<select>` below, this ships only with apps that need it: the compiler emits a `trackInputLimits()` call in each module with a range whose limits can change or stand after its value, or with a `type` that can change. A component with `type="range"`, such as a styled input, counts as well. It cannot look into a spread, so write `type="range"` on the element itself: `<input type="range" {...props} />`. An app that gets the type from a spread, is not compiled, or uses a compat package calls `trackInputLimits()` once itself. A warning in development says so when a range was cut for that reason.
 - **Name radio groups by id, not by position.** With `` name={`answer-${index()}`} `` a new first row shares its name with an old one until all rows are renamed, and the browser keeps only one checked button for each name, so some rows lose their answer. `` name={`answer-${row.id}`} `` avoids it.
 - **A property that would change a text is not used.** `el.translate = "no"` turns translation on, and `img.width = "100%"` sets 0. Where the property is a boolean or a number, a text is written as the attribute.
-- **`<select value>` is a special case (works correctly, but the mechanics are worth knowing).** `<select>` has no `value` CONTENT attribute at all — the HTML parser ignores one if you write it — and the `.value` PROPERTY setter selects the matching `<option>`, so it can only work correctly once the `<option>` children exist. The compiler defers a select's `value` binding until AFTER its children are mounted (both statically and reactively), and SSR marks the matching `<option selected>` instead of emitting a dead `value=` attribute. The value is applied at mount and, if its option is not there yet (a `<For>` over a list that loads after mount, options swapped in by `<Show>`, inside an `<optgroup>` too), again as soon as a matching option arrives, unless the user has picked an option before that. After it has been applied, the select is uncontrolled: a user's pick, an `onChange` that declines the change, or a removed option is not undone on later option updates, and a value with no matching option leaves the browser's default selection. To select something else from code, set the signal. A nullish `value` leaves the selection to the options' own `selected`, and a `multiple` select is left to the browser. The late-option handling ships only with apps that use it: the compiler emits a `trackSelectOptions()` call (from `@pyreon/runtime-dom`) in each module that renders `<select value>` or a `<select {...spread}>` (a spread may carry `value`); an app that builds selects with `h()` and no compiler, or uses a compat package, calls `trackSelectOptions()` once itself. You don't need to do anything differently — `<select value={choice()}>...</select>` just works — but if you're debugging a select that shows the wrong initial option, this ordering is usually why.
+- **`<select value>` is a special case (works correctly, but the mechanics are worth knowing).** `<select>` has no `value` CONTENT attribute at all — the HTML parser ignores one if you write it — and the `.value` PROPERTY setter selects the matching `<option>`, so it can only work correctly once the `<option>` children exist. The compiler defers a select's `value` binding until AFTER its children are mounted (both statically and reactively), and SSR marks the matching `<option selected>` instead of emitting a dead `value=` attribute. The value is applied at mount and, if its option is not there yet (a `<For>` over a list that loads after mount, options swapped in by `<Show>`, inside an `<optgroup>` too), again as soon as a matching option arrives, unless the user has picked an option before that. After it has been applied, the select is uncontrolled: a user's pick, an `onChange` that declines the change, or a removed option is not undone on later option updates, and a value with no matching option leaves the browser's default selection. To select something else from code, set the signal. A nullish `value` leaves the selection to the options' own `selected`, and a `multiple` select is left to the browser. The late-option handling ships only with apps that use it: the compiler emits a `trackSelectOptions()` call (from `@pyreon/runtime-dom`) in each module that renders `<select value>` or a `<select {...spread}>` (a spread may carry `value`), or that makes a select from the tag's name: `styled('select')`, `h('select', { value })`, a component with `tag="select"`, a rocketstyle component with `tag: 'select'`. It does not see a name that comes from a variable or a function (`h(tag, …)`, `component={() => 'select'}`), `styled['select']`, `Pyreon.h('select')` of a namespace import, or a library that was not compiled; such an app, one that is not compiled itself, or one with a compat package calls `trackSelectOptions()` once when it starts. You don't need to do anything differently — `<select value={choice()}>...</select>` just works — but if you're debugging a select that shows the wrong initial option, this ordering is usually why.
 - **A property that turns out to be read-only never crashes the mount.** A handful of DOM properties that look assignable are actually getter-only IDL accessors (`input.list`, `input.form`, `select.options`, `table.rows`, `video.buffered`, …). Pyreon tries the property assignment and falls back to `setAttribute` if it throws — so `<input list="my-datalist">` (an ordinary, documented prop) works correctly instead of crashing strict-mode code with "Cannot set property list which has only a getter".
 - **The parts of a link's URL are attributes.** `protocol`, `username`, `password`, `host`, `hostname`, `port`, `pathname`, `search` and `hash` are properties of `<a>` and `<area>` that rewrite `href`. As props they are written as plain attributes, as on the server; build the whole URL in `href`.
 - **SVG and MathML elements always use `setAttribute`**, never property assignment — many of their properties (`SVGRectElement.x`, `SVGMarkerElement.refX`, …) are read-only `SVGAnimated*` accessors, so property assignment would throw for those elements categorically. This matches React, Vue, and Solid.
@@ -832,6 +860,17 @@ For trusted HTML content, use `dangerouslySetInnerHTML` with an `__html` propert
 ```tsx
 // Raw HTML -- you own sanitization
 <div dangerouslySetInnerHTML={{ __html: trustedHtml }} />
+```
+
+On a page that the server rendered, the browser keeps the HTML of the server and does not compare it, as in React. HTML that is different in the browser, such as the preview of a stored draft, appears with its next change. To show it at once, set it after the page is hydrated:
+
+```tsx
+const html = signal('')
+onMount(() => {
+  html.set(render(draft()))
+})
+
+return <div dangerouslySetInnerHTML={{ __html: html() }} />
 ```
 
 #### outerHTML and outerText are not props
@@ -1554,8 +1593,8 @@ Pyreon automatically detects SVG and MathML elements and creates them with the c
 
 No configuration is needed -- the runtime checks the tag name against a built-in set and selects the appropriate namespace. This includes all standard SVG elements (`svg`, `circle`, `path`, `rect`, `text`, `g`, `defs`, `use`, `clipPath`, `mask`, `filter`, `linearGradient`, `radialGradient`, etc.) and MathML elements (`math`, `mrow`, `mi`, `mo`, `mn`, `mfrac`, `msqrt`, `mtext`, etc.).
 
-:::note{title="The compiled _tpl() path handles SVG too, via a separate mechanism"}
-The description above is for `h()`/component-produced elements. When the compiler compiles a static DOM tree into `_tpl(html, bindFn)` (see [`@pyreon/compiler`'s template emission](/docs/compiler#pass-3-template-emission)), the template's HTML string is parsed via `<template>.innerHTML` — and the HTML parser only enters SVG foreign-content mode when it sees a literal `<svg>` tag. A template rooted at a BARE svg-namespace element with no `<svg>` wrapper (this happens when a `<svg>` parent has reactive `<For>` children, so it's not itself templatized, and each child `<g>`/`<path>` ends up as its OWN `_tpl` call) would otherwise clone inert `HTMLUnknownElement` nodes instead of real SVG. `_tpl()` detects this case and parses the HTML inside a synthetic `<svg>` wrapper before moving the children into the cached template, so this works correctly and needs no special handling on your part — but it's worth knowing that a `<g>`/`<path>`/etc. that never appears as a direct sibling of a literal `<svg>` in your JSX is the shape that exercises this path.
+:::note{title="Compiled templates handle SVG too, via a separate mechanism"}
+The description above is for `h()`/component-produced elements. When the compiler compiles a static DOM tree into `_tpl(html, bindFn)` (see [`@pyreon/compiler`'s template emission](/docs/compiler#pass-3-template-emission)), the template's HTML string is parsed via `<template>.innerHTML` — and the HTML parser only enters SVG foreign-content mode when it sees a literal `<svg>` tag. A template rooted at a BARE svg-namespace element with no `<svg>` wrapper (this happens when a `<svg>` parent has reactive `<For>` children, so it's not itself templatized, and each child `<g>`/`<path>` ends up as its OWN template) would otherwise clone inert `HTMLUnknownElement` nodes instead of real SVG. The compiler sees this from the tag and calls `_tplNs()` for it, which parses the HTML inside a synthetic `<svg>` wrapper before moving the children into the cached template, so this works correctly and needs no special handling on your part — but it's worth knowing that a `<g>`/`<path>`/etc. that never appears as a direct sibling of a literal `<svg>` in your JSX is the shape that exercises this path.
 :::
 
 ### Tags that HTML and SVG share
@@ -1687,6 +1726,7 @@ In production builds, duplicate `key` values in keyed lists emit a one-time cons
 | Export                                  | Description                                                                                                                                          |
 | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
 | `_tpl`                                  | Compiler-emitted template instantiation (`cloneNode` + run the bind function)                                                                      |
+| `_tplNs`                                | The same for a template that is SVG or MathML content, or that has something mounted into it; an app without one does not carry it                  |
 | `bindPolymorphicText`                   | The general reactive text/subtree binding — handles a value that may be text, a VNode, an array, or `null`, upgrading in place if the shape changes |
 | `_bindText`                             | Compiler-emitted O(1) direct text binding for a signal/computed source (or a plain callable, via a slower fallback)                                 |
 | `_bindProp`                             | Compiler-emitted text binding for a bare `props.x` read — takes the O(1) direct path when the prop's getter carries `.direct`, else falls back      |

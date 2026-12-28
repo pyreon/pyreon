@@ -1,6 +1,6 @@
 {
   "name": "@pyreon/zero-content",
-  "version": "0.60.1",
+  "version": "0.61.1",
   "description": "Pyreon Zero — content layer for markdown-driven Pyreon sites. Compile-time .md/.mdx → Pyreon JSX, typed content collections (zod), convention-scanned MDX components.",
   "license": "MIT",
   "homepage": "https://github.com/pyreon/pyreon/tree/main/packages/zero/zero-content#readme",
@@ -71,7 +71,7 @@
   },
   "peerDependencies": {
     "@pyreon/core": "workspace:*",
-    "@pyreon/reactivity": "workspace:^",
+    "@pyreon/reactivity": "workspace:*",
     "@pyreon/runtime-dom": "workspace:^",
     "@pyreon/zero": "workspace:^",
     "katex": ">=0.15.0",

@@ -94,7 +94,7 @@ describe('gen-docs — hooks snapshot', () => {
       // 8. Composition primitives.
       const merged = useMergedRef(localRef, props.ref)   // forward ref + capture local
       useUpdateEffect(() => value(), (v) => save(v))     // watch-style (source, cb); skips first run
-      useIsomorphicLayoutEffect(() => queueMicrotask(measure))   // another name for onMount
+      useIsomorphicLayoutEffect(measure)                 // another name for onMount
 
       // 9. More state + lifecycle.
       const { count, inc, dec, reset } = useCounter(0, { min: 0, max: 10 })  // numeric counter, clamped
@@ -161,8 +161,8 @@ describe('gen-docs — hooks snapshot', () => {
     expect(focusTrap.notes).toContain('focusin containment')
 
     const inertOthers = record['hooks/useInertOthers']!
-    expect(inertOthers.mistakes?.split('\n').length).toBe(4)
-    expect(inertOthers.notes).toContain('refcount')
+    expect(inertOthers.mistakes?.split('\n').length).toBe(5)
+    expect(inertOthers.notes).toContain('FOLLOWS THE PAGE')
 
     const infinite = record['hooks/useInfiniteScroll']!
     expect(infinite.mistakes?.split('\n').length).toBe(3)

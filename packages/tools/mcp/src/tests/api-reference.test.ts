@@ -400,7 +400,7 @@ describe('api-reference', () => {
     it('onMount documents cleanup return value', () => {
       const entry = API_REFERENCE['core/onMount']
       expect(entry?.notes).toContain('cleanup')
-      expect(entry?.mistakes?.split('\n').length).toBe(4)
+      expect(entry?.mistakes?.split('\n').length).toBe(5)
     })
   })
 
@@ -412,6 +412,7 @@ describe('api-reference', () => {
       'runtime-dom/TransitionGroup',
       'runtime-dom/KeepAlive',
       'runtime-dom/_tpl',
+      'runtime-dom/_tplNs',
       'runtime-dom/_bindText',
       'runtime-dom/sanitizeHtml',
     ]
@@ -467,11 +468,13 @@ describe('api-reference', () => {
       expect(entry!.notes).toBeTruthy()
     })
 
-    it('createRouter carries 14 mistakes covering hash mode, memory mode, catch-all, tab stacks, initial-navigation guards, guard push loops, loading, guard throws and refused revalidate', () => {
+    it('createRouter carries 16 mistakes covering hash mode, memory mode, catch-all, tab stacks, initial-navigation guards, guard push loops, loading, guard throws, refused and failed revalidate and the data of the first page', () => {
       const entry = API_REFERENCE['router/createRouter']
       expect(entry?.notes).toContain('routes')
       expect(entry?.notes).toContain('Router')
-      expect(entry?.mistakes?.split('\n').length).toBe(14)
+      expect(entry?.mistakes?.split('\n').length).toBe(16)
+      expect(entry?.mistakes).toContain('without handling its rejection')
+      expect(entry?.mistakes).toContain('at the start so that the first page gets its loader data')
       expect(entry?.mistakes).toContain('mode: "memory"')
       expect(entry?.mistakes).toContain('initial navigation')
       expect(entry?.mistakes).toContain('fails closed')

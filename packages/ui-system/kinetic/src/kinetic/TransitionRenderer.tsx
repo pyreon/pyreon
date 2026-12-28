@@ -7,7 +7,7 @@ import useAnimationEnd from '../useAnimationEnd'
 import { useReducedMotion } from '../useReducedMotion'
 import { applyReducedMotionEnd } from '../reduced-motion'
 import useTransitionState from '../useTransitionState'
-import { decorationStyle, decoratedProps } from '../live-decoration'
+import { decorationStyle, decoratedProps, shownRef } from '../live-decoration'
 import { isDynamicProp, readCallbacks, readLive, resolveLive } from '../live-prop'
 import {
   addClasses,
@@ -189,6 +189,10 @@ const TransitionRenderer = (props: TransitionRendererProps): VNode | null => {
   // Mirrors the fix shape applied to the top-level `<Transition>`.
   // Ecosystem norm (Framer Motion / react-transition-group / react-
   // spring): content is structural, animation is visual.
+  const hidden = {
+    class: props.config.leaveTo ?? props.config.enterFrom,
+    style: props.config.leaveToStyle ?? props.config.enterStyle,
+  }
   const wasInitiallyShown = props.show()
 
   if (wasInitiallyShown) {
@@ -227,7 +231,7 @@ const TransitionRenderer = (props: TransitionRendererProps): VNode | null => {
           props.config.tag,
           // Descriptor-preserving merge — reactive HTML attrs keep their
           // getters; ref wins last. `{ ...props.htmlProps }` would freeze them.
-          mergeProps(props.htmlProps, decoratedProps(props.htmlProps, {}, mergedRef)),
+          mergeProps(props.htmlProps, decoratedProps(props.htmlProps, {}, shownRef(props.htmlProps, hidden, mergedRef))),
           props.children,
         )}
       </Show>
@@ -255,9 +259,7 @@ const TransitionRenderer = (props: TransitionRendererProps): VNode | null => {
   // populate `enterStyle` as the hidden state and may not set
   // `leaveToStyle` at all; without this fallback, presets would SSR-render
   // VISIBLE → flash-on-hydration.
-  const hiddenClass = props.config.leaveTo ?? props.config.enterFrom
-  const hiddenStyle = props.config.leaveToStyle ?? props.config.enterStyle
-  const extra = decoratedProps(props.htmlProps, { class: hiddenClass, style: hiddenStyle }, mergedRef)
+  const extra = decoratedProps(props.htmlProps, hidden, mergedRef)
 
   return h(props.config.tag, mergeProps(props.htmlProps, extra), props.children)
 }

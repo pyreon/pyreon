@@ -6,9 +6,9 @@ import { VERCEL_ADAPTER_OUTPUT } from './contract'
 import { patternToRegex } from './deploy-targets'
 import { EDGE_HANDLER_BODY, EDGE_INIT_FILE, platformCompressionLine, renderEdgeInit, SENDABLE_RESPONSE_RUNTIME } from './edge-wrapper'
 import { vercelSecurityRoutes } from './host-headers'
-import { materialize, stageClientThenServer } from './stage'
+import { clearStaged, materialize, stageClientThenServer } from './stage'
 import { securityRuntime } from './security-runtime'
-import { listStaticFiles } from './static-files'
+import { listStaticFiles, pathForms } from './static-files'
 import { validateBuildInputs } from './validate'
 import { warnMissingEnv } from './warn-missing-env'
 
@@ -24,6 +24,9 @@ import { warnMissingEnv } from './warn-missing-env'
  *   copy of the prerendered dist.
  * - `functions/ssr.func/` — serverless function for SSR (SSR mode only).
  * - `config.json` — routing configuration (`version: 3`).
+ *
+ * `static/` and `functions/` hold what the last build wrote: both are removed
+ * before they are written. The rest of `.vercel/output` stays.
  *
  * @example
  * ```ts
@@ -85,6 +88,7 @@ export function vercelAdapter(adapterOptions: VercelAdapterOptions = {}): Adapte
         const { join } = await import('node:path')
         const vercelDir = join(options.projectRoot, ...VERCEL_ADAPTER_OUTPUT.outputDir.split('/'))
         const staticDir = join(vercelDir, 'static')
+        for (const dir of [staticDir, join(vercelDir, 'functions')]) await clearStaged(dir, [options.outDir])
         await mkdir(staticDir, { recursive: true })
         // Stage the prerendered dist into static/. `ssgPlugin` removes its
         // internal SSR build (`.zero-ssg-server`) BEFORE calling the adapter,
@@ -115,6 +119,8 @@ export function vercelAdapter(adapterOptions: VercelAdapterOptions = {}): Adapte
       const funcDir = join(functionsDir, `${VERCEL_ADAPTER_OUTPUT.functionName}.func`)
       const deploy = options.deploy
 
+      const sources = [options.outDir, options.clientOutDir, options.serverEntry, options.edgeServerEntry]
+      for (const dir of [staticDir, functionsDir]) await clearStaged(dir, sources)
       await mkdir(staticDir, { recursive: true })
       await mkdir(funcDir, { recursive: true })
 
@@ -217,7 +223,7 @@ export default { fetch: vercelHandler }
       // The function's answers carry their own security headers; the files need routes.
       const securityRoutes = await vercelSecurityRoutes(options.config, options.projectRoot, [
         { url: `/${options.assetsDir ?? 'assets'}/`, src: `${escapeRegExp(assetPrefix)}/.*` },
-        ...staticFiles.map((url) => ({ url, src: escapeRegExp(url) })),
+        ...staticFiles.flatMap((url) => pathForms(url).map((form) => ({ url, src: escapeRegExp(form) }))),
       ])
 
       // Vercel Build Output config
@@ -234,13 +240,11 @@ export default { fetch: vercelHandler }
             src: `${assetPrefix}/(.*)`,
             headers: { 'Cache-Control': 'public, max-age=31536000, immutable' },
           },
-          // Favicon and manifest
-          { src: '/(favicon\\..*|site\\.webmanifest|robots\\.txt|sitemap\\.xml)', dest: '/$1' },
-          // Every other file in `static/` (the user's `public/`): without a
-          // route it falls to the catch-all below and the SSR function answers
-          // it with an HTML page.
+          // Every other file in `static/`: without a route it falls to the
+          // catch-all below and the SSR function answers it with an HTML page.
+          // Only files that are there: the app may answer `/robots.txt` itself.
           ...(staticFiles.length > 0
-            ? [{ src: `/(${staticFiles.map((p) => escapeRegExp(p.slice(1))).join('|')})`, dest: '/$1' }]
+            ? [{ src: `/(${staticFiles.flatMap(pathForms).map((p) => escapeRegExp(p.slice(1))).join('|')})`, dest: '/$1' }]
             : []),
           // Routes declaring the non-default runtime → their own function.
           ...splitRoutes.map((r) => ({ src: patternToRegex(r.pattern), dest: `/${splitName}` })),

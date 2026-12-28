@@ -14,27 +14,6 @@ import type { PyreonTheme } from './enrichTheme'
 import { enrichTheme } from './enrichTheme'
 import { context } from '@pyreon/ui-core'
 import { setThemeEngine } from '@pyreon/ui-core/internal'
-
-// ── Register the theme engine with @pyreon/ui-core ──────────────────────────
-// `<PyreonUI>` (in the base @pyreon/ui-core) reads enrichTheme/themeToCssVars/
-// cpseRewrite through a registration seam, so ui-core carries NO dependency on
-// unistyle — breaking the ui-core ↔ unistyle cycle (unistyle → ui-core only).
-// Runs at unistyle module load; by the time any `<PyreonUI>` mounts, unistyle
-// is in the module graph and the engine is registered.
-setThemeEngine({
-  enrichTheme,
-  themeToCssVars,
-  cpseRewrite,
-  // The `.theme()` -> CSS bridge. `@pyreon/rocketstyle` cannot import unistyle
-  // (it does not depend on it and must keep working without it), so it reaches
-  // `makeItResponsive` the same way `<PyreonUI>` reaches `enrichTheme`.
-  responsiveStyles: (theme, css) =>
-    makeItResponsive({
-      theme: theme as NonNullable<Parameters<typeof makeItResponsive>[0]['theme']>,
-      styles,
-      css: css as Parameters<typeof makeItResponsive>[0]['css'],
-    }),
-})
 import type {
   Breakpoints,
   CreateMediaQueries,
@@ -73,6 +52,28 @@ import {
 import type { BrowserColors, Color, Defaults, PropertyValue, UnitValue } from './types'
 import type { StripUnit, Value, Values } from './units'
 import { stripUnit, value, values } from './units'
+
+// ── Register the theme engine with @pyreon/ui-core ──────────────────────────
+// `<PyreonUI>` (in the base @pyreon/ui-core) reads enrichTheme/themeToCssVars/
+// cpseRewrite through a registration seam, so ui-core carries NO dependency on
+// unistyle — breaking the ui-core ↔ unistyle cycle (unistyle → ui-core only).
+// Runs at unistyle module load; by the time any `<PyreonUI>` mounts, unistyle
+// is in the module graph and the engine is registered.
+setThemeEngine({
+  breakpoints: breakpoints.breakpoints,
+  enrichTheme,
+  themeToCssVars,
+  cpseRewrite,
+  // The `.theme()` -> CSS bridge. `@pyreon/rocketstyle` cannot import unistyle
+  // (it does not depend on it and must keep working without it), so it reaches
+  // `makeItResponsive` the same way `<PyreonUI>` reaches `enrichTheme`.
+  responsiveStyles: (theme, css) =>
+    makeItResponsive({
+      theme: theme as NonNullable<Parameters<typeof makeItResponsive>[0]['theme']>,
+      styles,
+      css: css as Parameters<typeof makeItResponsive>[0]['css'],
+    }),
+})
 
 export type {
   AlignContent,

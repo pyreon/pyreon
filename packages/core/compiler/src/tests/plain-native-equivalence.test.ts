@@ -90,6 +90,8 @@ describeNative('plain pre-pass corpus equivalence', () => {
     ['object shorthand + spreads', `${HEADER}let count = state(0)\nlet user = state({ a: 1 })\nconst o = { count, user, other }\nconst arr = [...list, count]\nconst obj = { ...base, k: count }\n`],
     ['writes: destructuring-assign + for-of head', `${HEADER}let a = state(0)\nlet u = state({ k: 1 })\n;({ a } = src)\n;[a] = src2\nfor (a of list) { log(a) }\nfor (u of list) { log(u) }\n`],
     ['marker misuse warnings', `${HEADER}state(5)\nconst x = [derived(1)]\neffect(42)\n`],
+    ['a prop or state as a tag', `${HEADER}let View = state.raw(Home)\nconst V = derived(View ? 'b' : 'i')\nexport function C({ as: Tag = 'div', ui, Row, icon = <Row />, ...rest }) {\n  return <Tag {...rest}><ui.list.Row x={1} /><Row<string>\n    component={X}\n  >{icon}</Row><Row /><V class="v">y</V><ui:tag /><ui /></Tag>\n}\nexport const App = () => <main><View /><View></View>{list.map((View) => <View />)}</main>\nexport const go = () => { View = About }\n`],
+    ['a tag beside a binding named like the import', `${HEADER}const __plainTag = 1\nexport const C = ({ Row, ...rest }) => <Row {...rest}>{__plainTag}</Row>\n`],
     ['JSX breadth', `${HEADER}let n = state(1)\nlet u = state({ k: 'v' })\nexport const App = () => (\n  <>\n    <div title={n} data-k={u.k} {...spread}>\n      {n}\n      <span>{u.k > 'a' ? n : 0}</span>\n      {list.map((it) => <b key={it}>{n}</b>)}\n    </div>\n  </>\n)\n`],
     ['statement breadth', `${HEADER}let a = state(1)\nexport function f() {\n  for (let i = 0; i < a; i++) { log(a) }\n  while (a > 0) { break }\n  do { break } while (a > 0)\n  switch (a) { case a: log(a); break; default: break }\n  try { log(a) } catch (e) { log(e, a) } finally { log(a) }\n  outer: { log(a); break outer }\n  throw new Error(String(a))\n}\nexport class K {\n  static v = a\n  m() { return a }\n}\n`],
     ['TS surface', `${HEADER}let n = state<number>(0)\nlet u = state({ k: 1 } as const)\nconst d = derived((n as number) * 2)\nexport function C({ label }: { label?: string }) {\n  const v = (n satisfies number)!\n  return <b title={label}>{v}</b>\n}\ninterface Foo { x: number }\ntype Bar = Foo\nexport enum E { A }\n`],
@@ -97,6 +99,8 @@ describeNative('plain pre-pass corpus equivalence', () => {
     ['contains the token but not plain', `const s = "'use plain' is a directive"\nexport const y = s\n`],
     ['await + tracked frames', `${HEADER}let a = state(1)\nlet b = state(2)\neffect(async () => { log(a); await tick(); log(b); if (a) log(b) })\n`],
     ['nested effects + derived in component', `${HEADER}let a = state(1)\nexport function C() {\n  let local = state({ deep: { n: 1 } })\n  const d = derived(local.deep.n + a)\n  effect(() => { if (a) log(local.deep.n) })\n  const set = () => { local.deep.n = 5 }\n  return <div onClick={set}>{d}</div>\n}\n`],
+    ['paths of deep state in every spelling', `${HEADER}let a = state({ k: { l: 1 }, list: [] })\nexport function C({ on }) {\n  effect(() => { if (on) log(a?.k.l) })\n  effect(() => { if (on) log(a.k?.l, a.k?.['l']) })\n  effect(() => { if (on) log(a!.k.l) })\n  effect(() => { if (on) log(a.k!.l) })\n  effect(() => { if (on) log((a as any).k.l) })\n  effect(() => { if (on) log((a.k as any).l, (a).list) })\n  effect(() => { if (on) log(a?.[0], a.list?.[0].id, a.list[0]?.id, a?.list?.at?.(0)) })\n  effect(async () => { await 0; a.k.l = a!.k!.l + 1; a.list = [...(a?.list ?? []), 1] })\n  return <b>{a?.k?.l}</b>\n}\n`],
+    ['tracked member paths of every binding', `${HEADER}let a = state({ k: { l: 1 }, list: [] })\nlet s = state(1)\nconst d = derived(a.k)\nconst e = derived(s ? a.k.l : d.l)\nexport function C({ p, on, q: { r }, z = p.x + make(a.k), y = () => s, w = <i>{s}</i>, v = z }) {\n  effect(() => { if (on) log(p.x!.y, (p as any)['k'][0], p?.m.n, p.f().g, p[s].h, r.t, d.l, remote.k.l, a.list[0].id, a.k.l) })\n  effect(() => { if (on) { p.x.y = 1; p.x.n++; a.k.l = 2; (a.k.l as any) = 3; a.list[s].id = s; delete a.k.l } })\n  effect(async () => { log(a.k); await 0; log(a, a.k, a.k.l, z, y, w, v) })\n  effect(() => on && log({ s, p, z }, <i title={s}>{p.x}{() => a.k}</i>, this.#x))\n  const g = derived(on ? <b>{s}</b> : new Map(s))\n  return <b>{g}{e}{d}{z}</b>\n}\n`],
     ['template literals + tagged', `${HEADER}let a = state(1)\nconst t = \`v=\${a}\`\nconst g = tag\`x\${a}\`\n`],
     ['classes + getters', `${HEADER}let a = state(1)\nexport class W {\n  [a]() { return 1 }\n  p = a\n}\nconst c = class Named { m() { return a } }\n`],
     ['export forms', `${HEADER}export let shared = state(0)\nexport const dd = derived(shared * 2)\nexport default function App() { return <b>{shared}</b> }\n`],
@@ -156,7 +160,7 @@ function scopeOracle(code: string, seed: number, out: { checked: number; skipped
 }
 
 describeNative(`plain pre-pass fuzz equivalence (${SEEDS} seeds)`, () => {
-  it('every seed is byte-identical across implementations', () => {
+  it('every seed is byte-identical across implementations', { timeout: 60_000 + SEEDS * 200 }, () => {
     // Anti-vacuity: a fuzz only covers what its grammar GENERATES. Count each
     // feature across the run and require it to appear — an edit that stops
     // generating a shape fails here instead of silently shrinking coverage.

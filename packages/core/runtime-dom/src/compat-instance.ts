@@ -50,7 +50,7 @@ import {
 } from '@pyreon/reactivity/internal'
 import { isCapture, startSelect } from './compat-dom'
 import { type Field, keepField, shows, writeProp } from './compat-field'
-import { COMPONENT, EMPTY, FOREIGN, HOST, kindOf, LIST, listOf, rootKids, TEXT } from './compat-kind'
+import { COMPONENT, EMPTY, FOREIGN, holdsMatch, HOST, kindOf, LIST, listOf, rootKids, TEXT } from './compat-kind'
 import { EVENT_RE, Holes, isPlain, isSame, newest, raw } from './compat-props'
 import { endHooks, endRun, run, startHooks } from './compat-run'
 import { type HydrateWalk, keepsItself, type LiveFragment } from './live-fragment'
@@ -772,11 +772,15 @@ function convert(s: Slot, path: string, v: unknown): unknown {
   const shown = path.startsWith('children')
   if (Array.isArray(v)) {
     if (!shown) return v
-    if (v.some((c) => _isVNode(c) && c.type === Match)) return v.map((c, i) => convert(s, `${path}.${i}`, c))
+    if (holdsMatch(v)) return v.map((c, i) => convert(s, `${path}.${i}`, c))
   } else if (!_isVNodeLike(v) || (!shown && isValue(v))) return v
-  else if (_isVNode(v) && v.type === Match) {
-    const { props } = v
-    return { ...v, props: { ...props, children: convert(s, `children.${path}`, props.children) } }
+  else if (_isVNode(v) && (v.type === Match || (shown && holdsMatch(v)))) {
+    const { children, props } = v
+    return {
+      ...v,
+      children: children.map((c, i) => convert(s, `children.${path}.${i}`, c) as VNodeChild),
+      props: { ...props, children: convert(s, `children.${path}`, props.children) },
+    }
   }
   const hole = holes.at[path]
   // A live position of a component above, passed on: the one that made it keeps it up to date.

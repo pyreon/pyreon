@@ -1,6 +1,36 @@
 import { describe, expect, it } from 'vitest'
-import { _compatProps, makeReactiveProps, REACTIVE_PROP, _rp, _wrapSpread } from '../props'
+import { h } from '../h'
+import { _child, _compatProps, makeReactiveProps, REACTIVE_PROP, _rp, _wrapSpread } from '../props'
 import { signal } from '@pyreon/reactivity'
+
+describe('_child', () => {
+  const add = (...given: unknown[]): string => `got ${given.length}: ${given.join(', ')}`
+
+  // The renderer calls it without arguments and mounts a function it gets as an
+  // accessor of its own: called here, what that reads would be read by the wrong one.
+  it('gives the child itself when it is called without arguments', () => {
+    for (const child of [add, h('b', null), 'text', null, undefined]) expect(_child(() => child)()).toBe(child)
+  })
+
+  it('hands arguments on, also an `undefined` one', () => {
+    expect(_child(() => add)(1, 'two')).toBe('got 2: 1, two')
+    expect(_child(() => add)(undefined)).toBe('got 1: ')
+    expect(_child(() => _child(() => add))(1)).toBe('got 1: 1')
+  })
+
+  it('gives a child that is no function whatever it is called with', () => {
+    expect(_child(() => 'text')(1)).toBe('text')
+    expect(_child(() => null)(1)).toBe(null)
+  })
+
+  it('reads the child of now', () => {
+    const child = signal<unknown>('text')
+    const given = _child(() => child())
+    child.set(add)
+    expect(given()).toBe(add)
+    expect(given(1)).toBe('got 1: 1')
+  })
+})
 
 describe('makeReactiveProps', () => {
   // Perf contract (deep-tree mount, 2026-11): a null-prototype result is a

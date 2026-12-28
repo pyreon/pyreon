@@ -138,7 +138,7 @@ const validAs = (src: string, file: string): boolean =>
 /** Why an output's occurrence count differs from the source's (never a pass). */
 function countChangeReason(out: string): string {
   if (/\?\? \(/.test(out)) return 'a props default is re-emitted at each read site'
-  if (/void \(/.test(out)) return 'an effect prologue adds a tracked read'
+  if (/\} catch \{\}/.test(out)) return 'an effect prologue adds a tracked read'
   if (/\.set\(/.test(out)) return 'a write becomes .set(); a compound or update write also reads'
 
   return 'UNEXPLAINED'

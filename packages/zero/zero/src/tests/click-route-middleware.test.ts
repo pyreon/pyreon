@@ -10,7 +10,7 @@
  */
 import { h } from '@pyreon/core'
 import type { RouteRecord } from '@pyreon/router'
-import { createRouter, defineSearch, RouterView, serverData } from '@pyreon/router'
+import { createRouter, defineSearch, hydrateLoaderData, RouterView, serverData } from '@pyreon/router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createServer } from '../entry-server'
 import { ROUTE_GATE_TAG } from '../route-gate'
@@ -244,6 +244,8 @@ describe('the page on screen asks again', () => {
   it('at another query when it has a server loader, as before', async () => {
     const { open, log, requests } = app(() => undefined)
     const router = open('/account/report?of=1')
+    // The page came from the server with its data.
+    hydrateLoaderData(router as never, { '/account/report': { total: 1 } })
     await router.isReady()
     await router.push('/account/report?of=2')
     expect(requests).toEqual(['/account/report?of=2'])

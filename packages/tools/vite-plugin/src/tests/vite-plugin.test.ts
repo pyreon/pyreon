@@ -328,10 +328,10 @@ export function App() { const [x] = useState(0); return null }
 // ─── Plugin config ───────────────────────────────────────────────────────────
 
 describe('plugin config', () => {
-  it('sets resolve.conditions: bun plus the Vite client defaults (keeps browser)', async () => {
+  it('sets resolve.conditions to the Vite client defaults (keeps browser)', async () => {
     const plugin = pyreonPlugin()
     const config = getConfigHook(plugin)({}, { command: 'serve' }) as Record<string, any>
-    expect(config.resolve.conditions).toEqual(['bun', ...defaultClientConditions])
+    expect(config.resolve.conditions).toEqual(defaultClientConditions)
   })
 
   it('sets JSX import source to @pyreon/core by default', async () => {

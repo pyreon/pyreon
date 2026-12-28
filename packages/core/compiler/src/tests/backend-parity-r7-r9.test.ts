@@ -2,17 +2,9 @@
  * JS↔Rust backend parity — fixes the two compiler bugs scoped out of the
  * 10-round hardening sweep (#686), in BOTH backends, 1:1.
  *
- * R7 — prop-derived inlining inside callback-nested JSX. Pre-fix the native
- * backend's `collect_prop_derived_idents` had
- * `Arrow|FunctionExpression => {}` (+ no JSX arm), so
- * `const cls=props.t; items.map(i => <li class={cls}/>)` kept `class={cls}`
- * (frozen const → reactivity SILENTLY LOST under the production-preferred
- * native backend) while JS inlined `class={(props.t)}`. Fixed: the Rust arms
- * recurse into fn bodies + JSX with a `pd_minus` scope filter that is
- * byte-equivalent to the JS pass's enter/leave `shadowed` set — so recursing
- * does NOT reintroduce the param-clobber the JS scope-aware pass guards. The
- * JS scope-aware pass is included here too (origin/main lacked it), so a
- * shadowing arrow param is not clobbered on EITHER backend.
+ * R7 — a const made from the props is put in inside JSX that a callback returns
+ * (`const cls=props.t; items.map(i => <li class={cls}/>)`), and a parameter of the
+ * same name is left alone, on both backends (`free_names` / `freeNames`).
  *
  * R9 — an element-valued `const`/`let` (`const h=<h1/>`) used as a bare JSX
  * child was text-coerced (`createTextNode(h)` → "[object Object]") instead of
@@ -20,14 +12,9 @@
  * bindings and route a bare `{h}` child through `_mountSlot` (the path
  * `props.children` already used).
  *
- * Bisect (PR body): (a) revert the Rust `ArrowFunctionExpression`/
- * `FunctionExpression` arms in native/src/lib.rs to `=> {}` + rebuild
- * (`bun run build:native`) → the R7 cross-backend specs fail (Rust reverts to
- * `class={cls}`). (b) Revert the `!shadowed.has(node.name)` guard in
- * `resolveIdentifiersInText` → SHADOW_PARAM JS emits `(props.x) =>`
- * (un-parseable) and diverges. (c) Revert the `isElementValuedIdent` clause
- * in `processOneChild` (+ the Rust `is_element_valued_ident`) → R9 specs
- * fail. Restore + rebuild → all pass.
+ * Bisect: drop the `!shadowed.has(node.name)` guard in `freeNames` → the shadow
+ * spec emits `(props.x) =>`; drop the `isElementValuedIdent` clause in
+ * `processOneChild` (+ the Rust `is_element_valued_ident`) → the R9 specs fail.
  */
 import { parseSync } from 'oxc-parser'
 import { describe, expect, it } from 'vitest'
@@ -49,6 +36,7 @@ const R7_SHADOW = `function C(props){ const a = props.x; return <ul>{props.items
 const R7_DIRECT = `function C(props){ const a = props.x; return <div>{a}</div> }`
 const R9_CONST = `function C(){ const header = <h1>T</h1>; return <div>{header}<p>x</p></div> }`
 const R9_LET = `function C(){ let el = <a/>; return <div>{el}</div> }`
+const R9_VAR = `function C(){ try { var el = <a/>, all = list.map(() => <li/>) } finally {} return <div>{el}<ul>{all}</ul></div> }`
 const R9_STR_CTRL = `function C(){ const t = 'T'; return <div>{t}<p/></div> }`
 
 describe('Round 7 — callback-nested prop-derived inlining is 1:1 JS≡Rust', () => {
@@ -90,6 +78,11 @@ describe('Round 9 — element-valued binding child mounts (1:1 JS≡Rust)', () =
   it('let element child mounts on both backends', () => {
     expect(rust(R9_LET)).toBe(js(R9_LET))
     expect(js(R9_LET)).toMatch(/_mountSlot\(\s*el\b/)
+  })
+  it('var element child, declared in an inner block, mounts on both backends', () => {
+    expect(rust(R9_VAR)).toBe(js(R9_VAR))
+    expect(js(R9_VAR)).toMatch(/_mountSlot\(\s*el\b/)
+    expect(js(R9_VAR)).toMatch(/_mountSlot\(\s*all\b/)
   })
   it('CONTROL: string-valued const still text-coerced (fast path intact) + identical', () => {
     expect(rust(R9_STR_CTRL)).toBe(js(R9_STR_CTRL))

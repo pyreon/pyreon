@@ -53,6 +53,13 @@ describe.each(['string', 'stream'] as const)('createHandler (%s) — loader notF
     })
   }
 
+  test.each(['/items/9999/', '/items/9999/?a=1'])('%s, with a slash at the end, is the same page', async (url) => {
+    const handler = createHandler({ App: RouterView, routes: routesWith('loader'), mode })
+    const res = await handler(new Request(`http://localhost${url}`))
+    expect(res.status).toBe(404)
+    expect(await res.text()).toContain('data-testid="not-found"')
+  })
+
   test('a found item still renders 200 with no not-found marker', async () => {
     const handler = createHandler({ App: RouterView, routes: routesWith('loader'), mode })
     const res = await handler(new Request('http://localhost/items/1'))

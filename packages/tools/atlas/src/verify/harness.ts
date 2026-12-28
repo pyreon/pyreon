@@ -29,6 +29,15 @@ export interface MountRuntime {
   mount: (root: unknown, container: Element) => () => void
   registerErrorHandler: (handler: (ctx: unknown) => void) => () => void
   /**
+   * Takes the `redirect()` or `notFound()` that nothing in the scenario took.
+   * They are answers of a page and no errors, so `registerErrorHandler` never
+   * hears of one. Without this a component that shows nothing but a missing
+   * page would verify clean: the development overlay in its place is DOM.
+   *
+   * Absent when the project's `@pyreon/core` cannot build it.
+   */
+  answerBoundary?: ComponentRef
+  /**
    * Live node count of the reactive-devtools graph — FROM THE SAME
    * `@pyreon/reactivity` instance the components run on (a count read off a
    * different instance would measure the wrong graph and always report 0).
@@ -116,19 +125,30 @@ export function hostCollectGarbage(): (() => Promise<void>) | undefined {
  * second copy just by importing this module — which is the whole problem above.
  */
 export async function defaultRuntime(): Promise<MountRuntime> {
-  const [core, dom, reactivity] = await Promise.all([
+  const [core, dom, reactivity, internal] = await Promise.all([
     import('@pyreon/core'),
     import('@pyreon/runtime-dom'),
     import('@pyreon/reactivity'),
+    import('@pyreon/core/internal'),
   ])
   const gc = hostCollectGarbage()
   return {
     h: core.h as MountRuntime['h'],
     mount: dom.mount as unknown as MountRuntime['mount'],
     registerErrorHandler: core.registerErrorHandler as unknown as MountRuntime['registerErrorHandler'],
+    ...wireAnswerBoundary(internal as Record<string, unknown>),
     ...wireReactiveGraph(reactivity as Record<string, unknown>),
     ...(gc ? { collectGarbage: gc } : {}),
   }
+}
+
+/** Build {@link MountRuntime.answerBoundary} from a loaded `@pyreon/core/internal`, the one of the components. */
+export function wireAnswerBoundary(internal: Record<string, unknown> | undefined): Pick<MountRuntime, 'answerBoundary'> {
+  const create = internal?.createErrorBoundary
+  const accepts = internal?._isFlowControl
+  if (typeof create !== 'function' || typeof accepts !== 'function') return {}
+
+  return { answerBoundary: create({ accepts }) as ComponentRef }
 }
 
 /**
@@ -274,7 +294,15 @@ export function mountScenario(
     // (`<PyreonUI>` renders a `display: contents` div) would otherwise count
     // as the component's output, and every empty render would read as DOM.
     const slot = runtime.h('div', { 'data-atlas-scenario': '' }, tree)
-    unmount = runtime.mount(wrapper ? runtime.h(wrapper, { children: slot }) : slot, container)
+    const content = wrapper ? runtime.h(wrapper, { children: slot }) : slot
+    // Outermost, so a boundary of the component or of the wrapper takes its own first.
+    const fallback = (answer: unknown): null => {
+      errors.push(describe(answer))
+
+      return null
+    }
+    const root = runtime.answerBoundary ? runtime.h(runtime.answerBoundary, { fallback }, content) : content
+    unmount = runtime.mount(root, container)
   } catch (err) {
     errors.push(describe(err))
   }

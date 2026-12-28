@@ -97,8 +97,9 @@ export const INNER_PYREON_OPTION_DISPOSITION: Record<
    *  nested Vite SSR build to resolve wrappers, which is not something to start
    *  from inside a nested build for zero gain. */
   collapse: 'drop',
-  /** DROP — the inner build gets the ANSWER of the outer one (`outerTold`), which the option is only a part of. */
-  users: 'drop',
+  /** The inner build gets the ANSWER of the outer one (`outerTold`). The option only tells its check of the finished
+   *  files whose word that was, so that an error names the right cause. */
+  users: 'forward',
   /** DROP — dev-server-only injection. A build never injects the LPIH bridge. */
   lpih: 'drop',
   /** DROP — dev-only throw-time script injection. */

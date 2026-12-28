@@ -243,7 +243,7 @@ describe('optional peers of @pyreon/* packages in a node SSR build', () => {
     plugin.config({ root: app }, { command: 'serve', mode: 'development', isPreview: false, isSsrBuild: false })
     const resolve = vi.fn(async () => ({ id: join(pkg, 'node_modules', 'plainpeer', 'index.js') }))
     const ctx = {
-      environment: { config: { consumer: 'server', ssr: {}, resolve: { noExternal: [/@pyreon\//] } } },
+      environment: { config: { consumer: 'server', ssr: {}, resolve: { conditions: [], noExternal: [/@pyreon\//] } } },
       resolve,
       warn: () => {},
     }

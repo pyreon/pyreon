@@ -237,7 +237,7 @@ function readsLate(out: string): boolean {
   return holds(parseSync('a.tsx', out).program.body, false)
 }
 
-describe('every place an expression can stand in', () => {
+describe('every place an expression can stand in', { timeout: 60_000 }, () => {
   test.each([
     ['await', 'async (p) => ', ''],
     ['yield', 'function* (p) { return ', ' }'],

@@ -76,8 +76,10 @@ export {
 export { _computedsPerRequest, _noteRequestRead, type RequestHost } from './request-computeds'
 export { _isPlainRecord } from './mergeable'
 export { _directRunner } from './direct'
+export { _browserSignal } from './browser-signal'
 // `batch(fn)` as an open/close pair (see `_openBatch` in ./batch).
 export {
+  _b,
   _closeBatch,
   _contentOwner,
   _failBatch,
@@ -103,18 +105,21 @@ export { _frameReads, _replayReads, _sampleReads, _t, runVerify as _runVerify } 
 export {
   _address,
   _checkSearch,
-  _isUnsafeKey,
   _MAX_PARAM,
   _readSearch,
   _requiredSearchKeys,
   _searchText,
+  defineSearch,
+  type AddressCode,
   type AddressEdit,
   type AddressHost,
   type AddressLookup,
+  type DefinedSearch,
   type InferSearch,
   type SearchReader,
   type SearchSchema,
 } from './address'
+export { _isUnsafeKey } from './unsafe-key'
 // How a package joins `resetScope()`. See ./reset-registry and ./reset-kit.
 export { _resetBeforeStart, _resetUser } from './reset'
 export {

@@ -1,7 +1,7 @@
 import { name as __pkgName, version as __pkgVersion } from '../package.json' with { type: 'json' }
 import { effectScope, getContextOwner, registerSingleton, setContextOwner } from '@pyreon/reactivity'
-import { _of } from '@pyreon/reactivity/internal'
 import { heldBy } from './held'
+import { runMount } from './on-mount'
 
 // Singleton sentinel — fail-loud detection of duplicate @pyreon/runtime-dom
 // instances in the same heap. See @pyreon/reactivity/singleton-sentinel for
@@ -98,6 +98,7 @@ export {
   _rsCollapseH,
   _tpl,
 } from './template'
+export { _tplNs } from './template-ns'
 export { _cond } from './cond'
 export { _dispose2, _dispose3, _dispose4, _disposeN } from './dispose-helpers'
 export type { TransitionProps } from './transition'
@@ -167,11 +168,8 @@ export function mount(root: VNodeChild, container: Element | ShadowRoot): () => 
   const rootOwner = prevOwner === null ? effectScope() : null
   if (rootOwner !== null) setContextOwner(rootOwner)
   let unmount: () => void
-  const mark = _of.l.length
   try {
-    unmount = mountRoot(root, container, null)
-    // A root belongs to the handle it returns, not to a setup that mounts it.
-    _of.l.length = mark
+    unmount = runMount(null, mountRoot, root, container, null)
   } finally {
     setContextOwner(prevOwner)
   }

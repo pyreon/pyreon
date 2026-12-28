@@ -4,6 +4,7 @@
 // starter fixtures use are recognised. Anything outside that set is
 // either passed through as unknown or surfaces a warning.
 
+import { basename } from 'node:path'
 import { refuseDefaultsDroppedByFunctionValue } from './function-value-defaults'
 import { eitherNilTest, markNilOnlyHelperType } from './nil-only'
 import { nilLocalsReturned, nilLocalWrites } from './nil-kind'
@@ -442,7 +443,7 @@ function parsePyreonPlainStage(source: string, filename: string, readModule: Mod
 
 /** The Plain Mode pass over a source that is written in it. It leaves every line in its place. */
 function plainStage(source: string, filename: string): ReturnType<typeof transformPlain> {
-  const plained = detectPlain(source) ? transformPlain(source, filename) : null
+  const plained = detectPlain(source) ? transformPlain(source, filename, { native: true }) : null
   if (plained) noteSameLines(source, plained.code)
 
   return plained
@@ -1447,11 +1448,12 @@ function warnUnloweredControlFlow(body: AnyNode[], ctx: ParseCtx): void {
       if (spec.type !== 'ImportSpecifier') continue
       const imported = spec.imported?.name ?? spec.imported?.value
       if (typeof imported !== 'string') continue
-      const advice = UNLOWERED_CONTROL_FLOW.get(imported)
+      // `_tag` is what the Plain Mode pass makes of a tag that is a prop or state: `Dynamic` in all but name.
+      const advice = UNLOWERED_CONTROL_FLOW.get(imported === '_tag' ? 'Dynamic' : imported)
       if (advice === undefined || seen.has(imported)) continue
       seen.add(imported)
       ctx.warnings.push(
-        `<${imported}> has NO native lowering — the tag is reproduced verbatim in the emitted Swift/Kotlin, where no such view exists, so the native build fails with "cannot find '${imported}' in scope". Instead: ${advice}. Lowering natively: <Show>, <For>, <Suspense>, <ErrorBoundary>.`,
+        `${imported === '_tag' ? 'A JSX tag that is a prop or state' : `<${imported}>`} has NO native lowering — the tag is reproduced verbatim in the emitted Swift/Kotlin, where no such view exists, so the native build fails with "cannot find '${imported}' in scope". Instead: ${advice}. Lowering natively: <Show>, <For>, <Suspense>, <ErrorBoundary>.`,
       )
     }
   }
@@ -3592,7 +3594,7 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
           call.arguments[0]?.type === 'FunctionExpression') &&
         call.arguments[0]?.async !== true
       ) {
-        addRun({ body: callbackStatements(call.arguments[0] as AnyNode, ctx), tracked: true, isAsync: false })
+        addRun({ body: callbackStatements(call.arguments[0] as AnyNode, ctx), tracked: true, isAsync: false, at: `${basename(ctx.filename ?? 'input.tsx')}:${locOf(call, ctx)}` })
       } else if (
         call?.type === 'CallExpression' &&
         call.callee?.type === 'Identifier' &&

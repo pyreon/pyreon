@@ -54,20 +54,20 @@ describe('MathML-rooted fixture (#5279)', () => {
   it('the client emit flags every MathML-rooted template with 4 (5 for a keyed row)', () => {
     const { code } = transformJSX(SOURCE, FIXTURE)
     for (const root of [
-      '_tpl("<mi data-testid=\\"mi\\">y</mi>", () => null, 4)',
-      '_tpl("<mrow data-testid=\\"sum\\"><mi>x</mi><mo>+</mo><mn>1</mn></mrow>", () => null, 4)',
-      '_tpl("<mtext data-testid=\\"label\\"><b>bold</b></mtext>", () => null, 4)',
-      '_tpl("<mi data-testid=\\"cond-mi\\">a</mi>", () => null, 4)',
+      '_tplNs("<mi data-testid=\\"mi\\">y</mi>", () => null, 4)',
+      '_tplNs("<mrow data-testid=\\"sum\\"><mi>x</mi><mo>+</mo><mn>1</mn></mrow>", () => null, 4)',
+      '_tplNs("<mtext data-testid=\\"label\\"><b>bold</b></mtext>", () => null, 4)',
+      '_tplNs("<mi data-testid=\\"cond-mi\\">a</mi>", () => null, 4)',
     ]) {
       expect(code).toContain(root)
     }
-    expect(code).toMatch(/_tpl\("<semantics [^]*?<\/semantics>", \(\) => null, 4\)/)
+    expect(code).toMatch(/_tplNs\("<semantics [^]*?<\/semantics>", \(\) => null, 4\)/)
     // The keyed row, the `<For>` row and the bound `<mrow>`: each bind closes with its flag.
     expect(code.match(/\n\}, 5, n\)\)\)/g)).toHaveLength(1)
     expect(code.match(/\n\}, 4\)/g)).toHaveLength(2)
     // A component rooted at a tag HTML shares with SVG is placed where it is
     // mounted (flag 64), not guessed from its content (#5285).
-    expect(code).toContain('_tpl("<a href=\\"#x\\" data-testid=\\"svg-a\\"><text>link</text></a>", () => null, 64)')
+    expect(code).toContain('_tplNs("<a href=\\"#x\\" data-testid=\\"svg-a\\"><text>link</text></a>", () => null, 64)')
   })
 
   it('the server HTML the browser test hydrates is what renderToString renders', async () => {

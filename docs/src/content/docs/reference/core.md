@@ -114,7 +114,7 @@ const Popover = (props: { close: () => void }) => (
 // elementRef — one value that is both the ref AND the () => T | null accessor
 const Card = () => {
   const cardEl = elementRef<HTMLDivElement>()
-  onMount(() => queueMicrotask(() => cardEl()?.focus()))  // one microtask later the card is in the page
+  onMount(() => cardEl()?.focus())  // the card is in the page
   return <div ref={cardEl} tabIndex={0} />
 }
 ```
@@ -125,7 +125,7 @@ const Card = () => {
 | --- | --- | --- |
 | [`h`](#h-function) | function | Create a VNode from a component function, HTML tag string, or symbol (Fragment, Portal). |
 | [`Fragment`](#fragment-constant) | constant | Symbol used as the type for fragment VNodes that group children without producing a wrapper DOM element. |
-| [`onMount`](#onmount-function) | function | Register a callback that runs once, in the browser, when the elements of the component exist. |
+| [`onMount`](#onmount-function) | function | Register a callback that runs once, in the browser. |
 | [`onUnmount`](#onunmount-function) | function | Register a callback that runs when the component is removed from the DOM. |
 | [`onUpdate`](#onupdate-function) | function | Register a callback that runs after the component updates (reactive dependencies change and DOM patches complete). |
 | [`onErrorCaptured`](#onerrorcaptured-function) | function | Register an error handler that captures errors thrown by descendant components. |
@@ -238,7 +238,7 @@ h(Fragment, null, h("h1", null, "Title"), h("p", null, "Content"))
 onMount(fn: () => CleanupFn | void): void
 ```
 
-Register a callback that runs once, in the browser, when the elements of the component exist. Its parent may not have inserted them into the page yet, so focus and measure one microtask later. The callback can optionally return a cleanup function that runs on unmount — this is the idiomatic pattern for event listeners, timers, and subscriptions. Must be called during component setup (the synchronous function body), not inside effects or async callbacks.
+Register a callback that runs once, in the browser. `onMount` runs when the new content is in the page: first all its components are set up, then it is inserted, then the hooks run, children before their parents. So an element can take the focus there, and it has its size. Inside `<Suspense>` it waits until the content is shown. The callback can optionally return a cleanup function that runs on unmount — this is the idiomatic pattern for event listeners, timers, and subscriptions. Must be called during component setup (the synchronous function body), not inside effects or async callbacks. In an async component, call it before the first `await`: it runs when the promise has answered and the elements are in the page, and not at all when the component is removed before that.
 
 **Example**
 
@@ -260,7 +260,8 @@ const Timer = () => {
 - Forgetting cleanup: `onMount(() => { const id = setInterval(...) })` leaks the interval. Return cleanup: `return () => clearInterval(id)`
 - Using `onMount` + separate `onUnmount` for paired setup/teardown — prefer returning cleanup from `onMount` instead
 - Calling `onMount` inside an `effect()` or async callback — it only works during synchronous component setup
-- Focusing or measuring directly in `onMount`: the element may not be in the page yet, so `focus()` does nothing and its size is 0. Do it one microtask later: `onMount(() => queueMicrotask(() => ref.current?.focus()))`
+- Focusing or measuring in a `ref` callback: the element exists, but it may not be in the page yet, so `focus()` does nothing and its size is 0. Do it in `onMount`: `onMount(() => ref.current?.focus())`
+- Reading in the body of a parent or a sibling what a child sets in its `onMount`: all components are set up before the first hook runs. Read it in `onMount`, or as a signal in the JSX
 
 **See also:** `onUnmount` · `onUpdate`
 
@@ -550,7 +551,7 @@ const clickOutside = (cb: () => void): Directive => (el) => {
 <Switch fallback={default}>{Match children}</Switch>
 ```
 
-Multi-branch conditional rendering. Renders the first `<Match>` child whose `when` prop is truthy. If no match, renders the `fallback`. More readable than nested `<Show>` for multi-way conditions.
+Multi-branch conditional rendering. Renders the first `<Match>` child whose `when` prop is truthy. If no match, renders the `fallback`. More readable than nested `<Show>` for multi-way conditions. A `<Match>` can also come from a list (`{tabs().map((tab) => <Match …>)}`), a fragment or a condition (`{isAdmin() && <Match …>}`); the first one in document order wins, the same on the server and after hydration.
 
 **Example**
 
@@ -568,6 +569,10 @@ Multi-branch conditional rendering. Renders the first `<Match>` child whose `whe
 </Switch>
 ```
 
+**Common mistakes**
+
+- Putting `<For>`, an element or a component of your own around the `<Match>` — `<Switch>` does not look into them and shows its `fallback` (a warning in development names it). Write the list with `.map()`
+
 **See also:** `Match` · `Show`
 
 ---
@@ -578,7 +583,7 @@ Multi-branch conditional rendering. Renders the first `<Match>` child whose `whe
 <Match when={condition}>{children}</Match>
 ```
 
-A branch inside a `<Switch>`. Renders its children when `when` is truthy and it is the first truthy `<Match>` in the parent `<Switch>`. Must be a direct child of `<Switch>`. `when` accepts both a value and an accessor (same normalization as `<Show>`).
+A branch inside a `<Switch>`. Renders its children when `when` is truthy and it is the first truthy `<Match>` in the parent `<Switch>`. Stands in the `<Switch>` itself, or there in a list, a fragment or an expression, but not inside another element or component. `when` accepts both a value and an accessor (same normalization as `<Show>`).
 
 **Example**
 
@@ -1059,7 +1064,7 @@ Create a mutable ref object (`{ current: T | null }`) for holding DOM element re
 
 ```tsx
 const inputRef = createRef<HTMLInputElement>()
-onMount(() => queueMicrotask(() => inputRef.current?.focus()))
+onMount(() => inputRef.current?.focus())
 return <input ref={inputRef} />
 ```
 
@@ -1164,7 +1169,7 @@ Client-side lazy-load a chunk on ONE of three triggers (exactly one is provided)
 registerErrorHandler(handler: (ctx: ErrorContext) => void) => () => void · reportError(ctx: ErrorContext) => void
 ```
 
-`registerErrorHandler` is the telemetry hook for Sentry/Datadog/custom error reporting — called whenever a component throws in ANY lifecycle phase (setup/render/mount/unmount) OR an `effect()` of `@pyreon/reactivity` throws, or a computed, a binding or a `subscribe()` listener throws in an update (bridged via a `globalThis.__pyreon_report_error__` sink, since reactivity can't depend on core). Returns an unregister function; multiple handlers can be registered simultaneously (all fire). The `ErrorContext` passed to your handler carries `component`/`phase`/`error`/`timestamp`/`props`, plus (dev-only, tree-shaken in production) `reactiveTrace` — the last ~50 signal writes leading up to the error, answering "what reactive state changed in the run-up?" for free. `reportError` is the lower-level function the RUNTIME calls to dispatch a caught error through the registered handlers — call it directly only from custom framework-adjacent code (a hand-rolled error boundary, a compat-layer bridge) that catches an error the normal mount pipeline won't see.
+`registerErrorHandler` is the telemetry hook for Sentry/Datadog/custom error reporting — called whenever a component throws in ANY lifecycle phase (setup/render/mount/unmount) OR an `effect()` of `@pyreon/reactivity` throws, or a computed, a binding or a `subscribe()` listener throws in an update (bridged via a `globalThis.__pyreon_report_error__` sink, since reactivity can't depend on core). Returns an unregister function; multiple handlers can be registered simultaneously (all fire). `redirect()` and `notFound()` from `@pyreon/router` are answers of a page, not errors: no handler gets them. The `ErrorContext` passed to your handler carries `component`/`phase`/`error`/`timestamp`/`props`, plus (dev-only, tree-shaken in production) `reactiveTrace` — the last ~50 signal writes leading up to the error, answering "what reactive state changed in the run-up?" for free. `reportError` is the lower-level function the RUNTIME calls to dispatch a caught error through the registered handlers — call it directly only from custom framework-adjacent code (a hand-rolled error boundary, a compat-layer bridge) that catches an error the normal mount pipeline won't see.
 
 **Example**
 

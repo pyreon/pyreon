@@ -19,7 +19,7 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
 describe('sync relay — limits', { timeout: TEST_TIMEOUT_MS }, () => {
   let server: SyncServer | undefined
   const cleanups: (() => void)[] = []
-  const start = async (options: SyncServerOptions = {}): Promise<number> => {
+  const start = async (options: Partial<SyncServerOptions> = {}): Promise<number> => {
     server = await createSyncServer({ host: '127.0.0.1', port: 0, heartbeatIntervalMs: 0, authorize: () => true, ...options })
 
     return server.port
@@ -68,6 +68,8 @@ describe('sync relay — limits', { timeout: TEST_TIMEOUT_MS }, () => {
     let answer = (_: boolean): void => {}
     const port = await start({
       authorizeTimeoutMs: 0,
+      // All of it reaches the reader at once. This test is not about a reader that falls behind.
+      maxBufferedBytes: 64 * MIB,
       authorize: async ({ token, req }) => {
         if (token !== 'waits') return true
         const access = await new Promise<boolean>((resolve) => {
@@ -87,7 +89,9 @@ describe('sync relay — limits', { timeout: TEST_TIMEOUT_MS }, () => {
     expect(server!.rooms).toBe(0)
     answer(true)
     const reader = await join(port)
-    await waitFor('everything to arrive', () => reader.text().length === 20 * MIB + 400)
+    await waitFor('everything to arrive', () => reader.text().length === 20 * MIB + 400, {
+      describe: () => `${reader.text().length} characters, closed with ${reader.closed()}`,
+    })
     expect(read).toBeGreaterThanOrEqual(0)
     expect(read).toBeLessThan(MIB)
   })
@@ -251,12 +255,21 @@ describe('sync relay — limits', { timeout: TEST_TIMEOUT_MS }, () => {
     await waitFor('the loading client to have everything', () => doc.getText('t').length === 12 * MIB + 2000)
   })
 
-  it('takes a large document in one frame by default', async () => {
-    const port = await start()
-    const doc = createYjsDoc()
-    doc.yDoc.getText('t').insert(0, 'x'.repeat(17 * MIB))
-    const transport = connectViaWebSocket(doc, `ws://127.0.0.1:${port}/notes`, { reconnect: false, WebSocketImpl: WSImpl })
-    cleanups.push(() => transport.disconnect())
+  it('refuses a frame over 16 MiB unless `maxPayload` allows it, and the client says why', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const connected = (port: number) => {
+      const doc = createYjsDoc()
+      doc.yDoc.getText('t').insert(0, 'x'.repeat(17 * MIB))
+      const transport = connectViaWebSocket(doc, `ws://127.0.0.1:${port}/notes`, { reconnect: false, WebSocketImpl: WSImpl })
+      cleanups.push(() => transport.disconnect())
+    }
+    connected(await start())
+    await waitFor('the warning', () => warn.mock.calls.some(([message]) => String(message).includes('frame was too large (1009)')))
+    expect(warn.mock.calls[0]![0]).toMatch(/^\[Pyreon\] connectViaWebSocket: .*`maxPayload`/)
+    await server!.close()
+
+    const port = await start({ maxPayload: 32 * MIB })
+    connected(port)
     const reader = await join(port)
     await waitFor('the document', () => reader.text().length === 17 * MIB)
   })

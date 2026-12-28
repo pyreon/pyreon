@@ -18,6 +18,9 @@
 //!    total-tracking prologue text depends on it — so frames use
 //!    insertion-ordered Vecs with contains-checks, never hash sets.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use napi_derive::napi;
 
 use oxc_allocator::Allocator;
@@ -27,7 +30,7 @@ use oxc_parser::Parser;
 use oxc_span::{GetSpan, SourceType};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::CompilerWarning;
+use crate::{is_component_tag, CompilerWarning};
 
 const PLAIN_SOURCE: &str = "@pyreon/core/plain";
 
@@ -233,6 +236,8 @@ enum Bind {
         props_var: String,
         key: String,
         default_text: Option<String>,
+        /// What its default reads itself: the place in `P::default_tracks`.
+        default_tracks: Option<usize>,
         /// Start of the props pattern that declared it (its identity across passes).
         owner: u32,
         /// Where `props_var` resolved when the pattern was declared (None: the
@@ -250,34 +255,69 @@ impl Bind {
     }
 }
 
-/// Insertion-ordered string set (JS `Set` iteration-order parity).
-#[derive(Default)]
-struct OrderedSet {
-    items: Vec<String>,
+/// Insertion-ordered set (JS `Set` iteration-order parity).
+struct OrderedSet<T = String> {
+    items: Vec<T>,
 }
-impl OrderedSet {
-    fn add(&mut self, s: &str) {
-        if !self.items.iter().any(|x| x == s) {
-            self.items.push(s.to_string());
+impl<T: PartialEq> OrderedSet<T> {
+    fn new() -> Self {
+        OrderedSet { items: Vec::new() }
+    }
+    fn add(&mut self, item: T) {
+        if !self.has(&item) {
+            self.items.push(item);
         }
     }
-    fn has(&self, s: &str) -> bool {
-        self.items.iter().any(|x| x == s)
+    fn has(&self, item: &T) -> bool {
+        self.items.contains(item)
     }
 }
 
+/// Mirror of JS `Tracked`: a read as a tracking prologue writes it, or what the
+/// default of a prop reads (its place in `P::default_tracks`).
+#[derive(Clone, PartialEq)]
+enum Tracked {
+    Read(String),
+    Default(usize),
+}
+
+/// Mirror of JS `TrackFrame`.
 struct Frame {
-    unconditional: OrderedSet,
-    conditional: OrderedSet,
-    unconditional_paths: OrderedSet,
-    conditional_paths: OrderedSet,
+    certain: OrderedSet,
+    gated: OrderedSet<Tracked>,
+    within: OrderedSet,
     func_depth: i32,
+    /// Function nesting depth of the code that opened the frame.
+    opened_in: i32,
+    jsx_depth: i32,
     /// `scopes.len()` when the frame opened — a binding resolved at an index
     /// >= this was declared INSIDE the frame body and must not be hoisted
     /// above its own declaration (TDZ). Mirrors JS `scopeDepth`.
     scope_depth: usize,
     prologue_at: Option<u32>,
     expr_body: Option<(u32, u32)>,
+}
+
+/// A name that an open body declares further down than the walk is.
+struct Ahead {
+    /// Function depth of the body.
+    depth: i32,
+    /// Start of the statement that used the name first.
+    used_at: Cell<Option<u32>>,
+}
+
+/// A `var` name that is a state in all of its function, and whether it has to stay `var`.
+struct VarState {
+    kind: Bind,
+    stays: bool,
+}
+
+/// Mirror of JS `MarkerCall`.
+struct MarkerCall<'b, 'a> {
+    from: bool,
+    role: Marker,
+    call: &'b CallExpression<'a>,
+    kind: Option<Bind>,
 }
 
 struct FnInfo {
@@ -322,6 +362,14 @@ struct P<'a> {
     ms: Magic,
     warnings: Vec<CompilerWarning>,
     scopes: Vec<FxHashMap<String, Bind>>,
+    /// Mirror of JS `ahead`, by scope index and name.
+    ahead: FxHashMap<usize, FxHashMap<String, Ahead>>,
+    /// Mirror of JS `varStates`.
+    var_states: FxHashMap<String, VarState>,
+    /// Start of the statement the walk entered last.
+    walked_at: u32,
+    /// Mirror of JS `usedAbove`.
+    used_above: FxHashMap<u32, u32>,
     markers: FxHashMap<String, Marker>,
     emit: Emit,
     used: Used,
@@ -330,6 +378,12 @@ struct P<'a> {
     cond_depth: i32,
     await_seen: i32,
     exit_seen: i32,
+    /// Open JSX expressions (mirror of JS `jsxDepth`).
+    jsx_depth: i32,
+    /// Inside a member path that is recorded as a whole (mirror of JS `inPath`).
+    in_path: bool,
+    /// What each props default reads itself (mirror of JS `defaultTracks`).
+    default_tracks: Vec<Vec<Tracked>>,
     fn_stack: Vec<FnInfo>,
     saved_track: Vec<(i32, i32)>,
     /// Mirror of JS `readOverride` / `readOverrideDepth` (destructuring defaults).
@@ -342,6 +396,8 @@ struct P<'a> {
     destructure_seq: u32,
     split_props_used: bool,
     split_props_name: String,
+    tag_used: bool,
+    tag_name: String,
     /// Props patterns kept as written, with the reason (mirror of JS `kept`).
     kept: FxHashMap<u32, String>,
     /// Props patterns found unsafe during this pass (mirror of JS `found`).
@@ -349,12 +405,15 @@ struct P<'a> {
     /// While a props default is rendered: the names it reads from outside
     /// itself, and the names not yet initialized where JS evaluates it.
     default_sink: Option<DefaultSink>,
+    /// The names of bound props defaults: a prefix that is nowhere in the source, and a count.
+    default_prefix: String,
+    default_count: u32,
     /// Open functions that run later (mirror of JS `lazy`).
     lazy: u32,
-    /// Open calls, `new` and tags of the default being rendered (mirror of JS `calls`).
-    calls: u32,
     /// The `...rest` local of each replaced props pattern: (scope index, name) → owner.
     rest_owners: FxHashMap<(usize, String), u32>,
+    /// The props patterns whose later parameters are being walked (mirror of JS).
+    later_params_of: FxHashSet<u32>,
 }
 
 fn pos_of(src: &str, offset: u32) -> (u32, u32) {
@@ -387,19 +446,27 @@ impl<'a> P<'a> {
     }
 
     fn lookup(&self, name: &str) -> Option<&Bind> {
-        for scope in self.scopes.iter().rev() {
-            if let Some(b) = scope.get(name) {
-                return Some(b);
+        let index = self.scope_index_of(name)?;
+        if let Some(later) = self.ahead_of(index, name) {
+            if later.used_at.get().is_none() {
+                later.used_at.set(Some(self.walked_at));
             }
         }
-        None
+        self.scopes[index].get(name)
+    }
+
+    fn ahead_of(&self, index: usize, name: &str) -> Option<&Ahead> {
+        self.ahead.get(&index)?.get(name)
     }
 
     fn declare_binding(&mut self, name: &str, b: Bind) {
         self.scopes.last_mut().unwrap().insert(name.to_string(), b);
+        let top = self.scopes.len() - 1;
         if !self.rest_owners.is_empty() {
-            let top = self.scopes.len() - 1;
             self.rest_owners.remove(&(top, name.to_string()));
+        }
+        if let Some(names) = self.ahead.get_mut(&top) {
+            names.remove(name);
         }
     }
 
@@ -417,64 +484,125 @@ impl<'a> P<'a> {
     }
 
     /// May the prologue hoist a read of `name` at all? A read inside a NESTED
-    /// function (a timer / listener / the effect's own cleanup) and a binding
-    /// DECLARED inside the frame are both left where they are — see the JS
-    /// `hoistable` doc for the two failure modes (timer pile-up; TDZ).
+    /// function (a timer / listener / the effect's own cleanup), a binding
+    /// DECLARED inside the frame or below it in the body that opens it, and a
+    /// read inside JSX are left where they are — see the JS `hoistable` doc.
     fn hoistable(&self, name: &str) -> bool {
         let Some(frame) = self.track.last() else {
             return false;
         };
         self.func_depth == frame.func_depth
-            && self.scope_index_of(name).map_or(true, |i| i < frame.scope_depth)
+            && self.jsx_depth == frame.jsx_depth
+            && self.scope_index_of(name).map_or(true, |i| {
+                i < frame.scope_depth && self.ahead_of(i, name).map_or(true, |a| a.depth != frame.opened_in)
+            })
     }
 
-    fn record_read(&mut self, name: &str) {
-        if !self.hoistable(name) {
+    /// Mirror of JS `recordRead`: a read of `name`, or of the static member path
+    /// that starts with it.
+    fn record_read(&mut self, name: &str, path: &[String]) {
+        if self.in_path || !self.hoistable(name) {
             return;
         }
-        let (cond_depth, await_seen, exit_seen) = (self.cond_depth, self.await_seen, self.exit_seen);
+        let (mut read, default_tracks) = match self.lookup(name) {
+            Some(Bind::Prop { props_var, key, default_tracks, .. }) => (format!("{props_var}.{key}"), *default_tracks),
+            _ => (format!("{name}()"), None),
+        };
+        let certain = self.cond_depth == 0 && self.await_seen == 0 && self.exit_seen == 0;
         let Some(frame) = self.track.last_mut() else {
             return;
         };
-        let unconditional = cond_depth == 0 && await_seen == 0 && exit_seen == 0;
-        if unconditional {
-            frame.unconditional.add(name);
+        for step in path {
+            let steps = if certain { &mut frame.certain } else { &mut frame.within };
+            steps.add(read.clone());
+            read.push_str(step);
+        }
+        if certain {
+            frame.certain.add(read);
         } else {
-            frame.conditional.add(name);
+            frame.gated.add(Tracked::Read(read));
+            if let Some(d) = default_tracks {
+                frame.gated.add(Tracked::Default(d));
+            }
         }
     }
 
-    fn record_path(&mut self, root: &str, expr: &str) {
-        if !self.hoistable(root) {
-            return;
+    /// Mirror of JS `unreached`: the reads a run may miss.
+    fn unreached(&self, frame: &Frame) -> Vec<String> {
+        let mut reads = OrderedSet { items: frame.gated.items.clone() };
+        let mut i = 0;
+        while i < reads.items.len() {
+            if let Tracked::Default(d) = reads.items[i] {
+                self.default_tracks[d].iter().for_each(|t| reads.add(t.clone()));
+            }
+            i += 1;
         }
-        let (cond_depth, await_seen, exit_seen) = (self.cond_depth, self.await_seen, self.exit_seen);
-        let Some(frame) = self.track.last_mut() else {
-            return;
+        let read = |t| match t {
+            Tracked::Read(r) if !frame.certain.has(&r) && !frame.within.has(&r) => Some(r),
+            _ => None,
         };
-        let unconditional = cond_depth == 0 && await_seen == 0 && exit_seen == 0;
-        if unconditional {
-            frame.unconditional_paths.add(expr);
-        } else {
-            frame.conditional_paths.add(expr);
+        reads.items.into_iter().filter_map(read).collect()
+    }
+
+    /// Mirror of JS `recordPath`: record `object` + `step` when it is a static
+    /// member path of deep state that the file declares.
+    fn record_path(&mut self, object: &Expression<'a>, step: Option<String>) -> bool {
+        let mut path: Vec<String> = Vec::new();
+        let mut step = step;
+        let mut cur = object;
+        loop {
+            let Some(s) = step else { return false };
+            path.push(s);
+            (step, cur) = match cur {
+                Expression::StaticMemberExpression(m) => (Self::static_step(m), &m.object),
+                Expression::ComputedMemberExpression(m) => (self.computed_step(m), &m.object),
+                _ => break,
+            };
         }
+        let Expression::Identifier(root) = cur else { return false };
+        if !matches!(self.lookup(root.name.as_str()), Some(Bind::Store)) {
+            return false;
+        }
+        path.reverse();
+        self.record_read(root.name.as_str(), &path);
+        true
+    }
+
+    /// `.a` as a step of a path; None behind `?.`.
+    fn static_step(m: &StaticMemberExpression<'a>) -> Option<String> {
+        (!m.optional).then(|| format!(".{}", m.property.name))
+    }
+
+    /// `['a']` / `[0]` as a step of a path; None behind `?.` or when the key is not static.
+    fn computed_step(&self, m: &ComputedMemberExpression<'a>) -> Option<String> {
+        let sp = m.expression.span();
+        (!m.optional && matches!(m.expression, Expression::NumericLiteral(_) | Expression::StringLiteral(_)))
+            .then(|| format!("[{}]", self.slice(sp.start, sp.end)))
     }
 
     /// Rewrite a READ of a tracked binding at an identifier (span given).
     /// Mirror of JS `noteDefaultRead`.
-    fn note_default_read(&mut self, name: &str) {
-        let Some(sink) = self.default_sink.as_ref() else { return };
-        let depth = sink.depth;
+    fn note_default_read(&mut self, name: &str, span_start: u32) {
+        if !self.later_params_of.is_empty() {
+            self.note_later_param_read(name);
+        }
+        let index = self.scope_index_of(name);
+        let Some(sink) = self.default_sink.as_mut() else { return };
+        if index.is_some_and(|i| i >= sink.depth) {
+            return;
+        }
         // A read of a later parameter, or of the pattern's own or a later key
         // or rest, that may run while the default is evaluated: a TDZ error in
         // JS, so the pattern is kept (mirror of JS).
-        if sink.lazy == self.lazy && sink.tdz.contains(name) {
-            let owner = sink.owner;
-            self.keep_props_local(owner, &format!("`{name}` is read before it is initialized"), "Declare it before that default");
+        let now = sink.lazy == self.lazy;
+        if now && !sink.held.contains(&span_start) {
+            sink.used.add(name.to_string());
+        } else {
+            sink.later.add(name.to_string());
         }
-        let index = self.scope_index_of(name);
-        if !index.map_or(true, |i| i < depth) {
-            return;
+        if now && sink.tdz.contains(name) {
+            let owner = sink.owner;
+            self.keep_uninitialized(owner, name);
         }
         // A prop is pasted as `(props_var.key ?? (its default))`: those are the
         // names (its own reads are already flattened — mirror of JS).
@@ -495,6 +623,25 @@ impl<'a> P<'a> {
         }
     }
 
+    fn keep_uninitialized(&mut self, owner: u32, name: &str) {
+        self.keep_props_local(owner, &format!("`{name}` is read before it is initialized"), "Declare it before that default");
+    }
+
+    /// Mirror of JS `noteLaterParamRead`.
+    fn note_later_param_read(&mut self, name: &str) {
+        let owner = match self.lookup(name) {
+            Some(Bind::Prop { owner, default_text, .. }) => {
+                let prefix = self.default_prefix.as_str();
+                let bound = !prefix.is_empty() && default_text.as_ref().is_some_and(|t| t.contains(prefix));
+                bound.then_some(*owner)
+            }
+            _ => self.scope_index_of(name).and_then(|i| self.rest_owners.get(&(i, name.to_string())).copied()),
+        };
+        if let Some(owner) = owner.filter(|o| self.later_params_of.contains(o)) {
+            self.keep_props_local(owner, &format!("`{name}` is read in the default of another parameter"), "Read it in the body");
+        }
+    }
+
     /// Mirror of JS `keepPropsLocal`.
     fn keep_props_local(&mut self, owner: u32, why: &str, fix: &str) {
         if !self.kept.contains_key(&owner) && !self.found.contains_key(&owner) {
@@ -504,7 +651,7 @@ impl<'a> P<'a> {
 
     /// Mirror of JS `propText`: the text a prop read becomes.
     fn prop_text(&mut self, name: &str, b: &Bind) -> String {
-        let Bind::Prop { props_var, key, default_text, owner, props_index, default_reads } = b else {
+        let Bind::Prop { props_var, key, default_text, owner, props_index, default_reads, .. } = b else {
             return String::new();
         };
         let access = format!("{props_var}.{key}");
@@ -537,8 +684,25 @@ impl<'a> P<'a> {
         self.warn(at, message);
     }
 
+    /// Mirror of JS `readText`.
+    fn read_text(&mut self, name: &str, span_start: u32) -> Option<String> {
+        self.note_default_read(name, span_start);
+        match self.lookup(name)?.clone() {
+            Bind::Shadow => None,
+            ref prop @ Bind::Prop { .. } => {
+                let read = self.prop_text(name, prop);
+                self.record_read(name, &[]);
+                Some(read)
+            }
+            _ => {
+                self.record_read(name, &[]);
+                Some(format!("{name}()"))
+            }
+        }
+    }
+
     fn rewrite_read(&mut self, name: &str, span_start: u32, span_end: u32) {
-        self.note_default_read(name);
+        self.note_default_read(name, span_start);
         let Some(b) = self.lookup(name) else { return };
         if self.func_depth == self.read_override_depth && matches!(b, Bind::State | Bind::Store) {
             let tmp = self
@@ -553,13 +717,13 @@ impl<'a> P<'a> {
         match b.clone() {
             Bind::State | Bind::Store | Bind::Derived | Bind::ImportedState => {
                 self.ms.append_left(span_end, "()".to_string());
-                self.record_read(name);
+                self.record_read(name, &[]);
                 self.rewrites += 1;
             }
-            prop @ Bind::Prop { .. } => {
-                let text = self.prop_text(name, &prop);
+            ref prop @ Bind::Prop { .. } => {
+                let text = self.prop_text(name, prop);
                 self.ms.overwrite(span_start, span_end, text);
-                self.record_read(name);
+                self.record_read(name, &[]);
                 self.rewrites += 1;
             }
             Bind::Shadow => {}
@@ -720,67 +884,101 @@ fn collect_declaration_names(decl: &Declaration, into: &mut FxHashSet<String>) {
     }
 }
 
-/// Hoisted names (`var`, function declarations) for a function body.
-/// Mirrors the JS `hoistScan`'s exact key-driven descent: statement
-/// containers only (body/consequent/alternate/block/handler/finalizer/cases)
-/// — never into expressions, never into nested functions.
-fn hoist_scan<'s, 'a: 's>(stmts: impl IntoIterator<Item = &'s Statement<'a>>, into: &mut FxHashSet<String>) {
-    fn visit(s: &Statement, into: &mut FxHashSet<String>) {
+/// Mirror of JS `HoistedVar`.
+struct HoistedVar<'s, 'a> {
+    d: &'s VariableDeclarator<'a>,
+    is_nested: bool,
+    is_loop_target: bool,
+    within: Lists<'s, 'a>,
+}
+
+/// The statement lists around a hoisted `var`, from the body inwards.
+type Lists<'s, 'a> = Vec<Rc<Vec<&'s Statement<'a>>>>;
+
+/// The `var` declarators a body hoists. Mirrors the JS `hoistedVars`:
+/// statement containers and the declaration in a loop's head — never into
+/// expressions, never into nested functions.
+fn hoisted_vars<'s, 'a: 's>(stmts: impl IntoIterator<Item = &'s Statement<'a>>) -> Vec<HoistedVar<'s, 'a>> {
+    fn declared<'s, 'a>(v: &'s VariableDeclaration<'a>, is_nested: bool, is_loop_target: bool, within: &Lists<'s, 'a>, out: &mut Vec<HoistedVar<'s, 'a>>) {
+        // Only `var` leaves a block: Plain Mode files are ES modules, always
+        // strict, where a function binds in its nearest block (`enter_body`).
+        if v.kind == VariableDeclarationKind::Var {
+            out.extend(v.declarations.iter().map(|d| HoistedVar { d, is_nested, is_loop_target, within: within.clone() }));
+        }
+    }
+    fn list<'s, 'a>(stmts: Vec<&'s Statement<'a>>, within: &Lists<'s, 'a>, out: &mut Vec<HoistedVar<'s, 'a>>) {
+        let mut inner = within.clone();
+        let stmts = Rc::new(stmts);
+        inner.push(Rc::clone(&stmts));
+        for s in stmts.iter() {
+            visit(s, true, &inner, out);
+        }
+    }
+    fn target<'s, 'a>(left: &'s ForStatementLeft<'a>, within: &Lists<'s, 'a>, out: &mut Vec<HoistedVar<'s, 'a>>) {
+        if let ForStatementLeft::VariableDeclaration(v) = left {
+            declared(v, true, true, within, out);
+        }
+    }
+    fn visit<'s, 'a>(s: &'s Statement<'a>, is_nested: bool, within: &Lists<'s, 'a>, out: &mut Vec<HoistedVar<'s, 'a>>) {
         match s {
-            // Only `var` leaves a block: Plain Mode files are ES modules, always
-            // strict, where a function binds in its nearest block (`enter_body`).
-            Statement::VariableDeclaration(v) => {
-                if v.kind == VariableDeclarationKind::Var {
-                    for d in &v.declarations {
-                        collect_pattern_names(&d.id, into);
-                    }
-                }
-            }
-            Statement::BlockStatement(b) => {
-                for c in &b.body {
-                    visit(c, into);
-                }
-            }
+            Statement::VariableDeclaration(v) => declared(v, is_nested, false, within, out),
+            Statement::BlockStatement(b) => list(b.body.iter().collect(), within, out),
             Statement::IfStatement(i) => {
-                visit(&i.consequent, into);
+                visit(&i.consequent, true, within, out);
                 if let Some(alt) = &i.alternate {
-                    visit(alt, into);
+                    visit(alt, true, within, out);
                 }
             }
             Statement::TryStatement(t) => {
-                for c in &t.block.body {
-                    visit(c, into);
-                }
+                list(t.block.body.iter().collect(), within, out);
                 if let Some(h) = &t.handler {
-                    for c in &h.body.body {
-                        visit(c, into);
-                    }
+                    list(h.body.body.iter().collect(), within, out);
                 }
                 if let Some(f) = &t.finalizer {
-                    for c in &f.body {
-                        visit(c, into);
-                    }
+                    list(f.body.iter().collect(), within, out);
                 }
             }
-            Statement::SwitchStatement(sw) => {
-                for case in &sw.cases {
-                    for c in &case.consequent {
-                        visit(c, into);
-                    }
+            Statement::SwitchStatement(sw) => list(sw.cases.iter().flat_map(|c| c.consequent.iter()).collect(), within, out),
+            Statement::ForStatement(f) => {
+                if let Some(ForStatementInit::VariableDeclaration(v)) = &f.init {
+                    declared(v, true, false, within, out);
                 }
+                visit(&f.body, true, within, out);
             }
-            Statement::ForStatement(f) => visit(&f.body, into),
-            Statement::ForInStatement(f) => visit(&f.body, into),
-            Statement::ForOfStatement(f) => visit(&f.body, into),
-            Statement::WhileStatement(w) => visit(&w.body, into),
-            Statement::DoWhileStatement(d) => visit(&d.body, into),
-            Statement::LabeledStatement(l) => visit(&l.body, into),
+            Statement::ForInStatement(f) => {
+                target(&f.left, within, out);
+                visit(&f.body, true, within, out);
+            }
+            Statement::ForOfStatement(f) => {
+                target(&f.left, within, out);
+                visit(&f.body, true, within, out);
+            }
+            Statement::WhileStatement(w) => visit(&w.body, true, within, out),
+            Statement::DoWhileStatement(d) => visit(&d.body, true, within, out),
+            Statement::LabeledStatement(l) => visit(&l.body, true, within, out),
             _ => {}
         }
     }
-    for s in stmts {
-        visit(s, into);
+    let stmts: Rc<Vec<&'s Statement<'a>>> = Rc::new(stmts.into_iter().collect());
+    let within = vec![Rc::clone(&stmts)];
+    let mut out = Vec::new();
+    for s in stmts.iter() {
+        visit(s, false, &within, &mut out);
     }
+    out
+}
+
+/// The names of `hoisted_vars`.
+fn hoist_scan<'s, 'a: 's>(stmts: impl IntoIterator<Item = &'s Statement<'a>>, into: &mut FxHashSet<String>) {
+    for v in hoisted_vars(stmts) {
+        collect_pattern_names(&v.d.id, into);
+    }
+}
+
+fn pattern_binds(pattern: &BindingPattern, name: &str) -> bool {
+    let mut names = FxHashSet::default();
+    collect_pattern_names(pattern, &mut names);
+    names.contains(name)
 }
 
 // ─── Query visitors (Visit-trait walks mirroring the JS generic walks) ─────
@@ -945,6 +1143,115 @@ fn contains_jsx_return(body: &FnBody) -> bool {
     v.found
 }
 
+/// What a props default evaluates, outside the functions in it: those run later
+/// (mirror of JS `evaluates` with its three type sets).
+#[derive(Default)]
+struct Evaluated {
+    elements: bool,
+    awaits: bool,
+    runs_code: bool,
+}
+impl<'a> Visit<'a> for Evaluated {
+    fn visit_function(&mut self, _it: &Function<'a>, _flags: oxc_syntax::scope::ScopeFlags) {}
+    fn visit_arrow_function_expression(&mut self, _it: &ArrowFunctionExpression<'a>) {}
+    fn visit_jsx_element(&mut self, it: &JSXElement<'a>) {
+        self.elements = true;
+        walk::walk_jsx_element(self, it);
+    }
+    fn visit_jsx_fragment(&mut self, it: &JSXFragment<'a>) {
+        self.elements = true;
+        walk::walk_jsx_fragment(self, it);
+    }
+    fn visit_await_expression(&mut self, it: &AwaitExpression<'a>) {
+        self.awaits = true;
+        walk::walk_await_expression(self, it);
+    }
+    fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+        self.runs_code = true;
+        walk::walk_call_expression(self, it);
+    }
+    fn visit_new_expression(&mut self, it: &NewExpression<'a>) {
+        self.runs_code = true;
+        walk::walk_new_expression(self, it);
+    }
+    fn visit_tagged_template_expression(&mut self, it: &TaggedTemplateExpression<'a>) {
+        self.runs_code = true;
+        walk::walk_tagged_template_expression(self, it);
+    }
+    fn visit_import_expression(&mut self, it: &ImportExpression<'a>) {
+        self.runs_code = true;
+        walk::walk_import_expression(self, it);
+    }
+    fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {
+        self.runs_code = true;
+        walk::walk_assignment_expression(self, it);
+    }
+    fn visit_update_expression(&mut self, it: &UpdateExpression<'a>) {
+        self.runs_code = true;
+        walk::walk_update_expression(self, it);
+    }
+}
+
+/// Mirror of JS `onlyReads`.
+fn only_reads(e: &Expression) -> bool {
+    match unwrap_type_layers(e) {
+        Expression::BooleanLiteral(_)
+        | Expression::NullLiteral(_)
+        | Expression::NumericLiteral(_)
+        | Expression::BigIntLiteral(_)
+        | Expression::StringLiteral(_)
+        | Expression::ImportMeta(_) => true,
+        Expression::Identifier(id) => id.name != "arguments",
+        Expression::TemplateLiteral(t) => t.expressions.iter().all(only_reads),
+        Expression::UnaryExpression(u) => u.operator != UnaryOperator::Delete && only_reads(&u.argument),
+        Expression::BinaryExpression(b) => only_reads(&b.left) && only_reads(&b.right),
+        Expression::LogicalExpression(l) => only_reads(&l.left) && only_reads(&l.right),
+        Expression::ConditionalExpression(c) => {
+            only_reads(&c.test) && only_reads(&c.consequent) && only_reads(&c.alternate)
+        }
+        Expression::StaticMemberExpression(m) => only_reads(&m.object),
+        Expression::ComputedMemberExpression(m) => only_reads(&m.object) && only_reads(&m.expression),
+        Expression::PrivateFieldExpression(m) => only_reads(&m.object),
+        Expression::ChainExpression(c) => match &c.expression {
+            ChainElement::CallExpression(_) => false,
+            ChainElement::StaticMemberExpression(m) => only_reads(&m.object),
+            ChainElement::ComputedMemberExpression(m) => only_reads(&m.object) && only_reads(&m.expression),
+            ChainElement::PrivateFieldExpression(m) => only_reads(&m.object),
+            ChainElement::TSNonNullExpression(x) => only_reads(&x.expression),
+        },
+        _ => false,
+    }
+}
+
+/// Mirror of JS `isReadyMade`.
+fn is_ready_made(e: &Expression) -> bool {
+    match unwrap_type_layers(e) {
+        Expression::BooleanLiteral(_)
+        | Expression::NullLiteral(_)
+        | Expression::NumericLiteral(_)
+        | Expression::BigIntLiteral(_)
+        | Expression::StringLiteral(_)
+        | Expression::RegExpLiteral(_)
+        | Expression::ArrowFunctionExpression(_)
+        | Expression::FunctionExpression(_) => true,
+        Expression::ArrayExpression(a) => a.elements.iter().all(|el| el.as_expression().is_some_and(is_ready_made)),
+        Expression::ObjectExpression(o) => o.properties.iter().all(|p| match p {
+            ObjectPropertyKind::ObjectProperty(p) => !p.computed && is_ready_made(&p.value),
+            ObjectPropertyKind::SpreadProperty(_) => false,
+        }),
+        _ => false,
+    }
+}
+
+/// How a props default is bound that is more than a read (mirror of JS `BoundDefault`).
+struct BoundDefault {
+    name: String,
+    read: String,
+    open: String,
+    close: &'static str,
+    runs: bool,
+}
+
 /// Mirrors `mentionsReactive`: does the expression mention a non-shadow
 /// binding, or a `props.*` member of the current component? The JS generic
 /// walk visits property-name Identifiers too (`obj.loading` mentions a state
@@ -1014,10 +1321,67 @@ struct DefaultRead {
 /// Mirror of the JS `defaultSink` record.
 struct DefaultSink {
     reads: Vec<DefaultRead>,
+    used: OrderedSet,
+    later: OrderedSet,
     depth: usize,
     tdz: FxHashSet<String>,
+    /// The functions and names of `held_by`, by the start of their span.
+    held: FxHashSet<u32>,
     lazy: u32,
     owner: u32,
+}
+
+/// Mirror of JS `heldBy`: the functions and names a default only holds.
+fn held_by(node: &Expression, into: &mut FxHashSet<u32>) {
+    match unwrap_ts(node) {
+        n @ (Expression::Identifier(_) | Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_)) => {
+            into.insert(n.span().start);
+        }
+        Expression::ArrayExpression(a) => a.elements.iter().filter_map(|el| el.as_expression()).for_each(|e| held_by(e, into)),
+        Expression::ObjectExpression(o) => {
+            for p in &o.properties {
+                if let ObjectPropertyKind::ObjectProperty(p) = p {
+                    held_by(&p.value, into);
+                }
+            }
+        }
+        Expression::ConditionalExpression(c) => {
+            held_by(&c.consequent, into);
+            held_by(&c.alternate, into);
+        }
+        Expression::LogicalExpression(l) => {
+            held_by(&l.left, into);
+            held_by(&l.right, into);
+        }
+        Expression::JSXElement(el) => held_by_element(el, into),
+        Expression::JSXFragment(f) => held_by_children(&f.children, into),
+        _ => {}
+    }
+}
+fn held_by_element(el: &JSXElement, into: &mut FxHashSet<u32>) {
+    if let JSXElementName::Identifier(_) | JSXElementName::IdentifierReference(_) = &el.opening_element.name {
+        into.insert(el.opening_element.name.span().start);
+    }
+    for attr in &el.opening_element.attributes {
+        let JSXAttributeItem::Attribute(a) = attr else { continue };
+        match &a.value {
+            Some(JSXAttributeValue::ExpressionContainer(c)) => c.expression.as_expression().into_iter().for_each(|e| held_by(e, into)),
+            Some(JSXAttributeValue::Element(el)) => held_by_element(el, into),
+            Some(JSXAttributeValue::Fragment(f)) => held_by_children(&f.children, into),
+            _ => {}
+        }
+    }
+    held_by_children(&el.children, into);
+}
+fn held_by_children(children: &[JSXChild], into: &mut FxHashSet<u32>) {
+    for child in children {
+        match child {
+            JSXChild::ExpressionContainer(c) => c.expression.as_expression().into_iter().for_each(|e| held_by(e, into)),
+            JSXChild::Element(el) => held_by_element(el, into),
+            JSXChild::Fragment(f) => held_by_children(&f.children, into),
+            _ => {}
+        }
+    }
 }
 
 /// The warning for a props pattern kept as written (mirror of JS `keptMessage`).
@@ -1025,22 +1389,24 @@ fn kept_message(why: &str, fix: &str) -> String {
     format!("{why}: props destructuring kept, read once, not live. {fix}.")
 }
 
-/// The names `enter_body` binds: the body's level functions and its `var`s
-/// (mirror of JS `bodyNames`).
+/// The names `enter_body` binds: the body's `var`s, and what its own level
+/// declares (mirror of JS `bodyNames`).
 fn body_names<'s, 'a: 's>(stmts: impl IntoIterator<Item = &'s Statement<'a>> + Clone) -> FxHashSet<String> {
     let mut names = FxHashSet::default();
     hoist_scan(stmts.clone(), &mut names);
     for st in stmts {
-        let f = match st {
-            Statement::FunctionDeclaration(f) => Some(f),
-            Statement::ExportDeclaration(e) => match &e.declaration {
-                Declaration::FunctionDeclaration(f) => Some(f),
-                _ => None,
+        match st {
+            Statement::ImportDeclaration(_) => {}
+            Statement::TSEnumDeclaration(e) => {
+                names.insert(e.id.name.to_string());
+            }
+            Statement::ExportDeclaration(x) => match &x.declaration {
+                Declaration::TSEnumDeclaration(e) => {
+                    names.insert(e.id.name.to_string());
+                }
+                d => collect_declaration_names(d, &mut names),
             },
-            _ => None,
-        };
-        if let Some(id) = f.and_then(|f| f.id.as_ref()) {
-            names.insert(id.name.to_string());
+            _ => collect_declared_names(st, &mut names),
         }
     }
     names
@@ -1056,6 +1422,20 @@ fn unwrap_ts<'b, 'a>(mut e: &'b Expression<'a>) -> &'b Expression<'a> {
             Expression::TSNonNullExpression(x) => e = &x.expression,
             Expression::TSInstantiationExpression(x) => e = &x.expression,
             Expression::ParenthesizedExpression(x) => e = &x.expression,
+            _ => return e,
+        }
+    }
+}
+
+/// Mirror of JS `unwrapTypeLayers`.
+fn unwrap_type_layers<'b, 'a>(mut e: &'b Expression<'a>) -> &'b Expression<'a> {
+    loop {
+        match e {
+            Expression::ParenthesizedExpression(x) => e = &x.expression,
+            Expression::TSAsExpression(x) => e = &x.expression,
+            Expression::TSSatisfiesExpression(x) => e = &x.expression,
+            Expression::TSNonNullExpression(x) => e = &x.expression,
+            Expression::TSTypeAssertion(x) => e = &x.expression,
             _ => return e,
         }
     }
@@ -1176,7 +1556,30 @@ impl<'a> P<'a> {
         let keys: Vec<String> = shape.top_keys.iter().map(|k| format!("'{k}'")).collect();
         format!("{}({props_var}, [{}])[1]", self.split_props_name, keys.join(", "))
     }
-    /// `tdz`: the pattern's names and the later parameters' (mirror of JS).
+    /// Mirror of JS `bindDefault`.
+    fn bind_default(&mut self, e: &Expression<'a>, evaluated: &Evaluated) -> BoundDefault {
+        if self.default_prefix.is_empty() {
+            self.default_prefix.push_str("__default");
+            while self.src.contains(&self.default_prefix) {
+                self.default_prefix.push('_');
+            }
+        }
+        let name = format!("{}{}", self.default_prefix, self.default_count);
+        self.default_count += 1;
+        if is_ready_made(e) {
+            return BoundDefault { read: name.clone(), name, open: String::new(), close: "", runs: false };
+        }
+        let read = format!("{name}()");
+        if evaluated.elements {
+            return BoundDefault { name, read, open: "() => (".to_string(), close: ")", runs: false };
+        }
+        self.used.derived = true;
+        let open = format!("{}(() => (", self.emit.derived);
+        BoundDefault { name, read, open, close: "))", runs: evaluated.runs_code }
+    }
+
+    /// Mirror of JS `declarePropsPattern`: declares the pattern's names and
+    /// returns the statements that take its place in the component.
     fn declare_props_shape(
         &mut self,
         shape: &PropsShape,
@@ -1184,52 +1587,128 @@ impl<'a> P<'a> {
         pat: &ObjectPattern<'a>,
         owner: u32,
         mut tdz: FxHashSet<String>,
-    ) {
+        body: Option<&FunctionBody<'a>>,
+    ) -> Vec<String> {
+        struct Defaulted<'b, 'a> {
+            local: String,
+            key: String,
+            expr: &'b Expression<'a>,
+            /// Its place in `self.default_tracks`.
+            tracks: usize,
+            bound: Option<BoundDefault>,
+            awaits: bool,
+            tdz: FxHashSet<String>,
+        }
         let mut defaults = Vec::new();
         collect_props_defaults(pat, &mut defaults);
         let mut defaults = defaults.into_iter();
-        let mut defaulted = Vec::new();
+        let mut defaulted: Vec<Defaulted> = Vec::new();
         let props_index = self.scope_index_of(props_var);
-        for (key, local, default_text) in &shape.entries {
+        for (key, local, source_text) in &shape.entries {
+            let expr = source_text.as_ref().and_then(|_| defaults.next());
+            let mut awaits = false;
+            let bound = expr.filter(|e| !only_reads(e)).map(|e| {
+                let mut evaluated = Evaluated::default();
+                evaluated.visit_expression(e);
+                awaits = evaluated.awaits;
+                self.bind_default(e, &evaluated)
+            });
             self.declare_binding(
                 local,
                 Bind::Prop {
                     props_var: props_var.to_string(),
                     key: key.clone(),
-                    default_text: default_text.clone(),
+                    default_text: bound.as_ref().map(|b| b.read.clone()).or_else(|| source_text.clone()),
+                    default_tracks: expr.map(|_| self.default_tracks.len()),
                     owner,
                     props_index,
                     default_reads: Vec::new(),
                 },
             );
-            if default_text.is_some() {
-                if let Some(expr) = defaults.next() {
-                    defaulted.push((local.clone(), expr, tdz.clone()));
-                }
+            if let Some(expr) = expr {
+                defaulted.push(Defaulted { local: local.clone(), key: key.clone(), expr, tracks: self.default_tracks.len(), bound, awaits, tdz: tdz.clone() });
+                self.default_tracks.push(Vec::new());
             }
             tdz.remove(local);
         }
+        let mut declared: Vec<String> = Vec::new();
+        let mut running: Vec<String> = Vec::new();
         if let Some(rest) = &shape.rest {
             self.declare_binding(rest, Bind::Shadow);
             self.rest_owners.insert((self.scopes.len() - 1, rest.to_string()), owner);
+            declared.push(format!("{rest} = {}", self.rest_init(props_var, shape)));
         }
+        let in_body = body.map(|b| body_names(b.statements.iter())).unwrap_or_default();
         // A default's reads are rewritten (law 1), with every prop of the
-        // pattern in scope; it is re-emitted at each read site, so it is
-        // rewritten on a scratch copy (mirror of JS `rewrittenText`).
-        for (local, expr, tdz) in defaulted {
-            let sink = DefaultSink { reads: Vec::new(), depth: self.scopes.len(), tdz, lazy: self.lazy, owner };
+        // pattern in scope, on a scratch copy (mirror of JS `rewrittenText`):
+        // first the defaults a read repeats, then the bound ones.
+        let mut later_of: FxHashMap<String, OrderedSet> = FxHashMap::default();
+        let mut ran: Vec<(FxHashSet<String>, OrderedSet)> = Vec::new();
+        let (bound, repeated): (Vec<_>, Vec<_>) = defaulted.into_iter().partition(|d| d.bound.is_some());
+        for d in repeated.into_iter().chain(bound) {
+            let mut held = FxHashSet::default();
+            held_by(d.expr, &mut held);
+            let sink = DefaultSink {
+                reads: Vec::new(),
+                used: OrderedSet::new(),
+                later: OrderedSet::new(),
+                depth: self.scopes.len(),
+                tdz: d.tdz,
+                held,
+                lazy: self.lazy,
+                owner,
+            };
             let saved = self.default_sink.replace(sink);
-            let saved_calls = std::mem::replace(&mut self.calls, 0);
-            let text = format!("({})", self.rewritten_text(expr));
-            self.calls = saved_calls;
-            let reads = std::mem::replace(&mut self.default_sink, saved).map(|s| s.reads).unwrap_or_default();
-            if let Some(Bind::Prop { default_text, default_reads, .. }) =
-                self.scopes.last_mut().and_then(|s| s.get_mut(local.as_str()))
+            self.open_frame(self.func_depth, None, None);
+            self.cond_depth += 1;
+            let text = self.rewritten_text(d.expr);
+            self.cond_depth -= 1;
+            self.default_tracks[d.tracks] = self.track.pop().map(|f| f.gated.items).unwrap_or_default();
+            let Some(sink) = std::mem::replace(&mut self.default_sink, saved) else { continue };
+            let reads = sink.reads;
+            ran.push((sink.tdz, sink.used));
+            later_of.insert(d.local.clone(), sink.later);
+            if let Some(b) = &d.bound {
+                if let Some(moved) = reads.iter().map(|r| &r.name).find(|n| in_body.contains(*n)) {
+                    let why = format!("`{moved}` is re-bound where `{}` is read", d.local);
+                    self.keep_props_local(owner, &why, &format!("Rename that inner `{moved}`"));
+                }
+                if d.awaits {
+                    let why = format!("the default of `{}` is awaited", d.local);
+                    self.keep_props_local(owner, &why, "Await the value in a statement of its own");
+                }
+                declared.push(format!("{} = {}{text}{}", b.name, b.open, b.close));
+                if b.runs && !d.key.contains('.') {
+                    running.push(format!("'{}' in {props_var} || {}", d.key, b.read));
+                }
+            } else if let Some(Bind::Prop { default_text, default_reads, .. }) =
+                self.scopes.last_mut().and_then(|s| s.get_mut(d.local.as_str()))
             {
-                *default_text = Some(text);
+                *default_text = Some(format!("({text})"));
                 *default_reads = reads;
             }
         }
+        // What another default holds may run too (mirror of JS).
+        for (tdz, mut used) in ran {
+            let mut i = 0;
+            while i < used.items.len() {
+                if let Some(later) = later_of.get(&used.items[i]) {
+                    for read in &later.items {
+                        if tdz.contains(read) {
+                            self.keep_uninitialized(owner, read);
+                        }
+                        used.add(read.clone());
+                    }
+                }
+                i += 1;
+            }
+        }
+        if declared.is_empty() {
+            return Vec::new();
+        }
+        let mut statements = vec![format!("const {}", declared.join(", "))];
+        statements.append(&mut running);
+        statements
     }
 
     /// Mirror of JS `propsLocalReason`.
@@ -1392,14 +1871,129 @@ impl<'a> P<'a> {
         }
     }
 
+    /// Mirror of JS `findVarStates`. The scope of a function's parameters is the current one.
+    fn find_var_states(&mut self, stmts: &[Statement<'a>], has_params: bool) {
+        self.var_states = FxHashMap::default();
+        let vars = hoisted_vars(stmts);
+        let mut seen: FxHashSet<&str> = FxHashSet::default();
+        for first in &vars {
+            let (Some(kind), BindingPattern::BindingIdentifier(id)) = (self.hoisted_kind(first), &first.d.id) else {
+                continue;
+            };
+            let name = id.name.as_str();
+            if !seen.insert(name) {
+                continue;
+            }
+            let all: Vec<_> = vars.iter().filter(|v| pattern_binds(&v.d.id, name)).collect();
+            let same = |v: &HoistedVar<'_, 'a>| {
+                self.hoisted_kind(v).is_some_and(|k| std::mem::discriminant(&k) == std::mem::discriminant(&kind))
+            };
+            let is_other = (has_params && self.scopes.last().is_some_and(|s| s.contains_key(name)))
+                || stmts
+                    .iter()
+                    .any(|st| matches!(st, Statement::FunctionDeclaration(f) if f.body.is_some() && f.id.as_ref().is_some_and(|i| i.name == name)))
+                || all.iter().any(|v| (v.d.init.is_some() || v.is_loop_target) && !same(v));
+            if is_other {
+                self.warn(
+                    first.d.span.start,
+                    &format!("`{name}` is declared with `var` here, and as something else in the same function: outside its block it is not this state. Declare it with `let`, under a name of its own."),
+                );
+            } else {
+                let stays = all.len() > 1 || first.is_nested;
+                self.var_states.insert(name.to_string(), VarState { kind, stays });
+            }
+        }
+    }
+
+    /// Mirror of JS `hoistedKind`.
+    fn hoisted_kind(&self, v: &HoistedVar<'_, 'a>) -> Option<Bind> {
+        let marker = self.marker_call(v.d)?;
+        let name = match &marker.call.callee {
+            Expression::Identifier(id) => id.name.as_str(),
+            Expression::StaticMemberExpression(m) => match &m.object {
+                Expression::Identifier(obj) => obj.name.as_str(),
+                _ => return None,
+            },
+            _ => return None,
+        };
+        if v.within.iter().any(|stmts| body_names(stmts.iter().copied()).contains(name)) {
+            return None;
+        }
+        marker.kind
+    }
+
+    fn var_state(&self, id: &BindingPattern<'a>) -> Option<&VarState> {
+        match id {
+            BindingPattern::BindingIdentifier(id) => self.var_states.get(id.name.as_str()),
+            _ => None,
+        }
+    }
+
     /// Mirror of JS `enterBody`: declare everything a body binds before any of
     /// it runs. EVERY statement list is walked after this one step.
     fn enter_body<'s>(&mut self, stmts: impl IntoIterator<Item = &'s Statement<'a>> + Clone)
     where
         'a: 's,
     {
-        for n in &body_names(stmts) {
+        for n in &body_names(stmts.clone()) {
             self.declare_binding(n, Bind::Shadow);
+        }
+        // Only now what each one is: a local named `state` hides the marker.
+        let mut below = FxHashSet::default();
+        for st in stmts.clone() {
+            let decl = match st {
+                Statement::VariableDeclaration(v) => Some(v),
+                Statement::ExportDeclaration(e) => match &e.declaration {
+                    Declaration::VariableDeclaration(v) => Some(v),
+                    Declaration::ClassDeclaration(_) => {
+                        collect_declaration_names(&e.declaration, &mut below);
+                        None
+                    }
+                    _ => None,
+                },
+                Statement::ClassDeclaration(_) => {
+                    collect_declared_names(st, &mut below);
+                    None
+                }
+                _ => None,
+            };
+            for d in decl.iter().flat_map(|v| &v.declarations) {
+                collect_pattern_names(&d.id, &mut below);
+                let kind = self.marker_call(d).and_then(|m| m.kind);
+                if let (Some(kind), BindingPattern::BindingIdentifier(id)) = (kind, &d.id) {
+                    self.declare_binding(id.name.as_str(), kind);
+                }
+            }
+        }
+        if !self.var_states.is_empty() {
+            for v in hoisted_vars(stmts) {
+                if let (Some(kind), BindingPattern::BindingIdentifier(id)) = (self.var_state(&v.d.id).map(|s| s.kind.clone()), &v.d.id) {
+                    self.declare_binding(id.name.as_str(), kind);
+                }
+            }
+        }
+        let depth = self.func_depth;
+        let names = below.into_iter().map(|n| (n, Ahead { depth, used_at: Cell::new(None) }));
+        self.ahead.entry(self.scopes.len() - 1).or_default().extend(names);
+    }
+
+    /// Mirror of JS `usedAt`.
+    fn used_at(&self, name: &str) -> Option<u32> {
+        self.ahead_of(self.scopes.len() - 1, name)?.used_at.get()
+    }
+
+    /// Mirror of JS `noteUsedAbove`.
+    fn note_used_above(&mut self, start: u32, names: &FxHashSet<String>) {
+        if let Some(at) = names.iter().filter_map(|n| self.used_at(n)).min() {
+            self.used_above.insert(start, at);
+        }
+    }
+
+    /// A class declaration's name, bound where the walk comes to it.
+    fn declare_class(&mut self, c: &Class<'a>) {
+        if let Some(id) = &c.id {
+            self.note_used_above(c.span.start, &FxHashSet::from_iter([id.name.to_string()]));
+            self.declare_binding(id.name.as_str(), Bind::Shadow);
         }
     }
 
@@ -1432,23 +2026,24 @@ impl<'a> P<'a> {
         };
         // A named function expression binds its own name inside itself.
         let own = if f.r#type == FunctionType::FunctionExpression { f.id.as_ref() } else { None };
-        self.walk_function_core(&f.params, body, f.generator, f.r#async, component_name, own.map(|id| id.name.as_str()));
+        self.walk_function_core(f.span.start, &f.params, body, f.generator, f.r#async, component_name, own.map(|id| id.name.as_str()));
     }
 
     fn walk_arrow(&mut self, f: &ArrowFunctionExpression<'a>) {
         match &f.body {
             ArrowFunctionBody::FunctionBody(b) => {
-                self.walk_function_core(&f.params, FnBody::Block(b), false, f.r#async, None, None)
+                self.walk_function_core(f.span.start, &f.params, FnBody::Block(b), false, f.r#async, None, None)
             }
             other => match other.as_expression() {
-                Some(e) => self.walk_function_core(&f.params, FnBody::Expr(e), false, f.r#async, None, None),
-                None => self.walk_function_core(&f.params, FnBody::None, false, f.r#async, None, None),
+                Some(e) => self.walk_function_core(f.span.start, &f.params, FnBody::Expr(e), false, f.r#async, None, None),
+                None => self.walk_function_core(f.span.start, &f.params, FnBody::None, false, f.r#async, None, None),
             },
         }
     }
 
     fn walk_function_core(
         &mut self,
+        start: u32,
         params: &FormalParameters<'a>,
         body: FnBody<'_, 'a>,
         generator: bool,
@@ -1467,9 +2062,9 @@ impl<'a> P<'a> {
         if let Some(rest) = &params.rest {
             self.walk_decorators(&rest.decorators);
         }
-        // A function at any depth in the callee or an argument of a call,
-        // `new` or tag may run now; any other one runs later (mirror of JS).
-        let deferred = u32::from(self.calls == 0);
+        // A function that a default only holds runs later; any other one in it
+        // may be called there and then (mirror of JS).
+        let deferred = u32::from(self.default_sink.as_ref().is_some_and(|s| s.held.contains(&start)));
         self.lazy += deferred;
         self.func_depth += 1;
         self.scopes.push(FxHashMap::default());
@@ -1563,17 +2158,19 @@ impl<'a> P<'a> {
                             );
                             // Declared, so a pasted read that it would re-bind is seen.
                             self.declare_binding(pv, Bind::Shadow);
-                            self.declare_props_shape(&entries, pv, op, p0.span().start, names);
-                            if entries.rest.is_some() {
-                                let init = self.rest_init(pv, &entries);
-                                let decl = format!("const {} = {init};", entries.rest.as_ref().unwrap());
+                            let block = match &body {
+                                FnBody::Block(b) => Some(*b),
+                                _ => None,
+                            };
+                            let setup = self.declare_props_shape(&entries, pv, op, p0.span().start, names, block).join("; ");
+                            if !setup.is_empty() {
                                 match &body {
                                     FnBody::Block(b) => {
-                                        self.ms.append_right(b.span.start + 1, format!(" {decl}"));
+                                        self.ms.append_right(b.span.start + 1, format!(" {setup};"));
                                     }
                                     FnBody::Expr(e) => {
                                         let sp = e.span();
-                                        self.ms.append_right(sp.start, format!("{{ {decl} return ("));
+                                        self.ms.append_right(sp.start, format!("{{ {setup}; return ("));
                                         self.ms.append_left(sp.end, ") }".to_string());
                                     }
                                     FnBody::None => {}
@@ -1594,6 +2191,8 @@ impl<'a> P<'a> {
                     self.declare_pattern_as_shadow(p0);
                 }
             }
+            let owner = p0.span().start;
+            self.later_params_of.insert(owner);
             for other in items.iter().skip(1) {
                 self.walk_formal_param_defaults(other);
                 self.declare_pattern_as_shadow(&other.pattern);
@@ -1602,6 +2201,7 @@ impl<'a> P<'a> {
                 self.walk_pattern_defaults(&rest.rest.argument);
                 self.declare_pattern_as_shadow(&rest.rest.argument);
             }
+            self.later_params_of.remove(&owner);
         } else {
             for p in items {
                 self.walk_formal_param_defaults(p);
@@ -1617,6 +2217,10 @@ impl<'a> P<'a> {
             props_var,
             is_component,
         });
+        let outer_vars = std::mem::take(&mut self.var_states);
+        if let FnBody::Block(b) = &body {
+            self.find_var_states(&b.statements, true);
+        }
         self.scopes.push(FxHashMap::default());
         if let FnBody::Block(b) = &body {
             self.enter_body(b.statements.iter());
@@ -1646,6 +2250,7 @@ impl<'a> P<'a> {
         }
 
         self.fn_stack.pop();
+        self.var_states = outer_vars;
         self.scopes.pop();
         self.scopes.pop();
         self.func_depth -= 1;
@@ -1668,21 +2273,30 @@ impl<'a> P<'a> {
             if !self.mentions_reactive(&ifs.test) {
                 continue;
             }
-            let bad = stmts[i..].iter().any(|t| match t {
+            let has_var_state = |t: &Statement<'a>| hoisted_vars([t]).iter().any(|v| self.var_state(&v.d.id).is_some());
+            let bad = stmts[i..].iter().any(|t| has_var_state(t) || match t {
                 Statement::FunctionDeclaration(_) => true,
-                Statement::VariableDeclaration(v) => v.kind == VariableDeclarationKind::Var,
+                Statement::VariableDeclaration(v) => {
+                    v.kind == VariableDeclarationKind::Var || self.used_before(v.span.start, s.span().start)
+                }
+                Statement::ClassDeclaration(c) => self.used_before(c.span.start, s.span().start),
                 _ => false,
             });
             if bad {
                 self.warn(
                     s.span().start,
-                    "a reactive early return could not be made live: the statement tail declares a hoisted `function`/`var`. Move those above the conditional, or the branch is evaluated ONCE.",
+                    "a reactive early return could not be made live: the statement tail declares a hoisted `function`/`var`, or a name that is used above the conditional. Move those above it, or the branch is evaluated ONCE.",
                 );
                 return None;
             }
             return Some(s.span().start);
         }
         None
+    }
+
+    /// Was the declaration at `start` used by a statement above `at`?
+    fn used_before(&self, start: u32, at: u32) -> bool {
+        self.used_above.get(&start).is_some_and(|used| *used < at)
     }
 
     fn mentions_reactive(&self, expr: &Expression<'a>) -> bool {
@@ -1722,17 +2336,22 @@ impl<'a> P<'a> {
         self.close_tracked_frame();
     }
 
-    fn open_tracked_frame(&mut self, prologue_at: Option<u32>, expr_body: Option<(u32, u32)>) {
+    fn open_frame(&mut self, func_depth: i32, prologue_at: Option<u32>, expr_body: Option<(u32, u32)>) {
         self.track.push(Frame {
-            unconditional: OrderedSet::default(),
-            conditional: OrderedSet::default(),
-            unconditional_paths: OrderedSet::default(),
-            conditional_paths: OrderedSet::default(),
-            func_depth: self.func_depth + 1,
+            certain: OrderedSet::new(),
+            gated: OrderedSet::new(),
+            within: OrderedSet::new(),
+            func_depth,
+            opened_in: self.func_depth,
+            jsx_depth: self.jsx_depth,
             scope_depth: self.scopes.len(),
             prologue_at,
             expr_body,
         });
+    }
+
+    fn open_tracked_frame(&mut self, prologue_at: Option<u32>, expr_body: Option<(u32, u32)>) {
+        self.open_frame(self.func_depth + 1, prologue_at, expr_body);
         self.saved_track.push((self.await_seen, self.exit_seen));
         self.await_seen = 0;
         self.exit_seen = 0;
@@ -1742,55 +2361,27 @@ impl<'a> P<'a> {
         let (a, e) = self.saved_track.pop().unwrap();
         self.await_seen = a;
         self.exit_seen = e;
-        let frame = self.track.pop().unwrap();
-        self.emit_prologue(&frame);
+        self.emit_prologue("", "");
     }
 
-    /// Expression-position derived: `derived(a + b)` — frame without a body.
-    fn open_tracked_expr_frame(&mut self, start: u32, end: u32) {
-        self.track.push(Frame {
-            unconditional: OrderedSet::default(),
-            conditional: OrderedSet::default(),
-            unconditional_paths: OrderedSet::default(),
-            conditional_paths: OrderedSet::default(),
-            func_depth: self.func_depth,
-            scope_depth: self.scopes.len(),
-            prologue_at: None,
-            expr_body: Some((start, end)),
-        });
-    }
-    fn close_tracked_expr_frame(&mut self) {
-        let frame = self.track.pop().unwrap();
-        self.emit_prologue(&frame);
-    }
-
-    fn emit_prologue(&mut self, frame: &Frame) {
-        let names: Vec<&String> = frame
-            .conditional
-            .items
-            .iter()
-            .filter(|n| !frame.unconditional.has(n))
-            .collect();
-        let paths: Vec<&String> = frame
-            .conditional_paths
-            .items
-            .iter()
-            .filter(|p| !frame.unconditional_paths.has(p))
-            .collect();
-        if names.is_empty() && paths.is_empty() {
-            return;
-        }
-        let reads: Vec<String> = names
-            .iter()
-            .map(|n| format!("{n}()"))
-            .chain(paths.iter().map(|p| (*p).clone()))
-            .collect();
-        let reads = reads.join(", ");
+    /// Mirror of JS `emitPrologue`: close the frame and write its prologue, each
+    /// read on its own. `open` / `close` go around an expression body that needs
+    /// none.
+    fn emit_prologue(&mut self, open: &str, close: &str) {
+        let Some(frame) = self.track.pop() else { return };
+        let prologue: String = self.unreached(&frame).iter().map(|read| format!(" try {{ {read} }} catch {{}}")).collect();
         if let Some(at) = frame.prologue_at {
-            self.ms.append_right(at, format!(" void ({reads});"));
+            if !prologue.is_empty() {
+                self.ms.append_right(at, prologue);
+            }
         } else if let Some((start, end)) = frame.expr_body {
-            self.ms.append_right(start, format!("(void ({reads}), "));
-            self.ms.append_left(end, ")".to_string());
+            if prologue.is_empty() {
+                self.ms.append_left(start, open.to_string());
+                self.ms.append_left(end, close.to_string());
+            } else {
+                self.ms.append_left(start, format!("{{{prologue} return ("));
+                self.ms.append_left(end, ") }".to_string());
+            }
         }
     }
 }
@@ -1799,12 +2390,13 @@ impl<'a> P<'a> {
 
 impl<'a> P<'a> {
     fn walk_stmt(&mut self, stmt: &Statement<'a>) {
+        self.walked_at = stmt.span().start;
         match stmt {
             Statement::ExpressionStatement(s) => {
                 // (directives never appear in oxc's body — no 'use plain' check needed)
                 self.walk_expr(&s.expression, false);
             }
-            Statement::VariableDeclaration(decl) => self.walk_variable_declaration(decl),
+            Statement::VariableDeclaration(decl) => self.walk_variable_declaration(decl, false),
             Statement::FunctionDeclaration(f) => {
                 let name = f.id.as_ref().map(|id| id.name.to_string());
                 if let Some(n) = &name {
@@ -1813,9 +2405,7 @@ impl<'a> P<'a> {
                 self.walk_function_decl(f, name.as_deref());
             }
             Statement::ClassDeclaration(c) => {
-                if let Some(id) = &c.id {
-                    self.declare_binding(id.name.as_str(), Bind::Shadow);
-                }
+                self.declare_class(c);
                 self.walk_class(c);
             }
             Statement::ReturnStatement(r) => {
@@ -1841,7 +2431,7 @@ impl<'a> P<'a> {
                 if let Some(init) = &f.init {
                     match init {
                         ForStatementInit::VariableDeclaration(v) => {
-                            self.walk_variable_declaration(v)
+                            self.walk_variable_declaration(v, true)
                         }
                         _ => {
                             if let Some(e) = init.as_expression() {
@@ -1945,7 +2535,7 @@ impl<'a> P<'a> {
 
     fn walk_declaration(&mut self, decl: &Declaration<'a>) {
         match decl {
-            Declaration::VariableDeclaration(v) => self.walk_variable_declaration(v),
+            Declaration::VariableDeclaration(v) => self.walk_variable_declaration(v, false),
             Declaration::FunctionDeclaration(f) => {
                 let name = f.id.as_ref().map(|id| id.name.to_string());
                 if let Some(n) = &name {
@@ -1954,9 +2544,7 @@ impl<'a> P<'a> {
                 self.walk_function_decl(f, name.as_deref());
             }
             Declaration::ClassDeclaration(c) => {
-                if let Some(id) = &c.id {
-                    self.declare_binding(id.name.as_str(), Bind::Shadow);
-                }
+                self.declare_class(c);
                 self.walk_class(c);
             }
             _ => {}
@@ -2028,7 +2616,12 @@ impl<'a> P<'a> {
         }
         for el in &cls.body.body {
             match el {
-                ClassElement::StaticBlock(b) => self.walk_body(&b.body),
+                ClassElement::StaticBlock(b) => {
+                    let outer_vars = std::mem::take(&mut self.var_states);
+                    self.find_var_states(&b.body, false);
+                    self.walk_body(&b.body);
+                    self.var_states = outer_vars;
+                }
                 ClassElement::MethodDefinition(m) => {
                     self.walk_decorators(&m.decorators);
                     if m.computed {
@@ -2068,140 +2661,124 @@ impl<'a> P<'a> {
         }
     }
 
-    fn walk_variable_declaration(&mut self, stmt: &VariableDeclaration<'a>) {
+    /// Mirror of JS `markerCall`: the marker call that a declarator is
+    /// initialized with, and what it makes of the name.
+    fn marker_call<'b>(&self, d: &'b VariableDeclarator<'a>) -> Option<MarkerCall<'b, 'a>> {
+        let Expression::CallExpression(call) = unwrap_ts(d.init.as_ref()?) else {
+            return None;
+        };
+        if !matches!(d.id, BindingPattern::BindingIdentifier(_)) {
+            return None;
+        }
+        match &call.callee {
+            Expression::Identifier(id) => {
+                let role = self.is_marker(id.name.as_str())?;
+                let kind = match role {
+                    Marker::Derived => Bind::Derived,
+                    Marker::State => match call.arguments.first().and_then(|a| a.as_expression()).map(unwrap_ts) {
+                        Some(Expression::ObjectExpression(_) | Expression::ArrayExpression(_)) => Bind::Store,
+                        _ => Bind::State,
+                    },
+                    _ => return None,
+                };
+                Some(MarkerCall { from: false, role, call, kind: Some(kind) })
+            }
+            Expression::StaticMemberExpression(m) => {
+                let Expression::Identifier(obj) = &m.object else {
+                    return None;
+                };
+                let role = self.is_marker(obj.name.as_str())?;
+                match (m.property.name.as_str(), role) {
+                    ("raw", Marker::State) => Some(MarkerCall { from: false, role, call, kind: Some(Bind::State) }),
+                    ("from", Marker::State | Marker::Derived) => {
+                        let one = call.arguments.len() == 1 && call.arguments[0].as_expression().is_some();
+                        let kind = if role == Marker::State { Bind::State } else { Bind::Derived };
+                        Some(MarkerCall { from: true, role, call, kind: one.then_some(kind) })
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    fn walk_variable_declaration(&mut self, stmt: &VariableDeclaration<'a>, in_for_head: bool) {
         let decls = &stmt.declarations;
         let mut all_markers = !decls.is_empty();
+        let is_var = stmt.kind == VariableDeclarationKind::Var;
+        let stays_var = is_var && decls.iter().any(|d| self.var_state(&d.id).is_some_and(|s| s.stays));
+        let mut names = FxHashSet::default();
+        for d in decls {
+            collect_pattern_names(&d.id, &mut names);
+        }
+        self.note_used_above(stmt.span.start, &names);
 
         for d in decls {
-            let init = d.init.as_ref().map(|i| unwrap_ts(i));
-            let (marker_role, is_state_raw, call) = match init {
-                Some(Expression::CallExpression(call)) => {
-                    let role = match &call.callee {
-                        Expression::Identifier(id) => self.is_marker(id.name.as_str()),
-                        _ => None,
-                    };
-                    // `state.raw(v)` — explicit opt-out to a SHALLOW signal.
-                    let raw = match &call.callee {
-                        Expression::StaticMemberExpression(m) => {
-                            matches!(&m.object, Expression::Identifier(obj)
-                                if self.is_marker(obj.name.as_str()) == Some(Marker::State))
-                                && m.property.name == "raw"
+            if let (Some(MarkerCall { from, role, call, kind }), BindingPattern::BindingIdentifier(id)) = (self.marker_call(d), &d.id) {
+                match kind {
+                    // `state.from(sig)` / `derived.from(sig)` — mirror of plain.ts.
+                    Some(kind) if from => {
+                        if let Some(arg) = call.arguments[0].as_expression() {
+                            let a = arg.span();
+                            self.ms.remove(call.span.start, a.start);
+                            self.ms.remove(a.end, call.span.end);
+                            self.walk_expr(arg, true);
                         }
-                        _ => false,
-                    };
-                    (role, raw, Some(call))
-                }
-                _ => (None, false, None),
-            };
-
-            // `state.from(sig)` / `derived.from(sig)` — mirror of plain.ts.
-            let adopt_role = match call.map(|c| &c.callee) {
-                Some(Expression::StaticMemberExpression(m)) if m.property.name == "from" => {
-                    match &m.object {
-                        Expression::Identifier(obj) => match self.is_marker(obj.name.as_str()) {
-                            Some(r @ (Marker::State | Marker::Derived)) => Some(r),
-                            _ => None,
-                        },
-                        _ => None,
+                        self.declare_binding(id.name.as_str(), kind);
+                        continue;
                     }
-                }
-                _ => None,
-            };
-            if let (Some(role), BindingPattern::BindingIdentifier(id)) = (adopt_role, &d.id) {
-                let call = call.unwrap();
-                let arg = if call.arguments.len() == 1 {
-                    call.arguments[0].as_expression()
-                } else {
-                    None
-                };
-                if let Some(arg) = arg {
-                    let init_span = init.unwrap().span();
-                    let a = arg.span();
-                    self.ms.remove(init_span.start, a.start);
-                    self.ms.remove(a.end, init_span.end);
-                    self.walk_expr(arg, true);
-                    let b = if role == Marker::State { Bind::State } else { Bind::Derived };
-                    self.declare_binding(id.name.as_str(), b);
-                    continue;
-                }
-                let name = if role == Marker::State { "state" } else { "derived" };
-                let msg = format!("{name}.from() takes exactly one signal argument.");
-                self.warn(init.unwrap().span().start, &msg);
-            }
-            if marker_role == Some(Marker::State) || is_state_raw {
-                if let BindingPattern::BindingIdentifier(id) = &d.id {
-                    let call = call.unwrap();
-                    let first_arg = call
-                        .arguments
-                        .first()
-                        .and_then(|a| a.as_expression())
-                        .map(unwrap_ts);
-                    let deep = !is_state_raw
-                        && matches!(
-                            first_arg,
-                            Some(Expression::ObjectExpression(_))
-                                | Some(Expression::ArrayExpression(_))
-                        );
-                    self.used.state = true;
-                    let callee_span = call.callee.span();
-                    let binding_name = id.name.to_string();
-                    if deep {
-                        // DEEP state: `signal(createStore(<literal>))`.
-                        self.used.store = true;
-                        let text = format!("{}({}", self.emit.state, self.emit.store);
-                        self.ms.overwrite(callee_span.start, callee_span.end, text);
-                        self.ms
-                            .append_left(init.unwrap().span().end, ")".to_string());
+                    None => {
+                        let name = if role == Marker::State { "state" } else { "derived" };
+                        self.warn(call.span.start, &format!("{name}.from() takes exactly one signal argument."));
+                    }
+                    Some(kind) if role == Marker::State => {
+                        self.used.state = true;
+                        let callee = call.callee.span();
+                        if matches!(kind, Bind::Store) {
+                            // DEEP state: `signal(createStore(<literal>))`.
+                            self.used.store = true;
+                            let text = format!("{}({}", self.emit.state, self.emit.store);
+                            self.ms.overwrite(callee.start, callee.end, text);
+                            self.ms.append_left(call.span.end, ")".to_string());
+                        } else {
+                            let text = self.emit.state.clone();
+                            self.ms.overwrite(callee.start, callee.end, text);
+                        }
                         for arg in &call.arguments {
                             self.walk_argument(arg);
                         }
-                        self.declare_binding(&binding_name, Bind::Store);
-                    } else {
-                        let text = self.emit.state.clone();
-                        self.ms.overwrite(callee_span.start, callee_span.end, text);
-                        for arg in &call.arguments {
-                            self.walk_argument(arg);
-                        }
-                        self.declare_binding(&binding_name, Bind::State);
+                        self.declare_binding(id.name.as_str(), kind);
+                        continue;
                     }
-                    continue;
-                }
-            }
-            if marker_role == Some(Marker::Derived) {
-                if let BindingPattern::BindingIdentifier(id) = &d.id {
-                    let call = call.unwrap();
-                    self.used.derived = true;
-                    let callee_span = call.callee.span();
-                    let text = self.emit.derived.clone();
-                    self.ms.overwrite(callee_span.start, callee_span.end, text);
-                    let binding_name = id.name.to_string();
-                    if let Some(arg0) = call.arguments.first() {
-                        if let Some(arg_expr) = arg0.as_expression() {
-                            let inner = unwrap_ts(arg_expr);
-                            match inner {
-                                Expression::ArrowFunctionExpression(a) => {
-                                    self.walk_tracked_callback_arrow(a)
-                                }
-                                Expression::FunctionExpression(f) => {
-                                    self.walk_tracked_callback_fn(f)
-                                }
+                    Some(kind) => {
+                        self.used.derived = true;
+                        let callee = call.callee.span();
+                        let text = self.emit.derived.clone();
+                        self.ms.overwrite(callee.start, callee.end, text);
+                        if let Some(arg) = call.arguments.first().and_then(|a| a.as_expression()) {
+                            match unwrap_ts(arg) {
+                                Expression::ArrowFunctionExpression(a) => self.walk_tracked_callback_arrow(a),
+                                Expression::FunctionExpression(f) => self.walk_tracked_callback_fn(f),
                                 _ => {
-                                    let span = arg_expr.span();
-                                    self.ms.append_left(span.start, "() => (".to_string());
-                                    self.open_tracked_expr_frame(span.start, span.end);
-                                    self.walk_expr(arg_expr, true);
-                                    self.close_tracked_expr_frame();
-                                    self.ms.append_left(span.end, ")".to_string());
+                                    let span = arg.span();
+                                    self.open_frame(self.func_depth, None, Some((span.start, span.end)));
+                                    self.walk_expr(arg, true);
+                                    self.ms.append_left(span.start, "() => ".to_string());
+                                    self.emit_prologue("(", ")");
                                 }
                             }
                         }
+                        self.declare_binding(id.name.as_str(), kind);
+                        continue;
                     }
-                    self.declare_binding(&binding_name, Bind::Derived);
-                    continue;
                 }
             }
 
             all_markers = false;
+            // `var n` beside `var n = state(0)` declares nothing new.
+            if d.init.is_none() && is_var && self.var_state(&d.id).is_some() {
+                continue;
+            }
 
             // Body-level `const { a, b } = props` inside a component → live reads.
             let fn_info_props: Option<(String, bool)> = self
@@ -2216,25 +2793,36 @@ impl<'a> P<'a> {
                     ) = (&d.id, d.init.as_ref())
                     {
                         if init_id.name == props_var.as_str() {
-                            let kept_reason = self.kept.get(&op.span.start).cloned();
-                            match analyze_simple_props_pattern(self.src, op) {
+                            let pattern = analyze_simple_props_pattern(self.src, op);
+                            let above = match &pattern {
+                                PropsPattern::Simple(shape) => {
+                                    let mut locals = shape.entries.iter().map(|(_, local, _)| local).chain(shape.rest.iter());
+                                    locals.find(|n| self.used_at(n).is_some())
+                                }
+                                PropsPattern::Complex => None,
+                            };
+                            let kept_reason = match above {
+                                Some(n) => Some(kept_message(&format!("`{n}` is used above its declaration"), "Move the destructuring up")),
+                                None => self.kept.get(&op.span.start).cloned(),
+                            };
+                            match pattern {
                                 PropsPattern::Simple(_) if kept_reason.is_some() => {
                                     self.warn_props_kept(op.span.start, kept_reason.as_deref().unwrap_or_default());
                                 }
                                 PropsPattern::Simple(entries) => {
-                                    if let Some(rest) = entries.rest.clone() {
-                                        let init = self.rest_init(&props_var, &entries);
-                                        self.ms.overwrite(
-                                            stmt.span.start,
-                                            stmt.span.end,
-                                            format!("const {rest} = {init}"),
-                                        );
-                                    } else {
-                                        self.ms.remove(stmt.span.start, stmt.span.end);
+                                    let mut setup =
+                                        self.declare_props_shape(&entries, &props_var, op, op.span.start, names.clone(), None);
+                                    // A `for` head has room for the declaration alone.
+                                    if in_for_head {
+                                        setup.truncate(1);
                                     }
-                                    let mut names = FxHashSet::default();
-                                    collect_pattern_names(&d.id, &mut names);
-                                    self.declare_props_shape(&entries, &props_var, op, op.span.start, names);
+                                    let text = setup.join("; ");
+                                    // Up to the declaration, so that the statement keeps its own `;` (mirror of JS).
+                                    if text.is_empty() {
+                                        self.ms.remove(stmt.span.start, d.span.end);
+                                    } else {
+                                        self.ms.overwrite(stmt.span.start, d.span.end, text);
+                                    }
                                     continue;
                                 }
                                 PropsPattern::Complex => {
@@ -2258,8 +2846,9 @@ impl<'a> P<'a> {
             self.walk_pattern_defaults(&d.id);
         }
 
-        // `let x = state(0)` → `const` — only when every declarator was a marker.
-        if all_markers && stmt.kind != VariableDeclarationKind::Const {
+        // `let x = state(0)` → `const` — only when every declarator was a marker,
+        // and never for a `var` that is read outside its block or stands twice.
+        if all_markers && stmt.kind != VariableDeclarationKind::Const && !stays_var {
             let kind_len = match stmt.kind {
                 VariableDeclarationKind::Var | VariableDeclarationKind::Let => 3,
                 _ => 5,
@@ -2287,19 +2876,7 @@ impl<'a> P<'a> {
         }
     }
 
-    /// Mirror of JS `walkExpr`: counts the open calls, `new` and tags.
     fn walk_expr(&mut self, node: &Expression<'a>, value_used: bool) {
-        let call = u32::from(match node {
-            Expression::CallExpression(_) | Expression::NewExpression(_) | Expression::TaggedTemplateExpression(_) => true,
-            Expression::ChainExpression(c) => matches!(c.expression, ChainElement::CallExpression(_)),
-            _ => false,
-        });
-        self.calls += call;
-        self.walk_node(node, value_used);
-        self.calls -= call;
-    }
-
-    fn walk_node(&mut self, node: &Expression<'a>, value_used: bool) {
         match node {
             Expression::Identifier(id) => {
                 self.rewrite_read(id.name.as_str(), id.span.start, id.span.end);
@@ -2395,25 +2972,8 @@ impl<'a> P<'a> {
                                 // `{ count }` — appending `()` in place would be
                                 // invalid: expand.
                                 if let Expression::Identifier(id) = &prop.value {
-                                    self.note_default_read(id.name.as_str());
-                                    let b = self.lookup(id.name.as_str()).cloned();
-                                    match b {
-                                        Some(Bind::State)
-                                        | Some(Bind::Store)
-                                        | Some(Bind::Derived)
-                                        | Some(Bind::ImportedState) => {
-                                            self.ms.append_left(
-                                                id.span.end,
-                                                format!(": {}()", id.name),
-                                            );
-                                            self.record_read(id.name.as_str());
-                                        }
-                                        Some(prop @ Bind::Prop { .. }) => {
-                                            let text = format!(": {}", self.prop_text(id.name.as_str(), &prop));
-                                            self.ms.append_left(id.span.end, text);
-                                            self.record_read(id.name.as_str());
-                                        }
-                                        _ => {}
+                                    if let Some(read) = self.read_text(id.name.as_str(), id.span.start) {
+                                        self.ms.append_left(id.span.end, format!(": {read}"));
                                     }
                                     continue;
                                 }
@@ -2485,29 +3045,35 @@ impl<'a> P<'a> {
             }
             // ESTree: a BinaryExpression whose left is the private name.
             Expression::PrivateInExpression(p) => self.walk_expr(&p.right, true),
-            Expression::JSXElement(el) => {
-                self.walk_jsx_opening(&el.opening_element);
-                for c in &el.children {
-                    self.walk_jsx_child(c);
-                }
-            }
+            Expression::JSXElement(el) => self.walk_jsx_element(el),
             Expression::JSXFragment(f) => {
+                self.jsx_depth += 1;
                 for c in &f.children {
                     self.walk_jsx_child(c);
                 }
+                self.jsx_depth -= 1;
             }
             _ => {}
         }
     }
 
     fn walk_static_member(&mut self, m: &StaticMemberExpression<'a>) {
-        self.record_store_path_static(&MemberLike::Static(m));
-        self.walk_expr(&m.object, true);
+        let recorded = self.in_path || (!self.track.is_empty() && self.record_path(&m.object, Self::static_step(m)));
+        self.walk_member(&m.object, None, recorded);
     }
     fn walk_computed_member(&mut self, m: &ComputedMemberExpression<'a>) {
-        self.record_store_path_static(&MemberLike::Computed(m));
-        self.walk_expr(&m.object, true);
-        self.walk_expr(&m.expression, true);
+        let recorded = self.in_path || (!self.track.is_empty() && self.record_path(&m.object, self.computed_step(m)));
+        self.walk_member(&m.object, Some(&m.expression), recorded);
+    }
+    /// Mirror of JS `walkMember`. `recorded`: the path as a whole is, so its
+    /// steps are not recorded on their own.
+    fn walk_member(&mut self, object: &Expression<'a>, key: Option<&Expression<'a>>, recorded: bool) {
+        let saved = std::mem::replace(&mut self.in_path, recorded);
+        self.walk_expr(object, true);
+        self.in_path = saved;
+        if let Some(key) = key {
+            self.walk_expr(key, true);
+        }
     }
 
     fn handle_call(&mut self, call: &CallExpression<'a>, _value_used: bool) {
@@ -2591,6 +3157,48 @@ impl<'a> P<'a> {
         }
     }
 
+    fn walk_jsx_element(&mut self, el: &JSXElement<'a>) {
+        self.jsx_depth += 1;
+        self.walk_jsx_tag(el);
+        self.walk_jsx_opening(&el.opening_element);
+        for c in &el.children {
+            self.walk_jsx_child(c);
+        }
+        self.jsx_depth -= 1;
+    }
+
+    /// Mirror of JS `walkJsxTag`.
+    fn walk_jsx_tag(&mut self, el: &JSXElement<'a>) {
+        let opening = &el.opening_element;
+        let (root, root_end) = match &opening.name {
+            JSXElementName::Identifier(id) if is_component_tag(id.name.as_str()) => (id.name.as_str(), id.span.end),
+            JSXElementName::IdentifierReference(id) if is_component_tag(id.name.as_str()) => (id.name.as_str(), id.span.end),
+            JSXElementName::MemberExpression(m) => {
+                let mut object = &m.object;
+                while let JSXMemberExpressionObject::MemberExpression(inner) = object {
+                    object = &inner.object;
+                }
+                match object {
+                    JSXMemberExpressionObject::IdentifierReference(id) => (id.name.as_str(), id.span.end),
+                    _ => return,
+                }
+            }
+            _ => return,
+        };
+        let Some(read) = self.read_text(root, opening.name.span().start) else { return };
+        let name = opening.name.span();
+        self.tag_used = true;
+        self.ms.overwrite(name.start, name.end, self.tag_name.clone());
+        if let Some(closing) = &el.closing_element {
+            let sp = closing.name.span();
+            self.ms.overwrite(sp.start, sp.end, self.tag_name.clone());
+        }
+        let type_end = opening.type_arguments.as_ref().map_or(name.end, |t| t.span.end);
+        let at = opening.attributes.last().map_or(type_end, |a| a.span().end);
+        let member = self.slice(root_end, name.end);
+        self.ms.append_left(at, format!(" _tag={{{read}{member}}}"));
+    }
+
     fn walk_jsx_opening(&mut self, opening: &JSXOpeningElement<'a>) {
         for attr in &opening.attributes {
             match attr {
@@ -2603,12 +3211,7 @@ impl<'a> P<'a> {
                                     self.walk_expr(e, true);
                                 }
                             }
-                            JSXAttributeValue::Element(el) => {
-                                self.walk_jsx_opening(&el.opening_element);
-                                for c in &el.children {
-                                    self.walk_jsx_child(c);
-                                }
-                            }
+                            JSXAttributeValue::Element(el) => self.walk_jsx_element(el),
                             JSXAttributeValue::Fragment(f) => {
                                 for c in &f.children {
                                     self.walk_jsx_child(c);
@@ -2629,12 +3232,7 @@ impl<'a> P<'a> {
                     self.walk_expr(e, true);
                 }
             }
-            JSXChild::Element(el) => {
-                self.walk_jsx_opening(&el.opening_element);
-                for c in &el.children {
-                    self.walk_jsx_child(c);
-                }
-            }
+            JSXChild::Element(el) => self.walk_jsx_element(el),
             JSXChild::Fragment(f) => {
                 for c in &f.children {
                     self.walk_jsx_child(c);
@@ -2643,97 +3241,6 @@ impl<'a> P<'a> {
             JSXChild::Spread(s) => self.walk_expr(&s.expression, true),
             JSXChild::Text(_) => {}
         }
-    }
-}
-
-/// A member expression viewed uniformly for the store-path recorder.
-enum MemberLike<'b, 'a> {
-    Static(&'b StaticMemberExpression<'a>),
-    Computed(&'b ComputedMemberExpression<'a>),
-}
-
-impl<'b, 'a> MemberLike<'b, 'a> {
-    fn span_end(&self) -> u32 {
-        match self {
-            MemberLike::Static(m) => m.span.end,
-            MemberLike::Computed(m) => m.span.end,
-        }
-    }
-}
-
-impl<'a> P<'a> {
-    /// Deep-state total tracking (mirrors `recordStorePathIfStatic`).
-    fn record_store_path_static(&mut self, node: &MemberLike<'_, 'a>) {
-        if self.track.is_empty() {
-            return;
-        }
-        // Segments are collected OUTERMOST-first and reversed; every step is
-        // optionally chained (`u()?.a?.b`) — see the JS twin for why a plain
-        // chain made a guarded read throw before the guard's signal was read.
-        let mut segments: Vec<String> = Vec::new();
-        // Walk down the member chain validating static links.
-        let mut cur_obj: &Expression = match node {
-            MemberLike::Static(m) => {
-                if m.optional {
-                    return;
-                }
-                segments.push(format!("?.{}", m.property.name));
-                &m.object
-            }
-            MemberLike::Computed(m) => {
-                if m.optional {
-                    return;
-                }
-                let lit = matches!(
-                    &m.expression,
-                    Expression::NumericLiteral(_) | Expression::StringLiteral(_)
-                );
-                if !lit {
-                    return;
-                }
-                let sp = m.expression.span();
-                segments.push(format!("?.[{}]", self.slice(sp.start, sp.end)));
-                &m.object
-            }
-        };
-        loop {
-            match cur_obj {
-                Expression::StaticMemberExpression(m) => {
-                    if m.optional {
-                        return;
-                    }
-                    segments.push(format!("?.{}", m.property.name));
-                    cur_obj = &m.object;
-                }
-                Expression::ComputedMemberExpression(m) => {
-                    if m.optional {
-                        return;
-                    }
-                    let lit = matches!(
-                        &m.expression,
-                        Expression::NumericLiteral(_) | Expression::StringLiteral(_)
-                    );
-                    if !lit {
-                        return;
-                    }
-                    let sp = m.expression.span();
-                    segments.push(format!("?.[{}]", self.slice(sp.start, sp.end)));
-                    cur_obj = &m.object;
-                }
-                _ => break,
-            }
-        }
-        let Expression::Identifier(root) = cur_obj else {
-            return;
-        };
-        let is_store = matches!(self.lookup(root.name.as_str()), Some(Bind::Store));
-        if !is_store {
-            return;
-        }
-        segments.reverse();
-        let path = format!("{}(){}", root.name, segments.join(""));
-        let root_name = root.name.to_string();
-        self.record_path(&root_name, &path);
     }
 }
 
@@ -3053,17 +3560,14 @@ impl<'a> P<'a> {
             AssignmentTarget::StaticMemberExpression(m) => Some(MemberTarget {
                 object: &m.object,
                 computed_prop: None,
-                is_private: false,
             }),
             AssignmentTarget::ComputedMemberExpression(m) => Some(MemberTarget {
                 object: &m.object,
                 computed_prop: Some(&m.expression),
-                is_private: false,
             }),
             AssignmentTarget::PrivateFieldExpression(m) => Some(MemberTarget {
                 object: &m.object,
                 computed_prop: None,
-                is_private: true,
             }),
             _ => None,
         };
@@ -3072,17 +3576,6 @@ impl<'a> P<'a> {
             if let Some(root) = root_name {
                 let kind = self.lookup(&root).cloned();
                 match kind {
-                    Some(Bind::Store) => {
-                        // Deep state: the proxy's set trap notifies — walk the
-                        // CHILDREN so the WRITE target's own path is not
-                        // recorded as a read.
-                        self.walk_expr(mt.object, true);
-                        if let Some(prop) = mt.computed_prop {
-                            self.walk_expr(prop, true);
-                        }
-                        self.walk_expr(&node.right, true);
-                        return;
-                    }
                     Some(Bind::State) | Some(Bind::Derived) => {
                         let msg = format!(
                             "mutating a property of plain state `{root}` does not notify subscribers — replace the value instead: `{root} = {{ …{root}, key: v }}`, or declare it with a literal object/array initializer to get DEEP state."
@@ -3098,14 +3591,8 @@ impl<'a> P<'a> {
                     _ => {}
                 }
             }
-            // walkExpr(left, true): record path attempt + rewrite root read.
-            if !mt.is_private {
-                self.record_member_target_path(left);
-            }
-            self.walk_expr(mt.object, true);
-            if let Some(prop) = mt.computed_prop {
-                self.walk_expr(prop, true);
-            }
+            // The path it writes is not recorded as a read (mirror of JS).
+            self.walk_member(mt.object, mt.computed_prop, false);
             self.walk_expr(&node.right, true);
             return;
         }
@@ -3128,22 +3615,6 @@ impl<'a> P<'a> {
             AssignmentTarget::TSSatisfiesExpression(x) => self.walk_expr(&x.expression, false),
             AssignmentTarget::TSNonNullExpression(x) => self.walk_expr(&x.expression, false),
             AssignmentTarget::TSTypeAssertion(x) => self.walk_expr(&x.expression, false),
-            _ => {}
-        }
-    }
-
-    /// The store-path record the JS `walkExpr(left, true)` performs when the
-    /// member-write target's root turns out to be a store binding. Reached
-    /// only for NON-store roots in practice (the store branch returns above),
-    /// where it no-ops — kept for exactness.
-    fn record_member_target_path(&mut self, left: &AssignmentTarget<'a>) {
-        match left {
-            AssignmentTarget::StaticMemberExpression(m) => {
-                self.record_store_path_static(&MemberLike::Static(m));
-            }
-            AssignmentTarget::ComputedMemberExpression(m) => {
-                self.record_store_path_static(&MemberLike::Computed(m));
-            }
             _ => {}
         }
     }
@@ -3206,17 +3677,14 @@ impl<'a> P<'a> {
             SimpleAssignmentTarget::StaticMemberExpression(m) => Some(MemberTarget {
                 object: &m.object,
                 computed_prop: None,
-                is_private: false,
             }),
             SimpleAssignmentTarget::ComputedMemberExpression(m) => Some(MemberTarget {
                 object: &m.object,
                 computed_prop: Some(&m.expression),
-                is_private: false,
             }),
             SimpleAssignmentTarget::PrivateFieldExpression(m) => Some(MemberTarget {
                 object: &m.object,
                 computed_prop: None,
-                is_private: true,
             }),
             _ => None,
         };
@@ -3224,13 +3692,6 @@ impl<'a> P<'a> {
             if let Some(root) = member_chain_root(mt.object) {
                 let kind = self.lookup(&root).cloned();
                 match kind {
-                    Some(Bind::Store) => {
-                        self.walk_expr(mt.object, true);
-                        if let Some(prop) = mt.computed_prop {
-                            self.walk_expr(prop, true);
-                        }
-                        return;
-                    }
                     Some(Bind::State) => {
                         let msg = format!(
                             "mutating a property of plain state `{root}` does not notify subscribers — replace the value instead."
@@ -3246,20 +3707,7 @@ impl<'a> P<'a> {
                     _ => {}
                 }
             }
-            // walkExpr(arg, true)
-            match arg {
-                SimpleAssignmentTarget::StaticMemberExpression(m) => {
-                    self.record_store_path_static(&MemberLike::Static(m));
-                }
-                SimpleAssignmentTarget::ComputedMemberExpression(m) => {
-                    self.record_store_path_static(&MemberLike::Computed(m));
-                }
-                _ => {}
-            }
-            self.walk_expr(mt.object, true);
-            if let Some(prop) = mt.computed_prop {
-                self.walk_expr(prop, true);
-            }
+            self.walk_member(mt.object, mt.computed_prop, false);
             return;
         }
         // TS-wrapped targets: JS `walkExpr(arg, valueUsed)` unwraps + rewrites.
@@ -3280,7 +3728,6 @@ impl<'a> P<'a> {
 struct MemberTarget<'b, 'a> {
     object: &'b Expression<'a>,
     computed_prop: Option<&'b Expression<'a>>,
-    is_private: bool,
 }
 
 /// The IDENTIFIER at the root of a member-expression chain, if any.
@@ -3502,6 +3949,10 @@ fn plain_pass(
         ms: Magic::default(),
         warnings: Vec::new(),
         scopes: vec![root_scope],
+        ahead: FxHashMap::default(),
+        var_states: FxHashMap::default(),
+        walked_at: 0,
+        used_above: FxHashMap::default(),
         markers,
         emit,
         used: Used::default(),
@@ -3510,6 +3961,9 @@ fn plain_pass(
         cond_depth: 0,
         await_seen: 0,
         exit_seen: 0,
+        jsx_depth: 0,
+        in_path: false,
+        default_tracks: Vec::new(),
         fn_stack: Vec::new(),
         saved_track: Vec::new(),
         read_override: None,
@@ -3523,15 +3977,24 @@ fn plain_pass(
         } else {
             "__plainSplitProps".to_string()
         },
+        tag_used: false,
+        tag_name: if module_scope_names.contains("__plainTag") {
+            "__plainTag$".to_string()
+        } else {
+            "__plainTag".to_string()
+        },
         kept: kept.clone(),
         found: FxHashMap::default(),
         default_sink: None,
+        default_prefix: String::new(),
+        default_count: 0,
         lazy: 0,
-        calls: 0,
         rest_owners: FxHashMap::default(),
+        later_params_of: FxHashSet::default(),
     };
 
     // ── Run ──
+    p.find_var_states(&program.body, false);
     p.enter_body(program.body.iter());
     for stmt in &program.body {
         p.walk_stmt(stmt);
@@ -3575,8 +4038,15 @@ fn plain_pass(
             format!("createStore as {}", p.emit.store)
         });
     }
+    let mut from_core: Vec<String> = Vec::new();
     if p.split_props_used {
-        let core_import = format!("import {{ splitProps as {} }} from '@pyreon/core'; ", p.split_props_name);
+        from_core.push(format!("splitProps as {}", p.split_props_name));
+    }
+    if p.tag_used {
+        from_core.push(format!("_tag as {}", p.tag_name));
+    }
+    if !from_core.is_empty() {
+        let core_import = format!("import {{ {} }} from '@pyreon/core'; ", from_core.join(", "));
         let at = match strip_ranges.first() {
             Some((start, _)) => *start,
             None => program.body.first().map(|s| s.span().start).unwrap_or(0),

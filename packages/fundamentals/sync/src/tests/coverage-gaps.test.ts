@@ -51,7 +51,7 @@ describe('createSyncServer — option + path branches', () => {
   it('binds to an explicit host (the host-truthy WebSocketServer branch)', async () => {
     // Exercises `options.host ? { port, host } : { port }` (the host arm) AND
     // `options.port ?? 0` in that arm.
-    server = await createSyncServer({ port: 0, host: '127.0.0.1' })
+    server = await createSyncServer({ port: 0, host: '127.0.0.1', authorize: 'everyone' })
     expect(server.port).toBeGreaterThan(0)
     const a = createYjsDoc()
     const ta = connectViaWebSocket(a, `ws://127.0.0.1:${server.port}/r`, {
@@ -66,14 +66,14 @@ describe('createSyncServer — option + path branches', () => {
   it('defaults the port to 0 when none is given (`options.port ?? 0` right side)', async () => {
     // No `port` field → the `?? 0` fallback fires (vs `port: 0`, which is the
     // nullish-LEFT side because 0 is not null/undefined).
-    server = await createSyncServer({})
+    server = await createSyncServer({ authorize: 'everyone' })
     expect(server.port).toBeGreaterThan(0)
   })
 
   it('falls back to the "default" room for a root-path connection', async () => {
     // `url.pathname.replace(...) || 'default'` — connecting to `/` yields an
     // empty room name, so the `|| 'default'` right side fires.
-    server = await createSyncServer({ port: 0 })
+    server = await createSyncServer({ port: 0, authorize: 'everyone' })
     const a = createYjsDoc()
     const ta = connectViaWebSocket(a, `ws://127.0.0.1:${server.port}/`, {
       reconnect: false,
@@ -87,7 +87,7 @@ describe('createSyncServer — option + path branches', () => {
   })
 
   it('reports the live room count via the `rooms` getter', async () => {
-    server = await createSyncServer({ port: 0 })
+    server = await createSyncServer({ port: 0, authorize: 'everyone' })
     expect(server.rooms).toBe(0) // exercises the getter at zero
     const a = createYjsDoc()
     const ta = connectViaWebSocket(a, `ws://127.0.0.1:${server.port}/room-x`, {
@@ -104,7 +104,7 @@ describe('createSyncServer — option + path branches', () => {
     // a malformed AWARENESS frame, so the relay's awareness try/catch + DEV warn
     // (server.ts ~248) is otherwise uncovered. applyAwarenessUpdate throws on a
     // garbage payload; the relay must drop it and keep brokering.
-    server = await createSyncServer({ port: 0 })
+    server = await createSyncServer({ port: 0, authorize: 'everyone' })
     const url = `ws://127.0.0.1:${server.port}/aw-garbage`
     const a = createYjsDoc()
     const ta = connectViaWebSocket(a, url, { reconnect: false, WebSocketImpl: WSImpl })
@@ -362,7 +362,7 @@ describe('connectViaWebSocket — option + lifecycle edges', () => {
   })
 
   it('honors reconnect: false (the `?? true` left side)', async () => {
-    server = await createSyncServer({ port: 0 })
+    server = await createSyncServer({ port: 0, authorize: 'everyone' })
     const a = createYjsDoc()
     const t = connectViaWebSocket(a, `ws://127.0.0.1:${server.port}/r`, {
       reconnect: false,
@@ -374,7 +374,7 @@ describe('connectViaWebSocket — option + lifecycle edges', () => {
   })
 
   it('open() early-returns when already closed (disconnect before connect)', async () => {
-    server = await createSyncServer({ port: 0 })
+    server = await createSyncServer({ port: 0, authorize: 'everyone' })
     const a = createYjsDoc()
     const t = connectViaWebSocket(a, `ws://127.0.0.1:${server.port}/r`, {
       reconnect: false,

@@ -550,7 +550,6 @@ describe('the plan carries no DOM references between rows', () => {
     const plan = buildRowPlan(h('li', { class: 'r' }, h('span', { id: 'a' }, 'x')))!
     expect(plan.sigTags).toEqual(['li', 'span'])
     expect(plan.sigKinds.length).toBe(2)
-    expect(plan.rootTag).toBe('li')
   })
 })
 

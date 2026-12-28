@@ -238,7 +238,10 @@ public enum PyreonOidcClient {
     /// Exchange the authorization code (PKCE verifier, public client — no secret).
     public static func exchangeCode(_ meta: PyreonOidcMetadata, clientId: String, flow: PyreonAuthFlow, code: String,
                                     transport: PyreonAuthTransport) async throws -> PyreonTokenSet {
-        try await postToken(meta, [
+        guard flow.clientId == clientId, flow.issuer == meta.issuer else {
+            throw PyreonAuthError("issuer_mismatch", "this pending authorization belongs to another client or issuer")
+        }
+        return try await postToken(meta, [
             ("grant_type", "authorization_code"), ("code", code), ("redirect_uri", flow.redirectUri),
             ("client_id", clientId), ("code_verifier", flow.codeVerifier),
         ], transport: transport)

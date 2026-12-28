@@ -7,7 +7,7 @@ import { EDGE_HANDLER_BODY, EDGE_INIT_FILE, platformCompressionLine, renderEdgeI
 import { writeSecurityHeadersFile } from './host-headers'
 import { materialize, stageClientThenServer } from './stage'
 import { securityRuntime } from './security-runtime'
-import { listStaticFiles } from './static-files'
+import { listStaticFiles, pathForms } from './static-files'
 import { validateBuildInputs } from './validate'
 import { warnMissingEnv } from './warn-missing-env'
 
@@ -222,7 +222,7 @@ export const config = {
         const staticFiles = await listStaticFiles(publishDir, { assetsDir: options.assetsDir })
         const excluded = [
           `^${escapeRegExp(assetPrefix)}/.*$`,
-          ...staticFiles.map((path) => `^${escapeRegExp(path)}$`),
+          ...staticFiles.flatMap(pathForms).map((path) => `^${escapeRegExp(path)}$`),
           ...(defaultEdge ? (deploy?.nodeRoutes ?? []).map((r) => patternToRegex(r.pattern)) : []),
         ]
         await writeFile(

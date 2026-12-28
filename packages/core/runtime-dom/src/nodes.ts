@@ -15,6 +15,7 @@ import {
 } from '@pyreon/reactivity/internal'
 import { _at, _call, _inParent, warnPlaced } from './child-ns'
 import { _take } from './late'
+import { runMount } from './on-mount'
 
 type MountFn = (child: VNodeChild, parent: Node, anchor: Node | null) => Cleanup
 
@@ -210,7 +211,7 @@ export function mountReactive(
   accessor: (() => VNodeChild) | null,
   parent: Node,
   anchor: Node | null,
-  mount: (child: VNodeChild, p: Node, a: Node | null) => Cleanup,
+  mount: MountFn,
   first?: FirstRun<VNodeChild>,
 ): Cleanup {
   if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('runtime.mountReactive')
@@ -325,11 +326,11 @@ export function mountReactive(
       // Content that writes what the accessor reads (an ErrorBoundary that
       // catches its child's throw) asks for the NEXT run: a run is never
       // entered inside itself, so nothing can have mounted meanwhile.
-      currentCleanup = _inParent(into, runUntracked, () =>
-        runWithContextOwner(ownerAtSetup, () => mount(value, liveParent, marker)),
-      )
-      // Unmounted while it was built: nobody else will end it (`_cond` does the same).
-      if (!accessor) currentCleanup()
+      runMount(liveParent, _inParent, into, runUntracked, () => {
+        currentCleanup = runWithContextOwner(ownerAtSetup, () => mount(value, liveParent, marker))
+        // Unmounted while it was built: nobody else will end it (`_cond` does the same).
+        if (!accessor) currentCleanup()
+      })
     }
   })
   // Dev: name this boundary's graph node; its creation site is this file.
@@ -360,7 +361,7 @@ export function mountReactive(
  * keyless vnode in a keyed `.map()` list gets a fresh `Symbol` per run, which
  * no user key can equal (see `mountKeyedList`).
  */
-type ListKey = string | number | symbol
+export type ListKey = string | number | symbol
 
 
 /** LIS-based reorder state — shared across keyed list instances, grown as needed */
@@ -509,7 +510,7 @@ const SMALL_K = 8
 // operations. cleanup is null when there is no teardown work. end is the entry's
 // LAST DOM node, or null for the dominant single-node case — see ForEntry.end
 // for the range contract.
-interface ForEntry {
+export interface ForEntry {
   anchor: Node
   cleanup: Cleanup | null
   pos: number
@@ -738,26 +739,6 @@ function forLisReorder(
  * (different/missing/extra/reordered keys, empty rows) bails to the previous
  * correctness-first swap semantics: clear the block, mount fresh.
  */
-export interface ForAdoptOps {
-  items: unknown[]
-  n: number
-  getKey: (item: unknown) => string | number
-  /**
-   * Renders the row of `item` and hands it to `adopt`, which hydrates it. Both are one build, as in a client-mounted
-   * row: when either throws, everything the row has finished ends.
-   */
-  adoptRow: (item: unknown, adopt: (row: unknown) => Cleanup | null) => Cleanup | null
-  tailMarker: Comment
-  /** Record one adopted row as a normal ForEntry (pos === index invariant). */
-  setEntry: (
-    key: string | number,
-    anchor: Node,
-    cleanup: Cleanup | null,
-    pos: number,
-    end: Node | null,
-  ) => void
-}
-
 export interface ForAdoption {
   startMarker: Comment
   tailMarker: Comment
@@ -766,10 +747,17 @@ export interface ForAdoption {
    * verify, compiled-template arming, plan replay, interpretive fallback,
    * anchor bookkeeping) lives on the HYDRATION side and is handed in here, so
    * mountFor carries only this dispatch and CSR bundles tree-shake all of it.
-   * Returns the adopted key order, or null on ANY mismatch (caller clears the
-   * SSR block and falls through to a fresh render — the swap semantics).
+   * Puts one entry per row into `cache` and returns the adopted key order, or
+   * null on ANY mismatch (caller clears the SSR block and falls through to a
+   * fresh render — the swap semantics).
    */
-  adoptRows: (ops: ForAdoptOps) => (string | number)[] | null
+  adoptRows: (
+    items: readonly unknown[],
+    getKey: (item: never) => ListKey,
+    renderItem: (item: never) => unknown,
+    parent: Node,
+    cache: Map<ListKey, ForEntry>,
+  ) => ListKey[] | null
 }
 
 // One-shot synchronous handoff: hydrate.ts sets it immediately before its
@@ -1408,43 +1396,22 @@ export function mountFor<T>(
     // signal re-runs For, runCleanup() disposes ALL inner effects, and the
     // incremental update skips re-mount on key match — leaving the subtree's
     // inner effects gone forever. Locked by fanout-repro.test.tsx.
+    // One operation for the run: the rows' `onMount` hooks run when all rows are in.
     // What a row callback builds goes into the list's parent: said once for all rows.
-    try {
-      _inParent(into && liveParent, runUntracked, () => {
+    runMount(liveParent, _inParent, into && liveParent, runUntracked, () => {
+      try {
         // Hydration adoption — first run only (one-shot). On a 1:1 key match the
         // SSR rows are adopted in place; any mismatch clears the SSR block and
         // falls through to the normal dispatch (fresh render / fast clear) — the
         // previous correctness-first swap semantics, now internal to mountFor.
         if (pendingAdoption) {
-          const a = pendingAdoption
+          const { adoptRows } = pendingAdoption
           pendingAdoption = null
           if (n > 0) {
-            // An adopted row's callback is owned exactly like a client-mounted
-            // row's (`renderInto`): it runs under the row collector, and the
-            // scope it fills stops with the row. adoptRows calls adoptRow then
-            // setEntry once per row, in that order, so the scope is handed from
-            // one to the other through `adoptScope`. (adoptRows verifies every
-            // key BEFORE calling adoptRow, so a null result never leaves a
-            // row callback run and unowned.)
-            let adoptScope: EffectScope | null = null
             startOver = true
-            const keys = a.adoptRows({
-              items: items as unknown[],
-              n,
-              getKey: getKey as (item: unknown) => string | number,
-              adoptRow: (item, adopt) => {
-                const { result, scope } = runRowCallback(() => adopt(renderItem(item as T)), liveParent)
-                adoptScope = scope
-                return result
-              },
-              tailMarker,
-              setEntry: (key, entryAnchor, cleanup, pos, end) => {
-                const rowCleanup = withRowScope(adoptScope, cleanup)
-                adoptScope = null
-                cache.set(key, { anchor: entryAnchor, cleanup: rowCleanup, pos, end, seen: 0 })
-                cleanupCount++
-              },
-            })
+            // Already now: when a row throws, those before it are in the cache, and the next run ends them.
+            cleanupCount = n
+            const keys = adoptRows(items, getKey, renderItem, liveParent, cache)
             startOver = false
             if (keys) {
               currentKeys = keys
@@ -1452,6 +1419,7 @@ export function mountFor<T>(
                 _countSink.__pyreon_count__?.('runtime.mountFor.hydrateAdopt')
               return
             }
+            cleanupCount = 0
           }
           clearBetween(startMarker, tailMarker)
         }
@@ -1471,11 +1439,11 @@ export function mountFor<T>(
           else handleIncrementalUpdate(items, n, newKeys, liveParent)
         }
         startOver = false
-      })
-    } finally {
-      // Unmounted while a row was built: nobody else will end the rows since.
-      if (!source) end()
-    }
+      } finally {
+        // Unmounted while a row was built: nobody else will end the rows since.
+        if (!source) end()
+      }
+    })
   })
   // Dev: name this boundary's graph node; its creation site is this file.
   if (process.env.NODE_ENV !== 'production') {
@@ -1527,7 +1495,7 @@ export function mountFor<T>(
  */
 let rowCollector: EffectScope | null = null
 
-function runRowCallback<R>(fn: () => R, adopting?: Node): { result: R; scope: EffectScope | null } {
+export function runRowCallback<R>(fn: () => R, adopting?: Node): { result: R; scope: EffectScope | null } {
   const prev = _currentScope()
   // CLAIM the pooled collector for this row before its callback runs. A row
   // can build another `<For>` whose rows run their callbacks inside this one;
@@ -1566,7 +1534,7 @@ function runRowCallback<R>(fn: () => R, adopting?: Node): { result: R; scope: Ef
 }
 
 /** Chain a row scope's stop in front of the row's own cleanup. */
-function withRowScope(scope: EffectScope | null, cleanup: Cleanup | null): Cleanup | null {
+export function withRowScope(scope: EffectScope | null, cleanup: Cleanup | null): Cleanup | null {
   if (scope === null) return cleanup
   if (cleanup === null) return () => scope.dispose()
   return () => {

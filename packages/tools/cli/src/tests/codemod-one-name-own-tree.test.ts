@@ -81,6 +81,17 @@ describe('one-name-per-concept in the repository of the packages', () => {
     expect(renamed({ 'kinetic/page.ts': list }, '@pyreon/kinetic')['kinetic/page.ts']).toBe(list.replace('interval', 'intervalMs'))
   })
 
+  it('an export that a package declares: the declaration, its uses in the file, and the importers', () => {
+    const out = renamed({
+      'zero/index.ts': 'export function toggleTheme(): void {}\nexport const twice = () => [toggleTheme(), toggleTheme()]\nexport const all = { toggleTheme }\n',
+      'meta/index.ts': "import { toggleTheme } from '@pyreon/zero'\nexport const run = () => toggleTheme()\n",
+    })
+    expect(out['zero/index.ts']).toBe(
+      'export function toggleColorMode(): void {}\nexport const twice = () => [toggleColorMode(), toggleColorMode()]\nexport const all = { toggleTheme: toggleColorMode }\n',
+    )
+    expect(out['meta/index.ts']).toBe("import { toggleColorMode } from '@pyreon/zero'\nexport const run = () => toggleColorMode()\n")
+  })
+
   it('a name that a test of the package gives itself stays', () => {
     const own = "export const Theme = { id: 1 }\nexport const read = () => Theme.id\n"
     const reads = "import { Theme } from './own'\nexport const id = Theme.id\n"

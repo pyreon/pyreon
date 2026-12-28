@@ -16,7 +16,7 @@ export async function loadOptionalLibrary<T extends object>(
   } catch (error) {
     if (process.env.NODE_ENV !== 'production' && !told[name]) {
       told[name] = true
-      console.warn(`[Pyreon] <${component}> shows its source, because "${name}" could not be loaded. Install it: bun add ${name}`, error)
+      console.warn(`[Pyreon] <${component}> shows its source, because "${name}" could not be loaded. Install it: bun add ${name} (or npm/pnpm/yarn)`, error)
     }
 
     return undefined

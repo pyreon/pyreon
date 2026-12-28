@@ -47,7 +47,7 @@ npm create @pyreon/zero@latest my-app
 | --- | --- | --- |
 | `useState(0)` | `signal(0)` | Read it with `count()`. Write it with `count.set(1)` or `count.update((n) => n + 1)`. |
 | `useMemo(fn, deps)` | `computed(fn)` | Read it with a call, like a signal. |
-| `useEffect(fn, [])` | `onMount(fn)` | Runs once, in the browser, when the elements of the component exist. It may return a cleanup. [Focus and measure one microtask later](/docs/core#onmount). |
+| `useEffect(fn, [])` | `onMount(fn)` | Runs once, in the browser, when the elements of the component are in the page. It may return a cleanup. [Focus and measure there](/docs/core#focus-and-measure). |
 | `useEffect(fn, deps)` | `effect(fn)` | Runs again when a signal it read changes. It may return a cleanup, as in React. Unlike in React, it also runs during server rendering. |
 | `useRef(null)` for an element | `createRef()` | `ref={field}`, then `field.current`. |
 | `useRef(0)` for a value | `let timer = 0` | The component runs once, so a plain variable keeps its value. |

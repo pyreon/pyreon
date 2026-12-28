@@ -1,6 +1,6 @@
-// The parsed templates of `_tpl`, by their HTML string (see `template.ts`).
+// The parsed templates of `_tpl` and `_tplNs`, by their HTML string (see `template.ts`, `template-ns.ts`).
 
-import { parseForeign, warnForeignSpill } from './template-foreign'
+import { warnForeignSpill } from './template-foreign'
 
 // Cache parsed <template> elements by HTML string — parse once, clone many.
 //
@@ -14,15 +14,14 @@ import { parseForeign, warnForeignSpill } from './template-foreign'
 // class's re-insert and LRU branches were dead weight — ~0.2 KB gz in every
 // app bundle for one line of eviction.)
 const TPL_CACHE_MAX = 1024
-/** Templates of plain HTML: the only cache the hot path of `_tpl` asks. */
+/** The templates that are parsed as HTML. */
 export const _tplCache = new Map<string, HTMLTemplateElement>()
-// The strings that hold SVG or MathML content, by the namespace they are parsed
-// in: 0 HTML with an `<svg>` or `<math>` in it, 1 SVG
-// (the flag `TPL_SVG_ROOT`), 2 MathML (`TPL_MATHML_ROOT`). The same string can be parsed
-// in more than one: a shared-tag root (`<a href="#">x</a>`) is HTML in one place
-// and SVG in another (#5285), and one parse must not serve the other. Asked only
-// after a miss in `_tplCache`, so a page of plain HTML pays nothing for them.
-const _tplForeign: readonly Map<string, HTMLTemplateElement>[] = [new Map(), new Map(), new Map()]
+/**
+ * The templates that are parsed as SVG and as MathML. The same string can be in more than
+ * one cache: a shared-tag root (`<a href="#">x</a>`) is HTML in one place and SVG in
+ * another (#5285), and one parse must not serve the other. Asked by `_tplNs` only.
+ */
+export const _tplForeign: readonly Map<string, HTMLTemplateElement>[] = [new Map(), new Map()]
 
 /** A cached template carrying its parsed root element (see `_tpl`). */
 export type CachedTemplate = HTMLTemplateElement & { _root?: Element | null }
@@ -101,23 +100,18 @@ export function _isTplHtmlEl(el: Element): boolean {
   return _tplHtmlEls.has(el)
 }
 
-/** Parse `html` into a template, and keep it in `cache`. */
-function parseTpl(html: string, ns: number, cache: Map<string, HTMLTemplateElement>): HTMLTemplateElement {
+/** Parses `html`, and keeps it. For what `_tplCache` does not hold. */
+export function _parseTpl(html: string): HTMLTemplateElement {
   const tpl = document.createElement('template')
-  if (ns !== 0) {
-    // Parse inside an `<svg>` / `<math>` wrapper so root + descendants land in
-    // the foreign namespace (the parser applies that namespace's own rules,
-    // integration points included), then MOVE the parsed children into the
-    // cache template's content — moving preserves `namespaceURI`, and the
-    // cloned root inherits it.
-    parseForeign(tpl, html, ns === 1)
-  } else {
-    tpl.innerHTML = html
-    // A literal `<svg>` / `<math>` root spills the same way (`<svg><a><span>`).
-    if (process.env.NODE_ENV !== 'production') {
-      warnForeignSpill(tpl.content, html)
-    }
-  }
+  tpl.innerHTML = html
+  // An HTML element in a literal `<svg>` / `<math>` root is moved out of it (`<svg><a><span>`).
+  if (process.env.NODE_ENV !== 'production') warnForeignSpill(tpl.content, html)
+
+  return _keepTpl(tpl, html, _tplCache)
+}
+
+/** Makes a parsed template ready to be cloned, and keeps it in `cache`. */
+export function _keepTpl(tpl: HTMLTemplateElement, html: string, cache: Map<string, HTMLTemplateElement>): HTMLTemplateElement {
   // Strip the compiler's mount-hole declarations BEFORE the template is
   // reachable by any clone or signature walk, so the attribute is invisible
   // to user DOM. Guarded by a string test: a build without
@@ -151,15 +145,6 @@ function parseTpl(html: string, ns: number, cache: Map<string, HTMLTemplateEleme
   cache.set(html, tpl)
 
   return tpl
-}
-
-/** The template of `html` in namespace `ns`, parsed on first use. For what `_tplCache` does not hold. */
-export function _findTpl(html: string, ns: number): HTMLTemplateElement {
-  const foreign = _tplForeign[ns] as Map<string, HTMLTemplateElement>
-  const known = (ns === 0 ? _tplCache.get(html) : undefined) ?? foreign.get(html)
-  if (known) return known
-
-  return parseTpl(html, ns, ns === 0 && !/<(svg|math)\b/.test(html) ? _tplCache : foreign)
 }
 
 /**

@@ -29,6 +29,9 @@ export function withBase(base: string, url: string): string {
   return pathBelow(url, bare(base)) === undefined ? joinBase(base, url) : url
 }
 
+/** The path in the app that a request path names: without `base` when it is below it, else as it is (a proxy may have removed the base). */
+export const withoutBase = (base: string, pathname: string): string => pathBelow(pathname, bare(base)) ?? pathname
+
 /**
  * The address of the app's `/`, without a trailing slash: `origin` and `base`. An `origin` that ends with the base already
  * (`https://example.com/blog`) stays as it is.

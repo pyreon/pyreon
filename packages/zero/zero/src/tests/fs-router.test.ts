@@ -286,6 +286,13 @@ describe('generateRouteModule', () => {
     expect(code).toContain('children:')
   })
 
+  it('gives a layout its children also in a folder without a page', () => {
+    // Without them the record would look like a page.
+    const code = generateRouteModule(['index.tsx', 'empty/_layout.tsx', 'empty/_404.tsx'], '/src/routes')
+    expect(code).toMatch(/path: "\/empty",[^{}]*children: \[\]/)
+    expect(generateRouteModule(['index.tsx'], '/src/routes')).not.toContain('children: [')
+  })
+
   it('returns empty routes for empty file list', () => {
     const code = generateRouteModule([], '/src/routes')
     expect(code).toContain('export const routes')

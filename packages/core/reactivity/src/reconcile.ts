@@ -21,20 +21,11 @@
  * JSX in either side is one value: it is replaced, never diffed into.
  */
 
-import { _isMergeable } from './mergeable'
-import { isStore } from './store'
+import { _isMergeable, _isPlainRecord } from './mergeable'
+import { _isExtensible, isStore } from './store'
+import { _isUnsafeKey } from './unsafe-key'
 
 type AnyObject = Record<PropertyKey, unknown>
-
-// Keys that, written through the bracket-assignment paths below, would
-// mutate Object.prototype (or a constructor's prototype) instead of the
-// store. `reconcile` is explicitly documented for applying API responses
-// directly (`reconcile(JSON.parse(body), store)`), and
-// `JSON.parse('{"__proto__":{…}}')` yields an OWN enumerable `__proto__`
-// key that `Object.keys` returns — the canonical prototype-pollution
-// merge vector. Skip these unconditionally on both the write and the
-// stale-key-removal pass.
-const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 
 export function reconcile<T extends object>(source: T, target: T): void {
   _reconcileInner(source, target, new WeakSet())
@@ -58,7 +49,11 @@ function _reconcileInner(source: object, target: object, seen: WeakSet<object>):
   }
 }
 
-/** Whether both are objects to walk in parallel. */
+/**
+ * Whether both are objects to walk in parallel. What is no store is replaced: nobody
+ * hears a change in a row of a `shallowReactive` list, in a `Date` or in a `Map`. So is
+ * what cannot take the change: a frozen object, or one that takes no new keys.
+ */
 function canDiff(sv: unknown, tv: unknown): boolean {
   return (
     sv !== null &&
@@ -66,8 +61,19 @@ function canDiff(sv: unknown, tv: unknown): boolean {
     tv !== null &&
     typeof tv === 'object' &&
     _isMergeable(sv) &&
-    _isMergeable(tv)
+    _isMergeable(tv) &&
+    isStore(tv) &&
+    _isExtensible(tv)
   )
+}
+
+/** Frozen data could not take the next change, so the store gets a copy of it. */
+function unfrozen(value: unknown, seen: WeakSet<object>): unknown {
+  if (Object.isExtensible(value) || !(Array.isArray(value) || _isPlainRecord(value)) || seen.has(value)) return value
+  const copy = Array.isArray(value) ? [] : {}
+  _reconcileInner(value, copy, seen)
+
+  return copy
 }
 
 function _reconcileArray(source: unknown[], target: unknown[], seen: WeakSet<object>): void {
@@ -80,11 +86,11 @@ function _reconcileArray(source: unknown[], target: unknown[], seen: WeakSet<obj
     const tv = (target as unknown[])[i]
 
     if (i < targetLen && canDiff(sv, tv)) {
-      // Both sides are objects — recurse
+      // Both sides are objects — recurse into the store node
       _reconcileInner(sv as object, tv as object, seen)
     } else {
-      // Scalar or new entry — write directly (signal will skip if equal via Object.is)
-      ;(target as unknown[])[i] = sv
+      // Scalar, new entry, or an object that is no store — write directly (signal will skip if equal via Object.is)
+      ;(target as unknown[])[i] = unfrozen(sv, seen)
     }
   }
 
@@ -94,22 +100,28 @@ function _reconcileArray(source: unknown[], target: unknown[], seen: WeakSet<obj
   }
 }
 
+/** Whether `key` is a getter of the store and nothing else: the store makes that value itself. */
+function isDerived(target: AnyObject, key: string): boolean {
+  const own = Object.getOwnPropertyDescriptor(target, key)
+
+  return own?.get !== undefined && own.set === undefined
+}
+
 function _reconcileObject(source: AnyObject, target: AnyObject, seen: WeakSet<object>): void {
   const sourceKeys = Object.keys(source)
   const targetKeys = new Set(Object.keys(target))
 
   for (const key of sourceKeys) {
-    if (DANGEROUS_KEYS.has(key)) continue
+    if (_isUnsafeKey(key)) continue
     const sv = source[key]
     const tv = target[key]
 
-    if (canDiff(sv, tv) && isStore(tv)) {
+    if (canDiff(sv, tv)) {
       // Both objects — recurse into the store node
       _reconcileInner(sv as object, tv as object, seen)
-    } else {
-      // Scalar, JSX, or a raw object that is not proxied yet: assign (store
-      // proxy's set trap skips if Object.is equal)
-      target[key] = sv
+    } else if ((!Object.is(sv, tv) || sv === undefined) && !isDerived(target, key)) {
+      // Scalar, JSX, or a raw object that is not proxied yet: assign
+      target[key] = unfrozen(sv, seen)
     }
 
     targetKeys.delete(key)
@@ -117,7 +129,7 @@ function _reconcileObject(source: AnyObject, target: AnyObject, seen: WeakSet<ob
 
   // Remove keys that no longer exist in source
   for (const key of targetKeys) {
-    if (DANGEROUS_KEYS.has(key)) continue
+    if (_isUnsafeKey(key) || Object.getOwnPropertyDescriptor(target, key)?.get) continue
     delete target[key]
   }
 }

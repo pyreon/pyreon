@@ -1,5 +1,5 @@
-// Parsing a `_tpl` string whose root is SVG or MathML content (see `_tpl`'s
-// `TPL_SVG_ROOT` / `TPL_MATHML_ROOT` flags in `template.ts`).
+// Parsing a template string whose root is SVG or MathML content (see `_tplNs` in
+// `template-ns.ts`, the only one that uses it).
 
 import { _call } from './child-ns'
 
@@ -50,13 +50,4 @@ export function bindForeign(
   bind: (el: HTMLElement) => (() => void) | null,
 ): (el: HTMLElement) => (() => void) | null {
   return (el) => _call(el, () => bind(el))
-}
-
-/**
- * The class of a collapsed root. An SVG element's `className` cannot be set, so a root that may be one
- * (`TPL_PLACED`) takes the attribute; the property is faster (12% of a mode change) for all others.
- */
-export function setRootClass(el: HTMLElement, flags: number, name: string): void {
-  if (flags === 0) el.className = name
-  else el.setAttribute('class', name)
 }

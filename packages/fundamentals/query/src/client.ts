@@ -216,6 +216,16 @@ function receive(client: CoreQueryClient, sent: Record<string, WireQuery>): void
 }
 
 /**
+ * @internal `false` in the build of an app that takes nothing over from a
+ * server: it only mounts, and has no `@pyreon/server` (`hydrates-flag.ts` of
+ * `@pyreon/vite-plugin`). The code that does goes with it. Anywhere else the
+ * name is not there, which counts as a yes. Read it in place, as `WithUsers`.
+ */
+export interface WithHydration {
+  readonly __PYREON_HYDRATES__?: boolean
+}
+
+/**
  * @internal `resetScope()` clears `client` from now on. Once, however often it
  * is provided. By its caches: an app can hold one of them without the client.
  */
@@ -262,8 +272,12 @@ function _guard(): void {
  */
 // oxlint-disable-next-line typescript/no-unsafe-declaration-merging -- the interface below only retypes methods TanStack's class has
 export class QueryClient extends CoreQueryClient {
-  /** @internal The name its data travels under: `''` for an app's one unnamed client, `false` for none. */
-  declare readonly _transferKey: string | false
+  /**
+   * @internal The name its data travels under: `''` for an app's one unnamed client, `false` for none. A client made
+   * with TanStack's own class has no such field. It is optional so that such a client, and every client TanStack
+   * hands to a callback, is a `QueryClient` for TypeScript too.
+   */
+  declare readonly _transferKey?: string | false
 
   constructor(config: QueryClientConfig = {}) {
     _guard()
@@ -294,7 +308,7 @@ export class QueryClient extends CoreQueryClient {
     // Here, before any loader or hydration runs on this client, so the first
     // render already has the page's data. One client per key receives: the
     // latest one, which is also the one the page's queue keeps a reference to.
-    if (transferKey !== false) {
+    if ((globalThis as WithHydration).__PYREON_HYDRATES__ !== false && transferKey !== false) {
       if (process.env.NODE_ENV !== 'production' && transferKey === '' && _received!.has(transferKey)) {
         _received!.delete(transferKey)
         // oxlint-disable-next-line no-console

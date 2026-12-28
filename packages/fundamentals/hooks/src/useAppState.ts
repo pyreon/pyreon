@@ -1,5 +1,5 @@
 import { isClient, signal } from '@pyreon/reactivity'
-import { _lasting } from '@pyreon/reactivity/internal'
+import { _browserSignal, _lasting } from '@pyreon/reactivity/internal'
 import { onHookCleanup } from './lifecycle'
 
 /** App lifecycle phase — the cross-platform union `useAppState` reports. */
@@ -30,7 +30,7 @@ export function useAppState(): () => AppStatePhase {
 }
 
 function makeAppState(): () => AppStatePhase {
-  const phase = signal<AppStatePhase>(computeAppPhase())
+  const phase = _browserSignal<AppStatePhase>(signal(computeAppPhase()), 'active')
 
   /* v8 ignore next — the server arm. `isClient` is a module-load constant from
      @pyreon/reactivity and this suite runs under happy-dom, so reaching the

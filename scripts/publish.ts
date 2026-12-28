@@ -27,6 +27,8 @@ import { classifyPublishFailure } from './publish-classify'
 import { isReleaseRepository, RELEASE_REPOSITORY_URL } from './release-repository'
 import { readPreState, resolvePublishTag, type PreState } from './release-channel'
 import { publishedRange } from './publish-ranges'
+import { missingPlatformPackages, platformPackages } from './platform-packages'
+import { chainDefinedFor } from './heal-release-chain'
 import {
   packageBuildsToLib,
   stripBunCondition,
@@ -73,15 +75,7 @@ const preState: PreState | null = readPreState(join(import.meta.dirname, '..'))
 // (npm rejects republishing the same version) and the deeper bug shape
 // where this script would publish empty stubs (no binary inside) BEFORE
 // the workflow's matrix even starts.
-const PLATFORM_STUB_PACKAGES = new Set([
-  '@pyreon/compiler-darwin-arm64',
-  '@pyreon/compiler-darwin-x64',
-  '@pyreon/compiler-linux-arm64-gnu',
-  '@pyreon/compiler-linux-arm64-musl',
-  '@pyreon/compiler-linux-x64-gnu',
-  '@pyreon/compiler-linux-x64-musl',
-  '@pyreon/compiler-win32-x64-msvc',
-])
+const PLATFORM_STUB_PACKAGES = new Set(platformPackages())
 
 // Collect all package directories (packages/*/*)
 const packageDirs: { path: string; name: string }[] = []
@@ -450,6 +444,25 @@ if (resolveErrors.length > 0) {
     `🏷️  ${plan.length} package(s) at ${versions.join(', ') || '(none)'} → npm dist-tag ${tags.join(', ') || '(none)'}` +
       (preState ? ` (changesets pre mode "${preState.tag}", ${preState.mode})` : ''),
   )
+}
+
+// ── The platform packages come first. `release.ts` waits for them; this is the
+// lock for every other way to get here (a run by hand, the resume job). It
+// stands before the first publish: a package on npm cannot be taken back.
+//   - A dry run publishes nothing.
+//   - `--only` is the first publish of one new package; for the compiler itself
+//     they are needed all the same.
+//   - A `release/**` snapshot has no platform packages (`chainDefinedFor`).
+const compilerEntry = plan.find((entry) => entry.pkg.name === '@pyreon/compiler') ?? plan[0]
+if (compilerEntry && !dryRun && (!only || only === '@pyreon/compiler') && chainDefinedFor(compilerEntry.pkg.version, preState)) {
+  const { version } = compilerEntry.pkg
+  const missing = await missingPlatformPackages(version)
+  if (missing.length > 0) {
+    console.error(
+      `❌ Nothing was published. npm has no ${missing.join(', ')} at ${version}, and an install of @pyreon/compiler without them writes a broken lockfile. Let release-native.yml publish them first: re-run the failed jobs of its v${version} run, then run the release again.`,
+    )
+    process.exit(1)
+  }
 }
 
 // ── Phase 2 — publish the fully-validated plan LEAF-FIRST. A package is

@@ -277,9 +277,9 @@ describe('the error handler of the app hears of an error once', () => {
   it.each<[string, () => VNodeChild, string, string[]]>([
     ['a component that throws', () => boundary('caught', h(Fails, null)), 'first', ['Fails: first']],
     ['children that throw', () => boundary('caught', () => fails('first')), 'first', ['ErrorBoundary: first']],
-    ['a promise that is rejected', () => boundary('caught', h(Rejects, null)), 'first', ['ErrorBoundary: first']],
+    ['a promise that is rejected', () => boundary('caught', h(Rejects, null)), 'first', ['Rejects: first']],
     ['a fallback that throws it on', () => within(throwsOn), 'first', ['Fails: first']],
-    ['the same after a promise', () => within(throwsOn, Rejects), 'first', ['ErrorBoundary: first']],
+    ['the same after a promise', () => within(throwsOn, Rejects), 'first', ['Rejects: first']],
     ['a fallback with one of its own', () => within(() => fails('second')), 'second', ['Fails: first', 'ErrorBoundary: second']],
     ['a component in the fallback', () => within(() => h(FailsToo, null)), 'second', ['Fails: first', 'FailsToo: second']],
   ])('%s', async (_, view, shown, reports) => {

@@ -75,6 +75,8 @@ interface BatchState {
    * one that threw. There only while something has.
    */
   w: ((run: (() => unknown) | null, other?: (() => unknown) | null) => void) | null
+  /** How often something was read that the server cannot know (./browser-signal). Only compared: did this content read one? */
+  u: number
   /** Something threw while nobody heard it: `resetScope()` may be loaded long after, and cannot ask what is broken. */
   e: boolean
 }
@@ -93,6 +95,7 @@ export const _b: BatchState = {
   h: null,
   t: null,
   w: null,
+  u: 0,
   e: false,
 }
 

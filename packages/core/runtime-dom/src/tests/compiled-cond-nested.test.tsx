@@ -398,6 +398,7 @@ for (const [name, compile] of backends) {
             if (!el) log.push('ref(null)')
           }
           const Part = (props: { id: string; first?: boolean; last?: boolean }) => {
+            log.push(`set up ${props.id}`)
             core.onMount(() => {
               log.push(`+${props.id}`)
               if (props.first) app?.dispose()
@@ -414,8 +415,10 @@ for (const [name, compile] of backends) {
           expect(log.filter((l) => l === '-old')).toHaveLength(1)
           expect(log.filter((l) => l === 'ref(null)')).toHaveLength(1)
           // unmounted before the new arm is built: its component never starts
-          if (where === 'a cleanup in the old arm') expect(log).not.toContain('+new')
-          expect(log.filter((l) => l === '-new')).toHaveLength(log.filter((l) => l === '+new').length)
+          if (where === 'a cleanup in the old arm') expect(log).not.toContain('set up new')
+          expect(log.filter((l) => l === '-new')).toHaveLength(log.filter((l) => l === 'set up new').length)
+          // gone before the arm was in the page: no `onMount`
+          expect(log.filter((l) => l === '+new')).toHaveLength(where === 'onMount in the new arm' ? 1 : 0)
           expect([readers(n), readers(x)]).toEqual([0, 0])
           expect(app.host.querySelector('q')).toBe(null)
           quiet(() => n.set(1))

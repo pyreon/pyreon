@@ -7,7 +7,7 @@ document; emits `@pyreon/validate` schemas, `@pyreon/http` endpoints,
 `@pyreon/query` hooks, mock fixtures and `@pyreon/atlas` scenarios.
 
 ```bash
-bun add -d @pyreon/lathe        # or: pyreon add @pyreon/lathe
+bun add -D @pyreon/lathe        # or: pyreon add @pyreon/lathe
 npx @pyreon/lathe init                  # set up pyreon.config.ts, scripts, first generate
 ```
 

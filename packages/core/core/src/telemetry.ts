@@ -17,6 +17,7 @@
  */
 
 import { getReactiveTrace, type ReactiveTraceEntry } from '@pyreon/reactivity'
+import { _isFlowControl } from '@pyreon/reactivity/internal'
 
 // Bundler-agnostic dev gate (see pyreon/no-process-dev-gate).
 export type { ReactiveTraceEntry }
@@ -120,9 +121,12 @@ export function registerErrorHandler(handler: ErrorHandler): () => void {
 
 /**
  * Internal — called by the runtime whenever a component error is caught.
- * Existing console.error calls are preserved; this is additive.
+ * Existing console.error calls are preserved; this is additive. A `redirect()` or
+ * `notFound()` is an answer of the page and no error: the handlers never hear of one.
  */
 export function reportError(ctx: ErrorContext): void {
+  // Every report comes through here, so this is the one place that leaves out what is no error.
+  if (_isFlowControl(ctx.error)) return
   // Enrich with the recent-signal-write trace so every handler (Sentry,
   // Datadog, console) gets the causal reactive sequence for free. Only
   // when the caller didn't already supply one, and only in dev — the

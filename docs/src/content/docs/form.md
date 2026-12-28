@@ -90,7 +90,7 @@ export function SignUp() {
 - A validator returns the message to show, or `undefined` when the value is fine.
 - `register()` connects an input to its field. `labelProps()` and `errorProps()` connect the label and the message, also for screen readers.
 - `handleSubmit` checks every field first. If one is not valid, it moves the focus there and does not call `onSubmit`.
-- An error thrown in `onSubmit` ends up in `form.error()`.
+- An error thrown in `onSubmit` ends up in `form.error()`. So does a refused field that is not on the page.
 
 Call `useForm` inside a component, so that each visitor and each place on the page gets a form of its own.
 
@@ -651,6 +651,8 @@ There are three routing modes, depending on how you declare the field and the sc
 
 A schema error whose key matches **no** field (a real shape mismatch, or the path-less whole-form `""` key) marks the form invalid, sets `error`, and logs a dev warning — rather than being silently dropped (which previously let `onSubmit` fire with data the schema had rejected). For the whole-form key, `formMessage(form, failed)` from `@pyreon/form/issues` shows the rule's own text ("Passwords must match"). Both the submit path and the blur path honor this.
 
+A **field that is not on the page** has no place for its error either. When it refuses a submit, the form sets `error`, and `formMessage(form, failed)` returns your `failed` text, so the visitor gets an answer. In development the console names the field. A field is on the page when you bind it with `register()`, `errorProps()` or `labelProps()`, or read its error through `useField()` or `form.fields.<name>.error`. A form that binds none of its fields this way is left alone.
+
 :::note
 Declaring **both** an object field `address` **and** a leaf `address.city` dev-warns — a schema error keyed `address.city` would surface on both. Pick one style per branch. Not yet typed: `values()` / `onSubmit` carry the flat dot-path keys (not a nested `NestValues<T>` inference), and a nested schema over leaf fields needs the `as never` cast shown above. At run time its errors are split onto the leaf fields.
 :::
@@ -825,7 +827,7 @@ import { formMessage } from '@pyreon/form/issues'
 <p role="alert">{() => formMessage(form, 'Could not save. Please try again.')}</p>
 ```
 
-One line for both cases: what the server says about the input as a whole ("Wrong email or password"), or your text when the submit itself broke (offline, a 500, a throw). See [Field issues](#field-issues-pyreonformissues).
+One line for both cases: what the server says about the input as a whole ("Wrong email or password"), or your text when the submit itself broke (offline, a 500, a throw) or a field that is not on the page refused it. See [Field issues](#field-issues-pyreonformissues).
 
 ## Form Methods
 
@@ -994,7 +996,7 @@ Show the message of the whole form with one line:
 <p role="alert">{() => formMessage(form, 'Could not save. Please try again.')}</p>
 ```
 
-`formMessage(form, failed)` returns what the server, or a rule of the form's own schema without a path, says about the input as a whole ("Wrong email or password", "Passwords must match"), else `failed` when the submit itself broke (offline, a 500), else `undefined`. `failed` is required, so a form never fails silently. It is a text, or a function of the error: `(error) => (isOffline(error) ? t('offline') : t('failed'))`. Read `form.error()` yourself only to log or inspect the error; do not show its message, it can hold internals. `formMessage` is reactive and is cleared by the next submit.
+`formMessage(form, failed)` returns what the server, or a rule of the form's own schema without a path, says about the input as a whole ("Wrong email or password", "Passwords must match"), else `failed` when the submit itself broke (offline, a 500) or the schema refused a field that is not on the page, else `undefined`. What the server says about such a field is a message for the form, too. `failed` is required, so a form never fails silently. It is a text, or a function of the error: `(error) => (isOffline(error) ? t('offline') : t('failed'))`. Read `form.error()` yourself only to log or inspect the error; do not show its message, it can hold internals. `formMessage` is reactive and is cleared by the next submit.
 
 You rarely call `setIssues` yourself. Pass `issues: fieldIssues()` to `useForm` and what `onSubmit` throws or returns is routed for you; the submit then fails without an `error`:
 

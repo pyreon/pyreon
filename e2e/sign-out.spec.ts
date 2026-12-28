@@ -348,3 +348,32 @@ test('a page the browser kept for its back button does not come back with the ol
     await browser.close()
   }
 })
+
+test('a provider that answers after "Back" to the app, a sign-out there and "Forward" signs nobody in', async ({ page }) => {
+  const codes: (string | null)[] = []
+  page.on('request', (request) => {
+    if (request.url().endsWith('/api/provider/token')) codes.push(new URLSearchParams(request.postData() ?? '').get('code'))
+  })
+  const status = page.getByTestId('oidc-status')
+  const next = page.getByRole('link', { name: 'Continue' })
+  await page.goto('/oidc')
+  await waitForHydration(page)
+  await page.getByTestId('oidc-sign-in').click()
+  await expect(next).toBeVisible()
+
+  await page.goBack()
+  await waitForHydration(page)
+  await page.getByTestId('oidc-sign-out').click()
+  await expect(status).toHaveText('signedOut')
+  await page.goForward()
+  await next.click()
+  await expect(status).toHaveText('error unknown_flow')
+  expect(codes).toEqual([])
+
+  await page.getByTestId('oidc-sign-in').click()
+  await expect(next).toBeVisible()
+  const code = new URL((await next.getAttribute('href'))!).searchParams.get('code')
+  await next.click()
+  await expect(status).toHaveText('signedIn')
+  expect(codes).toEqual([code])
+})

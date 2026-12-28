@@ -6,9 +6,11 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { stripVTControlCharacters } from 'node:util'
 import { build, type InlineConfig, type Plugin } from 'vite'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ZeroConfig } from '../../types'
+import { seoPlugin } from '../../seo'
 import { zeroPlugin } from '../../vite-plugin'
 import { testCacheDir } from '../vite-test-cache'
 
@@ -34,6 +36,51 @@ const viteConfig = (config: ZeroConfig, root: string, outDir: string, plugin?: P
 
 const sitemapUrls = (xml = ''): (string | undefined)[] => [...xml.matchAll(/<loc>(.*?)<\/loc>/g)].map((m) => m[1]).sort()
 
+/** The message of a failed build, without the colors that a terminal gets. */
+const messageOf = ({ message }: Error): string => stripVTControlCharacters(message)
+
+/** What the builds printed, for the message of a check that fails. */
+const said = (): string => printed.join('\n')
+
+/** Polling: a Mac tells late of files that were written before the watcher started. */
+const POLLING = { chokidar: { usePolling: true, interval: 50 } }
+
+/** Watches the app of `NOT_FOUND_FIXTURE` and `trigger`. By build, when it ended: `listed`, the items in the sitemap, and `files`. */
+async function watchBuilds(trigger: string, zero: ZeroConfig, onStart = (): void => {}) {
+  const out = join(scratch, `dist-${count++}`)
+  const listed: (string | undefined)[][] = []
+  const files: string[][] = []
+  const failed: string[] = []
+  const observer: Plugin = {
+    name: 'test-observer',
+    enforce: 'post',
+    buildStart() {
+      this.addWatchFile(trigger)
+      // The server build in a step gets this plugin too.
+      if (this.meta.watchMode) onStart()
+    },
+    writeBundle: {
+      order: 'post',
+      handler() {
+        if (!this.meta.watchMode) return
+        const file = join(out, 'sitemap.xml')
+        listed.push(sitemapUrls(existsSync(file) ? readFileSync(file, 'utf8') : '').filter((url) => url?.includes('/items/')))
+        files.push(readdirSync(out, { recursive: true, encoding: 'utf8' }))
+      },
+    },
+  }
+  const seo = { sitemap: { origin: 'https://example.com', useSsgPaths: true } }
+  const config = viteConfig({ mode: 'ssg', seo, ...zero }, NOT_FOUND_FIXTURE, out, observer)
+  const watched: InlineConfig = { ...config, build: { ...config.build, watch: POLLING } }
+  const watcher = await build(watched)
+  if (!('close' in watcher)) throw new Error('Vite returned no watcher')
+  watcher.on('event', (event) => {
+    if (event.code === 'ERROR') failed.push(messageOf(event.error))
+  })
+
+  return { listed, files, failed, close: () => watcher.close() }
+}
+
 async function buildFixture(
   config: ZeroConfig,
   root = FIXTURE,
@@ -49,7 +96,7 @@ async function buildFixture(
 }> {
   const failure = await build(viteConfig(config, root, out, plugin, emptyOutDir)).then(
     () => '',
-    (error: Error) => error.message,
+    messageOf,
   )
   const read = (file: string): string | undefined => {
     const path = join(out, file)
@@ -72,7 +119,7 @@ async function buildFixture(
 beforeEach(() => {
   printed = []
   for (const method of ['error', 'warn', 'log', 'info'] as const) {
-    vi.spyOn(console, method).mockImplementation((...args) => void printed.push(args.join(' ')))
+    vi.spyOn(console, method).mockImplementation((...args) => void printed.push(stripVTControlCharacters(args.join(' '))))
   }
   vi.stubEnv('PYREON_TEST_BROKEN_PAGE', '1')
 })
@@ -199,7 +246,7 @@ describe('ssg — a page that fails to prerender', () => {
     expect(printed.join('\n')).toContain('1 page FAILED to prerender')
   }, 180_000)
 
-  it('is reported in watch mode, and the next change is built', async () => {
+  it('is a failed build in watch mode, and the next change is built', async () => {
     const out = join(scratch, `dist-${count++}`)
     const trigger = join(scratch, 'fixed.txt')
     writeFileSync(trigger, '')
@@ -210,14 +257,19 @@ describe('ssg — a page that fails to prerender', () => {
       },
     }
     const config = viteConfig({ mode: 'ssg' }, FIXTURE, out, watchTrigger)
-    // Polling: a Mac tells late of files that were written before the watcher started.
-    const watch = { chokidar: { usePolling: true, interval: 50 } }
-    const watched: InlineConfig = { ...config, build: { ...config.build, watch } }
+    const watched: InlineConfig = { ...config, build: { ...config.build, watch: POLLING } }
     const watcher = await build(watched)
     if (!('close' in watcher)) throw new Error('Vite returned no watcher')
+    const failed: string[] = []
+    watcher.on('event', (event) => {
+      if (event.code === 'ERROR') failed.push(messageOf(event.error))
+    })
     try {
       const report = /1 page failed to prerender: \/broken\..*\n {2}\/broken \(src\/routes\/broken\.ts\): BROKEN_LOADER_FAILED$/
-      await vi.waitFor(() => expect(printed).toContainEqual(expect.stringMatching(report)), { timeout: 60_000, interval: 100 })
+      await vi.waitFor(() => expect(failed, said()).toHaveLength(1), { timeout: 60_000, interval: 100 })
+      expect(failed[0]).toMatch(report)
+      expect(failed[0]?.match(/BROKEN_LOADER_FAILED/g)).toHaveLength(1)
+      expect(printed).toContainEqual(expect.stringMatching(report))
       expect(existsSync(join(out, 'broken/index.html'))).toBe(false)
 
       vi.stubEnv('PYREON_TEST_BROKEN_PAGE', '0')
@@ -365,49 +417,72 @@ describe('a page that answers "not found"', () => {
     ])
   }, 180_000)
 
-  it('gives the sitemap the pages of each build in watch mode', async () => {
+  it('gives the sitemap its pages when `seoPlugin()` stands before `zero()`', async () => {
     const out = join(scratch, `dist-${count++}`)
+    const config = viteConfig({ mode: 'ssg' }, NOT_FOUND_FIXTURE, out)
+    config.plugins?.unshift(seoPlugin({ sitemap: { origin: 'https://example.com', useSsgPaths: true } }))
+    await build(config)
+    expect(sitemapUrls(readFileSync(join(out, 'sitemap.xml'), 'utf8'))).toContain('https://example.com/items/one')
+  }, 180_000)
+
+  it('gives the sitemap the pages of each build in watch mode', async () => {
     const trigger = join(scratch, 'trigger.txt')
     writeFileSync(trigger, '')
     let ids = ['one', 'two']
-    let finished = 0
-    // The last hook of a build. The inner server build gets this plugin too.
-    const lastHook: Plugin = {
-      name: 'test-last-hook',
-      enforce: 'post',
-      buildStart() {
-        this.addWatchFile(trigger)
-      },
-      closeBundle() {
-        if (this.meta.watchMode) finished++
-      },
-    }
-    const config = viteConfig(
-      {
-        mode: 'ssg',
-        seo: { sitemap: { origin: 'https://example.com', useSsgPaths: true } },
-        ssg: { paths: () => ids.map((id) => `/items/${id}`) },
-      },
-      NOT_FOUND_FIXTURE,
-      out,
-      lastHook,
-    )
-    const listed = (): (string | undefined)[] =>
-      sitemapUrls(readFileSync(join(out, 'sitemap.xml'), 'utf8')).filter((url) => url?.includes('/items/'))
-
-    const watched: InlineConfig = { ...config, build: { ...config.build, watch: {} } }
-    const watcher = await build(watched)
-    if (!('close' in watcher)) throw new Error('Vite returned no watcher')
+    const builds = await watchBuilds(trigger, { ssg: { paths: () => ids.map((id) => `/items/${id}`) } })
     try {
-      await vi.waitFor(() => expect(finished).toBe(1), { timeout: 80_000, interval: 100 })
-      expect(listed()).toEqual(['https://example.com/items/one', 'https://example.com/items/two'])
+      await vi.waitFor(() => expect(builds.listed.length, said()).toBeGreaterThan(0), { timeout: 80_000, interval: 100 })
+      expect(builds.listed[0], said()).toEqual(['https://example.com/items/one', 'https://example.com/items/two'])
 
       ids = ['two', 'three']
       writeFileSync(trigger, 'again')
-      await vi.waitFor(() => expect(finished).toBe(2), { timeout: 80_000, interval: 100 })
-      expect(listed()).toEqual(['https://example.com/items/three', 'https://example.com/items/two'])
+      const now = ['https://example.com/items/three', 'https://example.com/items/two']
+      await vi.waitFor(() => expect(builds.listed.at(-1), said()).toEqual(now), { timeout: 80_000, interval: 100 })
     } finally {
-      await watcher.close()
+      await builds.close()
+    }
+  }, 180_000)
+
+  it('is built to its end in watch mode before the next change is', async () => {
+    const trigger = join(scratch, 'saved-twice.txt')
+    writeFileSync(trigger, '')
+    const order: string[] = []
+    const builds = await watchBuilds(trigger, {
+      ssg: {
+        paths: async () => {
+          order.push('pages')
+          // A file is saved while the pages of the first build are written.
+          if (order.length === 2) {
+            writeFileSync(trigger, 'again')
+            await new Promise((done) => setTimeout(done, 1_000))
+          }
+          order.push('written')
+
+          return ['/items/one']
+        },
+      },
+    }, () => order.push('build'))
+    try {
+      await vi.waitFor(() => expect(builds.listed.length, said()).toBeGreaterThan(1), { timeout: 80_000, interval: 100 })
+      expect(order.slice(0, 6), said()).toEqual(['build', 'pages', 'written', 'build', 'pages', 'written'])
+      expect(new Set(builds.listed.map(String)), said()).toEqual(new Set(['https://example.com/items/one']))
+      expect(builds.failed, said()).toEqual([])
+    } finally {
+      await builds.close()
+    }
+  }, 180_000)
+
+  it('has its server bundled in watch mode when the build ends', async () => {
+    const trigger = join(scratch, 'server.txt')
+    writeFileSync(trigger, '')
+    const builds = await watchBuilds(trigger, { mode: 'ssr', adapter: 'node' })
+    try {
+      await vi.waitFor(() => expect(builds.files.length, said()).toBeGreaterThan(0), { timeout: 80_000, interval: 100 })
+      // The server, its page template and the copy of the browser files that the adapter makes.
+      expect(builds.files[0], said()).toEqual(expect.arrayContaining(['server/entry-server.js', 'server/template.html', 'client/index.html']))
+      expect(builds.failed, said()).toEqual([])
+    } finally {
+      await builds.close()
     }
   }, 180_000)
 
@@ -463,10 +538,11 @@ describe('a page that answers "not found"', () => {
     writeFileSync(join(out, '_pyreon-ssg-paths.json'), '{"paths":["/items/no-page"]}')
     const vercelOutput = join(NOT_FOUND_FIXTURE, '.vercel')
     try {
+      const seo = { sitemap: { origin: 'https://example.com', useSsgPaths: true } }
       const built = await buildFixture(
         withServer
-          ? { mode: 'ssr', adapter, routeRules: { '/**': { renderMode: 'ssg' } } }
-          : { mode: 'ssg', adapter },
+          ? { mode: 'ssr', adapter, seo, routeRules: { '/**': { renderMode: 'ssg' } } }
+          : { mode: 'ssg', adapter, seo },
         NOT_FOUND_FIXTURE,
         undefined,
         out,
@@ -485,6 +561,12 @@ describe('a page that answers "not found"', () => {
         return statSync(path).isFile() && readFileSync(path, 'utf8').includes('no-page')
       })
       expect(naming).toEqual([])
+      // `/items/one` is known once the pages are written, and the adapter takes the files after that.
+      expect(sitemapUrls(readFileSync(join(deployed, 'sitemap.xml'), 'utf8'))).toContain('https://example.com/items/one')
+      if (withServer) {
+        const routes = readFileSync(join(deployed, adapter === 'vercel' ? '../config.json' : '_routes.json'), 'utf8')
+        expect(routes).toMatch(/sitemap\W+xml/)
+      }
       // Without a server nothing reads the list.
       if (!withServer || adapter === 'vercel') expect(files).not.toContain('_pyreon-ssg-paths.json')
     } finally {

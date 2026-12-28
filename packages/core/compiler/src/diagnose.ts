@@ -639,7 +639,7 @@ try { load() } catch (err) { return <p>{err.message}</p> }`,
     pattern: /Attribute name ["'`]?.+?["'`]? contains characters that could break HTML/,
     diagnose: () => ({
       cause:
-        "The SSR renderer refused to emit an attribute whose NAME contains a character that could terminate the name token and inject a live event handler — whitespace, '=', '/', '>', '<', or a quote. Attribute VALUES are escaped, but a NAME is never quoted, so an attacker-controlled key (typically a spread of a user-keyed object, `<el {...userKeys}>`) such as `x onmouseover=alert(1)` would break out into a handler. The attribute is dropped instead — React and Preact do the same, and the client `setAttribute` throws on such names.",
+        "The SSR renderer refused to emit an attribute whose NAME contains a character that could terminate the name token and inject a live event handler — whitespace, '=', '/', '>', '<', or a quote. Attribute VALUES are escaped, but a NAME is never quoted, so an attacker-controlled key (typically a spread of a user-keyed object, `<el {...userKeys}>`) such as `x onmouseover=alert(1)` would break out into a handler. The attribute is dropped instead — React and Preact do the same, and the client leaves out a name that the browser refuses.",
       fix: 'If the attribute name comes from user data (a spread of a user-keyed object), validate the keys against an allowlist of expected attribute names before passing them to the element. If the name is your own, use a valid HTML attribute name — no whitespace, `=`, `/`, `>`, `<`, or quotes; use `data-*` for custom keys.',
     }),
   },
@@ -715,6 +715,17 @@ export default defineConfig({
       fix: "Upgrade `@pyreon/runtime-dom` if the text in question is only whitespace (`{' '}`) — the walker now decides whitespace by the client VNODE, not by the DOM alone. Otherwise make the first client render match the server render (branch on `typeof window`/`Date.now()`/locale only inside `onMount`).",
       fixCode: `// Works on current versions: the explicit space is adopted, not duplicated
 <div><First />{' '}<span>Two</span></div>`,
+      related: 'https://pyreon.dev/docs/troubleshooting/ssr',
+    }),
+  },
+  {
+    // The hint of `emptiedHint` (runtime-dom/src/hydration-debug.ts). In front of the entry for any mismatch, which fits its first half.
+    pattern: /Hydration mismatch \((?:tag|text)\): expected nothing, .*The browser renders (<[^>]*>) empty, so what it held was removed/,
+    diagnose: (m) => ({
+      cause: `The server's HTML has content in \`${m[1]}\`, and the browser renders this element without children. After hydration it is empty, as it is after a navigation in the browser. Either only the server renders that content, or a script fills the element before the page is hydrated.`,
+      fix: "Render the same children on both sides. If a script fills the element, do that in its `ref`, or in the `onMount` of the component that renders it. To keep what is there, give the element `dangerouslySetInnerHTML={{ __html: '' }}`: hydration then leaves its content alone.",
+      fixCode:
+        "// filled by a script before hydration, and kept\n<div id=\"chart\" dangerouslySetInnerHTML={{ __html: '' }} />\n\n// filled after hydration\n<div ref={(el) => el && drawChart(el)} />",
       related: 'https://pyreon.dev/docs/troubleshooting/ssr',
     }),
   },
@@ -801,7 +812,7 @@ function Greeting() {
     // renders fine.
     //
     // Keyed on the warning text rather than a thrown message — nothing throws.
-    pattern: /(onMount|onUnmount|onUpdate|onErrorCaptured)\(\) called outside component setup/,
+    pattern: /(?<!\w)(\w*)\(\) called outside component setup/,
     diagnose: (m) => ({
       cause: `\`${m[1]}()\` ran when no component setup frame was open, so the callback was DROPPED — it will never fire. Lifecycle hooks register into the frame that is open while a component's body is executing, and that body runs exactly once, synchronously.`,
       fix: 'Call the hook synchronously in the component body — not inside an effect, an event handler, a `.then()`, a `setTimeout`, or after an `await`. To do work when a dependency changes, register the hook at setup and put the reactive read inside it.',
@@ -1773,7 +1784,7 @@ pyreon upgrade   # align them all to one release
     pattern: /Cannot find module '(@pyreon\/\w[\w-]*)'/,
     diagnose: (m) => ({
       cause: `Package ${m[1]} is not installed.`,
-      fix: `Run: bun add ${m[1]}`,
+      fix: `Run: bun add ${m[1]} (or npm/pnpm/yarn)`,
       fixCode: `bun add ${m[1]}`,
     }),
   },
@@ -2740,6 +2751,16 @@ const geometry = () => props.shape
     }),
   },
   {
+    // `<Tag />` in Plain Mode where `Tag` is a prop or state (`_tag` in core).
+    pattern: /A JSX tag that is a prop or state has no value/,
+    diagnose: () => ({
+      cause:
+        'In Plain Mode a JSX tag can be a prop or state (`function Box({ as: Tag }) { return <Tag /> }`). When this one was rendered, it held `undefined`, `null` or an empty string: the parent did not pass the prop, or the state is filled later. The tag renders nothing until it gets a value.',
+      fix: "Give the prop a default (`{ as: Tag = 'div' }`), or the state a first value. If the tag is meant to be missing at times, say so: `{Row ? <Row /> : null}`.",
+      fixCode: "function Box({ as: Tag = 'div', ...rest }) { return <Tag {...rest} /> }",
+    }),
+  },
+  {
     // A Plain Mode signal-bridge marker the pre-pass could not lower. The
     // compiler leaves the call in place (so it throws at runtime) and warns —
     // this entry teaches the warning. `signalOf` needs a binding the pre-pass
@@ -2752,6 +2773,44 @@ const geometry = () => props.shape
       fix: "Pass the plain binding itself: `signalOf(count)`. To expose a derived value as a signal, declare it with `derived(…)` first and pass that binding. To use a library signal in plain code, adopt it once — `let theme = state.from(useStorage('theme', 'light'))` — and read/assign `theme` directly. In a call argument next to arrow siblings, pin the type with `signalOf<typeof x>(x)` if TypeScript infers `unknown`.",
       fixCode:
         "let count = state(0)\nconst doubled = derived(count * 2)\nuseAutosave(signalOf(count))\nregister(signalOf(doubled))\n\nlet theme = state.from(useStorage('theme', 'light'))",
+    }),
+  },
+  {
+    // Plain Mode makes an early return live by moving the rest of the body into
+    // the accessor that the component returns (`findReactiveTail` in plain.ts
+    // and plain.rs). A name of that rest must not be needed above it.
+    pattern: /a reactive early return could not be made live/,
+    diagnose: () => ({
+      cause:
+        'Plain Mode keeps `if (loading) return <Skeleton/>` live: the condition and everything below it move into a function that runs again when `loading` changes. Here something above the condition needs a name from below it: a `function` or a `var`, which JavaScript hoists to the top of the body, or a state, constant or class that a function further up uses. Inside the new function that name would be out of reach, so the component stays as written: the condition is checked once, when the component is called.',
+      fix: 'Declare the name above the condition. A state is best declared at the start of the component.',
+      fixCode:
+        "// `add` uses `count`, which is declared below the condition:\nconst add = () => { count++ }\nif (loading) return <Skeleton />\nlet count = state(0)\n\n// live:\nlet count = state(0)\nconst add = () => { count++ }\nif (loading) return <Skeleton />",
+    }),
+  },
+  {
+    // One `var` name that is a state in one block and something else in the same
+    // function (`findVarStates` in plain.ts, `find_var_states` in plain.rs).
+    pattern: /is declared with `var` here, and as something else in the same function/,
+    diagnose: () => ({
+      cause:
+        'A `var` belongs to the whole function, whatever block it stands in. So `if (open) { var n = state(1) }` is a state in the whole function, but only when that is all `n` is there. Here the function has another `n`: a parameter, a function, a loop variable, or a `var` with another kind of value. The state stays in its block, and everywhere else `n` is that other value.',
+      fix: 'Declare the state with `let`, and give it a name of its own.',
+      fixCode:
+        "// `n` is the parameter outside the block, and a state inside it:\nfunction setup(n) { if (n > 1) { var n = state(1) } … }\n\n// two names:\nfunction setup(n) { if (n > 1) { let count = state(1) } … }",
+    }),
+  },
+  {
+    // Plain Mode could not turn a destructured prop into a live `props.x`
+    // read, so it kept the pattern as written (`keptMessage` in plain.ts and
+    // plain.rs). One warning, one reason in front of it, one fix behind it.
+    pattern: /props destructuring kept, read once, not live/,
+    diagnose: () => ({
+      cause:
+        "Plain Mode turns a destructured prop into a live read of `props.x`. Here that would give another value than JavaScript does, so the component keeps its destructuring as written: it works, but its props are read once, when the component is called, and do not follow the parent. The start of the warning names the reason: the prop (or the rest) is assigned, a `var` declares its name again, a name that its default reads means something else where the prop is read, its default is awaited, the default of another parameter reads it, a function further up in the body uses it, or its default reads a name that is not initialized yet. In the last case JavaScript throws `Cannot access 'x' before initialization` when the prop is missing, and so does the component.",
+      fix: 'Do what the end of the warning says: change a local copy instead of the prop, rename the `var` or the inner binding, await in a statement of its own, read the prop in the body, move the destructuring to the start of the body, or declare the name before the default that reads it. Or take `props` whole and read `props.x` where you need it: that is always live.',
+      fixCode:
+        "// `b` is read before it is initialized:\nfunction Field({ a = b, b }) { … }\n// declare it before the default that reads it:\nfunction Field({ b, a = b }) { … }\n\n// `open` is written:\nfunction Panel({ open }) { open = false; … }\n// keep a state of its own:\nfunction Panel(props) { let open = state(props.open); … }",
     }),
   },
   {
@@ -2909,6 +2968,15 @@ const geometry = () => props.shape
     }),
   },
   {
+    // The dev warning of `applyStaticProp` in @pyreon/runtime-dom's props.ts.
+    pattern: /Left out the attribute "(.*)": the browser refuses this name/,
+    diagnose: (m) => ({
+      cause: `The browser refuses \`${m[1]}\` as the name of an attribute, so the element is rendered without it. Such a name usually comes from data whose field names are spread onto an element, like the columns of a table export. Older browsers refuse more of them, for example a name that starts with a digit.`,
+      fix: 'Pass only the fields that are attributes, or give the value a `data-*` name.',
+      fixCode: "const { id, 'first name': firstName } = row\n<li id={id} data-first-name={firstName}>{firstName}</li>",
+    }),
+  },
+  {
     // The dev warning for `outerHTML` / `outerText` as a prop.
     pattern: /Refused to write "(\w+)": it replaces the element/,
     diagnose: (m) => ({
@@ -2922,10 +2990,10 @@ const geometry = () => props.shape
     pattern: /An <input type="range"> shows .* because its limits changed after its value was written/,
     diagnose: () => ({
       cause:
-        "A range cuts its value to `min`, `max` and `step` at the moment it is written, and it ends at 100 until it has another `max`. This field got its value first and its limits later, so the browser cut the value and the wider limits do not bring it back. Pyreon writes the value again after each limit, but only in an app that has asked for it: the compiler does that when it sees `type=\"range\"` on the element. It cannot see a type that comes from a spread, from `h()` or from a compat package.",
+        "A range cuts its value to `min`, `max` and `step` at the moment it is written, and it ends at 100 until it has another `max`. This field got its value first and its limits later, so the browser cut the value and the wider limits do not bring it back. Pyreon writes the value again after each limit, but only in an app that has asked for it: the compiler does that when it sees `type=\"range\"` on the element. It cannot see a type that comes from a spread, and it does not compile the modules of a compat app.",
       fix: 'Write `type="range"` on the `<input>` itself, next to the spread. For a field that the compiler does not see, call `trackInputLimits()` once when the app starts.',
       fixCode:
-        "<input type=\"range\" {...field} max={max()} />\n\n// with h() or a compat package, once at the start\nimport { trackInputLimits } from '@pyreon/runtime-dom'\ntrackInputLimits()",
+        "<input type=\"range\" {...field} max={max()} />\n\n// in an app that is not compiled or uses a compat package, once at the start\nimport { trackInputLimits } from '@pyreon/runtime-dom'\ntrackInputLimits()",
     }),
   },
   {
@@ -3092,6 +3160,15 @@ console.log(JSON.stringify(src.slice(offset - 40, offset + 40)))`,
         '`createRouter({ tabs })` was given a plain array of `{ name, root }`. Since router 0.54 the option takes the value `routerTabs([...])` returns, so the per-tab back-stack engine is bundled only by apps that use tabs.',
       fix: 'Wrap the array in `routerTabs(...)`, exported next to `createRouter`. The tabs themselves and every router method (`activeTab`, `selectTab`, `tabStack`, `withTab`) are unchanged. `pyreon upgrade` rewrites it (codemod `router-tabs-function`).',
       fixCode: `createRouter({ routes, tabs: routerTabs([{ name: 'feed', root: '/feed' }, { name: 'me', root: '/me' }]) })`,
+    }),
+  },
+  {
+    pattern: /\[Pyreon Router\] This lazy `search` is not loaded yet, so it refuses every address/,
+    diagnose: () => ({
+      cause:
+        'What `lazySearch(…)` made was asked before its module was there: by a component of another route, by `useUrlState(search)` outside the page, or by a form or a server function that got it as a schema. The router loads it on the way to its own route only, and until then it refuses every address.',
+      fix: 'Hand the `defineSearch(…)` itself to what is not that route: import it from the module it is written in. The lazy one stays in the route table, and the components of that route can read it, for they render after it is loaded.',
+      fixCode: "// orders.search.ts\nexport const search = defineSearch(schema)\n// a component that is not of that route\nimport { search } from './orders.search'\nconst { page } = useUrlState(search)",
     }),
   },
   {
@@ -3303,6 +3380,18 @@ export const collections = {
     }),
   },
   {
+    // @pyreon/runtime-dom `logFailure`: a component failed on mount, and no boundary and no `onErrorCaptured` took the error.
+    pattern: /\[Pyreon\] <([^<>]*)> threw during (?!hydration)([^:]*):/,
+    diagnose: (m) => ({
+      cause:
+        `\`<${m[1]}>\` threw ${m[2] === 'render' ? 'while its content was built' : 'in its body'}, and nothing took the error. An \`async\` component whose promise is rejected fails the same way. ` +
+        'The component shows nothing, and the rest of the page goes on. The handlers of `registerErrorHandler` got the error too.',
+      fix: 'Read the logged error and its stack. Wrap the component in an `<ErrorBoundary>` to show something in its place. If the logged value is a `notFound()` or a `redirect()`, call it where a `<NotFoundBoundary>` or the router can take it.',
+      fixCode: '<ErrorBoundary fallback={(err) => <p>Could not load: {String(err)}</p>}>\n  <Widget />\n</ErrorBoundary>',
+      related: 'https://pyreon.dev/docs/core#errorboundary',
+    }),
+  },
+  {
     // @pyreon/runtime-dom `guardTeardown` (`teardown.ts`): user code that ran
     // while a component unmounted threw. The teardown went on.
     pattern: /\[Pyreon\] Error in (?:onUnmount hook of <([\w$.]*)>|ref callback):/,
@@ -3369,7 +3458,7 @@ export const collections = {
     pattern: /A compiled <([a-z]+)>, a tag HTML shares with SVG, is inserted under a parent that takes (HTML|SVG|MathML) children, but it was already built as (HTML|SVG|MathML)/,
     diagnose: (m) => ({
       cause: `\`<${m[1]}>\` exists in HTML and in SVG, and an element cannot change its namespace. The component that returns this one was called as a function before the element had its place, so it was built as ${m[3]}, and its parent takes ${m[2]} children. The browser may not draw it or follow its link.`,
-      fix: 'Use the component as JSX (`<Label />`), or call it inside the element it belongs to (`<svg>{Label()}</svg>`). Do not call it first and keep the element in a variable.',
+      fix: 'Use the component as JSX (`<Label />`), or call it inside the element it belongs to (`<svg>{Label()}</svg>`). Do not call it first and keep the element in a variable. If it is JSX in its place already, the element around it comes from a library that an older @pyreon/compiler compiled: build that library again with the @pyreon/compiler version of the app.',
       fixCode: `// const label = Label({ to: '/docs' })   // built here, in no element
 <svg>
   <Label to="/docs" />
@@ -3401,6 +3490,17 @@ export const collections = {
     }),
   },
   {
+    // @pyreon/runtime-dom `outdated` (template.ts): compiled output that gives `_tpl` the
+    // namespace flags, or `_rsCollapse*` one of them, which `_tplNs` takes now.
+    pattern: /\[Pyreon\] Compiled by an older @pyreon\/compiler/,
+    diagnose: () => ({
+      cause:
+        'A library ships JSX that an older @pyreon/compiler compiled. A template that is SVG or MathML content, or that has a link or a title for its root, is made by `_tplNs` now. The older output asks `_tpl` for it, which makes HTML only, so an icon or a chart of the library would be on the page and show nothing. The stack names the component.',
+      fix: 'Build the library again with the @pyreon/compiler version of the app, and publish it. If it is not yours, look for a newer version of it. Code of the app itself is compiled with the app, so there a clean build is enough.',
+      fixCode: '# In the library, with the @pyreon version of the app:\nbun update @pyreon/vite-plugin @pyreon/runtime-dom\nbun run build',
+    }),
+  },
+  {
     // @pyreon/runtime-dom `_tpl` (dev only): parsing a template string inside
     // its `<svg>` / `<math>` wrapper moved an HTML element out (#5296 review).
     pattern: /\[Pyreon\] _tpl: an HTML element in this (SVG|MathML) template ends foreign content/,
@@ -3420,6 +3520,18 @@ export const collections = {
       fix: 'Set the state only when the value differs, or give the effect a dependency list. A value computed from props or other state needs no state: compute it in the body. A new object on every render is never equal to the last one; store its numbers or strings instead.',
       fixCode:
         '// In a layout effect: the same number again renders nothing.\nsetHeight(box.current.offsetHeight)\n\n// In the body: only when it differs.\nif (count !== items.length) setCount(items.length)',
+    }),
+  },
+  {
+    // The dev warning of `Switch` (core/src/show.ts).
+    pattern: /\[Pyreon\] <Switch> found no <Match> that applies, and it does not look into <([^>]*)>/,
+    diagnose: (m) => ({
+      cause:
+        `\`<Switch>\` reads the condition of each \`<Match>\` itself. It finds one that stands directly in it, in a list, in a fragment or in an expression, but not one inside \`<${m[1]}>\`. No other \`<Match>\` applied, so the \`fallback\` is shown.`,
+      fix: 'Put the `<Match>` into the `<Switch>`, and the other element or component into the `<Match>`. For one `<Match>` per item, use `.map()` instead of `<For>`. If nothing in there is a `<Match>`, move it out of the `<Switch>`.',
+      fixCode:
+        '<Switch fallback={<p>Choose a tab.</p>}>\n  {tabs().map((tab) => (\n    <Match when={() => active() === tab.id}>{tab.text}</Match>\n  ))}\n</Switch>',
+      related: 'https://pyreon.dev/docs/core#switch-match',
     }),
   },
 ]

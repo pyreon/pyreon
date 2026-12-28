@@ -119,6 +119,20 @@ export function otherActionPage(ctx: MiddlewareContext, pathname: string, id: st
   return [actionPage(ctx, id, app, ctx.url) as URL]
 }
 
+/** The path of every page on `routes` that has one address: no param in it, and no redirect. */
+export function fixedPagesOn(routes: readonly RouteRecord[], above: readonly string[] = []): string[] {
+  return routes.flatMap((record) => {
+    const own = record.path.split('/').filter((segment) => segment !== '')
+    // A nested record's path is absolute, or relative to its parent's.
+    const path = record.path.startsWith('/') ? own : [...above, ...own]
+    // A layout is no page, also in a folder without one.
+    if (record.children !== undefined) return fixedPagesOn(record.children, path)
+    const isFixed = record.redirect === undefined && !path.some((segment) => /^[:*(]/.test(segment))
+
+    return isFixed ? [`/${path.join('/')}`] : []
+  })
+}
+
 const GATE_TAG = Symbol.for(ROUTE_GATE_TAG)
 
 /** The route file id on `record` (see `ROUTE_GATE_TAG`). */

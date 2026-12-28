@@ -110,7 +110,7 @@ The precedence is always the same: **a route file's own `renderMode` export (or 
 
 The most expensive mistake: an ISR or CDN-cached route whose HTML depends on a cookie. The cache is keyed by URL, so the first visitor's page is served to the next one. **The symptom:** a support ticket saying "I saw someone else's name in the header", which you cannot reproduce locally because your dev server does not cache.
 
-Pyreon's runtime ISR cache keys by path plus query string, and it is fail-safe twice over. A page whose render reads the visitor (a loader reading `ctx.request`, `currentRequest()`, `useCookie`, the session) is marked per-visitor and never stored, whatever the cache key. And a request that carries a `Cookie` or `Authorization` header is not cached under the default key unless the response says `Cache-Control: public`. The build also warns about an ISR route that reads those headers.
+Pyreon's runtime ISR cache keys by path plus query string (on a route with a `search`, only by what that `search` reads), and it is fail-safe twice over. A page whose render reads the visitor (a loader reading `ctx.request`, `currentRequest()`, `useCookie`, the session) is marked per-visitor and never stored, whatever the cache key. And a request that carries a `Cookie` or `Authorization` header is not cached under the default key. The build also warns about an ISR route that reads those headers.
 
 So per-user pages are not cached at all: make them plain SSR, or keep the page the same for everyone and decide visitor-dependent redirects in route middleware, which runs in front of the cache for every request, HITs included.
 
@@ -129,9 +129,13 @@ A static deploy has nowhere to run SSR. In Pyreon, declaring `'ssr'` or `'isr'` 
 export const getStaticPaths = () => [{ params: { id: 'hello' } }, { params: { id: 'world' } }]
 ```
 
-### Two knobs both called `revalidate`
+### A `revalidate` that has no effect
 
-A route's `export const revalidate = 3600` is a build-time signal that platform adapters (Vercel, Netlify, Cloudflare) read for their own rebuild-on-stale. It must be a literal number or `false`. The runtime cache's freshness is `zero({ isr: { revalidate } })`. Setting one does not set the other. **The symptom:** pages that never refresh on your Node server although the route says `revalidate = 3600`, or a constant like `export const revalidate = ONE_HOUR` that the build silently ignores because it is not a literal.
+`revalidate` says how many seconds a cached page may be old. `zero({ isr: { revalidate } })` sets it for the app and `export const revalidate = 3600` for one route, which wins; `0` means never cached, and `false` means kept until you revalidate it yourself. The route's value must be written out as a number or `false`, because the build reads it from the source: `export const revalidate = ONE_HOUR` stops the build and names the route.
+
+It works on pages that go through the cache. A prerendered page is a file, so the time does nothing there. **The symptom:** a page of an `'ssg'` route says `revalidate = 3600` and shows last week's price until the next deploy. Declare `renderMode = 'isr'` on it. The build prints a note for each such page.
+
+*Updated for Pyreon 0.60. Before 0.57, the route's `revalidate` did not reach the runtime cache.*
 
 ## Checklist: choosing a render mode
 

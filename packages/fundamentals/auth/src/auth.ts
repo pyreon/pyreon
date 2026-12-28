@@ -143,10 +143,12 @@ export interface Auth {
   refresh(): Promise<void>
   /**
    * Clear the session (synchronously) and, in a browser, everything else that belongs to the user
-   * in every Pyreon package (`resetScope('user')`). Then revoke the tokens at the provider when it
-   * advertises a `revocation_endpoint` (RFC 7009), and with `endProviderSession` end the provider
-   * session too. Resolves when all of that is done, so navigate after it. Rejects only when a
-   * reset failed, after everything else ran, and then loads the page again as a document.
+   * in every Pyreon package (`resetScope('user')`). A sign-in on its way ends too: when the provider
+   * still answers it, `handleCallback()` refuses that (`unknown_flow`) and sends no code. Then revoke
+   * the tokens at the provider when it advertises a `revocation_endpoint` (RFC 7009), and with
+   * `endProviderSession` end the provider session too. Resolves when all of that is done, so navigate
+   * after it. Rejects only when a reset failed, after everything else ran, and then loads the page
+   * again as a document.
    */
   signOut(opts?: SignOutOptions): Promise<SignOutResult>
   /**
@@ -205,6 +207,7 @@ export function createAuth(opts: AuthOptions): Auth {
   const error = signal<AuthError | undefined>(undefined)
   // Bumped by signOut/new attempts so a late async result can never resurrect a session.
   let epoch = 0
+  const order = signOutOrder(JSON.stringify([issuerName, opts.client.clientId]))
   let metaPromise: Promise<OidcMetadata> | undefined
   let metaResolved: OidcMetadata | undefined
   let jwks: JwksCache | undefined
@@ -456,7 +459,7 @@ export function createAuth(opts: AuthOptions): Auth {
             `another provider shares the redirect URI ${opts.client.redirectUri} and ${m.issuer} does not send RFC 9207 \`iss\` — give each provider its own redirect URI`,
           )
         }
-        const { url, flow } = await beginAuthorization(m, opts.client, binding)
+        const { url, flow } = await beginAuthorization(m, opts.client, binding, { now: order.start() })
         const key = await flowKey(flow.state, owner)
         if (my !== epoch) return
         await opts.flows.save(key, flow)
@@ -484,7 +487,7 @@ export function createAuth(opts: AuthOptions): Auth {
         // flow is never read, let alone consumed.
         const key = await flowKey(params.get('state') ?? '', owner)
         const flow = await opts.flows.take(key)
-        if (!flow) {
+        if (!flow || order.isOver(flow)) {
           // A provider error (e.g. the user cancelled) may come back without the
           // state; say what the provider said instead of "unknown flow".
           const providerError = params.get('error')
@@ -502,6 +505,7 @@ export function createAuth(opts: AuthOptions): Auth {
           }
           throw e
         })
+        if (my !== epoch) return // A sign-out or a newer attempt came first: the code goes nowhere.
         claim.advertise(m.authorization_response_iss_parameter_supported === true)
         // On a redirect URI another provider also uses, only `iss` says who answered: require it.
         const { code } = parseCallback(href, flow, claim.shared() ? { ...m, authorization_response_iss_parameter_supported: true } : m, binding)
@@ -553,6 +557,7 @@ export function createAuth(opts: AuthOptions): Auth {
       letGo()
     },
     async signOut(o) {
+      order.signOut()
       const held = tokens.peek()
       const idToken = held?.id_token
       let cleared = Promise.resolve()
@@ -597,6 +602,65 @@ export function createAuth(opts: AuthOptions): Auth {
   }
 
   return auth
+}
+
+const STEP_MS = 1000
+
+/**
+ * What came first in this tab, a sign-in or the sign-out of its client: the provider's answer to a sign-in from
+ * before the sign-out is refused. It does not matter which store keeps the flows, and the sign-out waits for none.
+ * The documents of a tab share it in `sessionStorage`: "Back" to the app, a sign-out there and "Forward" to the
+ * provider brings such an answer. Where that cannot be written, and on a server, it lasts as long as the instance.
+ *
+ * It is an order, not a clock, and `Date.now()` cannot replace it: every start and every sign-out is a second or
+ * more later than the one before, also when they follow at once or the clock goes back. A second, because a store
+ * may keep no more of the time.
+ *
+ * A flow has its place in the order as `createdAt`, and its ten minutes count from there. That is later than the
+ * clock after the clock went back: by an hour, and the flow can live for 70 minutes. After a clock that was years
+ * ahead, the flows of this tab end with the tab.
+ */
+function signOutOrder(client: string) {
+  const name = `pyreon.auth.order.${client}`
+  let out = 0
+  let last = 0
+  const read = (): void => {
+    // Some servers have a `sessionStorage` too, one for all their users.
+    if (!isClient) return
+    try {
+      const noted = (sessionStorage.getItem(name) ?? '').split(' ').map(Number)
+      // Anything else is damaged and counts as lost, or it would stay the last one for as long as the tab is open.
+      const [notedOut = 0, notedLast = 0] = noted.map((n) => (Number.isSafeInteger(n) ? n : 0))
+      out = Math.max(out, notedOut)
+      last = Math.max(last, notedLast)
+    } catch {
+      // Blocked: what this instance knows is all there is.
+    }
+  }
+  const next = (isSignOut: boolean): number => {
+    read()
+    last = Math.max(Date.now(), last + STEP_MS)
+    if (isSignOut) out = last
+    try {
+      if (isClient) sessionStorage.setItem(name, `${out} ${last}`)
+    } catch {
+      // Blocked or full.
+    }
+
+    return last
+  }
+
+  return {
+    /** The place of a new sign-in, for its `createdAt`. */
+    start: () => next(false),
+    signOut: () => void next(true),
+    /** Whether a sign-out came after this sign-in had started. */
+    isOver(flow: PendingFlow): boolean {
+      read()
+
+      return flow.createdAt <= out
+    },
+  }
 }
 
 /**

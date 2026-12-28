@@ -521,7 +521,22 @@ const theme = useStorage('theme', 'light')
 
 **`useCookie` is the exception** — on the server it reads the current request's `Cookie` header, so the SSR markup reflects the client's *actual* cookie state (and the page is per-visitor, never ISR-cached).
 
-**On client hydration**, browser-backed signals re-read the real stored value and patch the DOM if it differs from the SSR default. A user with `localStorage.theme = 'dark'` may see a brief `light → dark` flash. For preferences that change rendering critically (theme, language), mirror the choice into a cookie so SSR reads the right value on first paint — no flash:
+**In the browser**, `useStorage` and `useSessionStorage` have the stored value from the first read, in the JSX and in your own code. An effect that saves a draft cannot save the default over it. Where the JSX shows the value, the page differs from the HTML of the server. That is expected, and Pyreon does not report it.
+
+So read it in the JSX. A value that you read once in the body and then show is still a hydration mismatch: the page is right in the end, but the development server reports it.
+
+```tsx
+const theme = useStorage('theme', 'light')
+
+const label = theme().toUpperCase() // Read once: a mismatch when the page shows it.
+const label = () => theme().toUpperCase() // A function: the page reads it.
+
+return <strong>{label()}</strong>
+```
+
+A `computed` keeps its value. If something read it before the page did, it is a mismatch too. With a backend of your own (`createStorage`), every difference is reported, because only you know whether the server can read it as well.
+
+**The visitor sees the default until the page is hydrated.** A user with `localStorage.theme = 'dark'` may see a brief `light → dark` flash. For preferences that change rendering critically (theme, language), mirror the choice into a cookie so SSR reads the right value on first paint — no flash:
 
 ```tsx
 // Companion cookie writes alongside the localStorage signal.

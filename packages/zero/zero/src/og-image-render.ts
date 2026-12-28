@@ -17,7 +17,7 @@ function warnSharpMissing() {
   sharpWarned = true
   // oxlint-disable-next-line no-console
   console.warn(
-    '\n[Pyreon] sharp not installed — OG images will not be generated. Install for full support: bun add -D sharp\n',
+    '\n[Pyreon] sharp not installed — OG images will not be generated. Install for full support: bun add -D sharp (or npm/pnpm/yarn)\n',
   )
 }
 

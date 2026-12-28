@@ -1,4 +1,5 @@
 import type { setStyleExtraction } from '@pyreon/styler/internal'
+import isEmpty from './isEmpty'
 
 /**
  * The theme-normalization engine (`enrichTheme` / `themeToCssVars` /
@@ -34,6 +35,8 @@ export type PyreonTheme = {
 
 /** The theme engine `@pyreon/unistyle` registers, consumed by `<PyreonUI>`. */
 export interface ThemeEngine {
+  /** The breakpoints for a theme that has none (`breakpointsOf`). */
+  breakpoints: Record<string, number>
   enrichTheme: (theme: PyreonTheme) => PyreonTheme
   themeToCssVars: (
     theme: PyreonTheme,
@@ -70,6 +73,7 @@ let _warnedFallback = false
 // through only `@pyreon/rocketstyle` (which doesn't pull unistyle) must not
 // crash. When unistyle loads it registers the real engine, which wins.
 const FALLBACK_ENGINE: ThemeEngine = {
+  breakpoints: {},
   enrichTheme: (theme) => theme,
   themeToCssVars: () => ({ vars: {}, css: '' }),
   cpseRewrite: ((fragment: string) => fragment) as ThemeEngine['cpseRewrite'],
@@ -87,6 +91,19 @@ const FALLBACK_ENGINE: ThemeEngine = {
  */
 export function setThemeEngine(engine: ThemeEngine): void {
   _engine = engine
+}
+
+/**
+ * The breakpoints that values of a component under `theme` are read with: its
+ * own, or the default ones `@pyreon/unistyle` registered. Empty when that isn't
+ * loaded: then nothing renders per breakpoint.
+ *
+ * @internal
+ */
+export const breakpointsOf = (theme: { breakpoints?: unknown } | undefined): Record<string, number> => {
+  const own = theme?.breakpoints as Record<string, number> | undefined
+
+  return own && !isEmpty(own) ? own : (_engine ?? FALLBACK_ENGINE).breakpoints
 }
 
 /** Whether `@pyreon/unistyle` is loaded. */

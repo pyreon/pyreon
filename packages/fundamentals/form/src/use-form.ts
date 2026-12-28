@@ -153,6 +153,11 @@ class FieldStateImpl<T> implements FieldState<T> {
     return (this.#errorView = () => source())
   }
 
+  /** Whoever takes the public `error` shows it: `useField()`, `form.fields.x.error()`. */
+  get _errorTaken(): boolean {
+    return this.#errorView !== undefined
+  }
+
   get touched(): Signal<boolean> {
     if (this.#touched) return this.#touched
     if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('form.fieldSignalCreate', 1)
@@ -197,6 +202,8 @@ export interface FormInternals {
   readonly fields: () => number
   /** The form's `focusOnError`: the default focus rule of `setIssues`. */
   readonly focus: boolean
+  /** Is something on the page bound to this field? */
+  readonly isOnPage: (field: string) => boolean
   /**
    * The form's message, created by the first `setIssues` / `formMessage`. The
    * core clears it when a submit starts and on `reset()`, so an old one can
@@ -695,7 +702,7 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
   const _invalidCount = signal(0)
   // Bumped when the registered field SET changes — see FORM_INTERNALS.
   const _fieldsVersion = signal(0)
-  const internals: FormInternals = { fields: _fieldsVersion, focus: focusOnError }
+  const internals: FormInternals = { fields: _fieldsVersion, focus: focusOnError, isOnPage: (field) => isOnPage(field) }
   const _dirtyCount = signal(0)
 
   // Per-field fine-grained signal allocation at form SETUP (useForm runs
@@ -1187,7 +1194,7 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
               const first = schemaErrors[orphans[0]!]
               // A rule about the whole form ("Passwords must match") is a text
               // for the visitor, like one from the server: `formMessage` shows it.
-              if (schemaErrors['']) (internals.error ??= signal<FieldError>(undefined)).set(schemaErrors[''])
+              if (schemaErrors['']) sayOnForm(schemaErrors[''])
               submitError.set(
                 new Error(
                   `[Pyreon] Schema validation failed for key(s) matching no field: ${orphans.join(', ')}${
@@ -1292,6 +1299,39 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
   // runs, or after it, and must not speak for it.
   let submits = 0
 
+  /** The form's message, created on first use (`formMessage` reads it). */
+  const sayOnForm = (text: FieldError) => (internals.error ??= signal<FieldError>(undefined)).set(text)
+
+  /** A field is on the page when something was bound to it (`register()`, `errorProps()`, `labelProps()`) or took its `error`. */
+  const isOnPage = (name: string): boolean =>
+    _fieldIds.has(name) || ((fields[name] as FieldStateImpl<unknown> | undefined)?._errorTaken ?? false)
+
+  /**
+   * An error on a field that is not on the page refuses the submit without a word: the user pressed the button, and
+   * nothing happens. So the form has it, like one for a key without a field: `error` for what the schema says (its text
+   * is for the developer, `formMessage` has one for the visitor), the form's message for what the server says.
+   * A form that binds none of its fields shows them in a way of its own, and nobody can tell which.
+   */
+  const sayUnseen = (server: boolean): void => {
+    const names = fieldEntries.map(([name]) => name)
+    const unseen = names.filter((name) => isRealError(fields[name][ERR].peek()) && !isOnPage(name))
+    const [name] = unseen
+    if (name === undefined || !names.some(isOnPage)) return
+    const text = fields[name][ERR].peek()
+    if (server) {
+      if (!internals.error?.peek()) sayOnForm(text)
+    } else if (submitError.peek() === undefined) {
+      submitError.set(new Error(`[Pyreon] Validation failed for field(s) that are not on the page: ${unseen.join(', ')} — ${text}`))
+    }
+    if (process.env.NODE_ENV !== 'production') {
+      console.warn(
+        `[Pyreon] A submit was refused because of field(s) that are not on the page: ${unseen.join(', ')} — ${text}. ` +
+          `Show formMessage(form, …) of @pyreon/form/issues, so the user gets an answer. To put the field on the page, ` +
+          `bind it with form.register("${name}") or form.errorProps("${name}").`,
+      )
+    }
+  }
+
   const runSubmit = async (): Promise<{ threw: boolean; error?: unknown }> => {
     const startedAt = resets
     const submit = ++submits
@@ -1311,6 +1351,7 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
     const valid = await validate()
     if (startedAt !== resets) return { threw: false }
     if (!valid) {
+      sayUnseen(false)
       // Accessible error recovery — move focus to the first errored field
       // (unless opted out). react-hook-form's `shouldFocusError` default.
       if (focusOnError) focusFirstError()
@@ -1345,7 +1386,10 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
 
       return { threw: true, error: err }
     } finally {
-      if (startedAt === resets) isSubmitting.set(false)
+      if (startedAt === resets) {
+        sayUnseen(true)
+        isSubmitting.set(false)
+      }
     }
   }
 

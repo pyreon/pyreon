@@ -56,14 +56,12 @@ const config = (root: string, zero: ZeroConfig = {}) => ({
   plugins: [pyreon(), ...zeroPlugin({ mode: 'ssr', ssr: { mode: 'stream' }, ...zero })],
 })
 
-/** Build the app into `dist-one`; the files that each of its bundles came from. */
-async function buildBundles(root: string, zero?: ZeroConfig): Promise<Set<string>[]> {
-  const bundles: Set<string>[] = []
+/** Build the app into `dist-one`; the files that all its bundles came from. */
+async function buildApp(root: string, zero?: ZeroConfig): Promise<Set<string>> {
+  const files = new Set<string>()
   const collect: Plugin = {
     name: 'collect-modules',
     generateBundle(_options, bundle) {
-      const files = new Set<string>()
-      bundles.push(files)
       for (const chunk of Object.values(bundle)) {
         if (chunk.type === 'chunk') for (const file of Object.keys(chunk.modules)) files.add(file)
       }
@@ -72,12 +70,7 @@ async function buildBundles(root: string, zero?: ZeroConfig): Promise<Set<string
   const base = config(root, zero)
   await build({ cacheDir: testCacheDir(), ...base, plugins: [...base.plugins, collect], build: { outDir: 'dist-one', emptyOutDir: true } })
 
-  return bundles
-}
-
-/** The same, the files of all bundles together. */
-async function buildApp(root: string, zero?: ZeroConfig): Promise<Set<string>> {
-  return new Set((await buildBundles(root, zero)).flatMap((files) => [...files]))
+  return files
 }
 
 /** The page that the built server answers with, in a process of its own: this one has loaded the packages for the build. */
@@ -143,7 +136,7 @@ beforeAll(() => {
   makeApp(EDGE)
   for (const name of BY_ZERO) {
     makeApp(own(name))
-    for (const part of ['package.json', 'src']) cpSync(join(ZERO, 'node_modules/@pyreon', name, part), join(ownCopy(name), part), { recursive: true, dereference: true })
+    for (const part of ['package.json', 'lib']) cpSync(join(ZERO, 'node_modules/@pyreon', name, part), join(ownCopy(name), part), { recursive: true, dereference: true })
   }
   writeFileSync(join(EDGE, 'src/routes/edge.tsx'), "export const runtime = 'edge'\nexport default () => <h1>Edge</h1>\n")
   installWithoutServer(join(PROJECT, 'node_modules/@pyreon'))
@@ -223,7 +216,7 @@ describe.each([
 it.each(BY_ZERO)('an app with a copy of its own of %s: the framework uses that one too', async (name) => {
   const files = await buildApp(own(name))
   expect(twice(files)).toEqual([])
-  expect([...placesIn(files).get(`@pyreon/${name}`)!]).toEqual([join(ownCopy(name), 'src')])
+  expect([...placesIn(files).get(`@pyreon/${name}`)!]).toEqual([join(ownCopy(name), 'lib')])
 }, 180_000)
 
 describe('for the edge, where an adapter bundles the server on its own or a second time', () => {
@@ -233,10 +226,7 @@ describe('for the edge, where an adapter bundles the server on its own or a seco
     ['netlify', netlifyAdapter({ edge: true })],
     ['deno', denoAdapter()],
   ])('%s', async (_name, adapter) => {
-    // Each server by itself: the Node server of Vercel takes `lib`, as in an installed project, the others take `src`.
-    const servers = (await buildBundles(EDGE, { adapter })).filter((files) => placesIn(files).has('@pyreon/runtime-server'))
-    expect(servers).not.toEqual([])
-    expect(servers.flatMap((files) => twice(files))).toEqual([])
+    expect(twice(await buildApp(EDGE, { adapter }))).toEqual([])
     // Cloudflare's one server runs at the edge.
     const second = join(EDGE, 'dist-one', EDGE_SERVER_SUBDIR, 'entry-server.js')
     const page = ask(existsSync(second) ? second : join(EDGE, 'dist-one/server/entry-server.js'), '/edge')

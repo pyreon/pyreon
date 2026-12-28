@@ -25,7 +25,9 @@
  *     holders `own.children`, prop-derived consts — `readsFromProps` /
  *     `referencesPropDerived`, checked on the type-UNWRAPPED expression)
  *     → wrapped as `() => expr` (the same shape signal-call children
- *     already arrive in). Structural children consumers are protected by
+ *     already arrive in), inside `_child(…)` when it is the only child, so a
+ *     function keeps the arguments it is called with (see
+ *     `component-child-function.test.ts`). Structural children consumers are protected by
  *     the ecosystem convention instead: `mountChild` handles function
  *     children, libraries own `resolveChildren` (kinetic since #731), and
  *     `pyreon/no-iterate-children-without-resolve` enforces it at lint.
@@ -65,7 +67,7 @@ describe('JSX transform — component child: stable-reference contract (#2348)',
     expect(out, 'attr forwards the prop live').toContain('label={_pp(props, "title")}')
     // (plain toContain — the attr's own `=>` defeats a `<Heading[^>]*>` regex)
     expect(out, 'child gets the accessor (was bare/frozen pre-#2348)').toContain(
-      '>{() => props.title}</Heading>',
+      '>{_child(() => props.title)}</Heading>',
     )
   })
 
@@ -81,7 +83,7 @@ describe('JSX transform — component child: stable-reference contract (#2348)',
     `
     const out = t(src)
     expect(out, 'prop-derived child must be wrapped (inlined + accessor)').toMatch(
-      /<Inner>\s*\{\(\) => \(?childHolder\.children\)?\}\s*<\/Inner>/,
+      /<Inner>\s*\{_child\(\(\) => \(?childHolder\.children\)?\)\}\s*<\/Inner>/,
     )
   })
 
@@ -94,7 +96,7 @@ describe('JSX transform — component child: stable-reference contract (#2348)',
     `
     const out = t(src)
     expect(out, 'props-backed member chain must be wrapped').toMatch(
-      /<Inner>\s*\{\(\) => obj\.deep\.x\}\s*<\/Inner>/,
+      /<Inner>\s*\{_child\(\(\) => obj\.deep\.x\)\}\s*<\/Inner>/,
     )
   })
 
@@ -111,7 +113,7 @@ describe('JSX transform — component child: stable-reference contract (#2348)',
     `
     const out = t(src)
     expect(out, 'cast must not hide the props-backed classification').toMatch(
-      /<Inner>\s*\{\(\) => \(?childHolder\.children\)?\}\s*<\/Inner>/,
+      /<Inner>\s*\{_child\(\(\) => \(?childHolder\.children\)?\)\}\s*<\/Inner>/,
     )
   })
 
@@ -123,7 +125,7 @@ describe('JSX transform — component child: stable-reference contract (#2348)',
       }
     `
     const out = t(src)
-    expect(out).toMatch(/<Inner>\s*\{\(\) => own\.children\}\s*<\/Inner>/)
+    expect(out).toMatch(/<Inner>\s*\{_child\(\(\) => own\.children\)\}\s*<\/Inner>/)
   })
 
   test('CONTRACT (#2348) — kinetic Stagger reproducer wraps live (resolveChildren handles it)', () => {
@@ -141,7 +143,7 @@ describe('JSX transform — component child: stable-reference contract (#2348)',
     `
     const out = t(src)
     expect(out).toMatch(
-      /<StaggerRenderer[^>]*>\s*\{\(\) => \(?childHolder\.children\)?\}\s*<\/StaggerRenderer>/,
+      /<StaggerRenderer[^>]*>\s*\{_child\(\(\) => \(?childHolder\.children\)?\)\}\s*<\/StaggerRenderer>/,
     )
   })
 

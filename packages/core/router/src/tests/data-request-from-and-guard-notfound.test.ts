@@ -248,7 +248,8 @@ describe("a guard's notFound() in the browser (#5114)", () => {
       await router.isReady()
       expect(router._initialGate()).toBe(false)
       expect(chain(router)).toEqual([routes[0]!.component, RootNf])
-      expect(loaders).toEqual([])
+      // As on a click: the layout of the page loads, nothing of the refused route does.
+      expect(loaders).toEqual(['root'])
       noDocumentLoad()
     })
   })
