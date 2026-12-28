@@ -14,4 +14,4 @@ A template with no place for the page or for the head tags is an error that name
 
 Several zero dev servers in one process each read the `index.html` of their own project.
 
-Upgrade: manual, only for a template that differs from the default. An app whose `index.html` has neither `<!--pyreon-app-->` nor an element with `id="app"` adds `<div id="app"><!--pyreon-app--></div>`. A comment inside the `<html>` or `<body>` tag moves behind the tag; the attributes come from `useHead({ htmlAttrs, bodyAttrs })`. Without `<!--pyreon-app-->`, a loading text inside `#app` is replaced on every page that is not `mode: 'spa'`, also on a route with `renderMode = 'spa'`.
+Upgrade: manual — only for a template that differs from the default: an app whose `index.html` has neither `<!--pyreon-app-->` nor an element with `id="app"` adds `<div id="app"><!--pyreon-app--></div>`. A comment inside the `<html>` or `<body>` tag moves behind the tag; the attributes come from `useHead({ htmlAttrs, bodyAttrs })`. Without `<!--pyreon-app-->`, a loading text inside `#app` is replaced on every page that is not `mode: 'spa'`, also on a route with `renderMode = 'spa'`.
