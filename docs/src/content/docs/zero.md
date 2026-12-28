@@ -553,7 +553,7 @@ Since 0.62 a built page links what its layouts and the page itself import, with 
 - **Layouts.** The layouts, the error pages and the not-found page load with the list of routes, so their styles are one file, on every page.
 - **On demand.** A stylesheet that only an island or a `lazy()` component imports comes with the script of that component.
 - **Hints.** `ssg: { earlyHints: true }` names the stylesheets of a page as well.
-- **Your own server entry.** `createServer` links the stylesheets. A `src/entry-server.ts` that answers without it gives `clientStyles` to its own `createHandler`; when every page is islands-only, the build stops without `createServer`.
+- **Your own server entry.** `createServer` links the stylesheets. A `src/entry-server.ts` that answers without it gives [`clientStyles`](/docs/server#stylesheets-of-the-built-client) to its own `createHandler`. When every page is islands-only, no script brings the stylesheets either, and the build says so.
 
 A page with `renderMode = 'spa'` links the stylesheet of the client entry, and gets its own with its script. In dev all stylesheets come with the scripts.
 
@@ -1964,7 +1964,7 @@ registerServiceWorker({
 ```
 
 - **Manifest** — `manifest.webmanifest` is emitted (defaults: `start_url`/`scope` = the app `base`, `display: 'standalone'`) and linked, with `theme-color`, into every page.
-- **Precache** — `sw.js` is generated **after** the output is final and before the deploy adapter stages it, listing exactly what shipped: every content-hashed file under `<base><assetsDir>/` (minus source maps and route OG images) plus, under `mode: 'ssg'`, every prerendered page. In an app whose every page is islands-only, the stylesheets, images and fonts of its pages are not on the list: the browser keeps them when it visits the page (next point). Any change to the listed files changes the worker bytes, which is what triggers an update.
+- **Precache** — `sw.js` is generated **after** the output is final and before the deploy adapter stages it, listing exactly what shipped: every content-hashed file under `<base><assetsDir>/` (minus source maps and route OG images) plus, under `mode: 'ssg'`, every prerendered page. In an app whose every page is islands-only, the list has the stylesheets of the prerendered pages, and no other files of single pages: the browser keeps those when it visits the page (next point). Any change to the listed files changes the worker bytes, which is what triggers an update.
 - **Runtime strategy** — navigations are **network-first** (fresh HTML online; an explicitly public last-seen page or a precached SSG page offline); same-origin requests under the hashed-asset prefix are **cache-first**; everything else is left to the browser.
 - **Private pages** — navigation responses are retained only with `Cache-Control: public`, no `private`/`no-store`/`no-cache`, and no user-dependent `Vary`. Session and preview responses stay online-only. Updating the worker deletes the older runtime cache that did not enforce this policy.
 - **Updates** — safe by default: a new worker **waits** until the old version's tabs close, so a running page never has its asset set swapped underneath it. `onUpdate(activate)` lets you ask the user; `activate()` activates the waiting worker and reloads once it takes control. `pwa.skipWaiting: true` opts into immediate activation.

@@ -9,6 +9,7 @@ import { basename, dirname, join, relative, resolve } from 'node:path'
 import type { ClientStyles } from '@pyreon/server'
 import type { Plugin, Rolldown } from 'vite'
 import { type FileAddress, type ViteManifest, clientStyles, computeClientStyles, staticFiles } from './client-files'
+import { CREATE_SERVER_ONLY, consoleWarn } from './config-code'
 import { everyPageIslandsOnly, scanRouteFilesWithExports, toPosixPath } from './fs-router'
 import { ShownModules } from './shown-modules'
 import { SYNTHETIC_ENTRY_NAME, mkdirOnce, writeFileAtomic } from './ssr-build-shared'
@@ -139,21 +140,24 @@ export function pageFilesPlugin(client: BuiltClient, routeFiles: readonly string
 
 const STYLESHEET = /\.(?:css|less|sass|scss|styl|stylus|pcss|postcss|sss)(?:$|\?)/
 
-/** Puts the names in the place of the token. */
+/** Puts the names in the place of the token. Only a server entry of the app that answers in a way of its own has none. */
 function nameStylesheets(bundle: Rolldown.OutputBundle, styles: string): void {
-  let found = false
-  for (const chunk of Object.values(bundle)) {
-    if (chunk.type !== 'chunk' || !chunk.code.includes(TOKEN)) continue
-    found = true
-    chunk.code = chunk.code.replaceAll(WRITTEN_TOKEN, () => styles)
-    if (chunk.code.includes(TOKEN)) throw new Error(notNamed(`The bundler wrote it in ${chunk.fileName} in a form that zero does not know: a plugin that changes the server's code is the likely cause.`))
+  const chunks = Object.values(bundle).filter((output) => output.type === 'chunk')
+  const holders = chunks.filter((chunk) => chunk.code.includes(TOKEN))
+  for (const chunk of holders) chunk.code = chunk.code.replaceAll(WRITTEN_TOKEN, () => styles)
+  if (holders.length > 0 ? holders.every((chunk) => !chunk.code.includes(TOKEN)) : styles === 'undefined') return
+  const isGenerated = chunks.some((chunk) => chunk.isEntry && SYNTHETIC_ENTRY_NAME.test(chunk.facadeModuleId ?? ''))
+  if (holders.length > 0 || isGenerated || chunks.some((chunk) => chunk.code.includes(CREATE_SERVER_ONLY))) {
+    throw new Error(
+      '[Pyreon] The server build has no place for the list of the stylesheets of the pages, so the pages would be without styles. '
+        + 'A plugin that changes the code of the server is the likely cause: leave `__ZERO_CLIENT_STYLES__` and its value as they are.',
+    )
   }
-  if (!found && styles !== 'undefined') {
-    throw new Error(notNamed('The server does not ask for it: let `createServer` from `@pyreon/zero/server` answer the requests in `src/entry-server.ts`.'))
-  }
+  consoleWarn(
+    '[Pyreon] The pages do not link their stylesheets: every page is islands-only, so no script brings them, and the server entry of the app does not use `createServer`, which links them. '
+      + "Add it to src/entry-server.ts: `export default createServer({ routes, routeMiddleware, apiRoutes })` from '@pyreon/zero/server' (https://pyreon.dev/docs/ssr).",
+  )
 }
-
-const notNamed = (why: string): string => `[Pyreon] The server build has no list of the stylesheets of the pages, so the pages would be without styles. ${why}`
 
 /** The file as the bundler names it, which follows symbolic links. */
 function realFile(file: string): string {

@@ -49,8 +49,8 @@ export const SERVER_ROUTE_EXPORTS: ReadonlySet<string> = new Set(
   ROUTE_EXPORT_NAMES.filter((name) => ROUTE_EXPORTS[name] === 'server'),
 )
 
-/** Whose values are in the HTML of a page, besides what its component renders. */
-const SHOWN: ReadonlySet<RouteExportName> = new Set(['error', 'meta'])
+/** Whose values are in the HTML of a page, besides what its component renders. The component shows what a loader returns. */
+const SHOWN: ReadonlySet<RouteExportName> = new Set(['error', 'loader', 'meta'])
 
 /** The exports that run or are read around a page, and are not what it shows. */
 export const UNSHOWN_ROUTE_EXPORTS: ReadonlySet<string> = new Set(ROUTE_EXPORT_NAMES.filter((name) => !SHOWN.has(name)))
