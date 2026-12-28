@@ -358,13 +358,13 @@ export interface GeoToSvgOptions {
 }
 
 /** The overlay layers of a `geoToSvg` call, in the live host's order: heat, paths, pies, points. */
-function geoOverlayCmds(layout: GeoLayout, o: GeoToSvgOptions): DrawCmd[] {
+function geoOverlayCmds(layout: GeoLayout, o: GeoToSvgOptions, measure: MeasureText): DrawCmd[] {
   return [
     ...renderGeoHeat(layout, o.heat ?? [], geoHeatStops([...(o.heatStops ?? [])], [...(o.options?.stops ?? [])]), o.heatRadius ?? 20.0, 1.0),
     ...renderGeoOverlayPaths(layout, o.paths ?? [], o.overlayOptions),
     ...renderGeoFlows(layout, o.flows ?? [], o.flowOptions),
     ...renderGeoPies(layout, o.pies ?? [], 1.0),
-    ...renderGeoOverlayPoints(layout, o.points ?? [], o.overlayOptions),
+    ...renderGeoOverlayPoints(layout, o.points ?? [], o.overlayOptions, measure),
     ...(o.sizeLegend === undefined || o.sizeLegend === false ? [] : renderGeoSizeLegend(o.points ?? [], { x: 0.0, y: 0.0, w: o.width ?? 640.0, h: o.height ?? 400.0 }, { radius: o.overlayOptions?.radius, color: o.overlayOptions?.color, ...(o.sizeLegend === true ? {} : o.sizeLegend) })),
   ]
 }
@@ -376,7 +376,7 @@ export function geoToSvg(o: GeoToSvgOptions): string {
   const layout = layoutGeo(o.geo, { x: 0.0, y: 0.0, w: width, h: height }, o.options)
   const m = o.measure ?? measureApprox()
   const aligned = alignGeoValues(layout.regions.map((r) => r.name), o.values)
-  const cmds = [...renderGeoBelow(layout, o.options), ...renderGeoAligned(layout, aligned, o.options, m), ...geoOverlayCmds(layout, o)]
+  const cmds = [...renderGeoBelow(layout, o.options), ...renderGeoAligned(layout, aligned, o.options, m), ...geoOverlayCmds(layout, o, m)]
   const dom = geoDomainAligned(aligned)
   const filled = aligned.filter((v) => Number.isFinite(v)).length
   const overlays = (o.points?.length ?? 0) + (o.paths?.length ?? 0)

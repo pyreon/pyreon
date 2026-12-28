@@ -9,6 +9,7 @@
 
 import type { Double, DrawCmd, MeasureText, Pt, Rect } from './types'
 import { DEFAULT_PALETTE, paletteAt } from './palette'
+import { nameOffset } from './frame'
 import { approxTextWidth } from './treemap'
 
 const GRAPH_TAU = Math.PI * 2.0
@@ -321,12 +322,8 @@ export function renderGraph(layout: GraphLayout, box: Rect, options?: GraphOptio
   for (const nd of layout.nodes) {
     out.push({ kind: 'circle', center: graphAt(nd, cx, cy, progress), radius: nd.radius, fill: nd.color })
     if (!showLabels || progress < 1.0) continue
-    const offset = nd.radius + 3.0
-    const roomRight = box.x + box.w - nd.at.x - offset
-    const roomLeft = nd.at.x - offset - box.x
-    // A name that fits on neither side goes to the side with more room.
-    const onLeft = m(nd.name, fontSize) > roomRight && roomLeft > roomRight
-    out.push({ kind: 'text', text: nd.name, at: { x: onLeft ? nd.at.x - offset : nd.at.x + offset, y: nd.at.y }, fill: labelColor, size: fontSize, align: onLeft ? 'end' : 'start', baseline: 'middle' })
+    const dx = nameOffset(m(nd.name, fontSize), nd.at.x, nd.radius + 3.0, box)
+    out.push({ kind: 'text', text: nd.name, at: { x: nd.at.x + dx, y: nd.at.y }, fill: labelColor, size: fontSize, align: dx < 0.0 ? 'end' : 'start', baseline: 'middle' })
   }
 
   return out

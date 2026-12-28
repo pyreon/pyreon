@@ -140,6 +140,14 @@ export function c_graph_names(): string {
   return renderGraph(layoutGraph(nodes, [], box, options), box, options).filter((c) => c.kind === 'text').map((c) => nameText(c)).join(',')
 }
 
+/** The names of points on a map of 20 by 10 degrees, 200 px wide: room on the right, room only on the left, and a point that was moved out of the map. */
+export function c_map_names(): string {
+  const land: GeoShape = { name: 'land', rings: [[{ x: 0.0, y: 0.0 }, { x: 20.0, y: 0.0 }, { x: 20.0, y: 10.0 }, { x: 0.0, y: 10.0 }, { x: 0.0, y: 0.0 }]] }
+  const points: GeoOverlayPoint[] = [{ name: 'Port', lon: 2.0, lat: 5.0 }, { name: 'Port of the north', lon: 14.0, lat: 5.0 }, { name: 'Port of the east', lon: 20.0, lat: 5.0 }]
+  const layout = layoutGeoShapes([land], { x: 10.0, y: 20.0, w: 200.0, h: 100.0 }, { padding: 0.0, panX: 20.0 })
+  return renderGeoOverlayPoints(layout, points, { showLabels: true }).filter((c) => c.kind === 'text').map((c) => nameText(c)).join(',')
+}
+
 export function c_heat_grid(): string {
   const g = buildHeatGrid(['a', 'b'], ['x', 'y', 'z'], [0.0, 1.0, 1.0], [0.0, 2.0, 1.0], [1.0, 5.0, 3.0])
   return String(g.cells.length) + '|' + r3(g.min) + ':' + r3(g.max)

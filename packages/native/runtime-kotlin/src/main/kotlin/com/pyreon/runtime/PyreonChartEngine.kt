@@ -246,7 +246,7 @@ data class GeoValue(var region: String, var value: Double)
 
 data class GeoTransform(var minX: Double, var maxY: Double, var scale: Double, var ox: Double, var oy: Double, var projection: GeoProjection, var params: GeoProjectionParams)
 
-data class GeoLayout(var regions: List<GeoRegion>, var transform: GeoTransform)
+data class GeoLayout(var regions: List<GeoRegion>, var transform: GeoTransform, var box: PyreonChartRect)
 
 data class GeoOptions(var projection: GeoProjection? = null, var padding: Double? = null, var centerLon: Double? = null, var centerLat: Double? = null, var parallel1: Double? = null, var parallel2: Double? = null, var sphere: Boolean? = null, var sphereColor: String? = null, var graticule: Double? = null, var graticuleColor: String? = null, var nameProperty: String? = null, var idProperty: String? = null, var stops: List<String>? = null, var domain: Domain? = null, var emptyColor: String? = null, var hatchColor: String? = null, var borderColor: String? = null, var borderWidth: Double? = null, var showLabels: Boolean? = null, var fontSize: Double? = null, var labelColor: String? = null, var progress: Double? = null, var zoom: Double? = null, var panX: Double? = null, var panY: Double? = null, var hover: Long? = null, var selected: List<Long>? = null, var emphasisColor: String? = null, var selectColor: String? = null, var inRange: Domain? = null, var outBands: List<Double>? = null, var outColor: String? = null)
 
@@ -559,6 +559,11 @@ fun frameView(spec: FrameSpec, width: Double, height: Double): PyreonChartRect {
     val w = if (hasW) w0 else Math.max(0.0, width - x - right)
     val h = if (hasH) h0 else Math.max(0.0, height - y - bottom)
     return PyreonChartRect(x = x, y = y, w = Math.max(0.0, w), h = Math.max(0.0, h))
+  }
+
+fun nameOffset(width: Double, x: Double, offset: Double, box: PyreonChartRect): Double {
+    val right = box.x + box.w - x
+    return if (right >= 0.0 && width + offset > right && x - box.x > right) -offset else offset
   }
 
 fun rotated(center: PyreonChartPt, x: Double, y: Double, cosA: Double, sinA: Double): PyreonChartPt = PyreonChartPt(x = center.x + x * cosA - y * sinA, y = center.y + x * sinA + y * cosA)
@@ -1210,6 +1215,8 @@ fun barThickness(slot: Double, k: Double, gap: Double, barWidth: Double? = null)
     val w = (barWidth ?: 0.0)
     return if (w > 0.0 && w < natural) w else natural
   }
+
+fun clamp01(v: Double): Double = if (v < 0.0) 0.0 else if (v > 1.0) 1.0 else v
 
 fun barBand(spec: ChartSpec): Double {
     val xs = (spec.xValues ?: listOf())
@@ -7658,11 +7665,8 @@ fun renderGraph(layout: GraphLayout, box: PyreonChartRect, options: GraphOptions
       if (!showLabels || progress < 1.0) {
         continue
       }
-      val offset = nd.radius + 3.0
-      val roomRight = box.x + box.w - nd.at.x - offset
-      val roomLeft = nd.at.x - offset - box.x
-      val onLeft = m(nd.name, fontSize) > roomRight && roomLeft > roomRight
-      out.add(PyreonDrawCmd(kind = "text", fill = labelColor, text = nd.name, at = PyreonChartPt(x = if (onLeft) nd.at.x - offset else nd.at.x + offset, y = nd.at.y), size = fontSize, align = if (onLeft) "end" else "start", baseline = "middle"))
+      val dx = nameOffset(m(nd.name, fontSize), nd.at.x, nd.radius + 3.0, box)
+      out.add(PyreonDrawCmd(kind = "text", fill = labelColor, text = nd.name, at = PyreonChartPt(x = nd.at.x + dx, y = nd.at.y), size = fontSize, align = if (dx < 0.0) "end" else "start", baseline = "middle"))
     }
     return out
   }
@@ -8120,7 +8124,7 @@ fun layoutGeoShapes(shapes: List<GeoShape>, box: PyreonChartRect, options: GeoOp
       val fills = rings.mapIndexed({ pyreonIdx, ring -> val ri = pyreonIdx.toLong(); bridgeHoles(ring, holes.filterIndexed({ pyreonIdx, _h -> val k = pyreonIdx.toLong(); k < host.length && host[(k).toInt()] == ri })) })
       return@map GeoRegion(name = r.name, label = (r.label ?: r.name), rings = rings, holes = holes, fills = fills, holeHost = host, centroid = centroid, bbox = bbox)
     })
-    return GeoLayout(regions = regions, transform = GeoTransform(minX = minX, maxY = maxY, scale = scale, ox = ox, oy = oy, projection = projection, params = geoOptionParams(projection, options)))
+    return GeoLayout(regions = regions, transform = GeoTransform(minX = minX, maxY = maxY, scale = scale, ox = ox, oy = oy, projection = projection, params = geoOptionParams(projection, options)), box = box)
   }
 
 fun geoRoamZoom(view: GeoView, factor: Double, px: Double, py: Double, box: PyreonChartRect, minZoom: Double, maxZoom: Double): GeoView {
@@ -8175,8 +8179,7 @@ fun renderGeoAligned(layout: GeoLayout, aligned: List<Double>, options: GeoOptio
     val lo = dom.min
     val hi = dom.max
     val span = hi - lo
-    val rawP = (options?.progress ?: 1.0)
-    val progress = if (rawP < 0.0) 0.0 else if (rawP > 1.0) 1.0 else rawP
+    val progress = clamp01((options?.progress ?: 1.0))
     val fontSize = (options?.fontSize ?: 10.0)
     val labelColor = (options?.labelColor ?: "#1e293b")
     val m = (measure ?: ::approxTextWidth)
@@ -8192,7 +8195,7 @@ fun renderGeoAligned(layout: GeoLayout, aligned: List<Double>, options: GeoOptio
       val has = isFiniteNumber(v) && progress > 0.0
       val t = if (!has) 0.0 else if (span <= 0.0) 1.0 else ((v - lo) / span) * progress
       val hatched = !has && anyValue && ((options?.hatchColor ?: "")) != ""
-      val fill = if (!has) emptyColor else if (visualOutside(v, options?.inRange, options?.outBands)) (options?.outColor ?: "#cccccc") else rampColor(stops, if (t < 0.0) 0.0 else if (t > 1.0) 1.0 else t)
+      val fill = if (!has) emptyColor else if (visualOutside(v, options?.inRange, options?.outBands)) (options?.outColor ?: "#cccccc") else rampColor(stops, clamp01(t))
       val hatch: PyreonChartPattern? = if (hatched) PyreonChartPattern(kind = "diagonal", color = (options?.hatchColor ?: "#64748b"), spacing = 5.0, width = 1.0) else null
       for (ring in r.fills) {
         out.add(PyreonDrawCmd(kind = "polygon", fill = fill, pattern = hatch, points = ring))
@@ -8717,8 +8720,7 @@ fun greatCircleDegrees(a: GeoCoordinate, b: GeoCoordinate): Double {
 
 fun renderGeoFlows(layout: GeoLayout, flows: List<GeoFlow>, options: GeoFlowOptions? = null): List<PyreonDrawCmd> {
     val out: MutableList<PyreonDrawCmd> = mutableListOf()
-    val rawP = (options?.progress ?: 1.0)
-    val progress = if (rawP < 0.0) 0.0 else if (rawP > 1.0) 1.0 else rawP
+    val progress = clamp01((options?.progress ?: 1.0))
     if (progress <= 0.0) {
       return out
     }
@@ -8934,14 +8936,14 @@ fun geoOverlayPointRadii(points: List<GeoOverlayPoint>, base: Double): List<Doub
     return out
   }
 
-fun renderGeoOverlayPoints(layout: GeoLayout, points: List<GeoOverlayPoint>, options: GeoOverlayOptions? = null): List<PyreonDrawCmd> {
+fun renderGeoOverlayPoints(layout: GeoLayout, points: List<GeoOverlayPoint>, options: GeoOverlayOptions? = null, measure: ((String, Double) -> Double)? = null): List<PyreonDrawCmd> {
     val out: MutableList<PyreonDrawCmd> = mutableListOf()
     val base = (options?.radius ?: 5.0)
     val color = (options?.color ?: "#b42318")
-    val rawP = (options?.progress ?: 1.0)
-    val progress = if (rawP < 0.0) 0.0 else if (rawP > 1.0) 1.0 else rawP
+    val progress = clamp01((options?.progress ?: 1.0))
     val fontSize = (options?.fontSize ?: 10.0)
     val labelColor = (options?.labelColor ?: "#1e293b")
+    val m = (measure ?: ::approxTextWidth)
     val radii = geoOverlayPointRadii(points, base)
     for (i in 0L until points.length) {
       val p = points[(i).toInt()]
@@ -8954,7 +8956,8 @@ fun renderGeoOverlayPoints(layout: GeoLayout, points: List<GeoOverlayPoint>, opt
       }
       out.add(PyreonDrawCmd(kind = "circle", fill = fill, center = at, radius = r))
       if (options?.showLabels == true && progress >= 1.0 && p.name != null) {
-        out.add(PyreonDrawCmd(kind = "text", fill = labelColor, text = p.name, at = PyreonChartPt(x = at.x + r + 3.0, y = at.y), size = fontSize, align = "start", baseline = "middle"))
+        val dx = nameOffset(m((p.name ?: ""), fontSize), at.x, r + 3.0, layout.box)
+        out.add(PyreonDrawCmd(kind = "text", fill = labelColor, text = p.name, at = PyreonChartPt(x = at.x + dx, y = at.y), size = fontSize, align = if (dx < 0.0) "end" else "start", baseline = "middle"))
       }
     }
     return out
@@ -8963,8 +8966,7 @@ fun renderGeoOverlayPoints(layout: GeoLayout, points: List<GeoOverlayPoint>, opt
 fun renderGeoOverlayPaths(layout: GeoLayout, paths: List<GeoOverlayPath>, options: GeoOverlayOptions? = null): List<PyreonDrawCmd> {
     val out: MutableList<PyreonDrawCmd> = mutableListOf()
     val color = (options?.color ?: "#b42318")
-    val rawP = (options?.progress ?: 1.0)
-    val progress = if (rawP < 0.0) 0.0 else if (rawP > 1.0) 1.0 else rawP
+    val progress = clamp01((options?.progress ?: 1.0))
     for (path in paths) {
       val pts = path.coords.map({ c -> geoProject(layout.transform, c.lon, c.lat) })
       if (pts.length < 2L || progress <= 0.0) {
@@ -9019,7 +9021,7 @@ fun renderGeoHeat(layout: GeoLayout, points: List<GeoHeatPoint>, stops: List<Str
       seen = pyreonAdd(seen, 1L)
     }
     val span = hi - lo
-    val alpha = if (progress < 0.0) 0.0 else if (progress > 1.0) 1.0 else progress
+    val alpha = clamp01(progress)
     val ramp = if (stops.length > 0L) stops else listOf("#3b82f6", "#facc15", "#ef4444")
     for (p in points) {
       val at = geoProject(layout.transform, p.lon, p.lat)
@@ -9039,7 +9041,7 @@ fun geoHeatStops(stops: List<String>, fallback: List<String>?): List<String> {
 
 fun renderGeoPies(layout: GeoLayout, pies: List<GeoPie>, progress: Double): List<PyreonDrawCmd> {
     val out: MutableList<PyreonDrawCmd> = mutableListOf()
-    val t = if (progress < 0.0) 0.0 else if (progress > 1.0) 1.0 else progress
+    val t = clamp01(progress)
     for (pie in pies) {
       val at = geoProject(layout.transform, pie.lon, pie.lat)
       val inner = pie.radius * (if (pie.innerRadius < 0.0) 0.0 else if (pie.innerRadius > 0.95) 0.95 else pie.innerRadius)
@@ -9058,7 +9060,7 @@ fun renderGeoTrails(layout: GeoLayout, paths: List<GeoOverlayPath>, trail: GeoTr
     val period = if (trail.period > 0.0) trail.period else 4.0
     val cycles = time / period
     val phase = cycles - Math.floor(cycles)
-    val share = if (trail.trailLength < 0.0) 0.0 else if (trail.trailLength > 1.0) 1.0 else trail.trailLength
+    val share = clamp01(trail.trailLength)
     for (path in paths) {
       val pts = path.coords.map({ c -> geoProject(layout.transform, c.lon, c.lat) })
       if (pts.length < 2L) {
