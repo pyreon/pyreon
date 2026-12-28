@@ -372,7 +372,7 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
           ? computeClientStartPreload(clientManifest, builtTemplate, address)
           : undefined
       const styles = await serverPageStyles(
-        { root, outDir: distDir, manifest: clientManifest, address, nonce: thisBuild.html?.cspNonce },
+        { root, outDir: distDir, manifest: clientManifest, graph: this, address, nonce: thisBuild.html?.cspNonce },
         config,
         mode,
       )

@@ -34,6 +34,8 @@ interface IdScope {
   still?: boolean | undefined
   /** Server, on the page's scope (`_Page`): the browser runs only its islands (each has a scope of its own). */
   islandsOnly?: boolean
+  /** Server: takes the names of the islands that the page shows (`_Page`). */
+  shown?: Set<string> | undefined
 }
 
 const IdScopeContext = /* @__PURE__ */ createContext<IdScope | undefined>(undefined)
@@ -76,9 +78,10 @@ export function _requestIdFrame(): Map<symbol, unknown> {
   return new Map<symbol, unknown>([[IdScopeContext.id, { prefix: 'pyreon-', n: 0, islands: 0 } satisfies IdScope]])
 }
 
-/** The id namespace for the next island under the current scope (`pyreon-i1-`, `pyreon-i2-`, …). */
-export function _nextIslandIdPrefix(): string {
+/** Server: the island `name` is shown here. Gives its id namespace under the current scope (`pyreon-i1-`, `pyreon-i2-`, …). */
+export function _nextIslandIdPrefix(name: string): string {
   const scope = currentScope()
+  scope.shown?.add(name)
   return `${scope.prefix}i${++scope.islands}-`
 }
 
@@ -92,7 +95,7 @@ export const _IslandIds = /* @__PURE__ */ nativeCompat(function IslandIds(props:
   still?: boolean
   children?: VNodeChild
 }): VNodeChild {
-  provide(IdScopeContext, { prefix: props.prefix, n: 0, islands: 0, still: props.still })
+  provide(IdScopeContext, { prefix: props.prefix, n: 0, islands: 0, still: props.still, shown: currentScope().shown })
   return props.children ?? null
 })
 
@@ -108,10 +111,11 @@ const PageContext = /* @__PURE__ */ createContext<boolean>(false)
  * Server: the root of the page a handler renders, around its app. Any other render of the request (an e-mail in a
  * loader, a preview in a component) is not the page, whatever it reads. The page has an id scope of its own, so
  * such a render before it does not move the page's ids. `islandsOnly`: the browser runs only the page's islands.
+ * `shown` takes the names of its islands while they render.
  */
-function Page(props: { islandsOnly: boolean; children?: VNodeChild }): VNodeChild {
+function Page(props: { islandsOnly: boolean; shown?: Set<string> | undefined; children?: VNodeChild }): VNodeChild {
   provide(PageContext, true)
-  provide(IdScopeContext, { prefix: 'pyreon-', n: 0, islands: 0, islandsOnly: props.islandsOnly })
+  provide(IdScopeContext, { prefix: 'pyreon-', n: 0, islands: 0, islandsOnly: props.islandsOnly, shown: props.shown })
   return props.children ?? null
 }
 

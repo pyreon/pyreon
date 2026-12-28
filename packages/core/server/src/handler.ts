@@ -73,7 +73,7 @@ import type { Middleware, MiddlewareContext, ServerErrorHandler } from './middle
 import { _callOnError as callOnError, _createMiddlewareFront } from './cache-front'
 import { _pageMiddleware } from './canonical-path'
 import { _canonicalBase } from './canonical-pathname'
-import { type ClientStyles, pageStylesheets, stylesheetLinks } from './client-styles'
+import { type ClientStyles, type StreamedLinks, stylesheetLinks, streamedLinks } from './client-styles'
 import { provideRequestLocals } from './locals'
 import { type NavigationAnswer, navigationAnswer, pageHeaders, pageRenderedWhole, pageStatus } from './page-status'
 import { markGatedPage } from './route-gate'
@@ -502,7 +502,7 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
             isIslandsOnlyMeta(meta),
             storedQuery === undefined ? preload : { ...preload, app: [storedQueryTag(storedQuery), preload.app].filter(Boolean).join('\n') },
             base,
-            () => stylesheetLinks(pageStylesheets(clientStyles, router), clientStyles?.nonce),
+            clientStyles,
           )
         } catch (err) {
           const info = getRedirectInfo(err)
@@ -722,15 +722,16 @@ function reportRenderFailure(onError: ServerErrorHandler | undefined, err: unkno
  * head tags, as in string mode (a page with none of them keeps the exact bytes it
  * had before). The `htmlAttrs` / `bodyAttrs` known at the shell are written into
  * its `<html>` / `<body>` tags, and the links of the page's stylesheets at the end
- * of its head (`shellDocumentAttrs`). `interleave` delivers later changes.
+ * of its head (`shellDocumentAttrs`). `interleave` delivers later changes, and
+ * the links of the islands that render later: `shown` takes their names.
  */
 function streamShellHead(
   compiled: CompiledTemplate,
-  page: { preload: string; styles: () => string },
+  page: { preload: string; links: StreamedLinks },
   nonce: string | undefined,
   nonceAttr: string,
   reportStreamError: ((err: unknown) => void) | undefined,
-): { renderShell: () => string; interleave: () => string } {
+): { renderShell: () => string; interleave: () => string; shown: Set<string> } {
   const head = createStreamHead({
     nonce,
     // Shared keys resolve in tree order, as in string mode, not in the order
@@ -743,7 +744,8 @@ function streamShellHead(
   })
   provide(HeadContext, head.context)
   const renderShell = (): string => {
-    const own = { styles: page.styles() }
+    // An error page that rendered by now has its own stylesheets.
+    const own = { styles: page.links.inHead() }
     let { p0, p1 } = shellDocumentAttrs(compiled, own)
     const tags = head.shell((htmlAttrs, bodyAttrs) => {
       const shell = shellDocumentAttrs(compiled, { ...own, htmlAttrs, bodyAttrs })
@@ -758,7 +760,7 @@ function streamShellHead(
     return p0 + [page.preload, _streamHeadStyles(nonceAttr), tags].filter(Boolean).join('\n') + p1
   }
 
-  return { renderShell, interleave: head.update }
+  return { renderShell, interleave: () => page.links.late() + head.update(), shown: page.links.shown }
 }
 
 /**
@@ -813,9 +815,7 @@ async function renderStreamResponse(
   preload: PagePreloads = { app: '', islands: '' },
   // The app's base path, for the target of a component's `redirect()`.
   base: string = '',
-  // The links of the page's stylesheets, asked for when the shell goes out: an
-  // error page that rendered by then has its own.
-  styles: () => string = () => '',
+  clientStyles?: ClientStyles,
 ): Promise<Response> {
   const loaderData = islandsOnly ? null : serializeLoaderData(router as never)
   const scripts = islandsOnly
@@ -830,7 +830,8 @@ async function renderStreamResponse(
   const shellTail = (): string => p2 + (sawIsland ? `${islandPreloads}\n  ` : '') + scripts + p3
   const safeNonce = nonce ? nonce.replace(/["'<>\s]/g, '') : ''
   const nonceAttr = safeNonce ? ` nonce="${safeNonce}"` : ''
-  const head = streamShellHead(compiled, { preload: islandsOnly ? '' : preload.app, styles }, nonce, nonceAttr, reportStreamError)
+  const page = { preload: islandsOnly ? '' : preload.app, links: streamedLinks(clientStyles, router, nonceAttr) }
+  const head = streamShellHead(compiled, page, nonce, nonceAttr, reportStreamError)
   // Server-to-browser state (store, query) goes out wherever the stream can
   // write a script: after the shell, after each Suspense swap (a store first
   // written inside a late boundary arrives with that boundary's markup), and at
@@ -839,8 +840,7 @@ async function renderStreamResponse(
   // the page rendered whole. The client entry runs after the whole document is
   // parsed, so every write is queued before hydration reads it.
   // A chain the guards refused rendered nothing of the page: nothing is sent.
-  const transfer = routeChainApproved(router)
-  const writeTransfer = transfer ? createTransferWriter(nonceAttr) : null
+  const writeTransfer = routeChainApproved(router) ? createTransferWriter(nonceAttr) : null
   const interleave = (last: boolean): string =>
     head.interleave() +
     (writeTransfer ? writeTransfer({ complete: last && pageRenderedWhole(answer.status), loaderData }) : '')
@@ -855,7 +855,7 @@ async function renderStreamResponse(
   const options = streamRenderOptions({ shellPrefix: head.renderShell, interleave, onFlowControl: thrown.take }, signal, suspenseTimeoutMs, nonce)
   // Strings: the shell, the scripts and a redirect are written around them, and
   // `push` below encodes the whole document once.
-  const reader = _renderToTextStream(renderToStream, h(_Page, { islandsOnly }, app), options).getReader()
+  const reader = _renderToTextStream(renderToStream, h(_Page, { islandsOnly, shown: head.shown }, app), options).getReader()
   const { first, answerStatus } = await readFirstChunk(reader, answer.status)
   // The response has not started: the redirect is the answer.
   if (thrown.redirect !== null) return redirectBeforeHeaders(reader, thrown.redirect, base)

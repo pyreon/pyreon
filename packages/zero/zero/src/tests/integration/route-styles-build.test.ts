@@ -1,6 +1,6 @@
 /**
- * A page of a built app links the stylesheets of its layouts and its route, and
- * no other page's: in the static files and in the answers of the built server.
+ * A page of a built app links the stylesheets of its layouts, its route and the
+ * islands that it shows, and no other page's: in the static files and in the answers of the built server.
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
@@ -56,14 +56,18 @@ const stylesOf = (dist: string, html: string, base = '/'): string[] =>
     return [...readFileSync(join(dist, href.slice(base.length)), 'utf8').matchAll(/--from-(\w+)/g)].map((m) => m[1]!)
   })
 
-/** What each page needs, besides the entry's `body` rule and the layouts that come with the routes. */
-const PAGES: [path: string, own: string[]][] = [
-  ['/', ['card', 'home']],
-  ['/about', ['card', 'about']],
-  ['/plain', []],
-  ['/live', ['live']],
-  ['/team', ['members']],
-  ['/404', []],
+/**
+ * What each page needs, besides the entry's `body` rule and the layouts that come with the routes: what the page
+ * imports, in this order, then its islands. The root layout shows the island `Footer`, and `Panel` shows `Counter`.
+ */
+const PAGES: [path: string, own: string[], islands: string[]][] = [
+  ['/', ['card', 'home'], ['footer']],
+  ['/about', ['card', 'about'], ['footer']],
+  ['/plain', [], ['footer']],
+  ['/live', ['live'], ['counter', 'footer']],
+  ['/article', ['article', 'quote'], ['panel', 'counter', 'footer']],
+  ['/team', ['members'], ['footer']],
+  ['/404', [], ['footer']],
 ]
 
 describe.each<[name: string, zero: ZeroConfig]>([
@@ -77,15 +81,19 @@ describe.each<[name: string, zero: ZeroConfig]>([
   ['server for an edge runtime, every page islands-only', { mode: 'ssr', adapter: 'deno', ...ISLANDS }],
   ['server that keeps its pages', { mode: 'isr', isr: { revalidate: 60 } }],
 ])('%s', (_name, zero) => {
-  it('links the stylesheets of the page, outermost first, each once', { timeout: TIMEOUT_MS }, async () => {
+  it('links the stylesheets of the page, outermost first, then those of its islands, each once', { timeout: TIMEOUT_MS }, async () => {
     const { dist, page } = await buildApp(zero)
-    for (const [path, own] of PAGES) {
+    for (const [path, own, islands] of PAGES) {
       const html = await page(path)
       const styles = stylesOf(dist, html)
 
       expect(new Set(styles.slice(0, 4)), path).toEqual(new Set(['entry', 'shell', 'team', 'missing']))
-      expect(styles.slice(4), path).toEqual(own)
-      expect(html.indexOf('</head>')).toBeGreaterThan(html.lastIndexOf('<link rel="stylesheet"'))
+      expect(styles.slice(4, 4 + own.length), path).toEqual(own)
+      expect(styles.slice(4 + own.length).sort(), path).toEqual([...islands].sort())
+      // A stream sends its head before the last islands render: their links follow, for browsers without scripts as well.
+      const head = html.replace(/<noscript>(?:<link rel="stylesheet"[^>]*>\n)+<\/noscript><script>/g, '').split('</head>')
+      expect(head[1], path).not.toContain('<link rel="stylesheet"')
+      if (zero.ssr?.mode !== 'stream') expect(html, path).not.toContain('<noscript>')
     }
     // The pages' images and the files that their stylesheets name are there as well.
     const [picture] = /\/assets\/picture-[\w-]+\.svg/.exec(await page('/')) ?? []
@@ -102,7 +110,7 @@ describe.each<[name: string, zero: ZeroConfig]>([
 describe('addresses', { timeout: TIMEOUT_MS }, () => {
   it('stand under the base path, and the hints of a host name them as well', async () => {
     const { dist, page } = await buildApp({ mode: 'ssg', ...LAZY, ssg: { earlyHints: true } }, { base: '/app/' })
-    expect(stylesOf(dist, await page('/about'), '/app/').slice(4)).toEqual(['card', 'about'])
+    expect(stylesOf(dist, await page('/about'), '/app/').slice(4)).toEqual(['card', 'about', 'footer'])
     const hints = readFileSync(join(dist, '_headers'), 'utf8').split(/\n(?=\/)/).find((block) => block.startsWith('/about\n'))!
     const hinted = [...hints.matchAll(/Link: <([^>]*)>; rel=preload; as=style; crossorigin/g)].map((m) => m[1])
     expect(hinted).toEqual(hrefs(await page('/about')).slice(1))
@@ -114,7 +122,7 @@ describe('addresses', { timeout: TIMEOUT_MS }, () => {
       { experimental: { renderBuiltUrl: (file) => `https://files.example.com/${file}` }, html: { cspNonce: '%NONCE%' } },
     )
     const links = [...(await page('/about')).matchAll(/<link rel="stylesheet"[^>]*>/g)].map((m) => m[0])
-    expect(links).toHaveLength(3)
+    expect(links).toHaveLength(4)
     for (const link of links) {
       expect(link).toMatch(/ href="https:\/\/files\.example\.com\/assets\/[^"]+\.css"/)
       expect(link).toContain(' nonce="%NONCE%"')

@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import type { ClientStyles } from '@pyreon/server'
 import type { BuildOptions, UserConfig } from 'vite'
 import { joinBase } from './join-base'
+import type { PageParts } from './page-parts'
 
 /** A single chunk record in Vite's `build.manifest` output. */
 export interface ViteManifestChunk {
@@ -167,46 +168,71 @@ export function fileAddress(base: string, renderBuiltUrl?: NonNullable<UserConfi
 
 /**
  * The stylesheets that a page brings and `index.html` does not link yet, for
- * the server that renders the pages. `routeFiles` are the ids that the routes
- * module gives its routes (absolute paths). Undefined when the entry links
+ * the server that renders the pages. Undefined when the entry links
  * everything: an app without route styles, or `build.cssCodeSplit: false`.
  */
 export function computeClientStyles(args: {
   manifest: ViteManifest
-  routeFiles: readonly string[]
+  /** The route files, by the ids that the routes module gives them (absolute paths), and the islands. */
+  parts: PageParts
   root: string
   address: FileAddress
   /** Vite's `html.cspNonce`. */
   nonce: string | undefined
   relativeFn: (from: string, to: string) => string
 }): ClientStyles | undefined {
-  const { manifest, routeFiles, root, address, nonce, relativeFn } = args
+  const { manifest, parts, root, address, nonce, relativeFn } = args
   const entryKey = entryKeyOf(manifest)
   const linked = new Set(entryKey === undefined ? [] : staticFiles(manifest, [entryKey]).css)
-  const stylesheets = (keys: readonly string[]): string[] =>
-    staticFiles(manifest, keys)
-      .css.filter((file) => !linked.has(file))
-      .map(address)
 
-  return clientStyles(
-    stylesheets(computeClientStartKeys(manifest).app),
-    routeFiles.map((file) => {
-      const key = resolveManifestKey(manifest, file, root, relativeFn)
-
-      return [file, key === null ? [] : stylesheets([key])]
-    }),
+  return clientStyles({
+    parts,
+    shared: computeClientStartKeys(manifest).app,
+    chunksOf: (file) => resolveManifestKey(manifest, file, root, relativeFn) ?? [],
+    stylesheets: (keys) =>
+      staticFiles(manifest, keys)
+        .css.filter((file) => !linked.has(file))
+        .map(address),
     nonce,
-  )
+  })
 }
 
-/** {@link ClientStyles} without what is empty, because every server answer reads it. */
-export function clientStyles(
-  shared: readonly string[],
-  routes: readonly (readonly [file: string, stylesheets: readonly string[]])[],
-  nonce: string | undefined,
-): ClientStyles | undefined {
-  const own = routes.filter(([, stylesheets]) => stylesheets.length > 0)
-  if (shared.length === 0 && own.length === 0) return undefined
+/**
+ * {@link ClientStyles} of a build, without what is empty, because every server
+ * answer reads it. A route file without a chunk of its own, as a layout, is in
+ * the chunks that every page has (`shared`), and what it loads belongs there.
+ */
+export function clientStyles(build: {
+  parts: PageParts
+  /** The chunks that every page has. */
+  shared: readonly string[]
+  /** The chunks with a module. */
+  chunksOf: (file: string) => string | string[]
+  /** The addresses of what loads with these chunks. */
+  stylesheets: (chunks: readonly string[]) => string[]
+  nonce: string | undefined
+}): ClientStyles | undefined {
+  const { parts, stylesheets, nonce } = build
+  const chunksOf = (files: readonly string[]): string[] => files.flatMap(build.chunksOf)
+  const shared = [...build.shared]
+  const routes: [file: string, stylesheets: string[]][] = []
+  for (const [file, loaded] of parts.routes) {
+    const own = chunksOf([file])
+    if (own.length > 0) routes.push([file, stylesheets([...own, ...chunksOf(loaded)])])
+    else shared.push(...chunksOf(loaded))
+  }
+  const styles = {
+    shared: stylesheets(shared),
+    routes: filled(routes),
+    islands: filled([...parts.islands].map(([name, files]) => [name, stylesheets(chunksOf(files))])),
+  }
+  if (styles.shared.length === 0 && !styles.routes && !styles.islands) return undefined
 
-  return { shared, routes: Object.fromEntries(own), ...(nonce ? { nonce } : {}) }
+  return { ...styles, ...(nonce ? { nonce } : {}) }
+}
+
+const filled = (lists: [key: string, stylesheets: string[]][]): Record<string, string[]> | undefined => {
+  const own = lists.filter(([, stylesheets]) => stylesheets.length > 0)
+
+  return own.length > 0 ? Object.fromEntries(own) : undefined
 }

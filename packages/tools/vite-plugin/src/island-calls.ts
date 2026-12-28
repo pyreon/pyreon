@@ -23,6 +23,7 @@ import { deriveIslandName, islandRelPath } from '@pyreon/compiler'
 import {
   type Argument,
   type CallExpression,
+  type ImportExpression,
   type ObjectExpression,
   type ObjectProperty,
   type Program,
@@ -63,6 +64,38 @@ export function islandCalls(module: ModuleSyntax, root: string): IslandCall[] {
   }).visit(module.program)
 
   return calls
+}
+
+/** A call that loads a component on demand: `island(() => import('…'), { name })`, `lazy(() => import('…'))`. */
+export interface LoaderCall {
+  /** The `name` in its options, when it is written down there. */
+  readonly name: string | undefined
+  /** Every `import('…')` in its loader, as it is written. */
+  readonly imports: readonly string[]
+}
+
+/** The calls of `callee` in the module that load something, in the order of the text. */
+export function loaderCalls(module: ModuleSyntax, callee: 'island' | 'lazy'): LoaderCall[] {
+  if (!module.code.includes(callee) || !module.program) return []
+  const calls: { name: string | undefined; loader: Argument }[] = []
+  const imports: ImportExpression[] = []
+  new Visitor({
+    CallExpression({ callee: fn, arguments: [loader, second] }) {
+      if (!loader || fn.type !== 'Identifier' || fn.name !== callee) return
+      const options = second && bareValue(second)
+      calls.push({ name: options?.type === 'ObjectExpression' ? textOf(propertyOf(options, 'name')) : undefined, loader })
+    },
+    ImportExpression(node) {
+      imports.push(node)
+    },
+  }).visit(module.program)
+
+  return calls
+    .map(({ name, loader }) => ({
+      name,
+      imports: imports.filter((node) => loader.start <= node.start && node.end <= loader.end).flatMap((node) => textOf(node.source) ?? []),
+    }))
+    .filter((call) => call.imports.length > 0)
 }
 
 function importsIsland(program: Program): boolean {

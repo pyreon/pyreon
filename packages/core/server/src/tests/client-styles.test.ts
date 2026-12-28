@@ -5,11 +5,12 @@
  * the parts that zero's static build composes (`renderPage`).
  */
 import type { ComponentFn } from '@pyreon/core'
-import { h } from '@pyreon/core'
+import { h, Suspense } from '@pyreon/core'
 import { useHead } from '@pyreon/head'
 import { createRouter, lazy, notFound, redirect, type RouteRecord, RouterView } from '@pyreon/router'
 import { type ClientStyles, stylesheetLinks } from '../client-styles'
 import { createHandler, type HandlerOptions } from '../handler'
+import { island } from '../island'
 import { compileTemplate, processCompiledTemplate, processTemplate } from '../html'
 import { renderPage } from '../render-page'
 
@@ -25,6 +26,17 @@ const throws: ComponentFn = () => {
   throw new Error('no page')
 }
 
+const Inner = island(() => Promise.resolve({ default: text('inner') }), { name: 'Inner', hydrate: 'load' })
+const Outer = island(() => Promise.resolve({ default: () => h('div', null, h(Inner, null)) }), { name: 'Outer', hydrate: 'load' })
+const Still = island(() => Promise.resolve({ default: text('still') }), { name: 'Still', hydrate: 'never' })
+const Bare = island(() => Promise.resolve({ default: text('bare') }), { name: 'toString', hydrate: 'load' })
+
+const Later: ComponentFn = async () => {
+  await new Promise((done) => setImmediate(done))
+
+  return h(Still, null)
+}
+
 const errorPage = text('error page') as RouteRecord['errorComponent']
 
 // pyreon-lint-disable-next-line pyreon/no-missing-fallback -- a test fixture: the layout's `notFoundComponent` answers
@@ -37,6 +49,8 @@ const routes = [
       { path: '/', ...page('/src/index.tsx', text('home')) },
       { path: 'about', ...page('/src/about.tsx', text('about')) },
       { path: 'plain', ...page('/src/plain.tsx', text('plain')) },
+      { path: 'counts', ...page('/src/about.tsx', () => h('main', null, h(Outer, null), h(Outer, null), h(Bare, null))) },
+      { path: 'waits', ...page('/src/plain.tsx', () => h('main', null, h(Suspense, { fallback: 'wait' }, h(Later, null)))) },
       { path: 'islands', ...page('/src/islands.tsx', text('islands'), { meta: { hydrate: 'islands' } as never }) },
       { path: 'fails', ...page('/src/about.tsx', throws, { errorComponent: errorPage }) },
       { path: 'no-data', ...page('/src/about.tsx', text('about'), { errorComponent: errorPage, loader: () => Promise.reject(new Error('no data')) }) },
@@ -71,6 +85,12 @@ const STYLES: ClientStyles = {
     '/src/shop/_layout.tsx': ['/assets/shop.css'],
     '/src/shop/cart.tsx': ['/assets/cart.css'],
   },
+  islands: {
+    Outer: ['/assets/card.css', '/assets/outer.css'],
+    Inner: ['/assets/inner.css'],
+    Still: ['/assets/still.css'],
+    Other: ['/assets/other.css'],
+  },
 }
 
 const LAYOUT = ['start', 'reset', 'layout']
@@ -100,6 +120,8 @@ describe.each(['string', 'stream'] as const)('a page links the stylesheets of wh
     ['a page without styles', '/plain', 200, []],
     ['a page inside two layouts', '/shop/cart', 200, ['shop', 'cart']],
     ['a page that hydrates only its islands', '/islands', 200, ['islands']],
+    ['a page with islands, one inside another', '/counts', 200, ['card', 'about', 'outer', 'inner']],
+    ['a page with an island that has to wait', '/waits', 200, ['still']],
     ['the not-found page of an address without a route', '/nope', 404, []],
     ['the not-found page of a loader', '/gone', 404, []],
     ['the error page of a page that threw', '/fails', 500, []],
@@ -166,6 +188,43 @@ describe.each(['string', 'stream'] as const)('a page links the stylesheets of wh
   })
 })
 
+describe('the islands that render after the head of a stream went out', () => {
+  const SCRIPT = /<noscript>((?:<link[^>]*>\n)+)<\/noscript><script([^>]*)>(.*?)<\/script>/g
+
+  it.each([
+    ['inside another island', '/counts', ['outer'], ['inner']],
+    ['in a part that waits', '/waits', [], ['still']],
+  ])('%s: a script puts their links into the head, and a browser without scripts reads them in place', async (_what, path, inHead, late) => {
+    const { html } = await get(path, { mode: 'stream' })
+    const head = html.slice(0, html.indexOf('</head>'))
+    const [found, ...others] = [...html.matchAll(SCRIPT)]
+
+    expect(namesIn(head)).toEqual(expect.arrayContaining(['entry', ...LAYOUT, ...inHead]))
+    expect(namesIn(html.slice(head.length))).toEqual(late)
+    expect(others).toEqual([])
+    expect(namesIn(found![1]!)).toEqual(late)
+  })
+
+  it('nothing is written when the head had them all', async () => {
+    const { html } = await get('/about', { mode: 'stream' })
+
+    expect(html).not.toContain('<noscript>')
+  })
+
+  it('the script and the links have the nonces of the page', async () => {
+    const { html } = await get('/waits', {
+      mode: 'stream',
+      clientStyles: { ...STYLES, nonce: 'BUILD' },
+      middleware: [(ctx) => void (ctx.locals.cspNonce = 'REQUEST')],
+    })
+    const [[, links, attrs, code]] = [...html.matchAll(SCRIPT)] as unknown as [[string, string, string, string]]
+
+    expect(links).toBe('<link rel="stylesheet" crossorigin href="/assets/still.css" nonce="BUILD">\n')
+    expect(attrs).toBe(' nonce="REQUEST"')
+    expect(code).toContain('(["/assets/still.css"],"BUILD")')
+  })
+})
+
 describe('renderPage', () => {
   const parts = async (path: string, clientStyles?: ClientStyles) => {
     const result = await renderPage(App, createRouter({ routes, mode: 'history', url: path }), path, { clientStyles })
@@ -176,6 +235,10 @@ describe('renderPage', () => {
 
   it('names the stylesheets of the page', async () => {
     expect((await parts('/about', STYLES)).stylesheets).toEqual(['start', 'reset', 'layout', 'card', 'about'].map((name) => `/assets/${name}.css`))
+  })
+
+  it('names those of its islands last', async () => {
+    expect((await parts('/counts', STYLES)).stylesheets.slice(3)).toEqual(['card', 'about', 'outer', 'inner'].map((name) => `/assets/${name}.css`))
   })
 
   it('names none for an app that gives none', async () => {

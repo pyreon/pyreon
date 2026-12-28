@@ -333,9 +333,10 @@ export async function renderPage(
     // starts the app on it. What only a hydrating app reads is left out below.
     const islandsOnly = isIslandsOnlyMeta(resolved?.meta)
 
+    const shown = new Set<string>()
     let rendered: Awaited<ReturnType<typeof renderWithHead>>
     try {
-      rendered = await renderWithHead(h(_Page, { islandsOnly }, app), { nonce: cspNonce })
+      rendered = await renderWithHead(h(_Page, { islandsOnly, shown }, app), { nonce: cspNonce })
     } catch (err) {
       // A `redirect()` thrown by a component while it renders (no
       // `<ErrorBoundary>` takes one) is answered like a loader's.
@@ -371,7 +372,7 @@ export async function renderPage(
       ?? (globalThis as { __PYREON_STYLER_COLLECT__?: (nonce?: string) => string })
         .__PYREON_STYLER_COLLECT__
     const styleTag = collectStyles ? collectStyles(cspNonce) : ''
-    const stylesheets = pageStylesheets(options.clientStyles, router)
+    const stylesheets = pageStylesheets(options.clientStyles, router, shown)
     // An empty tag keeps the place of the rules that the browser adds later:
     // in front of the page's stylesheets, as on a page that has rules already.
     const styleIsEmpty = !styleTag || (stylesheets.length === 0 && styleTag.indexOf('></style>') !== -1)

@@ -1577,7 +1577,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
       const clientManifest = await readClientManifest(distDir, thisBuild.build.manifest)
       const address = fileAddress(assetBase, thisBuild.experimental.renderBuiltUrl)
       const nonce = thisBuild.html?.cspNonce
-      const client = { root, outDir: distDir, manifest: clientManifest, address, nonce }
+      const client = { root, outDir: distDir, manifest: clientManifest, graph: this, address, nonce }
 
       // Inner SSR sub-build via the shared helper. Owns the env-flag
       // set/clear recipe — see `ssr-build-shared.ts:buildSsrBundle`.

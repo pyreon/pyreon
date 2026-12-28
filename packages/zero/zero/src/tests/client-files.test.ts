@@ -123,10 +123,17 @@ describe('fileAddress', () => {
 describe('computeClientStyles', () => {
   const root = '/app'
   const routes = `${root}/src/routes`
-  const stylesOf = (manifest: ViteManifest, files: string[], nonce?: string) =>
+  /** `files` are route files; `parts` is what each of them loads on demand. */
+  const stylesOf = (manifest: ViteManifest, files: string[], nonce?: string, parts: Record<string, string[]> = {}) =>
     computeClientStyles({
       manifest,
-      routeFiles: files.map((file) => `${routes}/${file}`),
+      parts: {
+        routes: new Map(files.map((file) => [`${routes}/${file}`, (parts[file] ?? []).map((part) => `${root}/src/${part}`)])),
+        islands: new Map([
+          ['Counter', [`${root}/src/Counter.tsx`]],
+          ['Plain', [`${root}/src/Plain.tsx`]],
+        ]),
+      },
       root,
       address: fileAddress('/'),
       nonce,
@@ -144,6 +151,23 @@ describe('computeClientStyles', () => {
     expect(stylesOf(manifest, ['_layout.tsx', 'about.tsx', 'plain.tsx'])).toEqual({
       shared: ['/layouts.css'],
       routes: { [`${routes}/about.tsx`]: ['/card.css', '/about.css'] },
+    })
+  })
+
+  it('has the stylesheets of what a route loads on demand behind its own, on every page those of the layouts, and those of each island', () => {
+    const withParts: ViteManifest = {
+      ...manifest,
+      'src/Counter.tsx': { file: 'counter.js', css: ['counter.css'], isDynamicEntry: true, imports: ['card'] },
+      'src/Footer.tsx': { file: 'footer.js', css: ['footer.css'], isDynamicEntry: true },
+    }
+    const parts = { '_layout.tsx': ['Footer.tsx'], 'about.tsx': ['Counter.tsx'], 'plain.tsx': ['Counter.tsx'] }
+    expect(stylesOf(withParts, ['_layout.tsx', 'about.tsx', 'plain.tsx'], undefined, parts)).toEqual({
+      shared: ['/layouts.css', '/footer.css'],
+      routes: {
+        [`${routes}/about.tsx`]: ['/card.css', '/about.css', '/counter.css'],
+        [`${routes}/plain.tsx`]: ['/card.css', '/counter.css'],
+      },
+      islands: { Counter: ['/card.css', '/counter.css'] },
     })
   })
 

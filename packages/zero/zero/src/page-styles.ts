@@ -9,7 +9,8 @@ import { dirname, join, relative, resolve } from 'node:path'
 import type { ClientStyles } from '@pyreon/server'
 import type { Plugin, Rolldown } from 'vite'
 import { type FileAddress, type ViteManifest, clientStyles, computeClientStyles, staticFiles } from './client-files'
-import { everyPageIslandsOnly, scanRouteFilesWithExports, toPosixPath } from './fs-router'
+import { everyPageIslandsOnly, islandsOnlyPages, scanRouteFilesWithExports, toPosixPath } from './fs-router'
+import { type ModuleGraph, type PageParts, type RouteFile, partsOf } from './page-parts'
 import { SYNTHETIC_ENTRY_NAME, mkdirOnce, writeFileAtomic } from './ssr-build-shared'
 import type { RenderMode, ZeroConfig } from './types'
 
@@ -19,6 +20,8 @@ export interface BuiltClient {
   /** Where it wrote its files. */
   outDir: string
   manifest: ViteManifest | undefined
+  /** Its modules: the context of a plugin of that build. */
+  graph: ModuleGraph
   address: FileAddress
   /** Vite's `html.cspNonce`. */
   nonce: string | undefined
@@ -35,18 +38,20 @@ const defined = (styles: ClientStyles | undefined): string => JSON.stringify(sty
 export async function serverPageStyles(client: BuiltClient, config: ZeroConfig, mode: RenderMode): Promise<ServerPageStyles> {
   const routesDir = toPosixPath(join(client.root, 'src', 'routes'))
   const pages = await scanRouteFilesWithExports(routesDir, mode).catch(() => [])
+  const all = everyPageIslandsOnly(pages, config.routeRules)
+  const isIslandsOnly = islandsOnlyPages(pages, config.routeRules)
   // The ids that the routes module gives its routes.
-  const routeFiles = pages.map((page) => `${routesDir}/${page.filePath}`)
-  if (everyPageIslandsOnly(pages, config.routeRules)) {
+  const routeFiles = pages.map((page): RouteFile => ({ id: `${routesDir}/${page.filePath}`, islandsOnly: all || (!page.isLayout && isIslandsOnly(page)) }))
+  if (all) {
     return { define: { __ZERO_CLIENT_STYLES__: JSON.stringify(TOKEN) }, plugins: [pageFilesPlugin(client, routeFiles)] }
   }
-  const { manifest, root, address, nonce } = client
-  if (manifest === undefined) return { define: {}, plugins: [] }
+  if (client.manifest === undefined) return { define: {}, plugins: [] }
 
-  return {
-    define: { __ZERO_CLIENT_STYLES__: defined(computeClientStyles({ manifest, routeFiles, root, address, nonce, relativeFn: relative })) },
-    plugins: [],
-  }
+  return { define: { __ZERO_CLIENT_STYLES__: defined(clientStylesOf(client, await partsOf(client.graph, routeFiles))) }, plugins: [] }
+}
+
+function clientStylesOf({ manifest, root, address, nonce }: BuiltClient, parts: PageParts): ClientStyles | undefined {
+  return manifest && computeClientStyles({ manifest, parts, root, address, nonce, relativeFn: relative })
 }
 
 /** Stands in the server bundle until {@link pageFilesPlugin} knows the stylesheets. */
@@ -58,14 +63,15 @@ const TOKEN = '%PYREON_CLIENT_STYLES%'
  * (`loadRoutesModule`) and writes nothing that only the pages import. The
  * server build has the pages: this plugin runs in it, puts their stylesheets,
  * images and fonts beside the files of the client build, and says which
- * stylesheets belong to which route.
+ * stylesheets belong to which route. The islands that run in the browser are in
+ * the client build, and a page links the files of that one.
  *
  * An adapter with an edge runtime builds the server once more, as a single
  * file with a single stylesheet: that build takes the names from the first one.
  *
  * Before Vite's own `generateBundle`, which drops every asset of a server build.
  */
-export function pageFilesPlugin(client: BuiltClient, routeFiles: readonly string[]): Plugin {
+export function pageFilesPlugin(client: BuiltClient, routeFiles: readonly RouteFile[]): Plugin {
   const address = (file: string): string => client.address(publicName(file))
   let styles: string | undefined
 
@@ -78,15 +84,22 @@ export function pageFilesPlugin(client: BuiltClient, routeFiles: readonly string
       async handler(_options, bundle) {
         const files = new Set(assetsOf(this, bundle, client.root, routeFiles))
         if (styles === undefined) {
-          const { shared, routes } = stylesheetsOf(bundle, routeFiles)
-          for (const file of [...shared, ...routes.flatMap(([, own]) => own)]) files.add(file)
-          styles = defined(
-            clientStyles(
-              shared.map(address),
-              routes.map(([file, own]) => [file, own.map(address)]),
-              client.nonce,
-            ),
-          )
+          const parts = await partsOf(this, routeFiles)
+          const stylesheets = stylesheetsIn(bundle)
+          const inClient = clientStylesOf(client, { ...parts, routes: new Map() })?.islands ?? {}
+          const own = clientStyles({
+              parts: { ...parts, islands: new Map([...parts.islands].filter(([name]) => !Object.hasOwn(inClient, name))) },
+              shared: Object.keys(bundle).filter((file) => isEntry(bundle[file])),
+              chunksOf: (file) => chunksOf(bundle, file),
+              stylesheets: (chunks) => {
+                const names = stylesheets(chunks)
+                for (const name of names) files.add(name)
+
+                return names.map(address)
+              },
+              nonce: client.nonce,
+            })
+          styles = defined({ ...own, islands: { ...own?.islands, ...inClient } })
         }
         const code = styles
         for (const chunk of Object.values(bundle)) {
@@ -98,26 +111,16 @@ export function pageFilesPlugin(client: BuiltClient, routeFiles: readonly string
   }
 }
 
-/** What the entry of a server build and each of its routes bring. */
-function stylesheetsOf(bundle: Rolldown.OutputBundle, routeFiles: readonly string[]): { shared: string[]; routes: [file: string, own: string[]][] } {
-  const manifest = manifestOf(bundle)
-  const entries = Object.keys(manifest).filter((key) => manifest[key]?.isEntry)
+const isEntry = (output: Rolldown.OutputBundle[string] | undefined): boolean => output?.type === 'chunk' && output.isEntry
 
-  return {
-    shared: staticFiles(manifest, entries).css,
-    routes: routeFiles.map((file) => [file, staticFiles(manifest, chunksOf(bundle, file)).css]),
-  }
-}
-
-/** The bundle in the shape of a manifest, so that one function follows the imports of both. */
-function manifestOf(bundle: Rolldown.OutputBundle): ViteManifest {
+/** What loads with chunks of the bundle, which has the shape of a manifest for it: one function follows the imports of both. */
+function stylesheetsIn(bundle: Rolldown.OutputBundle): (chunks: readonly string[]) => string[] {
   const manifest: ViteManifest = {}
   for (const [file, output] of Object.entries(bundle)) {
-    if (output.type !== 'chunk') continue
-    manifest[file] = { file, isEntry: output.isEntry, imports: output.imports, css: [...(output.viteMetadata?.importedCss ?? [])] }
+    if (output.type === 'chunk') manifest[file] = { file, imports: output.imports, css: [...(output.viteMetadata?.importedCss ?? [])] }
   }
 
-  return manifest
+  return (chunks) => staticFiles(manifest, chunks).css
 }
 
 const chunksOf = (bundle: Rolldown.OutputBundle, module: string): string[] =>
@@ -134,7 +137,7 @@ const fileOf = (id: string): string => toPosixPath(id).replace(/[?#].*$/, '')
  * (an API route, the middleware): no browser gets that from another build
  * either.
  */
-function assetsOf(ctx: Rolldown.PluginContext, bundle: Rolldown.OutputBundle, root: string, routeFiles: readonly string[]): string[] {
+function assetsOf(ctx: Rolldown.PluginContext, bundle: Rolldown.OutputBundle, root: string, routeFiles: readonly RouteFile[]): string[] {
   const modules = new Set([...ctx.getModuleIds()].map(fileOf))
   const reached = new Set<string>()
   const visit = (id: string): void => {
@@ -144,7 +147,7 @@ function assetsOf(ctx: Rolldown.PluginContext, bundle: Rolldown.OutputBundle, ro
     info?.importedIds.forEach(visit)
     info?.dynamicallyImportedIds.forEach(visit)
   }
-  routeFiles.forEach(visit)
+  for (const { id } of routeFiles) visit(id)
   const ofPages = new Set([...reached].map(fileOf))
   const named = new Set(Object.values(bundle).flatMap((output) => (output.type === 'chunk' ? [...(output.viteMetadata?.importedAssets ?? [])] : [])))
 
