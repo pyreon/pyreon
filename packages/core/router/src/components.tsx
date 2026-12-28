@@ -1,5 +1,4 @@
 import type { ComponentFn, Props, VNode, VNodeChild } from '@pyreon/core'
-import { isStaleChunk, loadWithRetry } from './stale-chunk'
 import {
   h,
   nativeCompat,
@@ -366,7 +365,12 @@ const RouterView: ComponentFn<RouterViewProps> = (props) => {
       const failed = depth === 0 ? router._initialError?.() : null
       // `route` hides the chain while the gate is set (#5108); the failure
       // view is the route's own error component, so resolve the path itself.
-      return failed ? renderInitialFailure(router._resolve(failed.path ?? router._currentPath.peek()), failed.error) : null
+      if (!failed) return null
+      const at = router._resolve(failed.path ?? router._currentPath.peek())
+
+      return renderFailure(at, at.matched, failed.error, () => {
+        if (isClient) window.location.reload()
+      })
     }
 
     if (comp) {
@@ -375,10 +379,10 @@ const RouterView: ComponentFn<RouterViewProps> = (props) => {
       return renderWithLoader(router, rec, comp, liveRouteProps(routeOf, rec, depth, route), state)
     }
 
-    // Component not yet cached — kick off the lazy load. `renderLazyRoute`
-    // fills `_componentCache` and ticks `_viewTick` on completion, which
-    // re-emits `depthEntry` and re-runs this accessor with `comp` set.
-    return renderLazyRoute(router, rec, rec.component as LazyComponent)
+    // No navigation has loaded the code (`lazy.ts`). The load fills
+    // `_componentCache` and ticks `_viewTick`, which re-emits `depthEntry` and
+    // re-runs this accessor with `comp` set.
+    return renderLazyRoute(router, rec, rec.component as LazyComponent, route)
   }
 
   // The double cast IS load-bearing here: `child` is `VNodeChild | null` and
@@ -389,57 +393,31 @@ const RouterView: ComponentFn<RouterViewProps> = (props) => {
   return h('div', { 'data-pyreon-router-view': true }, child as unknown as VNodeChild)
 }
 
-function renderLazyRoute(
-  router: RouterInstance,
-  record: RouteRecord,
-  raw: LazyComponent,
-): VNodeChild {
+/** A lazy route whose code is not there: what it shows while it loads, or why it did not. */
+function renderLazyRoute(router: RouterInstance, record: RouteRecord, raw: LazyComponent, route: ResolvedRoute): VNodeChild {
   if (router._erroredChunks.has(record)) {
-    return raw.errorComponent ? given(raw.errorComponent, {}) : null
-  }
+    const chain = route.matched.slice(0, route.matched.indexOf(record) + 1)
 
-  // The router's ONE retry policy (`loadWithRetry`) for the component; the
-  // route's lazy `search` loads with it (and retries the same way), so
-  // the component never renders before its search is read (#5085). Only this
-  // record's own schema, with no tracked read of the route (a route change
-  // while the chunk loads must not restart the load).
-  Promise.all([loadWithRetry(() => raw.loader()), router._loadSearches([record])])
-    .then(([mod]) => {
-      const resolved = typeof mod === 'function' ? mod : mod.default
-      cacheSet(router, record, resolved)
-      router._viewTick.update((n) => n + 1)
-    })
-    .catch((err: unknown) => {
-      // A stale chunk after a deploy: reload ONCE per tab and URL (the
-      // router's belt), never in a loop; otherwise the route's error state.
-      if (isClient && isStaleChunk(err) && router._reloadForStaleChunk(router.currentRoute().path)) return
-      router._erroredChunks.add(record)
-      router._viewTick.update((n) => n + 1)
-    })
+    return renderFailure(route, [...chain, raw], router._erroredChunks.get(record), () => raw._show(router, record, route))
+  }
+  raw._show(router, record, route)
 
   return raw.loadingComponent ? given(raw.loadingComponent, {}) : null
 }
 
 /**
- * What RouterView shows when the initial navigation failed (the gate stays
- * shut): the nearest `errorComponent` of the route's chain (with `error` and a
- * `reset` that reloads), else a minimal alert.
+ * What RouterView shows when the code of a page did not load, or when the first
+ * navigation failed (the gate stays shut): the nearest `errorComponent` of
+ * `chain`, with the same props as every other error path, else a minimal alert.
  */
-function renderInitialFailure(route: ResolvedRoute, error: unknown): VNodeChild {
-  for (let i = route.matched.length - 1; i >= 0; i--) {
-    const ErrorComponent = route.matched[i]?.errorComponent
-    if (ErrorComponent) {
-      // The same props as every other error path: the route props plus
-      // `error` and `reset` (here a reload: the route's code did not load).
-      const routeProps: RouteProps = { params: route.params, query: route.query, meta: route.meta }
-      return given(
-        ErrorComponent as ComponentFn,
-        withError(routeProps, error as Error, () => {
-          if (isClient) window.location.reload()
-        }),
-      )
-    }
-  }
+function renderFailure(
+  { params, query, meta }: ResolvedRoute,
+  chain: readonly { readonly errorComponent?: ComponentFn | undefined }[],
+  error: unknown,
+  reset: () => void,
+): VNodeChild {
+  const ErrorComponent = chain.findLast((r) => r.errorComponent)?.errorComponent
+  if (ErrorComponent) return given(ErrorComponent as ComponentFn, withError({ params, query, meta }, error as Error, reset))
 
   return h('p', { role: 'alert', 'data-pyreon-router-error': '' }, 'This page could not be loaded. Reload the page to try again.')
 }
