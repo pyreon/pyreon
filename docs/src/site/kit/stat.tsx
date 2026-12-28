@@ -120,10 +120,14 @@ export function chartFootnote(svg: string): string | undefined {
   return /<text\b[^>]*\bclass="[^"]*\bcav\b[^"]*"[^>]*>([^<]*)<\/text>/.exec(svg)?.[1]?.trim()
 }
 
-/** Whether a chart's footnote already states this note (the note, or the note as its first `·` part). */
+/** What a caption states: "one run · M3 Max · record of 2026-11-05" is "one run", "M3 Max" and "2026-11-05". */
+const statements = (caption: string) => caption.split(/ · |, /).map((part) => part.replace(/^record of /, ''))
+
+/** Whether a chart's footnote already states every part of this note. */
 export function chartCarriesNote(svg: string, note: string): boolean {
-  const foot = chartFootnote(svg)
-  return foot !== undefined && (foot === note || foot.startsWith(`${note} · `))
+  const carried = statements(chartFootnote(svg) ?? '')
+
+  return statements(note).every((part) => carried.includes(part))
 }
 
 export interface StatProps {

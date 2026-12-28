@@ -73,6 +73,14 @@ describe('a bar chart of the asset set', () => {
     expect(await render(<Diagram svg={read('migrate/react.svg')} />)).not.toContain('data-bars')
   })
 
+  it('leaves out the line of a stat card that its footnote states already', async () => {
+    const chart = { svg: read('home/proof-charts.svg'), file: 'home/proof-charts.svg' }
+    const card = async (note: string) => textOf(await render(<StatCard stat="8.7×" label="faster charts" note={note} chart={chart} />))
+    expect((await card('one run, 2026-11-05')).match(/one run/g)).toHaveLength(1)
+    expect(await card('one run, 2026-11-06')).toContain('one run, ')
+    expect(await card('two runs')).toContain('two runs')
+  })
+
   it('is read out in a stat card, where some of its figures stand nowhere else', async () => {
     const html = await render(<StatCard stat="8.7×" label="faster charts" chart={{ svg: read('home/proof-charts.svg'), file: 'home/proof-charts.svg' }} />)
     const list = html.slice(0, html.indexOf('data-bars'))
