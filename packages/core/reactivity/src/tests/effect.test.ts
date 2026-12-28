@@ -1,5 +1,4 @@
 import { effect, onCleanup, renderEffect, setErrorHandler } from '../effect'
-import { effectScope, setCurrentScope } from '../scope'
 import { signal } from '../signal'
 
 describe('effect', () => {
