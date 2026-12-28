@@ -28,3 +28,10 @@ export function isCompiledByPyreon(filePath: string, source: string): boolean {
   if (TEST_FILE.test(file) || FOREIGN_JSX_PRAGMA.test(source)) return false
   return !COMPAT_PACKAGES.some((pkg) => isProjectDependency(file, pkg))
 }
+
+/** Whether `<Comp x={count()} />` stays live. In a Solid project the build step of the layer makes it so. */
+export function keepsPropsLive(filePath: string, source: string): boolean {
+  const file = filePath.replace(/\\/g, '/')
+
+  return isCompiledByPyreon(file, source) || (!TEST_FILE.test(file) && isProjectDependency(file, '@pyreon/solid-compat'))
+}

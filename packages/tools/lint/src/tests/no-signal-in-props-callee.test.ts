@@ -4,6 +4,9 @@
  * an uppercase-tag prop. Pre-fix, `String(v)`, `t(key)`, `humanize(id)`,
  * `buildColumnRegistry(...)` (none signals) were all flagged.
  */
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { noSignalInProps } from '../rules/reactivity/no-signal-in-props'
 import { lintFile } from '../runner'
 import type { LintConfig } from '../types'
@@ -45,6 +48,21 @@ describe('no-signal-in-props — callee must resolve to a signal (LT-5)', () => 
         (d) => d.ruleId,
       ),
     ).toContain(R)
+  })
+  it.each([
+    ['@pyreon/solid-compat', []],
+    ['@pyreon/vue-compat', [R]],
+  ])('in a project with %s: %j', (layer, expected) => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'pyreon-lint-compat-')))
+    try {
+      writeFileSync(join(dir, 'package.json'), JSON.stringify({ dependencies: { [layer]: '*' } }))
+      const src = `const s = signal(0); const A = () => <Comp value={s()} />`
+      const found = (file: string) => lintFile(join(dir, file), src, [noSignalInProps], ON).diagnostics.map((d) => d.ruleId)
+      expect(found('App.tsx')).toEqual(expected)
+      expect(found('App.test.tsx')).toEqual([R])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
   it('resolves a signal declared AFTER the JSX too (deferred report)', () => {
     expect(ids(`const A = () => <Comp value={s()} />; const s = signal(0)`)).toContain(R)

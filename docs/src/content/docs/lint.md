@@ -944,7 +944,7 @@ Pure effects (`effect(() => sum.set(a() + b()))`, `effect(() => console.log(coun
 
 ### `pyreon/no-signal-call-write` & `pyreon/no-signal-in-props`
 
-`no-signal-call-write` flags `sig(value)` where `sig` was declared `const sig = signal(...)` / `computed(...)` — the callable form is read-only; the argument is ignored. Use `sig.set(value)` or `sig.update(fn)`. `signal` has to come from a `@pyreon/*` package: one that your own file re-exports is not reported. The same goes for `useStorage` in `no-storage-write-as-call`. `no-signal-in-props` flags `<Comp x={sig()} />` only in files the Pyreon compiler does not lower (test files under vitest's JSX transform, compat projects, a foreign `@jsxImportSource`), where the prop is read once at mount; pass an accessor there. In a compiled file `x={sig()}` becomes a reactive prop (`_rpd(sig)`) and is the taught form, so the rule stays silent.
+`no-signal-call-write` flags `sig(value)` where `sig` was declared `const sig = signal(...)` / `computed(...)` — the callable form is read-only; the argument is ignored. Use `sig.set(value)` or `sig.update(fn)`. `signal` has to come from a `@pyreon/*` package: one that your own file re-exports is not reported. The same goes for `useStorage` in `no-storage-write-as-call`. `no-signal-in-props` flags `<Comp x={sig()} />` only in files the Pyreon compiler does not lower (test files under vitest's JSX transform, compat projects, a foreign `@jsxImportSource`), where the prop is read once at mount; pass an accessor there. A project with `@pyreon/solid-compat` is no such case since 0.63: its props stay live. In a compiled file `x={sig()}` becomes a reactive prop (`_rpd(sig)`) and is the taught form, so the rule stays silent.
 
 ### `pyreon/no-context-destructure`
 
