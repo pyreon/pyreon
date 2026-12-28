@@ -214,8 +214,8 @@ export function App() {
 
   it.each([
     ['a parameter', `const twice = (signal: (n: number) => number, n: number): number => signal(signal(n))\nexport function App() { return <Text>{twice((n) => n + 1, 2)}</Text> }`, 'twice'],
-    ['a function inside a component', `export function App() { const computed = (n: number): number => n * 2\n  const four = computed(2)\n  return <Text>{four}</Text> }`, 'computed_(2'],
-    ['a function of the file', `function batch(n: number): number { return n * 2 }\nexport function App() { return <Text>{batch(2)}</Text> }`, 'batch_(2'],
+    ['a function inside a component', `export function App() { const computed = (n: number): number => n * 2\n  const four = computed(2)\n  return <Text>{four}</Text> }`, 'computed(2'],
+    ['a function of the file', `function batch(n: number): number { return n * 2 }\nexport function App() { return <Text>{batch(2)}</Text> }`, 'batch(2'],
   ])("%s with the name of the framework's is the app's", (_what, source, call) => {
     const { code, warnings } = emitted(source)
     expect(warnings).toEqual([])

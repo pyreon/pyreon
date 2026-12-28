@@ -81,13 +81,14 @@ describe.each(TARGETS)('hook binding resolution (%s)', (target) => {
     expect(r.code).not.toContain(LOWERED)
   })
 
-  it('keeps a same-named user function that is NOT a hook-shaped body callable under its own (renamed) name', () => {
-    // Not inlinable (a top-level `if`), so the helper path still keeps it callable, renamed away from the framework.
+  it('keeps a same-named user function that is NOT a hook-shaped body callable under its own name', () => {
+    // Not inlinable (a top-level `if`), so the helper path still keeps it callable.
     const r = compile(
       `${prim}function useOnline(n: number): number { if (n > 1) return n\n  return 1 }\nexport function App() {\n  const a = useOnline(2)\n  return <Text>{a}</Text>\n}\n`,
       target,
     )
-    expect(r.code).toContain('useOnline_')
+    expect(r.code).toMatch(/\bfunc? useOnline\(/)
+    expect(r.code).toMatch(/\ba = useOnline\(2L?\)/)
     expect(r.code).not.toContain(LOWERED)
   })
 })

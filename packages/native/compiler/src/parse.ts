@@ -587,7 +587,9 @@ function parsePyreonClassic(
       }
     } else {
       const declaration = node.type === 'ExportNamedDeclaration' ? node.declaration : node
-      if (typeof declaration?.id?.name === 'string')
+      // A type hides no import: `type signal = …` beside `import { signal } from …`.
+      const isType = declaration?.type === 'TSTypeAliasDeclaration' || declaration?.type === 'TSInterfaceDeclaration'
+      if (typeof declaration?.id?.name === 'string' && !(isType && ctx.moduleBindings.has(declaration.id.name)))
         ctx.moduleBindings.set(declaration.id.name as string, { kind: 'local' })
       for (const decl of topLevelDeclarators(node as AstNode) as readonly AnyNode[])
         if (typeof decl.id?.name === 'string')
@@ -3973,7 +3975,7 @@ function cleanupScope(decls: readonly DeclIR[], props: import('./types').PropIR[
     action: (callee) => {
       const owner = rootReceiverName(callee)
       for (const own of items.filter((item) => item.name === owner).flatMap(pluginItemScopes)) {
-        const fn = own.declarations.find((d) => d.kind === 'function' && d.name === callee.property)
+        const fn = own.declarations.find((d) => d.kind === 'function' && authorsNames(d.name) === callee.property)
         if (fn?.kind === 'function') return { fn, scope: cleanupScope(own.declarations, [], undefined, ctx, own.receiver) }
       }
 

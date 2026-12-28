@@ -15,6 +15,8 @@ export class WrittenNames {
 
   /** The compiler says `name`, which stands for `meaning`, and the file has `written`. */
   add(name: string, written: string, meaning: Meaning): void {
+    // Plain Mode's own import (`signal as __plainSignal`): the author wrote `state(…)`.
+    if (written.startsWith('__plain')) return
     const inFile = this.names.get(name) ?? new Map<string, string>()
     this.names.set(name, inFile.set(written, meaning.kind === 'package' ? `\`${name}\` of ${meaning.module}` : `\`${name}\``))
   }
@@ -24,9 +26,11 @@ export class WrittenNames {
     for (const name of names) this.inFile.add(name)
   }
 
-  /** What `name` can be called in the file: itself, and each name that stands for it. */
+  /** What `name` can be called in the file: each name that stands for it, and itself where the file has it too. */
   of(name: string): string[] {
-    return [name, ...(this.names.get(name)?.keys() ?? [])]
+    const others = [...(this.names.get(name)?.keys() ?? [])]
+
+    return others.length === 0 || this.inFile.has(name) ? [name, ...others] : others
   }
 
   /** `message` with the names in the file. Where the file has two for one, the message says so instead. */

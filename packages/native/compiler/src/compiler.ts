@@ -11,7 +11,7 @@ import { kotlinBackend, swiftBackend } from './backends'
 import { BUILT_IN_PLUGINS } from './built-in-plugins'
 import { isUntypeableLiteralWarning, moduleTag, untypeableLiteralSurvives, withSynthStructSuffix } from './expr-utils'
 import { scanStateOf } from './module-scan'
-import { authorsNames, inOwnNames, ownName, restoreAuthorsNames } from './own-names'
+import { authorsNames, inOwnNames, nativeNames, ownName, restoreAuthorsNames } from './own-names'
 import { parsePyreon, prepareForInlining } from './parse'
 import { importPassedOnNamesDirectly } from './passed-on-imports'
 import { importedRefusals, raiseReachedRefusals, type ModuleRefusals } from './refusals'
@@ -628,14 +628,15 @@ function distinctUntypeableLiterals(warnings: readonly string[]): string[] {
 }
 
 /**
- * The functions imported from packages that the output can still have. A prop reads as its bare name there
- * (`props.toast(…)` is `toast(…)`), so an import of that name counts only where the parsed file reads it.
+ * The functions imported from packages that the output can still have. The bare name can be a prop there (`props.toast(…)`
+ * is `toast(…)`) or a type, so an import that shares it counts only where the parsed file reads it, and no plugin writes
+ * the call.
  */
-function importsLeft(module: CompilerModule): CompilerModule['aliasImports'] {
-  const props = new Set(module.components.flatMap((c) => c.props.map((p) => p.name)))
-  const isRead = (name: string): boolean => mentions([module.components, module.helperFns, module.moduleDecls, module.moduleItems], name)
+function importsLeft(module: CompilerModule, { exprs }: CompilerRegistries): CompilerModule['aliasImports'] {
+  const others = new Set([...module.components.flatMap((c) => c.props), ...module.structs, ...module.enums].map(({ name }) => name))
+  const isLeft = (name: string): boolean => !exprs.functions.has(name) && mentions([module.components, module.helperFns, module.moduleDecls, module.moduleItems], name)
 
-  return new Map([...module.aliasImports].filter(([name]) => !props.has(name) || isRead(name)))
+  return new Map([...module.aliasImports].filter(([name]) => !others.has(name) || isLeft(name)))
 }
 
 /** `warnings` without an untypeable-literal warning whose tuple is not in `code` (`untypeableLiteralSurvives`). */
@@ -909,10 +910,10 @@ export function createCompiler<Target extends string = never>(
     const known = survivingWarnings([...module.warnings, ...own, ...emitted.warnings], emitted.code, resolvedOptions.target)
 
     return withSwiftRenames(swift, {
-      code: authorsNames(emitted.code),
+      code: nativeNames(emitted.code),
       warnings: distinctUntypeableLiterals([
         ...known,
-        ...verbatimPyreonCallWarnings(importsLeft(module), swift.source, emitted.code, known, writtenAs),
+        ...verbatimPyreonCallWarnings(importsLeft(module, registries), swift.source, emitted.code, known, writtenAs),
         ...verbatimPyreonTypeWarnings(module.typeImports, emitted.code, registries.runtimeTypes, known),
         ...platformLeftovers(swift.source, emitted.code, resolvedOptions.target, known).map((left) => left.warning),
       ]),

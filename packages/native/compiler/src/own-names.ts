@@ -5,7 +5,8 @@
  * and a type stay as they are.
  *
  * What the compiler writes has the author's name again: the code, a message, the tag of a file, and the parse of a file
- * that another one reads.
+ * that another one reads. Only the hooks that native code calls by their own names keep one apart: an app's `useParams` is
+ * `useParams_` in the code, in every file, because the files of an app share one module.
  */
 import type { ImportedDeclarations } from './module-index'
 import type { ExtModuleItem } from './types'
@@ -13,11 +14,17 @@ import { escapeRegExp } from './verbatim-call-warning'
 
 const OWN = '__pyOwn'
 
+/** The exports that the native router declares under their own names. */
+export const NATIVE_HOOKS: ReadonlySet<string> = new Set(['useNavigate', 'useParams', 'useRouter', 'useLoaderData'])
+
 /** What the compiled file calls the app's own `name`. */
-export const ownName = (name: string): string => `${name}${OWN}`
+export const ownName = (name: string): string => `${name}${NATIVE_HOOKS.has(name) ? '_' : ''}${OWN}`
 
 /** `text`, or a single name, as the author has it. */
-export const authorsNames = (text: string): string => text.replaceAll(OWN, '')
+export const authorsNames = (text: string): string => (text.includes(OWN) ? text.replace(/_?__pyOwn/g, '') : text)
+
+/** The emitted `code` with the names that native code has for what the app declares. */
+export const nativeNames = (code: string): string => code.replaceAll(OWN, '')
 
 /** Messages about the text of a file, which name what the app declares: each of `own` in them is an own name. */
 export function messagesInOwnNames(messages: readonly string[], own: ReadonlySet<string> | undefined): string[] {
@@ -27,15 +34,11 @@ export function messagesInOwnNames(messages: readonly string[], own: ReadonlySet
   return messages.map((message) => message.replace(name, ownName))
 }
 
-/**
- * Give everything in `value` the author's names, in place. With `names`, only these: what a store declares under them is
- * read by its key from outside.
- */
-export function restoreAuthorsNames<T>(value: T, names?: ReadonlySet<string>): T {
+/** Give everything in `value` the author's names, in place. */
+export function restoreAuthorsNames<T>(value: T): T {
   const seen = new Set<object>()
-  const restored = (text: string): string => (text.includes(OWN) && (names === undefined || names.has(text)) ? authorsNames(text) : text)
   const visit = (node: unknown): unknown => {
-    if (typeof node === 'string') return restored(node)
+    if (typeof node === 'string') return authorsNames(node)
     if (node === null || typeof node !== 'object' || seen.has(node)) return node
     seen.add(node)
     if (node instanceof Map) {

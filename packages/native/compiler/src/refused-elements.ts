@@ -11,6 +11,19 @@ import type { JsxElementIR } from './types'
 /** The packages whose elements are the built-in ones. */
 const BUILT_IN_FROM: ReadonlySet<string> = new Set(JSX_AUTO_IMPORTS.map(({ source }) => source))
 
+/** The package of each built-in element that is not from @pyreon/primitives. */
+const OUTSIDE_PRIMITIVES: Readonly<Record<string, string>> = {
+  For: '@pyreon/core',
+  Show: '@pyreon/core',
+  Suspense: '@pyreon/core',
+  ErrorBoundary: '@pyreon/core',
+  KeepAlive: '@pyreon/runtime-dom',
+  RouterView: '@pyreon/router',
+}
+
+/** The package that an app imports the built-in element `tag` from. */
+export const packageOfBuiltIn = (tag: string): string => OUTSIDE_PRIMITIVES[tag] ?? '@pyreon/primitives'
+
 /** The elements of a router that are built-in ones. */
 const OF_ROUTER: ReadonlySet<string> = new Set(['Link', 'RouterView'])
 
@@ -33,7 +46,7 @@ export function refuseNameOfBuiltIn(e: JsxElementIR, isInFile: (name: string) =>
   const binding = elementBinding(e)
   if (binding.kind === 'package' && isBuiltInTag(tag) && !isBuiltInFrom(packageRoot(binding.module), tag)) {
     throw new Error(
-      `[Pyreon] \`<${binding.written}>\` is \`${binding.name}\` of ${binding.module}, which has no native lowering, and a native build would show the built-in \`<${tag}>\` in its place. Import \`${tag}\` from @pyreon/primitives for iOS and Android, or put this element in \`<Web>\`.`,
+      `[Pyreon] \`<${binding.written}>\` is \`${binding.name}\` of ${binding.module}, which has no native lowering, and a native build would show the built-in \`${tag}\` in its place. Import \`${tag}\` from ${packageOfBuiltIn(tag)} for iOS and Android, or put this element in \`<Web>\`.`,
     )
   }
   if (!isInFile(tag)) return

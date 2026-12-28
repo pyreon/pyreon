@@ -2,6 +2,7 @@
 // is not in the source. `effect-deps.ts` asks this while it follows what the effect does.
 
 import { madeIdentifier } from './binding'
+import { authorsNames } from './own-names'
 import { pluginItemScopes } from './registry-lookup'
 import { unwrap } from './value-alias'
 import type { MemberEmitScope } from './emit-context'
@@ -255,7 +256,7 @@ export class EffectNames {
 
         return names
       }
-      for (const [name, d] of byName(scope.declarations)) names.declare(name, this.one(d.kind === 'function' ? callable(d, names) : { kind: 'place', at: memberAt(at, name) }))
+      for (const [name, d] of byName(scope.declarations)) names.declare(name, this.one(d.kind === 'function' ? callable(d, names) : { kind: 'place', at: memberAt(at, authorsNames(name)) }))
 
       return names
     })
@@ -402,7 +403,8 @@ export class EffectNames {
     const scopes = this.itemScopes.get(item) ?? pluginItemScopes(item)
     this.itemScopes.set(item, scopes)
     for (const scope of scopes) {
-      const decl = byName(scope.declarations).get(expr.property)
+      // The item is read by its keys, which are the author's names.
+      const decl = [...byName(scope.declarations)].find(([name]) => authorsNames(name) === expr.property)?.[1]
       if (decl !== undefined) return { decl, names: this.namesOfItem(item, scope, { ...at, expr: expr.object }) }
     }
 

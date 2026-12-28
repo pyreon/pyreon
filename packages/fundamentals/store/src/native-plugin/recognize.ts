@@ -1,4 +1,4 @@
-import { authorsNames, restoreAuthorsNames, type DeclIR, type ExprIR, type ModuleParseContext, type StatementIR, type TypeIR } from '@pyreon/native-compiler/plugin-api'
+import { authorsNames, type DeclIR, type ExprIR, type ModuleParseContext, type StatementIR, type TypeIR } from '@pyreon/native-compiler/plugin-api'
 import type { StoreComputed, StoreIR } from './types'
 
 // biome-ignore lint/suspicious/noExplicitAny: ESTree nodes are read structurally.
@@ -241,12 +241,9 @@ export function recognizeStore(
   // — a method may write a non-returned signal, and a computed may read
   // one; filtering to the exported subset (the v1 behavior) silently
   // broke those bodies.
-  const declared = { fields: signalDecls, computeds: computedDecls, methods: methodDecls }
-  // The rest of the app reads them by their keys.
-  restoreAuthorsNames(declared, declaredNames)
-  const result: StoreIR = { hookName, storeId, fields: declared.fields }
-  if (computedDecls.length > 0) result.computeds = declared.computeds
-  if (methodDecls.length > 0) result.methods = declared.methods
+  const result: StoreIR = { hookName, storeId, fields: signalDecls }
+  if (computedDecls.length > 0) result.computeds = computedDecls
+  if (methodDecls.length > 0) result.methods = methodDecls
   if (leftOut.length > 0) {
     result.leftOut = leftOut
     ctx.report(leftOutWarning(hookName, leftOut))

@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest'
 import { ParsedNames } from '../binding-resolve'
 import { parsedBinding } from '../parsed-binding'
 import { canonicalizeNames } from '../canonical-names'
+import { authorsNames, ownName } from '../own-names'
 
 const KNOWN = new Set(['signal', 'useOnline', 'useQuery'])
 
@@ -23,11 +24,12 @@ function nodesOf(value: unknown): Node[] {
 function run(source: string, isFrom = (_name: string, module: string) => module.startsWith('@pyreon/'), unloadedOwner: (module: string) => string | undefined = () => undefined) {
   const { program } = parseSync('a.tsx', source, { sourceType: 'module', lang: 'tsx' })
   const names = new ParsedNames(program, source, undefined, undefined)
-  const { warnings } = canonicalizeNames(program, names, { names: KNOWN, isFrom, unloadedOwner })
+  const { warnings, ownNames } = canonicalizeNames(program, names, { names: KNOWN, isFrom, unloadedOwner })
   const nodes = nodesOf(program)
 
   return {
-    warnings,
+    warnings: warnings.map(authorsNames),
+    ownNames,
     names,
     nodes,
     /** The names of the calls, in the order of the text. */
@@ -78,35 +80,58 @@ export const view = <P.Stack><P.Text /></P.Stack>`)
   })
 })
 
-describe('a function of the app with the name of a known one', () => {
-  it('gets another name wherever it is read, and a property of that name stays', () => {
-    const { identifiers } = run(`export function useOnline() { return 1 }
+describe('what the app declares under the name of an export', () => {
+  const own = ownName('useOnline')
+
+  it('is an own name wherever it is read, and a property of that name stays', () => {
+    const { identifiers, ownNames } = run(`export function useOnline() { return 1 }
 export const o = { useOnline: 1, [useOnline]: 2 }
 export const m = o.useOnline
 export const s = { useOnline }
 export { useOnline as other }`)
     // The declaration, the computed key, the value of the shorthand and the exported local.
-    expect(identifiers.filter((name) => name === 'useOnline_')).toHaveLength(4)
+    expect(identifiers.filter((name) => name === own)).toHaveLength(4)
     // The two property keys and the member.
     expect(identifiers.filter((name) => name === 'useOnline')).toHaveLength(3)
+    expect([...ownNames]).toEqual(['useOnline'])
   })
 
-  it('is a function: a constant that holds a call is read by its own name', () => {
-    expect(run(`export const useOnline = () => 1\nexport const a = useOnline()`).calls).toEqual(['useOnline_'])
-    expect(run(`export const useOnline = defineStore('s', () => ({}))\nexport const a = useOnline()`).calls).toEqual(['defineStore', 'useOnline'])
+  it.each([
+    ['a function', `function useOnline() { return 1 }`],
+    ['a constant that is a function', `const useOnline = () => 1`],
+    ['a constant that holds what a call gives', `const useOnline = make(2)`],
+    ['a variable', `let useOnline = make(2)`],
+  ])('is %s', (_what, declaration) => {
+    const { calls, names } = run(`import { useOnline as useNet } from '@pyreon/hooks'\n${declaration}\nexport const a = [useNet(), useOnline()]`)
+    expect(calls.filter((name) => name !== 'make')).toEqual(['useOnline', own])
+    expect(names.named('useOnline')).toMatchObject({ kind: 'package', written: 'useNet' })
+    expect(names.named(own)).toMatchObject({ kind: 'app', written: 'useOnline' })
   })
 
-  it('makes room for the known one under another name', () => {
-    expect(run(`import { useOnline as useNet } from '@pyreon/hooks'\nfunction useOnline() { return 1 }\nexport const a = [useNet(), useOnline()]`).calls).toEqual(['useOnline', 'useOnline_'])
-  })
-
-  it('counts inside a function where it is called, and only there', () => {
+  it('counts in every scope, called or not', () => {
     const { calls, identifiers } = run(`import { signal } from '@pyreon/reactivity'
 export const count = signal(1)
 export const twice = (signal: (n: number) => number) => signal(2)
 export const load = ({ signal }: { signal: AbortSignal }) => fetch('/a', { signal })`)
-    expect(calls).toEqual(['signal', 'signal_', 'fetch'])
-    expect(identifiers.filter((name) => name === 'signal_')).toHaveLength(2)
+    expect(calls).toEqual(['signal', ownName('signal'), 'fetch'])
+    // The parameter and its call, the part of the pattern and the value of the shorthand property.
+    expect(identifiers.filter((name) => name === ownName('signal'))).toHaveLength(4)
+  })
+
+  it('counts for each export that the file imports, and for no other', () => {
+    const source = `import { toast as notify } from '@pyreon/toast'\nexport const f = (toast: () => void, announce: () => void) => [toast(), announce(), notify()]`
+    expect(run(source).calls).toEqual([ownName('toast'), 'announce', 'toast'])
+    expect(run(source.replace(`{ toast as notify }`, '* as T').replace('notify()', 'T.toast()')).calls).toEqual([ownName('toast'), 'announce', 'toast'])
+  })
+
+  it('is no type and no member of an enum: the rest of the file reads them as they are', () => {
+    const { identifiers, calls } = run(`import { signal as cell } from '@pyreon/reactivity'
+type signal = 'a'
+enum Kind { signal = 'a' }
+export const a: signal = Kind.signal
+export const n = cell(1)`)
+    expect(identifiers).not.toContain(ownName('signal'))
+    expect(calls).toEqual(['signal'])
   })
 
   it.each([
@@ -115,7 +140,7 @@ export const load = ({ signal }: { signal: AbortSignal }) => fetch('/a', { signa
     ['a package that does not have it', `import { useOnline } from '@pyreon/query'`, '`useOnline` is imported here as `useOnline` from `@pyreon/query`'],
   ])('from %s is named', (_where, line, message) => {
     const { calls, warnings } = run(`${line}\nexport const a = useOnline()`, (name, module) => name === 'useOnline' && module === '@pyreon/hooks')
-    expect(calls).toEqual(['useOnline_'])
+    expect(calls).toEqual([own])
     expect(warnings).toEqual([expect.stringContaining(message)])
   })
 
@@ -125,7 +150,7 @@ export const load = ({ signal }: { signal: AbortSignal }) => fetch('/a', { signa
       () => false,
       () => '@pyreon/query',
     )
-    expect(calls).toEqual(['useOnline_', 'useQuery_'])
+    expect(calls).toEqual([own, ownName('useQuery')])
     expect(warnings).toEqual([expect.stringContaining('`useOnline`, `useQuery` (from @pyreon/query) have NO native lowering in this compile')])
   })
 })

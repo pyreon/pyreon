@@ -87,7 +87,7 @@ class CanonicalNames {
     }
     // Before anything is renamed: what the file itself has under each name. An import has its name without a use of it.
     const inFile = new Set(
-      table.references.filter(({ declaration: d }) => d === null || (d.kind !== 'local' && !this.own.has(d))).map(({ name }) => name),
+      table.references.filter(({ declaration: d }) => d === null || (d.kind !== 'local' && d.only === undefined && !this.own.has(d))).map(({ name }) => name),
     )
     for (const [d, { name }] of imports) if (d.id.name === name) inFile.add(name)
     const ownNames = new Set([...this.own].map((d) => d.id.name as string))
