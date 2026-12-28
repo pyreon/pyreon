@@ -13,6 +13,8 @@ An element, and a function of a Pyreon package, lowers for iOS and Android as wh
 - the same through a file of the app: `export const Row = Stack` in `./ui`
 - `attrs({ component: P.Stack })`, and a base imported under another name because the component has the name of the element (`const Stack = attrs({ component: Base })`)
 
+Warnings and errors have the names of the file: `<Grid …>` and `cell(…)`, not `<Stack …>` and `signal(…)`.
+
 An element from another package that has the name of a built-in one (`import { Text } from '@acme/kit'`), and a component of another file that a constant gives another name, stop the build with the name and what to write.
 
-For plugins of the native compiler: an element is claimed by the package and the export it stands for, so `ElementLowering.aliasable` and `ElementClaimGuard` are gone. `namedTag` reads `P.Stack` too.
+Upgrade: manual — for authors of plugins of the native compiler. An element is claimed by the package and the export it stands for, so remove `ElementLowering.aliasable` and `ElementClaimGuard`. `namedTag` reads `P.Stack` too.

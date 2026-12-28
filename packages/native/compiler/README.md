@@ -136,7 +136,11 @@ These optional fields extend the plugin protocol:
 - `elements` — JSX element lowerings (`{ module, tags, retag?, emit?: { swift?,
 kotlin? }, styleBase? }`; `emit.kotlin` receives the `EmitContext` facade and
   `emit.swift` a `SwiftEmitContext`, which adds only the members with no Compose
-  analogue: `handlerName`, `markColorSchemeUsed()` and the `hostState` slot. The
+  analogue: `handlerName`, `markColorSchemeUsed()` and the `hostState` slot.
+  An element that a plugin builds, or gives another tag (`{ ...el, tag: 'Stack' }`), is the built-in
+  one, whatever the app calls its own components; one that the app wrote and the plugin passes on
+  stays what the app means. `retag` returns a built-in element; `emit` can hand any element but its
+  own to `ctx.emit`. The
   string / layout / action / const / read-only colour-scope members
   (`stringAttr`, `layoutModifiers`, `action`, `constExpr`, `colorScope<T>()`, `withColorScope(el, emit)`) are on
   the shared `EmitContext`). A target with no function falls through to the core, so
@@ -235,7 +239,8 @@ if (binding?.kind === 'package' && binding.module === '@acme/gadget' && binding.
 
 `kind` is `package` (an export: `module` and `name` are those of the package that declares it), `app` (a declaration of
 the app: its `file`, `name`, and what it `is`), `local`, `tag` (`<div>`), `free` (nothing in the file declares it) or
-`made` (a node of the compiler). `written` is the name as the author wrote it: use it in a message.
+`made` (a node of the compiler). `written` is the name as the author wrote it. A warning can say `<Gadget>` or
+`useGadget()`: the compiler puts in the names of the file.
 
 A plugin that returns IR says what its own nodes are:
 
