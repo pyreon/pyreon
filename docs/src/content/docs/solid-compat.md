@@ -3,7 +3,7 @@ title: '@pyreon/solid-compat'
 description: SolidJS-compatible reactive API that runs on Pyreon's reactive engine.
 ---
 
-`@pyreon/solid-compat` runs Solid 1 components on Pyreon: signals, effects, stores, control flow, `render` and `hydrate`. Most components keep their code. A few everyday Solid forms need a small change, and they are all listed under [What to change](#what-to-change).
+`@pyreon/solid-compat` runs Solid 1 components on Pyreon: signals, effects, stores, control flow, `render` and `hydrate`. A component runs once, and each place on the page follows the signals it reads, as in Solid. Components keep their code. What is different, and the few forms that need a change, are under [Key Differences](#key-differences-from-solidjs).
 
 <PackageBadge name="@pyreon/solid-compat" href="/docs/solid-compat" />
 
@@ -48,7 +48,7 @@ import { defineConfig } from 'vite'
 export default defineConfig({ plugins: [pyreon({ compat: 'solid' })] })
 ```
 
-The option points every import from `solid-js`, `solid-js/web` and `solid-js/store` to this package, and it lets the layer handle the JSX of your app. Both are needed: with import aliases alone, the page keeps showing the first value.
+The option points every import from `solid-js`, `solid-js/web` and `solid-js/store` to this package, and it compiles the JSX of your app as Solid does, so that `{count()}` follows its signal. Both are needed: with import aliases alone, the page keeps showing the first value.
 
 **2. Keep your code.** The imports stay as they are:
 
@@ -78,75 +78,85 @@ render(() => <Counter />, document.getElementById('app')!)
 
 You can also import from `@pyreon/solid-compat` directly, which is the same code. The examples below do that.
 
-**With TypeScript**, set `"jsxImportSource": "@pyreon/solid-compat"` in `tsconfig.json`, and add a `src/compat.d.ts` that gives the imports of `solid-js` the types of this package, see [Compat layers](/docs/typescript#compat-layers). A new project made with `--compat solid` has both.
+**With TypeScript**, set `"jsxImportSource": "@pyreon/solid-compat"` in `tsconfig.json`, and add a `src/compat.d.ts` that gives the imports of `solid-js` the types of this package, see [Compat layers](/docs/typescript#compat-layers). A new project made with `--compat solid` has both. The types know what Solid takes on an element: `ref={box}`, `onClick={[select, row]}`, `classList`, `on:`, `oncapture:`, `prop:`, `attr:`, `bool:` and `use:`.
 
 Pyreon's own hooks work in these components too: see [Pyreon's own hooks in a component](#pyreons-own-hooks-in-a-component).
 
-## What to change
+## What follows a signal
 
-These forms work in Solid and not here. Each one has a small replacement:
+The body of a component runs once. An expression in JSX that calls something or reads a member is followed: `{count()}`, `{store.user.name}`, ``title={`${count()} items`}``, `<Row of={row()} />`. This is Solid's rule, and it holds for every signal, memo and store, also for one that is made in a module. When a value changes, only the place that reads it is written: the elements around it stay, with their focus, their selection and what is typed into them.
 
-| In Solid | Here |
-| --- | --- |
-| `let box` with `ref={box}` | A function: `ref={(element) => { box = element }}` |
-| `{count()}` for a signal from outside the component, and every `{store.name}` | A function: `{() => count()}`, `{() => store.name}` ([#5450](https://github.com/pyreon/pyreon/issues/5450)) |
-| `let nextId = 1` or a timer in the component body | Move it outside the component or into `createEffect`. The body runs again on every change. |
-
-### Signals made outside a component
-
-A signal, memo or store that is made outside a component, for example in a module, updates the page only where you read it in a function. This is the difference from Solid that is easiest to miss: `{count()}` shows the first value and never changes, without a warning.
+What stands in the body itself is read once:
 
 ```tsx
-export const [count, setCount] = createSignal(0) // in a module
+function Cart(props: { items: Item[] }) {
+  const [open, setOpen] = createSignal(true)
 
-<p>{count()}</p> // never updates
-<p>{() => count()}</p> // updates
-<p title={() => `${count()} items`} /> // updates
-<Show when={() => count() > 0}>…</Show> // updates
+  const count = props.items.length // the number at the start
+  const label = () => `${props.items.length} items` // follows
+
+  return (
+    <p>
+      {count} {label()} {open() ? 'open' : 'closed'}
+    </p>
+  )
+}
 ```
 
-A memo made inside a component does not help: `{double()}` stays too when only the outside signal changes. A signal made inside the component needs no function.
+The same goes for an early return, `if (user.loading) return …`, and for props that are taken apart, `({ items }) => …`. Write `<Show>` or a condition in JSX, and `props.items`.
+
+`/*@once*/` in front of an expression reads it once, as in Solid.
+
+:::tip Changed in 0.63
+Until 0.62 the whole body ran again after a change, so ``const label = `${count()} items` `` followed the signal. Now it keeps its first value, as in Solid: make a function of it, ``const label = () => `${count()} items` ``.
+:::
+
+**JSX that the build did not see.** The functions around the expressions are made by `pyreon({ compat: 'solid' })`. A test that runs without the plugin, or a library that brings JSX compiled for another runtime, shows the first values only. In development the console names the component, and the file if it is known. Let the plugin compile the file, or write the function yourself: `{() => count()}` works everywhere.
 
 ## Key Differences from SolidJS
 
-**A component runs again when one of its signals changes.** Solid runs a component once and then updates single DOM nodes. This layer runs the whole component body again and updates its output. Effects, memos and signals keep their state between runs. A plain variable in the body starts again.
+The layer is compared with Solid 1.9 by a set of pages that run in both: the page, its elements, the focus and the order of effects have to be the same after every step. This is what stays different.
+
+**JSX is a description, not an element.** In Solid `const box = <div />` is a `<div>`. Here it is a description of one, and the element is made where you show it.
+
+- Take the element from a `ref`: `<div ref={box} />`, and not from the JSX.
+- A component in a variable starts when it is shown, and starts from the beginning when it is shown again after it was gone. Two places that show one variable show two elements.
+- [`children()`](#children) gives descriptions with `type` and `props`.
+
+**The order of some things.** Your code sees these only if it depends on them:
 
 | | Solid | `@pyreon/solid-compat` |
 | --- | --- | --- |
-| Update after a change | The DOM nodes that read the signal | The component that owns the signal |
-| `createEffect` | Runs after the DOM is updated | Runs before. Use `requestAnimationFrame` in it to read or scroll the new DOM |
-| `createRenderEffect`, `createComputed` | Their own timing | In a browser the same as `createEffect`. On a server they run once, `createEffect` does not |
-| `useTransition`, `startTransition` | Can keep the old screen while the new one loads | Run at once, `isPending()` is always `false`. A resource that asks again inside one shows no fallback, see [Transitions](#transitions) |
-| `mergeProps`, `splitProps` | Keep reactive props reactive | The same |
+| Two components side by side that go in one update | The last one may end first | They end in the order in which they stand |
+| Effects that read the same signal | Their order can change with each update | They run in the order in which they were made |
+| `createComputed` and `createRenderEffect` that read the same signal | All computations first | In the order in which they were made |
+| `catchError` | Its handler hears of an error after the page is right | At once |
+| `ref` on content that comes with an update | Before the element is in the page | The element is in the page already |
+| A memo in content that the same update takes away | May not run | May run once more |
 
-An empty text, `0` or `NaN` switches a boolean attribute off, as an expression does in Solid: `disabled={error()}` without an error is a button that works. JSX can't tell `disabled=""` from that, so write `disabled` where the attribute is meant to be there.
+**Waiting.** Effects in an inner `<Suspense>` wait until the outer one shows its content, so they always find their elements on the page. In a transition the page stays as it is, and `resource.state` says `refreshing` during it. See [Transitions](#transitions) and [Resources and Suspense](#resources-and-suspense).
 
-## Known limitation: a parent re-render mounts its children again
+**On elements.** `class:name={…}` and `style:color={…}` are not supported: write `classList={{ name: … }}` and `style={{ color: … }}`. An empty text, `0` or `NaN` switches a boolean attribute off, as an expression does in Solid: `disabled={error()}` without an error is a button that works. JSX can't tell `disabled=""` from that, so write `disabled` where the attribute is meant to be there. `key` on a component does nothing, as in Solid.
 
-When a component re-renders, the compat layer mounts its child components again instead of updating them in place. `@pyreon/solid-compat` keeps the child's `createSignal` state by position: a child rendered at the same place, by the same component and with the same key, gets its previous state back (a different component or key starts fresh; a component defined inside the parent's body, or a HOC applied during render, counts as the same component because its source is the same, and so do two same-source components from one factory). Its DOM is still rebuilt, though: `onMount` does not run again (and `onCleanup` does not run, since the child lives on), so an element captured in `onMount` is left detached. A component's `onCleanup` runs once, when it is removed. Its body runs again on every re-render, so each render registers its `onCleanup` again: the latest render's closure is the one that runs, and one registered in a branch that no longer runs is kept and runs on removal too. A child that was removed and is shown again starts fresh, with its own `onMount`. The component body runs again on every parent re-render, so create timers and subscriptions in `createEffect`, not in the body: a timer the body starts on each render is cleared only by the cleanup of the render that is current when the component is removed. SolidJS keeps the child and its DOM. Tracked in [#5256](https://github.com/pyreon/pyreon/issues/5256).
-
-The component's own elements are made again too, so an element ref gets the new element on each update. A ref that writes a signal the component shows renders it once more when its element appears, and then no more. As in Solid, a ref is never called with `null`.
-
-What works today:
-
-- Keep state that must survive in a store, or in a signal created outside the component, and read it from the child in a function, `{() => count()}`.
-- Drive the update through signals so the parent does not re-render: read a `@pyreon/reactivity` signal in a function child, `{() => count()}`, and only that part of the DOM updates.
-
-Real reconciliation, which updates children in place, is planned.
+**`onMount`** runs a function that it gets back when the component goes. Solid ignores it.
 
 ## Pyreon's own hooks in a component
 
-`useHead()`, `useQuery()`, `onMount()`, `effect()` and the other hooks of Pyreon work in a component of this layer. When the state of the component changes, its body runs again and calls them all again. There are two kinds.
+`useHead()`, `useQuery()`, `onMount()`, `effect()` and the other hooks of Pyreon work in a component of this layer as they do in Pyreon: call them once, in the body. What they make goes with the component.
 
-**The hooks of `@pyreon/hooks`, and `useSubscription()` and `useSSE()`, last as long as the component calls them.** A timer goes on, a debounced callback keeps its last call, `useToggle()` keeps its state, and a connection stays open. A callback is that of the last run, and a value they start with, such as the one of `useCounter(1)`, counts once. Two calls of the same hook are told apart by their order: do not call one of them in an `if`.
+```tsx
+import { useQuery } from '@pyreon/query'
 
-Read what such a hook gives in a function: `{() => size().width}`. The body runs again for the component's own state only, so `{size().width}` keeps the first value.
+function Orders(props: { user: string }) {
+  const orders = useQuery(() => ({ queryKey: ['orders', props.user], queryFn: () => loadOrders(props.user) }))
 
-**`onMount()`, `effect()` and what is made of them (`useHead()`, `useQuery()`, `useStorage()`, `useUpdateEffect()`) belong to one run of the body.** What the last run set up ends, and the new run sets it up anew.
+  return <p>{orders.data()?.length} orders</p>
+}
+```
 
-`onMount()` runs again after every run of the body. To load data once, use `onMount()` of `solid-js`. `useQuery()` asks the server again on every run too, unless its data is still fresh: with the default `staleTime` of 0 it never is, so set a `staleTime`.
+Do not call one inside an expression of JSX, `{useOnline()()}`: it belongs to the component, and there it would start again with every update.
 
-So a `signal()` or a `useForm()` made in the body starts over when that happens. Keep state that has to last in `createSignal()`. A component marked with [`nativeCompat()`](/docs/native-compat) runs its body once, as in Pyreon, until a component around it renders again. It cannot use the hooks of this layer.
+A `signal()` of Pyreon is followed in JSX like one of Solid. Components made for Pyreon work here and get live props, see [Native components](/docs/native-compat).
 
 ## API Reference
 
@@ -198,19 +208,19 @@ const fullName = createMemo(() => `${firstName()} ${lastName()}`)
 **Signal as a reactive data source for components:**
 
 ```tsx
-// Parent passes a signal getter to child -- child reads it reactively
+// The prop is live: `Display` runs once, and its text follows the signal
 function Parent() {
   const [count, setCount] = createSignal(0)
   return (
     <div>
-      <Display count={count} />
+      <Display count={count()} />
       <button onClick={() => setCount((prev) => prev + 1)}>+1</button>
     </div>
   )
 }
 
-function Display(props: { count: () => number }) {
-  return <span>Count: {props.count()}</span>
+function Display(props: { count: number }) {
+  return <span>Count: {props.count}</span>
 }
 ```
 
@@ -221,10 +231,11 @@ function Display(props: { count: () => number }) {
 #### `createEffect`
 
 ```ts
-function createEffect(fn: () => void): void
+function createEffect<T>(fn: (previous: T | undefined) => T): void
+function createEffect<T>(fn: (previous: T) => T, value: T): void
 ```
 
-In a browser it runs `fn` immediately and re-runs it whenever any signal read inside `fn` changes. It does not run while a server renders a page, as in Solid. Backed by Pyreon's `effect()`.
+Runs `fn` once the page is right, and again after each update that changes a signal it read. So it finds the elements of the component on the page, and in an update the new values are written before it runs. It has run when the call that set the signal returns. The next run gets what the last one returned. It does not run while a server renders a page.
 
 ```tsx
 createEffect(() => {
@@ -235,24 +246,17 @@ createEffect(() => {
 **Effect with DOM manipulation:**
 
 ```tsx
-function AutoScroll(props: { messages: () => Message[] }) {
-  let box: HTMLElement | null = null
+function AutoScroll(props: { messages: Message[] }) {
+  let box: HTMLDivElement | undefined
 
   createEffect(() => {
-    props.messages() // run again for every new message
-
-    // The new message is in the DOM one frame later.
-    requestAnimationFrame(() => box?.scrollTo({ top: box.scrollHeight }))
+    // Run again for every new message. It is on the page by then.
+    if (props.messages.length > 0) box?.scrollTo({ top: box.scrollHeight })
   })
 
   return (
-    <div
-      class="messages"
-      ref={(element) => {
-        box = element
-      }}
-    >
-      {() => props.messages().map((message) => <p>{message.text}</p>)}
+    <div class="messages" ref={box}>
+      <For each={props.messages}>{(message) => <p>{message.text}</p>}</For>
     </div>
   )
 }
@@ -261,12 +265,11 @@ function AutoScroll(props: { messages: () => Message[] }) {
 **Effect with cleanup pattern:**
 
 ```tsx
-function WebSocketComponent(props: { url: () => string }) {
+function LiveMessages(props: { url: string }) {
   const [messages, setMessages] = createSignal<string[]>([])
 
   createEffect(() => {
-    const wsUrl = props.url()
-    const ws = new WebSocket(wsUrl)
+    const ws = new WebSocket(props.url)
 
     ws.onmessage = (e) => {
       setMessages((prev) => [...prev, e.data])
@@ -277,17 +280,18 @@ function WebSocketComponent(props: { url: () => string }) {
     onCleanup(() => ws.close())
   })
 
-  return <ul>{() => messages().map((m) => <li>{m}</li>)}</ul>
+  return <ul>{messages().map((m) => <li>{m}</li>)}</ul>
 }
 ```
 
 #### `createRenderEffect`
 
 ```ts
-function createRenderEffect(fn: () => void): void
+function createRenderEffect<T>(fn: (previous: T | undefined) => T): void
+function createRenderEffect<T>(fn: (previous: T) => T, value: T): void
 ```
 
-In a browser the same as `createEffect`: Solid runs it earlier than other effects, this layer makes no difference between the two. On a server it runs once, and `createEffect` does not.
+Runs at once, while the page is being made, and later as part of an update, before the effects of `createEffect`. On a server it runs once, and `createEffect` does not.
 
 ```tsx
 createRenderEffect(() => {
@@ -418,8 +422,8 @@ const appState = createRoot((dispose) => {
 function Header() {
   return (
     <header class={appState.theme()}>
-      <Show when={appState.isLoggedIn} fallback={<LoginButton />}>
-        <UserMenu user={appState.user} />
+      <Show when={appState.isLoggedIn()} fallback={<LoginButton />}>
+        <UserMenu user={appState.user()} />
       </Show>
     </header>
   )
@@ -449,14 +453,12 @@ setTimeout(() => {
 **Async data loading with owner preservation:**
 
 ```tsx
-function AsyncLoader(props: { url: () => string }) {
+function AsyncLoader(props: { url: string }) {
   const [data, setData] = createSignal<any>(null)
   const owner = getOwner()
 
   createEffect(() => {
-    const url = props.url()
-
-    fetch(url)
+    fetch(props.url)
       .then((r) => r.json())
       .then((result) => {
         // Run in the component's scope so effects are properly tracked
@@ -466,7 +468,7 @@ function AsyncLoader(props: { url: () => string }) {
       })
   })
 
-  return () => (data() ? <SalesTable data={data} /> : <Loading />)
+  return <Show when={data()} fallback={<Loading />}>{(sales) => <SalesTable data={sales()} />}</Show>
 }
 ```
 
@@ -614,43 +616,35 @@ function TodoItem(props: { todo: Todo; onToggle: () => void }) {
 #### `onMount`
 
 ```ts
-function onMount(fn: () => (() => void) | void): void
+function onMount(fn: () => void): void
 ```
 
-Runs `fn` once, after the component is on the page. The component owns what `fn` starts, as in Solid: an `onCleanup` in it runs, and the effects and memos made in it end, when the component is removed.
+Runs `fn` once, after the component is on the page. In a `<Suspense>` that waits, it runs when the content shows. The component owns what `fn` starts, as in Solid: an `onCleanup` in it runs, and the effects and memos made in it end, when the component is removed.
 
 ```tsx
 function AutoFocus() {
-  let input: HTMLInputElement | null = null
+  let input: HTMLInputElement | undefined
 
   onMount(() => input?.focus())
 
-  return (
-    <input
-      ref={(element) => {
-        input = element
-      }}
-    />
-  )
+  return <input ref={input} />
 }
 ```
 
 #### `onCleanup`
 
 ```ts
-function onCleanup(fn: () => void): void
+function onCleanup<T extends () => void>(fn: T): T
 ```
 
-Registers a cleanup on the current owner, as in Solid: inside `createEffect` it runs before each re-run and when the effect is disposed; in a component body it runs on unmount; inside `createRoot` it runs when the root is disposed. One difference: in a browser, a root made in the body of a component leaves its cleanups to the component, because the body runs again on each change.
+Registers a cleanup on the current owner, as in Solid: inside `createEffect` it runs before each re-run and when the effect is disposed; in a component body it runs on unmount; inside `createRoot` it runs when the root is disposed.
 
 ```tsx
 function Timer() {
   const [elapsed, setElapsed] = createSignal(0)
 
-  createEffect(() => {
-    const id = setInterval(() => setElapsed((previous) => previous + 1), 1000)
-    onCleanup(() => clearInterval(id))
-  })
+  const id = setInterval(() => setElapsed((previous) => previous + 1), 1000)
+  onCleanup(() => clearInterval(id))
 
   return <p>Elapsed: {elapsed()}s</p>
 }
@@ -710,13 +704,13 @@ const isChecked = createSelector(checkedIds, (id: number, ids) => ids.has(id))
 **Selectable list:**
 
 ```tsx
-function SelectableList(props: { items: () => Item[] }) {
+function SelectableList(props: { items: Item[] }) {
   const [selectedId, setSelectedId] = createSignal<number | null>(null)
   const isSelected = createSelector(() => selectedId())
 
   return (
     <ul>
-      <For each={props.items} by={(item) => item.id}>
+      <For each={props.items}>
         {(item) => (
           <li
             class={isSelected(item.id) ? 'selected' : ''}
@@ -788,7 +782,7 @@ const merged = mergeProps({ class: 'default' }, dynamicProps)
 // merged.class reads the getter, returning the reactive value
 ```
 
-A prop that is `undefined` leaves the one before it, so a default holds when a parent passes `undefined`. A source may also be a function that returns props, or nothing: `mergeProps(defaults, () => settings(), props)`.
+A prop that is `undefined` leaves the one before it, so a default holds when a parent passes `undefined`. A source may also be a function that returns props, or nothing: `mergeProps(defaults, () => settings(), props)`. When a component gets `{...settings()}`, its props follow the object that is there now, also when that has other names.
 
 #### `splitProps`
 
@@ -846,7 +840,7 @@ function Card(props: { title: string; padding?: string; onClick?: () => void }) 
 function children(fn: () => VNodeChild): (() => ResolvedChildren) & { toArray: () => VNodeChildAtom[] }
 ```
 
-Gives you the children as values, so that you can count, filter or inspect them. To put children on the page you do not need it: write `{props.children}`. Functions without arguments are called, and lists in lists become one. `toArray()` is always a list, also for one child or none. A child element is a VNode with `type` and `props`, not a DOM element as in Solid.
+Gives you the children as values, so that you can count, filter or inspect them. To put children on the page you do not need it: write `{props.children}`. Functions without arguments are called, and lists in lists become one. `toArray()` is always a list, also for one child or none. A child element is a description with `type` and `props`, not a DOM element as in Solid.
 
 ```tsx
 function List(props: { children: VNodeChild }) {
@@ -908,10 +902,10 @@ function NavLink(props: { href: string; label: string; component: { preload: () 
 // Render with Suspense
 ;<Suspense fallback={<div class="skeleton" />}>
   <Switch>
-    <Match when={() => page() === 'dashboard'}>
+    <Match when={page() === 'dashboard'}>
       <Dashboard />
     </Match>
-    <Match when={() => page() === 'settings'}>
+    <Match when={page() === 'settings'}>
       <Settings />
     </Match>
   </Switch>
@@ -928,7 +922,7 @@ function createContext<T>(): Context<T | undefined>
 function useContext<T>(context: Context<T>): T
 ```
 
-As in Solid: the context has a `Provider`, and `useContext` reads the nearest value above. It returns the default when there is none, or when the value is `undefined`. A context of `@pyreon/core` works in `useContext` too.
+As in Solid: the context has a `Provider`, and `useContext` reads the nearest value above. It returns the default when there is none, or when the value is `undefined`. `value` is read once, when the provider starts, so give it a signal or a store and not `count()`. A context of `@pyreon/core` works in `useContext` too.
 
 ```tsx
 const CounterContext = createContext({ count: () => 0, increment: () => {} })
@@ -953,20 +947,20 @@ function CounterButton() {
 
 ### Control Flow Components
 
-`<Show>`, `<For>`, `<Index>`, `<Switch>` and `<Match>` take the props and children they have in Solid. `when` and `each` also take a function. Inside a component use either form for its own signals. For a signal made outside, only the function updates.
+`<Show>`, `<For>`, `<Index>`, `<Switch>` and `<Match>` take the props and children they have in Solid. `when` and `each` also take a function, `when={() => count() > 5}`, which Solid does not.
 
 #### `Show`
 
 Conditionally renders children when `when` is truthy. Optionally renders a `fallback` when falsy.
 
 ```tsx
-<Show when={() => user()} fallback={<LoginPage />}>
-  <Dashboard user={user} />
+<Show when={user()} fallback={<LoginPage />}>
+  <Dashboard user={user()} />
 </Show>
 
 // Nested conditions
-<Show when={() => isAuthenticated()}>
-  <Show when={() => hasPermission('admin')} fallback={<AccessDenied />}>
+<Show when={isAuthenticated()}>
+  <Show when={hasPermission('admin')} fallback={<AccessDenied />}>
     <AdminPanel />
   </Show>
 </Show>
@@ -977,7 +971,7 @@ Conditionally renders children when `when` is truthy. Optionally renders a `fall
 
 #### `For`
 
-Renders a list. An item keeps its row while it is in the list. A row that takes the index is rendered again when it moves.
+Renders a list. An item keeps its row while it is in the list, also when it moves: `index()` follows.
 
 ```tsx
 <For each={items()} fallback={<p>No items</p>}>
@@ -990,22 +984,22 @@ Renders a list. An item keeps its row while it is in the list. A row that takes 
 </For>
 ```
 
-**`by`, for items that are new objects each time.** The items of an answer from a server are all new objects, and in a `createStore` list the one that changed is. Its row is made again. Give `<For>` a key and the row stays, with what is in it, such as the text somebody types into an input. A row that stays keeps the item it was made with. An item of a store always has the values of now, so read them in a function:
+**`by`, for items that are new objects each time.** The items of an answer from a server are all new objects, so all rows are made again. In Solid you put such an answer into a store with [`reconcile`](#stores-solid-jsstore), and that works here. `<For>` of this layer also takes a key: the row stays, with what is in it, such as the text somebody types into an input. A row that stays keeps the item it was made with.
 
 ```tsx
-<For each={state.users} by={(user) => user.id}>
-  {(user) => <li>{() => user.name}</li>}
+<For each={answer()} by={(user) => user.id}>
+  {(user) => <li>{user.name}</li>}
 </For>
 ```
 
 **For with complex items:**
 
 ```tsx
-function UserTable(props: { users: () => User[] }) {
+function UserTable(props: { users: User[] }) {
   const [sortBy, setSortBy] = createSignal<keyof User>('name')
 
   const sortedUsers = createMemo(() =>
-    [...props.users()].sort((a, b) => String(a[sortBy()]).localeCompare(String(b[sortBy()]))),
+    [...props.users].sort((a, b) => String(a[sortBy()]).localeCompare(String(b[sortBy()]))),
   )
 
   return (
@@ -1018,7 +1012,7 @@ function UserTable(props: { users: () => User[] }) {
         </tr>
       </thead>
       <tbody>
-        <For each={sortedUsers} by={(u) => u.id}>
+        <For each={sortedUsers()}>
           {(user) => (
             <tr>
               <td>{user.name}</td>
@@ -1047,24 +1041,22 @@ Renders a list by place: the row of a place stays while the list is long enough,
 </Index>
 ```
 
-Only the rows whose item changed are rendered again. They are new elements then, while Solid changes the text in the old ones: an `<input>` in such a row loses the focus when its own item changes.
-
 `mapArray(list, fn, { fallback })` and `indexArray(list, fn, { fallback })` do the same outside JSX. An `undefined`, `null` or `false` list is an empty one.
 
 #### `Switch` / `Match`
 
-Multi-branch conditional rendering. Evaluates `Match` children in order; renders the first whose `when()` is truthy.
+Multi-branch conditional rendering. Evaluates `Match` children in order; renders the first whose `when` is truthy.
 
 ```tsx
 <Switch fallback={<p>Unknown status</p>}>
-  <Match when={() => status() === 'loading'}>
+  <Match when={status() === 'loading'}>
     <Spinner />
   </Match>
-  <Match when={() => status() === 'error'}>
-    <ErrorMessage error={error} />
+  <Match when={status() === 'error'}>
+    <ErrorMessage error={error()} />
   </Match>
-  <Match when={() => status() === 'ready'}>
-    <Content data={data} />
+  <Match when={status() === 'ready'}>
+    <Content data={data()} />
   </Match>
 </Switch>
 ```
@@ -1075,22 +1067,20 @@ Multi-branch conditional rendering. Evaluates `Match` children in order; renders
 function Router() {
   const [path, setPath] = createSignal(window.location.pathname)
 
-  createEffect(() => {
-    const handler = () => setPath(window.location.pathname)
-    window.addEventListener('popstate', handler)
-    onCleanup(() => window.removeEventListener('popstate', handler))
-  })
+  const handler = () => setPath(window.location.pathname)
+  window.addEventListener('popstate', handler)
+  onCleanup(() => window.removeEventListener('popstate', handler))
 
   return (
     <Switch fallback={<NotFound />}>
-      <Match when={() => path() === '/'}>
+      <Match when={path() === '/'}>
         <Home />
       </Match>
-      <Match when={() => path() === '/about'}>
+      <Match when={path() === '/about'}>
         <About />
       </Match>
-      <Match when={() => path().startsWith('/user/')}>
-        <UserProfile id={() => path().split('/')[2]} />
+      <Match when={path().startsWith('/user/')}>
+        <UserProfile id={path().split('/')[2]} />
       </Match>
     </Switch>
   )
@@ -1117,7 +1107,7 @@ Accepted so Solid code that uses it runs: its children render, and each `<Suspen
 
 #### `ErrorBoundary`
 
-Catches errors in its subtree and renders a fallback.
+Shows the fallback when something in it throws: a component, an expression, a memo or an effect, at the start and in an update.
 
 ```tsx
 <ErrorBoundary
@@ -1160,7 +1150,7 @@ const Blue = (p: { children?: VNodeChild }) => <span style="color:blue">{p.child
 ;<Dynamic component={isError() ? Red : Blue}>status</Dynamic>
 ```
 
-`createDynamic(() => component, props)` does the same without JSX, and also follows a signal made outside the component. `createComponent(Component, props)` makes a component without JSX.
+`createDynamic(() => component, props)` does the same without JSX. `createComponent(Component, props)` makes a component without JSX.
 
 ### Portals
 
@@ -1201,7 +1191,7 @@ These correspond to Solid's `solid-js/web` entry point. `@pyreon/solid-compat` e
 function render(code: () => VNodeChild, element: MountableElement): () => void
 ```
 
-Mounts an app into a DOM element and returns a dispose function. Solid's signature is `render(code: () => JSX.Element, element): () => void`. The `code` thunk is passed directly to Pyreon's `mount` -- `VNodeChild` includes the accessor form `() => VNodeChildAtom`, so the thunk is a valid reactive root child (it re-evaluates on signal change). `mount` returns its own unmount/dispose function, which is returned verbatim -- calling it removes everything and disposes effects, matching Solid's contract.
+Mounts an app into a DOM element and returns a dispose function. `code` runs once. The function that comes back takes everything away and ends its effects.
 
 ```tsx
 import { render } from '@pyreon/solid-compat'
@@ -1222,7 +1212,7 @@ const dispose = render(() => <Counter />, document.getElementById('app')!)
 function hydrate(code: () => VNodeChild, element: MountableElement): () => void
 ```
 
-Hydrates server-rendered markup in `element` and returns a dispose function. Solid's signature is `hydrate(code: () => JSX.Element, element): () => void`. Maps onto `@pyreon/runtime-dom`'s `hydrateRoot(container, vnode)`, which itself returns a dispose function (returned verbatim here, matching Solid's contract). As with `render`, the `code` thunk is a valid reactive root child.
+Hydrates server-rendered markup in `element` and returns a dispose function. The elements that the server sent stay, with the focus and with what somebody has typed into them. A field with `value={text()}` gets the value of its signal, as in Solid.
 
 ```tsx
 import { hydrate } from '@pyreon/solid-compat'
@@ -1280,19 +1270,21 @@ async function loadUser(id: number): Promise<{ name: string }> {
   return (await fetch(`/api/users/${id}`)).json()
 }
 
-function UserCard(props: { id: () => number }) {
-  const [user, { refetch }] = createResource(props.id, loadUser)
+function UserCard(props: { id: number }) {
+  const [user, { refetch }] = createResource(() => props.id, loadUser)
 
-  if (user.loading) return <p>Loading…</p>
-  if (user.error) return <button onClick={refetch}>Try again</button>
-
-  return <p>{user()?.name}</p>
+  return (
+    <Switch fallback={<p>{user()?.name}</p>}>
+      <Match when={user.loading}>Loading…</Match>
+      <Match when={user.error}>
+        <button onClick={() => refetch()}>Try again</button>
+      </Match>
+    </Switch>
+  )
 }
 ```
 
-The component runs again when the state of the resource changes, so an early `return` works here.
-
-In a component the resource is made once: another request starts only when the source changes or after `refetch()`. A signal that only the fetcher reads does not start one.
+Another request starts only when the source changes or after `refetch()`. A signal that only the fetcher reads does not start one.
 
 | | |
 | --- | --- |
@@ -1347,13 +1339,8 @@ A memo that reads a resource counts like the page: the boundary waits. An effect
 Different from Solid:
 
 - **The browser asks again after hydration.** The page a server sends carries the content, not the data behind it. The content stays on the page, but it reacts to no click or key until the browser has its own copy of the data. Solid puts the data into the page and does not ask again.
-- **The first request of a resource shows the fallback, also inside `startTransition`.** Solid keeps the page as it was until the data is there.
-- **A failed resource without an `<ErrorBoundary>`** makes `renderToString` reject with the error, and a stream keeps the fallback.
+- **A failed resource without an `<ErrorBoundary>`** is reported in the console, and the content shows without the value until the next answer. Solid keeps the fallback for ever. On a server `renderToString` rejects with the error, and a stream keeps the fallback.
 - **`renderToString` waits as long as the request takes.** Give a request that may never answer a time limit of its own.
-- **A resource made outside a component**, in a module or directly in `render()`, updates only what reads it in a function: `{() => user()}`. The same goes for [every signal made outside a component](#signals-made-outside-a-component).
-- **After an error the page tries again when the component that writes the `<ErrorBoundary>` renders again**, with a new request. Solid keeps the error until `reset()`.
-- **Content that is removed while it waits disappears at once.** Solid keeps the fallback until the request ends.
-- **A memo in the component that writes the `<Suspense>`** makes that boundary wait. In Solid only what is read inside the boundary does.
 
 ### createResource state
 
@@ -1384,18 +1371,22 @@ There is no `.pending` property -- it is not a real Solid `Resource` field. Use 
 
 ## Transitions
 
-`startTransition` and `useTransition` do one thing: a resource that asks again inside them keeps its content on the page, and `<Suspense>` shows no fallback (see [Resources and Suspense](#resources-and-suspense)). For everything else they are kept for source compatibility only. Pyreon has no concurrent / time-slicing scheduler, so:
-
-- `startTransition(fn)` runs `fn` **synchronously** -- it does not defer or batch work into a low-priority transition. Its promise resolves when the requests it caused have ended.
-- `useTransition()` returns `[isPending, start]` where `isPending()` is **always `false`** and `start(fn)` runs `fn` synchronously.
+`startTransition` and `useTransition` keep the page as it is while a resource asks: `<Suspense>` shows no fallback, neither for another request nor for the first one of a resource that is on the page already. `isPending()` is `true` until the answers are there, and the promise of `startTransition` resolves then.
 
 ```tsx
 const [isPending, start] = useTransition()
-start(() => setTab('profile')) // runs synchronously
-isPending() // always false
+
+return (
+  <div class={isPending() ? 'dim' : ''}>
+    <button onClick={() => start(() => setUserId(2))}>Next user</button>
+    <Suspense fallback={<p>Loading…</p>}>
+      <User id={userId()} />
+    </Suspense>
+  </div>
+)
 ```
 
-If you depend on Solid's concurrent-rendering behavior (deferred updates, pending indicators driven by `isPending`), it is not available here.
+One thing is different. Solid keeps the whole old state next to the new one until everything is there. Here a signal that is set in a transition has its new value at once, and only what waits for a resource keeps the old one. So a heading `{userId()}` changes before the user below it does, and `user.state` says `refreshing` during the transition.
 
 ## Observables
 
@@ -1414,7 +1405,7 @@ const width = from((set) => {
 }, window.innerWidth)
 ```
 
-A subscription ends with the component, effect or root that made it. A component subscribes once, however often it renders. On a server `observable()` emits nothing.
+A subscription ends with the component, effect or root that made it. On a server `observable()` emits nothing.
 
 ## Not supported
 
@@ -1424,7 +1415,8 @@ Several real SolidJS APIs are not implemented. They are not exported, so importi
 - **`onError`** -- deprecated in Solid too. Use `catchError` or `<ErrorBoundary>`.
 - **`isServer`** -- use `@pyreon/reactivity`'s `isServer` / `isClient`.
 - **SSR entry points** -- `renderToString`, `renderToStringAsync`, `renderToStream`, `HydrationScript`, `NoHydration`, `Assets`. Solid's canonical SSR pipeline is out of scope; use Pyreon's own SSR (`@pyreon/runtime-server` / `@pyreon/server`).
-- **`dom-expressions` codegen helpers** -- the functions `template`, `insert`, `spread`, `classList`, `delegateEvents`, etc. (The `classList` attribute works.) This package uses Pyreon's own JSX compiler, not Solid's `babel-plugin-jsx-dom-expressions`.
+- **Libraries of components that Solid's compiler has compiled** -- their code calls `template`, `insert`, `spread` or `delegateEvents`, which are not here. A library without JSX, such as one of signals and helpers, works as it is.
+- **`class:name` and `style:name`** -- write `classList={{ name: … }}` and `style={{ name: … }}`.
 
 ## Real-World Patterns
 
@@ -1487,7 +1479,7 @@ function TodoApp() {
       <form onSubmit={addTodo}>
         <input
           value={input()}
-          onInput={(e) => setInput((e.target as HTMLInputElement).value)}
+          onInput={(e) => setInput(e.currentTarget.value)}
           placeholder="What needs to be done?"
         />
         <button type="submit">Add</button>
@@ -1523,9 +1515,9 @@ function TodoApp() {
         </For>
       </ul>
 
-      <Show when={() => todos().length > 0}>
+      <Show when={todos().length > 0}>
         <p class="footer">
-          {remaining()} item{() => (remaining() === 1 ? '' : 's')} left
+          {remaining()} item{remaining() === 1 ? '' : 's'} left
         </p>
       </Show>
     </div>
@@ -1560,7 +1552,7 @@ function Settings() {
     <div>
       <select
         value={theme()}
-        onChange={(e) => setTheme((e.target as HTMLSelectElement).value)}
+        onChange={(e) => setTheme(e.currentTarget.value)}
       >
         <option value="light">Light</option>
         <option value="dark">Dark</option>
@@ -1570,7 +1562,7 @@ function Settings() {
         min="12"
         max="24"
         value={fontSize()}
-        onInput={(e) => setFontSize(Number((e.target as HTMLInputElement).value))}
+        onInput={(e) => setFontSize(Number(e.currentTarget.value))}
       />
     </div>
   )
@@ -1605,7 +1597,7 @@ function SearchBox() {
   return (
     <input
       value={query()}
-      onInput={(e) => setQuery((e.target as HTMLInputElement).value)}
+      onInput={(e) => setQuery(e.currentTarget.value)}
       placeholder="Search..."
     />
   )
@@ -1614,7 +1606,7 @@ function SearchBox() {
 
 ## Stores (`solid-js/store`)
 
-`createStore`, `produce`, `reconcile` and `unwrap` work as in Solid. Read a store in JSX through a function, `{() => state.count}`: a plain `{state.count}` keeps its first value ([#5450](https://github.com/pyreon/pyreon/issues/5450)). A list or an object may be handed on as it is: `<For each={state.users}>` and `<Card user={state.user} />` go on with what you set there later.
+`createStore`, `produce`, `reconcile` and `unwrap` work as in Solid, and are compared with Solid's own over thousands of random changes. `{state.user.name}` follows the name and nothing else: a change of `state.user.age` does not run it.
 
 ```tsx
 import { createStore, produce, reconcile } from '@pyreon/solid-compat'
@@ -1631,32 +1623,26 @@ setState(
 setState('items', reconcile([{ id: 2 }]))
 ```
 
-Paths take keys, array indexes, lists of keys, ranges (`{ from, to, by }`) and filter functions. Setting a key to `undefined` takes it away, as in Solid. The store has a copy of what you give it, and `unwrap(state)` returns a plain deep copy. If you would rather mutate directly, `@pyreon/reactivity`'s `createStore` returns a single mutable proxy (`state.count++`) instead of a tuple.
+Paths take keys, array indexes, lists of keys, ranges (`{ from, to, by }`) and filter functions. Setting a key to `undefined` takes it away. If you would rather mutate directly, `@pyreon/reactivity`'s `createStore` returns a single mutable proxy (`state.count++`) instead of a tuple.
 
-### A changed object is a new one
-
-This is the one difference in how a store behaves. In Solid, `state.users[1]` is the same object before and after `setState('users', 1, 'name', 'Bob')`. Here it is a new one, and so are `state.users` and `state`. Everything beside it stays the same object. That is how `<For>` knows which row to make again, as `{user.name}` in a row is read once.
-
-What it means for your code:
-
-- **A row that you hold** has the values of now, but it is not the one in the list once it has changed. `state.users.indexOf(row)`, `includes(row)` and `selected() === row` find only a row that has not changed. Compare a key: `state.users.findIndex((user) => user.id === row.id)`.
-- **An effect** that reads `state.user.city` also runs when `state.user.name` changes. If that is too often, read the value through a `createMemo`.
-- **A list or an object that you hold** goes with its key. After `setState('users', others)`, a `const before = state.users` has the new rows too, so keep a copy to go back to: `const before = [...state.users]`. While nothing is at the key, it is empty.
-- **An object at two places**, such as a row of `state.users` that is also `state.picked`, has the same values at both, but `state.picked === row` is not true. Compare by id: `state.picked.id === row.id`.
-- **What you read through an index** belongs to the row that is there at that time. When another row may take its place, read it in a function: `each={() => state.users[0].tags}`.
+An object in a store stays the same object while its values change, so `state.users.indexOf(row)` finds a row that you hold, and its row in a `<For>` stays on the page:
 
 ```tsx
 const [state, setState] = createStore({ users: [{ id: 1, name: 'Ann' }, { id: 2, name: 'Bob' }] })
 const bob = state.users[1]
 
-setState('users', 0, 'name', 'Anna')
-state.users.indexOf(bob) // 1, Bob has not changed
-
 setState('users', 1, 'name', 'Bobby')
 bob.name // 'Bobby'
-state.users.indexOf(bob) // -1, in Solid 1
-state.users.findIndex((user) => user.id === bob.id) // 1
+state.users.indexOf(bob) // 1
 ```
+
+:::tip Changed in 0.63
+Until 0.62 a changed object was a new one, the store kept a copy of what you gave it, and `unwrap()` returned a copy. Now all three are as in Solid:
+
+- The store writes into the object you give it. Give it a copy when you need the old one: `createStore(structuredClone(defaults))`.
+- `unwrap(state)` is the data itself. What you write into it changes the store, and nothing follows.
+- A function in `setState` returns the new value. One that writes into its argument belongs into `produce()`.
+:::
 
 ## Other exports
 
@@ -1666,14 +1652,14 @@ state.users.findIndex((user) => user.id === bob.id) // 1
 | `createDeferred` | The same as `createMemo`. It does not wait for an idle moment |
 | `createReaction` | As in Solid |
 | `createUniqueId` | A new id on every call, `solid-…` |
-| `catchError` | Catches an error thrown while the function runs. Errors from effects it creates are not caught |
+| `catchError` | Catches what the function throws, and later what the effects and memos throw that it makes |
 | `observable`, `from` | Turn a signal into an observable and back, see [Observables](#observables) |
 | `DEV` | An object in development, `undefined` in production |
 
 ## Migration checklist
 
 1. Install the package and set `compat: 'solid'`, as in the [Quick Start](#quick-start).
-2. Go through the table in [What to change](#what-to-change). Searching for `ref=`, `createStore` and signals outside of components finds the places.
-3. Move timers, listeners and counters out of component bodies.
-4. Check code that relies on `useTransition` or on the exact time an effect runs.
+2. Look for what the body of a component reads: ``const label = `${count()} items` ``, an early `return`, and props that are taken apart. As in Solid they are read once, see [What follows a signal](#what-follows-a-signal). Code that ran in Solid is right already.
+3. Look for JSX that is used as an element, `const box = <div />` with `box.append(…)`. Use a `ref`.
+4. Check code that relies on [the order of effects or cleanups](#key-differences-from-solidjs).
 5. Replace what is [not supported](#not-supported).
