@@ -385,7 +385,6 @@ interface Later {
   at: number
   outer: Later | null
 }
-
 let later: Later | null = null
 
 /** The names no element has from the cursor on (`<li><b>`): a long list of other elements is searched once, not once for each. */
