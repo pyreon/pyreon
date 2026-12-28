@@ -306,7 +306,7 @@ interface RouteRecord<TPath extends string = string> {
 | `meta` | `RouteMeta` | Route metadata (title, auth, scroll, custom fields) |
 | `redirect` | `string \| (to) => string` | Redirect target, evaluated before guards |
 | `beforeEnter` | `NavigationGuard \| NavigationGuard[]` | Guard(s) run before entering this route |
-| `beforeLeave` | `NavigationGuard \| NavigationGuard[]` | Guard(s) run before leaving this route |
+| `beforeLeave` | `NavigationGuard \| NavigationGuard[]` | Guard(s) run before this record is left ([when](#guard-execution-order)) |
 | `alias` | `string \| string[]` | Alternative path(s) that render the same component and share guards, loaders, and metadata |
 | `children` | `RouteRecord[]` | Nested child routes |
 | `loader` | `RouteLoaderFn` | Data loader function |
@@ -322,7 +322,7 @@ interface RouteRecord<TPath extends string = string> {
 | `pendingMs` | `number` | Delay in ms before showing `pendingComponent` (default `0`) — prevents flash on fast loaders |
 | `pendingMinMs` | `number` | Minimum display time in ms for `pendingComponent` once shown (default `200`) — prevents flicker |
 | `search` | Standard Schema or `(raw) => object` | What the query may hold, read once for guards, loader and component. See [Search](#search) |
-| `middleware` | `RouteMiddleware \| RouteMiddleware[]` | Per-route middleware — runs before guards, can accumulate context data |
+| `middleware` | `RouteMiddleware \| RouteMiddleware[]` | Per-route middleware: runs before the route's `beforeEnter`, can accumulate context data |
 
 ### Path Patterns
 
@@ -1378,7 +1378,7 @@ The blocker is automatically removed when the component unmounts. To remove it e
 
 ### onBeforeRouteLeave
 
-In-component guard called before the user navigates away from the current route:
+In-component guard called before the user navigates away from the current page. A new query or hash alone does not call it (since 0.62), and in a layout's component it is called for every page inside the layout:
 
 ```ts
 function onBeforeRouteLeave(guard: NavigationGuard): () => void
@@ -1515,11 +1515,42 @@ Guards run before navigation commits and can cancel, redirect, or allow navigati
 
 #### Guard Execution Order
 
-1. **`beforeLeave`** guards on the current (FROM) route's matched records
-2. **`beforeEnter`** guards on the target (TO) route's matched records
-3. **Global `beforeEach`** guards
+Since 0.62, every navigation runs its steps in this order:
 
-Each group runs in order. If any guard cancels or redirects, subsequent guards do not run.
+1. **`beforeLeave`** of each route record that is left, parent first
+2. **Global guards**: the `beforeEach` option, then those added with `router.beforeEach()`. `onBeforeRouteLeave` and `onBeforeRouteUpdate` are added this way too
+3. **Each matched record, parent first**: its `middleware`, then its `beforeEnter`
+4. **The loaders**
+
+The first step that refuses ends the navigation, and nothing after it runs. So no step of a route runs before the app's own guards let the visitor through, and no step of a child before its parent did. The order is the same for `push()` and `replace()`, for Back and Forward, for the first page, on the server and for a data request. On iOS and Android it is steps 2 and 3, without `middleware`.
+
+A **record is left** when the new page does not match it, or matches it with another value of a path param of its own. Everything inside a record that is left is left too:
+
+| Navigation | Asked |
+| --- | --- |
+| `/teams/1/board` to `/` | the layout of the team, then the board |
+| `/teams/1/board` to `/teams/1/members` | the board. The layout stays |
+| `/teams/1/board` to `/teams/2/board` | the layout of the team, then the board |
+| `/users/1` to `/users/2` | the page of the user |
+| only a new query or hash | nobody |
+
+A layout that wants a say about every page inside it asks in a global `beforeEach`, or calls `onBeforeRouteLeave` in its component.
+
+**A global guard does not see what a route's steps write**, because it runs before them. Load what it needs in a global guard as well:
+
+```ts
+const router = createRouter({
+  routes,
+  beforeEach: [
+    async () => void (await loadSession()), // fills the session store
+    (to) => (useSession().store.isSuspended() && to.path !== '/suspended' ? '/suspended' : true),
+  ],
+})
+```
+
+A check of what a route's own step loads belongs behind that step, in the same record: `middleware: [loadProject, checkProject]`.
+
+`export const middleware` in a route file of Zero runs on the server, in front of the router and so before all of these steps.
 
 #### What a guard returns
 
@@ -1546,7 +1577,7 @@ The table is the same for the first navigation, the server render and the data r
 
 The first URL a router resolves — a deep link, a reload, the URL an SSR request asked for — goes through the guards too, exactly as Vue Router's initial navigation does. A guarded route reached by typing its URL is gated the same as one reached with `push()`.
 
-- `from` is a START route with no `matched` records, so no `beforeLeave` runs. Route `redirect`, `middleware`, `beforeEnter` and global guards all run.
+- `from` is a START route with no `matched` records, so no `beforeLeave` runs. Route `redirect`, the global guards, `middleware` and `beforeEnter` all run, in the [order above](#guard-execution-order).
 - A redirect REPLACES the deep link (it never adds a history entry). On the server it becomes an HTTP redirect: `preloadRoute(router, url)`, which every SSR/SSG host calls before rendering, throws the same `redirect()` a loader does.
 - While the guards are pending, and after they cancel, `<RouterView>` renders nothing, so guarded content never reaches the DOM. `currentRoute()` (and `useRoute()`) then exposes the URL (path, params, query) but no `matched` records and no `meta`, so an app shell outside `<RouterView>` (a document title, a breadcrumb) never shows a refused route's title. A route with guards, middleware, a `redirect` or a lazy `search` is hidden this way from the moment the router is created; guards added with `router.beforeEach()` afterwards hide it once the initial navigation starts. When a navigation commits, the gate opens in the same update that moves the path, so no reader sees the gate open on a refused route. A cancelled deep link has no previous route to stay on, so return a path (`'/login'`) rather than `false` when you want the user to land somewhere.
 - The guards run on the server **and** on the client. A guard that returns `false` or a path on the server gates the SSR HTML.
@@ -1585,13 +1616,13 @@ The first URL a router resolves — a deep link, a reload, the URL an SSR reques
   `!isServer && isAdmin()` (deny on the server) keeps the page out of the server HTML, but it also makes the route's server loader unreachable by client navigation (403 every time). Use it only for a route without a `serverLoader`.
 - **`from` on a data request is advisory.** The client sends a `from` with the data request, and the server's guards receive it as `from` (an absent or unresolvable `from` is the START route). The client's OWN guards still see `from` = the current route on a replace of the current URL, so a wizard guard like the one above also bounces a replace-in-place on the client (`router.replace('/step2')` while on `/step2`); revalidate with `router.revalidate()` instead. A navigation to another location sends the route it leaves; anything that reloads the route already on screen (`router.revalidate()`, zero's `<Form revalidate>`, a replace of the current URL, the SPA cold start) sends the `from` of the navigation that committed the current route, or none; after a guard redirect A → B, B's `from` is the route on screen when the navigation to A started. The data request carries the page's path and query exactly as the address bar has them (repeated keys such as `?tag=a&tag=b`, a bare `?flag`, the spelling), and the same for `from`; zero's endpoint hands the server loader a `request` whose URL is the page's, with the visitor's headers, so a server loader sees on a client navigation what it sees on a full page load of the same URL. A custom host passes it as `runServerLoaders(router, path, request, { from })`, called synchronously right after `createRouter` (the initial navigation starts on the next microtask; a later `from` is ignored, with a dev warning). Anyone can send any `from`, so a guard may use it for navigation UX only (a wizard step: `from.path === '/step1' || '/step1'`), never for an access decision. It never changes which loaders run.
 - **A guard that navigates instead of returning a path** (`router.push('/login'); return false`) is answered on the server as a redirect to where it navigated, after the navigation it started has run (inside the request: nothing keeps running after the answer). The abandoned route renders nothing and none of its loaders run. A chain of such navigations past the redirect cap fails the request (500, `no-store`). Return the path instead.
-- **A guard or route middleware that throws `notFound()` renders the app's not-found page inside the layouts above it (#5114).** The page is the one a loader's `notFound()` would render (the deepest `notFoundComponent`, zero's `_404`, inside its layouts), looked up for the deepest layout above the record that denied whose not-found page sits on layouts above it only, else for `/`. A catch-all route is not chosen. A denied navigation is ONE run: every guard and middleware step runs at most once, on the server, on the data endpoint and in the browser alike, and the step that denied never runs again. **The page renders only if nothing ran before the denial but the steps of the page's own layouts**: no middleware or `beforeEnter` of another matched record (the denying record's own earlier steps included), and no other global guard. If one ran, the answer is the bare 404 (in the browser, a cancelled navigation). **The middleware of the whole matched chain runs before any `beforeEnter`**, so a `beforeEnter` that refuses a route whose records below the page's layouts have middleware always gives the bare 404. To get the page, load the data in the route's loader (it never runs for a refused route) and refuse in the route's first step. An approved layout between the page and the refusing route that has steps of its own needs its own `notFoundComponent`, so the page renders inside it. Development logs the reason once per route. What the page's own layouts' steps wrote stays, their middleware data (`ctx.data`) included, and so does what the denying step itself wrote before it threw. So call `notFound()` before you write to a store or to `ctx.data`. The steps of the page's chain that have not run yet run once, in order, each called with the not-found route as `to` (`to.isNotFound` is `true`): the `beforeEnter` of its layouts when a route middleware denied, and the global guards after the one that denied. Of those, a redirect is followed (one to the URL being asked for would loop, so it gives the bare denial), and a second `notFound()` falls to the next not-found page further out, or to the bare denial when there is none. A cancel refuses the page: the denial stays bare, the server's bare 404 with `private, no-store` and a cancelled navigation in the browser. A thrown error (sync or async) is the navigation's error, as on any route: the server answers 500 and the browser reports it to `onError`. Nothing of the denying route or below renders: not its layout, its not-found page, its meta or its loaders (the loaders of the layouts above it run). It is not reported to `onError` (it is not an error).
+- **A guard or route middleware that throws `notFound()` renders the app's not-found page inside the layouts above it (#5114).** The page is the one a loader's `notFound()` would render (the deepest `notFoundComponent`, zero's `_404`, inside its layouts), looked up for the deepest layout above the record that denied whose not-found page sits on layouts above it only, else for `/`. A catch-all route is not chosen. A denied navigation is ONE run: every guard and middleware step runs at most once, on the server, on the data endpoint and in the browser alike, and the step that denied never runs again. **A page that is not found keeps the layouts of the records that let it through**, and nothing else of the route: when an earlier step of the denying record ran, a step of an approved record that is not one of the page's layouts, or another global guard before one that denies, the answer is the bare 404 (in the browser, a cancelled navigation). To get the page, load the data in the route's loader (it never runs for a refused route) and refuse in the route's first step: its `middleware` runs before its `beforeEnter`. An approved layout between the page and the refusing route that has steps of its own needs its own `notFoundComponent`, so the page renders inside it. Development logs the reason once per route. What the page's own layouts' steps and the global guards that let the route through wrote stays, middleware data (`ctx.data`) included, and so does what the denying step itself wrote before it threw. So call `notFound()` before you write to a store or to `ctx.data`. When a global guard denied, the global guards after it run once for the page, with the not-found route as `to` (`to.isNotFound` is `true`). Of those, a redirect is followed (one to the URL being asked for would loop, so it gives the bare denial), and a cancel or a second `notFound()` refuses the page: the denial stays bare, the server's bare 404 with `private, no-store` and a cancelled navigation in the browser. A thrown error (sync or async) is the navigation's error, as on any route: the server answers 500 and the browser reports it to `onError`. Nothing of the denying route or below renders: not its layout, its not-found page, its meta or its loaders (the loaders of the layouts above it run). It is not reported to `onError` (it is not an error).
   - **Who passes it:** It takes the router option `guardNotFound`. On a server, `guardNotFoundPages()` from `@pyreon/router/guard-not-found`; in a browser, `lazyGuardNotFoundPages(() => import('@pyreon/router/guard-not-found'))`, which loads the page selection on the first denial that happens in the browser (hydrating a page the server rendered does not need it, so a guard-less app's first-load JS does not carry it). `@pyreon/server` (`createHandler`, and `startClient` lazily) and zero (server render, dev server, data endpoint, and its browser client lazily) pass them for you; a hand-built SPA or SSR setup passes them to `createRouter` itself. Without the option a guard's `notFound()` keeps the earlier behaviour: a bare 404 on the server and a cancelled navigation in the browser, never a blank page (a browser router without it still hydrates a page the server sent). The chunk loads with a route chunk's retries; if it still cannot load, the navigation fails as on a route chunk: a stale deploy loads the target as a document (once per path), any other failure is reported to `onError` and cancels, and the next denial tries again; a navigation that starts while it loads wins. On the first load of a page the refusal does not wait for that code: the page the server sent leaves the screen as soon as the guard has answered, the not-found page appears when its code is there, and when it cannot load, the place stays empty and the failure is reported (no reload).
   - **Mixed versions:** the server HTML and the client JS must come from the same router version. HTML from a server with this page and JS from an older router (a CDN serving a stale client bundle) renders blank, because the old client does not know the blob's `__pyreonNotFound` path; the same-version pair always hydrates.
   - **In the browser** a client navigation renders the page in place: the URL moves as on any navigation (`replace()` keeps the entry), with no document load, in every router mode. The first navigation of a client-rendered app does the same. A browser hydrating the page the server sent runs none of the denied route's steps: middleware runs again in the browser on hydration, as on every page (only the not-found page's own layouts' middleware, once; that is how `ctx.data`, never sent to the browser, reaches it); a guard does not. So when the denier overwrote a store value an earlier middleware wrote, the server HTML shows the denier's value and the hydrated page the middleware's, the same drift any page has from middleware that writes on every run (#5350).
-  - **On the server** the page answers status 404 with `Cache-Control: private, no-store`, and the store state it sends is what the page's layouts' steps and the denying step wrote; the denied route's loaders never run, the page's run once. SSG does not pass the value, so the path is not prerendered, as before. The loader-data blob carries the path the page was looked up for, and a hydrating browser resolves it with the same resolver. The blob is page text: a hand-edited one can only make that browser render another not-found chain of the app, without data.
+  - **On the server** the page answers status 404 with `Cache-Control: private, no-store`, and the store state it sends is what the global guards, the page's layouts' steps and the denying step wrote; the denied route's loaders never run, the page's run once. SSG does not pass the value, so the path is not prerendered, as before. The loader-data blob carries the path the page was looked up for, and a hydrating browser resolves it with the same resolver. The blob is page text: a hand-edited one can only make that browser render another not-found chain of the app, without data.
   - **A client navigation whose server guard denies:** the data request answers 404 with the page the server chose and its server-loader data. The browser uses it only when its own guards chose the same page; otherwise (only the server's guard denies) the navigation is cancelled, as before.
-  - **Limits** (a bare `404 Not Found` with `Cache-Control: private, no-store` on the server, a cancelled navigation in the browser): something other than the page's own layouts' steps ran before the denial (see above); an app with no not-found page above the denier; a pathless group that denies and has its own `notFoundComponent` (its page shadows the root one at `/`); a global `beforeEach` that denies when the not-found page sits on the root layout. Put the `notFoundComponent` on a layout above the guarded one; for a global guard, deny with a `beforeEnter` on the guarded layout instead. A `notFoundComponent` must be a component function: the lookup skips a `lazy()` value everywhere, so it gives the bare 404 too.
+  - **Limits** (a bare `404 Not Found` with `Cache-Control: private, no-store` on the server, a cancelled navigation in the browser): something else of the route had run before the denial (see above); an app with no not-found page above the denier; a pathless group that denies and has its own `notFoundComponent` (its page shadows the root one at `/`); a global `beforeEach` that denies when the not-found page sits on the root layout. Put the `notFoundComponent` on a layout above the guarded one; for a global guard, deny with a `beforeEnter` on the guarded layout instead. A `notFoundComponent` must be a component function: the lookup skips a `lazy()` value everywhere, so it gives the bare 404 too.
   - A loader's `notFound()` is different: the denied route's own layouts render (see `notFound()` below).
 
   On a CLIENT navigation, route middleware that throws is handled like a throwing guard: the navigation is cancelled (`push()` resolves `'cancelled'`) and the error is reported (`onError`, the dev console; on the first navigation the route's error state); a middleware's `notFound()` renders the not-found page as above, and its `redirect()` throw cancels quietly.
@@ -1625,7 +1656,7 @@ const removeHook = router.afterEach((to, from) => {
 removeHook()
 ```
 
-Guards can also be declared with the routes. They run before any registered with `router.beforeEach()`, and this is the form that also crosses to iOS and Android, where there is no imperative registration:
+Guards can also be declared with the routes. They run before any registered with `router.beforeEach()` and before every step of a route, and this is the form that also crosses to iOS and Android, where there is no imperative registration:
 
 ```ts
 const router = createRouter({
@@ -2942,7 +2973,7 @@ The `errorComponent` on a route record catches render errors (not just loader er
 
 ## Middleware Chain
 
-Routes can define middleware that runs before guards and loaders. Middleware receives a context object with `to`, `from` and a `data` property for passing data downstream:
+Routes can define middleware. It runs after the global guards and the steps of the parent routes, before the route's own `beforeEnter`, and before the loaders. Middleware receives a context object with `to`, `from` and a `data` property for passing data downstream:
 
 ```ts
 import type { RouteMiddleware } from '@pyreon/router'
@@ -3116,7 +3147,7 @@ router.push({ name: 'user', params: { id: '42' } })
 
 <APICard name="RouteLoaderFn" type="type" signature={"type RouteLoaderFn = (ctx: LoaderContext) => Promise<unknown>"} description="Async loader function for fetching route data before navigation commits." />
 
-<APICard name="RouteMiddleware" type="type" signature={"type RouteMiddleware = (ctx: RouteMiddlewareContext) => void | false | string | Promise<void | false | string>"} description="Per-route middleware run before guards. Return false to cancel, string to redirect." />
+<APICard name="RouteMiddleware" type="type" signature={"type RouteMiddleware = (ctx: RouteMiddlewareContext) => void | false | string | Promise<void | false | string>"} description="Per-route middleware, run before the route's beforeEnter. Return false to cancel, string to redirect." />
 
 <APICard name="RouteMiddlewareContext" type="type" signature={"interface RouteMiddlewareContext { to: ResolvedRoute; from: ResolvedRoute; data: Record<string, unknown> }"} description="Context passed through the middleware chain. Accumulate state on ctx.data." />
 

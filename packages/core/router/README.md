@@ -245,8 +245,10 @@ const routes: RouteRecord[] = [
     beforeEnter: () => isAdmin() || '/login',
     children: [{ path: 'users', component: AdminUsers }],
   },
-  // Middleware is PER-ROUTE (runs for every matched record, root → leaf,
-  // before guards). It receives ONE ctx argument: { to, from, data }.
+  // Middleware is PER-ROUTE. It receives ONE ctx argument: { to, from, data }.
+  // Order: beforeLeave, the global guards (`beforeEach`), then each matched
+  // record, root → leaf: its middleware, then its beforeEnter. The first step
+  // that refuses ends the navigation.
   {
     path: '/app',
     component: AppLayout,
@@ -281,7 +283,7 @@ loader: async ({ params }) => {
 
 Pair with `<NotFoundBoundary fallback={<NotFoundPage />}>...</NotFoundBoundary>` at your layout root.
 
-A guard or route middleware that throws `notFound()` renders the app's not-found page inside the layouts above the record that denied (#5114). A denied navigation is one run: no guard or middleware runs twice, the denier never again. The page renders only if nothing ran before the denial but the steps of the page's own layouts: no middleware or `beforeEnter` of another matched record, and no other global guard. Otherwise the answer is the bare 404, because what that step loaded could be in the page. The middleware of the whole matched chain runs before any `beforeEnter`, so load protected data in the route's loader and refuse in its first step; an approved layout with steps of its own, between the page and the refusing route, needs its own `notFoundComponent`. What the page's layouts' steps and the denying step itself wrote stays: decide before you write protected data. The steps of the page's chain that had not run yet run once with the page as `to`; of those, a redirect is followed (one to the URL being asked for gives the bare denial), a second `notFound()` falls to the next page further out (or the bare denial), and a cancel leaves the bare denial. A thrown error is the navigation's error, as on any route (the server answers 500). This takes a value: `guardNotFoundPages()` on a server, `lazyGuardNotFoundPages()` in a browser, which loads the page selection on the first denial in the browser:
+A guard or route middleware that throws `notFound()` renders the app's not-found page inside the layouts above the record that denied (#5114). A denied navigation is one run: no guard or middleware runs twice, the denier never again. The page keeps the layouts of the records that let it through, and nothing else of the route: when an earlier step of the denying record ran, a step of an approved record that is not one of the page's layouts, or another global guard before one that denies, the answer is the bare 404, because what that step loaded could be in the page. So load protected data in the route's loader and refuse in its first step (its `middleware` runs before its `beforeEnter`); an approved layout with steps of its own, between the page and the refusing route, needs its own `notFoundComponent`. What the global guards, the page's layouts' steps and the denying step itself wrote stays: decide before you write protected data. When a global guard denied, the ones after it run once with the page as `to`; of those, a redirect is followed (one to the URL being asked for gives the bare denial), and a cancel or a second `notFound()` leaves the bare denial. A thrown error is the navigation's error, as on any route (the server answers 500). This takes a value: `guardNotFoundPages()` on a server, `lazyGuardNotFoundPages()` in a browser, which loads the page selection on the first denial in the browser:
 
 ```ts
 // server
@@ -296,7 +298,7 @@ const router = createRouter({
 })
 ```
 
-`@pyreon/server` (`createHandler`, `startClient`) and zero pass them for you. A denied navigation is one run: no guard or middleware runs twice, and it gets the page only if nothing else ran before the denial (see above). A hand-built SPA or SSR setup passes them itself. Without the option a guard's `notFound()` keeps the earlier behaviour: a bare 404 on the server and a cancelled navigation in the browser, never a blank page. An app that does not pass them does not bundle the page selection, and a browser bundle carries only the small lazy wrapper. The server HTML and the client JS must come from the same router version: HTML from this version hydrated by an older router's client renders blank.
+`@pyreon/server` (`createHandler`, `startClient`) and zero pass them for you. A denied navigation is one run: no guard or middleware runs twice, and it gets the page only if nothing else of the route had run (see above). A hand-built SPA or SSR setup passes them itself. Without the option a guard's `notFound()` keeps the earlier behaviour: a bare 404 on the server and a cancelled navigation in the browser, never a blank page. An app that does not pass them does not bundle the page selection, and a browser bundle carries only the small lazy wrapper. The server HTML and the client JS must come from the same router version: HTML from this version hydrated by an older router's client renders blank.
 
 ### Redirect-target security
 
@@ -408,7 +410,7 @@ Blocking every navigation on a 200-300ms animation is unacceptable; `.ready` and
 ## Component-level hooks
 
 ```ts
-onBeforeRouteLeave((to, from) => confirm('Leave?') || false)
+onBeforeRouteLeave((to, from) => confirm('Leave?') || false) // another page or path param, not a new query
 onBeforeRouteUpdate((to, from) => { /* same-route params changed */ })
 
 // Browser navigation guard for unsaved changes

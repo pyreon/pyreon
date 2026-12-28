@@ -503,7 +503,9 @@ function* eachOnce<T>(entries: Iterable<T>, asked = new Set<T>()): Generator<T, 
 }
 
 /**
- * In-component guard: called before the component's route is left.
+ * In-component guard: called before the page that the component is on is left
+ * (see `leftRecords`; a new query or hash alone leaves nothing). In a layout's
+ * component it is called for every page inside the layout.
  * Return `false` to cancel, a string to redirect, or `undefined`/`true` to proceed.
  * Any other value proceeds too, with a warning in development.
  * Automatically removed on component unmount.
@@ -2731,7 +2733,7 @@ export function createRouter<TNames extends string = string>(
   // still go through the navigation PIPELINE — otherwise a deep link to a
   // guarded route renders without its guard, which is the bypass a
   // `beforeEnter` / `beforeEach` exists to prevent. This runs the pipeline's
-  // gating half (route `redirect`, middleware, `beforeEnter`, global guards)
+  // gating half (route `redirect`, then the steps of `stepsOf`)
   // for the initial route, with `from` = a START route whose `matched` is
   // empty (Vue Router's START_LOCATION), so no `beforeLeave` runs.
   //

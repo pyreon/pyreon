@@ -370,7 +370,8 @@ export interface RouteMiddlewareContext {
 }
 
 /**
- * Route middleware function. Called before guards.
+ * Route middleware function. Called before the `beforeEnter` of its route,
+ * after the global guards and the steps of the parent routes.
  * - Return nothing/undefined to continue
  * - Return `false` to cancel navigation
  * - Return a string to redirect
@@ -536,9 +537,14 @@ export interface RouteRecord<TPath extends string = string> {
    * Function: called with the resolved route, return path string.
    */
   redirect?: string | ((to: ResolvedRoute) => string)
-  /** Guard(s) of this route: they run after the global `beforeEach`, the parents' steps and the route's own `middleware` */
+  /** Guard(s) of this route: they run after the global `beforeEach`, the parents' steps and the route's own `middleware`. */
   beforeEnter?: NavigationGuard | NavigationGuard[]
-  /** Guard(s) run before leaving this route. Return false to cancel, a path to redirect. */
+  /**
+   * Guard(s) run before this record is left: the new page does not match it,
+   * or matches it with another value of a path param of its own. A layout that
+   * stays is not asked, and nobody is for a new query or hash alone. Return
+   * false to cancel, a path to redirect.
+   */
   beforeLeave?: NavigationGuard | NavigationGuard[]
   /**
    * Alternative path(s) for this route. Alias paths render the same component
@@ -678,7 +684,7 @@ export interface RouteRecord<TPath extends string = string> {
    * same name covers every record.
    */
   serverData?: ServerData
-  /** Per-route middleware — runs before guards, can accumulate context data. */
+  /** Per-route middleware: runs before this route's `beforeEnter`, can accumulate context data. */
   middleware?: RouteMiddleware | RouteMiddleware[]
 }
 
@@ -693,7 +699,8 @@ export type ScrollBehaviorFn = (
 export interface RouterOptions {
   routes: RouteRecord[]
   /**
-   * Global guards, run in order before every navigation, after any per-route `beforeEnter`. Same contract as
+   * Global guards, run in order on every navigation, before the `middleware` and `beforeEnter` of any route: they do
+   * not see what those write. Same contract as
    * `router.beforeEach(guard)`, which appends to this list. Declaring them here is the form that also crosses to
    * iOS and Android, where there is no imperative registration.
    *
@@ -764,9 +771,9 @@ export interface RouterOptions {
    * Without it the navigation keeps the bare outcome (the server's bare 404,
    * a cancelled client navigation), and the bundle does not carry the
    * selection. A denied navigation is one run: no guard or middleware runs
-   * twice, and the page renders only if nothing ran before the denial but the
-   * steps of the page's own layouts: what another step or global guard
-   * loaded could be in the page, so the denial stays bare. What the denying
+   * twice, and the page keeps the layouts of the records that let it through.
+   * What another step of the route, or a global guard before one that denies,
+   * loaded could be in the page, so that denial stays bare. What the denying
    * step itself wrote is part of the page (decide before you write protected
    * data). A server host answers the page `private, no-store`.
    * `@pyreon/server` and zero pass it to their server and browser routers;
@@ -1203,8 +1210,8 @@ export interface RouterInstance extends Router {
    */
   _navigationStartTime: number
   /**
-   * Middleware data of the last COMMITTED navigation. `runMiddleware`
-   * accumulates onto the in-flight `to` object, but `currentRoute()` is a
+   * Middleware data of the last COMMITTED navigation. The middleware steps
+   * accumulate it onto the in-flight `to` object, but `currentRoute()` is a
    * computed that re-resolves a FRESH ResolvedRoute from the path — the
    * in-flight object (and anything attached to it) never becomes the
    * current route. `commitNavigation` copies the accumulated data here
