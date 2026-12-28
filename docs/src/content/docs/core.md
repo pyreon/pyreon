@@ -553,6 +553,8 @@ function UserPicker(props: { users: User[] }) {
 - **Two fields together**, if one is not unique: ``by={(item) => `${item.category}-${item.id}`}``.
 - **The item itself**, for texts or numbers without duplicates: `by={(tag) => tag}`.
 
+If a server renders the page, the keys are in its HTML, those of a `.map()` too, so use an id and nothing private.
+
 If the items have no id, give each one an id when you create or load it. Do not use the position in the list as the key. After a sort, position 0 belongs to another item, but its row stays, so the page keeps the old order.
 
 #### When an item changes
