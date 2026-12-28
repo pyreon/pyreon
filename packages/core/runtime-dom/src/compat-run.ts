@@ -18,7 +18,8 @@ import {
   type RunCapture,
 } from '@pyreon/reactivity/internal'
 import { ANSWER, type CompatInstance } from './compat-instance'
-import { noop, runMountHooks, runUnmountHooks } from './mount'
+import { endMounted, noop, runUnmountHooks } from './mount'
+import { atOnce, enqueue, type Mounted } from './on-mount'
 
 type Thrown = { err: unknown } | undefined
 
@@ -136,15 +137,12 @@ function startLater(x: CompatInstance, scope: EffectScope, hooks: LifecycleHooks
 
 /** Start hooks of Pyreon. Gives back how to end them. */
 function begin(x: CompatInstance, { mount, unmount }: LifecycleHooks): () => void {
-  const name = nameOf(x)
-  const scope = effectScope()
-  const ends = mount && runMountHooks(mount, scope, name)
+  const s = effectScope()
+  s._parent = getContextOwner()
+  const m: Mounted = { f: mount, u: unmount, s, n: nameOf(x) }
+  atOnce(() => enqueue(m))
 
-  return () => {
-    scope.dispose()
-    runUnmountHooks(unmount, name)
-    runUnmountHooks(ends, name)
-  }
+  return () => endMounted(m)
 }
 
 /** One run of a component the framework mounted: the props it read. */

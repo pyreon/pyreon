@@ -1036,6 +1036,16 @@ function waterfallLaid(spec: ChartSpec, values: Double[], plot: Rect, dom: Domai
   return layoutWaterfall(values, bf.frame, dom, spec.barCategoryGap ?? 0.25, spec.barWidth).map((st) => ({ ...st, rect: shiftRect(st.rect, bf.shifts, st.datumIndex, false) }))
 }
 
+/** The value of the line a stack starts at: zero, or the axis' nearer end when zero is outside the domain. */
+function stackGrowLine(dom: Domain): Double {
+  return dom.min <= 0.0 && dom.max >= 0.0 ? 0.0 : dom.min > 0.0 ? dom.min : dom.max
+}
+
+/** The value of the line plain and grouped bars are laid out from (`layoutBars`, `layoutGroupedBars`). */
+function barGrowLine(dom: Domain): Double {
+  return dom.min < 0.0 && dom.max > 0.0 ? 0.0 : dom.min
+}
+
 /**
  * A bar collapsed onto the edge it grows from — where an entering bar starts
  * and an exiting bar ends in a keyed morph. That is the edge nearer the value
@@ -1043,7 +1053,7 @@ function waterfallLaid(spec: ChartSpec, values: Double[], plot: Rect, dom: Domai
  * positive bar's foot, a negative bar's head, a stacked segment's own base.
  */
 export function growEdgeRect(r: Rect, dom: Domain, plot: Rect, horizontal: boolean): Rect {
-  const zero = dom.min <= 0.0 && dom.max >= 0.0 ? 0.0 : dom.min > 0.0 ? dom.min : dom.max
+  const zero = stackGrowLine(dom)
   if (horizontal) {
     const zx = xPx(dom, plot, zero)
     const ex = r.x >= zx - 0.5 ? r.x : r.x + r.w
@@ -1103,26 +1113,27 @@ export function renderChartIn(raw: ChartSpec, measure: MeasureText, l: PlotLayou
   const rawProgress = spec.progress ?? 1.0
   const progress = rawProgress < 0.0 ? 0.0 : rawProgress > 1.0 ? 1.0 : rawProgress
 
-  // Grows a bar rect toward its value from the zero line — the edge a bar is
-  // measured from, so a negative bar grows DOWNWARD during the entrance
-  // instead of sliding in from above.
-  const growRect = (r: Rect, dom: Domain): Rect => {
+  // Grows a bar from the line it stands on (`line`, a value of the axis): both
+  // of its edges travel from there to their place. So a negative bar grows
+  // DOWNWARD during the entrance instead of sliding in from above, and a
+  // stacked segment stays on top of the one below it.
+  const growRect = (r: Rect, dom: Domain, line: Double): Rect => {
     if (progress >= 1.0) return r
-    const zeroY = yPx(dom, plot, dom.min < 0.0 && dom.max > 0.0 ? 0.0 : dom.min)
-    const h = r.h * progress
-    const top = r.y + r.h <= zeroY + 0.5 ? zeroY - h : zeroY
-    return { x: r.x, y: top, w: r.w, h }
+    const y0 = yPx(dom, plot, line)
+    return { x: r.x, y: y0 - (y0 - r.y) * progress, w: r.w, h: r.h * progress }
   }
 
-  // The horizontal twin: grows a bar toward its value from the zero line,
-  // which in this frame is a VERTICAL line — a negative bar grows leftward.
-  const growRectH = (r: Rect): Rect => {
+  // The horizontal twin: the line is a VERTICAL one in this frame, and a
+  // negative bar grows leftward.
+  const growRectH = (r: Rect, line: Double): Rect => {
     if (progress >= 1.0) return r
-    const zeroX = xPx(yDomain, plot, yDomain.min < 0.0 && yDomain.max > 0.0 ? 0.0 : yDomain.min)
-    const w = r.w * progress
-    const left = r.x >= zeroX - 0.5 ? zeroX : zeroX - w
-    return { x: left, y: r.y, w, h: r.h }
+    const x0 = xPx(yDomain, plot, line)
+    return { x: x0 - (x0 - r.x) * progress, y: r.y, w: r.w * progress, h: r.h }
   }
+
+  // Stacked and grouped bars come from one loop for both directions.
+  const growSegment = (r: Rect, line: Double): Rect =>
+    spec.horizontal === true ? growRectH(r, line) : growRect(r, yDomain, line)
 
   // Reveals a polyline left to right: whole points up to the cut, plus an
   // interpolated point partway along the segment the cut lands in, so the tip
@@ -1327,7 +1338,7 @@ export function renderChartIn(raw: ChartSpec, measure: MeasureText, l: PlotLayou
       : setLaid(spec, 'stacked', plot, yDomain)
     const fmtS = spec.yFormat ?? plain
     for (const seg of stackSegs) {
-      const rS = growRect(seg.rect, yDomain)
+      const rS = growSegment(seg.rect, stackGrowLine(yDomain))
       const gS = seriesGradient(stackedSeries[seg.seriesIndex]!.gradient, plot)
       const cmdS = rectCmd(rS, stateFill(stackedSeries[seg.seriesIndex]!, seg.datumIndex, stackedSeries[seg.seriesIndex]!.color), stackedSeries[seg.seriesIndex]!.corners, gS.stops.length === 0 ? undefined : gS, stackedSeries[seg.seriesIndex]!.pattern)
       out.push(seg.datumIndex < rowKeys.length ? keyedBar(rowKeys[seg.datumIndex]!, growEdgeRect(seg.rect, yDomain, plot, spec.horizontal === true), cmdS) : cmdS)
@@ -1349,7 +1360,7 @@ export function renderChartIn(raw: ChartSpec, measure: MeasureText, l: PlotLayou
       : setLaid(spec, 'grouped', plot, yDomain)
     const fmtG = spec.yFormat ?? plain
     for (const seg of groupSegs) {
-      const rG = growRect(seg.rect, yDomain)
+      const rG = growSegment(seg.rect, barGrowLine(yDomain))
       const gG = seriesGradient(groupedSeries[seg.seriesIndex]!.gradient, plot)
       const cmdG = rectCmd(rG, stateFill(groupedSeries[seg.seriesIndex]!, seg.datumIndex, groupedSeries[seg.seriesIndex]!.color), groupedSeries[seg.seriesIndex]!.corners, gG.stops.length === 0 ? undefined : gG, groupedSeries[seg.seriesIndex]!.pattern)
       out.push(seg.datumIndex < rowKeys.length ? keyedBar(rowKeys[seg.datumIndex]!, growEdgeRect(seg.rect, yDomain, plot, spec.horizontal === true), cmdG) : cmdG)
@@ -1445,7 +1456,7 @@ export function renderChartIn(raw: ChartSpec, measure: MeasureText, l: PlotLayou
       const rects = barsLaidH(spec, sIdx, plot, yDomain)
       for (let ri = 0; ri < rects.length; ri++) {
         const r = rects[ri]!
-        const grown = growRectH(r)
+        const grown = growRectH(r, barGrowLine(yDomain))
         const fillH = stateFill(s, ri, s.color)
         if (s.symbol === undefined) {
           /* v8 ignore next — `(s.values[ri] ?? 0.0)` is unreachable: `ri` indexes
@@ -1459,7 +1470,7 @@ export function renderChartIn(raw: ChartSpec, measure: MeasureText, l: PlotLayou
       }
       for (let i = 0; i < rects.length; i++) {
         const lvl = seriesEmphasisLevel(spec, s, i)
-        if (lvl > 0) out.push(emphasisOutline(growRectH(rects[i]!), lvl, t.label))
+        if (lvl > 0) out.push(emphasisOutline(growRectH(rects[i]!, barGrowLine(yDomain)), lvl, t.label))
       }
       if (s.showValues === true && progress >= 1.0) {
         const fmt = spec.yFormat ?? plain
@@ -1481,7 +1492,7 @@ export function renderChartIn(raw: ChartSpec, measure: MeasureText, l: PlotLayou
       const rects = barsLaid(spec, sIdx, plot, sDomain)
       for (let ri = 0; ri < rects.length; ri++) {
         const r = rects[ri]!
-        const grown = growRect(r, sDomain)
+        const grown = growRect(r, sDomain, barGrowLine(sDomain))
         const fillV = stateFill(s, ri, s.color)
         if (s.symbol === undefined) {
           /* v8 ignore next — `(s.values[ri] ?? 0.0)` is unreachable: `ri` indexes
@@ -1495,7 +1506,7 @@ export function renderChartIn(raw: ChartSpec, measure: MeasureText, l: PlotLayou
       }
       for (let i = 0; i < rects.length; i++) {
         const lvl = seriesEmphasisLevel(spec, s, i)
-        if (lvl > 0) out.push(emphasisOutline(growRect(rects[i]!, sDomain), lvl, t.label))
+        if (lvl > 0) out.push(emphasisOutline(growRect(rects[i]!, sDomain, barGrowLine(sDomain)), lvl, t.label))
       }
       if (s.showValues === true && progress >= 1.0) {
         const fmt = spec.yFormat ?? plain

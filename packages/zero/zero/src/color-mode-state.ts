@@ -40,3 +40,11 @@ export function setInitThemeReset(reset: () => void): void {
 export function _resetInitThemeForTests(): void {
   resetInitTheme?.()
 }
+
+/** The `media` of the icon for `mode`: the visitor's choice of theme decides, and without one the system does. */
+export function mediaFor(mode: string | undefined): string {
+  const chosen = currentTheme()
+  if (chosen === 'system') return `(prefers-color-scheme: ${mode})`
+
+  return chosen === mode ? 'all' : 'not all'
+}

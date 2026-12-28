@@ -5,6 +5,8 @@ import { effect, getContextOwner, runUntracked, runWithContextOwner } from '@pyr
 type Cleanup = () => void
 /** The renderer's mount function, passed in so this module needs no renderer import. */
 export type SuspenseMount = (child: VNodeChild, parent: Node, anchor: Node | null) => Cleanup
+/** Runs what changes the page at `at`: the renderer runs the `onMount` hooks of that when all is in its place. */
+export type SuspenseOperation = (at: Node, run: (body: () => void) => void, body: () => void) => void
 
 /**
  * The DOM half of a `<Suspense>` boundary: show its fallback while any async
@@ -34,6 +36,7 @@ export function attachSuspenseBoundary(
   start: Comment,
   end: Comment,
   mount: SuspenseMount,
+  operate: SuspenseOperation = (_at, run, body) => run(body),
 ): (endContent?: Cleanup) => void {
   const owner = getContextOwner()
   // An element, not a fragment: the renderer takes a fragment for nodes that
@@ -43,7 +46,7 @@ export function attachSuspenseBoundary(
 
   const e = effect(() => {
     const pending = boundary.pending() > 0
-    runUntracked(() => {
+    operate(end, runUntracked, () => {
       const parent = end.parentNode
       if (parent === null) return
       if (pending && offscreen === null) {
@@ -53,12 +56,15 @@ export function attachSuspenseBoundary(
         for (let node = start.nextSibling; node !== null && node !== end; node = start.nextSibling) {
           offscreen.appendChild(node)
         }
+        boundary.hide(true)
         // Bracketed and removed explicitly: `mount` may hand back a no-op
         // remover for nodes it expects a freshly-built parent to take with it
         // (`_elementDepth`), and this parent outlives the fallback.
         const fbStart = document.createComment('suspense-fallback')
         parent.insertBefore(fbStart, end)
-        const dispose = runWithContextOwner(owner, () => mount(boundary.fallback(), parent, end))
+        // The fallback is no content of this boundary: it is on the page while
+        // the content is not, and a load in it is for the boundary around.
+        const dispose = runWithContextOwner(owner?._parent ?? null, () => mount(boundary.fallback(), parent, end))
         fallbackCleanup = () => {
           dispose()
           for (let n = fbStart.nextSibling; n !== null && n !== end; ) {
@@ -68,11 +74,15 @@ export function attachSuspenseBoundary(
           }
           fbStart.remove()
         }
-      } else if (!pending && offscreen !== null) {
-        fallbackCleanup?.()
-        fallbackCleanup = null
-        while (offscreen.firstChild) parent.insertBefore(offscreen.firstChild, end)
-        offscreen = null
+      } else if (!pending) {
+        if (offscreen !== null) {
+          fallbackCleanup?.()
+          fallbackCleanup = null
+          while (offscreen.firstChild) parent.insertBefore(offscreen.firstChild, end)
+          offscreen = null
+        }
+        // Also when the load was over before the content left the page: hooks wait since it began.
+        boundary.hide(false)
       }
     })
   })

@@ -5,6 +5,7 @@ import { effect, runUntracked, signal } from '@pyreon/reactivity'
 import { _inParent, _rootAt } from './child-ns'
 import { runCssMove, runCssPhase, tell } from './css-phase'
 import { mountOwned } from './mount'
+import { runMount } from './on-mount'
 import { joinRefs } from './teardown'
 
 export interface TransitionGroupProps<T = unknown> {
@@ -327,8 +328,12 @@ function TransitionGroup<T = unknown>(props: TransitionGroupProps<T>): VNodeChil
     processLeaves(newKeys)
     if (gone) return
     const animate = !isFirst || props.appear === true
-    const entering = mountNewItems(items, container, animate)
-    reorderEntries(items, container)
+    let entering!: ItemEntry[]
+    // One operation: the `onMount` hooks of the new items run when all are in their places.
+    runMount(container, () => {
+      entering = mountNewItems(items, container, animate)
+      reorderEntries(items, container)
+    })
 
     // In its place by now, for a callback that measures.
     if (animate) {

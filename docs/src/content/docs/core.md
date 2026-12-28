@@ -867,13 +867,15 @@ Its page also follows a sign-out in another tab. See [Signing out](/docs/guides/
 
 ## Lifecycle Hooks
 
+`onMount` runs when the new content is in the page: first all its components are set up, then it is inserted, then the hooks run, children before their parents.
+
 Call hooks in the body of the component, not in an event handler and not after an `await`. The body also runs on the server. `onMount` and `onUnmount` callbacks run only in the browser, so they are the place for `window`, `document` and timers.
 
-In an async component, call hooks before the first `await`. Its `onMount` runs when the promise has answered and the elements exist. When the component is removed before that, `onMount` does not run, and `onUnmount` does.
+In an async component, call hooks before the first `await`. Its `onMount` runs when the promise has answered and the elements are in the page. When the component is removed before that, `onMount` does not run, and `onUnmount` does.
 
 ### onMount
 
-Runs once, in the browser, when the elements of the component exist. It can return a function that runs when the component is removed:
+`onMount` runs when the new content is in the page: first all its components are set up, then it is inserted, then the hooks run, children before their parents. It runs once, only in the browser, and can return a function that runs when the component is removed:
 
 ```tsx
 import { onMount } from '@pyreon/core'
@@ -917,7 +919,7 @@ function ResponsiveBox() {
 
 #### Focus and measure
 
-In `onMount` the elements of the component exist, but its parent may not have put them into the page yet. Outside the page an element cannot have the focus, and its size is 0. One microtask later it is in the page ([#5537](https://github.com/pyreon/pyreon/issues/5537)):
+In `onMount` an element can take the focus, and it has its size:
 
 ```tsx
 import { createRef, onMount } from '@pyreon/core'
@@ -926,14 +928,16 @@ function SearchField() {
   const input = createRef<HTMLInputElement>()
 
   onMount(() => {
-    queueMicrotask(() => input.current?.focus())
+    input.current?.focus()
   })
 
   return <input ref={input} type="search" aria-label="Search" />
 }
 ```
 
-Keep the `?.`, because the component can be gone by then. A library that measures its element when it starts needs the same step. A `ResizeObserver` does not: it reports when the element gets its size.
+A component inside `<Suspense>` gets its `onMount` when `<Suspense>` shows the content, not while the fallback is there. Content that is removed before it is shown gets no `onMount`.
+
+A `ref` is earlier: the element exists, but it may not be in the page yet.
 
 ### onUnmount
 

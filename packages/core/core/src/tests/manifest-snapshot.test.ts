@@ -91,7 +91,7 @@ describe('gen-docs — core snapshot', () => {
       // elementRef — one value that is both the ref AND the () => T | null accessor
       const Card = () => {
         const cardEl = elementRef<HTMLDivElement>()
-        onMount(() => queueMicrotask(() => cardEl()?.focus()))  // one microtask later the card is in the page
+        onMount(() => cardEl()?.focus())  // the card is in the page
         return <div ref={cardEl} tabIndex={0} />
       }
       \`\`\`

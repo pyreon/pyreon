@@ -14,7 +14,6 @@ import {
   Fragment,
   makeReactiveProps,
   mergeProps,
-  reportError,
   SuspenseBoundaryContext,
   useContext,
 } from '@pyreon/core'
@@ -72,7 +71,8 @@ import { _at, _call, _enter, _inParent, _into, _rootAt, childNsOfForeign, MATHML
 import { _take } from './late'
 import { setupDelegation } from './delegate'
 import type { LiveFragment } from './live-fragment'
-import { guardTeardown, releaseRef } from './teardown'
+import { enqueue, type Mounted, runMount } from './on-mount'
+import { guardHook, releaseRef, report } from './teardown'
 import { portalHost } from './portal-targets'
 import { _hydration } from './hydration-seam'
 import { _adoptingCompiledBind, _noteReads, reportFirstContent, reportFirstText } from './hydration-debug'
@@ -696,7 +696,7 @@ function mountComponent(
     exitPendingOwner(prevPending, prevLate)
     _abortOwnerFrame(ownerFrame)
     scope.dispose()
-    reportFailure(componentName, 'setup', err, vnode.props)
+    report(componentName, 'setup', err, vnode.props)
     const handled = dispatchToErrorBoundary(err, true)
     if (!handled) logFailure(componentName, 'setup', err)
     if (process.env.NODE_ENV !== 'production') {
@@ -766,7 +766,7 @@ function mountComponent(
     const placeholder = document.createComment('async')
     parent.insertBefore(placeholder, anchor)
     let resolvedCleanup: Cleanup = noop
-    let mountCleanups: Cleanup[] | null = null
+    const mounted: Mounted = { f: hooks.mount, u: hooks.unmount, s: scope, n: componentName }
     output
       .then((resolved) => {
         const owners = underOwners
@@ -789,7 +789,7 @@ function mountComponent(
         //    `<Suspense>`, which moves its content off-screen
         //    SYNCHRONOUSLY — taking `placeholder` out of `liveParent` halfway
         //    through this mount (`insertBefore` NotFoundError, empty page).
-        batch(() =>
+        runMount(null, batch, () =>
           owners(() => {
             if (resolved != null) {
               resolvedCleanup = _call(_rootAt(liveParent), () =>
@@ -798,12 +798,7 @@ function mountComponent(
               // Unmounted while it was built: nobody else will end it.
               if (!underOwners) resolvedCleanup()
             }
-            // Only now: `onMount` runs when the elements of the component exist.
-            if (underOwners && hooks.mount) {
-              mountCleanups = runMountHooks(hooks.mount, scope, componentName)
-              // Unmounted by one of them.
-              if (!underOwners) runUnmountHooks(mountCleanups, componentName)
-            }
+            enqueue(mounted)
           }),
         )
       })
@@ -833,9 +828,7 @@ function mountComponent(
       underOwners = null
       resolvedCleanup()
       placeholder.remove()
-      scope.dispose()
-      runUnmountHooks(hooks.unmount, componentName)
-      runUnmountHooks(mountCleanups, componentName)
+      endMounted(mounted)
       props = hooks = null as never
     }
   }
@@ -860,7 +853,7 @@ function mountComponent(
     if (boundaryEnd !== null) {
       const boundary = useContext(SuspenseBoundaryContext)
       if (boundary !== null) {
-        const detach = suspenseAttach!(boundary, boundaryStart!, boundaryEnd, mountChild)
+        const detach = suspenseAttach!(boundary, boundaryStart!, boundaryEnd, mountChild, runMount)
         const inner = subtreeCleanup
         subtreeCleanup = () => detach(inner)
       }
@@ -873,7 +866,7 @@ function mountComponent(
     exitPendingOwner(prevPending, prevLate)
     const handled = propagateError(err, hooks) || dispatchToErrorBoundary(err)
     if (!handled) {
-      reportFailure(componentName, 'render', err, vnode.props)
+      report(componentName, 'render', err, vnode.props)
       logFailure(componentName, 'render', err)
     }
 
@@ -903,17 +896,30 @@ function mountComponent(
     _devInspectable(compId!, scope, mergedProps!)
   }
 
-  // Fire onMount hooks inline — effects created inside are tracked by the scope.
-  // Lazy-allocate mountCleanups only when an onMount callback returns a cleanup fn.
-  let mountCleanups: Cleanup[] | null = null
-  if (hooks.mount) mountCleanups = runMountHooks(hooks.mount, scope, componentName)
+  const cleanup = finishComponent(hooks, scope, subtreeCleanup, componentName, compId)
 
-  // Subtree fully mounted (incl. onMount) — restore the parent owner so this
-  // component's siblings resolve their own context, not this component's.
+  // Subtree built: restore the parent owner so this component's siblings
+  // resolve their own context, not this component's.
   setContextOwner(prevOwner)
   exitPendingOwner(prevPending, prevLate)
 
-  if (hooks.unmount === null && mountCleanups === null) {
+  return cleanup
+}
+
+/**
+ * A built component's `onMount` hooks start to wait (see on-mount.ts), and its
+ * unmount is returned. Shared by `mountComponent` and `hydrateComponent`, and
+ * called under the component's own context owner. Each branch retains only what
+ * its unmount needs.
+ */
+export function finishComponent(
+  hooks: Pick<LifecycleHooks, 'mount' | 'unmount'>,
+  scope: EffectScope,
+  subtreeCleanup: Cleanup,
+  name: string,
+  compId: string | undefined,
+): Cleanup {
+  if (!hooks.mount && !hooks.unmount) {
     // Nothing registered with the scope, it never became a context owner and
     // nobody was handed it: DROP it. The subtree's cleanup is the component's
     // whole unmount, with no scope and no closure retained (the common case
@@ -932,19 +938,10 @@ function mountComponent(
     // lives as long as the component.
     return leanUnmount(scope, subtreeCleanup, compId)
   }
+  const mounted: Mounted = { f: hooks.mount, u: hooks.unmount, s: scope, n: name }
+  enqueue(mounted)
 
-  return () => {
-    if (process.env.NODE_ENV !== 'production') unregisterComponent(compId!)
-    scope.dispose()
-    subtreeCleanup()
-    runUnmountHooks(hooks.unmount, componentName)
-    runUnmountHooks(mountCleanups, componentName)
-  }
-}
-
-/** A component failed: the app's error handlers get the error with the component's name and props. */
-export function reportFailure(component: string, phase: 'setup' | 'render', error: unknown, props: unknown): void {
-  reportError({ component, phase, error, timestamp: Date.now(), props: props as Record<string, unknown> })
+  return hookedUnmount(mounted, subtreeCleanup, compId)
 }
 
 /** The console text for a component that failed and whose error nobody took. */
@@ -959,33 +956,20 @@ export function asyncFailed(
   hooks: LifecycleHooks,
   owners: ReturnType<typeof _captureOwners>,
 ): void {
-  reportFailure(component, phase, error, props)
+  report(component, phase, error, props)
   // Under the component's owner: the boundary is resolved through the owner
   // chain, and the promise answers outside it.
   const handled = propagateError(error, hooks) || owners(() => dispatchToErrorBoundary(error, true))
   if (!handled) logFailure(component, phase, error)
 }
 
-/** Run a component's `onMount` hooks in its scope. Gives back the cleanups they returned, or `null`. One that throws never stops the others. */
-export function runMountHooks(fns: NonNullable<LifecycleHooks['mount']>, scope: EffectScope, componentName: string): Cleanup[] | null {
-  let cleanups: Cleanup[] | null = null
-  for (const fn of fns) {
-    try {
-      let cleanup: (() => void) | undefined
-      scope.runInScope(() => {
-        cleanup = fn() as (() => void) | undefined
-      })
-      if (cleanup) {
-        if (cleanups === null) cleanups = []
-        cleanups.push(cleanup)
-      }
-    } catch (err) {
-      console.error(`[Pyreon] Error in onMount hook of <${componentName}>:`, err)
-      reportError({ component: componentName, phase: 'mount', error: err, timestamp: Date.now() })
-    }
-  }
-
-  return cleanups
+/** A component with hooks goes: those that wait never run, then its scope ends, its subtree, and its `onUnmount` side. */
+export function endMounted(m: Mounted, subtreeCleanup?: Cleanup): void {
+  const { u } = m
+  m.f = m.u = null
+  m.s?.dispose()
+  subtreeCleanup?.()
+  runUnmountHooks(u, m.n)
 }
 
 /**
@@ -998,7 +982,7 @@ export function runMountHooks(fns: NonNullable<LifecycleHooks['mount']>, scope: 
  */
 export function runUnmountHooks(fns: (() => unknown)[] | null, componentName: string): void {
   if (fns === null) return
-  for (const fn of fns) guardTeardown(fn, componentName, undefined)
+  for (const fn of fns) guardHook(fn, componentName)
 }
 
 /**
@@ -1058,6 +1042,14 @@ function leanUnmount(scope: EffectScope, subtreeCleanup: Cleanup, compId: string
   }
 }
 
+/** The unmount of a component with hooks. Apart from `finishComponent`, where V8 would make room for it in every call. */
+function hookedUnmount(mounted: Mounted, subtreeCleanup: Cleanup, compId: string | undefined): Cleanup {
+  return () => {
+    if (process.env.NODE_ENV !== 'production') unregisterComponent(compId!)
+    endMounted(mounted, subtreeCleanup)
+  }
+}
+
 /**
  * @internal Dev only — devtools bookkeeping for a component the HYDRATION walk
  * runs (`hydrateComponent`). It shares `_devScopeIds` with `mountComponent`, so
@@ -1068,8 +1060,7 @@ function leanUnmount(scope: EffectScope, subtreeCleanup: Cleanup, compId: string
  *
  * `_devNameScope` runs BEFORE the component's setup and children (a child
  * looks its parent up by scope); `_devRegisterScope` after its subtree;
- * `_devUnregisterScope` from its cleanup. The registry entry is the only
- * retained state, and `_devUnregisterScope` removes it.
+ * `finishComponent`'s unmount removes the entry, the only retained state.
  */
 export function _devNameScope(scope: EffectScope, name: string): void {
   _devScopeIds!.set(scope, `${name}-${Math.random().toString(36).slice(2, 9)}`)
@@ -1087,12 +1078,6 @@ export function _devRegisterScope(
     parentId = _devScopeIds!.get(o)
   }
   registerComponent(_devScopeIds!.get(scope)!, name, el, parentId ?? null)
-}
-
-/** @internal Dev only — see {@link _devNameScope}. */
-export function _devUnregisterScope(scope: EffectScope): void {
-  const id = _devScopeIds!.get(scope)
-  if (id !== undefined) unregisterComponent(id)
 }
 
 /**
@@ -1232,20 +1217,18 @@ export function createPolyTextCore(
       // depth>0 window), and the subtree is torn down INDIVIDUALLY on the next
       // textish flip, so its cleanups must be REAL removers.
       const mark = _of.l.length
-      const mounted = _ownContent(slot ? _directRunner(slot) : _t.e, () =>
-        // A swap is rare: ask the DOM, so that no text binding keeps the parent for it.
-        _inParent(_rootAt(liveParent), runUntracked, () =>
+      const runner = slot ? _directRunner(slot) : _t.e
+      // A swap is rare: ask the DOM, so that no text binding keeps the parent for it.
+      runMount(liveParent, _inParent, _rootAt(liveParent), runUntracked, () => {
+        const mounted = _ownContent(runner, () =>
           runWithContextOwner(ownerAtSetup, () => mountOwned(v as VNodeChild, liveParent, marker)),
-        ),
-      )
-      if (myGen !== applyGen) {
-        runUntracked(mounted)
-        return
-      }
-      subCleanup = mounted
-      // The frame gets the end of what the slot shows THEN, not of this content: a later write in the same setup
-      // replaces and ends it, and a throw after that must not end it again.
-      _ownEnd(mark, core.dispose)
+        )
+        if (myGen !== applyGen) return mounted()
+        subCleanup = mounted
+        // The frame gets the end of what the slot shows THEN, not of this content: a later write in the same setup
+        // replaces and ends it, and a throw after that must not end it again.
+        _ownEnd(mark, core.dispose)
+      })
     },
     dispose(): void {
       // Content that is still being built sees that the slot is gone, and ends.
@@ -1349,34 +1332,28 @@ export function isUndecidedChild(value: unknown): boolean {
  * tracking frame; its own effect establishes the real subscriptions) at depth
  * 0 (reactive-boundary child cleanups must be real removers). `first` carries
  * the value the dispatcher already computed and the reads it made, so the
- * machinery does not evaluate the accessor again.
+ * machinery does not evaluate the accessor again. `done` gets its end before the
+ * `onMount` hooks run, because one of them can take the slot off the page.
  */
 function handOffStructural(
   child: () => VNodeChild | VNodeChild[],
-  v: unknown,
-  run: RunCapture,
+  first: FirstRun<VNodeChild>,
   parent: Node,
   anchor: Node | null,
-): Cleanup {
-  // The sources that call just read are handed to the machinery with the value, so
-  // it does not evaluate the accessor again. Also when a later run decides.
-  const first = { value: v as VNodeChild, reads: _frameReads() ?? [], run }
+  done: (end: Cleanup) => void,
+): void {
   const prevDepth = _elementDepth
   _elementDepth = 0
   try {
-    return runUntracked(() =>
-      isKeyedArray(v)
-        ? mountKeyedList(
-            child as () => VNode[],
-            parent,
-            anchor,
-            mountOwned,
-            first as FirstRun<VNode[]>,
-          )
-        : // Every later run of the machinery mounts through `mountOwned` too, at
-          // depth 0 whatever is mounting around it: this depth window covers only
-          // this first run.
-          mountReactive(child as () => VNodeChild, parent, anchor, mountOwned, first),
+    runMount(parent, runUntracked, () =>
+      done(
+        isKeyedArray(first.value)
+          ? mountKeyedList(child as () => VNode[], parent, anchor, mountOwned, first as FirstRun<VNode[]>)
+          : // Every later run of the machinery mounts through `mountOwned` too, at
+            // depth 0 whatever is mounting around it: this depth window covers only
+            // this first run.
+            mountReactive(child as () => VNodeChild, parent, anchor, mountOwned, first),
+      ),
     )
   } finally {
     _elementDepth = prevDepth
@@ -1419,11 +1396,7 @@ function handOffStructural(
  * VNode upgrades via the poly core (never re-classifies to the keyed
  * reconciler), byte-identical to the previous behavior.
  */
-function mountAccessorChild(
-  child: () => VNodeChild | VNodeChild[],
-  parent: Node,
-  anchor: Node | null,
-): Cleanup {
+function mountAccessorChild(child: () => VNodeChild | VNodeChild[], parent: Node, anchor: Node | null): Cleanup {
   const depthAtEntry = _elementDepth
   const ownerAtSetup = getContextOwner()
   const foreign = _at(parent)
@@ -1504,10 +1477,14 @@ function mountAccessorChild(
         return
       }
       structural = true
-      // Structural shape — hand off to the effect()-grade machinery.
-      handoff = handOffStructural(child, v, run, into, at)
-      // Unmounted while a later run built it (the placeholder is gone): nobody else will end it.
-      if (at !== anchor && !placeholder) handoff()
+      // Structural shape — hand off to the effect()-grade machinery, with the
+      // value and the sources that call just read, so it does not evaluate the
+      // accessor again. Also when a later run decides.
+      handOffStructural(child, { value: v as VNodeChild, reads: _frameReads() ?? [], run }, into, at, (end) => {
+        handoff = end
+        // Unmounted while a later run built it: nobody else will end it. On the first run there is no unmount yet.
+        if ((disposeEffect as Cleanup | undefined) && !placeholder) end()
+      })
       dropPlaceholder()
     } catch (err) {
       // Whatever the throwing call registered goes where it always went.

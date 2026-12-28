@@ -84,22 +84,21 @@ import {
   _devEnterLate,
   _devRegisterScope,
   _devScopeIdOf,
-  _devUnregisterScope,
   asyncFailed,
   devSetupOwner,
+  endMounted,
   exitPendingOwner,
+  finishComponent,
   bindPolymorphicText,
   componentProps,
   mountChild,
   mountOwned,
-  reportFailure,
-  runMountHooks,
-  runUnmountHooks,
 } from './mount'
+import { enqueue, type Mounted, runMount } from './on-mount'
 import type { LiveFragment } from './live-fragment'
 import { domText, textChanged, textValue } from './text-value'
 import { buildRowPlan, findMatchingClose, replayRowPlan } from './hydration-plan'
-import { releaseRef } from './teardown'
+import { releaseRef, report } from './teardown'
 import type { RowPlan } from './hydration-plan'
 import {
   _abandon,
@@ -132,6 +131,9 @@ type Cleanup = () => void
 const noop: Cleanup = () => {
   /* noop */
 }
+
+/** Of an async component while its promise is open: its hooks wait in a `Mounted` of their own. */
+const NO_HOOKS = { mount: null, unmount: null }
 
 // ─── DOM cursor helpers ───────────────────────────────────────────────────────
 
@@ -2235,7 +2237,7 @@ function hydrateDeferredLazy(
   // The walk needs the range: unmounted by what it builds, the end waits for it.
   let walking = false
   const expected = _expected.on
-  settled.then(() => {
+  settled.then(() => runMount(null, () => {
     const parent = open.parentNode
     if (underOwners === null || parent === null) return
     const outside = _expected.on
@@ -2263,7 +2265,7 @@ function hydrateDeferredLazy(
     // nodes with no bindings behind. No teardown is running here, and the range
     // may be parked by a `<Suspense>`: `detachNode` leaves that alone.
     removeRange(open, close, (n) => n.remove())
-  })
+  }))
   const after = close.nextSibling
 
   return [
@@ -2385,7 +2387,8 @@ function hydrateComponent(
   const ownerFrame = _openOwnerFrame()
 
   let subtreeCleanup: Cleanup = noop
-  let mountCleanups: Cleanup[] | null = null
+  // An async component's, whose hooks wait for its promise.
+  let late: Mounted | null = null
   let nextDom: ChildNode | null = domNode
 
   // Function.name is always a string per spec; || handles empty string, avoids uncoverable ?? branch
@@ -2426,7 +2429,7 @@ function hydrateComponent(
     _abandon(parent, ownerFrame)
     scope.dispose()
 
-    reportFailure(componentName, 'setup', err, vnode.props)
+    report(componentName, 'setup', err, vnode.props)
     const handled = dispatchToErrorBoundary(err, true)
     if (!handled) standing = domNode
     // An error is printed also when a boundary shows it. A `notFound()` that one shows is the page.
@@ -2462,8 +2465,7 @@ function hydrateComponent(
       // and `null` once unmounted. `phase` as there, and it lets go of `vnode` and `hooks`.
       let underOwners: ReturnType<typeof _captureOwners> | null = _captureOwners()
       let phase: 'setup' | 'render' = 'setup'
-      // Its `onMount` waits for the promise, so what follows this walk must neither run it nor drop the scope.
-      if (hooks.mount) mountCleanups = []
+      const mounted: Mounted = (late = { f: hooks.mount, u: hooks.unmount, s: scope, n: componentName })
       // Async component hydration. SSR wraps the awaited output in `<!--$pas-->` /
       // `<!--$pae-->` sentinels, so we find the matching end marker (depth-tracked
       // for nesting), snapshot the bounded DOM range, advance the parent's sibling
@@ -2492,7 +2494,7 @@ function hydrateComponent(
       const releaseDeferral = _holdTplDeferral()
 
       output
-        .then((resolved) => {
+        .then((resolved) => runMount(null, () => {
           const owners = underOwners
           if (owners === null) return
           phase = 'render'
@@ -2536,13 +2538,8 @@ function hydrateComponent(
               removeRange(startMarker, endMarker, (n) => n.remove())
             }
           }
-          // Only now: the refs and the handlers of the content are there. (Unmounted meanwhile: `hooks` is empty.)
-          if (hooks.mount) {
-            mountCleanups = owners(() => runMountHooks(hooks.mount!, scope, componentName))
-            // Unmounted by one of them.
-            if (!underOwners) runUnmountHooks(mountCleanups, componentName)
-          }
-        })
+          owners(() => enqueue(mounted))
+        }))
         .catch((error) => {
           releaseDeferral()
           if (underOwners) asyncFailed({ component: componentName, phase, error, props: vnode.props }, hooks, underOwners)
@@ -2559,11 +2556,9 @@ function hydrateComponent(
           resolvedCleanup()
           removeRange(startMarker, endMarker)
         }
-        // Here and not with the rest below, so that the promise can let go of them.
-        runUnmountHooks(hooks.unmount, componentName)
-        runUnmountHooks(mountCleanups, componentName)
-        vnode = mountCleanups = null as never
-        hooks = { unmount: null } as LifecycleHooks
+        endMounted(mounted)
+        // So that the promise can let go of them.
+        vnode = hooks = null as never
       }
     } else if (start !== null && ownsAsyncRange(start, vnode.type as ComponentFn)) {
       // SYNC output over an ASYNC server range. The component was async on the
@@ -2609,7 +2604,7 @@ function hydrateComponent(
         const boundary = useContext(SuspenseBoundaryContext)
         const detach =
           boundary !== null
-            ? suspenseAttach!(boundary, boundaryStart, boundaryEnd, mountChild)
+            ? suspenseAttach!(boundary, boundaryStart, boundaryEnd, mountChild, runMount)
             : (endContent: Cleanup) => {
                 endContent()
                 boundaryStart.remove()
@@ -2628,7 +2623,7 @@ function hydrateComponent(
     exitPendingOwner(prevPending, prevLate)
     const handled = propagateError(err, hooks) || dispatchToErrorBoundary(err)
     if (!handled) {
-      reportFailure(componentName, 'render', err, vnode.props)
+      report(componentName, 'render', err, vnode.props)
       console.error(`[Pyreon] <${componentName}> threw during hydration:`, err)
       standing = domNode
     }
@@ -2652,33 +2647,17 @@ function hydrateComponent(
     _devRegisterScope(scope, prevOwner, componentName, null)
   }
 
-  // Fire onMount hooks; effects created inside are tracked by the scope via runInScope
-  if (hooks.mount && !mountCleanups) mountCleanups = runMountHooks(hooks.mount, scope, componentName)
+  const cleanup = finishComponent(
+    late ? NO_HOOKS : hooks,
+    scope,
+    subtreeCleanup,
+    componentName,
+    process.env.NODE_ENV !== 'production' ? _devScopeIdOf(scope) : undefined,
+  )
 
   // Subtree fully hydrated — restore the parent owner for siblings.
   setContextOwner(prevOwner)
   exitPendingOwner(prevPending, prevLate)
-
-  // Drop an empty scope, exactly as `mountComponent` does.
-  if (hooks.unmount === null && mountCleanups === null && scope._isDroppable()) {
-    return [
-      process.env.NODE_ENV !== 'production'
-        ? () => {
-            _devUnregisterScope(scope)
-            subtreeCleanup()
-          }
-        : subtreeCleanup,
-      nextDom,
-    ]
-  }
-
-  const cleanup: Cleanup = () => {
-    if (process.env.NODE_ENV !== 'production') _devUnregisterScope(scope)
-    scope.dispose()
-    subtreeCleanup()
-    runUnmountHooks(hooks.unmount, componentName)
-    runUnmountHooks(mountCleanups, componentName)
-  }
 
   return [cleanup, nextDom]
 }
@@ -2720,6 +2699,13 @@ export function hydrateRoot(container: Element | ShadowRoot, vnode: VNodeChild):
   if (process.env.NODE_ENV !== 'production') installDevTools()
   setupDelegation(container)
   _noteServerStyles(container)
+
+  // An operation of its own: `onMount` hooks run when the walk is over and its
+  // flags are restored, so a hook that mounts something mounts it normally.
+  return runMount(null, hydrateWalk, container, vnode)
+}
+
+function hydrateWalk(container: Element | ShadowRoot, vnode: VNodeChild): () => void {
   const firstChild = firstReal(container.firstChild as ChildNode | null)
   // Hydration-active window: `_tpl` defers its build inside it so compiled
   // regions adopt at their real cursor (see template-adopt.ts). Save/RESTORE — never
@@ -2742,15 +2728,12 @@ export function hydrateRoot(container: Element | ShadowRoot, vnode: VNodeChild):
   // Dev: compiled mismatch paths are DOM ancestors up to this container.
   if (process.env.NODE_ENV !== 'production') _pushPathRoot(container)
   const prevInto = _enter(_rootAt(container))
-  const mark = _of.l.length
   try {
     const stop = contentEnd(container)
     const [cleanup, residual] =
       typeof vnode === 'function'
         ? hydrateUnmarked(vnode as () => VNodeChild, firstChild, container, stop, 'root')
         : hydrateChild(vnode, firstChild, container, stop)
-    // A root belongs to the handle it returns (see `mount`).
-    _of.l.length = mark
     // The container is the root's region. Only here content stays that nothing was rendered over: a tree that renders
     // nothing says nothing about the container, which can hold more than this page.
     const end = residual === firstChild && residual !== refused ? cleanup : closeRegion(cleanup, residual, container, stop, 'root')
