@@ -22,10 +22,14 @@ export interface PartsHolder {
   nextParts?: Part[] | null | undefined
 }
 
+/** A hook, or a list of it and what it is for (an editor and its signal): another member is another part. */
+const isSameHook = (a: unknown, b: unknown): boolean =>
+  a === b || (Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((member, at) => member === b[at]))
+
 /** Give the parts of the run on the page to the body in `scope`, and collect the ones it asks for. */
 export function _lendParts(x: PartsHolder, scope: EffectScope, outlive: <T>(make: () => T) => { value: T; scope: EffectScope }): Part[] {
   const parts: Part[] = []
-  const nth = (list: Part[], hook: unknown): Part[] => list.filter((part) => part.hook === hook)
+  const nth = (list: Part[], hook: unknown): Part[] => list.filter((part) => isSameHook(part.hook, hook))
   const lend = <A, T>(hook: unknown, next: A, make: (now: () => A, last: () => A) => T): Part & { value: T } => {
     let part = nth(x.parts ?? [], hook)[nth(parts, hook).length]
     if (part) part.next = next
@@ -84,13 +88,24 @@ const holdsCalls = (value: unknown): boolean => isPlain(value) && Object.values(
  */
 function newest<O>(last: () => O, first: O): O {
   if (typeof first === 'function') {
-    return new Proxy(first, {
+    // A signal is a function with members. They too are those of the last run.
+    const member = (name: PropertyKey): unknown => {
+      const call = last() as object | undefined
+      const value: unknown = call && Reflect.get(call, name)
+
+      return typeof value === 'function' ? value.bind(call) : value
+    }
+
+    // The target is empty here as well: a proxy may not hide what is fixed on its target.
+    return new Proxy((() => {}) as typeof first, {
       apply(_, self, args) {
         const call: unknown = last()
 
         // The last run may have left an optional one out.
         return typeof call === 'function' ? Reflect.apply(call, self, args) : undefined
       },
+      get: (_, name) => member(name),
+      has: (_, name) => name in ((last() as object | undefined) ?? {}),
     })
   }
   if (!isPlain(first)) return first

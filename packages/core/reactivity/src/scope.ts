@@ -267,6 +267,7 @@ export function _currentScope(): EffectScope | null {
  * body again with every state change. Then the part is made in the first run that calls `hook`, every run after it gets the same
  * one, and it ends with the component or with the first run that does not call `hook`. `now()` is what the last run on the page
  * has given to the hook, and tells an effect of the part when that changes. Two calls of one hook are told apart by their order.
+ * `hook` is also a list of the hook and what the part is for (an editor and its signal): another member is another part.
  */
 export function _lasting<A, T>(hook: unknown, now: A, make: (now: () => A) => T): T {
   const scope = _currentScope()

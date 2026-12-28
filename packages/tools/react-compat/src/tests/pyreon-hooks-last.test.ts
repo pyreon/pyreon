@@ -26,28 +26,13 @@ import { mount } from '@pyreon/runtime-dom'
 import { createSortedRowModel, rowSortingFeature, tableFeatures, useTable } from '@pyreon/table'
 import { useFileDrop as useUploadDrop, useFilePicker, useUploader } from '@pyreon/upload'
 import { useVirtualizer, useWindowVirtualizer } from '@pyreon/virtual'
+import { hookRow as row, runHookRow } from '@pyreon/test-utils/compat'
 import { useState } from '../index'
 import { jsx as typedJsx } from '../jsx-runtime'
 
 const jsx = typedJsx as (type: unknown, props: Record<string, unknown>) => VNodeChild
 const wait = (ms = 15): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
-/** One hook in a body. `n` is what the state of the component is in this run. */
-interface Row<T> {
-  use: (n: number, log: string[]) => T
-  /** What stays the same over the runs, when it is not the whole of `made`. */
-  kept?: (made: T) => unknown
-  /** What the body reads: a change of it runs the body again. */
-  read: (made: T) => unknown
-  /** What a person does. It has to be there after the runs that follow. */
-  act?: (made: T, log: string[]) => unknown
-  /** What `read` gives in the end. */
-  shown: unknown
-  /** What the functions among the options have told: each names the run it is from. */
-  log?: string[]
-}
-
-const row = <T>(name: string, of: Row<T>): [string, Row<unknown>] => [name, of as unknown as Row<unknown>]
 const file = (): File => new File(['text'], 'a.txt', { type: 'text/plain' })
 const features = tableFeatures({ rowSortingFeature, sortedRowModel: createSortedRowModel() })
 interface Item extends Record<string, unknown> {
@@ -306,45 +291,45 @@ const rows = [
   }),
 ]
 
-/** More runs than any of them needs, and far fewer than a body that never rests has in the time of a test. */
-const MOST_RUNS = 20
-
 describe('what a hook of Pyreon makes lasts over the runs of a body', () => {
-  it.each(rows)('%s', async (_name, { use, kept = (made) => made, read, act, shown, log: told = [] }) => {
-    const log: string[] = []
-    const seen = new Set<unknown>()
-    let runs = 0
-    let last: unknown
-    let made: unknown
-    let change = (_: number): void => {}
-    const Page = (): VNodeChild => {
-      if (++runs > 200) throw new Error('This body never rests.')
-      const [n, setN] = useState(0)
-      change = setN
-      made = use(n, log)
-      seen.add(kept(made))
-      last = read(made)
-
-      return JSON.stringify([n, last])
-    }
-    const root = document.createElement('div')
+  it.each(rows)('%s', (_name, of) => {
     const client = new QueryClient()
-    const stop = mount(jsx(QueryClientProvider, { client, children: jsx(Page, {}) }), root)
-    await wait()
-    for (const n of [1, 2]) {
-      change(n)
-      await wait()
-    }
-    await act?.(made, log)
-    await wait(40)
 
-    expect({ shown: last, log, objects: seen.size, page: root.textContent }).toEqual({
-      shown,
-      log: told,
-      objects: 1,
-      page: JSON.stringify([2, shown]),
-    })
-    expect(runs).toBeLessThan(MOST_RUNS)
-    stop()
+    return runHookRow({ useState, jsx }, of, (page) => jsx(QueryClientProvider, { client, children: page }))
   })
+})
+
+it('the edit form of a feature is that of its record: what was typed for one is never sent to another', async () => {
+  const asked: string[] = []
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    const path = new URL(url).pathname
+    asked.push(`${init?.method ?? 'GET'} ${path}${init?.body ? ` ${String(init.body)}` : ''}`)
+
+    return Response.json({ id: path.at(-1), title: `title of ${path.at(-1)}` })
+  })
+  let form!: ReturnType<typeof tasks.useForm>
+  let open = (_: string): void => {}
+  const Page = (): VNodeChild => {
+    const [id, setId] = useState('1')
+    open = setId
+    form = tasks.useForm({ mode: 'edit', id })
+
+    return `${id} ${form.record.pending() ? 'loads' : form.fields.title.value()}`
+  }
+  const root = document.createElement('div')
+  const stop = mount(jsx(QueryClientProvider, { client: new QueryClient(), children: jsx(Page, {}) }), root)
+  await wait()
+  form.setFieldValue('title', 'typed for 1')
+  await wait()
+  expect(root.textContent).toBe('1 typed for 1')
+  open('2')
+  await wait()
+  expect(root.textContent).toBe('2 title of 2')
+  form.setFieldValue('title', 'typed for 2')
+  await form.handleSubmit()
+  await wait()
+  stop()
+  vi.unstubAllGlobals()
+  expect(asked.filter((ask) => ask.startsWith('GET'))).toEqual(['GET /tasks/1', 'GET /tasks/2'])
+  expect(asked.filter((ask) => !ask.startsWith('GET'))).toEqual(['PUT /tasks/2 {"id":"2","title":"typed for 2"}'])
 })

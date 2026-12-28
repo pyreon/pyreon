@@ -651,7 +651,7 @@ export function defineFeature<TValues extends Record<string, unknown>>(
       const id = options.mode === 'edit' ? options.id : undefined
 
       // Another record is another form: what was typed for one is never written over the other.
-      return _lastingWith(`${name}.useForm ${id}`, options, (given) => makeRecordForm(given, id))
+      return _lastingWith([`${name}.useForm`, id], options, (given) => makeRecordForm(given, id))
     },
 
     // ─── Table ──────────────────────────────────────────────────────

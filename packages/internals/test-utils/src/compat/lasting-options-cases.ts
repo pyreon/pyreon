@@ -1,6 +1,6 @@
 /** What a lasting part of a hook gets as its options, over the runs of a body. For all five layers. */
 import type { VNodeChild } from '@pyreon/core'
-import { effect, signal } from '@pyreon/reactivity'
+import { effect, onScopeDispose, type Signal, signal } from '@pyreon/reactivity'
 import { _lastingOn, _lastingWith } from '@pyreon/reactivity/internal'
 import { mount } from '@pyreon/runtime-dom'
 import { beforeEach, describe, expect, it } from 'vitest'
@@ -95,6 +95,44 @@ export function lastingOptionsCases({ jsx, useCount, changes }: Runner): void {
       await changes(2)
       expect([call('run'), got[0] === call, got[1] === client, got[2]]).toEqual(['run 2', true, true, undefined])
       stop()
+    })
+
+    it('may be a signal: all of it is that of the last run', async () => {
+      const cells = [signal('first'), signal('second')]
+      const useIt = (given: { cell: Signal<string> }) => _lastingWith(useIt, given, (options) => options.cell)
+      let cell!: Signal<string>
+      const Page = (): VNodeChild => {
+        cell = useIt({ cell: cells[useCount() % 2]! })
+
+        return cell()
+      }
+      const stop = mount(jsx(Page, {}), root)
+      const [first] = [cell]
+      await changes(1)
+      expect([cell === first, cell(), cell.peek(), 'set' in cell, root.textContent]).toEqual([true, 'second', 'second', true, 'second'])
+      cell.set('new')
+      expect(cells.map((one) => one())).toEqual(['first', 'new'])
+      stop()
+    })
+
+    it('do not move a part to something else: what it is for tells it apart', async () => {
+      const [a, b] = [{ name: 'a' }, { name: 'b' }]
+      const log: string[] = []
+      const useIt = (what: { name: string }) =>
+        _lastingWith([useIt, what], {}, () => {
+          log.push(`makes ${what.name}`)
+          onScopeDispose(() => log.push(`ends ${what.name}`))
+
+          return what.name
+        })
+      const Page = (): VNodeChild => useIt(useCount() < 2 ? a : b)
+      const stop = mount(jsx(Page, {}), root)
+      await changes(1)
+      expect(log).toEqual(['makes a'])
+      await changes(1)
+      expect([root.textContent, log]).toEqual(['b', ['makes a', 'makes b', 'ends a']])
+      stop()
+      expect(log.at(-1)).toBe('ends b')
     })
 
     it('bring the part in line before the body reads it, once in each run', async () => {

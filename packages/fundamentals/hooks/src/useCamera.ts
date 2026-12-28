@@ -1,4 +1,5 @@
 import { isClient } from '@pyreon/reactivity'
+import { _lasting } from '@pyreon/reactivity/internal'
 
 import { browserOnly } from './browser-only'
 import { createFilePicker } from './file-picker'
@@ -46,6 +47,10 @@ export interface UseCameraResult {
  * ```
  */
 export function useCamera(): UseCameraResult {
+  return _lasting(useCamera, null, makeCamera)
+}
+
+function makeCamera(): UseCameraResult {
   const pick = createFilePicker((input) => {
     input.accept = 'image/*'
     // The whole reason this works on the web: `capture` asks a mobile
