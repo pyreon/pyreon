@@ -665,7 +665,9 @@ const repo: TreeNode[] = [
 <TreeChart data={repo} tree={{ orient: 'LR' }} height={260} />
 ```
 
-Relations use node/link lists: `<SankeyChart nodes links>` lays flows out by longest path with relaxed bands and stacked ribbons, and `<GraphChart nodes links graph={{ layout: 'force' }}>` runs a **seeded, deterministic** force layout (or `circular` / `none` for given coordinates). Since 0.62 the force layout spreads over the chart, whatever its size; in `graph`, a larger `gravity` draws the nodes together and a larger `repulsion` pushes them apart. With `showLabels: true` each node has its name beside it, on the right, or (since 0.62) on the left where the right side has no room. Every family ships `layoutX` / `renderX` / `hitX` as pure functions and an `xToSvg` for the server, plus `<BoxplotChart>` (five-number summaries from raw samples via `fiveNumber`).
+Relations use node/link lists: `<SankeyChart nodes links>` lays flows out by longest path with relaxed bands and stacked ribbons, and `<GraphChart nodes links graph={{ layout: 'force' }}>` runs a **seeded, deterministic** force layout (or `circular` / `none` for given coordinates). In `graph`, a larger `gravity` draws the nodes together and a larger `repulsion` pushes them apart. Without them the force layout spreads over the chart, whatever its size. Since 0.62. In 0.61 the nodes stay near the middle, so pass `repulsion: 100_000` to start with, and remove it when you upgrade. With `showLabels: true` each node has its name beside it, on the right, or (since 0.62) on the left where the right side has no room.
+
+Every family ships `layoutX` / `renderX` / `hitX` as pure functions and an `xToSvg` for the server, plus `<BoxplotChart>` (five-number summaries from raw samples via `fiveNumber`).
 
 ## Coordinates
 

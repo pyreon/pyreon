@@ -22,6 +22,7 @@ import { generateApiRouteModule } from './api-routes'
 import { adoptRouteBase } from './adopt-route-base'
 import { stripBase } from './base-path'
 import { isRelativeBase, resolveConfig, viteRouteBase } from './config'
+import { defineConstants } from './define-constants'
 import { checkOtherBuild, findServerEntry, warnInDev } from './entry-source'
 import { staticPreviewPlugin } from './static-preview'
 import { routeServerExportsPlugin } from './route-server-exports'
@@ -388,12 +389,10 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 			// `config()` seeded these defines with zero's own base; the final
 			// route base can differ (a CLI / vite.config base), so rewrite
 			// them here — configResolved runs before any transform reads them.
-			if (resolvedConfig.define) {
-				resolvedConfig.define.__ZERO_BASE__ = JSON.stringify(config.base);
-				resolvedConfig.define.__ZERO_SERVER_CONFIG__ = JSON.stringify(
-					serializeServerConfig(config).value,
-				);
-			}
+			defineConstants(resolvedConfig, {
+				__ZERO_BASE__: config.base,
+				__ZERO_SERVER_CONFIG__: serializeServerConfig(config).value,
+			});
 			if (isBuild && !innerBuildFlagSet()) checkOtherBuild(config, resolvedConfig);
 		},
 
