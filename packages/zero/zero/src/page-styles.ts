@@ -8,7 +8,7 @@ import { existsSync, realpathSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import type { ClientStyles } from '@pyreon/server'
 import type { Plugin, Rolldown } from 'vite'
-import { type FileAddress, type ViteManifest, clientStyles, computeClientStyles, staticFiles } from './client-files'
+import { type ClientStylesheets, type FileAddress, type ViteManifest, clientStyles, clientStylesheets, staticFiles } from './client-files'
 import { CREATE_SERVER_ONLY, consoleWarn } from './config-code'
 import { everyPageIslandsOnly, islandsOnlyPages, scanRouteFilesWithExports, toPosixPath } from './fs-router'
 import { type ModuleGraph, type PageParts, partsOf } from './page-parts'
@@ -51,14 +51,17 @@ export async function serverPageStyles(client: BuiltClient, config: ZeroConfig, 
 
     return { define: { __ZERO_CLIENT_STYLES__: JSON.stringify(TOKEN) }, plugins: [pageFilesPlugin(client, files, pageFiles)], pageFiles }
   }
+  const built = stylesheetsOf(client)
+  if (built === undefined) return { define: {}, plugins: [], pageFiles: new Set() }
   const isIslandsOnly = islandsOnlyPages(pages, config.routeRules)
-  const parts = client.manifest && (await partsOf(client.graph, files, pages.some((page) => !page.isLayout && isIslandsOnly(page))))
+  const parts = await partsOf(client.graph, files, pages.some((page) => !page.isLayout && isIslandsOnly(page)))
+  const styles = clientStyles({ parts, shared: built.shared, stylesheets: (file) => built.of(file) ?? [], nonce: client.nonce })
 
-  return { define: parts ? { __ZERO_CLIENT_STYLES__: defined(clientStylesOf(client, parts)) } : {}, plugins: [], pageFiles: new Set() }
+  return { define: { __ZERO_CLIENT_STYLES__: defined(styles) }, plugins: [], pageFiles: new Set() }
 }
 
-function clientStylesOf({ manifest, root, address, nonce }: BuiltClient, parts: PageParts): ClientStyles | undefined {
-  return manifest && computeClientStyles({ manifest, parts, root, address, nonce, relativeFn: relative })
+function stylesheetsOf({ manifest, root, address }: BuiltClient): ClientStylesheets | undefined {
+  return manifest && clientStylesheets({ manifest, root, address, relativeFn: relative })
 }
 
 /** Stands in the server bundle until {@link pageFilesPlugin} knows the stylesheets. */
@@ -123,21 +126,23 @@ export function pageFilesPlugin(client: BuiltClient, files: ReadonlyMap<string, 
         if (styles === undefined) {
           shown ??= modules.all((id) => this.getModuleInfo(id))
           const parts = await partsOf(this, files, true)
-          const stylesheetsOf = stylesheetsIn(bundle, shown)
+          const stylesheetsWith = stylesheetsIn(bundle, shown)
           const stylesheets = new Set<string>()
           const addressesOf = (chunks: readonly string[]): string[] =>
-            stylesheetsOf(chunks).map((name) => {
+            stylesheetsWith(chunks).map((name) => {
               stylesheets.add(name)
 
               return address(name)
             })
+          const ofModule = (file: string): string[] => addressesOf(chunksOf(bundle, files.get(file) ?? file))
+          const inClient = stylesheetsOf(client)
           styles = defined(
             clientStyles({
               parts,
               shared: addressesOf(Object.keys(bundle).filter((file) => isEntry(bundle[file]))),
-              chunksOf: (file) => chunksOf(bundle, files.get(file) ?? file),
-              stylesheets: addressesOf,
-              islands: clientStylesOf(client, { ...parts, routes: new Map(), everywhere: [] })?.islands,
+              stylesheets: ofModule,
+              // Also when that is an empty list: the browser has those rules already, and a copy would come after the page's own.
+              ofIsland: (file) => inClient?.of(file) ?? ofModule(file),
               noAppPages: true,
               nonce: client.nonce,
             }),

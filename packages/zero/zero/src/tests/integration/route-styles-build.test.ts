@@ -60,7 +60,8 @@ const stylesOf = (dist: string, html: string, base = '/'): string[] =>
 /**
  * What each page needs, besides the entry's `body` rule and the layouts that come with the routes: what the page
  * imports, in this order, then its islands. The root layout shows the island `Footer`, which loads `Map` with `lazy()`
- * and never runs in the browser, and `Panel` shows `Counter`.
+ * and never runs in the browser, `Panel` shows `Counter`, and the only stylesheet of the island on `/team` is the
+ * entry's, which is linked already.
  */
 const PAGES: [path: string, own: string[], islands: string[]][] = [
   ['/', ['card', 'home'], ['footer', 'map']],

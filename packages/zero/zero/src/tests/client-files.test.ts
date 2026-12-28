@@ -8,7 +8,8 @@ import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import {
   type ViteManifest,
-  computeClientStyles,
+  clientStyles,
+  clientStylesheets,
   entryKeyOf,
   fileAddress,
   readClientManifest,
@@ -120,13 +121,14 @@ describe('fileAddress', () => {
   })
 })
 
-describe('computeClientStyles', () => {
+describe('clientStyles', () => {
   const root = '/app'
   const routes = `${root}/src/routes`
   /** `files` are route files; `lazy` is what each of them loads with `lazy()`. */
-  const stylesOf = (manifest: ViteManifest, files: string[], nonce?: string, lazy: Record<string, string[]> = {}, everywhere: string[] = []) =>
-    computeClientStyles({
-      manifest,
+  const stylesOf = (manifest: ViteManifest, files: string[], nonce?: string, lazy: Record<string, string[]> = {}, everywhere: string[] = []) => {
+    const built = clientStylesheets({ manifest, root, address: fileAddress('/'), relativeFn: rel })
+
+    return clientStyles({
       parts: {
         routes: new Map(files.map((file) => [`${routes}/${file}`, (lazy[file] ?? []).map((part) => `${root}/src/${part}`)])),
         everywhere: everywhere.map((part) => `${root}/src/${part}`),
@@ -135,11 +137,11 @@ describe('computeClientStyles', () => {
           ['Plain', [`${root}/src/Plain.tsx`]],
         ]),
       },
-      root,
-      address: fileAddress('/'),
+      shared: built.shared,
+      stylesheets: (file) => built.of(file) ?? [],
       nonce,
-      relativeFn: rel,
     })
+  }
   const manifest: ViteManifest = {
     'index.html': { file: 'index.js', css: ['index.css'], isEntry: true, dynamicImports: ['virtual:zero/routes', 'src/routes/about.tsx'] },
     'virtual:zero/routes': { file: 'routes.js', css: ['layouts.css'], isDynamicEntry: true, imports: ['index.html'] },
@@ -174,6 +176,30 @@ describe('computeClientStyles', () => {
       },
       islands: { Counter: ['/card.css', '/counter.css'] },
     })
+  })
+
+  it('asks the build of the browser first for the parts of an island, also when that has nothing to add', () => {
+    const built = clientStylesheets({
+      manifest: {
+        ...manifest,
+        'src/Counter.tsx': { file: 'counter.js', css: ['index.css'], isDynamicEntry: true },
+        'src/Map.tsx': { file: 'map.js', css: ['map.css'], isDynamicEntry: true },
+      },
+      root,
+      address: fileAddress('/'),
+      relativeFn: rel,
+    })
+    const [counter, map, footer] = ['/app/src/Counter.tsx', '/app/src/Map.tsx', '/app/src/Footer.tsx'] as const
+    expect([counter, map, footer].map((file) => built.of(file))).toEqual([[], ['/map.css'], undefined])
+    const ofServer = (file: string): string[] => [`/server-${file.split('/').pop()}.css`]
+    const styles = clientStyles({
+      parts: { routes: new Map(), everywhere: [], islands: new Map([['Counter', [counter]], ['Footer', [footer, map]]]) },
+      shared: [],
+      stylesheets: ofServer,
+      ofIsland: (file) => built.of(file) ?? ofServer(file),
+      nonce: undefined,
+    })
+    expect(styles).toEqual({ islands: { Footer: ['/server-Footer.tsx.css', '/map.css'] } })
   })
 
   it("carries the nonce of Vite's own links", () => {

@@ -207,68 +207,71 @@ export function fileAddress(base: string, renderBuiltUrl?: NonNullable<UserConfi
   }
 }
 
-/**
- * The stylesheets that a page brings and `index.html` does not link yet, for
- * the server that renders the pages. Undefined when the entry links
- * everything: an app without route styles, or `build.cssCodeSplit: false`.
- */
-export function computeClientStyles(args: {
+/** What a client build says about its stylesheets. */
+export interface ClientStylesheets {
+  /** The addresses of what comes with the app itself, besides what `index.html` links. */
+  shared: readonly string[]
+  /**
+   * The addresses of what comes with a module and is not linked yet. Empty when
+   * `index.html` links it all, undefined when the build has no chunk for the module.
+   */
+  of: (file: string) => readonly string[] | undefined
+}
+
+export function clientStylesheets(args: {
   manifest: ViteManifest
-  /** The route files, by the ids that the routes module gives them (absolute paths), and the islands. */
-  parts: PageParts
   root: string
   address: FileAddress
-  /** Vite's `html.cspNonce`. */
-  nonce: string | undefined
   relativeFn: (from: string, to: string) => string
-}): ClientStyles | undefined {
-  const { manifest, parts, root, address, nonce, relativeFn } = args
+}): ClientStylesheets {
+  const { manifest, root, address, relativeFn } = args
   const entryKey = entryKeyOf(manifest)
   const linked = new Set(entryKey === undefined ? [] : staticFiles(manifest, [entryKey]).css)
-  const stylesheets = (keys: readonly string[]): string[] => staticFiles(manifest, keys).css.filter((file) => !linked.has(file))
-  const shared = stylesheets(computeClientStartKeys(manifest).app)
+  const notLinked = (keys: readonly string[]): string[] => staticFiles(manifest, keys).css.filter((file) => !linked.has(file))
+  const shared = notLinked(computeClientStartKeys(manifest).app)
   for (const file of shared) linked.add(file)
 
-  return clientStyles({
-    parts,
+  return {
     shared: shared.map(address),
-    chunksOf: (file) => resolveManifestKey(manifest, file, root, relativeFn) ?? [],
-    stylesheets: (keys) => stylesheets(keys).map(address),
-    nonce,
-  })
+    of: (file) => {
+      const key = resolveManifestKey(manifest, file, root, relativeFn)
+
+      return key === null ? undefined : notLinked([key]).map(address)
+    },
+  }
 }
 
 /**
- * {@link ClientStyles} of a build, without what is empty, because every server
- * answer reads it.
+ * The stylesheets that a page brings and `index.html` does not link yet, for
+ * the server that renders the pages. It is without what is empty, because every
+ * answer reads it. Undefined when `index.html` links everything: an app without
+ * route styles, or `build.cssCodeSplit: false`.
  */
 export function clientStyles(build: {
+  /** The route files, by the ids that the routes module gives them (absolute paths), and the islands. */
   parts: PageParts
   /** The addresses of what every page has. */
   shared: readonly string[]
-  /** The chunks with a module. */
-  chunksOf: (file: string) => string | string[]
-  /** The addresses of what loads with these chunks. */
-  stylesheets: (chunks: readonly string[]) => string[]
-  /** The islands that another build has, with their stylesheets. */
-  islands?: Readonly<Record<string, readonly string[]>> | undefined
+  /** The addresses of what comes with a module. */
+  stylesheets: (file: string) => readonly string[]
+  /** The same for a module of an island, where another build can have it. */
+  ofIsland?: (file: string) => readonly string[]
   /** Every page is islands-only. */
   noAppPages?: boolean
+  /** Vite's `html.cspNonce`. */
   nonce: string | undefined
 }): ClientStyles | undefined {
-  const { parts, shared, stylesheets, islands = {}, noAppPages = false, nonce } = build
-  const chunksOf = (files: readonly string[]): string[] => files.flatMap(build.chunksOf)
-  const stylesOf = ([key, files]: [key: string, files: readonly string[]]): StylesOf => [key, stylesheets(chunksOf(files))]
-  const others = [...parts.islands].filter(([name]) => !Object.hasOwn(islands, name))
-  const own = withoutEmpty(shared, [...parts.routes.keys()].map((file) => stylesOf([file, [file]])))
-  const lazy = withoutEmpty(stylesheets(chunksOf(parts.everywhere)), [...parts.routes].map(stylesOf))
-  const ofIslands = filled([...Object.entries(islands), ...others.map(stylesOf)])
-  if (!own && !lazy && !ofIslands) return undefined
+  const { parts, shared, stylesheets, ofIsland = stylesheets, noAppPages = false, nonce } = build
+  const allOf = (files: readonly string[], one = stylesheets): string[] => [...new Set(files.flatMap(one))]
+  const own = withoutEmpty(shared, [...parts.routes.keys()].map((file) => [file, stylesheets(file)]))
+  const lazy = withoutEmpty(allOf(parts.everywhere), [...parts.routes].map(([file, loaded]) => [file, allOf(loaded)]))
+  const islands = filled([...parts.islands].map(([name, files]) => [name, allOf(files, ofIsland)]))
+  if (!own && !lazy && !islands) return undefined
 
   return {
     ...own,
     ...(lazy ? { lazy: { ...lazy, ...(noAppPages ? { always: true } : {}) } } : {}),
-    ...(ofIslands ? { islands: ofIslands } : {}),
+    ...(islands ? { islands } : {}),
     ...(nonce ? { nonce } : {}),
   }
 }
