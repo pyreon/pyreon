@@ -1,6 +1,6 @@
-import { onMount, onUnmount, useContext } from '@pyreon/core'
+import { onMount, useContext } from '@pyreon/core'
 import { _countServerPart, _islandAlone } from '@pyreon/core/internal'
-import { effect, getContextOwner, isClient } from '@pyreon/reactivity'
+import { effect, getContextOwner, isClient, onScopeDispose } from '@pyreon/reactivity'
 import { _address, _lasting } from '@pyreon/reactivity/internal'
 import type { HeadContextValue, HeadEntry, HeadTag, UseHeadInput } from './context'
 import { createHeadContext, HeadContext } from './context'
@@ -228,8 +228,11 @@ export function useHead(input: UseHeadInput | (() => UseHeadInput)): void {
     })
   }
 
-  onUnmount(() => {
-    ctx.remove(id, place)
-    syncDom(ctx)
-  })
+  // Not `onUnmount`, which a component whose setup throws after this call never reaches.
+  if (isClient) {
+    onScopeDispose(() => {
+      ctx.remove(id, place)
+      syncDom(ctx)
+    })
+  }
 }

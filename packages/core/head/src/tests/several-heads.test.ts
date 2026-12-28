@@ -4,10 +4,10 @@
  * the earlier one's is back when that is gone.
  */
 import type { ComponentFn, VNodeChild } from '@pyreon/core'
-import { Fragment, h, Show } from '@pyreon/core'
+import { ErrorBoundary, Fragment, h, Show } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { hydrateRoot, mount } from '@pyreon/runtime-dom'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createHeadContext, HeadProvider, useHead, type UseHeadInput } from '../index'
 import { applyDocumentAttrs, renderWithHead } from '../ssr'
 
@@ -104,6 +104,34 @@ describe.each<[string, (second: () => VNodeChild) => VNodeChild]>([
     expect(head()).toEqual(SENT)
     expect(document.documentElement.hasAttribute('dir')).toBe(false)
   })
+})
+
+it.each<[string, (head: UseHeadInput) => UseHeadInput | (() => UseHeadInput)]>([
+  ['an object', (input) => input],
+  ['a function', (input) => () => input],
+])('a component that says %s and then throws leaves nothing behind', (_kind, input) => {
+  const Broken: ComponentFn = () => {
+    useHead(input({ title: 'Broken', meta: [{ name: 'description', content: 'A dialog' }], htmlAttrs: { class: 'dialog' } }))
+    throw new Error('the dialog is broken')
+  }
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+  const page = signal('Page')
+
+  for (const context of [undefined, createHeadContext()]) {
+    page.set('Page')
+    const opened = signal(false)
+    const dialog = () => h(ErrorBoundary, { fallback: () => h('p', null, 'closed') }, () => h(HeadProvider, { context }, h(Broken, null)))
+    const says = h(Says, { head: () => ({ ...PAGE, title: page() }) }, () => h(Show, { when: () => opened() }, dialog))
+    const end = show(h(HeadProvider, null, says))
+    opened.set(true)
+    expect(document.body.textContent).toBe('closed')
+    expect(head()).toEqual(SENT)
+    page.set('Next')
+    expect(head()).toEqual(['Next | Shop', ...SENT.slice(1)])
+    end()
+    expect(document.head.querySelector('meta')).toBe(null)
+  }
+  log.mockRestore()
 })
 
 it('two heads of one server page both take their tags over', async () => {
