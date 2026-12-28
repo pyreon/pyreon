@@ -39,6 +39,7 @@ import {
   type WebViewOptionEmit,
 } from './webview-options'
 import { LayoutScopeTracker, lowerWebViewGrow } from './webview-sizing'
+import { ElementNames } from './written-names'
 import { classifyFallback, unconsumedSlotWarning } from './jsx-slot-attrs'
 import { swiftStr } from './string-literals'
 import { resolveDateFieldShape, type DateBound } from './date-field-shape'
@@ -1704,7 +1705,7 @@ function emitSwiftMemberCallArgs(e: Extract<ExprIR, { kind: 'call' }>, indent: n
 /** Test/debug-only helper to read accumulated warnings without
  *  going through the full emit pipeline. Returns a copy. */
 export function _peekSwiftEmitWarnings(): string[] {
-  return [..._emitWarnings]
+  return _elementNames.inMessages(_emitWarnings)
 }
 
 /** A computed property's Swift type text, warned when it still contains `Any` (#5212). */
@@ -1790,6 +1791,7 @@ export function emitSwift(
   _hostStateDecls = []
   _emitWarnings = []
   _swiftLayout.reset()
+  _elementNames.reset()
   // Per-FILE hook-binding-name sets. They are populated by the pre-pass
   // below (which walks EVERY component at once), so they are file-scoped,
   // not component-scoped — and nothing reset them. Two consequences: the
@@ -2032,7 +2034,7 @@ export function emitSwift(
   _structDefs = []
   _serviceBindings = new Map()
   _needsSwiftKeepAliveWrapper = false
-  const warnings = [..._emitWarnings]
+  const warnings = _elementNames.inMessages(_emitWarnings)
   _emitWarnings = []
 
   return { code: parts.join('\n\n'), warnings }
@@ -8543,9 +8545,12 @@ const swiftHostState: HostStateSlot = {
  */
 const _swiftLayout = new LayoutScopeTracker()
 
+/** Whose names the messages have (`written-names.ts`). */
+const _elementNames = new ElementNames()
+
 function emitSwiftJsx(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: number): string {
   try {
-    return _swiftLayout.element(e.tag, () => emitSwiftJsxElement(e, indent))
+    return _elementNames.element(e, _emitWarnings, () => _swiftLayout.element(e.tag, () => emitSwiftJsxElement(e, indent)))
   } catch (cause) {
     throw thrownIn(e, cause)
   }
@@ -8563,7 +8568,11 @@ function emitSwiftJsxElement(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent
   else {
     const retagged = retaggedElement(lowering, e, _pluginScope, { warn: pushEmitWarning })
     // It takes the place of `e`, at the same depth and in the same parent, and nothing claims it any more.
-    if (retagged !== undefined) return emitSwiftUnclaimedElement(retagged, indent)
+    if (retagged !== undefined) {
+      _elementNames.becomes(retagged.tag)
+
+      return emitSwiftUnclaimedElement(retagged, indent)
+    }
     const emitLowered = lowering.emit?.swift
     if (emitLowered !== undefined) {
       warnUnreadSwiftAttrs(e)
@@ -8572,7 +8581,11 @@ function emitSwiftJsxElement(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent
   }
 
   const rewritten = rewritePluginElement(e, _pluginScope, () => swiftEmitContext(indent))
-  if (rewritten !== undefined) return emitSwiftJsxElement(rewritten, indent)
+  if (rewritten !== undefined) {
+    _elementNames.becomes(rewritten.tag)
+
+    return emitSwiftJsxElement(rewritten, indent)
+  }
 
   return emitSwiftUnclaimedElement(e, indent)
 }
@@ -13863,6 +13876,7 @@ function resetSwiftEmitState(): void {
   _hostStateDecls = []
   _swiftRethrowingArrows.clear()
   _swiftLayout.reset()
+  _elementNames.reset()
   _effectFile = NO_FILE
 }
 

@@ -54,6 +54,7 @@ import {
   type WebViewOptionEmit,
 } from './webview-options'
 import { LayoutScopeTracker, lowerWebViewGrow } from './webview-sizing'
+import { ElementNames } from './written-names'
 import {
   asyncValueReturnWarning,
   functionResultWarning,
@@ -1403,7 +1404,7 @@ let _componentObjectConstsKotlin: Map<string, Set<string>> = new Map()
 let _componentValueConstExprsKotlin: Map<string, ExprIR> = new Map()
 
 export function _peekKotlinEmitWarnings(): string[] {
-  return [..._emitWarnings]
+  return _elementNames.inMessages(_emitWarnings)
 }
 
 export function _pushKotlinEmitWarning(msg: string): void {
@@ -1460,6 +1461,7 @@ export function emitKotlin(
   _kotlinModuleAliases = new Set()
   _emitWarnings = []
   _kotlinLayout.reset()
+  _elementNames.reset()
   // Module-scope signals / computeds are the file's shared state (module-state.ts).
   const moduleState = moduleStateDecls(moduleDecls)
   moduleDecls = moduleDecls.filter((md) => !isModuleState(md))
@@ -1708,7 +1710,7 @@ export function emitKotlin(
   _layoutComponentNames = new Set()
   _serviceBindingsKotlin = new Map()
   _needsKotlinKeepAliveWrapper = false
-  const warnings = [..._emitWarnings]
+  const warnings = _elementNames.inMessages(_emitWarnings)
   _emitWarnings = []
 
   return { code: parts.join('\n\n'), warnings }
@@ -7122,9 +7124,12 @@ function warnUnreadKotlinAttrs(e: Extract<ExprIR, { kind: 'jsx-element' }>): voi
  */
 const _kotlinLayout = new LayoutScopeTracker()
 
+/** Whose names the messages have (`written-names.ts`). */
+const _elementNames = new ElementNames()
+
 function emitKotlinJsx(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: number): string {
   try {
-    return _kotlinLayout.element(e.tag, () => emitKotlinJsxElement(e, indent))
+    return _elementNames.element(e, _emitWarnings, () => _kotlinLayout.element(e.tag, () => emitKotlinJsxElement(e, indent)))
   } catch (cause) {
     throw thrownIn(e, cause)
   }
@@ -7140,7 +7145,11 @@ function emitKotlinJsxElement(e: Extract<ExprIR, { kind: 'jsx-element' }>, inden
   else {
     const retagged = retaggedElement(lowering, e, _pluginScope, { warn: pushEmitWarning })
     // It takes the place of `e`, at the same depth and in the same parent, and nothing claims it any more.
-    if (retagged !== undefined) return emitKotlinUnclaimedElement(retagged, indent)
+    if (retagged !== undefined) {
+      _elementNames.becomes(retagged.tag)
+
+      return emitKotlinUnclaimedElement(retagged, indent)
+    }
     const emitLowered = lowering.emit?.kotlin
     if (emitLowered !== undefined) {
       warnUnreadKotlinAttrs(e)
@@ -7149,7 +7158,11 @@ function emitKotlinJsxElement(e: Extract<ExprIR, { kind: 'jsx-element' }>, inden
   }
 
   const rewritten = rewritePluginElement(e, _pluginScope, () => kotlinEmitContext(indent))
-  if (rewritten !== undefined) return emitKotlinJsxElement(rewritten, indent)
+  if (rewritten !== undefined) {
+    _elementNames.becomes(rewritten.tag)
+
+    return emitKotlinJsxElement(rewritten, indent)
+  }
 
   return emitKotlinUnclaimedElement(e, indent)
 }
@@ -12298,6 +12311,7 @@ function resetKotlinEmitState(): void {
   _colorScope = null
   _kotlinRethrowingArrows.clear()
   _kotlinLayout.reset()
+  _elementNames.reset()
   _effectFileKt = NO_FILE
 }
 

@@ -65,6 +65,7 @@ import { useQuery as useAsk } from '@pyreon/query'
 /** Each body makes the compiler say something about what it names. */
 const BODIES = [
   `const rest = { gap: 2 }; return <Box {...rest}><Label>a</Label></Box>`,
+  `const rest = { gap: 2 }; return <Grid {...rest}><Label>a</Label></Grid>`,
   `const n = cell('x'); return <Box color={n()} padding={n()}><Label color={n()}>a</Label></Box>`,
   `return <Box><Label style={{ color: useNet() ? 'a' : 'b' }}>a</Label></Box>`,
   `return <Pic />`,
@@ -89,6 +90,23 @@ const BODIES = [
   `const s = shop(1); return <Label>a</Label>`,
   `if (useNet()) { const x = cell(1) } return <Label>a</Label>`,
 ]
+
+describe.each(TARGETS)('a message is about the element in the file (%s)', (target) => {
+  const REST = 'const rest = { gap: 2 }'
+
+  it.each([
+    ['one that a plugin makes a Stack', `import { Container as Grid } from '@pyreon/coolgrid'`, `<Grid {...rest}>a</Grid>`, 'Grid'],
+    ['one of another package with the same name', `import { Text as T, Element } from '@pyreon/elements'`, `<Element><T {...rest}>a</T></Element>`, 'T'],
+    ['each of two names for one export', `import { Stack, Stack as Box, Text } from '@pyreon/primitives'`, `<Stack><Box {...rest}><Text>a</Text></Box></Stack>`, 'Box'],
+    ['one made with `styled`', `import { styled } from '@pyreon/styler'\nimport { Stack } from '@pyreon/primitives'\nconst Card = styled(Stack)\`padding: 8px;\``, `<Card {...rest}><Stack /></Card>`, 'Card'],
+    ['one read off the package', `import * as P from '@pyreon/primitives'`, `<P.Stack {...rest}><P.Text>a</P.Text></P.Stack>`, 'P.Stack'],
+  ])('%s', (_which, head, view, name) => {
+    const heard = messages(`${head}\nexport function App() { ${REST}; return ${view} }`, target)
+    expect(heard).toEqual([expect.stringContaining(`<${name} {...}> spread is not lowered`)])
+    expect(heard[0]).toContain(`e.g. <${name} gap="md" padding={4}>.`)
+    expect(heard[0]).not.toContain('In this file')
+  })
+})
 
 const ELEMENTS = /<\/?(Stack|Text|Button|Image|Field|Canvas|CanvasRect|Icon|WebView|Link|Toggle|Select|Modal|Tabs|Scroll|Container|Row|Col|Element|List|Show)\b/
 const FUNCTIONS = /(?<!R\.)\b(signal|computed|effect|untrack|defineStore)[(<`]|\b(onMount|useOnline|useMediaQuery|useQuery)\b/

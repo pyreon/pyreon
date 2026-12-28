@@ -16,7 +16,7 @@
  * identifier, but it is spliced into a `RegExp`, so it is escaped completely (backslash included) rather than for the
  * one character (`$`) an identifier can contain.
  */
-function escapeRegExp(text: string): string {
+export function escapeRegExp(text: string): string {
   return text.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')
 }
 
