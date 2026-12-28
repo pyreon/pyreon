@@ -25,7 +25,7 @@ const throws: ComponentFn = () => {
   throw new Error('no page')
 }
 
-const errorPage = text('error page') as RouteRecord['errorComponent']
+const errorPage = text('error page') as NonNullable<RouteRecord['errorComponent']>
 
 // pyreon-lint-disable-next-line pyreon/no-missing-fallback -- a test fixture: the layout's `notFoundComponent` answers
 const routes = [

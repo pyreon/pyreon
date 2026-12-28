@@ -213,7 +213,7 @@ export interface HandlerOptions {
    * @example
    * createHandler({ App, routes, clientStyles: { routes: { '/app/src/routes/about.tsx': ['/assets/about-x1.css'] } } })
    */
-  clientStyles?: ClientStyles
+  clientStyles?: ClientStyles | undefined
 }
 
 /** `HandlerOptions.clientPreload`, rendered to link tags once per handler. */
