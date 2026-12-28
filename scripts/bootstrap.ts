@@ -249,7 +249,6 @@ function maxFileMtime(dir: string): number {
       }
     }
   }
-
   return max
 }
 
@@ -298,7 +297,6 @@ const currentHashes: Record<string, string> = {}
 const inlinedPackages = findInlinedPackages(ROOT)
 const ownJsx = readCompiler().version
 const dirty: MissingPackage[] = []
-
 for (const pkg of packages) {
   const hash = computePkgHash(pkg.path, salt, inlinedPackages, ownJsx)
   currentHashes[pkg.name] = hash
@@ -402,7 +400,6 @@ if (dirty.length === 0 && !forceFail && !forceBuildThrew) {
 const missingCount = dirty.filter((p) => p.reason === 'missing').length
 const staleCount = dirty.filter((p) => p.reason === 'stale').length
 const libChangedCount = dirty.filter((p) => p.reason === 'lib-changed').length
-
 const reasonStr = [
   missingCount > 0 ? `${missingCount} missing lib/` : '',
   staleCount > 0 ? `${staleCount} stale lib/ (source changed since build)` : '',
@@ -417,7 +414,6 @@ const reasonStr = [
 console.log(
   `[bootstrap] ${dirty.length} package${dirty.length === 1 ? '' : 's'} need rebuild — ${reasonStr}.`,
 )
-
 for (const pkg of dirty) {
   // oxlint-disable-next-line no-console
   console.log(`  - ${pkg.name} (${pkg.path}) [${pkg.reason}]`)
@@ -454,7 +450,6 @@ function runBuildAttributed(args: string[], timeoutMs: number): Promise<{ ok: bo
 let buildThrew = false
 /** Packages the batch build REPORTED as failed (`<name> build: Exited with code N`). */
 let failedInBatch = new Set<string>()
-
 try {
   if (forceFail) {
     // Test-only injection — see PYREON_BOOTSTRAP_FORCE_FAIL above.
@@ -565,12 +560,10 @@ function checkPostcondition(pkg: MissingPackage): MissingPackage | null {
   if (srcM > 0 && libM > 0 && srcM > libM + 2_000) {
     return { ...pkg, reason: 'stale' }
   }
-
   return null
 }
 
 let stillDirty: MissingPackage[] = []
-
 for (const pkg of dirty) {
   // A package the batch REPORTED as failed is dirty regardless of what the
   // lib/ postcondition says: that check is mtime-based and blind whenever
@@ -620,7 +613,6 @@ if (forceFail && stillDirty.length === 0) {
 // so the test harness can verify retry doesn't loop forever.
 const firstPassDirtyCount = stillDirty.length
 let retryFixedCount = 0
-
 if (stillDirty.length > 0 && !forceFail) {
   // oxlint-disable-next-line no-console
   console.log(
@@ -668,7 +660,6 @@ if (stillDirty.length > 0 && !forceFail) {
 // Regardless of `stillDirty`: a SIGKILL'd batch under a mtime-blind lib/ can
 // put SOME packages in stillDirty while the rest never built either.
 const unattributedFailure = buildThrew && failedInBatch.size === 0
-
 if (!forceFail && !forceBuildThrew && !unattributedFailure) {
   const stillDirtyNames = new Set(stillDirty.map((p) => p.name))
   let manifestChanged = false

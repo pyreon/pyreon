@@ -103,6 +103,7 @@
     "yaml": "^2.9.1"
   },
   "devDependencies": {
+    "@pyreon/compiler": "workspace:*",
     "@pyreon/manifest": "workspace:*",
     "@pyreon/test-utils": "workspace:^",
     "@pyreon/tsconfig": "workspace:*",

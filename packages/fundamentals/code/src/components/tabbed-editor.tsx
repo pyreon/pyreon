@@ -104,79 +104,72 @@ export function TabbedEditor(props: TabbedEditorProps): VNodeChild {
 
   return (
     <div class={cx(['pyreon-tabbed-editor', props.class])} style={containerStyle()}>
-      {() => {
-        const tabs = props.instance.tabs()
-        const activeId = props.instance.activeTabId()
-        const p = palette()
+      <div
+        class="pyreon-tabbed-editor-tabs"
+        role="tablist"
+        aria-orientation="horizontal"
+        ref={(el: Element | null) => {
+          tabList = el as HTMLElement | null
+        }}
+        style={`display: flex; overflow-x: auto; background: ${palette().bar}; border-bottom: 1px solid ${palette().border}; min-height: 34px; flex-shrink: 0;`}
+      >
+        {props.instance.tabs().map((tab, index) => {
+          const id = tab.id ?? tab.name
+          const isActive = id === props.instance.activeTabId()
+          const closable = tab.closable !== false
+          const p = palette()
 
-        return (
-          <div
-            class="pyreon-tabbed-editor-tabs"
-            role="tablist"
-            aria-orientation="horizontal"
-            ref={(el: Element | null) => {
-              tabList = el as HTMLElement | null
-            }}
-            style={`display: flex; overflow-x: auto; background: ${p.bar}; border-bottom: 1px solid ${p.border}; min-height: 34px; flex-shrink: 0;`}
-          >
-            {tabs.map((tab, index) => {
-              const id = tab.id ?? tab.name
-              const isActive = id === activeId
-              const closable = tab.closable !== false
+          const tabStyle = `display: flex; align-items: center; gap: 6px; padding: 6px 12px; border: none; background: ${isActive ? p.active : 'transparent'}; border-bottom: ${isActive ? '2px solid #3b82f6' : '2px solid transparent'}; cursor: pointer; font-size: 13px; color: ${isActive ? p.activeText : p.text}; white-space: nowrap; position: relative; font-family: inherit;`
 
-              const tabStyle = `display: flex; align-items: center; gap: 6px; padding: 6px 12px; border: none; background: ${isActive ? p.active : 'transparent'}; border-bottom: ${isActive ? '2px solid #3b82f6' : '2px solid transparent'}; cursor: pointer; font-size: 13px; color: ${isActive ? p.activeText : p.text}; white-space: nowrap; position: relative; font-family: inherit;`
-
-              return (
-                <div
-                  key={id}
-                  role="presentation"
-                  class="pyreon-tab-item"
-                  style="display: flex; align-items: center;"
+          return (
+            <div
+              key={id}
+              role="presentation"
+              class="pyreon-tab-item"
+              style="display: flex; align-items: center;"
+            >
+              <button
+                type="button"
+                role="tab"
+                id={tabDomId(index)}
+                aria-selected={isActive ? 'true' : 'false'}
+                aria-controls={`${uid}-panel`}
+                tabIndex={isActive ? 0 : -1}
+                class={cx(['pyreon-tab', { active: isActive, modified: tab.modified }])}
+                style={tabStyle}
+                onClick={() => props.instance.switchTab(id)}
+                onKeyDown={(e: KeyboardEvent) => onTabKeyDown(e, index, id, closable)}
+              >
+                <span>{tab.name}</span>
+                {tab.modified && (
+                  <span
+                    style="width: 6px; height: 6px; border-radius: 50%; background: #f59e0b; flex-shrink: 0;"
+                    title="Modified"
+                    aria-label="Modified"
+                    role="img"
+                  />
+                )}
+              </button>
+              {closable && (
+                <button
+                  type="button"
+                  class="pyreon-tab-close"
+                  aria-label={`Close ${tab.name}`}
+                  title="Close"
+                  tabIndex={-1}
+                  style={`font-size: 14px; line-height: 1; opacity: 0.5; cursor: pointer; padding: 0 6px; border: none; background: transparent; color: ${p.text}; font-family: inherit;`}
+                  onClick={(e: MouseEvent) => {
+                    e.stopPropagation()
+                    props.instance.closeTab(id)
+                  }}
                 >
-                  <button
-                    type="button"
-                    role="tab"
-                    id={tabDomId(index)}
-                    aria-selected={isActive ? 'true' : 'false'}
-                    aria-controls={`${uid}-panel`}
-                    tabIndex={isActive ? 0 : -1}
-                    class={cx(['pyreon-tab', { active: isActive, modified: tab.modified }])}
-                    style={tabStyle}
-                    onClick={() => props.instance.switchTab(id)}
-                    onKeyDown={(e: KeyboardEvent) => onTabKeyDown(e, index, id, closable)}
-                  >
-                    <span>{tab.name}</span>
-                    {tab.modified && (
-                      <span
-                        style="width: 6px; height: 6px; border-radius: 50%; background: #f59e0b; flex-shrink: 0;"
-                        title="Modified"
-                        aria-label="Modified"
-                        role="img"
-                      />
-                    )}
-                  </button>
-                  {closable && (
-                    <button
-                      type="button"
-                      class="pyreon-tab-close"
-                      aria-label={`Close ${tab.name}`}
-                      title="Close"
-                      tabIndex={-1}
-                      style={`font-size: 14px; line-height: 1; opacity: 0.5; cursor: pointer; padding: 0 6px; border: none; background: transparent; color: ${p.text}; font-family: inherit;`}
-                      onClick={(e: MouseEvent) => {
-                        e.stopPropagation()
-                        props.instance.closeTab(id)
-                      }}
-                    >
-                      ×
-                    </button>
-                  )}
-                </div>
-              )
-            })}
-          </div>
-        )
-      }}
+                  ×
+                </button>
+              )}
+            </div>
+          )
+        })}
+      </div>
       <div
         id={`${uid}-panel`}
         role="tabpanel"

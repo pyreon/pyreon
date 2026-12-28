@@ -94,7 +94,6 @@ function collectFiles(
     }
   }
   files.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
-
   return files
 }
 
@@ -123,7 +122,6 @@ export function computeGlobalSalt(root: string): string {
       // Missing (unexpected) — salt still varies by scheme version + the rest.
     }
   }
-
   return h.digest('hex')
 }
 
@@ -151,7 +149,6 @@ export function findInlinedPackages(root: string): Map<string, string> {
     }
     if (isPrivate && !scripts?.build) found.set(name, folder)
   }
-
   return found
 }
 
@@ -178,7 +175,6 @@ function inlinedInto(files: Array<[string, Buffer]>, inlined: ReadonlyMap<string
       }
     }
   }
-
   return [...reached].sort()
 }
 
@@ -211,7 +207,6 @@ export function computePkgHash(
       // tsconfig.json and the build config are optional — absent, they contribute nothing.
     }
   }
-
   return h.digest('hex')
 }
 
@@ -229,7 +224,6 @@ export function computeLibHash(pkgPath: string): string {
     h,
     collectFiles(libDir, libDir, (name, isDir) => isDir || !name.endsWith('.map')),
   )
-
   return h.digest('hex')
 }
 
@@ -278,7 +272,6 @@ export function parseManifest(json: string): Manifest {
       out[name] = { src: (value as ManifestEntry).src, lib: (value as ManifestEntry).lib }
     }
   }
-
   return out
 }
 
@@ -309,6 +302,5 @@ export function computeFileListHash(root: string, relPaths: readonly string[], s
       }
     })
   updateWithFiles(h, files)
-
   return h.digest('hex')
 }

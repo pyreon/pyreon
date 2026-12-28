@@ -1667,6 +1667,7 @@
         "@codemirror/legacy-modes": "^6.5.5",
         "@happy-dom/global-registrator": "21.0.4",
         "@monaco-editor/react": "^4.7.0",
+        "@pyreon/compiler": "workspace:*",
         "@pyreon/manifest": "workspace:*",
         "@pyreon/native-compiler": "workspace:*",
         "@pyreon/test-utils": "workspace:^",
@@ -1734,6 +1735,7 @@
         "@pyreon/router": "workspace:*",
         "@pyreon/runtime-dom": "workspace:*",
         "@pyreon/runtime-server": "workspace:*",
+        "@pyreon/test-utils": "workspace:^",
         "@pyreon/tsconfig": "workspace:*",
         "@pyreon/vitest-config": "workspace:*",
         "@vitest/browser-playwright": "^5.1.0",
@@ -1848,6 +1850,7 @@
       },
       "devDependencies": {
         "@happy-dom/global-registrator": "21.0.4",
+        "@pyreon/compiler": "workspace:*",
         "@pyreon/manifest": "workspace:*",
         "@pyreon/native-compiler": "workspace:*",
         "@pyreon/runtime-server": "workspace:^",
@@ -2161,6 +2164,7 @@
       },
       "devDependencies": {
         "@happy-dom/global-registrator": "21.0.4",
+        "@pyreon/compiler": "workspace:*",
         "@pyreon/manifest": "workspace:*",
         "@pyreon/native-compiler": "workspace:*",
         "@pyreon/test-utils": "workspace:^",
@@ -2421,6 +2425,7 @@
       "version": "0.59.1",
       "devDependencies": {
         "@happy-dom/global-registrator": "21.0.4",
+        "@pyreon/compiler": "workspace:*",
         "@pyreon/manifest": "workspace:*",
         "@pyreon/native-compiler": "workspace:*",
         "@pyreon/test-utils": "workspace:^",
@@ -2446,6 +2451,7 @@
       "name": "@pyreon/upload",
       "version": "0.59.1",
       "devDependencies": {
+        "@pyreon/compiler": "workspace:*",
         "@pyreon/core": "workspace:*",
         "@pyreon/form": "workspace:*",
         "@pyreon/http": "workspace:*",
@@ -2454,6 +2460,7 @@
         "@pyreon/reactivity": "workspace:*",
         "@pyreon/runtime-dom": "workspace:*",
         "@pyreon/runtime-server": "workspace:*",
+        "@pyreon/test-utils": "workspace:^",
         "@pyreon/tsconfig": "workspace:*",
         "@pyreon/vitest-config": "workspace:*",
         "@vitest/browser-playwright": "^5.1.0",
@@ -3736,6 +3743,7 @@
         "yaml": "^2.9.1",
       },
       "devDependencies": {
+        "@pyreon/compiler": "workspace:*",
         "@pyreon/manifest": "workspace:*",
         "@pyreon/test-utils": "workspace:^",
         "@pyreon/tsconfig": "workspace:*",

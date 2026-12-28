@@ -84,6 +84,7 @@
     "@pyreon/core": "workspace:^"
   },
   "devDependencies": {
+    "@pyreon/compiler": "workspace:*",
     "@pyreon/core": "workspace:*",
     "@pyreon/form": "workspace:*",
     "@pyreon/http": "workspace:*",
@@ -92,6 +93,7 @@
     "@pyreon/reactivity": "workspace:*",
     "@pyreon/runtime-dom": "workspace:*",
     "@pyreon/runtime-server": "workspace:*",
+    "@pyreon/test-utils": "workspace:^",
     "@pyreon/tsconfig": "workspace:*",
     "@pyreon/vitest-config": "workspace:*",
     "@vitest/browser-playwright": "^5.1.0",

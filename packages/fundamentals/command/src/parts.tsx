@@ -25,16 +25,19 @@ export interface HighlightProps {
 
 /** A text with its matched runs in `<mark>`: the ranges of a result row. */
 export function Highlight(props: HighlightProps): VNodeChild {
-  const out: VNodeChild[] = []
-  let at = 0
-  for (const [start, end] of props.ranges) {
-    if (start > at) out.push(props.text.slice(at, start))
-    out.push(<mark class={props.markClass ?? 'pcmd-mark'}>{props.text.slice(start, end)}</mark>)
-    at = end
-  }
-  if (at < props.text.length) out.push(props.text.slice(at))
+  return () => {
+    const { ranges, text } = props
+    const out: VNodeChild[] = []
+    let at = 0
+    for (const [start, end] of ranges) {
+      if (start > at) out.push(text.slice(at, start))
+      out.push(<mark class={props.markClass ?? 'pcmd-mark'}>{text.slice(start, end)}</mark>)
+      at = end
+    }
+    if (at < text.length) out.push(text.slice(at))
 
-  return <>{out}</>
+    return out
+  }
 }
 
 /** The shortcut of a row, as keys. */
@@ -129,6 +132,7 @@ export function CommandError(props: CommandErrorProps): VNodeChild {
 // ---------------------------------------------------------------- rows
 
 export interface CommandItemProps {
+  /** Read once: a row is of one item. In a list of your own, a key of everything that you show makes a new row for a changed item. */
   item: ResultItem
   class?: string
   style?: string
@@ -139,7 +143,10 @@ export interface CommandItemProps {
 /** One row (`role="option"`), with the ARIA wiring and the pointer and click handling of the palette. */
 export function CommandItem(props: CommandItemProps): VNodeChild {
   const palette = usePalette()
-  const item = props.item
+  // `let` on purpose: the compiler repeats what a `const` takes from props where it is used. The title would follow another
+  // item while the id, the state and the click stay with this one.
+  // oxlint-disable-next-line prefer-const
+  let item = props.item
   const icon = item.command.icon as VNodeChild
 
   return (
@@ -173,6 +180,7 @@ export function CommandItem(props: CommandItemProps): VNodeChild {
 }
 
 export interface CommandGroupProps {
+  /** Read once, like the `item` of a row. */
   group: ResultGroup
   class?: string
   headingClass?: string
@@ -182,16 +190,19 @@ export interface CommandGroupProps {
 /** A group (`role="group"`) with its heading and its rows. */
 export function CommandGroup(props: CommandGroupProps): VNodeChild {
   const palette = usePalette()
-  const wiring = palette.groupProps(props.group)
+  // `let` on purpose, as in `CommandItem`.
+  // oxlint-disable-next-line prefer-const
+  let group = props.group
+  const wiring = palette.groupProps(group)
 
   return (
     <div class={props.class ?? 'pcmd-group'} {...wiring.group}>
-      {props.group.title === undefined ? null : (
+      {group.title === undefined ? null : (
         <div class={props.headingClass ?? 'pcmd-heading'} {...wiring.heading}>
-          {props.group.title}
+          {group.title}
         </div>
       )}
-      {props.children ?? props.group.items.map((item) => <CommandItem item={item} />)}
+      {props.children ?? group.items.map((item) => <CommandItem item={item} />)}
     </div>
   )
 }

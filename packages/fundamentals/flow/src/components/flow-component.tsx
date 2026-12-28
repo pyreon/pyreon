@@ -579,6 +579,9 @@ function EdgeLayer(props: {
             edgeId ? instance.isEdgeSelected(edgeId) : false
           // oxlint-enable prefer-const
 
+          // Not called in the JSX: the compiler makes an accessor of a call there, one more for each edge.
+          const chrome = edgeChrome(edgeId, liveEdge, geometry, isSelected)
+
           // Custom edge renderer — mount once with accessor props.
           // Source/target coordinate accessors and `selected` are
           // reactive; the user's CustomEdge factory runs exactly
@@ -605,7 +608,7 @@ function EdgeLayer(props: {
                   labelX={() => geometry()?.labelX ?? 0}
                   labelY={() => geometry()?.labelY ?? 0}
                 />
-                {edgeChrome(edgeId, liveEdge, geometry, isSelected)}
+                {chrome}
               </g>
             )
           }
@@ -655,7 +658,7 @@ function EdgeLayer(props: {
                   if (edgeId) instance.selectEdge(edgeId, e.shiftKey)
                 }}
               />
-              {edgeChrome(edgeId, liveEdge, geometry, isSelected)}
+              {chrome}
               {() => {
                 const e = liveEdge()
                 const g = geometry()

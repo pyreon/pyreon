@@ -238,7 +238,7 @@ function Toaster(props?: ToasterProps): VNodeChild {
           onFocusIn={() => _pauseAll('focus')}
           onFocusOut={() => _resumeAll('focus')}
         >
-          <For each={visibleIds} by={(id: string) => id}>
+          <For each={() => visibleIds()} by={(id: string) => id}>
             {(id: string) => (
               <ToastItem id={id} dismissLabel={() => readLabel(props?.dismissLabel, 'Dismiss')} />
             )}
@@ -254,19 +254,19 @@ function Toaster(props?: ToasterProps): VNodeChild {
 function ToastItem(props: { id: string; dismissLabel: () => string }): VNodeChild {
   const id = props.id
 
-  // `action` / `dismissible` / `icon` are IMMUTABLE per toast — `toast.update`
-  // only touches message/type/duration/description. Read them ONCE (the `<For>`
-  // child callback runs untracked, so this snapshot read leaks no subscription)
-  // so the icon + action / close buttons mount exactly once instead of
-  // re-mounting on every unrelated store change.
-  const initial = _toastMap().get(id)
+  // `action` / `dismissible` / `icon` / `dismissLabel` never change (`toast.update`
+  // only touches message/type/duration/description), so they are read ONCE and the
+  // buttons mount once. `let` on purpose: the compiler repeats what a `const` holds
+  // where it is used, so each button would follow the whole store and mount again
+  // with every other toast.
+  // oxlint-disable-next-line prefer-const
+  let initial = _toastMap().get(id)
   const action = initial?.action
   const dismissible = initial?.dismissible ?? true
   const icon = initial?.icon
   // A toast's own `dismissLabel` wins; otherwise the Toaster's (an accessor,
   // so a locale signal behind it relabels every open toast in place).
   const ownDismissLabel = initial?.dismissLabel
-  const dismissLabel = props.dismissLabel
 
   // `message` / `type` / `state` / `description` DO change (update, promise
   // transition, entering→visible). Read them LIVE via the map inside reactive
@@ -328,7 +328,7 @@ function ToastItem(props: { id: string; dismissLabel: () => string }): VNodeChil
           type="button"
           class="pyreon-toast__dismiss"
           onClick={() => toast.dismiss(id)}
-          aria-label={() => ownDismissLabel ?? dismissLabel()}
+          aria-label={() => ownDismissLabel ?? props.dismissLabel()}
         >
           ×
         </button>
