@@ -9541,7 +9541,7 @@ export function transformJSX_JS(
 /** Elements that hold text and no element, in every namespace: the parser reads a comment in the HTML ones as text. */
 const TEXT_ONLY_ELEMENTS = new Set(['title', 'textarea'])
 
-/** The letters of the path a hole carries (`ssrNsPath`). */
+/** The letters of the path a hole carries (`ssrNsPath`). `c`: nothing that a stream sends later finds a place in there. */
 const SSR_NS_CODES = new Map([
   ['svg', 's'],
   ['math', 'm'],
