@@ -1251,6 +1251,9 @@ export function runtimeEndpoint(
 function runtimeBodyKey(lossless: boolean): string[] {
   return [
     '',
+    '// For the development warning in `query()`: a project may not have the types of Node.',
+    'declare const process: { env: { NODE_ENV?: string } }',
+    '',
     'let constants: { start: number[]; rounds: number[] } | undefined',
     '',
     'function shaConstants(): { start: number[]; rounds: number[] } {',
