@@ -1,0 +1,22 @@
+---
+"@pyreon/primitives": minor
+"@pyreon/native-compiler": minor
+---
+
+An attribute of a primitive either reaches iOS and Android, or the build says that it does not.
+
+`aria-label`, `aria-hidden` and `role` work on all three platforms. `role` takes `button`, `heading` and `img` on iOS and Android, and any role on the web.
+
+```tsx
+<Text role="heading" aria-label={title()}>…</Text>
+```
+
+Anything else that a native app does not get is a warning with the file, the line and what to write instead:
+
+```text
+src/App.tsx:12:7: <Text>: there is no attribute `onClick`, so iOS and Android leave it out. Put the element into `<Press onPress={…}>`.
+```
+
+`data-*`, `id` and `class` are for the page and get no warning.
+
+For authors of native plugins: `rewriteElement` gets `report(message)`, which adds the file and the line, and `writtenValue(value)`, the value that the emitters will see.

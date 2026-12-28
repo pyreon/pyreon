@@ -53,6 +53,7 @@ function mountTest(vnode: ReturnType<typeof h>): {
   const container = document.createElement('div')
   document.body.appendChild(container)
   const unmount = mount(vnode, container)
+
   return {
     container,
     unmount: () => {
@@ -830,6 +831,7 @@ function clickAnchor(a: HTMLAnchorElement, init: MouseEventInit): { prevented: b
   document.addEventListener('click', stop, { once: true })
   a.dispatchEvent(evt)
   document.removeEventListener('click', stop)
+
   return seen
 }
 
@@ -1984,6 +1986,12 @@ describe('Cross-platform a11y vocabulary (AccessibilityProps → web aria-*)', (
     )
     const el = container.firstElementChild as HTMLElement
     expect(el.getAttribute('aria-label')).toBe('explicit')
+    unmount()
+  })
+
+  it('a role reaches the element, and wins over accessibilityRole', () => {
+    const { container, unmount } = mountTest(h(Stack, { accessibilityRole: 'button', role: 'navigation' }))
+    expect(container.firstElementChild?.getAttribute('role')).toBe('navigation')
     unmount()
   })
 

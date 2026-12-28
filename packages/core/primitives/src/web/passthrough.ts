@@ -1,5 +1,5 @@
 // Web-side helper for forwarding HTML pass-through attrs (`data-*`,
-// `aria-*`, `id`, `class`, `style`) from canonical primitive props
+// `aria-*`, `id`, `role`, `class`, `style`) from canonical primitive props
 // to the rendered DOM node.
 //
 // Each primitive's web impl picks out the keys it OWNS (e.g.
@@ -8,8 +8,8 @@
 // `h()` accepts arbitrary attrs so passthrough is just data-flow —
 // no special runtime support needed.
 //
-// Native targets (PMTC iOS / Android) ignore the passthrough keys at
-// emit time; they're type-level only there.
+// Native targets: `native-plugin/attributes.ts` gives `aria-label`, `aria-hidden` and `role` their native names, and warns
+// about any other `aria-*`. `data-*` (but for `data-testid`), `id` and `class` do nothing there.
 
 import { isServer, signal, type Signal } from '@pyreon/reactivity'
 import type { StyleObject, StyleValue, TransformProps } from '../types/shared'
@@ -27,7 +27,7 @@ const ARIA_ROLE: Record<string, string> = {
 }
 
 /**
- * Extract `data-*`, `aria-*`, `id`, `class`, and `style` from `props`,
+ * Extract `data-*`, `aria-*`, `id`, `role`, `class`, and `style` from `props`,
  * returning them as a flat record suitable for spreading into the
  * primitive's rendered `h()` attrs.
  *
@@ -47,6 +47,7 @@ export function collectPassthroughAttrs(
       key.startsWith(OWN_KEYS_PREFIX_DATA) ||
       key.startsWith(OWN_KEYS_PREFIX_ARIA) ||
       key === 'id' ||
+      key === 'role' ||
       key === 'class'
     ) {
       out[key] = props[key]
@@ -71,6 +72,7 @@ export function collectPassthroughAttrs(
     const ariaRole = ARIA_ROLE[props.accessibilityRole]
     if (ariaRole !== undefined) out['role'] = ariaRole
   }
+
   return out
 }
 
@@ -164,6 +166,7 @@ export function transformCss(props: TransformProps): string | undefined {
   if (tx !== undefined || ty !== undefined) parts.push(`translate(${tx ?? 0}px, ${ty ?? 0}px)`)
   if (s !== undefined) parts.push(`scale(${s})`)
   if (r !== undefined) parts.push(`rotate(${r}deg)`)
+
   return parts.length === 0 ? undefined : parts.join(' ')
 }
 
@@ -178,6 +181,7 @@ function mergeStatic(
     const computedStr = Object.entries(computed)
       .map(([k, v]) => `${k}: ${v}`)
       .join('; ')
+
     return `${computedStr}; ${consumer}`
   }
   // Both objects — consumer wins per-key.
@@ -214,6 +218,7 @@ export function mergePassthroughStyle(
     const merged = mergeStatic(computed, hasResponsive(style) ? resolveResponsive(style) : (style as string | Record<string, string> | undefined))
     const transform = transformCss(props)
     if (transform === undefined) return merged
+
     return typeof merged === 'string'
       ? `${merged}; transform: ${transform}`
       : { ...merged, transform }

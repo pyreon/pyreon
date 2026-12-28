@@ -63,18 +63,34 @@ or a platform branch.
 
 ### Accessibility, test ids and HTML attributes
 
-Every primitive except `WebView` accepts these, and each target converts them:
+Every primitive except `WebView`, `Tab` and the shapes of a `Canvas` accepts these, and each target converts them:
 
 | Prop | Web | iOS | Android |
 | --- | --- | --- | --- |
-| `accessibilityLabel` | `aria-label` | `.accessibilityLabel(…)` | `semantics { contentDescription = … }` |
-| `accessibilityHidden` | `aria-hidden="true"` | `.accessibilityHidden(true)` | `clearAndSetSemantics { }` |
-| `accessibilityRole` (`'button' \| 'image' \| 'header'`) | `role` | `.accessibilityAddTraits(.isButton / .isImage / .isHeader)` | `semantics { role = … }` / `heading()` |
+| `aria-label` or `accessibilityLabel` | `aria-label` | `.accessibilityLabel(…)` | `semantics { contentDescription = … }` |
+| `aria-hidden` or `accessibilityHidden` | `aria-hidden="true"` | `.accessibilityHidden(true)` | `clearAndSetSemantics { }` |
+| `role` (`button`, `heading`, `img`) or `accessibilityRole` (`'button' \| 'image' \| 'header'`) | `role` | `.accessibilityAddTraits(.isButton / .isImage / .isHeader)` | `semantics { role = … }` / `heading()` |
 | `data-testid` | attribute | `.accessibilityIdentifier(…)` | `Modifier.testTag(…)` |
-| other `data-*`, `aria-*`, `id`, `class`, `style` | forwarded to the element | ignored | ignored |
+| `style` | inline style | the properties that SwiftUI has | the properties that Compose has |
+| other `data-*`, `id`, `class` | on the element | nothing | nothing |
+| other `aria-*`, other roles | on the element | nothing, with a warning | nothing, with a warning |
 
-Prefer the three `accessibility*` props over raw `aria-*`, because only they
-reach the native accessibility trees.
+Write whichever spelling you like: where an element has both, the one of the web
+wins on every target. A label can be a signal read. `aria-hidden` and `role` do
+not follow a signal on iOS and Android yet: there they take a value that is
+written out, a literal or a constant of the file.
+
+`data-*`, `id` and `class` are for the tests, the scripts and the styles of a
+page. They do nothing on iOS and Android, and the build does not mention them.
+Every other attribute that a native app does not get is a warning with its line
+and what to write instead:
+
+```text
+src/App.tsx:12:7: <Text>: there is no attribute `onClick`, so iOS and Android leave it out. Put the element into `<Press onPress={…}>`.
+src/App.tsx:18:7: <Stack>: there is no attribute `paddng`, so iOS and Android leave it out. Did you mean `padding`?
+```
+
+What stands inside `<Web>` is not part of a native app, and gets no warning.
 
 ### Transforms
 

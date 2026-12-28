@@ -32,6 +32,7 @@ import { WEB_ONLY_PACKAGES } from './web-only-packages'
 import { activeRegistries, withRegistries, type CompilerRegistries } from './active-registries'
 import type { ExportRole } from './export-roles'
 import {
+  literalScalar,
   topLevelDeclarators,
   staticPropKey,
   hasDynamicKey,
@@ -151,6 +152,8 @@ interface ParseCtx {
   dateShadowed?: boolean | undefined
   /** The file being parsed, for diagnostics that name a location. */
   filename?: string
+  /** The element being parsed is inside `<Web>`, which no native app holds. */
+  insideWeb?: boolean | undefined
   /** How this file reads its siblings (`ParseOptions.resolution`), for the plugins' `ModuleScan.importedBindings`. */
   resolution?: ImportResolution | undefined
   /** Component-local immutable literal bindings available to structural recognizers. */
@@ -10031,6 +10034,28 @@ function parseExprBody(node: AnyNode, ctx: ParseCtx): ExprIR {
   }
 }
 
+/** What `readStaticAttr` of the emitters makes of `value`, before there are emitters: `JsxRewriteContext.writtenValue`. */
+function writtenValue(value: ExprIR, ctx: ParseCtx): string | number | boolean | undefined {
+  if (value.kind === 'unary' && (value.op === '-' || value.op === '+')) {
+    const number = value.argument.kind === 'literal' ? value.argument.value : undefined
+    if (typeof number !== 'number') return undefined
+
+    return value.op === '-' ? -number : number
+  }
+  if (value.kind === 'literal') return value.value ?? undefined
+  if (value.kind !== 'identifier') return undefined
+  const seen = new Set<string>()
+  let name = value.name
+  for (;;) {
+    const local = ctx.staticExprs?.get(name)
+    if (local === undefined) return seen.size > 0 || ctx.scopeShadows?.has(name) === true ? undefined : literalScalar(ctx.moduleStaticExprs?.get(name))
+    if (local.type !== 'Identifier') return literalScalar(local)
+    if (seen.has(name)) return undefined
+    seen.add(name)
+    name = local.name as string
+  }
+}
+
 function parseJsxElement(node: AnyNode, ctx: ParseCtx): ExprIR {
   const opening = node.openingElement
   const tagNode = opening.name
@@ -10050,10 +10075,13 @@ function parseJsxElement(node: AnyNode, ctx: ParseCtx): ExprIR {
   }
 
   const children: ChildIR[] = []
+  const { insideWeb } = ctx
+  ctx.insideWeb = insideWeb === true || (binding?.kind === 'package' && binding.module === '@pyreon/primitives' && binding.name === 'Web')
   for (const child of (node.children as AnyNode[]) ?? []) {
     const ir = parseJsxChild(child, ctx)
     if (ir) children.push(ir)
   }
+  ctx.insideWeb = insideWeb
 
   // Round-1 audit fix: surface diagnostic warnings for primitives
   // missing their REQUIRED prop. Pre-fix, omitting (e.g.) `<Icon>`'s
@@ -10100,6 +10128,12 @@ function parseJsxElement(node: AnyNode, ctx: ParseCtx): ExprIR {
           tail: [...(requested.tail ?? [])],
         })
       },
+      report: (message) => {
+        const warning = `${ctx.filename ?? 'input.tsx'}:${locOf(node, ctx)}: ${message}`
+        // An element can be parsed again (a hook inlined into two components), and is asked about under both of its names.
+        if (ctx.insideWeb !== true && !ctx.warnings.includes(warning)) ctx.warnings.push(warning)
+      },
+      writtenValue: (value) => writtenValue(value, ctx),
     }
     // Under the name the file gives it, which is the one `scanModule` saw, then under the one it stands for (`const Row = Box<Item>`).
     for (const name of new Set([written, tag])) {

@@ -1920,7 +1920,8 @@ natively, so a fractional value throws too; the compiler names such fields (see
 `<Link>`. `data-testid` flows to `accessibilityIdentifier` / `testTag`
 (containers gain the queryability semantic automatically). The
 cross-platform a11y vocabulary on `@pyreon/primitives` lowers the same
-way on every target — write the neutral prop once:
+way on every target — write it once, as the neutral prop or as `aria-label`,
+`aria-hidden` and `role`:
 `accessibilityLabel="…"` → web `aria-label` / SwiftUI
 `.accessibilityLabel(…)` (the VoiceOver name) / Compose
 `.semantics { contentDescription = … }` (the TalkBack name); and

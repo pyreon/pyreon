@@ -31,6 +31,7 @@ export interface ColorTokens {
   danger: true
   muted: true
 }
+
 export type ColorToken = keyof ColorTokens
 
 /**
@@ -180,6 +181,11 @@ export interface HtmlPassthroughProps extends AccessibilityProps, TransformProps
   [key: `data-${string}`]: string | number | boolean | undefined
   [key: `aria-${string}`]: string | number | boolean | undefined
   id?: string
+  /**
+   * The ARIA role. `button`, `heading`, `img` and `image` are the same as the `accessibilityRole` of that name, so they reach
+   * iOS and Android too. The others are for the web, and the native build says so.
+   */
+  role?: string
   /** Standard HTML class. Use `cx(...)` from `@pyreon/core` to compose. */
   class?: string
   /** Inline style override — merged AFTER the primitive's computed style

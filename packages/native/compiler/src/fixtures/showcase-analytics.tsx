@@ -114,7 +114,7 @@ export function AnalyticsApp() {
   return (
     <Stack gap="md" padding={4}>
       <Heading level={1}>{TITLE}</Heading>
-      <Field label="Filter region" value={signalOf<typeof filter>(filter)} />
+      <Field aria-label="Filter region" value={signalOf<typeof filter>(filter)} />
       <Text>Selected: {selected}</Text>
 
       <Inline gap="md">

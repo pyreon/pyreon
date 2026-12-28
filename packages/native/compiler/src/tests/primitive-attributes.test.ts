@@ -1,0 +1,270 @@
+// An attribute of a primitive either reaches iOS and Android, or the build says that it does not and where it is written.
+import { describe, expect, it } from 'vitest'
+import { ATTRIBUTES } from '../../../../core/primitives/src/native-plugin/attributes'
+import { transform } from './first-party-plugins'
+
+type Primitive = keyof typeof ATTRIBUTES
+type Target = 'swift' | 'kotlin'
+const TARGETS: readonly Target[] = ['swift', 'kotlin']
+
+interface Sample<P extends Primitive> {
+  /** What the primitive needs to be drawn at all. */
+  readonly with?: string
+  readonly children?: string
+  /** Where it has to stand. */
+  readonly inside?: (element: string) => string
+  /** One value per attribute, different from what the platform does without it, and what else it takes for that to show. */
+  readonly own: { readonly [A in keyof (typeof ATTRIBUTES)[P]]: Value }
+}
+
+type Value = string | readonly [value: string, together: string]
+
+const TEXT = '<Text>a</Text>'
+const RUN = '{() => { n.set(1) }}'
+const LAYOUT = { background: '"surface"', margin: '{2}', marginX: '{2}', marginY: '{2}', padding: '{2}', paddingX: '{2}', paddingY: '{2}', radius: '"md"' }
+const PAINT = { fill: '"primary"', stroke: '"primary"', strokeWidth: ['{3}', 'stroke="primary"'] } as const
+const inCanvas = (shape: string): string => `<Canvas width={10} height={10}>${shape}</Canvas>`
+const inTabs = (tab: string): string => `<Tabs value={s()} onChange={(v) => s.set(v)}>${tab}</Tabs>`
+
+const SAMPLES: { readonly [P in Primitive]: Sample<P> } = {
+  Audio: { with: 'src="https://e.com/a.mp3"', own: { autoPlay: '{true}', loop: '{true}', muted: '{true}', onStatusChange: '{(x) => { n.set(1) }}', src: '"https://e.com/b.mp3"', volume: '{0.5}' } },
+  Button: { with: `onPress=${RUN}`, children: 'a', own: { disabled: '{true}', onPress: '{() => { n.set(2) }}', variant: '"danger"' } },
+  Canvas: { with: 'width={10} height={10}', own: { background: '"surface"', height: '{20}', width: '{20}' } },
+  CanvasCircle: { with: 'cx={1} cy={1} r={1}', inside: inCanvas, own: { ...PAINT, cx: '{2}', cy: '{2}', r: '{2}' } },
+  CanvasLine: { with: 'x1={1} y1={1} x2={3} y2={3}', inside: inCanvas, own: { stroke: '"primary"', strokeWidth: '{3}', x1: '{2}', x2: '{2}', y1: '{2}', y2: '{2}' } },
+  CanvasPath: { with: 'd="M 0 0 L 1 1"', inside: inCanvas, own: { ...PAINT, d: '"M 0 0 L 2 2"' } },
+  CanvasRect: { with: 'x={1} y={1} width={3} height={3}', inside: inCanvas, own: { ...PAINT, height: '{2}', radius: '{2}', width: '{2}', x: '{2}', y: '{2}' } },
+  CanvasText: { with: 'x={1} y={1}', children: 'a', inside: inCanvas, own: { fill: '"primary"', size: '{30}', x: '{2}', y: '{2}' } },
+  Field: {
+    with: 'value={s()} onChangeText={(v) => s.set(v)}',
+    own: {
+      disabled: '{true}', kind: '"email"', lines: '{4}', max: ['"2027-01-01"', 'kind="date"'], min: ['"2026-01-01"', 'kind="date"'], multiline: '{true}', onChangeText: '{(v) => { n.set(2) }}', onSubmit: RUN, placeholder: '"p"',
+      value: '{t()}',
+    },
+  },
+  Gesture: { children: TEXT, own: { onPan: '{(e) => { n.set(1) }}', onPinch: '{(e) => { n.set(1) }}', onRotate: '{(e) => { n.set(1) }}' } },
+  Heading: { children: 'a', own: { color: '"primary"', level: '{3}' } },
+  Icon: { with: 'name="star"', own: { color: '"primary"', name: '"heart"', size: '"lg"' } },
+  Image: { with: 'src="https://e.com/a.png" alt="a"', own: { alt: '"b"', fit: '"contain"', height: '{10}', src: '"https://e.com/b.png"', width: '{10}' } },
+  Inline: { children: TEXT, own: { ...LAYOUT, align: '"end"', gap: '{2}', justify: '"between"', wrap: '{true}' } },
+  Layer: { children: TEXT, own: { ...LAYOUT, align: '"center"' } },
+  Link: { with: 'to="/a"', children: 'a', own: { external: '{true}', to: '"/b"' } },
+  Modal: { with: 'open={b()} onClose={() => b.set(false)}', children: TEXT, own: { onClose: RUN, open: '{!b()}' } },
+  Press: { with: `onPress=${RUN}`, children: TEXT, own: { disabled: '{true}', onLongPress: RUN, onPress: '{() => { n.set(2) }}', onSwipeDown: RUN, onSwipeLeft: RUN, onSwipeRight: RUN, onSwipeUp: RUN } },
+  Scroll: { children: TEXT, own: { ...LAYOUT, axis: '"horizontal"' } },
+  Select: {
+    with: "value={s()} options={[{ value: 'a', label: 'A' }]} onChange={(v) => s.set(v)}",
+    own: { disabled: '{true}', onChange: '{(v) => { n.set(2) }}', options: "{[{ value: 'b', label: 'B' }]}", placeholder: '"p"', value: '{t()}' },
+  },
+  Spacer: { own: {} },
+  Split: { with: 'sidebar={<Text>s</Text>} showDetail={b()} onBack={() => b.set(false)}', children: TEXT, own: { backLabel: '"Back"', onBack: RUN, showDetail: '{!b()}', sidebar: '{<Text>t</Text>}' } },
+  Stack: { children: TEXT, own: { ...LAYOUT, align: '"center"', direction: '"row"', gap: '{2}', justify: '"between"', wrap: '{true}' } },
+  Tab: { with: 'value="a" label="A"', children: TEXT, inside: inTabs, own: { icon: '"star"', label: '"B"', value: '"b"' } },
+  Tabs: { with: 'value={s()} onChange={(v) => s.set(v)}', children: '<Tab value="a" label="A"><Text>a</Text></Tab>', own: { onChange: '{(v) => { n.set(2) }}', router: '{router}', value: '{t()}' } },
+  Text: { children: 'a', own: { color: '"primary"', font: '"Inter"', size: '"lg"', truncate: '{true}', weight: '"bold"' } },
+  Toggle: { with: 'value={b()} onChange={(v) => b.set(v)}', own: { disabled: '{true}', onChange: '{(v) => { n.set(2) }}', value: '{!b()}' } },
+  Transition: {
+    with: 'show={b()}',
+    children: TEXT,
+    own: {
+      bounce: ['{0.3}', 'easing="spring"'], duration: '{700}', easing: '"linear"', enterDuration: '{700}', enterEasing: '"linear"', leaveDuration: '{700}', leaveEasing: '"linear"', name: '"scale"', show: '{!b()}',
+    },
+  },
+  TransitionGroup: { children: '<For each={xs()} by={(x) => x}>{(x) => <Text>{x}</Text>}</For>', own: {} },
+  Video: {
+    with: 'src="https://e.com/a.mp4"',
+    own: { autoPlay: '{true}', controls: '{false}', height: '{10}', loop: '{true}', muted: '{true}', onStatusChange: '{(x) => { n.set(1) }}', src: '"https://e.com/b.mp4"', width: '{10}' },
+  },
+  WebView: {
+    with: 'src="https://e.com"',
+    own: {
+      backNavigation: '{true}', data: '{{ a: 1 }}', domStorage: '{false}', grow: '{true}', html: '"<p>a</p>"', onDownload: '{(d) => { n.set(1) }}', onDownloadError: '{(e) => { n.set(1) }}',
+      onError: '{(e) => { n.set(1) }}', onLoad: RUN, onMessage: '{(m) => { n.set(1) }}', reloadKey: '{n()}', saveDownloads: '{false}', src: '"https://e.org"',
+    },
+  },
+}
+
+const SHARED = { 'data-testid': '"id"', accessibilityHidden: '{true}', accessibilityLabel: '"L"', accessibilityRole: '"image"', rotate: '{9}', scale: '{2}', style: '{{ padding: 8 }}', translateX: '{3}', translateY: '{3}' }
+const PRIMITIVES = Object.keys(SAMPLES) as Primitive[]
+
+const app = (jsx: string, more = ''): string => `import { signal } from '@pyreon/reactivity'
+import { For } from '@pyreon/core'
+import { useRouter } from '@pyreon/router'
+import { ${PRIMITIVES.join(', ')}, Web } from '@pyreon/primitives'
+${more}
+export function App(props: { off: boolean }) {
+  const router = useRouter()
+  const n = signal(0); const s = signal('a'); const t = signal('b'); const b = signal(false); const xs = signal<string[]>(['a'])
+  return <Stack>${jsx}</Stack>
+}`
+
+const compile = (jsx: string, target: Target, more = ''): { code: string; warnings: readonly string[] } => transform(app(jsx, more), { target, filename: '/app/App.tsx' })
+
+/** The primitive with its sample; one of `attributes` takes the place of what `with` says about it. */
+function element(primitive: Primitive, attributes: readonly string[]): string {
+  const sample: { with?: string; children?: string; inside?: (e: string) => string } = SAMPLES[primitive]
+  const names = attributes.map((a) => a.split('=')[0])
+  const given = (sample.with ?? '').split(/ (?=[\w-]+=)/).filter((a) => a !== '' && !names.includes(a.split('=')[0]))
+  const all = [...given, ...attributes].map((a) => ` ${a}`).join('')
+  const written = sample.children === undefined ? `<${primitive}${all} />` : `<${primitive}${all}>${sample.children}</${primitive}>`
+
+  return sample.inside?.(written) ?? written
+}
+
+interface Case {
+  readonly name: string
+  readonly value: string
+  readonly together: readonly string[]
+}
+
+const cases = (primitive: Primitive): readonly Case[] =>
+  Object.entries<Value>({ ...(SAMPLES[primitive].inside === undefined ? SHARED : {}), ...SAMPLES[primitive].own }).map(([name, value]) =>
+    typeof value === 'string' ? { name, value, together: [] } : { name, value: value[0], together: [value[1]] },
+  )
+
+/** The names of the attributes that change nothing in what is emitted and that no warning mentions either. */
+const silent = (primitive: Primitive, all: readonly Case[], target: Target): readonly string[] =>
+  all
+    .filter(({ name, value, together }) => {
+      const without = compile(element(primitive, together), target)
+      const given = compile(element(primitive, [...together, `${name}=${value}`]), target)
+
+      return given.code === without.code && !given.warnings.some((w) => w.includes(name) && !without.warnings.includes(w))
+    })
+    .map(({ name }) => name)
+
+/** The value, chosen by a signal; a function, an element and an object are not. */
+function chosen({ value, ...rest }: Case): Case | undefined {
+  const written = value.startsWith('{') ? value.slice(1, -1) : value
+
+  return /^[[{<(]|^router$/.test(written) ? undefined : { ...rest, value: `{b() ? ${written} : ${written}}` }
+}
+
+const messages = (jsx: string, more = ''): readonly string[] => {
+  const [ios, android] = TARGETS.map((target) => compile(jsx, target, more).warnings.filter((w) => w.startsWith('/app/App.tsx:')))
+  // `check` shows a message once when both platforms have it.
+  expect(android).toEqual(ios)
+
+  return ios!.map((w) => w.replace(/^\/app\/App\.tsx:\d+:\d+: /, ''))
+}
+
+const emitted = (jsx: string, more = ''): readonly string[] => TARGETS.map((target) => compile(jsx, target, more).code)
+
+describe('every attribute of every primitive', () => {
+  for (const target of TARGETS) {
+    it.each(PRIMITIVES)(`<%s> on ${target}: a value changes the output, or a warning names the attribute`, (primitive) => {
+      expect(silent(primitive, cases(primitive), target)).toEqual([])
+    })
+
+    it.each(PRIMITIVES)(`<%s> on ${target}: so does a value that changes while the app runs`, (primitive) => {
+      expect(silent(primitive, cases(primitive).map(chosen).filter((c) => c !== undefined), target)).toEqual([])
+    })
+  }
+})
+
+describe('the spellings of the web', () => {
+  const same = (web: string, native: string, more = ''): void => {
+    expect(messages(`<Text ${web}>a</Text>`, more)).toEqual([])
+    expect(emitted(`<Text ${web}>a</Text>`, more)).toEqual(emitted(`<Text ${native}>a</Text>`, more))
+  }
+
+  it('aria-label is accessibilityLabel, for a text and for a signal', () => {
+    same('aria-label="L"', 'accessibilityLabel="L"')
+    same('aria-label={s()}', 'accessibilityLabel={s()}')
+    const [ios, android] = emitted('<Text aria-label={s()}>a</Text>')
+    expect(ios).toContain('.accessibilityLabel("\\(s)")')
+    expect(android).toContain('contentDescription = "${s}"')
+  })
+
+  it('aria-hidden is accessibilityHidden, and "false" hides nothing', () => {
+    for (const value of ['', '="true"', '={true}', '={"true"}']) same(`aria-hidden${value}`, 'accessibilityHidden')
+    for (const value of ['="false"', '={false}']) same(`aria-hidden${value}`, '')
+  })
+
+  it('role is accessibilityRole where that has the role', () => {
+    same('role="button"', 'accessibilityRole="button"')
+    same('role="heading"', 'accessibilityRole="header"')
+    same('role="img"', 'accessibilityRole="image"')
+    same('role="image"', 'accessibilityRole="image"')
+    same('role={ROLE}', 'accessibilityRole="header"', "const ROLE = 'heading' as const")
+  })
+
+  it('the web spelling wins over the shared one, as in a browser', () => {
+    const [ios] = emitted('<Text accessibilityLabel="B" aria-label="A">a</Text>')
+    expect(ios).toContain('.accessibilityLabel("A")')
+    expect(ios).not.toContain('"B"')
+  })
+
+  it('data-*, id, class and key are for the page, and nothing is said', () => {
+    same('id="x" class="y" data-foo="1" key="k"', '')
+  })
+})
+
+describe('a warning says where, what and what to write instead', () => {
+  it.each([
+    ['<Text role="navigation">a</Text>', '<Text>: `role="navigation"` has no form on iOS and Android, so they leave it out. They have `button`, `heading` and `img`.'],
+    ['<Text aria-live="polite">a</Text>', '<Text>: `aria-live` has no form on iOS and Android, so they leave it out.'],
+    ['<Text aria-lable="x">a</Text>', '<Text>: `aria-lable` has no form on iOS and Android, so they leave it out. Did you mean `aria-label`?'],
+    ['<Button onPress={() => {}} onClick={() => {}}>a</Button>', '<Button>: there is no attribute `onClick`, so iOS and Android leave it out. Write `onPress`.'],
+    ['<Text onClick={() => {}}>a</Text>', '<Text>: there is no attribute `onClick`, so iOS and Android leave it out. Put the element into `<Press onPress={…}>`.'],
+    ['<Text onMouseEnter={() => {}}>a</Text>', '<Text>: there is no attribute `onMouseEnter`, so iOS and Android leave it out.'],
+    ['<Text title="x">a</Text>', '<Text>: there is no attribute `title`, so iOS and Android leave it out. For a name that a screen reader reads, write `aria-label`.'],
+    ['<Text hidden>a</Text>', '<Text>: there is no attribute `hidden`, so iOS and Android leave it out. Put the element into `<Show when={…}>`.'],
+    ['<Stack paddng={2}>{s()}</Stack>', '<Stack>: there is no attribute `paddng`, so iOS and Android leave it out. Did you mean `padding`?'],
+    ['<Canvas width={9} height={9}><Canvas.Rect x={1} y={1} width={2} height={2} strokeWith={2} /></Canvas>', '<Canvas.Rect>: there is no attribute `strokeWith`, so iOS and Android leave it out. Did you mean `strokeWidth`?'],
+    ['<Modal open={b()} onClose={() => b.set(false)} style={{ padding: 8 }}><Text>a</Text></Modal>', '<Modal>: iOS and Android do not have `style` here yet, so they leave it out.'],
+  ])('%s', (jsx, message) => {
+    expect(messages(jsx)).toEqual([message])
+  })
+
+  it('names the file, the line and the column', () => {
+    const [warning] = compile('\n    <Text aria-live="polite">a</Text>', 'swift').warnings
+    expect(warning).toMatch(/^\/app\/App\.tsx:10:5: <Text>: /)
+  })
+
+  it('takes the tag from the source, and the primitive from what the tag stands for', () => {
+    expect(messages('<Row aria-live="polite" />', "import { Stack as Row } from '@pyreon/primitives'")).toEqual(['<Row>: `aria-live` has no form on iOS and Android, so they leave it out.'])
+    expect(messages('<Card aria-live="polite" title="x" />', 'function Card(props: { title: string }) { return <Text>{props.title}</Text> }')).toEqual([])
+  })
+
+  it('says it once for an element that is parsed for two components', () => {
+    const list = compile('<Text aria-live="polite">a</Text>', 'swift').warnings.filter((w) => w.includes('aria-live'))
+    expect(list).toHaveLength(1)
+  })
+
+  it('says nothing about what only the web draws', () => {
+    expect(messages('<Web><Text onClick={() => {}} aria-live="polite">a</Text></Web>')).toEqual([])
+    expect(messages('<Web><Text>a</Text></Web><Text aria-live="polite">a</Text>')).toHaveLength(1)
+  })
+})
+
+describe('a value that has to be written out', () => {
+  const OUT = (name: string): string =>
+    `<Text>: \`${name}\` does not follow a signal on iOS and Android yet: they take a value that is written out, and leave this one out. To change it while the app runs, choose between two elements with \`<Show>\`.`
+
+  it.each([
+    ['a signal', 'aria-hidden={b()}', 'aria-hidden', ''],
+    ['a prop', 'accessibilityHidden={props.off}', 'accessibilityHidden', ''],
+    ['a choice', "role={b() ? 'button' : 'img'}", 'role', ''],
+    ['a property of an object', 'accessibilityHidden={T.hide}', 'accessibilityHidden', 'const T = { hide: true }'],
+    ['a variable', 'accessibilityHidden={HIDE}', 'accessibilityHidden', 'let HIDE = true'],
+    ['an expression', 'accessibilityHidden={HIDE}', 'accessibilityHidden', 'const HIDE = !false'],
+  ])('%s is named', (_, attribute, name, more) => {
+    expect(messages(`<Text ${attribute}>a</Text>`, more)).toEqual([OUT(name)])
+  })
+
+  it('a constant is written out, in the file and in the component', () => {
+    expect(messages('<Text accessibilityHidden={HIDE}>a</Text>', 'const HIDE = true')).toEqual([])
+    const source = `import { Text } from '@pyreon/primitives'
+export function App() {
+  const first = true
+  const hide = first
+  return <Text accessibilityHidden={hide}>a</Text>
+}`
+    for (const target of TARGETS) {
+      const { code, warnings } = transform(source, { target })
+      expect(warnings).toEqual([])
+      expect(code).toMatch(/accessibilityHidden\(true\)|clearAndSetSemantics/)
+    }
+  })
+})

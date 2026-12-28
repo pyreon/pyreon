@@ -27,7 +27,7 @@ export function ProbeApp() {
         <WebView html="<p>row</p>" grow data-testid="probe-web-row" />
       </Inline>
       <WebView src="probe.html" data-testid="probe-web" />
-      <WebView src="probe.html" grow padding={1} data-testid="probe-web-grow" />
+      <WebView src="probe.html" grow data-testid="probe-web-grow" />
       <Layer margin={1}>
         <WebView html="<p>layer</p>" grow />
         <Image src="https://x.test/a.png" alt="remote cover" fit="cover" />
