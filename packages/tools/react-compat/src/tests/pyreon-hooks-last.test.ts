@@ -26,7 +26,7 @@ import { createSortedRowModel, rowSortingFeature, tableFeatures, useTable } from
 import { useFileDrop as useUploadDrop, useFilePicker, useUploader } from '@pyreon/upload'
 import { useVirtualizer, useWindowVirtualizer } from '@pyreon/virtual'
 import { hookRow as row, runHookRow } from '@pyreon/test-utils/compat'
-import { useState } from '../index'
+import { ErrorBoundary, useState } from '../index'
 import { jsx as typedJsx } from '../jsx-runtime'
 
 const jsx = typedJsx as (type: unknown, props: Record<string, unknown>) => VNodeChild
@@ -333,4 +333,40 @@ it('the edit form of a feature is that of its record: what was typed for one is 
   vi.unstubAllGlobals()
   expect(asked.filter((ask) => ask.startsWith('GET'))).toEqual(['GET /tasks/1', 'GET /tasks/2'])
   expect(asked.filter((ask) => !ask.startsWith('GET'))).toEqual(['PUT /tasks/2 {"id":"2","title":"typed for 2"}'])
+})
+
+it.each(['a query', 'a mutation'])('the failure of %s goes to the boundary once, by the `throwOnError` of the last run', async (which) => {
+  const fails = async (): Promise<string> => {
+    throw new Error('offline')
+  }
+  const failures: string[] = []
+  let again = (_: number): void => {}
+  let send = (): void => {}
+  const Page = (): VNodeChild => {
+    const [run, setRun] = useState(0)
+    again = setRun
+    const throwOnError = (error: Error): boolean => {
+      failures.push(`${error.message} ${run}`)
+
+      return true
+    }
+    const query = useQuery(() => ({ queryKey: ['a'], queryFn: fails, enabled: which === 'a query' && run > 1, retry: false, throwOnError }))
+    const mutation = useMutation({ mutationFn: fails, throwOnError })
+    send = () => mutation.mutate()
+
+    return `${run} ${query.isError() || mutation.isError()}`
+  }
+  const root = document.createElement('div')
+  const boundary = jsx(ErrorBoundary, { fallback: (error: unknown) => `boundary: ${(error as Error).message}`, children: jsx(Page, {}) })
+  const stop = mount(jsx(QueryClientProvider, { client: new QueryClient(), children: boundary }), root)
+  for (const run of [1, 2, 3]) {
+    again(run)
+    await wait(0)
+    if (run === 1) expect(root.textContent).toBe('1 false')
+    if (which === 'a mutation' && run === 3) send()
+  }
+  await wait()
+  expect(root.textContent).toBe('boundary: offline')
+  expect(failures).toEqual([`offline ${which === 'a query' ? 2 : 3}`])
+  stop()
 })
