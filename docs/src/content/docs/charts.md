@@ -211,10 +211,10 @@ row) or an accessor.
 | `<Bar y stack />` / `<Bar y group />` | One stack segment per mark, or side-by-side bars per category; `<Scale normalize>` draws a stack as shares (the 100% stack). |
 | `<Bar y waterfall />` | Floating steps from running total to running total (the bridge chart); `negativeColor` fills the falls, dashed connectors carry the level across. |
 | `<Line y />` | A polyline through the values; `dash={[4, 2]}` draws it dashed (a target or a forecast). |
-| `<Area y />` | A filled area under the line. |
+| `<Area y />` | A filled area between the line and zero, on both sides of it when the values have both signs. |
 | `<StackedArea y />` | Shares over time: one filled area per mark, each between the running total below it and its own top, so the topmost outline is the total. |
 | `<Dot y />` / `<Dot y r />` | Discrete points; an `r` channel makes area-mapped bubbles. |
-| `<Band low high />` | A filled REGION between two channels — a confidence interval or a min/max range. Its floor is the data rather than the axis an `<Area>` closes to. `showValues` labels the HIGH edge; the tooltip and the accessible table carry both. |
+| `<Band low high />` | A filled REGION between two channels — a confidence interval or a min/max range. Its floor is the data rather than the zero line an `<Area>` closes to. `showValues` labels the HIGH edge; the tooltip and the accessible table carry both. |
 | `<Histogram x bins />` | Bins the `x` channel (nice-step edges) and draws one bar per bin. It replaces the rows with bins, so it is the whole chart. |
 | `<Rule y />` / `<Label text at />` | A reference line or band, and a datum-anchored label. |
 
@@ -387,8 +387,8 @@ iOS and Android as a literal.
 - **Reversed value axis** — `<Axis y inverse>` (and `<Axis y2 inverse>` for the
   right axis, independently) puts the high end at the bottom, the left on a
   horizontal chart: a rank chart reads 1 at the top, a depth profile reads depth
-  going down. Bars and areas hang from the top (their baseline is the axis floor,
-  which is now the top), the rounded ends move to the free end, the ticks run the
+  going down. Bars and areas hang from the top (their baseline is zero, which is
+  now at the top), the rounded ends move to the free end, the ticks run the
   other way, and it composes with log and time axes, dual axes, a zoom window, the
   crosshair, the tooltip and the hit targets. Only the mapping from a value to a
   pixel flips: **the data, the tooltip rows and the accessible table keep their

@@ -4067,6 +4067,15 @@ public func yPx(_ d: Domain, _ plot: PyreonChartRect, _ v: Double) -> Double { s
 
 public func xPx(_ d: Domain, _ plot: PyreonChartRect, _ v: Double) -> Double { scaleLinear(d, plot.x, plot.x + plot.w, v) }
 
+public func zeroLine(_ d: Domain) -> Double {
+    let low = min(d.min, d.max)
+    let high = max(d.min, d.max)
+    if low > 0.0 {
+      return low
+    }
+    return high < 0.0 ? high : 0.0
+  }
+
 public func niceStep(_ raw: Double) -> Double {
     if raw <= 0.0 {
       return 1.0
@@ -5509,7 +5518,7 @@ public func layoutBars(_ values: [Double], _ plot: PyreonChartRect, _ yDomain: D
     let ratio = gapRatio < 0.0 ? 0.0 : gapRatio > 0.9 ? 0.9 : gapRatio
     let band = plot.w / Double(n)
     let bw = barThickness(band * (1.0 - ratio), 1.0, 0.0, barWidth)
-    let zero = yDomain.min < 0.0 && yDomain.max > 0.0 ? 0.0 : yDomain.min
+    let zero = zeroLine(yDomain)
     let zeroY = yPx(yDomain, plot, zero)
     for i in 0..<n {
       let raw = values[i]
@@ -5582,7 +5591,7 @@ public func layoutBarsH(_ values: [Double], _ plot: PyreonChartRect, _ vDomain: 
     let ratio = gapRatio < 0.0 ? 0.0 : gapRatio > 0.9 ? 0.9 : gapRatio
     let band = plot.h / Double(n)
     let bh = barThickness(band * (1.0 - ratio), 1.0, 0.0, barWidth)
-    let zero = vDomain.min < 0.0 && vDomain.max > 0.0 ? 0.0 : vDomain.min
+    let zero = zeroLine(vDomain)
     let zeroX = xPx(vDomain, plot, zero)
     for i in 0..<n {
       let raw = values[i]
@@ -5784,7 +5793,7 @@ public func layoutGroupedBarsH(_ seriesValues: [[Double]], _ plot: PyreonChartRe
     let gapH = max(0.0, (barGap ?? 0.0))
     let barH = barThickness(band * (1.0 - ratio), countOf(k), gapH, barWidth)
     let pitchH = barH * (1.0 + gapH)
-    let zero = vDomain.min < 0.0 && vDomain.max > 0.0 ? 0.0 : vDomain.min
+    let zero = zeroLine(vDomain)
     let zeroX = xPx(vDomain, plot, zero)
     for i in 0..<n {
       let gy = plot.y + band * Double(i) + (band - (barH + pitchH * (countOf(k) - 1.0))) / 2.0
@@ -5831,7 +5840,7 @@ public func layoutGroupedBars(_ seriesValues: [[Double]], _ plot: PyreonChartRec
     let gapW = max(0.0, (barGap ?? 0.0))
     let barW = barThickness(band * (1.0 - ratio), countOf(k), gapW, barWidth)
     let pitchW = barW * (1.0 + gapW)
-    let zero = yDomain.min < 0.0 && yDomain.max > 0.0 ? 0.0 : yDomain.min
+    let zero = zeroLine(yDomain)
     let zeroY = yPx(yDomain, plot, zero)
     for i in 0..<n {
       let gx = plot.x + band * Double(i) + (band - (barW + pitchW * (countOf(k) - 1.0))) / 2.0
@@ -6751,12 +6760,8 @@ public func waterfallLaid(_ spec: ChartSpec, _ values: [Double], _ plot: PyreonC
     return layoutWaterfall(values, bf.frame, dom, (spec.barCategoryGap ?? 0.25), spec.barWidth).map({ st in ({ var c = st; c.rect = shiftRect(st.rect, bf.shifts, st.datumIndex, false); return c }()) })
   }
 
-public func stackGrowLine(_ dom: Domain) -> Double { dom.min <= 0.0 && dom.max >= 0.0 ? 0.0 : dom.min > 0.0 ? dom.min : dom.max }
-
-public func barGrowLine(_ dom: Domain) -> Double { dom.min < 0.0 && dom.max > 0.0 ? 0.0 : dom.min }
-
 public func growEdgeRect(_ r: PyreonChartRect, _ dom: Domain, _ plot: PyreonChartRect, _ horizontal: Bool) -> PyreonChartRect {
-    let zero = stackGrowLine(dom)
+    let zero = zeroLine(dom)
     if horizontal {
       let zx = xPx(dom, plot, zero)
       let ex = r.x >= zx - 0.5 ? r.x : r.x + r.w
@@ -6925,7 +6930,7 @@ public func renderChartIn(_ raw: ChartSpec, _ measure: (String, Double) -> Doubl
       let stackSegs = spec.horizontal == true ? setLaidH(spec, "stacked", plot, yDomain) : setLaid(spec, "stacked", plot, yDomain)
       let fmtS = (spec.yFormat ?? plain)
       for seg in stackSegs {
-        let rS = growSegment(seg.rect, stackGrowLine(yDomain))
+        let rS = growSegment(seg.rect, zeroLine(yDomain))
         let gS = seriesGradient(stackedSeries[seg.seriesIndex].gradient, plot)
         let cmdS = rectCmd(rS, stateFill(stackedSeries[seg.seriesIndex], seg.datumIndex, stackedSeries[seg.seriesIndex].color), stackedSeries[seg.seriesIndex].corners, gS.stops.count == 0 ? nil : gS, stackedSeries[seg.seriesIndex].pattern)
         out.append(seg.datumIndex < rowKeys.count ? keyedBar(rowKeys[seg.datumIndex], growEdgeRect(seg.rect, yDomain, plot, spec.horizontal == true), cmdS) : cmdS)
@@ -6944,7 +6949,7 @@ public func renderChartIn(_ raw: ChartSpec, _ measure: (String, Double) -> Doubl
       let groupSegs = spec.horizontal == true ? setLaidH(spec, "grouped", plot, yDomain) : setLaid(spec, "grouped", plot, yDomain)
       let fmtG = (spec.yFormat ?? plain)
       for seg in groupSegs {
-        let rG = growSegment(seg.rect, barGrowLine(yDomain))
+        let rG = growSegment(seg.rect, zeroLine(yDomain))
         let gG = seriesGradient(groupedSeries[seg.seriesIndex].gradient, plot)
         let cmdG = rectCmd(rG, stateFill(groupedSeries[seg.seriesIndex], seg.datumIndex, groupedSeries[seg.seriesIndex].color), groupedSeries[seg.seriesIndex].corners, gG.stops.count == 0 ? nil : gG, groupedSeries[seg.seriesIndex].pattern)
         out.append(seg.datumIndex < rowKeys.count ? keyedBar(rowKeys[seg.datumIndex], growEdgeRect(seg.rect, yDomain, plot, spec.horizontal == true), cmdG) : cmdG)
@@ -6961,7 +6966,7 @@ public func renderChartIn(_ raw: ChartSpec, _ measure: (String, Double) -> Doubl
     let areaStack = spec.horizontal == true ? [] : spec.series.filter({ s in s.kind == "stackedArea" })
     if areaStack.count > 0 {
       let levels = levelsOf(areaStack)
-      let origin = yDomain.min > 0.0 ? yDomain.min : yDomain.max < 0.0 ? yDomain.max : 0.0
+      let origin = zeroLine(yDomain)
       for k in 0..<areaStack.count {
         let sA = areaStack[k]
         let top = levels.tops[k]
@@ -7020,7 +7025,7 @@ public func renderChartIn(_ raw: ChartSpec, _ measure: (String, Double) -> Doubl
         let rects = barsLaidH(spec, sIdx, plot, yDomain)
         for ri in 0..<rects.count {
           let r = rects[ri]
-          let grown = growRectH(r, barGrowLine(yDomain))
+          let grown = growRectH(r, zeroLine(yDomain))
           let fillH = stateFill(s, ri, s.color)
           if s.symbol == nil {
             let cmdH = rectCmd(grown, fillH, (s.corners ?? themeCorners(spec.theme.radius, growsToward(spec, s, ((s.values.indices.contains(ri) ? s.values[ri] : nil) ?? 0.0)), true)), sGrad, s.pattern)
@@ -7034,7 +7039,7 @@ public func renderChartIn(_ raw: ChartSpec, _ measure: (String, Double) -> Doubl
         for i in 0..<rects.count {
           let lvl = seriesEmphasisLevel(spec, s, i)
           if lvl > 0 {
-            out.append(emphasisOutline(growRectH(rects[i], barGrowLine(yDomain)), lvl, t.label))
+            out.append(emphasisOutline(growRectH(rects[i], zeroLine(yDomain)), lvl, t.label))
           }
         }
         if s.showValues == true && progress >= 1.0 {
@@ -7055,7 +7060,7 @@ public func renderChartIn(_ raw: ChartSpec, _ measure: (String, Double) -> Doubl
         let rects = barsLaid(spec, sIdx, plot, sDomain)
         for ri in 0..<rects.count {
           let r = rects[ri]
-          let grown = growRect(r, sDomain, barGrowLine(sDomain))
+          let grown = growRect(r, sDomain, zeroLine(sDomain))
           let fillV = stateFill(s, ri, s.color)
           if s.symbol == nil {
             let cmdV = rectCmd(grown, fillV, (s.corners ?? themeCorners(spec.theme.radius, growsToward(spec, s, ((s.values.indices.contains(ri) ? s.values[ri] : nil) ?? 0.0)), false)), sGrad, s.pattern)
@@ -7069,7 +7074,7 @@ public func renderChartIn(_ raw: ChartSpec, _ measure: (String, Double) -> Doubl
         for i in 0..<rects.count {
           let lvl = seriesEmphasisLevel(spec, s, i)
           if lvl > 0 {
-            out.append(emphasisOutline(growRect(rects[i], sDomain, barGrowLine(sDomain)), lvl, t.label))
+            out.append(emphasisOutline(growRect(rects[i], sDomain, zeroLine(sDomain)), lvl, t.label))
           }
         }
         if s.showValues == true && progress >= 1.0 {
@@ -7187,7 +7192,7 @@ public func renderChartIn(_ raw: ChartSpec, _ measure: (String, Double) -> Doubl
                     for p in pts {
                       poly.append(p)
                     }
-                    let baseY = yPx(sDomain, plot, sDomain.min)
+                    let baseY = yPx(sDomain, plot, zeroLine(sDomain))
                     poly.append(PyreonChartPt(x: pts[pyreonSub(pts.count, 1)].x, y: baseY))
                     poly.append(PyreonChartPt(x: pts[0].x, y: baseY))
                     out.append(polygonCmd(poly, withAlpha(s.color, (s.areaOpacity ?? AREA_MARK_OPACITY)), sGrad, s.pattern))
