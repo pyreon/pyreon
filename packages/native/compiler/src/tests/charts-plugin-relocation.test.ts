@@ -42,6 +42,7 @@ describe('@pyreon/native-compiler/plugin-api', () => {
       'NATIVE_COMPILER_PLUGIN_API_VERSION',
       'PRESSED_STATE_IDENT',
       'accessorBody',
+      'authorsNames',
       'bindingOf',
       'boundElement',
       'boundIdentifier',

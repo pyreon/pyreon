@@ -375,7 +375,7 @@ export function moduleTag(parsed: ParseResult): string {
   const lane = (name: string): unknown[] =>
     own.filter((item) => itemLegacyList(item) === name).map((item) => item.payload)
   const foreign = own.filter((item) => itemLegacyList(item) === undefined)
-  const content = JSON.stringify(
+  const key = JSON.stringify(
     [
       parsed.components,
       parsed.enums,
@@ -394,10 +394,10 @@ export function moduleTag(parsed: ParseResult): string {
     ],
     hashServiceDeclsAsLegacy,
   )
-  const key = authorsNames(content)
+  const text = authorsNames(key)
   let h = 0x811c9dc5
-  for (let i = 0; i < key.length; i++) {
-    h ^= key.charCodeAt(i)
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i)
     h = Math.imul(h, 0x01000193) >>> 0
   }
 

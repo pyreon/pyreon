@@ -370,7 +370,7 @@ function checkGuardImports(
     const key = [binding.home.path, binding.home.name, ...words].join('\0')
     if (seen.has(key)) continue
     seen.add(key)
-    homes.set(binding.home.path, [...(homes.get(binding.home.path) ?? []), { name: binding.home.name, words }])
+    homes.set(binding.home.path, [...(homes.get(binding.home.path) ?? []), { name: binding.home.name, words: words.map(authorsNames) }])
   }
   for (const [path, roots] of homes) {
     try {

@@ -86,7 +86,7 @@ import {
 } from './infer-type'
 import { canonicalizeNames } from './canonical-names'
 import { importedBindings, importedItems } from './module-index'
-import { authorsNames, itemsInOwnNames, messagesInOwnNames } from './own-names'
+import { authorsNames, itemsInOwnNames, messagesInOwnNames, ownName } from './own-names'
 import { recordDecodeEvidence, refineDecodeTypes } from './decode-evidence'
 import { warnFunctionsInJson } from './function-in-json'
 import { declarationsAround, declarationsOf, freeNames, isFunctionNode, referencesOf, walkFree, type Reference } from './request-scope'
@@ -6711,12 +6711,13 @@ function checkGuardBodies(
       }
     }
   }
-  for (const root of roots) {
+  for (const { name: asExported, words } of roots) {
+    const name = ctx.ownNames.has(asExported) ? ownName(asExported) : asExported
     const refuse = (why: string): never => {
-      throw new Error(`[Pyreon] ${ctx.filename ?? 'input.tsx'}: \`${root.name}\`, which a route guard reads, cannot be lowered to iOS/Android: ${why}`)
+      throw new Error(`[Pyreon] ${ctx.filename ?? 'input.tsx'}: \`${name}\`, which a route guard reads, cannot be lowered to iOS/Android: ${why}`)
     }
-    if (!declared.has(root.name)) refuse('it has no native form. Declare it as a function or a constant the compiler lowers.')
-    follow({ kind: 'identifier', name: root.name }, NO_LOCALS, refuse, root)
+    if (!declared.has(name)) refuse('it has no native form. Declare it as a function or a constant the compiler lowers.')
+    follow({ kind: 'identifier', name }, NO_LOCALS, refuse, { name, words })
   }
   for (const component of file.components) {
     const local = new Map<string, object>()
