@@ -5,6 +5,7 @@
  * `@pyreon/{react,preact,vue,solid,svelte}-compat` and carries no semver
  * promise. See "What counts as public API" on the stability page.
  */
+export { _afterPage } from './after-page'
 export { type CompatType, Component, PureComponent, withDefaults } from './compat-class'
 export { hostVNode, type WrapHandler } from './compat-dom'
 export {
@@ -52,6 +53,7 @@ export {
 } from './compat-instance'
 export { rootKids } from './compat-kind'
 export { showValue } from './compat-field'
+export type { LiveFragment } from './live-fragment'
 export type {
   AriaOf,
   AttributesOf,
