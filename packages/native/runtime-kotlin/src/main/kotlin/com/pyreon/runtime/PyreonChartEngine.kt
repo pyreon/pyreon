@@ -2341,6 +2341,15 @@ fun fitNames(names: List<String>, room: Double, fontSize: Double, mode: String, 
     return NameFit(rotate = rotate, every = every, slantH = slantH)
   }
 
+fun fitRows(count: Long, height: Double, fontSize: Double): Long {
+    if (count < 1L || height <= 0.0) {
+      return 1L
+    }
+    val bandH = height / (count).toDouble()
+    val perLabel = fontSize + 2.0
+    return if (bandH < perLabel) ceilRatio(perLabel, bandH) else 1L
+  }
+
 fun computeLayout(cfg: LayoutConfig, measure: (String, Double) -> Double): PlotLayout {
     val padTop = 8.0
     val padRight = 12.0
@@ -2406,15 +2415,7 @@ fun computeLayout(cfg: LayoutConfig, measure: (String, Double) -> Double): PlotL
       val bandY = if (numericY) numericXTicks(plot.y, plot.y + plot.h, autoTickCount(plot.h, Y_TICK_SPACING)) else bandTicksY(cfg.categories, plot)
       val yTicks = if (cfg.showYAxis) bandY else listOf()
       val xTicks = if (cfg.showXAxis) makeTicks(cfg.yDomain, plot.x, plot.x + plot.w, yCount, cfg.yFormat) else listOf()
-      var yEvery = 1L
-      val nCat = cfg.categories.length
-      if (nCat > 0L && plot.h > 0.0) {
-        val bandH = plot.h / (nCat).toDouble()
-        val perLabel = cfg.fontSize + 2.0
-        if (bandH < perLabel) {
-          yEvery = ceilRatio(perLabel, bandH)
-        }
-      }
+      val yEvery = fitRows(cfg.categories.length, plot.h, cfg.fontSize)
       return PlotLayout(plot = plot, xTicks = xTicks, yTicks = yTicks, y2Ticks = listOf(), xDomainUsed = cfg.xDomain, xLabelRotate = 0.0, xLabelEvery = 1L, yLabelEvery = yEvery, gutters = gutters)
     }
     val yTicks = if (cfg.showYAxis) valueTicksY(plot.y + plot.h, plot.y) else listOf()
@@ -10083,10 +10084,12 @@ fun renderHeatChart(grid: HeatGrid, w: Double, h: Double, theme: ChartTheme, sto
     }
     val rowStep = plot.h / Math.max(1.0, nrF)
     val colStep = plot.w / Math.max(1.0, ncF)
-    var rf = 0.0
-    for (r in grid.rows) {
-      cmds.add(PyreonDrawCmd(kind = "text", fill = theme.label, text = r, at = PyreonChartPt(x = plot.x - 4.0, y = plot.y + rowStep * (rf + 0.5)), size = theme.fontSize, align = "end", baseline = "middle"))
-      rf += 1.0
+    val everyRow = fitRows(grid.rows.length, plot.h, theme.fontSize)
+    for (i in 0L until grid.rows.length) {
+      if (pyreonRem(i, everyRow) != 0L) {
+        continue
+      }
+      cmds.add(PyreonDrawCmd(kind = "text", fill = theme.label, text = grid.rows[(i).toInt()], at = PyreonChartPt(x = plot.x - 4.0, y = plot.y + rowStep * ((i).toDouble() + 0.5)), size = theme.fontSize, align = "end", baseline = "middle"))
     }
     for (i in 0L until grid.cols.length) {
       if (pyreonRem(i, colNames.every) != 0L) {

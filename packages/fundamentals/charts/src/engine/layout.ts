@@ -209,6 +209,15 @@ export function fitNames(names: string[], room: Double, fontSize: Double, mode: 
   return { rotate, every, slantH }
 }
 
+/** The same for `count` names below each other: which one of how many has a line of its own in `height`. */
+export function fitRows(count: number, height: Double, fontSize: Double): number {
+  if (count < 1 || height <= 0.0) return 1
+  const bandH = height / count
+  const perLabel = fontSize + 2.0
+
+  return bandH < perLabel ? ceilRatio(perLabel, bandH) : 1
+}
+
 export function computeLayout(cfg: LayoutConfig, measure: MeasureText): PlotLayout {
   const padTop = 8.0
   const padRight = 12.0
@@ -348,13 +357,7 @@ export function computeLayout(cfg: LayoutConfig, measure: MeasureText): PlotLayo
       ? makeTicks(cfg.yDomain, plot.x, plot.x + plot.w, yCount, cfg.yFormat)
       : []
     // Category bands too narrow for a line of text draw every k-th label.
-    let yEvery = 1
-    const nCat = cfg.categories.length
-    if (nCat > 0 && plot.h > 0.0) {
-      const bandH = plot.h / nCat
-      const perLabel = cfg.fontSize + 2.0
-      if (bandH < perLabel) yEvery = ceilRatio(perLabel, bandH)
-    }
+    const yEvery = fitRows(cfg.categories.length, plot.h, cfg.fontSize)
 
     return { plot, xTicks, yTicks, y2Ticks: [], xDomainUsed: cfg.xDomain, xLabelRotate: 0.0, xLabelEvery: 1, yLabelEvery: yEvery, gutters }
   }

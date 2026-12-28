@@ -4,7 +4,7 @@
 
 import { buildHeatGrid, hitHeatCell, renderHeat } from './heat'
 import type { HeatGrid } from './heat'
-import { fitNames } from './layout'
+import { fitNames, fitRows } from './layout'
 import type { NameFit } from './layout'
 import type { ChartTheme } from './render'
 import type { Domain, Double, DrawCmd, MeasureText, Pt, Rect } from './types'
@@ -119,18 +119,10 @@ export function renderHeatChart(
   for (let i = 0; i < grid.cols.length; i++) ncF += 1.0
   const rowStep = plot.h / Math.max(1.0, nrF)
   const colStep = plot.w / Math.max(1.0, ncF)
-  let rf = 0.0
-  for (const r of grid.rows) {
-    cmds.push({
-      kind: 'text',
-      text: r,
-      at: { x: plot.x - 4.0, y: plot.y + rowStep * (rf + 0.5) },
-      fill: theme.label,
-      size: theme.fontSize,
-      align: 'end',
-      baseline: 'middle',
-    })
-    rf += 1.0
+  const everyRow = fitRows(grid.rows.length, plot.h, theme.fontSize)
+  for (let i = 0; i < grid.rows.length; i++) {
+    if (i % everyRow !== 0) continue
+    cmds.push({ kind: 'text', text: grid.rows[i]!, at: { x: plot.x - 4.0, y: plot.y + rowStep * (Number(i) + 0.5) }, fill: theme.label, size: theme.fontSize, align: 'end', baseline: 'middle' })
   }
   for (let i = 0; i < grid.cols.length; i++) {
     if (i % colNames.every !== 0) continue

@@ -5350,6 +5350,15 @@ public func fitNames(_ names: [String], _ room: Double, _ fontSize: Double, _ mo
     return NameFit(rotate: rotate, every: every, slantH: slantH)
   }
 
+public func fitRows(_ count: Int, _ height: Double, _ fontSize: Double) -> Int {
+    if count < 1 || height <= 0.0 {
+      return 1
+    }
+    let bandH = height / Double(count)
+    let perLabel = fontSize + 2.0
+    return bandH < perLabel ? ceilRatio(perLabel, bandH) : 1
+  }
+
 public func computeLayout(_ cfg: LayoutConfig, _ measure: @escaping (String, Double) -> Double) -> PlotLayout {
     let padTop = 8.0
     let padRight = 12.0
@@ -5415,15 +5424,7 @@ public func computeLayout(_ cfg: LayoutConfig, _ measure: @escaping (String, Dou
       let bandY = numericY ? numericXTicks(plot.y, plot.y + plot.h, autoTickCount(plot.h, Y_TICK_SPACING)) : bandTicksY(cfg.categories, plot)
       let yTicks = cfg.showYAxis ? bandY : []
       let xTicks = cfg.showXAxis ? makeTicks(cfg.yDomain, plot.x, plot.x + plot.w, yCount, cfg.yFormat) : []
-      var yEvery = 1
-      let nCat = cfg.categories.count
-      if nCat > 0 && plot.h > 0.0 {
-        let bandH = plot.h / Double(nCat)
-        let perLabel = cfg.fontSize + 2.0
-        if bandH < perLabel {
-          yEvery = ceilRatio(perLabel, bandH)
-        }
-      }
+      let yEvery = fitRows(cfg.categories.count, plot.h, cfg.fontSize)
       return PlotLayout(plot: plot, xTicks: xTicks, yTicks: yTicks, y2Ticks: [], xDomainUsed: cfg.xDomain, xLabelRotate: 0.0, xLabelEvery: 1, yLabelEvery: yEvery, gutters: gutters)
     }
     let yTicks = cfg.showYAxis ? valueTicksY(plot.y + plot.h, plot.y) : []
@@ -13085,10 +13086,12 @@ public func renderHeatChart(_ grid: HeatGrid, _ w: Double, _ h: Double, _ theme:
     }
     let rowStep = plot.h / max(1.0, nrF)
     let colStep = plot.w / max(1.0, ncF)
-    var rf = 0.0
-    for r in grid.rows {
-      cmds.append(PyreonDrawCmd(kind: "text", fill: theme.label, text: r, at: PyreonChartPt(x: plot.x - 4.0, y: plot.y + rowStep * (rf + 0.5)), size: theme.fontSize, align: "end", baseline: "middle"))
-      rf += 1.0
+    let everyRow = fitRows(grid.rows.count, plot.h, theme.fontSize)
+    for i in 0..<grid.rows.count {
+      if pyreonRem(i, everyRow) != 0 {
+        continue
+      }
+      cmds.append(PyreonDrawCmd(kind: "text", fill: theme.label, text: grid.rows[i], at: PyreonChartPt(x: plot.x - 4.0, y: plot.y + rowStep * (Double(i) + 0.5)), size: theme.fontSize, align: "end", baseline: "middle"))
     }
     for i in 0..<grid.cols.count {
       if pyreonRem(i, colNames.every) != 0 {

@@ -127,6 +127,20 @@ describe('column names with too little room', () => {
     const svg = heatmapToSvg({ data: rows, x: (d) => d.x, y: (d) => d.y, value: (d) => d.v, width: 320, height: 220 })
     expect(svg).toBe(renderSvg(renderHeatChart(gridOf(names), 320, 220, defaultTheme, defaultTheme.ramp, 1, measure), 320, 220))
   })
+  it('row names that have no line of their own are left out, the others stay beside their row', () => {
+    const hours = Array.from({ length: 24 }, (_, i) => `${i + 10}:00`)
+    const rowNames = (h: number) => {
+      const grid = heatGridFrom(hours.map(() => 'Mon'), hours, hours.map((_, i) => i))
+      const plot = heatPlotFor(grid, 320, h, size, measure)
+      const drawn = texts(renderHeatChart(grid, 320, h, defaultTheme, HEAT_RAMP, 1, measure)).filter((c) => c.text !== 'Mon')
+      for (const c of drawn) expect(c.at.y).toBeCloseTo(plot.y + (plot.h / 24) * (hours.indexOf(c.text) + 0.5), 9)
+      for (let i = 1; i < drawn.length; i++) expect(drawn[i]!.at.y - drawn[i - 1]!.at.y).toBeGreaterThanOrEqual(size)
+
+      return drawn.map((c) => c.text)
+    }
+    expect(rowNames(200)).toEqual(hours.filter((_, i) => i % 2 === 0))
+    expect(rowNames(400)).toEqual(hours)
+  })
   it('a click finds the painted cell above slanted names', () => {
     const grid = gridOf(long(12))
     const cells = rects(renderHeatChart(grid, 480, 220, defaultTheme, HEAT_RAMP, 1, measure))
