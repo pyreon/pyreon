@@ -1137,11 +1137,8 @@ export interface ParseResult {
    */
   helperFns: Extract<DeclIR, { kind: 'function' }>[]
   /**
-   * Local-name → source package + original imported name for package-specific
-   * JSX hooks. The emit intercepts a tag ONLY when both match — so a user
-   * component that happens to share a name (`Row` from `./my-components`) is
-   * NOT mis-lowered as a coolgrid Row. An untracked name (absent from the map)
-   * keeps prior behaviour, so this is a purely additive precision guard.
+   * Local name → the package and the export, for each function of a package that may have no lowering. A call of one that
+   * survives into the output is named (`verbatimPyreonCallWarnings`).
    */
   aliasImports: Map<string, { source: string; imported: string }>
   /**

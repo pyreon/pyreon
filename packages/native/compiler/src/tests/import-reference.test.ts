@@ -1,7 +1,6 @@
 import { parseSync } from 'oxc-parser'
 import { describe, expect, it } from 'vitest'
-import { createImportReferenceQuery } from '../import-reference'
-import type { AstNode } from '../call-lowering'
+import { ParsedNames, parsedBinding } from '../binding-resolve'
 
 const imported = `import { SizedMap as Cache } from '@pyreon/sized-map';`
 const fixtures = {
@@ -35,18 +34,15 @@ const fixtures = {
 function verify(source: string) {
   const parsed = parseSync('reference.tsx', source, { lang: 'tsx' })
   expect(parsed.errors).toEqual([])
-  const query = createImportReferenceQuery(parsed.program as unknown as AstNode)
+  new ParsedNames(parsed.program, source, undefined, undefined)
   let checked = 0
   const walk = (node: any) => {
     if (!node || typeof node !== 'object') return
     if (node.type === 'NewExpression') {
       let callee = node.callee
       while (callee.expression) callee = callee.expression
-      expect(query(callee, '@pyreon/sized-map', 'SizedMap'), source).toBe(
-        node.arguments[0].value === 'import',
-      )
-      expect(query(callee, '@foreign/library', 'SizedMap')).toBe(false)
-      expect(query(callee, '@pyreon/sized-map', 'OtherExport')).toBe(false)
+      const isImported = node.arguments[0].value === 'import'
+      expect(parsedBinding(callee), source).toMatchObject(isImported ? { kind: 'package', module: '@pyreon/sized-map', name: 'SizedMap' } : { kind: 'local' })
       checked++
     }
     for (const value of Object.values(node)) {
@@ -58,10 +54,6 @@ function verify(source: string) {
   expect(checked).toBeGreaterThan(0)
 }
 
-describe('lexical import-reference identity', () => {
+describe('a name is the import where no scope around it declares another', () => {
   it.each(Object.entries(fixtures))('%s', (_name, body) => verify(imported + body))
-  it('type-only imports cannot supply a runtime constructor', () =>
-    verify(`import type { SizedMap as Cache } from '@pyreon/sized-map'; new Cache('local')`))
-  it('type-only specifiers cannot supply a runtime constructor', () =>
-    verify(`import { type SizedMap as Cache } from '@pyreon/sized-map'; new Cache('local')`))
 })

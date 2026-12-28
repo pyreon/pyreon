@@ -47,11 +47,9 @@ import {
   pluginItemScopes,
   findUnloweredModule,
   hookClaimsSource,
-  isElementLoweringTag,
   pluginCallReadType,
   pluginExprReduce,
 } from './registry-lookup'
-import { createImportReferenceQuery } from './import-reference'
 import { childStatementLists, rewriteCaughtMessage } from './throw-lowering'
 import { followGuard, recordUnlowered, type GuardRead, type GuardReads } from './guard-reach'
 import { typeJsonParse, typeJsonParseReturns, typedJsonParseTargets, untypedJsonParse, unwrapJsonParse, warnUntypedJsonParse } from './json-parse'
@@ -86,7 +84,7 @@ import {
   type InferenceCtx,
   unwrapOptionalType,
 } from './infer-type'
-import { canonicalizeHookBindings } from './hook-binding'
+import { canonicalizeNames } from './canonical-names'
 import { importedBindings, importedItems } from './module-index'
 import { recordDecodeEvidence, refineDecodeTypes } from './decode-evidence'
 import { warnFunctionsInJson } from './function-in-json'
@@ -129,7 +127,8 @@ import { rootReceiverName } from './expr-lowering'
 import { optionalLiteralCasts, propertyWrittenLocals, typeShapeKey, lowerRouteParams } from './expr-utils'
 import { bodyReturnsValue } from './async-function'
 import { type Binding, BOUND, bindingOf, boundIdentifier, madeIdentifier } from './binding'
-import { ParsedNames, parsedBinding, tagBinding } from './binding-resolve'
+import { elementTag, ParsedNames, parsedBinding, tagBinding } from './binding-resolve'
+import { declaredExport } from './package-exports'
 import { withoutReturnedValues } from './callback-body'
 import { fileFunctionGives, holdsFunction, runDecls, type CleanupScope, type PendingRun } from './returned-cleanup'
 import { cloneIr, recordParsedText, recordSourceLocation, recordSourceOffset } from './source-location'
@@ -232,12 +231,6 @@ interface ParseCtx {
    */
   destructuredParamSeq: number
   aliasFactories: Map<string, { alias: ExprIR; destructureDiagnostic?: string | undefined }>
-  /**
-   * `const RevenueBar = Bar<Row>` — a TypeScript instantiation expression that
-   * only fixes a component's type argument. It compiles to the component
-   * itself, so the alias is a TAG rename: `<RevenueBar>` lowers as `<Bar>`.
-   */
-  typedComponentAliases: Map<string, string>
   /** Module `const X = ['a', 'b'] as const` lists of string literals, for `(typeof X)[number]` (#5017). */
   constStringLists?: ReadonlyMap<string, readonly string[]>
   /**
@@ -524,7 +517,6 @@ function parsePyreonClassic(
     pluginDecls: new WeakMap(),
     destructuredParamSeq: 0,
     aliasFactories: new Map(),
-    typedComponentAliases: new Map(),
     componentDeclRequests: new Map(),
     hookFieldAliases: new Map(),
     hookDestructureCounter: 0,
@@ -542,11 +534,8 @@ function parsePyreonClassic(
     loweredRouters: new Set(),
     stringConsts: new Map(),
   }
-  // Resolve hook BINDINGS before any recognizer reads a callee name: an aliased
-  // framework hook is renamed to its canonical export, and a same-named user
-  // function or foreign import stops being claimed (see hook-binding.ts).
   // TS `enum`s reduce to shapes the recognizers already lower (a string-literal union / `number`, members to their
-  // literals) — see ts-enum-desugar.ts. Before any extractor reads the AST, like the hook bindings below.
+  // literals) — see ts-enum-desugar.ts. Before any extractor reads the AST, like the canonical names below.
   ctx.warnings.push(...desugarTsEnums(ast.program as AnyNode))
   // `window.setTimeout(…)` / `globalThis.setInterval(…)` are the bare timers (global-timers-desugar.ts).
   desugarGlobalTimers(ast.program as AnyNode)
@@ -556,21 +545,18 @@ function parsePyreonClassic(
   ctx.freshCollectionFunctions = collectFreshCollectionFunctions(ast.program as AnyNode)
   ctx.handedOnCollections = collectHandedOnCollections(ast.program as AnyNode, ctx.collectionBindings)
   ctx.arrayBindings = collectArrayBindings(ast.program as AnyNode)
+  // Before any recognizer reads a name: an export of the framework has its own one, and a function of the app has another.
   ctx.warnings.push(
-    ...canonicalizeHookBindings(
-      ast.program as AnyNode,
-      // Core operation spellings remain valid in unimported snippets. An imported
-      // or locally declared function with that spelling still needs its owner's
-      // mapping; otherwise the generic operation would claim unrelated code.
-      new Set(['signal', 'computed', 'effect', ...nativeLoweredHooks()]),
-      (hook, module) =>
-        hook === 'effect'
-          ? module === '@pyreon/reactivity'
-          : hook === 'signal' || hook === 'computed'
-            ? hookClaimsSource(hook, module)
-            : module.startsWith('@pyreon/') || hookClaimsSource(hook, module),
-      unloadedPluginModule,
-    ),
+    ...canonicalizeNames(ast.program, ctx.names, {
+      names: new Set([...CORE_FUNCTIONS, ...nativeLoweredHooks()]),
+      isFrom: (name, module) =>
+        name === 'signal' || name === 'computed'
+          ? hookClaimsSource(name, module)
+          : CORE_FUNCTIONS.has(name)
+            ? module === '@pyreon/reactivity'
+            : module.startsWith('@pyreon/') || hookClaimsSource(name, module),
+      unloadedOwner: unloadedPluginModule,
+    }),
   )
   for (const node of ast.program.body as AnyNode[]) {
     if (node.type === 'ImportDeclaration') {
@@ -632,8 +618,6 @@ function parsePyreonClassic(
   // that fails the native build with a cryptic `Cannot find 'Chart' in
   // scope`, far from the cause. Name the package + the escape-hatch fix.
   warnWebOnlyImports(ast.program.body as AnyNode[], ctx)
-  collectTypedComponentAliases(ast.program.body as AnyNode[], ctx)
-  collectRenamedPyreonComponents(ast.program.body as AnyNode[], ctx)
   // Plugin pre-passes (`CompilerPlugin.scanModule`): a library records the facts its top-level
   // declarations carry (an `@pyreon/http` client and its endpoints) before any hook that reads
   // them is parsed, regardless of where the declaration sits relative to the component.
@@ -735,7 +719,6 @@ function parsePyreonClassic(
     // native runtime, so it must not fall through to the module-decl catch-all and emit an
     // unresolved binding that fails the native build (the same treatment defineTheme gets).
     if (ctx.skipTopLevel.some((skip) => skip(node))) continue
-    if (isTypedAliasNode(node, ctx)) continue
     // Phase 2 follow-up: module-level mutable / immutable bindings.
     // `let nextId = 1`, `const APP_VERSION = '1.0.0'` etc. Closes the
     // TodoMVC `nextId undefined` typecheck blocker by emitting these
@@ -1274,103 +1257,8 @@ function warnDynamicKey(prop: AnyNode, where: string, ctx: ParseCtx): void {
   )
 }
 
-/** The component an instantiation expression names: `Bar<Row>` → `'Bar'`, following an alias of an alias. */
-function instantiatedComponent(init: AnyNode | undefined, ctx: ParseCtx): string | undefined {
-  if (init?.type !== 'TSInstantiationExpression') return undefined
-  const base = init.expression as AnyNode | undefined
-  if (base?.type !== 'Identifier' || typeof base.name !== 'string') return undefined
-
-  return ctx.typedComponentAliases.get(base.name) ?? base.name
-}
-
-function collectTypedComponentAliases(body: AnyNode[], ctx: ParseCtx): void {
-  for (const node of body) {
-    for (const d of topLevelDeclarators(node)) {
-      const name = d.id?.name as string | undefined
-      const target = instantiatedComponent(d.init as AnyNode | undefined, ctx)
-      if (typeof name === 'string' && target !== undefined)
-        ctx.typedComponentAliases.set(name, target)
-    }
-  }
-}
-
-/**
- * `import { Video as Clip } from '@pyreon/primitives'`: `<Clip>` is the `Video` element, and `<When>` is `Show` after
- * `import { Show as When } from '@pyreon/core'` (#5268). Every element lowering and the emitters' dispatch key on the
- * exported name, so the local name was emitted as an unresolved `Clip(…)`. A renamed import is read as its exported
- * name, unless the file binds that name to something else, which is named. Importing the component under both names
- * (`import { Text, Text as T }`) is not a clash: both are the one element.
- */
-function collectRenamedPyreonComponents(body: AnyNode[], ctx: ParseCtx): void {
-  const renamed = new Map<string, { imported: string; from: string }>()
-  const bound = new Set<string>()
-  for (const node of body) {
-    if (node.type !== 'ImportDeclaration') {
-      for (const name of topLevelNames(node)) bound.add(name)
-      continue
-    }
-    for (const spec of (node.specifiers as AnyNode[]) ?? []) {
-      const local = spec?.local?.name as string | undefined
-      if (typeof local !== 'string') continue
-      if (!isOwnNameImport(node, spec)) bound.add(local)
-      const imported = renamedPyreonComponent(node, spec)
-      if (imported !== undefined) renamed.set(local, { imported, from: node.source.value as string })
-    }
-  }
-  for (const [local, { imported, from }] of renamed) {
-    if (bound.has(imported)) {
-      ctx.warnings.push(
-        `\`${imported} as ${local}\` is imported from ${from}, but this file also binds \`${imported}\`, so \`<${local}>\` cannot be lowered as \`<${imported}>\` and is emitted as written, which does not build on iOS or Android. Import it under its own name, or rename the other binding.`,
-      )
-      continue
-    }
-    ctx.typedComponentAliases.set(local, imported)
-  }
-}
-
-/** The packages whose components the emitters lower by their exported name. */
-function isElementPackage(src: unknown): boolean {
-  return typeof src === 'string' && ['@pyreon/primitives', '@pyreon/core'].some((p) => src === p || src.startsWith(`${p}/`))
-}
-
-/** `import { Text } from '@pyreon/primitives'`: the element under its own name. */
-function isOwnNameImport(decl: AnyNode, spec: AnyNode): boolean {
-  return spec.type === 'ImportSpecifier' && isElementPackage(decl.source?.value) && (spec.imported?.name ?? spec.imported?.value) === spec.local?.name
-}
-
-/**
- * The exported name of `spec` when it renames a component (capitalized, not type-only) imported from
- * `@pyreon/primitives` or `@pyreon/core`. A package whose plugin owns its element lowering decides for itself whether an alias is
- * claimed (`ElementLowering.aliasable`).
- */
-function renamedPyreonComponent(decl: AnyNode, spec: AnyNode): string | undefined {
-  if (spec?.type !== 'ImportSpecifier' || !isElementPackage(decl.source?.value)) return undefined
-  if ((decl as { importKind?: string }).importKind === 'type' || (spec as { importKind?: string }).importKind === 'type') return undefined
-  const local = spec.local?.name as string | undefined
-  const imported = (spec.imported?.name ?? spec.imported?.value) as string | undefined
-  if (typeof local !== 'string' || typeof imported !== 'string' || local === imported) return undefined
-
-  return /^[A-Z]/.test(imported) ? imported : undefined
-}
-
-/** The names a top-level statement declares (a function, a class, each variable of a declaration, exported or not). */
-function topLevelNames(node: AnyNode): string[] {
-  const decl = node.type === 'ExportNamedDeclaration' || node.type === 'ExportDefaultDeclaration' ? (node.declaration as AnyNode | undefined) : node
-  if (decl === undefined || decl === null) return []
-  if ((decl.type === 'FunctionDeclaration' || decl.type === 'ClassDeclaration') && typeof decl.id?.name === 'string') return [decl.id.name as string]
-  if (decl.type === 'VariableDeclaration') return ((decl.declarations as AnyNode[]) ?? []).map((d) => d.id?.name).filter((n): n is string => typeof n === 'string')
-
-  return []
-}
-
-function isTypedAliasNode(node: AnyNode, ctx: ParseCtx): boolean {
-  const decls = topLevelDeclarators(node)
-  if (decls.length === 0) return false
-  return decls.every((d) => {
-    const n = d.id?.name as string | undefined
-    return typeof n === 'string' && ctx.typedComponentAliases.has(n)
-  })
-}
+/** The functions of @pyreon/reactivity that the parser and the emitters know themselves. */
+const CORE_FUNCTIONS: ReadonlySet<string> = new Set(['signal', 'computed', 'effect', 'batch', 'untrack'])
 
 /**
  * Loaded plugins declare the supported hook set. Calls outside that set receive
@@ -1762,9 +1650,7 @@ function collectAliasImports(body: AnyNode[]): Map<string, { source: string; imp
         continue
       }
       if (typeof local !== 'string' || typeof imported !== 'string') continue
-      if (isElementLoweringTag(imported)) {
-        map.set(local, { source: pkg, imported })
-      } else if (
+      if (
         (THIRD_PARTY_SCHEMA_LIBRARIES.has(pkg) ||
           (pkg.startsWith('@pyreon/') && !warnedAtImport(imported))) &&
         !typeOnlyImport &&
@@ -2960,7 +2846,6 @@ function collectObjectTypeAliases(body: AnyNode[], ctx: ParseCtx): void {
     // Scratch ctx: deliberately isolated from the main pass (see the doc
     // comment above) and it never parses a JSX tag, so empty sets are correct
     // here rather than sharing the parent's.
-    typedComponentAliases: new Map(),
     componentDeclRequests: new Map(),
     hookFieldAliases: new Map(),
     hookDestructureCounter: 0,
@@ -5039,7 +4924,6 @@ function runModuleScanners(program: AnyNode, source: string, ctx: ParseCtx): voi
         constants.set(spec.local.name as string, { module, name, value: resolve(name) })
     }
   }
-  let importReference: ReturnType<typeof createImportReferenceQuery> | undefined
   let bindings: ModuleScan['importedBindings'] | undefined
   const scan: ModuleScan = {
     program: program as AstNode,
@@ -5047,8 +4931,12 @@ function runModuleScanners(program: AnyNode, source: string, ctx: ParseCtx): voi
       node.type === 'Identifier' ? constants.get(node.name as string) : undefined,
     body: body as readonly AstNode[],
     source,
-    isImportedReference: (node, module, imported) =>
-      (importReference ??= createImportReferenceQuery(program as AstNode))(node, module, imported),
+    isImportedReference: (node, module, imported) => {
+      const binding = parsedBinding(node)
+      const asked = declaredExport(module, imported)
+
+      return binding?.kind === 'package' && binding.module === asked.module && binding.name === asked.name
+    },
     staticString: (node) => staticStringArg(node as AnyNode | null | undefined, ctx),
     fileState: <T>(key: string, init: () => T): T => {
       if (!ctx.pluginState.has(key)) ctx.pluginState.set(key, init())
@@ -10032,14 +9920,13 @@ function parseExprBody(node: AnyNode, ctx: ParseCtx): ExprIR {
 function parseJsxElement(node: AnyNode, ctx: ParseCtx): ExprIR {
   const opening = node.openingElement
   const tagNode = opening.name
-  let tag = 'unknown'
-  if (tagNode.type === 'JSXIdentifier') tag = tagNode.name as string
+  let written = 'unknown'
+  if (tagNode.type === 'JSXIdentifier') written = tagNode.name as string
   else if (tagNode.type === 'JSXMemberExpression') {
-    tag = `${tagNode.object.name}.${tagNode.property.name}`
+    written = `${tagNode.object.name}.${tagNode.property.name}`
   }
-  const written = tag
   const binding = tagBinding(tagNode)
-  tag = ctx.typedComponentAliases.get(tag) ?? tag
+  const tag = elementTag(written, binding)
 
   const attrs: AttrIR[] = []
   for (const attr of opening.attributes as AnyNode[]) {

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { boundElement } from '../binding'
 import { createCompiler } from '../index'
 import * as pluginApi from '../plugin-api'
 import { assertPluginShape } from '../plugin-shape'
@@ -117,9 +118,10 @@ describe('CompilerPlugin.scopes', () => {
       { name: '@acme/a', scopes: [provider(['Theme'])] },
       { name: '@acme/b', scopes: [{ ...provider(['Theme']), module: '@other/ui' }] },
     ])
-    expect(registry.find('Theme', (_t, m) => m === '@other/ui')?.module).toBe('@other/ui')
-    expect(registry.find('Theme', () => false)).toBeUndefined()
-    expect(registry.hasTag('Theme')).toBe(true)
+    const theme = (module: string) => boundElement('Theme', { kind: 'package', module, name: 'Theme', from: module, written: 'Theme' }, [], [])
+    expect(registry.find(theme('@other/ui'))?.module).toBe('@other/ui')
+    expect(registry.find(theme('@acme/ui'))?.module).toBe('@acme/ui')
+    expect(registry.find(theme('@third/ui'))).toBeUndefined()
   })
 
   it.each([

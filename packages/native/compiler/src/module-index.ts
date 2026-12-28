@@ -30,6 +30,8 @@ import { platform } from 'node:os'
 import { isAbsolute, resolve, sep } from 'node:path'
 import { freshDiskReader, isAppImport, isRelative, resolveModule, type ReadModule } from './module-resolve'
 import { scanStateOf, type ImportedBinding } from './module-scan'
+import { FUNCTIONS } from './name-table'
+import { unwrapTypeLayers } from './plugin-ast'
 import { namesBoundBy } from './request-scope'
 import type { ComponentIR, DeclIR, EnumIR, ExtModuleItem, ModuleDeclIR, ParseResult, StructIR } from './types'
 import { parseModule } from './module-language'
@@ -278,8 +280,12 @@ type Found = ResolvedExport | UnresolvedExport
 interface ExportScope {
   readonly path: string
   readonly stmts: readonly Node[]
-  /** `name` as exported by the module `spec` names, relative to this one. */
-  readonly follow: (spec: string, name: string) => Found
+  /** `name` as exported by the module `spec` names, relative to this one or to the one at `from`. */
+  readonly follow: (spec: string, name: string, from?: string) => Found
+  /** Run `find` for the constant `name`, and not again inside it: two constants can name each other. */
+  readonly once: (name: string, find: () => Found | undefined) => Found | undefined
+  /** Whether `found` is a component or a class. Natively a constant can hold a function of the app, and neither of these. */
+  readonly isType: (found: ResolvedExport) => boolean
 }
 
 function findExport(
@@ -298,15 +304,28 @@ function findExport(
   const scope: ExportScope = {
     path,
     stmts,
-    follow: (spec, name) => {
-      const next = resolveModule(path, spec, readModule)
+    follow: (spec, name, from = path) => {
+      const next = resolveModule(from, spec, readModule)
       if (!next) {
-        return isAppImport(path, spec, readModule)
+        return isAppImport(from, spec, readModule)
           ? { reason: `re-exports \`${name}\` from '${spec}', which was not found` }
-          : { reason: `re-exports \`${name}\` from the package '${spec}'`, standsFor: [{ path, module: spec, name }] }
+          : { reason: `re-exports \`${name}\` from the package '${spec}'`, standsFor: [{ path: from, module: spec, name }] }
       }
 
       return findExport(next.path, name, readModule, body, { seen, depth: depth + 1 })
+    },
+    once: (name, find) => {
+      const constant = `${path}#const ${name}`
+      if (seen.has(constant)) return undefined
+      seen.add(constant)
+
+      return find()
+    },
+    isType: (found) => {
+      const declared = declarationOf(found.name, body(found.path) ?? [])
+      const isFunction = FUNCTIONS.has((declared?.type === 'VariableDeclarator' ? (unwrapTypeLayers(declared.init) as Node) : declared)?.type)
+
+      return declared?.type === 'ClassDeclaration' || (isFunction && /^[A-Z]/.test(found.name))
     },
   }
   for (const stmt of stmts) {
@@ -346,7 +365,7 @@ function ownExport(stmt: Node, exportName: string, scope: ExportScope): Found | 
   // `export * as x from './x'`
   if (stmt.type === 'ExportAllDeclaration' && (stmt.exported?.name ?? stmt.exported?.value) === exportName) return namespaceOf(exportName, stmt, scope)
   if (stmt.type !== 'ExportNamedDeclaration') return undefined
-  if (exportName !== 'default' && declaredNames(stmt.declaration).includes(exportName)) return { path: scope.path, name: exportName }
+  if (exportName !== 'default' && declaredNames(stmt.declaration).includes(exportName)) return localBinding(exportName, scope)
   if (isDestructured(stmt, exportName)) return { reason: `declares \`${exportName}\` by destructuring, which is no declaration of its own natively`, declaredAt: { path: scope.path, name: exportName } }
   const sp = ((stmt.specifiers as Node[] | undefined) ?? []).find((x) => (x.exported.name ?? x.exported.value) === exportName)
   if (!sp) return undefined
@@ -371,6 +390,50 @@ function declaredNames(d: Node): string[] {
   return d.id?.type === 'Identifier' ? [d.id.name as string] : []
 }
 
+/** The name or the member that the declarator of `const Card = MyCard` or `const Row = Table<Item>` gives another name. Only a component or a function can be `isTyped`. */
+export function renamedValue(declarator: Node): { readonly named: Node; readonly isTyped: boolean } | undefined {
+  const value = unwrapTypeLayers(declarator.init) as Node
+  const isTyped = value?.type === 'TSInstantiationExpression'
+  const named = isTyped ? unwrapTypeLayers(value.expression) : value
+
+  return named?.type === 'Identifier' || (named?.type === 'MemberExpression' && !named.computed) ? { named, isTyped } : undefined
+}
+
+/** What declares `name` at the top of the module: a function, a class or the declarator of a constant. */
+function declarationOf(name: string, stmts: readonly Node[]): Node | undefined {
+  for (const stmt of stmts) {
+    const d = stmt.declaration ?? stmt
+    if (d.type === 'VariableDeclaration' && d.kind === 'const') {
+      const declarator = (d.declarations as Node[]).find((x) => x.id?.type === 'Identifier' && x.id.name === name)
+      if (declarator !== undefined) return declarator
+    } else if (d.id?.name === name && (FUNCTIONS.has(d.type) || d.type === 'ClassDeclaration')) return d
+  }
+
+  return undefined
+}
+
+/**
+ * What the constant `name` only gives another name (`const Tile = Card`): a component, a class, or an export of a package.
+ * A constant that holds anything else is a declaration of its own.
+ */
+function renamedDeclaration(name: string, scope: ExportScope): Found | undefined {
+  const declarator = declarationOf(name, scope.stmts)
+  const named = declarator?.type === 'VariableDeclarator' ? renamedValue(declarator)?.named : undefined
+  const found = named && scope.once(name, () => namedValue(named, scope))
+  if (found === undefined) return undefined
+
+  return ('reason' in found ? found.standsFor !== undefined : scope.isType(found)) ? found : undefined
+}
+
+/** What the name `named`, or the member of a namespace import (`P.Stack`), leads to. */
+function namedValue(named: Node, scope: ExportScope): Found | undefined {
+  if (named.type === 'Identifier') return localBinding(named.name, scope)
+  const object = named.object.type === 'Identifier' ? localBinding(named.object.name, scope) : undefined
+  const [site] = (object !== undefined && 'reason' in object ? object.standsFor : undefined) ?? []
+
+  return site?.name === '*' ? scope.follow(site.module, named.property.name, site.path) : undefined
+}
+
 /** A top-level name of the module: its own declaration, or an import it re-exports (followed). */
 function localBinding(name: string, scope: ExportScope): Found {
   for (const stmt of scope.stmts) {
@@ -382,7 +445,7 @@ function localBinding(name: string, scope: ExportScope): Found {
     return scope.follow(stmt.source.value, sp.type === 'ImportDefaultSpecifier' ? 'default' : ((sp.imported.name ?? sp.imported.value) as string))
   }
 
-  return { path: scope.path, name }
+  return renamedDeclaration(name, scope) ?? { path: scope.path, name }
 }
 
 /** Whether the native build compiles `path` itself (every `.tsx` source but a test) — so its declarations exist natively. */

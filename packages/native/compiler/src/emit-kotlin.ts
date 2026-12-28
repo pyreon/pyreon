@@ -112,6 +112,8 @@ import {
   tailLifecycleDecls,
   serviceFor,
   isPluginElement,
+  retaggedElement,
+  emitThroughLowering,
   rewritePluginElement,
 } from './registry-lookup'
 import { createPluginScope, type PluginScope } from './plugin-scope'
@@ -128,7 +130,9 @@ import { renderKotlinService, type ServiceDescriptor } from './services'
 import {
   ICON_MAP,
   isCanonicalPrimitive,
-  refuseOwnComponentTag,
+  isElementOf,
+  isOfApp,
+  refuseNameOfBuiltIn,
   FIELD_KEYBOARD_KOTLIN,
   TEXT_SIZE_PT,
   TEXT_WEIGHT_KOTLIN,
@@ -377,6 +381,7 @@ import type {
   StructIR,
   TypeIR,
   ExtModuleItem,
+  JsxElementIR,
 } from './types'
 
 // Mirror of emit-swift.ts's enum-state machinery. See that file's
@@ -517,27 +522,6 @@ let _jsxFnNames: Set<string> = new Set()
 // `styled(Prim)`-wrapped components — a `<X>` use-site is rewritten to `<Prim>`
 // + the captured style injected as a synthetic `style` attr (see emitKotlinJsx).
 // `rocketstyle()({component})…` components — resolved per use-site (see emitKotlinJsx).
-// Alias-tag local name → its import package. The Element/PyreonUI/Container/
-// Row/Col hooks intercept a tag ONLY when it resolves from its expected
-// @pyreon package, so a same-named user component isn't mis-lowered.
-// Alias-tag local name → its source + original imported symbol. Package hooks
-// intercept only an exact pair, so renamed imports work without mis-lowering a
-// same-named user component.
-let _aliasImports: Map<string, { source: string; imported: string }> = new Map()
-
-/**
- * True when `tag` is eligible for an alias hook (Element/PyreonUI/Container/
- * Row/Col → native): it must NOT be shadowed by a same-named user / styled /
- * rocketstyle / attrs component, AND — when its import source is tracked — it
- * must resolve from `expectedPkg`. An untracked name keeps prior behaviour, so
- * this only SUPPRESSES a tag imported from another package.
- */
-function canAliasIntercept(tag: string, expectedPkg: string, expectedImport = tag): boolean {
-  if (_componentNames.has(tag) || isPluginElement(tag, _pluginScope)) return false
-  const src = _aliasImports.get(tag)
-  return src === undefined || (src.source === expectedPkg && src.imported === expectedImport)
-}
-
 /** Component name → declared props, for `<Comp {...src} />` spread expansion.
  * Mirror of emit-swift's `_componentPropsMap`. */
 let _componentPropsMapKotlin: Map<string, { name: string; type: TypeIR }[]> = new Map()
@@ -549,8 +533,8 @@ let _importedComponentNames: Set<string> = new Set()
 let _exportedNames: ReadonlySet<string> = new Set()
 
 /** A component of this app the call site can type: declared in this file, or in the sibling it is imported from. */
-function isAppComponentKotlin(tag: string): boolean {
-  return _componentNames.has(tag) || _importedComponentNames.has(tag)
+function isAppComponentKotlin(e: JsxElementIR): boolean {
+  return (_componentNames.has(e.tag) || _importedComponentNames.has(e.tag)) && isOfApp(e)
 }
 
 /**
@@ -1468,7 +1452,6 @@ export function emitKotlin(
   // the map is accepted for signature symmetry but unused here.
   _fonts: Record<string, string> = {},
   helperFns: Extract<DeclIR, { kind: 'function' }>[] = [],
-  aliasImports: Map<string, { source: string; imported: string }> = new Map(),
   crossFile: CrossFileFacts | undefined = undefined,
 ): { code: string; warnings: string[] } {
   resetKotlinEmitState()
@@ -1499,7 +1482,6 @@ export function emitKotlin(
   // tested, which is why no wrong emit has been observed — but relying on
   // that is relying on an accident.
   _serviceBindingsKotlin = new Map()
-  _aliasImports = aliasImports
   // Kotlin exceptions are unchecked, so no signature changes — the set only names the calls that can fail where
   // nothing catches them (the warning the Swift twin also gives). See throw-lowering.ts.
   _kotlinThrowingFns = computeThrowingFunctions(
@@ -1721,7 +1703,6 @@ export function emitKotlin(
   _scrollFrames = []
   _viewHelpersKotlin = new Map()
   _jsxFnNames = new Set()
-  _aliasImports = new Map()
   _componentParamsInfoKotlin = new Map()
   _componentPropClassesKotlin = new Map()
   _layoutComponentNames = new Set()
@@ -7108,7 +7089,7 @@ const kotlinWebViewFacade: WebViewFacade = {
  * registry-claimed `emit` lowering (a plugin reads attributes by name exactly
  * as the dedicated emitters do, so a spread or a JSX-valued attribute is
  * dropped by it just the same). A `retag` lowering skips them: the element it
- * returns re-enters dispatch and is checked there.
+ * returns is checked as the one that is emitted.
  */
 function warnUnreadKotlinAttrs(e: Extract<ExprIR, { kind: 'jsx-element' }>): void {
   const tag = e.tag
@@ -7119,14 +7100,14 @@ function warnUnreadKotlinAttrs(e: Extract<ExprIR, { kind: 'jsx-element' }>): voi
   // fixed layout args, not a runtime prop-bag, so the spread's props
   // would be SILENTLY DROPPED. Warn loudly. One guard here covers every
   // dedicated emitter AND the emitKotlinGeneric fallthrough.
-  if (!isAppComponentKotlin(tag) && e.attrs.some((a) => a.kind === 'spread')) {
+  if (!isAppComponentKotlin(e) && e.attrs.some((a) => a.kind === 'spread')) {
     _emitWarnings.push(
       `<${tag} {...}> spread is not lowered to native — its props are DROPPED (a runtime prop-bag can't apply to a static Compose composable). Pass props explicitly, e.g. <${tag} gap="md" padding={4}>.`,
     )
   }
 
   // A JSX-valued attribute no emitter reads would vanish silently — name it.
-  if (!isUserComponentTagKotlin(tag)) {
+  if (!isUserComponentKotlin(e)) {
     for (const a of e.attrs) {
       const w = unconsumedSlotWarning(tag, a)
       if (w !== undefined) pushEmitWarning(w)
@@ -7142,9 +7123,11 @@ function warnUnreadKotlinAttrs(e: Extract<ExprIR, { kind: 'jsx-element' }>): voi
 const _kotlinLayout = new LayoutScopeTracker()
 
 function emitKotlinJsx(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: number): string {
-  refuseOwnComponentTag(e.tag, isAppComponentKotlin, 'kotlin')
-
-  return _kotlinLayout.element(e.tag, () => emitKotlinJsxElement(e, indent))
+  try {
+    return _kotlinLayout.element(e.tag, () => emitKotlinJsxElement(e, indent))
+  } catch (cause) {
+    throw thrownIn(e, cause)
+  }
 }
 
 function emitKotlinJsxElement(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: number): string {
@@ -7152,25 +7135,27 @@ function emitKotlinJsxElement(e: Extract<ExprIR, { kind: 'jsx-element' }>, inden
 
   // Library elements claimed by a registered element lowering — see the Swift
   // dispatcher; the registry and import guard are shared.
-  const lowering = findElementLowering(
-    tag,
-    (t, mod, imported) => canAliasIntercept(t, mod, imported),
-    _aliasImports.get(tag)?.imported,
-  )
-  if (lowering !== undefined) {
-    const retagged = lowering.retag?.(e, { warn: pushEmitWarning })
-    // The retagged element TAKES the place of `e` — same depth, same parent.
-    if (retagged !== undefined) return emitKotlinJsxElement(retagged, indent)
+  const lowering = findElementLowering(e)
+  if (lowering === undefined) refuseNameOfBuiltIn(e, isAppComponentKotlin(e), 'kotlin')
+  else {
+    const retagged = retaggedElement(lowering, e, _pluginScope, { warn: pushEmitWarning })
+    // It takes the place of `e`, at the same depth and in the same parent, and nothing claims it any more.
+    if (retagged !== undefined) return emitKotlinUnclaimedElement(retagged, indent)
     const emitLowered = lowering.emit?.kotlin
     if (emitLowered !== undefined) {
       warnUnreadKotlinAttrs(e)
-      return emitLowered(e, kotlinEmitContext(indent))
+      return emitThroughLowering(lowering, e, () => emitLowered(e, kotlinEmitContext(indent)))
     }
   }
 
   const rewritten = rewritePluginElement(e, _pluginScope, () => kotlinEmitContext(indent))
   if (rewritten !== undefined) return emitKotlinJsxElement(rewritten, indent)
 
+  return emitKotlinUnclaimedElement(e, indent)
+}
+
+/** An element that no plugin claims: the built-in one of its tag, or else a component. */
+function emitKotlinUnclaimedElement(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: number): string {
   warnUnreadKotlinAttrs(e)
 
   // The element as Compose's scrollable rule sees it (a scroller, a size bound, a component that renders scrollers),
@@ -7200,7 +7185,7 @@ function emitKotlinJsxTag(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: n
   // `<ColorModeProvider mode>` (@pyreon/core) pins the framework-wide colour
   // mode; natively a compile-time scope the plugins' own elements read
   // (`EmitContext.colorScope`). Children render as they are.
-  if (tag === 'ColorModeProvider' && canAliasIntercept(tag, '@pyreon/core')) {
+  if (isElementOf(e, 'ColorModeProvider', '@pyreon/core')) {
     const prevScope = _colorScope
     _colorScope = enterColorScope(e, prevScope)
     try {
@@ -7220,7 +7205,7 @@ function emitKotlinJsxTag(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: n
     }
   }
   // A scope-only provider element (a library's own, e.g. a chart theme provider): transparent wrapper, children under the scope.
-  const scopeProvider = findScopeProvider(tag, canAliasIntercept, _aliasImports.get(tag)?.imported)
+  const scopeProvider = findScopeProvider(e)
   if (scopeProvider?.transparent === true) {
     const prev = _colorScope
     _colorScope =
@@ -8045,7 +8030,7 @@ function enterColorScope(
   e: Extract<ExprIR, { kind: 'jsx-element' }>,
   outer: object | null,
 ): object | null {
-  const provider = findScopeProvider(e.tag, canAliasIntercept, _aliasImports.get(e.tag)?.imported)
+  const provider = findScopeProvider(e)
   if (provider === undefined) return outer
   return provider.enter(e, { warn: pushEmitWarning, outer: outer ?? undefined }) ?? null
 }
@@ -8099,8 +8084,8 @@ function kotlinClosureSmartCasts(subject: ExprIR): boolean {
 }
 
 /** A tag the user (or a styled/rocketstyle/attrs factory) defined — its view-typed props lower as slot parameters. */
-function isUserComponentTagKotlin(tag: string): boolean {
-  return isAppComponentKotlin(tag) || isPluginElement(tag, _pluginScope)
+function isUserComponentKotlin(e: JsxElementIR): boolean {
+  return isAppComponentKotlin(e) || (isOfApp(e) && isPluginElement(e.tag, _pluginScope))
 }
 
 function emitKotlinShow(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: number): string {
@@ -9796,7 +9781,7 @@ function scrollUnwrapsToLazyList(e: Extract<ExprIR, { kind: 'jsx-element' }>): b
 }
 
 function scrollRole(e: Extract<ExprIR, { kind: 'jsx-element' }>, renderers: ReadonlyMap<string, ExposedScrollers>): ScrollRole {
-  if (isAppComponentKotlin(e.tag)) {
+  if (isAppComponentKotlin(e)) {
     const exposed = renderers.get(e.tag)
     return exposed === undefined ? NO_SCROLL_ROLE : { kind: 'renders', exposed }
   }
@@ -9868,8 +9853,9 @@ function renderedScrollHazards(exposed: ExposedScrollers, what: string): void {
  * puts around that slot — so `<For>{() => <Clamp><For/></Clamp>}</For>`, with `Clamp` capping its children's height,
  * is judged bounded, and a list passed into a component's own kept `<Scroll>` is named.
  */
-function withSlotScrollFrames<T>(tag: string, slot: string, run: () => T): T {
-  if (isUnseenComponent(tag)) return withUnseenComponentFrames(run)
+function withSlotScrollFrames<T>(e: JsxElementIR, slot: string, run: () => T): T {
+  const { tag } = e
+  if (isUnseenComponent(e)) return withUnseenComponentFrames(run)
   const frames = _slotScrollFrames.get(tag)?.get(slot)
   if (frames === undefined || frames.size === 0) return run()
   const via = `<${tag}> puts around its ${slot === 'children' ? 'children' : `\`${slot}\``}`
@@ -9882,8 +9868,10 @@ function withSlotScrollFrames<T>(tag: string, slot: string, run: () => T): T {
  * (a component a compiled sibling declares is an app component: its IR reaches this file through the module index).
  * Its frames around the content it is given are unknown, so that content is judged as before #4970: not at all.
  */
-function isUnseenComponent(tag: string): boolean {
-  return /^[A-Z]/.test(tag) && !isAppComponentKotlin(tag) && !isCanonicalPrimitive(tag) && !TRANSPARENT_BUILTIN_TAGS.has(tag)
+function isUnseenComponent(e: JsxElementIR): boolean {
+  const { tag } = e
+
+  return /^[A-Z]/.test(tag) && !isAppComponentKotlin(e) && !isCanonicalPrimitive(tag) && !TRANSPARENT_BUILTIN_TAGS.has(tag)
 }
 
 /**
@@ -10106,12 +10094,12 @@ function walkScrollFrames(node: unknown, frames: SlotFrames, w: ScrollWalk): voi
   let inside = frames
   if (n.kind === 'jsx-element') {
     inside = elementScrollFrames(n, frames, w)
-    if (isAppComponentKotlin(n.tag)) {
+    if (isAppComponentKotlin(n)) {
       walkComponentSlots(n, inside, w)
       return
     }
     // The content of a component this file cannot see sits in frames it cannot see either (`isUnseenComponent`).
-    if (isUnseenComponent(n.tag)) inside = framesWith(inside, ['vertical', 'horizontal'], 'unknown')
+    if (isUnseenComponent(n)) inside = framesWith(inside, ['vertical', 'horizontal'], 'unknown')
   } else if (n.kind === 'call' && n.callee.kind === 'identifier') walkScrollCall(n.callee.name, inside, w)
   for (const v of Object.values(node)) walkScrollFrames(v, inside, w)
 }
@@ -10278,7 +10266,7 @@ function lazyListInUnseenContent(children: readonly ChildIR[], unseen: string | 
       if ((e.tag === 'For' || unwraps) && unseen !== undefined) return unseen
       continue
     }
-    const found = lazyListInUnseenContent(e.children, unseen ?? (isUnseenComponent(e.tag) ? e.tag : undefined))
+    const found = lazyListInUnseenContent(e.children, unseen ?? (isUnseenComponent(e) ? e.tag : undefined))
     if (found !== undefined) return found
   }
 
@@ -11731,15 +11719,15 @@ function warnCanonicalPrimitiveFellThrough(tag: string): void {
 }
 
 function emitKotlinGeneric(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: number): string {
-  if (isCanonicalPrimitive(e.tag) && !_componentNames.has(e.tag)) {
+  if (isCanonicalPrimitive(e.tag) && !isAppComponentKotlin(e)) {
     warnCanonicalPrimitiveFellThrough(e.tag)
   }
-  if (isIntrinsicElementTag(e.tag) && !_componentNames.has(e.tag)) {
+  if (isIntrinsicElementTag(e.tag) && !isAppComponentKotlin(e)) {
     const note = intrinsicElementWarning(e.tag, intrinsicElementAdvice())
     if (!_emitWarnings.includes(note)) _emitWarnings.push(note)
   }
   const pad = ' '.repeat(indent + 2)
-  const isUserComponent = isAppComponentKotlin(e.tag)
+  const isUserComponent = isAppComponentKotlin(e)
   // Phase 2 follow-up: include event handlers as constructor args for
   // user-defined Composables. Mirror of emit-swift.ts:emitSwiftGeneric.
   // Explicit attrs win over a spread's props (React override rule).
@@ -11763,7 +11751,7 @@ function emitKotlinGeneric(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: 
       isSlot(a.name, a.value)
     ) {
       // Emitted here, inside the frames the component puts around that slot (#4970).
-      const arg = withSlotScrollFrames(e.tag, a.name, () =>
+      const arg = withSlotScrollFrames(e, a.name, () =>
         emitKotlinSlotArg(a.value, slotFor(a.name), `<${e.tag} ${a.name}={…}>`, indent),
       )
       argParts.push(`${kotlinIdent(safeIdent(a.name))} = ${arg}`)
@@ -11815,13 +11803,13 @@ function emitKotlinGeneric(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: 
       activeSlotRefKotlin(lone) !== undefined ||
       isViewHelperRefKotlin(lone))
   if (loneIsCallback && (calleeSlots === undefined || childrenSlot !== undefined)) {
-    const arg = withSlotScrollFrames(e.tag, 'children', () =>
+    const arg = withSlotScrollFrames(e, 'children', () =>
       emitKotlinSlotArg(lone!, childrenSlot, `<${e.tag}>{…}</${e.tag}>`, indent),
     )
     argParts.push(`children = ${arg}`)
     children = []
   } else if (childrenSlot !== undefined && childrenSlot.bare && children.length > 0) {
-    const inner = withSlotScrollFrames(e.tag, 'children', () =>
+    const inner = withSlotScrollFrames(e, 'children', () =>
       children.map((c) => pad + emitKotlinChild(c, indent + 2)).join('\n'),
     )
     argParts.push(`children = {\n${inner}\n${' '.repeat(indent)}}`)
@@ -11839,7 +11827,7 @@ function emitKotlinGeneric(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: 
   }
   // Trailing content of a component this file cannot see is judged as before #4970 (`isUnseenComponent`).
   const emitContent = (): string => children.map((c) => pad + emitKotlinChild(c, indent + 2)).join('\n')
-  const contentLines = isUnseenComponent(e.tag) ? withUnseenComponentFrames(emitContent) : emitContent()
+  const contentLines = isUnseenComponent(e) ? withUnseenComponentFrames(emitContent) : emitContent()
   if (attrPairs) {
     return `${tag}(${attrPairs}) {\n${contentLines}\n${' '.repeat(indent)}}`
   }
@@ -12232,7 +12220,6 @@ function resetKotlinEmitState(): void {
   _kotlinExprInferCtx = buildInferenceCtx([])
   _componentNames = new Set()
   _jsxFnNames = new Set()
-  _aliasImports = new Map()
   _componentPropsMapKotlin = new Map()
   _componentSlotsMapKotlin = new Map()
   _importedComponentNames = new Set()

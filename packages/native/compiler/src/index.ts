@@ -22,7 +22,7 @@ export type {
 export type { CompilerRegistries } from './active-registries'
 export { createElementRegistry } from './element-lowering'
 export type {
-  ElementClaimGuard,
+  ElementClaims,
   ElementLowering,
   ElementRegistry,
   RegisteredElementLowering,
@@ -79,6 +79,7 @@ export type { PluginSources, ServiceTypeFinding } from './plugin-verify'
 export { renderKotlinService } from './services'
 export { parsePyreon } from './parse'
 export { createModuleIndex } from './module-index'
+export { packagesBehind } from './package-exports'
 export type { ModuleIndex, ModuleIndexOptions } from './module-index'
 export type { ParseOptions } from './parse'
 export type { RuntimeStruct, ServiceDescriptor, ServiceParam } from './services'

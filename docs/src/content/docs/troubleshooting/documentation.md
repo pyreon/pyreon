@@ -179,6 +179,12 @@ A spec's `title`, `summary`, `description`, `enum`, parameter names, `pattern` a
 
 ---
 
+### An element rewritten to a built-in one, and then looked up by its name again
+
+(PMTC element dispatch). A retag's result went back to the start of the dispatcher, where a plugin or a component of the app could claim it by its tag: `<Element>` beside the app's own `const Stack = attrs({ component: Element })` became that component, and `<Stack>` itself went round without end. The compile then ends with "Maximum call stack size exceeded", or, because the dispatcher calls itself in tail position and JavaScriptCore turns that into a loop, never. A step that replaces a node by something the compiler knows hands it to the step behind the lookup (`emitSwiftUnclaimedElement`), and a lookup that follows names of the app remembers which ones it has passed.
+
+---
+
 ### An `island()` call read as text
 
 The server writes an island's name into the page and the browser looks its loader up under that name, so the name in the call and the name in the registry have to come from ONE reading of the call. A regular expression missed what a formatter or TypeScript adds (a comma behind the last argument, a type argument, `as const`, a comment with `name:`), and a plain `.ts` file was read for the registry only. Such an island either stops with "island() has no name" or stays on the page without ever becoming interactive. Read the call from the syntax tree, once, for both users, and give each file the path that Vite uses as its id (links followed, forward slashes), because the name contains it. Examples in strings, comments and regular expressions must stay inert. Reference: `packages/tools/vite-plugin/src/island-calls.ts`; `island-calls.test.ts` builds every form with Vite and compares the names in the running app.
