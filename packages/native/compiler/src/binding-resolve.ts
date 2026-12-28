@@ -119,9 +119,11 @@ class FileNames {
       const from = writtenModule(this.text, declaration.id.start, declaration.module)
       this.meanings.set(declaration, { ...this.imported(declaration.module, declaration.name), from } as Meaning)
     } else {
-      // Two constants can name each other: while the one is followed, it is itself.
-      this.meanings.set(declaration, this.own(declaration))
-      this.meanings.set(declaration, this.renamed(declaration) ?? this.own(declaration))
+      // A constant can lead back to itself (`const a = a.b()`, two that name each other). While it is followed, it is a value.
+      this.meanings.set(declaration, ofApp(this.home ?? this.path, declaration.id.name, 'value', this.siblings))
+      const own = this.own(declaration)
+      this.meanings.set(declaration, own)
+      this.meanings.set(declaration, this.renamed(declaration) ?? own)
     }
 
     return this.meanings.get(declaration)!

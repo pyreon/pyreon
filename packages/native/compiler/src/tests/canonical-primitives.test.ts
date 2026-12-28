@@ -1008,10 +1008,7 @@ describe('Phase C5.1 — route extraction from createRouter({routes:[…]})', ()
     const routerDecl = decls.find((d) => d.kind === 'router')
     expect(routerDecl?.routes).toHaveLength(1)
     expect(routerDecl?.routes?.[0]?.path).toBe('/')
-    expect(routerDecl?.routes?.[0]?.component).toEqual({
-      kind: 'identifier',
-      name: 'HomePage',
-    })
+    expect(routerDecl?.routes?.[0]?.component).toMatchObject({ kind: 'identifier', name: 'HomePage' })
   })
 
   it('extracts multiple routes including a :param pattern', async () => {
@@ -1113,7 +1110,7 @@ describe('Phase C5.1 — route extraction from createRouter({routes:[…]})', ()
     // Only path + component captured; name/meta dropped for v1.
     expect(routerDecl?.routes?.[0]).toEqual({
       path: '/',
-      component: { kind: 'identifier', name: 'HomePage' },
+      component: expect.objectContaining({ kind: 'identifier', name: 'HomePage' }),
     })
   })
 

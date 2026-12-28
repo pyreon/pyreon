@@ -174,6 +174,20 @@ export function App() { return <Column><Rows /><Tile title="a" /><Other title="b
     expect(of('Other')).toMatchObject({ kind: 'app', file: join(dir, 'App.tsx'), name: 'Other', is: 'value' })
   })
 
+  it.each([
+    ['a constant of itself', { 'App.tsx': `const own: any = own` }],
+    ['a constant of what it holds', { 'App.tsx': `const own: any = own.get('a')` }],
+    ['two constants of each other', { 'App.tsx': `const own: any = other\nconst other: any = own` }],
+    ['two calls of each other', { 'App.tsx': `const own: any = other.a()\nconst other: any = own.b()` }],
+    ['a member of the file itself', { 'App.tsx': `import * as me from './App'\nexport const own: any = me.own` }],
+    ['constants of two files', { 'App.tsx': `import { own as other } from './b'\nexport const own: any = other`, 'b.tsx': `import { own as other } from './App'\nexport const own: any = other` }],
+    ['two files that pass it on', { 'App.tsx': `import { own } from './a'`, 'a.tsx': `export { own } from './b'`, 'b.tsx': `export { own } from './a'` }],
+    ['two files that pass everything on', { 'App.tsx': `import { own } from './a'`, 'a.tsx': `export * from './b'`, 'b.tsx': `export * from './a'` }],
+  ])('names that lead back to themselves come to an end: %s', (_what, files) => {
+    const { of } = bindings({ ...files, 'App.tsx': `${UI}${files['App.tsx']}\nexport function App() { return <Text>{String(own)}</Text> }` })
+    expect(of('own')).toMatchObject({ kind: 'app' })
+  })
+
   it('a name of the file hides an import, and an inner one hides both', () => {
     const nodes = namedNodes(`${UI}import { price } from '@acme/format'\nconst sizes = [1, 2]\nexport function App() { return <Text>{sizes.map((price) => price + 1).join(',')}{price(2)}</Text> }`, 'swift')
     expect(nodes.filter((n) => n.kind === 'identifier' && n.name === 'price').map((n) => bindingOf(n)?.kind)).toEqual(['local', 'package'])
