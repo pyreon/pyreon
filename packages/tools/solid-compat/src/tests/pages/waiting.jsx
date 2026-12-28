@@ -41,11 +41,18 @@ const OnlyMemo = () => {
   return <u>{name()}</u>
 }
 const First = () => { const [data] = createResource(first, () => ask('first')); return <s>{data()}</s> }
+/** The memo belongs to the component around the boundary, and what shows it stands inside. */
+const Around = () => {
+  const [data] = createResource(() => ask('around'))
+  const name = createMemo(() => data())
+  return <Suspense fallback="inner waits"><q>{name()}</q></Suspense>
+}
 export default function App() {
   return <main>
     <Suspense fallback="waits"><Show when={on()} fallback="off"><Main /></Show></Suspense>
     <Suspense fallback="memo waits"><OnlyMemo /></Suspense>
     <Suspense fallback="first waits"><First /></Suspense>
+    <Suspense fallback="around waits"><Around /></Suspense>
   </main>
 }
 export const steps = [
