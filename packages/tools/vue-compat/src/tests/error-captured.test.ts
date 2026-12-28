@@ -5,8 +5,9 @@
  * the mount), and one inside a `computed` is logged there.
  */
 import type { ComponentFn, VNodeChild } from '@pyreon/core'
-import { ErrorBoundary, nativeCompat, registerErrorHandler } from '@pyreon/core'
-import { _markFlowControl } from '@pyreon/reactivity/internal'
+import { ErrorBoundary, h as pyreonH, nativeCompat, registerErrorHandler } from '@pyreon/core'
+import { signal } from '@pyreon/reactivity'
+import { _b, _markFlowControl } from '@pyreon/reactivity/internal'
 import { hydrateRoot } from '@pyreon/runtime-dom'
 import { renderToString } from '@pyreon/runtime-server'
 import { spyOnErrors } from '@pyreon/test-utils/reported-errors'
@@ -301,6 +302,19 @@ describe('onErrorCaptured()', () => {
     n.value = 1
     await settle()
     expect(page()).toBe('<u>fallback</u>')
+  })
+
+  it('is asked for an update in a component of Pyreon, on a page without an <ErrorBoundary>', async () => {
+    // As on a page just loaded: no boundary of an earlier test has asked for it.
+    _b.x = null
+    const bad = signal(false)
+    show(guard(nativeCompat(() => pyreonH('b', null, () => (bad() ? fail('update') : 'fine')))))
+    await settle()
+    expect(page()).toBe('<p><b>fine</b></p>')
+    bad.set(true)
+    await settle()
+    expect(calls).toEqual(['page: update in render function'])
+    expect(logged).toEqual([])
   })
 
   it('never gets a redirect', async () => {
