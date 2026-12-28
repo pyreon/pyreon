@@ -11,6 +11,7 @@
  */
 
 import { encodeCookies, encodeForm, encodeMultipart } from './body'
+import { jsonEncoders } from './body-key'
 import { compose } from './chain'
 import {
   defineEndpoint,
@@ -435,9 +436,9 @@ function fromResolved(resolved: ResolvedConfig): HttpClient {
         resolved.keyScope !== undefined && endpointOptions?.keyScope === undefined
           ? { ...endpointOptions, keyScope: resolved.keyScope }
           : endpointOptions,
-        resolved.stringifyJson,
       ),
   }
+  if (resolved.stringifyJson) jsonEncoders.set(client, resolved.stringifyJson)
 
   return client
 }

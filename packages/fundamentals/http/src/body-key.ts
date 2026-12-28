@@ -21,6 +21,9 @@ export interface KeyedBody {
   body?: BodyInit | null | undefined
 }
 
+/** The JSON encoder of each client that has its own: a key is made of the text that the client sends. */
+export const jsonEncoders = /* @__PURE__ */ new WeakMap<object, (value: unknown) => string>()
+
 /**
  * 128 bits of `text` as 32 hex digits (cyrb128, over UTF-16 units). It tells
  * bodies apart; it is not a cryptographic hash and does not hide a short text.

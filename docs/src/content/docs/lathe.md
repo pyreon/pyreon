@@ -1166,8 +1166,9 @@ const things = useListThings(() => ({ meta: { tenant: tenant() }, headers: { 'x-
 const all = useListThings() // no request options
 ```
 
-When headers or the caller change the result (a tenant, a locale), extend the
-cache key with `key`, which receives the endpoint's key. Start from `base`, so
+The key of a query holds its `params`, its `query` and a digest of its body.
+When headers, a cookie, a file or the caller change the result (a tenant, a
+locale), extend it with `key`, which receives the endpoint's key. Start from `base`, so
 invalidating the endpoint still matches:
 
 ```ts

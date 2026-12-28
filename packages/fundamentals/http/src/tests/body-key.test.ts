@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider, hashKey, useQuery } from '@pyreon/que
 import { signal } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
 import { bodyDigest, digestText } from '../body-key'
-import { createHttp } from '../index'
+import { createHttp, defineEndpoint } from '../index'
 import { losslessJson } from '../json'
 import { toHttpResponse } from '../transport'
 import vectors from './body-key-vectors.json'
@@ -147,6 +147,8 @@ describe('the body in the key', () => {
     expect(lossless.key({ json: { id } })).not.toEqual(lossless.key({ json: { id: id + 1n } }))
     // The codec writes both as the number 5.
     expect(lossless.key({ json: { id: 5n } })).toEqual(plain.key({ json: { id: 5 } }))
+    const alone = defineEndpoint(createHttp({ json: losslessJson }).extend({ baseUrl: '/v2' }), 'POST /search')
+    expect(alone.key({ json: { id: 5n } })).toEqual(plain.key({ json: { id: 5 } }))
 
     const sets = { parse: JSON.parse, stringify: (v: unknown) => JSON.stringify(v, (_, x: unknown) => (x instanceof Set ? [...x] : x)) }
     const custom = echo({ json: sets }).api.endpoint('POST /search')

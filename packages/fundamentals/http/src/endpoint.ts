@@ -23,7 +23,7 @@
  */
 
 import type { FormFieldEncoding, FormFields, FormScalar, MultipartFields } from './body'
-import { bodyDigest } from './body-key'
+import { bodyDigest, jsonEncoders } from './body-key'
 import type { HttpClient } from './client'
 import type { HttpError } from './errors'
 import type {
@@ -509,14 +509,12 @@ export function defineEndpoint<
   client: HttpClient,
   spec: S,
   options: EndpointConfig<V, K, E> = {},
-  /** The client's JSON encoder, which `client.endpoint()` passes: the key is made of the text that is sent. */
-  stringifyJson?: ((value: unknown) => string) | undefined,
 ): Endpoint<S, BodyOf<K, V>, I, E> {
   const { method, path } = splitSpec(spec)
   const prefix: EndpointKey =
     options.keyScope === undefined ? [method, path] : [options.keyScope, method, path]
 
-  const digestOf = (args?: RawArgs) => args && bodyDigest(args, options.formEncoding, stringifyJson)
+  const digestOf = (args?: RawArgs) => args && bodyDigest(args, options.formEncoding, jsonEncoders.get(client))
 
   const buildKey = (args: RawArgs | undefined, body = digestOf(args)): EndpointKey => {
     const params = args?.params
