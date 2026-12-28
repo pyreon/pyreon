@@ -25,4 +25,4 @@ export function jsxDEV(
 
 export { Fragment, jsx, jsxs } from './jsx-runtime'
 export { _seen } from './unseen'
-export type { JSX } from './jsx-types'
+export type { TagJSX as JSX } from './jsx-types'

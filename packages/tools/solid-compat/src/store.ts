@@ -2,6 +2,7 @@
 import { batch, runUntracked, type Signal, signal } from '@pyreon/reactivity'
 import { _hasSubscribers, _isPlainRecord, _isUnsafeKey, _t } from '@pyreon/reactivity/internal'
 import { runOwned } from './owner'
+import { $PROXY } from './props'
 import { $TRACK } from './rows'
 import { _STORE_SIGNAL_CACHE } from './store-signal-cache'
 import { noteRead } from './reads'
@@ -77,6 +78,7 @@ const reader: ProxyHandler<Data> = {
 
       return receiver
     }
+    if (key === $PROXY) return receiver
     // @internal: for tests
     if (key === _STORE_SIGNAL_CACHE) return objects.get(data)?.values
     const value: unknown = Reflect.get(data, key, receiver)
@@ -87,6 +89,7 @@ const reader: ProxyHandler<Data> = {
     return isWrapped(value) ? proxyOf(value) : value
   },
   has(data, key) {
+    if (key === $PROXY) return true
     follow(data, 'presence', key)
 
     return key in data

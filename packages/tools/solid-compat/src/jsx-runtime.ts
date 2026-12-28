@@ -18,7 +18,7 @@ import { Awaits, isHeld, runHeld } from './resource'
 import { inBody, noteJsx } from './unseen'
 
 export { Fragment }
-export type { JSX } from './jsx-types'
+export type { TagJSX as JSX } from './jsx-types'
 
 type Content = VNodeChild | VNodeChild[]
 export type Given = Props & { children?: Content }
@@ -116,30 +116,29 @@ function elementProps(tag: string | symbol, props: Props): Props {
 
 // ─── Spreads ─────────────────────────────────────────────────────────────────
 
-/** The attributes in the order they are written: objects for the named ones, and a function for each spread. */
-function sourcesOf(props: Props): (Props | (() => object))[] {
-  const sources: (Props | (() => object))[] = []
-  let named: Props | undefined
+/** Attributes, or a function that gives them. */
+type Source = Props | (() => Props)
+
+/** The attributes in the order they are written: objects for the named ones and for `{...props}`, a function for `{...props()}`. */
+function sourcesOf(props: Props): Source[] {
+  const sources: { spread?: Source; named: Props }[] = []
   for (const name of Object.keys(props)) {
     const value = props[name]
-    if (name.startsWith('_spread')) {
-      sources.push(value as () => object)
-      named = undefined
-    } else {
-      if (!named) sources.push((named = {}))
-      named[name] = value
-    }
+    const last = sources.at(-1)
+    if (name.startsWith('_spread')) sources.push({ spread: value as Source, named: {} })
+    else if (last && !('spread' in last)) last.named[name] = value
+    else sources.push({ named: { [name]: value } })
   }
 
-  return sources
+  return sources.map((source) => ('spread' in source ? (source.spread as Source) : makeReactiveProps(source.named)))
 }
 
-const liveSource = (source: Props | (() => object)): object => (typeof source === 'function' ? source : makeReactiveProps(source))
+const propsOf = (source: Source): Props => (typeof source === 'function' ? source() : source) ?? {}
 
 /** The children in the last source that has some. */
-function childrenIn(sources: (Props | (() => object))[]): VNodeChild {
+function childrenIn(sources: Source[]): VNodeChild {
   for (const source of sources.toReversed()) {
-    const { children } = ((typeof source === 'function' ? source() : source) ?? {}) as Given
+    const { children } = propsOf(source) as Given
     if (children !== undefined) return children as VNodeChild
   }
 
@@ -151,7 +150,7 @@ function spreadElement(tag: string, props: Props, children: VNodeChild[]): VNode
   const sources = sourcesOf(props)
   let hasChildren = false
   const all = (): Props => {
-    const now = merge(sources.map((source) => (typeof source === 'function' ? source() : source))) as Props
+    const now = merge(sources.map(propsOf)) as Props
     hasChildren ||= 'children' in now
     delete now.children
 
@@ -193,7 +192,7 @@ export function element(type: string | ComponentFn | symbol, { children, ...rest
     if (type === Suspense && isHeld()) return h(Suspense, { ...props, children: h(Awaits, { children }) } as never)
     if (children !== undefined) props.children = children
     if (key != null) props.key = key
-    const made = h(toCompatComponent(type), isSpread ? (mergeProps(...sourcesOf(props).map(liveSource)) as Props) : props)
+    const made = h(toCompatComponent(type), isSpread ? (mergeProps(...sourcesOf(props)) as Props) : props)
     // A prop like any other in Solid. The renderer would keep an old component for it.
     made.key = null
 
@@ -253,6 +252,7 @@ export const _on =
   (type: string, isCapture?: boolean) =>
   (el: Element, given: () => Listener): void => {
     const listener = given()
+    // pyreon-lint-disable-next-line pyreon/no-raw-addeventlistener -- it goes with its element, as in Solid
     if (listener) el.addEventListener(type, listener, isCapture ?? (typeof listener === 'object' && listener))
   }
 

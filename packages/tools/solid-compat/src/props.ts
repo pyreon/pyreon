@@ -1,6 +1,27 @@
 /** Props that stay live: a live prop is a getter, and moves on as one. */
 import { createMemo } from './primitives'
 
+/** `$PROXY in props`: they may have other names later, so what is made of them asks them each time. Solid has it under this name. */
+export const $PROXY = Symbol('solid-proxy')
+
+const mayHaveOthers = (props: unknown): boolean => typeof props === 'object' && props !== null && $PROXY in props
+
+/** Props that ask for each value, and for their names. */
+function askingProps(get: (key: PropertyKey) => unknown, names: () => readonly PropertyKey[]): object {
+  return new Proxy(
+    {},
+    {
+      get: (_target, key, receiver) => (key === $PROXY ? receiver : get(key)),
+      has: (_target, key) => key === $PROXY || names().includes(key),
+      ownKeys: () => [...names()] as (string | symbol)[],
+      getOwnPropertyDescriptor: (_target, key) =>
+        names().includes(key) ? { get: () => get(key), enumerable: true, configurable: true } : undefined,
+      set: () => true,
+      deleteProperty: () => true,
+    },
+  )
+}
+
 // ─── mergeProps ──────────────────────────────────────────────────────────────
 
 /** The props of what `mergeProps` takes: props, a function that returns them, or nothing. */
@@ -61,18 +82,19 @@ export function merge(sources: readonly unknown[]): object {
  * hold. A live prop stays live, and a source may be a function.
  */
 export function mergeProps<T extends readonly unknown[]>(...sources: [...T]): MergeProps<T> {
-  if (!sources.some((source) => typeof source === 'function')) return merge(sources) as MergeProps<T>
-  const merged = createMemo(() => merge(sources.map((source) => (typeof source === 'function' ? source() : source))))
+  if (!sources.some((source) => typeof source === 'function' || mayHaveOthers(source))) return merge(sources) as MergeProps<T>
+  const reads = sources.map((source) => (typeof source === 'function' ? createMemo(source as () => unknown) : () => source))
+  const all = (): object[] => reads.map((read) => (read() ?? {}) as object)
+  const get = (key: PropertyKey): unknown => {
+    for (const read of reads.toReversed()) {
+      const value = ((read() ?? {}) as Record<PropertyKey, unknown>)[key]
+      if (value !== undefined) return value
+    }
 
-  return new Proxy(
-    {},
-    {
-      get: (_target, key) => Reflect.get(merged(), key),
-      has: (_target, key) => key in merged(),
-      ownKeys: () => Reflect.ownKeys(merged()),
-      getOwnPropertyDescriptor: (_target, key) => Object.getOwnPropertyDescriptor(merged(), key),
-    },
-  ) as MergeProps<T>
+    return undefined
+  }
+
+  return askingProps(get, () => [...new Set(all().flatMap((source) => Reflect.ownKeys(source)))]) as MergeProps<T>
 }
 
 // ─── splitProps ──────────────────────────────────────────────────────────────
@@ -96,6 +118,20 @@ export function splitProps<T extends object, K extends [Names<T>, ...Names<T>[]]
     throw new TypeError(
       "[Pyreon] splitProps takes a list of names for each part, as in Solid: splitProps(props, ['a', 'b']) or splitProps(props, ['a'], ['b']).",
     )
+  }
+  if (mayHaveOthers(props)) {
+    const partOf = (key: PropertyKey): number => {
+      const at = lists.findIndex((names) => names.includes(key as keyof T))
+
+      return at < 0 ? lists.length : at
+    }
+
+    return [...lists, null].map((_names, part) =>
+      askingProps(
+        (key) => (partOf(key) === part ? props[key as keyof T] : undefined),
+        () => Reflect.ownKeys(props).filter((key) => partOf(key) === part),
+      ),
+    ) as SplitProps<T, K>
   }
   const parts: object[] = [...lists, null].map(() => ({}))
   const descriptors = Object.getOwnPropertyDescriptors(props)

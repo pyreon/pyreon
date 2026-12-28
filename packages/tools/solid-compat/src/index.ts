@@ -542,7 +542,7 @@ export {
   type SignalOptions,
   type SignalSetter,
 } from './primitives'
-export { mergeProps, type MergeProps, splitProps, type SplitProps } from './props'
+export { $PROXY, mergeProps, type MergeProps, splitProps, type SplitProps } from './props'
 export {
   createResource,
   type InitializedResource,
@@ -559,6 +559,7 @@ export {
   type Transition,
   useTransition,
 } from './resource'
+export { $TRACK } from './rows'
 export { createStore, produce, reconcile, type ReconcileOptions, type SetStoreFunction, unwrap } from './store'
 
 // ─── Re-exports from @pyreon/core ──────────────────────────────────────────────
