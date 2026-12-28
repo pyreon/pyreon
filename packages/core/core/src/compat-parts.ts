@@ -4,6 +4,8 @@
  */
 import { type EffectScope, type Signal, signal } from '@pyreon/reactivity'
 import { _currentScope } from '@pyreon/reactivity/internal'
+import type { VNode } from './types'
+import { _isVNode } from './vnode-mark'
 
 export interface Part {
   hook: unknown
@@ -11,6 +13,8 @@ export interface Part {
   scope: EffectScope
   /** What the run on the page gave to the hook. */
   now: Signal<unknown>
+  /** As `now`, but another run changes it only when one can see it: made for the first who asks. */
+  changed?: Signal<unknown>
   /** What the last run gave to it: that one may not be shown. */
   next: unknown
   /** The hook is this part and nothing else, such as a form: a body that calls it has set something up. */
@@ -32,22 +36,36 @@ const isSameHook = (a: unknown, b: unknown): boolean =>
 export function _lendParts(x: PartsHolder, scope: EffectScope, outlive: <T>(make: () => T) => { value: T; scope: EffectScope }): Part[] {
   const parts: Part[] = []
   const nth = (list: Part[], hook: unknown): Part[] => list.filter((part) => isSameHook(part.hook, hook))
-  const lend = <A, T>(hook: unknown, next: A, make: (now: () => A, last: () => A) => T, whole = true): Part & { value: T } => {
+  const lend = <A, T>(hook: unknown, next: A, make: (now: () => A, last: () => A, made: Part) => T, whole = true, renews = false): Part & { value: T } => {
     let part = nth(x.parts ?? [], hook)[nth(parts, hook).length]
-    if (part) part.next = next
+    if (part && !(renews && !looksSame(part.next, next))) part.next = next
     else {
       const now = signal<unknown>(next)
       const made = { hook, now, next, whole } as Part
       // A body that runs sees what it gave itself, or its content would show the options of the run before it.
       const last = (): unknown => (_currentScope()?._last ? made.next : now.peek())
-      part = Object.assign(made, outlive(() => make(now as unknown as () => A, last as () => A)))
+      part = Object.assign(made, outlive(() => make(now as unknown as () => A, last as () => A, made)))
     }
     parts.push(part)
 
     return part as Part & { value: T }
   }
   scope._last = (hook, next, make) => lend(hook, next, make, false).value
-  scope._lastWith = (hook, options, make) => lend(hook, options, (now, last) => make(newest(last, options), now)).value
+  scope._lastWith = (hook, options, make, renews) => {
+    const { value } = lend(
+      hook,
+      options,
+      (now, last, made) => {
+        const changed = () => (made.changed ??= signal(made.now.peek()))() as typeof options
+
+        return make(newest(last, options), now, changed)
+      },
+      true,
+      renews,
+    )
+
+    return value
+  }
   scope._lastOn = (hook, options, make, start) => {
     const { value } = lend(hook, options, () => {
       let given: unknown
@@ -85,6 +103,30 @@ const isPlain = (value: unknown): value is object => {
 
 /** An object with a function in it, such as the validators of a form. Data is handed on as it is. */
 const holdsCalls = (value: unknown): boolean => isPlain(value) && Object.values(value).some((held) => typeof held === 'function')
+
+/**
+ * Whether two runs gave the same, as far as one can see it. A body makes new objects and functions in each run: an object is
+ * compared by what is in it, and a function by its name, because the one of the last run is the one that is called.
+ */
+function looksSame(a: unknown, b: unknown, met = new Set<unknown>()): boolean {
+  // One that holds itself is being compared already.
+  if (Object.is(a, b) || met.has(a)) return true
+  if (typeof a === 'function' && typeof b === 'function') return a.name === b.name
+  const isList = Array.isArray(a)
+  if (isList !== Array.isArray(b) || !(isList || isPlain(a)) || !(isList || isPlain(b))) {
+    // An element of the page or an instance of a class is itself and no other one.
+    return a instanceof Date && b instanceof Date && a.getTime() === b.getTime()
+  }
+  // A component is itself too: in a built app two of them may have one name.
+  if (_isVNode(a) && a.type !== (b as VNode).type) return false
+  met.add(a)
+  const [was, is] = [a, b] as [Record<string, unknown>, Record<string, unknown>]
+  const names = Object.keys(was)
+  const isSame = names.length === Object.keys(is).length && names.every((name) => Object.hasOwn(is, name) && looksSame(was[name], is[name], met))
+  met.delete(a)
+
+  return isSame
+}
 
 /**
  * What stands for the options of a hook, whichever run gave them: `last()` are the newest ones, `first` those of the run that
@@ -151,5 +193,8 @@ export function _showParts(x: PartsHolder): void {
   if (!nextParts) return
   _endParts(x.parts ?? [], nextParts)
   x.parts = nextParts
-  for (const { now, next } of nextParts) now.set(next)
+  for (const { now, next, changed } of nextParts) {
+    now.set(next)
+    if (changed && !looksSame(changed.peek(), next)) changed.set(next)
+  }
 }

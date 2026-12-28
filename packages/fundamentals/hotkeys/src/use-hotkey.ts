@@ -39,11 +39,9 @@ export function useHotkey(
   handler: (event: KeyboardEvent) => void,
   options?: UseHotkeyOptions,
 ): void {
-  const { target, ...seen } = options ?? {}
-  // In a body that runs again (a compat layer) it stays registered: else a sequence would lose its first keys, and `once` begin anew.
-  _lastingWith([useHotkey, shortcut, typeof target === 'function' || target, JSON.stringify(seen)], { handler, options }, (given) =>
-    bindHotkey(shortcut, (event) => given.handler(event), given.options),
-  )
+  // It stays registered in a body that runs again: else a sequence would lose its first keys, and `once` begin anew. Other options
+  // than before make another one.
+  _lastingWith([useHotkey, shortcut], { handler, options }, (given) => bindHotkey(shortcut, (event) => given.handler(event), given.options), true)
 }
 
 function bindHotkey(shortcut: string, handler: (event: KeyboardEvent) => void, options: UseHotkeyOptions | undefined): void {

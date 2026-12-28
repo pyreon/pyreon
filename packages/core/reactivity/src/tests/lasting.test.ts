@@ -12,9 +12,8 @@ describe.each([
 
   it('_lastingWith() hands on the options themselves', () => {
     const options = { onSubmit: () => {} }
-    const [all, now] = within(() => _lastingWith('hook', options, (all, now) => [all, now()] as const))
-    expect(all).toBe(options)
-    expect(now).toBe(options)
+    const got = within(() => _lastingWith('hook', options, (all, now, changed) => [all, now(), changed()]))
+    expect(got.map((one) => one === options)).toEqual([true, true, true])
   })
 
   it('_lastingOn() follows the signals that the options read', () => {

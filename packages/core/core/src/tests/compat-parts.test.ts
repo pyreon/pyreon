@@ -6,6 +6,8 @@ import { effect, effectScope, type EffectScope, onScopeDispose, signal } from '@
 import { _lasting, _lastingOn, _lastingWith } from '@pyreon/reactivity/internal'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { _endParts, _lendParts, _nextParts, _showParts, type PartsHolder } from '../compat-parts'
+import { h } from '../h'
+import type { ComponentFn } from '../types'
 
 /** Make a value in a scope of its own, as a layer does. */
 const outlive = <T>(make: () => T): { value: T; scope: EffectScope } => {
@@ -211,6 +213,88 @@ describe('_lastingWith', () => {
     run({ of: () => 'first' })
     run({ of: () => 'second' }, false)
     expect([read, held.of()]).toEqual([['first', 'second'], 'first'])
+  })
+})
+
+describe('what one can see of the options', () => {
+  class Client {}
+  const client = new Client()
+  const loop = (name: string): object => {
+    const all: { name: string; self?: object } = { name }
+    all.self = all
+
+    return all
+  }
+  const shared = { c: 1 }
+  const other = new Client()
+  const save = (): number => 1
+  const cancel = (): number => 2
+  const icon = (): ComponentFn => () => null
+  const [sun, moon] = [icon(), icon()]
+
+  it.each<[string, () => unknown, () => unknown, boolean]>([
+    ['nothing', () => undefined, () => undefined, false],
+    ['a word', () => 'a', () => 'b', true],
+    ['new objects', () => ({ a: [{ b: 1 }] }), () => ({ a: [{ b: 1 }] }), false],
+    ['another value', () => ({ a: [{ b: 1 }] }), () => ({ a: [{ b: 2 }] }), true],
+    ['one more', () => ({ a: 1 }), () => ({ a: 1, b: 1 }), true],
+    ['another name', () => ({ a: undefined }), () => ({ b: undefined }), true],
+    ['a list for an object', () => ({ a: [] }), () => ({ a: {} }), true],
+    ['nothing for an object', () => ({ a: {} }), () => ({ a: null }), true],
+    ['a new function', () => ({ run: () => 1 }), () => ({ run: () => 2 }), false],
+    ['another function', () => ({ run: save }), () => ({ run: cancel }), true],
+    ['a function for a value', () => ({ enabled: true }), () => ({ enabled: () => true }), true],
+    ['the same instance, such as an element', () => ({ target: client }), () => ({ target: client }), false],
+    ['the same day', () => ({ from: new Date(0) }), () => ({ from: new Date(0) }), false],
+    ['another day', () => ({ from: new Date(0) }), () => ({ from: new Date(1) }), true],
+    ['another instance', () => ({ target: client }), () => ({ target: other }), true],
+    ['a new element', () => ({ icon: h(sun, { size: 1 }) }), () => ({ icon: h(sun, { size: 1 }) }), false],
+    ['an element of another component', () => ({ icon: h(sun, null) }), () => ({ icon: h(moon, null) }), true],
+    ['an object that holds itself', () => loop('a'), () => loop('a'), false],
+    ['another one that holds itself', () => loop('a'), () => loop('b'), true],
+    ['one object in two places', () => ({ a: shared, b: shared }), () => ({ a: { c: 1 }, b: { c: 2 } }), true],
+  ])('%s', (_, first, second, isOther) => {
+    let told = 0
+    const { run, end } = component<unknown>((given) => {
+      _lastingWith('hook', given, (all, now, changed) => {
+        effect(() => {
+          changed()
+          told++
+        })
+      })
+      _lastingWith('other', given, count, true)
+    })
+    run(first())
+    run(second())
+    run(second())
+    const times = isOther ? 2 : 1
+    expect([told, made, open]).toEqual([times, times, [times]])
+    end()
+    expect(open).toEqual([])
+  })
+
+  it('is that of the page, also for the first who asks', () => {
+    let ask!: () => { title: string }
+    const { run } = component<{ title: string }>((given) => {
+      _lastingWith('hook', given, (all, now, changed) => {
+        ask = changed
+      })
+    })
+    run({ title: 'first' })
+    run({ title: 'second' })
+    run({ title: 'waits' }, false)
+    expect(ask()).toEqual({ title: 'second' })
+    run({ title: 'third' })
+    expect(ask()).toEqual({ title: 'third' })
+  })
+
+  it('keeps the part on the page when a run with other options is never shown', () => {
+    const got: number[] = []
+    const { run } = component<string>((given) => void got.push(_lastingWith('hook', given, count, true)))
+    run('a')
+    run('b', false)
+    run('a')
+    expect([got, open]).toEqual([[1, 2, 1], [1]])
   })
 })
 
