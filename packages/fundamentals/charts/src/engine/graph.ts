@@ -13,6 +13,8 @@ import { DEFAULT_PALETTE, paletteAt } from './palette'
 const GRAPH_TAU = Math.PI * 2.0
 /** Park–Miller modulus (2^31 − 1); state × 16807 stays exact in a Double. */
 const GRAPH_LCG_M = 2147483647.0
+/** How strongly `gravity` pulls: at this value the default graph fills about half of its box, whatever the box measures, and hardly a node rests on the edge. */
+const GRAPH_CENTRE_PULL = 300.0
 
 export interface GraphNode {
   id: string
@@ -68,9 +70,20 @@ export interface GraphOptions {
   /** Symbol diameter for a node without a value (values scale it up to 2×). */
   symbolSize?: Double | undefined
   iterations?: Double | undefined
-  /** Force layout tuning (defaults derive from the box area). */
+  /**
+   * Force layout: how strongly two nodes push each other away. The push is `repulsion / distance²`, both in px.
+   * Default: `share³`, where `share = sqrt(box.w * box.h / nodes)` is the side of the square each node has for itself.
+   */
   repulsion?: Double | undefined
+  /**
+   * Force layout: how far a link lets its two nodes drift apart, in px. The pull is `distance² / linkDistance`.
+   * Default: the same `share`, so two linked nodes rest about that far from each other.
+   */
   linkDistance?: Double | undefined
+  /**
+   * Force layout: how strongly the middle of the box pulls every node, a number without a unit. Default 0.05; 0 is no pull.
+   * The pull is relative to the box, so one value gives the same picture in a small and in a large chart.
+   */
   gravity?: Double | undefined
   seed?: Double | undefined
   showLabels?: boolean | undefined
@@ -184,9 +197,12 @@ export function layoutGraph(nodes: readonly GraphNode[], links: readonly GraphLi
     const rawArea = box.w * box.h
     const area = rawArea < 1.0 ? 1.0 : rawArea
     const k = Math.sqrt(area / (nF < 1.0 ? 1.0 : nF))
-    const repulsion = options?.repulsion ?? k * k
+    const repulsion = options?.repulsion ?? k * k * k
     const linkDistance = options?.linkDistance ?? k
     const gravity = options?.gravity ?? 0.05
+    // The pull follows the box, so a graph looks the same in a small and a large chart. A box without a side has nothing to pull towards.
+    const pullX = box.w <= 0.0 ? 0.0 : (gravity * GRAPH_CENTRE_PULL * k) / box.w
+    const pullY = box.h <= 0.0 ? 0.0 : (gravity * GRAPH_CENTRE_PULL * k) / box.h
     const spread = (box.w < box.h ? box.w : box.h) / 3.0
     for (let i = 0; i < n; i++) {
       seed = graphNextSeed(seed)
@@ -243,8 +259,8 @@ export function layoutGraph(nodes: readonly GraphNode[], links: readonly GraphLi
         dy[l.target] = dy[l.target]! + fy
       }
       for (let i = 0; i < n; i++) {
-        dx[i] = dx[i]! + (cx - px[i]!) * gravity * k * 0.1
-        dy[i] = dy[i]! + (cy - py[i]!) * gravity * k * 0.1
+        dx[i] = dx[i]! + (cx - px[i]!) * pullX
+        dy[i] = dy[i]! + (cy - py[i]!) * pullY
         const d = Math.sqrt(dx[i]! * dx[i]! + dy[i]! * dy[i]!)
         if (d > 0.0) {
           const step = d < temp ? d : temp
@@ -269,6 +285,7 @@ export function layoutGraph(nodes: readonly GraphNode[], links: readonly GraphLi
     const color = nd.color ?? paletteAt(palette, cat ?? i)
     outNodes.push({ id: nd.id, name: nd.name ?? nd.id, index: i, at: { x: px[i]!, y: py[i]! }, radius: radius[i]!, color, category: cat, value: nd.value })
   }
+
   return { mode, nodes: outNodes, links: outLinks, dropped }
 }
 
@@ -303,6 +320,7 @@ export function renderGraph(layout: GraphLayout, box: Rect, options?: GraphOptio
     if (!showLabels || progress < 1.0) continue
     out.push({ kind: 'text', text: nd.name, at: { x: nd.at.x + nd.radius + 3.0, y: nd.at.y }, fill: labelColor, size: fontSize, align: 'start', baseline: 'middle' })
   }
+
   return out
 }
 
@@ -321,5 +339,6 @@ export function hitGraphIndex(layout: GraphLayout, px: Double, py: Double): numb
       bestD = d
     }
   }
+
   return best
 }

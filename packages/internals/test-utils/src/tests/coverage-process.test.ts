@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { classifyCoverageExecution } from '../../../../../scripts/check-coverage'
+import { classifyCoverageExecution, describeProblem } from '../../../../../scripts/check-coverage'
 import { captureCoverageProcess } from '../../../../../scripts/coverage-process'
 
 const SUMMARY = `=============================== Coverage summary ===============================
@@ -240,5 +240,34 @@ describe('incomplete coverage cannot pass', () => {
     expect(
       classifyCoverageExecution({ ...execution, timedOut: false }, '@pyreon/fixture', 95),
     ).toMatchObject({ statements: 100, pass: true })
+  })
+})
+
+describe('what a failure record keeps of the output', () => {
+  const stack = Array.from({ length: 20 }, (_, i) => `    at step${i} (file:///repo/node_modules/vite/dist/node/chunks/node.js:${i}:12)`)
+  const recordOf = (output: string): string => {
+    const ended = classifyCoverageExecution({ output, code: 1, signal: null, timedOut: false }, '@pyreon/fixture', 95)
+
+    return describeProblem(ended as Parameters<typeof describeProblem>[0])
+  }
+
+  it('names the error of a vitest that dies at its start, whose stack is longer than the end that is kept', () => {
+    const record = recordOf(
+      ['failed to load config from /repo/vitest.config.ts', '', '\u001b[31m⎯⎯ Startup Error ⎯⎯\u001b[39m', 'Error: Build failed with 1 error:', '', '[UNRESOLVED_ENTRY] Cannot resolve entry module vitest.config.ts.', '', ...stack].join('\n'),
+    )
+    expect(record).toContain('      | Error: Build failed with 1 error:\n      | [UNRESOLVED_ENTRY] Cannot resolve entry module vitest.config.ts.\n      | …')
+    expect(record).toContain('at step19 ')
+  })
+
+  it('names the first error, and takes none from a report line', () => {
+    const record = recordOf([JSON.stringify({ message: 'TypeError: in a report' }), 'TypeError [ERR_X]: the first', stack[0], 'Error: the second', ...stack].join('\n'))
+    expect(record).toContain('| TypeError [ERR_X]: the first\n      | …')
+    expect(record).not.toContain('the second')
+    expect(record).not.toContain('in a report')
+  })
+
+  it('repeats nothing that the end holds already', () => {
+    expect(recordOf(['x'.repeat(900), 'Error: at the end'].join('\n')).match(/Error: at the end/g)).toHaveLength(1)
+    expect(recordOf('Error: short')).toContain('      | Error: short')
   })
 })

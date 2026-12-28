@@ -3453,6 +3453,8 @@ private let GRAPH_TAU = Double.pi * 2.0
 
 private let GRAPH_LCG_M = 2147483647.0
 
+private let GRAPH_CENTRE_PULL = 300.0
+
 private let CALENDAR_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
 private let CALENDAR_DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
@@ -10512,9 +10514,11 @@ public func layoutGraph(_ nodes: [GraphNode], _ links: [GraphLink], _ box: Pyreo
         let rawArea = box.w * box.h
         let area = rawArea < 1.0 ? 1.0 : rawArea
         let k = sqrt(Double(area / (nF < 1.0 ? 1.0 : nF)))
-        let repulsion = (options?.repulsion ?? k * k)
+        let repulsion = (options?.repulsion ?? k * k * k)
         let linkDistance = (options?.linkDistance ?? k)
         let gravity = (options?.gravity ?? 0.05)
+        let pullX = box.w <= 0.0 ? 0.0 : (gravity * GRAPH_CENTRE_PULL * k) / box.w
+        let pullY = box.h <= 0.0 ? 0.0 : (gravity * GRAPH_CENTRE_PULL * k) / box.h
         let spread = (box.w < box.h ? box.w : box.h) / 3.0
         for i in 0..<n {
           seed = graphNextSeed(seed)
@@ -10573,8 +10577,8 @@ public func layoutGraph(_ nodes: [GraphNode], _ links: [GraphLink], _ box: Pyreo
             dy[l.target] = dy[l.target] + fy
           }
           for i in 0..<n {
-            dx[i] = dx[i] + (cx - px[i]) * gravity * k * 0.1
-            dy[i] = dy[i] + (cy - py[i]) * gravity * k * 0.1
+            dx[i] = dx[i] + (cx - px[i]) * pullX
+            dy[i] = dy[i] + (cy - py[i]) * pullY
             let d = sqrt(Double(dx[i] * dx[i] + dy[i] * dy[i]))
             if d > 0.0 {
               let step = d < temp ? d : temp
