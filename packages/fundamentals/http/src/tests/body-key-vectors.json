@@ -1,0 +1,168 @@
+{
+  "texts": [
+    {
+      "text": "",
+      "digest": "027ae52ecfc796215593990d4b41437c"
+    },
+    {
+      "text": "a",
+      "digest": "5eb8e4e408dee1678f5f05b958089485"
+    },
+    {
+      "text": "b",
+      "digest": "4744107800cf2b72f6895885fdd307b0"
+    },
+    {
+      "text": "json:{}",
+      "digest": "e88593f31e7829c7d3e8efc552a87a7b"
+    },
+    {
+      "text": "json:{\"q\":\"a\"}",
+      "digest": "8de4acb26021961e20fea6923724a7e6"
+    },
+    {
+      "text": "json:{\"q\":\"b\"}",
+      "digest": "abdea5873dab6c7776533abe82303dba"
+    },
+    {
+      "text": "Příliš žluťoučký kůň",
+      "digest": "022bb1a23a4ef817ed667f5e5d4dd282"
+    },
+    {
+      "text": "日本語",
+      "digest": "7e5979a313c780ce3d7b0ad0be426319"
+    },
+    {
+      "text": "a🙂b",
+      "digest": "5d200c5bef7d80b6a38eb2cc23775d18"
+    },
+    {
+      "text": "line\nbreak\ttab \"quoted\" \\",
+      "digest": "bdfc4c16bcd18ff9848ef024c2ec603b"
+    },
+    {
+      "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "digest": "06349e2a6ee1ec127eb9d9ef88c4f76e"
+    }
+  ],
+  "bodies": [
+    {
+      "name": "json object",
+      "body": {
+        "json": {
+          "q": "a",
+          "page": 1
+        }
+      },
+      "digest": "54dcc3860655d5b5e45bca967ff5e085"
+    },
+    {
+      "name": "json object, other order",
+      "body": {
+        "json": {
+          "page": 1,
+          "q": "a"
+        }
+      },
+      "digest": "54dcc3860655d5b5e45bca967ff5e085"
+    },
+    {
+      "name": "json nested",
+      "body": {
+        "json": {
+          "filter": {
+            "to": 9.5,
+            "from": -1
+          },
+          "tags": [
+            "b",
+            "a"
+          ],
+          "all": true,
+          "none": null
+        }
+      },
+      "digest": "1d454eab328ca28e8cd32b189d4d2b1e"
+    },
+    {
+      "name": "json text",
+      "body": {
+        "json": "a"
+      },
+      "digest": "e847b9f61dab8e0c009c5d62eb44a126"
+    },
+    {
+      "name": "json null",
+      "body": {
+        "json": null
+      },
+      "digest": "4f775eb2f98a19020fb05f14d2942c02"
+    },
+    {
+      "name": "json array",
+      "body": {
+        "json": [
+          {
+            "b": 1,
+            "a": 2
+          }
+        ]
+      },
+      "digest": "7771f0dc4e53b0716d7bcc7b03d27077"
+    },
+    {
+      "name": "json with number names",
+      "body": {
+        "json": {
+          "9": "y",
+          "10": "x",
+          "a": "z"
+        }
+      },
+      "digest": "9eb9106ffb4b583821ce851ac141d10a"
+    },
+    {
+      "name": "form",
+      "body": {
+        "form": {
+          "b": "x y",
+          "a": 1
+        }
+      },
+      "digest": "2be5ccc6d21128da1509c9a322f10b22"
+    },
+    {
+      "name": "form with a list",
+      "body": {
+        "form": {
+          "t": [
+            "b",
+            "a"
+          ]
+        }
+      },
+      "digest": "cae72d97ccc6c6b4f488583941827e30"
+    },
+    {
+      "name": "multipart of texts",
+      "body": {
+        "multipart": {
+          "b": "2",
+          "a": "1"
+        }
+      },
+      "digest": "767e11e14787ca7cd120325ae1db46ef"
+    },
+    {
+      "name": "text",
+      "body": {
+        "body": "plain"
+      },
+      "digest": "3daf88cfef99a72f885829a40ff2816b"
+    },
+    {
+      "name": "none",
+      "body": {}
+    }
+  ]
+}

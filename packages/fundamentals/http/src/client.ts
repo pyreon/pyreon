@@ -435,6 +435,7 @@ function fromResolved(resolved: ResolvedConfig): HttpClient {
         resolved.keyScope !== undefined && endpointOptions?.keyScope === undefined
           ? { ...endpointOptions, keyScope: resolved.keyScope }
           : endpointOptions,
+        resolved.stringifyJson,
       ),
   }
 
