@@ -862,6 +862,20 @@ describe("the changes job's timeout", () => {
 
 // The gates between the plan and the shards. Each of these, lost, would let a
 // required device check pass without building anything.
+describe('the Rust half of the web compiler', () => {
+  it.each([
+    [VALIDATE, validateText],
+    [DEVICE, deviceText],
+  ])('is compiled by no step of %s that builds lib/', (_file, text) => {
+    const off = "PYREON_BOOTSTRAP_SKIP_NATIVE: '1'"
+    const everywhere = /^env:\n((?: {2}.*\n)*)/m.exec(text)?.[1]?.includes(off) === true
+    const steps = text.split(/\n {6}- (?=name:|uses:)/).filter((step) => /^ +(?:run: |\()?.*bun scripts\/bootstrap\.ts/m.test(step.replace(/^ *#.*$/gm, '')))
+
+    expect(steps.length).toBeGreaterThan(1)
+    expect(steps.filter((step) => !everywhere && !step.includes(off))).toEqual([])
+  })
+})
+
 describe('the plan reaches the shards (native-device.yml)', () => {
   const code = deviceText.replace(/^\s*#.*$/gm, '')
 
