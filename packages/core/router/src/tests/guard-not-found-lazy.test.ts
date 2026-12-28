@@ -12,10 +12,12 @@
  *    document, anything else is reported and cancels; no unhandled
  *    rejection; the next denial tries again;
  *  - a navigation that starts while the chunk loads wins.
- * And the page's own guards refusing it (a cancel, a thrown error, sync or
- * async, a layout's `beforeEnter` or a global guard) cancels a client
- * navigation (a thrown error is reported, as on any route); the server half is `guard-not-found-refused-ssr.test.ts`.
+ * And a global guard after the one that denied, which refuses the page (a
+ * cancel, a thrown error, sync or async), cancels a client navigation (a
+ * thrown error is reported, as on any route); the server half is `guard-not-found-refused-ssr.test.ts`.
  */
+// Registers the default chrome a layout-less not-found page renders in.
+import '../components'
 import * as pagesModule from '../guard-not-found'
 import { guardNotFoundPages } from '../guard-not-found'
 import { lazyGuardNotFoundPages } from '../guard-not-found-lazy'
@@ -23,7 +25,7 @@ import { hydrateLoaderData } from '../loader'
 import { notFound } from '../not-found'
 import { redirect } from '../redirect'
 import { createRouter } from '../router'
-import type { GuardNotFoundPages, RouteRecord, RouterInstance } from '../types'
+import type { GuardNotFoundPages, RouteRecord, RouterInstance, RouterOptions } from '../types'
 
 const Page = () => null
 const RootNf = () => null
@@ -266,7 +268,7 @@ describe('lazyGuardNotFoundPages', () => {
   })
 })
 
-describe("the not-found page's own guards refuse it", () => {
+describe('a later global guard refuses the not-found page', () => {
   const refusals: Record<string, () => boolean | Promise<boolean>> = {
     'returns false': () => false,
     'resolves false': async () => (await tick(), false),
@@ -278,49 +280,42 @@ describe("the not-found page's own guards refuse it", () => {
       throw new Error('guard failed')
     },
   }
-  /** /app (its not-found page) > p/:id, whose middleware denies; `refuse` on /app's beforeEnter or globally. */
-  const routes = (refuse: () => boolean | Promise<boolean>, where: 'beforeEnter' | 'global'): RouteRecord[] => [
-    { path: '/home', component: Page },
-    {
-      path: '/app',
-      component: Page,
-      notFoundComponent: RootNf,
-      ...(where === 'beforeEnter' ? { beforeEnter: (to) => (to.isNotFound === true ? refuse() : true) } : {}),
-      children: [{ path: 'p/:id', component: Page, middleware: () => notFound() }],
-    },
-  ]
+  /** The first global guard denies `/app`; the one after it is asked for the not-found page, and `refuse` answers. */
+  const denied = (refuse: () => boolean | Promise<boolean>): Pick<RouterOptions, 'routes' | 'beforeEach'> => ({
+    routes: [
+      { path: '/home', component: Page },
+      { path: '/app', component: Page },
+      { path: '/', component: Page, notFoundComponent: RootNf },
+    ],
+    beforeEach: [(to) => (to.path === '/app' ? notFound() : true), (to) => (to.isNotFound === true ? refuse() : true)],
+  })
+  const start = async (refuse: () => boolean | Promise<boolean>, url = '/home') => {
+    const onError = vi.fn()
+    window.history.replaceState(null, '', url)
+    const router = createRouter({ ...denied(refuse), mode: 'history', onError, guardNotFound: guardNotFoundPages() }) as unknown as RouterInstance
+    await router.isReady()
+
+    return { router, onError }
+  }
 
   for (const [what, refuse] of Object.entries(refusals)) {
-    for (const where of ['beforeEnter', 'global'] as const) {
-      it(`${where} ${what}: a client navigation is cancelled`, async () => {
-        const router = await at(guardNotFoundPages(), routes(refuse, where))
-        if (where === 'global') router.beforeEach((to) => (to.isNotFound === true ? refuse() : true))
-        expect(await router.push('/app/p/1')).toBe('cancelled')
-        expect(router.currentRoute().path).toBe('/home')
-      })
-
-    }
+    it(`a later global guard ${what}: a client navigation is cancelled`, async () => {
+      const { router } = await start(refuse)
+      expect(await router.push('/app')).toBe('cancelled')
+      expect(router.currentRoute().path).toBe('/home')
+    })
   }
 
   it("a thrown error is the navigation's error, as on any route: reported (onError), not swallowed", async () => {
     const failure = new Error('guard failed')
-    const onError = vi.fn()
-    window.history.replaceState(null, '', '/home')
-    const router = createRouter({
-      routes: routes(() => {
-        throw failure
-      }, 'beforeEnter'),
-      mode: 'history',
-      onError,
-      guardNotFound: guardNotFoundPages(),
-    }) as unknown as RouterInstance
-    await router.preloadComponents('/home')
-    expect(await router.push('/app/p/1')).toBe('cancelled')
-    expect(onError).toHaveBeenCalledTimes(1)
-    expect(onError.mock.calls[0]![0]).toBe(failure)
+    const { router, onError } = await start(() => {
+      throw failure
+    })
+    expect(await router.push('/app')).toBe('cancelled')
+    expect(onError.mock.calls.map(([error]) => error)).toEqual([failure])
   })
 
-  it.each(['beforeEnter', 'global'] as const)('on the first load an error of the page is reported once and shows no error state, a thrown redirect() is not reported (%s)', async (where) => {
+  it('on the first load an error of the page is reported once and shows no error state, a thrown redirect() is not reported', async () => {
     const failure = new Error('guard failed')
     for (const [thrower, reported] of [
       [() => redirect('/home'), []],
@@ -331,11 +326,7 @@ describe("the not-found page's own guards refuse it", () => {
         [failure],
       ],
     ] as const) {
-      const onError = vi.fn()
-      window.history.replaceState(null, '', '/app/p/1')
-      const router = createRouter({ routes: routes(thrower, where), mode: 'history', onError, guardNotFound: guardNotFoundPages() }) as unknown as RouterInstance
-      if (where === 'global') router.beforeEach((to) => (to.isNotFound === true ? thrower() : true))
-      await router.isReady()
+      const { router, onError } = await start(thrower, '/app')
       expect(onError.mock.calls.map(([error]) => error)).toEqual(reported)
       expect(router._initialError.peek()).toBeNull()
       expect(router.currentRoute().matched).toEqual([])
@@ -343,12 +334,15 @@ describe("the not-found page's own guards refuse it", () => {
   })
 
   it('a cancel is not reported: the denial stays bare', async () => {
-    const onError = vi.fn()
-    window.history.replaceState(null, '', '/home')
-    const router = createRouter({ routes: routes(() => false, 'beforeEnter'), mode: 'history', onError, guardNotFound: guardNotFoundPages() }) as unknown as RouterInstance
-    await router.preloadComponents('/home')
-    expect(await router.push('/app/p/1')).toBe('cancelled')
+    const { router, onError } = await start(() => false)
+    expect(await router.push('/app')).toBe('cancelled')
     expect(onError).not.toHaveBeenCalled()
+  })
+
+  it('the same page when the guard approves it (the control)', async () => {
+    const { router } = await start(() => true)
+    expect(await router.push('/app')).toBe('committed')
+    expect(router.currentRoute().isNotFound).toBe(true)
   })
 })
 
@@ -359,7 +353,7 @@ describe('guardNotFoundPages(): one run per denied navigation', () => {
     router.beforeEach((to) => (order.push(to.isNotFound === true ? 'page' : 'route'), true))
     order.length = 0
     expect(await router.push('/dash')).toBe('committed')
-    // `/dash`'s beforeEnter denies before the global guards: they run once, for the page.
-    expect(order).toEqual(['page'])
+    // The global guards approved the address before `/dash`'s beforeEnter denied it.
+    expect(order).toEqual(['route'])
   })
 })

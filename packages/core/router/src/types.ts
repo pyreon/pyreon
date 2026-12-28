@@ -138,19 +138,19 @@ export interface ResolvedRoute<
 }
 
 /**
- * @internal How one guard step of a navigation ended. `threw.pos`: the step
- * that threw (a guard's `notFound()` page is looked up above it, #5114): `~i`
- * for record i's middleware, `i` for its `beforeEnter`, `matched.length + k`
- * for a global guard after k others were asked; none for a `beforeLeave`.
- * `threw.nth`: its place among the record's steps of that kind, so above 0 an
- * earlier one ran.
+ * @internal How one step of a navigation ended, or all of them. `threw.pos`: how
+ * many records had run all their steps before the one that threw, so a guard's
+ * `notFound()` page is looked up above that one (#5114): `i` for a step of record
+ * i, 0 for a global guard; none for a `beforeLeave`. `threw.nth`: its place among
+ * the steps of its record, or among the global guards, so above 0 an earlier one
+ * of them ran.
  */
 export type GuardStepOutcome =
   | { action: 'continue' }
   /** `by`: the guard that returned `false`, for messages. */
   | { action: 'cancel'; by?: string | undefined }
   | { action: 'redirect'; target: string }
-  | { action: 'threw'; error: unknown; pos?: number | undefined; nth?: number | undefined }
+  | { action: 'threw'; error: unknown; pos?: number | undefined; nth?: number | undefined; isMiddleware?: boolean | undefined }
 
 /**
  * @internal What `guardNotFoundPages()` needs of the navigation it serves.
@@ -164,8 +164,6 @@ export interface GuardNotFoundHost {
   runGlobals(to: ResolvedRoute, from: ResolvedRoute): Promise<GuardStepOutcome>
   /** The not-found page for `to`, looked up for `guard.at` (`resolveLoaderNotFound`). */
   page(to: ResolvedRoute, guard: GuardNotFoundState): ResolvedRoute
-  /** Run one guard for this navigation (a superseded navigation answers `cancel`). `pos`: see {@link GuardStepOutcome}. */
-  run(guard: NavigationGuard, to: ResolvedRoute, from: ResolvedRoute, pos: number): Promise<GuardStepOutcome>
 }
 
 /**
@@ -192,7 +190,7 @@ export type InitialNavigationOutcome =
   | { kind: 'continue' }
   | { kind: 'redirect'; target: string }
   /** `by` names what cancelled (a guard's function name, or route middleware) for dev warnings. */
-  | { kind: 'cancel'; by?: string }
+  | { kind: 'cancel'; by?: string | undefined }
   | { kind: 'superseded' }
   /** Server only: a guard or route middleware threw. The route is never rendered. */
   | { kind: 'error'; error: unknown }
@@ -538,7 +536,7 @@ export interface RouteRecord<TPath extends string = string> {
    * Function: called with the resolved route, return path string.
    */
   redirect?: string | ((to: ResolvedRoute) => string)
-  /** Guard(s) run only for this route, before global beforeEach guards */
+  /** Guard(s) of this route: they run after the global `beforeEach`, the parents' steps and the route's own `middleware` */
   beforeEnter?: NavigationGuard | NavigationGuard[]
   /** Guard(s) run before leaving this route. Return false to cancel, a path to redirect. */
   beforeLeave?: NavigationGuard | NavigationGuard[]

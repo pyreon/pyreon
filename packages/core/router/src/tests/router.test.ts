@@ -918,7 +918,7 @@ describe('circular redirect detection', () => {
 // ─── Guard execution order ───────────────────────────────────────────────────
 
 describe('guard execution order', () => {
-  test('order: beforeLeave → beforeEnter → beforeEach → afterEach', async () => {
+  test('order: beforeLeave → beforeEach → beforeEnter → afterEach', async () => {
     const order: string[] = []
     const orderedRoutes: RouteRecord[] = [
       {
@@ -947,7 +947,7 @@ describe('guard execution order', () => {
       order.push('afterEach')
     })
     await router.push('/b')
-    expect(order).toEqual(['beforeLeave', 'beforeEnter', 'beforeEach', 'afterEach'])
+    expect(order).toEqual(['beforeLeave', 'beforeEach', 'beforeEnter', 'afterEach'])
   })
 })
 

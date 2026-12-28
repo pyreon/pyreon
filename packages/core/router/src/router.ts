@@ -103,6 +103,18 @@ function stepName(fn: { name: string }, kind: string, path: string): string {
 
 type StepAnswer = { action: 'continue' } | { action: 'cancel' } | { action: 'redirect'; target: string }
 
+/** A step of a navigation: a guard, or route middleware. Where it stands: see `GuardStepOutcome`. */
+interface Step {
+  fn: { name: string }
+  call: () => unknown
+  pos?: number
+  nth?: number
+  isMiddleware?: boolean
+}
+
+/** A field that holds a function, a list of them, or none. A copy: an entry may leave the list while it runs. */
+const listOf = <T>(field: T | T[] | undefined): T[] => (Array.isArray(field) ? [...field] : field ? [field] : [])
+
 /** Whether a step says to go elsewhere. */
 const isRedirect = (answer: ResolvedRoute | GuardStepOutcome | null): boolean => answer !== null && 'action' in answer && answer.action === 'redirect'
 
@@ -1528,61 +1540,59 @@ export function createRouter<TNames extends string = string>(
     return { action: 'cancel' }
   }
 
-  /** `place`: which step the guard is, for one that throws (`GuardStepOutcome`); none for a `beforeLeave`. */
-  async function evaluateGuard(
-    guard: NavigationGuard,
-    to: ResolvedRoute,
-    from: ResolvedRoute,
-    gen: number,
-    place?: { pos: number; nth?: number },
-  ): Promise<GuardOutcome> {
-    let result: NavigationGuardResult
-    try {
-      result = await callStep(() => guard(to, from), process.env.NODE_ENV !== 'production' && stepName(guard, 'guard', to.path))
-    } catch (error) {
-      // The navigation decides what a throw means (`stepThrew`, `initialThrow`).
-      return gen === _navGen ? { action: 'threw', error, ...place } : { action: 'cancel' }
-    }
-    const answer = judge(gen, place ? result : leaveAnswer(result, guard, 'beforeLeave', from), guard, to)
-    if (process.env.NODE_ENV !== 'production' && answer.action === 'cancel' && guard.name) {
-      return { ...answer, by: `Navigation guard "${guard.name}"` }
-    }
-
-    return answer
-  }
-
-  async function runRouteGuards(
-    records: RouteRecord[],
-    guardKey: 'beforeLeave' | 'beforeEnter',
-    to: ResolvedRoute,
-    from: ResolvedRoute,
-    gen: number,
-  ): Promise<GuardOutcome> {
-    for (const [i, record] of records.entries()) {
-      const raw = record[guardKey]
-      if (!raw) continue
-      const routeGuards = Array.isArray(raw) ? [...raw] : [raw]
-      for (const [nth, guard] of routeGuards.entries()) {
-        const outcome = await evaluateGuard(guard, to, from, gen, guardKey === 'beforeEnter' ? { pos: i, nth } : undefined)
-        if (outcome.action !== 'continue') return outcome
-      }
-    }
-
-    return { action: 'continue' }
-  }
-
   /**
-   * Ask the global guards this navigation has not asked yet (`asked`). `first`:
-   * the `pos` of the first one. A guard's own throw is an outcome, so what is
-   * caught here is the walk's: they keep adding more.
+   * THE order of a navigation, on every path: a `push`, Back, the first page, the server's render and its data endpoint
+   * (#5372). `beforeLeave` of the page being left, the global guards, then each matched record, parent first: its
+   * `middleware`, then its `beforeEnter`. So nothing of a record runs until everything outside it has approved.
+   *
+   * A guard that is registered while the records' steps run is asked last: no page shows that a registered one has not
+   * seen. What stood in for guards that had answered (see `eachOnce`) is not asked again.
    */
-  async function runGlobalGuards(to: ResolvedRoute, from: ResolvedRoute, gen: number, asked: Set<NavigationGuard>, first: number): Promise<GuardOutcome> {
+  function* stepsOf(to: ResolvedRoute, from: ResolvedRoute, asked: Set<NavigationGuard>, leaving: RouteRecord[]): Generator<Step, void> {
+    for (const record of leaving) for (const fn of listOf(record.beforeLeave)) yield { fn, call: () => fn(to, from) }
+    yield* globalSteps(to, from, asked, 0)
+    for (const guard of guards) asked.add(guard)
+    yield* recordSteps(to, from)
+    yield* globalSteps(to, from, asked, to.matched.length)
+  }
+
+  /** The global guards this navigation has not asked yet (`asked`). `pos`: how many records have run their steps. */
+  function* globalSteps(to: ResolvedRoute, from: ResolvedRoute, asked: Set<NavigationGuard>, pos: number): Generator<Step, void> {
+    for (const fn of eachOnce(guards, asked)) yield { fn, call: () => fn(to, from), pos, nth: asked.size - 1 }
+  }
+
+  /** The steps of the matched records, parent first. `hydrates`: the page came from the server, whose guards approved it. */
+  function* recordSteps(to: ResolvedRoute, from: ResolvedRoute, hydrates = false): Generator<Step, void> {
+    // One for the whole navigation. The route holds its data, for a not-found page (#5114) that takes its place.
+    const ctx: RouteMiddlewareContext = { to, from, data: (to._middlewareData = {}) }
+    for (const [pos, record] of to.matched.entries()) {
+      let nth = 0
+      for (const fn of listOf(record.middleware)) yield { fn, call: () => fn(ctx), pos, nth: nth++, isMiddleware: true }
+      if (!hydrates) for (const fn of listOf(record.beforeEnter)) yield { fn, call: () => fn(to, from), pos, nth: nth++ }
+    }
+  }
+
+  /** Runs `steps` one after the other. The first that refuses ends it, and no later one runs. */
+  async function runSteps(steps: Iterable<Step>, to: ResolvedRoute, from: ResolvedRoute, gen: number): Promise<GuardOutcome> {
     try {
-      for (const guard of eachOnce(guards, asked)) {
-        const outcome = await evaluateGuard(guard, to, from, gen, { pos: first + asked.size - 1 })
-        if (outcome.action !== 'continue') return outcome
+      for (const { fn, call, pos, nth, isMiddleware } of steps) {
+        if (gen !== _navGen) return { action: 'cancel' }
+        const kind = isMiddleware ? 'middleware' : 'guard'
+        let value: unknown
+        try {
+          value = await callStep(call, process.env.NODE_ENV !== 'production' && stepName(fn, kind, to.path))
+        } catch (error) {
+          // The navigation decides what a throw means (`stepThrew`, `initialThrow`).
+          return gen === _navGen ? { action: 'threw', error, pos, nth, isMiddleware } : { action: 'cancel' }
+        }
+        const answer = judge(gen, pos === undefined ? leaveAnswer(value, fn, 'beforeLeave', from) : value, fn, to, kind)
+        if (process.env.NODE_ENV !== 'production' && answer.action === 'cancel') {
+          return { ...answer, by: isMiddleware ? 'Route middleware' : `Navigation guard${fn.name && ` "${fn.name}"`}` }
+        }
+        if (answer.action !== 'continue') return answer
       }
     } catch (error) {
+      // The walk's own: guards that keep adding more (`eachOnce`).
       return { action: 'threw', error }
     }
 
@@ -1665,23 +1675,6 @@ export function createRouter<TNames extends string = string>(
     const leaf = to.matched[to.matched.length - 1]
     if (!leaf?.redirect) return null
     return sanitizePath(typeof leaf.redirect === 'function' ? leaf.redirect(to) : leaf.redirect)
-  }
-
-  /** `leaving`: the records whose `beforeLeave` runs (none on the initial navigation). */
-  async function runAllGuards(
-    to: ResolvedRoute,
-    from: ResolvedRoute,
-    gen: number,
-    asked: Set<NavigationGuard>,
-    leaving = from.matched,
-  ): Promise<GuardOutcome> {
-    const leaveOutcome = await runRouteGuards(leaving, 'beforeLeave', to, from, gen)
-    if (leaveOutcome.action !== 'continue') return leaveOutcome
-
-    const enterOutcome = await runRouteGuards(to.matched, 'beforeEnter', to, from, gen)
-    if (enterOutcome.action !== 'continue') return enterOutcome
-
-    return runGlobalGuards(to, from, gen, asked, to.matched.length)
   }
 
   /**
@@ -2443,36 +2436,6 @@ export function createRouter<TNames extends string = string>(
     return 'continue'
   }
 
-  /** Run per-route middleware chain. Middleware from all matched routes execute in order. */
-  async function runMiddleware(
-    to: ResolvedRoute,
-    from: ResolvedRoute,
-    gen: number,
-  ): Promise<GuardOutcome> {
-    const ctx: RouteMiddlewareContext = { to, from, data: {} }
-    // The route's middleware data, as it stands at every step: a guard's
-    // not-found page (#5114) renders with what was written before the denial.
-    to._middlewareData = ctx.data
-
-    for (const [i, record] of to.matched.entries()) {
-      if (!record.middleware) continue
-      const mws = Array.isArray(record.middleware) ? [...record.middleware] : [record.middleware]
-      for (const [nth, mw] of mws.entries()) {
-        if (gen !== _navGen) return { action: 'cancel' }
-        let result: Awaited<ReturnType<typeof mw>>
-        try {
-          result = await callStep(() => mw(ctx), process.env.NODE_ENV !== 'production' && stepName(mw, 'middleware', to.path))
-        } catch (error) {
-          return { action: 'threw', error, pos: ~i, nth }
-        }
-        const answer = judge(gen, result, mw, to, 'middleware')
-        if (answer.action !== 'continue') return answer
-      }
-    }
-
-    return { action: 'continue' }
-  }
-
   // Navigation outcome — the PUBLIC `NavigationResult` (types.ts). Also
   // consumed by `handleBrowserNav` to decide whether a browser-initiated
   // traversal needs its URL restored ('cancelled' → restore; 'superseded'
@@ -2709,20 +2672,16 @@ export function createRouter<TNames extends string = string>(
         if (result !== true) return preparationFailed(result.error, path, coldStart, replace, redirectDepth)
       }
 
-      // Run per-route middleware chain (before guards)
       // From here every await is a step that can navigate (see `_stepGen`).
       _stepGen = gen
       const asked = new Set<NavigationGuard>()
-      let gate: ResolvedRoute | GuardOutcome = await runMiddleware(to, from, gen)
+      let gate: ResolvedRoute | GuardOutcome = await runSteps(stepsOf(to, from, asked, from.matched), to, from, gen)
       // On the server a middleware's throw rejects the navigation.
-      if (gate.action === 'threw' && !isClient) throw gate.error
-      if (gate.action === 'continue') {
-        gate = await runAllGuards(to, from, gen, asked)
-      }
+      if (!isClient && gate.action === 'threw' && gate.isMiddleware) throw gate.error
       // A guard's `notFound()`: the not-found page above the record that
       // denied, rendered in place once its guards approve (#5114).
       if (gate.action === 'threw' && opts.guardNotFound && gen === _navGen) {
-        gate = refusal(gate, await opts.guardNotFound(pageHost(gen, path, to, asked), to, from, gate), { gen, href: path, isFirst: coldStart })
+        gate = refusal(gate, await opts.guardNotFound(pageHost(gen, path, asked), to, from, gate), { gen, href: path, isFirst: coldStart })
       }
       // A navigation that started meanwhile wins, also over a page (or its chunk) that loaded.
       if (isOver(gen, gate)) return 'superseded'
@@ -2835,7 +2794,7 @@ export function createRouter<TNames extends string = string>(
   }
 
   /** Client: a throw cancels. Server: a throw fails the request (never renders the route). */
-  function initialThrow(what: string, err: unknown, alive: () => boolean): InitialNavigationOutcome {
+  function initialThrow({ error: err, isMiddleware }: Extract<GuardOutcome, { action: 'threw' }>, alive: () => boolean): InitialNavigationOutcome {
     // What a reset has ended rejects: that is no failure.
     if (!alive()) return { kind: 'superseded' }
     // On the client (#5103): a stale chunk (a lazy guard after a deploy)
@@ -2849,6 +2808,7 @@ export function createRouter<TNames extends string = string>(
     // A guard's `notFound()` on the server is a bare 404 (see `_approveInitial`);
     // on the client it cancels, like any throw.
     if (process.env.NODE_ENV !== 'production' && !(isNotFoundError(err) && !isClient)) {
+      const what = isMiddleware ? 'Route middleware' : 'Navigation guard'
       // oxlint-disable-next-line no-console
       console.warn(
         isClient
@@ -2862,22 +2822,21 @@ export function createRouter<TNames extends string = string>(
   }
 
   /** How the initial navigation ends when a step did not approve it; `null` to go on. */
-  function initialRefusal(gate: GuardOutcome, what: string, gen: number, alive: () => boolean): InitialNavigationOutcome | null {
-    if (gate.action === 'threw') return initialThrow(what, gate.error, alive)
+  function initialRefusal(gate: GuardOutcome, gen: number, alive: () => boolean): InitialNavigationOutcome | null {
+    if (gate.action === 'threw') return initialThrow(gate, alive)
     // Before the turn is asked for: a step that resets says where to go (`isOver`, which is asked again where it is followed).
     if (gate.action === 'redirect') return { kind: 'redirect', target: gate.target }
     if (gen !== _navGen) return { kind: 'superseded' }
 
-    return gate.action === 'cancel' ? { kind: 'cancel', by: gate.by ?? what } : null
+    return gate.action === 'cancel' ? { kind: 'cancel', by: gate.by } : null
   }
 
-  /** What the `guardNotFound` option (#5114) needs of navigation `gen` to `href`, that a step of `denied` refused. */
-  function pageHost(gen: number, href: string, denied: ResolvedRoute, asked: Set<NavigationGuard>): GuardNotFoundHost {
+  /** What the `guardNotFound` option (#5114) needs of navigation `gen` to `href`, that a step refused. */
+  function pageHost(gen: number, href: string, asked: Set<NavigationGuard>): GuardNotFoundHost {
     return {
       href,
-      runGlobals: (to, from) => runGlobalGuards(to, from, gen, asked, denied.matched.length),
+      runGlobals: (to, from) => runSteps(globalSteps(to, from, asked, 0), to, from, gen),
       page: (to, guard) => resolveLoaderNotFound(to, routes, guard),
-      run: (guard, to, from, pos) => evaluateGuard(guard, to, from, gen, { pos }),
     }
   }
 
@@ -2965,22 +2924,17 @@ export function createRouter<TNames extends string = string>(
 
     // The navigation's own steps, without `beforeLeave` (nothing is left).
     const asked = new Set<NavigationGuard>()
-    let what = 'Route middleware'
-    let gate: ResolvedRoute | GuardOutcome = await runMiddleware(route, from, gen)
-    if (gate.action === 'continue' && route === to && gen === _navGen) {
-      what = 'Navigation guard'
-      gate = await runAllGuards(to, from, gen, asked, [])
-    }
+    let gate: ResolvedRoute | GuardOutcome = await runSteps(route === to ? stepsOf(to, from, asked, []) : recordSteps(route, from, true), route, from, gen)
     // With the `guardNotFound` option, a `notFound()` approves the not-found
     // page above the record that denied (#5114). A navigation that started
     // while the page (or its chunk) loaded wins.
     if (gate.action === 'threw' && route === to && opts.guardNotFound && gen === _navGen) {
       answerRefused(gate.error)
-      gate = refusal(gate, await opts.guardNotFound(pageHost(gen, initialPath, to, asked), to, from, gate), { gen, href: initialPath, isFirst: true })
+      gate = refusal(gate, await opts.guardNotFound(pageHost(gen, initialPath, asked), to, from, gate), { gen, href: initialPath, isFirst: true })
       if (isOver(gen, gate)) return { kind: 'superseded' }
     }
     if ('action' in gate) {
-      const refused = initialRefusal(gate, what, gen, alive)
+      const refused = initialRefusal(gate, gen, alive)
       if (refused) return refused
     } else {
       router._guardNotFound = gate._guard
