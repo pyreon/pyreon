@@ -88,17 +88,17 @@ export function pageFilesPlugin(client: BuiltClient, routeFiles: readonly RouteF
           const stylesheets = stylesheetsIn(bundle)
           const inClient = clientStylesOf(client, { ...parts, routes: new Map() })?.islands ?? {}
           const own = clientStyles({
-              parts: { ...parts, islands: new Map([...parts.islands].filter(([name]) => !Object.hasOwn(inClient, name))) },
-              shared: Object.keys(bundle).filter((file) => isEntry(bundle[file])),
-              chunksOf: (file) => chunksOf(bundle, file),
-              stylesheets: (chunks) => {
-                const names = stylesheets(chunks)
-                for (const name of names) files.add(name)
+            parts: { ...parts, islands: new Map([...parts.islands].filter(([name]) => !Object.hasOwn(inClient, name))) },
+            shared: Object.keys(bundle).filter((file) => isEntry(bundle[file])),
+            chunksOf: (file) => chunksOf(bundle, file),
+            stylesheets: (chunks) => {
+              const names = stylesheets(chunks)
+              for (const name of names) files.add(name)
 
-                return names.map(address)
-              },
-              nonce: client.nonce,
-            })
+              return names.map(address)
+            },
+            nonce: client.nonce,
+          })
           styles = defined({ ...own, islands: { ...own?.islands, ...inClient } })
         }
         const code = styles

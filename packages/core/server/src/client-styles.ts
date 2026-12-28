@@ -41,6 +41,13 @@ export function stylesheetLinks(hrefs: readonly string[], nonce?: string): strin
   return hrefs.map((href) => `<link rel="stylesheet" crossorigin href="${inAttribute(href)}"${own}>\n`).join('')
 }
 
+export interface StreamedLinks {
+  /** Takes the names of the islands as they render. */
+  shown: Set<string>
+  inHead: () => string
+  late: () => string
+}
+
 /** Adds links to the `<head>`, then takes itself and the `<noscript>` before it out: they stand in the element that the app starts on. */
 const ADD_TO_HEAD =
   'function(a,n){var d=document,c=d.currentScript;a.forEach(function(h){var l=d.createElement("link");l.rel="stylesheet";l.crossOrigin="";'
@@ -53,7 +60,7 @@ const ADD_TO_HEAD =
 export function streamedLinks(styles: ClientStyles | undefined, router: Router, nonceAttr: string): StreamedLinks {
   const shown = new Set<string>()
   const given = new Set<string>()
-  const news = (): string[] => {
+  const fresh = (): string[] => {
     const hrefs = pageStylesheets(styles, router, shown).filter((href) => !given.has(href))
     for (const href of hrefs) given.add(href)
 
@@ -62,20 +69,13 @@ export function streamedLinks(styles: ClientStyles | undefined, router: Router, 
 
   return {
     shown,
-    inHead: () => stylesheetLinks(news(), styles?.nonce),
+    inHead: () => stylesheetLinks(fresh(), styles?.nonce),
     late: () => {
-      const hrefs = news()
+      const hrefs = fresh()
       if (hrefs.length === 0) return ''
       const args = escapeJsonForScript(JSON.stringify([hrefs, styles?.nonce]).slice(1, -1))
 
       return `<noscript>${stylesheetLinks(hrefs, styles?.nonce)}</noscript><script${nonceAttr}>(${ADD_TO_HEAD})(${args})</script>`
     },
   }
-}
-
-export interface StreamedLinks {
-  /** Takes the names of the islands as they render. */
-  shown: Set<string>
-  inHead: () => string
-  late: () => string
 }
