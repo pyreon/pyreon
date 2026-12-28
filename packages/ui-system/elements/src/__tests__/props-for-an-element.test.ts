@@ -421,3 +421,53 @@ describe.each(['h()', 'client'] as const)('an Overlay with elements in both slot
     expect(names(document.querySelector('p')!).filter((name) => name !== 'style')).toEqual([])
   })
 })
+
+describe.each(['h()', 'client'] as const)('after the browser took over a page of the server, %s', (written) => {
+  const hydrated = async (source: string, scope: Scope) => {
+    const root = document.body.appendChild(document.createElement('div'))
+    const live = source.replace(/live\((.*?)\)\}/g, written === 'client' ? '$1()}' : '_rp(() => $1())}')
+    root.innerHTML = await renderToString(h(compile(live, scope, written === 'client' ? 'server' : 'h()'), null))
+    const el = root.firstElementChild as HTMLElement
+    stops.push(hydrateRoot(root, h(compile(live, scope, written), null)))
+    expect(root.firstElementChild).toBe(el)
+
+    return el
+  }
+
+  it('the trigger of an Overlay opens by a click and says so', async () => {
+    const button = await hydrated(`const App = () => <Overlay type="modal" trigger={<button aria-label="own">open</button>}><p>content</p></Overlay>`, {})
+    expect(button.getAttribute('aria-expanded')).toBe('false')
+    button.click()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(button.getAttribute('aria-expanded')).toBe('true')
+    expect(button.getAttribute('aria-label')).toBe('own')
+    expect(document.querySelector('p')!.getAttribute('role')).toBe('dialog')
+  })
+
+  it('an added class and style change and go, and the own ones stay', async () => {
+    const cls = signal<string | undefined>('hot')
+    const style = signal<object | undefined>({ color: 'red', width: '1px' })
+    const el = await hydrated(`const App = () => <Util className={live(cls)} style={live(style)}><b class="own" style="height: 2px; width: 3px">x</b></Util>`, { cls, style })
+    expect([[...el.classList].sort(), styleOf(el)]).toEqual([['hot', 'own'], { color: 'red', height: '2px', width: '3px' }])
+    cls.set('cold')
+    style.set({ color: 'blue' })
+    await Promise.resolve()
+    expect([[...el.classList].sort(), styleOf(el)]).toEqual([['cold', 'own'], { color: 'blue', height: '2px', width: '3px' }])
+    cls.set(undefined)
+    style.set(undefined)
+    await Promise.resolve()
+    expect([[...el.classList], styleOf(el)]).toEqual([['own'], { height: '2px', width: '3px' }])
+  })
+
+  it('an added attribute changes, and the own one stays', async () => {
+    const open = signal('no')
+    const el = await hydrated(
+      `const App = () => <List itemProps={{ 'data-open': _rp(() => open()), title: _rp(() => open()) }}><li title="own">a</li></List>`,
+      { open },
+    )
+    expect([el.dataset.open, el.title]).toEqual(['no', 'own'])
+    open.set('yes')
+    await Promise.resolve()
+    expect([el.dataset.open, el.title]).toEqual(['yes', 'own'])
+  })
+})

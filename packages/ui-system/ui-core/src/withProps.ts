@@ -13,10 +13,10 @@ import { cx, h, mergeProps, normalizeStyleValue, onMount, toKebabCase } from '@p
 import { _createVNode, _isNativeItem, _isVNode, REACTIVE_PROP } from '@pyreon/core/internal'
 import { renderEffect } from '@pyreon/reactivity'
 import { _applyProps, _setStyle, delegatedPropName } from '@pyreon/runtime-dom'
-import { _declareRootDecoration } from '@pyreon/runtime-dom/internal'
+import { _declareRootDecoration, _isHydrationActive } from '@pyreon/runtime-dom/internal'
 
 type Props = Record<string, unknown>
-type Ref = ((el: Element | null) => void) | { current: unknown } | null | undefined
+type Ref = ((el: Element | null) => void) | { current: unknown }
 type Handler = ((...args: unknown[]) => unknown) | undefined
 /** The HTML of one element on the server (`_ssr` of `@pyreon/runtime-server`), known by its method. */
 type ServerElement = { withRootAttrs?: (added: Props, ownStay: true) => VNodeChild }
@@ -62,7 +62,7 @@ const mergeStyle = (added: unknown, own: unknown): unknown =>
 
 const giveTo = (ref: Ref, el: Element | null): void => {
   if (typeof ref === 'function') ref(el)
-  else if (ref) ref.current = el
+  else ref.current = el
 }
 
 /** `own` with what `added` brings. A value that can change stays a getter. */
@@ -131,24 +131,31 @@ const declarations = (style: unknown): [name: string, value: string, priority: s
 /**
  * Keeps the added class and style on an element whose template writes its own. A template writes the whole class again
  * when it changes, and it does not know about ours, so a change of the attribute puts back what is missing.
+ *
+ * Ours is what we have put there. `fromServer`: the server did it for us. Anything else is the element's own.
  */
-const dress = (el: HTMLElement, added: Props): (() => void) => {
+const dress = (el: HTMLElement, added: Props, fromServer: boolean): (() => void) => {
   const { classList, style } = el
   const addedClass = classKey(added)
-  let classes: string[] = []
-  let styles = new Map<string, string>()
+  const classesNow = () => cx(now(added[addedClass]) as ClassValue).split(/\s+/).filter(Boolean)
+  let classes = new Set(fromServer ? classesNow() : [])
+  let styles = new Map(fromServer ? declarations(now(added.style)).map(([name, value]) => [name, value]) : [])
   const put = (): void => {
-    const wanted = cx(now(added[addedClass]) as ClassValue).split(/\s+/).filter(Boolean)
-    const gone = classes.filter((name) => !wanted.includes(name))
-    if (gone.length > 0) classList.remove(...gone)
-    if (wanted.some((name) => !classList.contains(name))) classList.add(...wanted)
-    classes = wanted
+    const wanted = classesNow()
+    const ours = new Set<string>()
+    for (const name of wanted) {
+      if (classes.has(name) || !classList.contains(name)) ours.add(name)
+      if (!classList.contains(name)) classList.add(name)
+    }
+    for (const name of classes) {
+      if (!ours.has(name)) classList.remove(name)
+    }
+    classes = ours
 
     const next = new Map<string, string>()
     for (const [name, value, priority] of declarations(now(added.style))) {
       const present = style.getPropertyValue(name)
-      // Another value is the element's own.
-      if (present !== '' && present !== value && present !== styles.get(name)) continue
+      if (present !== '' && present !== styles.get(name)) continue
       if (present !== value) style.setProperty(name, value, priority)
       next.set(name, value)
     }
@@ -181,43 +188,56 @@ const after = (el: Element, key: string, added: Props): Handler => {
   }
 }
 
+/** An empty element of the same kind with `props`, in a document that loads nothing: what the server wrote for them. */
+const written = (el: Element, props: Props): Element => {
+  const inert = document.createElement('template').content.ownerDocument
+  const twin = inert.createElementNS(el.namespaceURI, el.localName)
+  _applyProps(twin, props)?.()
+
+  return twin
+}
+
 /** Shows a compiled item with more props on its element. */
 const DressedItem = (props: { item: NativeItem; added: Props }): VNodeChild => {
+  const added = withGetters(props.added)
+  const dressed = 'class' in added || 'className' in added || 'style' in added
+  // An item knows the element that it made last, and it may be shown in two places. A copy knows the one of this place.
+  const item = Object.create(props.item) as NativeItem
+  const fromServer = _isHydrationActive()
+  // The server put the class and the style into the tag, which the template does not know.
+  if (dressed) _declareRootDecoration(item)
   onMount(() => {
-    const el = props.item.el as HTMLElement
-    const added = withGetters(props.added)
+    const el = item.el
     const attributes: Props = {}
+    const rest: Props = {}
     for (const key in added) {
       if (key === 'class' || key === 'className' || key === 'style') continue
       if (HANDLER.test(key)) attributes[key] = after(el, key, added)
-      else if (key === 'ref' || !el.hasAttribute(key)) {
-        Object.defineProperty(attributes, key, Object.getOwnPropertyDescriptor(added, key)!)
-      }
+      else Object.defineProperty(key === 'ref' ? attributes : rest, key, Object.getOwnPropertyDescriptor(added, key)!)
+    }
+    const served = fromServer ? written(el, rest) : undefined
+    for (const key in rest) {
+      // What the server wrote for us is not the element's own.
+      if (el.hasAttribute(key) && el.getAttribute(key) !== served?.getAttribute(key)) continue
+      Object.defineProperty(attributes, key, Object.getOwnPropertyDescriptor(rest, key)!)
     }
     const ends = [_applyProps(el, attributes)]
-    if (looks(added)) ends.push(dress(el, added))
+    if (dressed) ends.push(dress(el, added, fromServer))
 
     return () => {
       for (const end of ends) end()
     }
   })
 
-  return props.item as unknown as VNodeChild
+  return item as unknown as VNodeChild
 }
 
-const looks = (props: Props): boolean => 'class' in props || 'className' in props || 'style' in props
-
 /**
- * `content` with `added` on it. A list, a fragment, a portal, text and data have no one element that could take the
- * props, so they are returned as they are.
+ * `content` with `added` on it. A list, a fragment, text and data have no one element that could take the props, so they
+ * are returned as they are.
  */
 export const withProps = (content: unknown, added: Props): VNodeChild => {
-  if (_isNativeItem(content)) {
-    // The server put the class and the style into the tag, which the template does not know.
-    if (looks(added)) _declareRootDecoration(content)
-
-    return h(DressedItem, { item: content, added })
-  }
+  if (_isNativeItem(content)) return h(DressedItem, { item: content, added })
   if (!_isVNode(content)) {
     const { withRootAttrs } = content as ServerElement
 
@@ -225,7 +245,7 @@ export const withProps = (content: unknown, added: Props): VNodeChild => {
   }
   const { type, children, key } = content as VNode
   if (typeof type === 'symbol') return content
-  const own = (content.props ?? {}) as Props
+  const own = content.props as Props
   if (type === DressedItem) return h(DressedItem, { item: own.item as NativeItem, added: merge(own.added as Props, added) })
   const props = merge(own, added)
   if (children.length > 0 && !('children' in own)) delete props.children
