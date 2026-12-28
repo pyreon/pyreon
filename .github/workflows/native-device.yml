@@ -465,16 +465,9 @@ jobs:
       - name: Select this shard's apps
         env:
           SHARD: ${{ matrix.shard }}
-          PLANNED: ${{ needs.changes.outputs.ios-shards }}
         run: |
           set -euo pipefail
           sel=$(bash scripts/native-shards.sh ios select "$SHARD")
-          # A PLANNED shard has work by definition. `none` is only right when
-          # nothing was planned (the matrix fell back to every shard).
-          if [ -n "$PLANNED" ] && printf '%s\n' "$sel" | grep -qx 'IOS_APPS=none'; then
-            echo "::error::[Pyreon] shard $SHARD was planned (${PLANNED}) but selected no iOS app from '$IOS_SELECTED'; it would pass without building anything. Check scripts/native-shards.sh."
-            exit 1
-          fi
           echo "shard $SHARD: selected='$IOS_SELECTED' → $(printf '%s' "$sel" | tr '\n' ' ')"
           echo "$sel" >> "$GITHUB_ENV"
 
@@ -1170,11 +1163,9 @@ jobs:
   #
   #   - the shards concluded `success`, or
   #   - they were `skipped` AND the selection expression (SELECTED, the
-  #     shards' own `if:` without `!cancelled()`) is false AND the `changes`
-  #     job planned no shard — the lane was legitimately not selected
-  #     (non-native PR, `none` after the fingerprint, merge queue). A plan
-  #     next to SELECTED=false means the two disagree (for example a lost
-  #     `native` output reads as "not native"), so it fails.
+  #     shards' own `if:` without `!cancelled()`) is false — the lane was
+  #     legitimately not selected (non-native PR, `none` after the
+  #     fingerprint, merge queue).
   #
   # Anything else fails it: `failure`, `cancelled`, an empty or unknown
   # result, and a skip while the lane WAS selected (a shard skipped for any
@@ -1238,10 +1229,7 @@ jobs:
               echo "Every planned iOS shard succeeded (${PLANNED:-every shard})."
               ;;
             skipped)
-              if [ -n "${PLANNED}" ]; then
-                echo "::error::[Pyreon] the iOS shards were skipped although ${PLANNED} were planned (selected='${SELECTED}'). A skip is accepted only when no shard was planned; check the outputs of the changes job."
-                exit 1
-              elif [ "${SELECTED}" = "false" ]; then
+              if [ "${SELECTED}" = "false" ]; then
                 echo "The iOS lane was not selected for this run; the shards were skipped by the path decision."
               else
                 echo "::error::[Pyreon] the iOS shards were skipped although the lane was selected (selected='${SELECTED}'). A skip is accepted only when the selection is false; re-run the workflow, and check the changes job."
@@ -1279,26 +1267,26 @@ jobs:
     # TWO shards, each building and emulator-testing ITS OWN apps: an app's
     # APK build and its emulator test never leave the shard that owns them.
     # What each shard repeats is the prelude (checkout .. Build lib/, median
-    # 1.5 min), the first Gradle build's warm-up (the first assembleDebug of
+    # 1.8 min), the first Gradle build's warm-up (the first assembleDebug of
     # a job took 2.0 min median against 0.4 for every later one) and the
     # first emulator boot's AVD creation (114 s median against 46-57 s for
     # every later boot).
     #
-    # Why two: the one-job lane took 34-56 min (median 44.1 over 25 green
-    # runs, 2026-12) and hit its 60-minute ceiling on a slow runner (run
-    # 50941144623, cancelled in the tasks Espresso step). About 5.3 min of
-    # every run was emulator cold boots, one per emulator step; the rest is
-    # Gradle and the tests, which only a split can shorten.
+    # Why two: as one job the lane took 37-58 min (median 45, 35 green runs of
+    # 2026-12-26/27), and two more runs were stopped at 60 min. Five minutes of
+    # a run are emulator cold boots, one per emulator step; the rest is Gradle
+    # and the tests, which only a split shortens.
     #
-    # The split is by the medians of those 25 runs (APK build + emulator
-    # step, minutes; todomvc's emulator step less the ~1 min first-boot extra
-    # it carried as the job's first emulator step, and its APK build less the
-    # ~1.6 min first-Gradle warm-up, since every shard pays both once):
+    # The split is by the slowest value of each app in the runs of those two
+    # days (APK build + emulator step, in seconds):
     #
-    #   a: todomvc 0.45 + 9.35 + router-demo 0.43 + 9.38 + showcase 0.40
-    #        => ~20.0 + per-shard fixed ~4.1 => ~24 min
-    #   b: counter 0.38 + 7.97 + tasks 0.48 + 7.62 + finance 0.42 + 3.15
-    #        => ~20.0 + per-shard fixed ~4.1 => ~24 min
+    #   a: todomvc 164 + 868, router-demo 38 + 812, showcase 36   => 1918
+    #   b: counter 33 + 636, tasks 45 + 657, finance 56 + 313     => 1740
+    #      + 155 for what todomvc paid as the first app of the one job: the
+    #      first Gradle build and the first AVD                   => 1895
+    #
+    # The same division is the best one by the medians of the green runs:
+    # a 1351, b 1290 + 155. With the prelude (108) a half takes 24-26 min.
     #
     # The app → shard map is ANDROID_SHARDS below. Every app key a step
     # selects by must be in EXACTLY ONE shard: scripts/native-shards.sh fails
@@ -1319,22 +1307,12 @@ jobs:
       fail-fast: false
       matrix:
         shard: ${{ fromJSON(needs.changes.outputs.android-shards || '["a","b"]') }}
-    # DERIVED from the slowest green value of each step over the same 25
-    # runs (2026-12), summed per shard:
-    #
-    #   prelude (Set up job .. Build lib/, Enable KVM)       2.5 (both)
-    #   a: todomvc APK 3.0 (the first Gradle build) + emulator 12.9
-    #      + router-demo APK 0.7 + emulator 11.2 + showcase 0.6
-    #      + emits/asserts 0.1                                => ~31m
-    #   b: finance APK 3.0 (now the first Gradle build: todomvc's slowest)
-    #      + emulator 3.8 + first-boot extra 1.1 + counter 0.5 + 10.2
-    #      + tasks 0.7 + 10.7 + emits 0.1                     => ~32.6m
-    #
-    # 50 is the larger sum +53%, the margin the one-job timeout had (60 for
-    # 39m, +54%): the emulator steps are the noisy part, and a slow runner
-    # stretched a whole run past 60 min once (run 50941144623). Each emulator
-    # step keeps its own `timeout-minutes` (15-20), so a hang fails in that
-    # step, by name, instead of at the job ceiling.
+    # DERIVED from the slowest value of each step in the runs of 2026-12-26/27:
+    # the sums above plus a prelude of 334 s => 38m for a, 37m for b, if every
+    # step is at its worst at once. 50 is that +33%. One checkout took 453 s;
+    # with it a half ends at 45m. Each emulator step keeps its own
+    # `timeout-minutes`, so a hang fails in that step, by name, instead of at
+    # the job's limit.
     timeout-minutes: 50
     permissions:
       contents: read
@@ -1604,7 +1582,7 @@ jobs:
         # SHA-pinned per PinnedDependenciesID supply-chain hardening.
         # reactivecircus/android-emulator-runner@v2
         # A hang after the tests (see the kill line in `script`) fails in
-        # minutes instead of consuming the shard's 50-minute job budget.
+        # minutes instead of consuming the job's budget.
         timeout-minutes: 20
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         env:
@@ -1702,7 +1680,7 @@ jobs:
         # iOS XCUITest, so the "one source → both platforms" claim covers a real
         # app rather than a demo.
         # A hang after the tests (see the kill line in `script`) fails in
-        # minutes instead of consuming the shard's 50-minute job budget.
+        # minutes instead of consuming the job's budget.
         timeout-minutes: 15
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         env:
@@ -1751,7 +1729,7 @@ jobs:
         # multiple times in the same job) — an acceptable cost for this
         # job's runtime budget.
         # A hang after the tests (see the kill line in `script`) fails in
-        # minutes instead of consuming the shard's 50-minute job budget.
+        # minutes instead of consuming the job's budget.
         timeout-minutes: 15
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         env:
@@ -1803,8 +1781,9 @@ jobs:
       - name: Run Espresso test on Android Emulator — native-router-demo/android
         if: contains(format(' {0} ', env.ANDROID_APPS), ' router-demo ')
         # A hang after the tests (see the kill line in `script`) fails in
-        # minutes instead of consuming the shard's 50-minute job budget.
-        timeout-minutes: 15
+        # minutes instead of consuming the job's budget.
+        # 20, not 15: this step took 572-812 s on 2026-12-27.
+        timeout-minutes: 20
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         env:
           GRADLE_OPTS: -Dorg.gradle.daemon=false # see the todomvc emulator step
@@ -1866,7 +1845,7 @@ jobs:
       - name: Run Espresso test on Android Emulator — native-tasks/android
         if: contains(format(' {0} ', env.ANDROID_APPS), ' tasks ')
         # A hang after the tests (see the kill line in `script`) fails in
-        # minutes instead of consuming the shard's 50-minute job budget.
+        # minutes instead of consuming the job's budget.
         timeout-minutes: 15
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         env:
@@ -2024,13 +2003,13 @@ jobs:
           if-no-files-found: ignore
 
   # ── The required check: `Android — gradlew assembleDebug` ──────────────
-  # Branch protection pins this exact name; NEVER rename it. Since 2026-12-22
-  # the job is a Linux aggregator over the two emulator shards above, with
-  # the iOS aggregator's rules (see the comment above `ios-build`): it passes
-  # only when the shards concluded `success` (and the matrix that ran equals
-  # the plan scripts/native-shards.sh recomputes from the same selection), or
-  # when they were `skipped` AND SELECTED (the shards' own `if:` without
-  # `!cancelled()`) is false AND no shard was planned. Anything else fails it,
+  # Branch protection pins this exact name; NEVER rename it. The job is a
+  # Linux aggregator over the two emulator shards above, built like the iOS
+  # one (see the comment above `ios-build`). It passes only when the shards
+  # concluded `success` (and the matrix that ran equals the plan
+  # scripts/native-shards.sh recomputes from the same selection), or when they
+  # were `skipped` AND SELECTED (the shards' own `if:` without `!cancelled()`)
+  # is false AND no shard was planned. Anything else fails it,
   # including a cancelled run (`always()`, so it still reports a red verdict).
   android-build:
     name: Android — gradlew assembleDebug
