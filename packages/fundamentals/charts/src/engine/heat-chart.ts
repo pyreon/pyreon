@@ -72,12 +72,12 @@ export function heatFrameFor(grid: HeatGrid, w: Double, h: Double, fontSize: Dou
     const lw = measure(r, fontSize)
     if (lw > widest) widest = lw
   }
-  const left = widest + 8.0
-  const plotW = Math.max(0.0, w - left - 4.0)
-  const colNames = fitNames(grid.cols, plotW, fontSize, 'auto', measure)
+  const rowsW = widest + 8.0
+  const colNames = fitNames({ names: grid.cols, at: [], left: rowsW, room: Math.max(0.0, w - rowsW - 4.0), fontSize, mode: 'auto' }, measure)
+  const left = colNames.left
   const bottom = fontSize + 8.0 + colNames.slantH
 
-  return { plot: { x: left, y: 4.0, w: plotW, h: Math.max(0.0, h - 4.0 - bottom) }, colNames }
+  return { plot: { x: left, y: 4.0, w: Math.max(0.0, w - left - 4.0), h: Math.max(0.0, h - 4.0 - bottom) }, colNames }
 }
 
 /** The plot rect of `heatFrameFor`. Shared by the draw and the hit test, so a hit can never disagree with the paint. */

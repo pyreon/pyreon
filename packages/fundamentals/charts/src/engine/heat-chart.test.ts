@@ -87,7 +87,7 @@ describe('column names with too little room', () => {
   it.each([[320, 5], [320, 12], [320, 24], [320, 52], [480, 12], [1100, 24]])('%i px with %i columns: no name lies on the one beside it', (w, count) => {
     for (const names of [long(count), short(count)]) {
       const drawn = drawnNames(names, w)
-      expect(drawn.length).toBeGreaterThan(count / 4)
+      expect(drawn.length).toBeGreaterThanOrEqual(count / 4)
       for (let i = 1; i < drawn.length; i++) {
         const [a, b] = [drawn[i - 1]!, drawn[i]!]
         const apart = b.at.x - a.at.x
@@ -117,8 +117,9 @@ describe('column names with too little room', () => {
   it('the axis of a chart with the same room does the same', () => {
     const names = long(24)
     const plot = heatPlotFor(gridOf(names), 320, 220, size, measure)
-    const axis = fitNames(names, plot.w, size, 'auto', measure)
-    expect([axis.rotate, axis.every]).toEqual([-45, 2])
+    const left = measure('Mon', size) + 8
+    const axis = fitNames({ names, at: [], left, room: 320 - left - 4, fontSize: size, mode: 'auto' }, measure)
+    expect([axis.rotate, axis.every, axis.left]).toEqual([-45, 2, plot.x])
     expect(drawnNames(names, 320).map((c) => c.text)).toEqual(names.filter((_, i) => i % 2 === 0))
   })
   it('the svg of the server draws the same cells and names', () => {

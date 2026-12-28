@@ -2289,6 +2289,62 @@ export const CHART_ENGINE_STRUCTS: readonly StructIR[] = [
     "external": true
   },
   {
+    "name": "NameRow",
+    "fields": [
+      {
+        "name": "names",
+        "type": {
+          "kind": "array",
+          "element": {
+            "kind": "string"
+          }
+        }
+      },
+      {
+        "name": "at",
+        "type": {
+          "kind": "array",
+          "element": {
+            "kind": "typeRef",
+            "name": "Double",
+            "args": []
+          }
+        }
+      },
+      {
+        "name": "left",
+        "type": {
+          "kind": "typeRef",
+          "name": "Double",
+          "args": []
+        }
+      },
+      {
+        "name": "room",
+        "type": {
+          "kind": "typeRef",
+          "name": "Double",
+          "args": []
+        }
+      },
+      {
+        "name": "fontSize",
+        "type": {
+          "kind": "typeRef",
+          "name": "Double",
+          "args": []
+        }
+      },
+      {
+        "name": "mode",
+        "type": {
+          "kind": "string"
+        }
+      }
+    ],
+    "external": true
+  },
+  {
     "name": "NameFit",
     "fields": [
       {
@@ -2307,6 +2363,14 @@ export const CHART_ENGINE_STRUCTS: readonly StructIR[] = [
       },
       {
         "name": "slantH",
+        "type": {
+          "kind": "typeRef",
+          "name": "Double",
+          "args": []
+        }
+      },
+      {
+        "name": "left",
         "type": {
           "kind": "typeRef",
           "name": "Double",
@@ -15160,6 +15224,7 @@ export const CHART_ENGINE_DECLARED_NAMES: readonly string[] = [
   "LegendPlan",
   "LegendPosition",
   "NameFit",
+  "NameRow",
   "NavigatorLayout",
   "Ohlc",
   "ParallelAxis",

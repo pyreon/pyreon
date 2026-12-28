@@ -423,14 +423,33 @@ public struct LayoutConfig {
   }
 }
 
+public struct NameRow: Codable {
+  public var names: [String]
+  public var at: [Double]
+  public var left: Double
+  public var room: Double
+  public var fontSize: Double
+  public var mode: String
+  public init(names: [String], at: [Double], left: Double, room: Double, fontSize: Double, mode: String) {
+    self.names = names
+    self.at = at
+    self.left = left
+    self.room = room
+    self.fontSize = fontSize
+    self.mode = mode
+  }
+}
+
 public struct NameFit: Codable {
   public var rotate: Double
   public var every: Int
   public var slantH: Double
-  public init(rotate: Double, every: Int, slantH: Double) {
+  public var left: Double
+  public init(rotate: Double, every: Int, slantH: Double, left: Double) {
     self.rotate = rotate
     self.every = every
     self.slantH = slantH
+    self.left = left
   }
 }
 
@@ -5325,29 +5344,43 @@ public func valueTickTarget(_ width: Double, _ height: Double, _ fontSize: Doubl
     return autoTickCount(height - 8.0 - (fontSize + 10.0), Y_TICK_SPACING)
   }
 
-public func fitNames(_ names: [String], _ room: Double, _ fontSize: Double, _ mode: String, _ measure: @escaping (String, Double) -> Double) -> NameFit {
-    var rotate = 0.0
-    var every = 1
-    var slantH = 0.0
-    let sample = labelSample(names, fontSize, LABEL_GAP, measure)
-    let overflow = sample.need > room && names.count > 1
-    if (mode == "rotate" && names.count > 0) || (mode == "auto" && overflow) {
-      rotate = -45.0
-      slantH = (sample.widest + fontSize) * 0.7071 - fontSize
-      if slantH < 0.0 {
-        slantH = 0.0
-      }
-      let bandW = room / Double(names.count)
-      let perLabel = fontSize * 1.3
-      if bandW < perLabel && bandW > 0.0 {
-        every = ceilRatio(perLabel, bandW)
-      }
-    } else {
-      if mode == "thin" && overflow {
-        every = ceilRatio(sample.need, room)
-      }
+public func fitNames(_ row: NameRow, _ measure: @escaping (String, Double) -> Double) -> NameFit {
+    let n = row.names.count
+    let sample = labelSample(row.names, row.fontSize, LABEL_GAP, measure)
+    let overflow = sample.need > row.room && n > 1
+    if (row.mode == "rotate" && n > 0) || (row.mode == "auto" && overflow) {
+      return slantNames(row, sample.widest, measure)
     }
-    return NameFit(rotate: rotate, every: every, slantH: slantH)
+    return NameFit(rotate: 0.0, every: row.mode == "thin" && overflow ? ceilRatio(sample.need, row.room) : 1, slantH: 0.0, left: row.left)
+  }
+
+public func slantNames(_ row: NameRow, _ widest: Double, _ measure: (String, Double) -> Double) -> NameFit {
+    let n = row.names.count
+    let slantH = max(0.0, (widest + row.fontSize) * 0.7071 - row.fontSize)
+    if row.room <= 0.0 {
+      return NameFit(rotate: -45.0, every: 1, slantH: slantH, left: row.left)
+    }
+    let end = row.left + row.room
+    let everyIn = { (room: Double) -> Int in ceilRatio(row.fontSize * 1.3 * Double(n), room) }
+    var every = 0
+    var next = everyIn(row.room)
+    var left = row.left
+    while next > every {
+      every = next
+      left = row.left
+      var i = 0
+      while i < n {
+        let share = i < row.at.count ? row.at[i] : (Double(i) + 0.5) / Double(n)
+        let reach = (measure(row.names[i], row.fontSize) + row.fontSize / 2.0) * 0.7071
+        if share < 1.0 {
+          left = max(left, (reach - end * share) / (1.0 - share))
+        }
+        i = pyreonAdd(i, every)
+      }
+      left = min(left, row.left + row.room / 2.0)
+      next = everyIn(end - left)
+    }
+    return NameFit(rotate: -45.0, every: every, slantH: slantH, left: left)
   }
 
 public func fitRows(_ count: Int, _ height: Double, _ fontSize: Double) -> Int {
@@ -5396,13 +5429,14 @@ public func computeLayout(_ cfg: LayoutConfig, _ measure: @escaping (String, Dou
     let right = (hasY2 ? widest2 + LABEL_GAP + tickLen : padRight) + y2TitleH + ((cfg.rightReserve ?? 0.0))
     let provisionalW = max(0.0, cfg.width - left - right)
     let xCount = cfg.xTickCount > 0.0 ? cfg.xTickCount : autoTickCount(provisionalW, X_TICK_SPACING)
-    let xNames = !cfg.showXAxis || cfg.horizontal == true ? [] : cfg.categories.count > 0 ? cfg.categories : numericXTicks(0.0, provisionalW, xCount).map({ t in t.label })
+    let hasNames = cfg.showXAxis && cfg.horizontal != true
+    let xNumbers = hasNames && cfg.categories.count == 0 ? numericXTicks(0.0, provisionalW, xCount) : []
     let mode = (cfg.xLabels ?? "auto")
-    let fit = fitNames(xNames, provisionalW, cfg.fontSize, mode == "auto" && cfg.categories.count == 0 ? "thin" : mode, measure)
+    let fit = fitNames(NameRow(names: hasNames && cfg.categories.count > 0 ? cfg.categories : xNumbers.map({ t in t.label }), at: xNumbers.map({ t in t.pos / provisionalW }), left: left, room: provisionalW, fontSize: cfg.fontSize, mode: mode == "auto" && cfg.categories.count == 0 ? "thin" : mode), measure)
     var edgeLeft = 0.0
     var edgeRight = 0.0
     if cfg.showXAxis && fit.rotate == 0.0 && (cfg.horizontal == true || cfg.categories.count == 0) {
-      let edgeTicks = cfg.horizontal == true ? makeTicks(cfg.yDomain, 0.0, provisionalW, yCount, cfg.yFormat) : numericXTicks(0.0, provisionalW, xCount)
+      let edgeTicks = cfg.horizontal == true ? makeTicks(cfg.yDomain, 0.0, provisionalW, yCount, cfg.yFormat) : xNumbers
       for tick in edgeTicks {
         let half = measure(tick.label, cfg.fontSize) / 2.0
         let overLeft = half - tick.pos + LABEL_GAP
@@ -5415,7 +5449,7 @@ public func computeLayout(_ cfg: LayoutConfig, _ measure: @escaping (String, Dou
         }
       }
     }
-    let leftG = max(left, edgeLeft)
+    let leftG = max(fit.left, edgeLeft)
     let rightG = max(right, edgeRight)
     let bottom = (cfg.showXAxis ? cfg.fontSize + LABEL_GAP + fit.slantH + tickLen : 0.0) + xTitleH
     let gutters = Gutters(left: leftG, right: rightG, top: padTop, bottom: bottom)
@@ -13058,11 +13092,11 @@ public func heatFrameFor(_ grid: HeatGrid, _ w: Double, _ h: Double, _ fontSize:
         widest = lw
       }
     }
-    let left = widest + 8.0
-    let plotW = max(0.0, w - left - 4.0)
-    let colNames = fitNames(grid.cols, plotW, fontSize, "auto", measure)
+    let rowsW = widest + 8.0
+    let colNames = fitNames(NameRow(names: grid.cols, at: [], left: rowsW, room: max(0.0, w - rowsW - 4.0), fontSize: fontSize, mode: "auto"), measure)
+    let left = colNames.left
     let bottom = fontSize + 8.0 + colNames.slantH
-    return HeatFrame(plot: PyreonChartRect(x: left, y: 4.0, w: plotW, h: max(0.0, h - 4.0 - bottom)), colNames: colNames)
+    return HeatFrame(plot: PyreonChartRect(x: left, y: 4.0, w: max(0.0, w - left - 4.0), h: max(0.0, h - 4.0 - bottom)), colNames: colNames)
   }
 
 public func heatPlotFor(_ grid: HeatGrid, _ w: Double, _ h: Double, _ fontSize: Double, _ measure: @escaping (String, Double) -> Double) -> PyreonChartRect { heatFrameFor(grid, w, h, fontSize, measure).plot }

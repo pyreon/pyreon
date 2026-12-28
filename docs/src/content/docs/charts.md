@@ -434,8 +434,9 @@ iOS and Android as a literal.
 - **Labels that do not fit** — `xLabels`: `auto` (default) slants overflowing
   category labels 45° and thins numeric ones to every k-th; `rotate` and
   `thin` force one; `all` draws every label upright and lets them collide.
-  The horizontal frame thins its category rows the same way, and the names of
-  a heatmap do what `auto` does.
+  Where the first slanted names would begin outside the chart, the plot moves to
+  the right to make room for them. The horizontal frame thins its category rows
+  the same way, and the names of a heatmap do what `auto` does.
 - **Locale** — `locale="de-DE"` formats numbers (and, under a time axis, the
   dates) through `Intl` on every surface: `1.234,5`, `12. Mär.`. An explicit
   `format` / `xFormat` wins; `registerLocale` refines what Intl produces.

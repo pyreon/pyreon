@@ -68,7 +68,9 @@ data class PlotLayout(var plot: PyreonChartRect, var xTicks: List<Tick>, var yTi
 
 data class LayoutConfig(var width: Double, var height: Double, var xDomain: Domain, var yDomain: Domain, var categories: List<String>, var fontSize: Double, var xTickCount: Double, var yTickCount: Double, var showXAxis: Boolean, var showYAxis: Boolean, var rightReserve: Double? = null, var yFormat: ((Double) -> String)? = null, var xFormat: ((Double) -> String)? = null, var xTime: Boolean? = null, var y2Domain: Domain? = null, var y2Format: ((Double) -> String)? = null, var horizontal: Boolean? = null, var xTitle: String? = null, var yTitle: String? = null, var y2Title: String? = null, var yLog: Boolean? = null, var yLogMin: Double? = null, var yLogMax: Double? = null, var yViewTicks: ((Domain, Double, Double, Double, ((Double) -> String)?) -> List<Tick>)? = null, var yViewReal: Domain? = null, var xViewTicks: ((Domain, Double, Double, Double, ((Double) -> String)?) -> List<Tick>)? = null, var xViewReal: Domain? = null, var xNumeric: Boolean? = null, var yTime: Boolean? = null, var xLabels: String? = null)
 
-data class NameFit(var rotate: Double, var every: Long, var slantH: Double)
+data class NameRow(var names: List<String>, var at: List<Double>, var left: Double, var room: Double, var fontSize: Double, var mode: String)
+
+data class NameFit(var rotate: Double, var every: Long, var slantH: Double, var left: Double)
 
 data class LabelSample(var widest: Double, var need: Double)
 
@@ -2316,29 +2318,43 @@ fun valueTickTarget(width: Double, height: Double, fontSize: Double, horizontal:
     return autoTickCount(height - 8.0 - (fontSize + 10.0), Y_TICK_SPACING)
   }
 
-fun fitNames(names: List<String>, room: Double, fontSize: Double, mode: String, measure: (String, Double) -> Double): NameFit {
-    var rotate = 0.0
-    var every = 1L
-    var slantH = 0.0
-    val sample = labelSample(names, fontSize, LABEL_GAP, measure)
-    val overflow = sample.need > room && names.length > 1L
-    if ((mode == "rotate" && names.length > 0L) || (mode == "auto" && overflow)) {
-      rotate = -45.0
-      slantH = (sample.widest + fontSize) * 0.7071 - fontSize
-      if (slantH < 0.0) {
-        slantH = 0.0
-      }
-      val bandW = room / (names.length).toDouble()
-      val perLabel = fontSize * 1.3
-      if (bandW < perLabel && bandW > 0.0) {
-        every = ceilRatio(perLabel, bandW)
-      }
-    } else {
-      if (mode == "thin" && overflow) {
-        every = ceilRatio(sample.need, room)
-      }
+fun fitNames(row: NameRow, measure: (String, Double) -> Double): NameFit {
+    val n = row.names.length
+    val sample = labelSample(row.names, row.fontSize, LABEL_GAP, measure)
+    val overflow = sample.need > row.room && n > 1L
+    if ((row.mode == "rotate" && n > 0L) || (row.mode == "auto" && overflow)) {
+      return slantNames(row, sample.widest, measure)
     }
-    return NameFit(rotate = rotate, every = every, slantH = slantH)
+    return NameFit(rotate = 0.0, every = if (row.mode == "thin" && overflow) ceilRatio(sample.need, row.room) else 1L, slantH = 0.0, left = row.left)
+  }
+
+fun slantNames(row: NameRow, widest: Double, measure: (String, Double) -> Double): NameFit {
+    val n = row.names.length
+    val slantH = Math.max(0.0, (widest + row.fontSize) * 0.7071 - row.fontSize)
+    if (row.room <= 0.0) {
+      return NameFit(rotate = -45.0, every = 1L, slantH = slantH, left = row.left)
+    }
+    val end = row.left + row.room
+    val everyIn = { room: Double -> ceilRatio(row.fontSize * 1.3 * (n).toDouble(), room) }
+    var every = 0L
+    var next = everyIn(row.room)
+    var left = row.left
+    while (next > every) {
+      every = next
+      left = row.left
+      var i = 0L
+      while (i < n) {
+        val share = if (i < row.at.length) row.at[(i).toInt()] else ((i).toDouble() + 0.5) / (n).toDouble()
+        val reach = (measure(row.names[(i).toInt()], row.fontSize) + row.fontSize / 2.0) * 0.7071
+        if (share < 1.0) {
+          left = Math.max(left, (reach - end * share) / (1.0 - share))
+        }
+        i = pyreonAdd(i, every)
+      }
+      left = Math.min(left, row.left + row.room / 2.0)
+      next = everyIn(end - left)
+    }
+    return NameFit(rotate = -45.0, every = every, slantH = slantH, left = left)
   }
 
 fun fitRows(count: Long, height: Double, fontSize: Double): Long {
@@ -2387,13 +2403,14 @@ fun computeLayout(cfg: LayoutConfig, measure: (String, Double) -> Double): PlotL
     val right = (if (hasY2) widest2 + LABEL_GAP + tickLen else padRight) + y2TitleH + ((cfg.rightReserve ?: 0.0))
     val provisionalW = Math.max(0.0, cfg.width - left - right)
     val xCount = if (cfg.xTickCount > 0.0) cfg.xTickCount else autoTickCount(provisionalW, X_TICK_SPACING)
-    val xNames = if (!cfg.showXAxis || cfg.horizontal == true) listOf() else if (cfg.categories.length > 0L) cfg.categories else numericXTicks(0.0, provisionalW, xCount).map({ t -> t.label })
+    val hasNames = cfg.showXAxis && cfg.horizontal != true
+    val xNumbers = if (hasNames && cfg.categories.length == 0L) numericXTicks(0.0, provisionalW, xCount) else listOf()
     val mode = (cfg.xLabels ?: "auto")
-    val fit = fitNames(xNames, provisionalW, cfg.fontSize, if (mode == "auto" && cfg.categories.length == 0L) "thin" else mode, measure)
+    val fit = fitNames(NameRow(names = if (hasNames && cfg.categories.length > 0L) cfg.categories else xNumbers.map({ t -> t.label }), at = xNumbers.map({ t -> t.pos / provisionalW }), left = left, room = provisionalW, fontSize = cfg.fontSize, mode = if (mode == "auto" && cfg.categories.length == 0L) "thin" else mode), measure)
     var edgeLeft = 0.0
     var edgeRight = 0.0
     if (cfg.showXAxis && fit.rotate == 0.0 && (cfg.horizontal == true || cfg.categories.length == 0L)) {
-      val edgeTicks = if (cfg.horizontal == true) makeTicks(cfg.yDomain, 0.0, provisionalW, yCount, cfg.yFormat) else numericXTicks(0.0, provisionalW, xCount)
+      val edgeTicks = if (cfg.horizontal == true) makeTicks(cfg.yDomain, 0.0, provisionalW, yCount, cfg.yFormat) else xNumbers
       for (tick in edgeTicks) {
         val half = measure(tick.label, cfg.fontSize) / 2.0
         val overLeft = half - tick.pos + LABEL_GAP
@@ -2406,7 +2423,7 @@ fun computeLayout(cfg: LayoutConfig, measure: (String, Double) -> Double): PlotL
         }
       }
     }
-    val leftG = Math.max(left, edgeLeft)
+    val leftG = Math.max(fit.left, edgeLeft)
     val rightG = Math.max(right, edgeRight)
     val bottom = (if (cfg.showXAxis) cfg.fontSize + LABEL_GAP + fit.slantH + tickLen else 0.0) + xTitleH
     val gutters = Gutters(left = leftG, right = rightG, top = padTop, bottom = bottom)
@@ -10056,11 +10073,11 @@ fun heatFrameFor(grid: HeatGrid, w: Double, h: Double, fontSize: Double, measure
         widest = lw
       }
     }
-    val left = widest + 8.0
-    val plotW = Math.max(0.0, w - left - 4.0)
-    val colNames = fitNames(grid.cols, plotW, fontSize, "auto", measure)
+    val rowsW = widest + 8.0
+    val colNames = fitNames(NameRow(names = grid.cols, at = listOf(), left = rowsW, room = Math.max(0.0, w - rowsW - 4.0), fontSize = fontSize, mode = "auto"), measure)
+    val left = colNames.left
     val bottom = fontSize + 8.0 + colNames.slantH
-    return HeatFrame(plot = PyreonChartRect(x = left, y = 4.0, w = plotW, h = Math.max(0.0, h - 4.0 - bottom)), colNames = colNames)
+    return HeatFrame(plot = PyreonChartRect(x = left, y = 4.0, w = Math.max(0.0, w - left - 4.0), h = Math.max(0.0, h - 4.0 - bottom)), colNames = colNames)
   }
 
 fun heatPlotFor(grid: HeatGrid, w: Double, h: Double, fontSize: Double, measure: (String, Double) -> Double): PyreonChartRect = heatFrameFor(grid, w, h, fontSize, measure).plot

@@ -172,6 +172,19 @@ export function valueTickTarget(width: Double, height: Double, fontSize: Double,
 /** Pixels between two labels of an axis, and between a label and its axis. */
 const LABEL_GAP = 6.0
 
+/** A row of names under a plot. */
+export interface NameRow {
+  names: string[]
+  /** The place of each name as a share of `room`; empty when each name has a band of its own. */
+  at: Double[]
+  /** The room before the plot and the width of the plot, before names slant. */
+  left: Double
+  room: Double
+  fontSize: Double
+  /** `auto` slants names that have too little room, `thin` leaves some out, `rotate` slants them always, `all` lets them overlap. */
+  mode: string
+}
+
 /** How a row of names fits under its axis. */
 export interface NameFit {
   /** Degrees: 0 upright, -45 slanted, with the end of the name at its place on the axis. */
@@ -180,33 +193,53 @@ export interface NameFit {
   every: number
   /** The height that slanted names need more than upright ones. */
   slantH: Double
+  /** The room before the plot. More than `row.left` when a slanted name would begin outside the chart. */
+  left: Double
+}
+
+/** What names do that have too little room in one row, for every chart that writes names under its plot. */
+export function fitNames(row: NameRow, measure: MeasureText): NameFit {
+  const n = row.names.length
+  const sample = labelSample(row.names, row.fontSize, LABEL_GAP, measure)
+  const overflow = sample.need > row.room && n > 1
+  if ((row.mode === 'rotate' && n > 0) || (row.mode === 'auto' && overflow)) return slantNames(row, sample.widest, measure)
+
+  return { rotate: 0.0, every: row.mode === 'thin' && overflow ? ceilRatio(sample.need, row.room) : 1, slantH: 0.0, left: row.left }
 }
 
 /**
- * What names do that have too little `room` in one row, for every chart that writes names under its plot: `auto`
- * slants them, `thin` leaves some out, `rotate` slants them always and `all` lets them overlap. Slanted names that are
- * still too close are left out as well.
+ * Slanted names hang down to the left of their places. The plot moves to the
+ * right until each of them begins in the chart, by half of its width at most.
+ * Names that are still too close to each other are left out.
  */
-export function fitNames(names: string[], room: Double, fontSize: Double, mode: string, measure: MeasureText): NameFit {
-  let rotate = 0.0
-  let every = 1
-  let slantH = 0.0
-  const sample = labelSample(names, fontSize, LABEL_GAP, measure)
-  const overflow = sample.need > room && names.length > 1
-  if ((mode === 'rotate' && names.length > 0) || (mode === 'auto' && overflow)) {
-    rotate = -45.0
-    // A label slanted 45° spans (w + fontSize) * sin 45° below the axis.
-    slantH = (sample.widest + fontSize) * 0.7071 - fontSize
-    if (slantH < 0.0) slantH = 0.0
-    // Even slanted, a label needs about a line of horizontal room.
-    const bandW = room / names.length
-    const perLabel = fontSize * 1.3
-    if (bandW < perLabel && bandW > 0.0) every = ceilRatio(perLabel, bandW)
-  } else if (mode === 'thin' && overflow) {
-    every = ceilRatio(sample.need, room)
+function slantNames(row: NameRow, widest: Double, measure: MeasureText): NameFit {
+  const n = row.names.length
+  // A label slanted 45° spans (w + fontSize) * sin 45° below the axis.
+  const slantH = Math.max(0.0, (widest + row.fontSize) * 0.7071 - row.fontSize)
+  if (row.room <= 0.0) return { rotate: -45.0, every: 1, slantH, left: row.left }
+  const end = row.left + row.room
+  // Even slanted, a label needs about a line of horizontal room.
+  const everyIn = (room: Double): number => ceilRatio(row.fontSize * 1.3 * Number(n), room)
+  let every = 0
+  let next = everyIn(row.room)
+  let left = row.left
+  // A narrower plot has room for fewer names, so the names that are drawn are looked at again.
+  while (next > every) {
+    every = next
+    left = row.left
+    let i = 0
+    while (i < n) {
+      const share = i < row.at.length ? row.at[i]! : (Number(i) + 0.5) / Number(n)
+      const reach = (measure(row.names[i]!, row.fontSize) + row.fontSize / 2.0) * 0.7071
+      // The place of a name moves with the plot, by less the further right it is.
+      if (share < 1.0) left = Math.max(left, (reach - end * share) / (1.0 - share))
+      i = i + every
+    }
+    left = Math.min(left, row.left + row.room / 2.0)
+    next = everyIn(end - left)
   }
 
-  return { rotate, every, slantH }
+  return { rotate: -45.0, every, slantH, left }
 }
 
 /** The same for `count` names below each other: which one of how many has a line of its own in `height`. */
@@ -301,14 +334,21 @@ export function computeLayout(cfg: LayoutConfig, measure: MeasureText): PlotLayo
   // measured, and the mode is chosen before the plot rect exists.
   const provisionalW = Math.max(0.0, cfg.width - left - right)
   const xCount = cfg.xTickCount > 0.0 ? cfg.xTickCount : autoTickCount(provisionalW, X_TICK_SPACING)
-  const xNames = !cfg.showXAxis || cfg.horizontal === true
-    ? []
-    : cfg.categories.length > 0
-      ? cfg.categories
-      : numericXTicks(0.0, provisionalW, xCount).map((t) => t.label)
+  const hasNames = cfg.showXAxis && cfg.horizontal !== true
+  const xNumbers = hasNames && cfg.categories.length === 0 ? numericXTicks(0.0, provisionalW, xCount) : []
   const mode = cfg.xLabels ?? 'auto'
   // Numbers are read in their order, so a number that is left out is not missed: they stay upright.
-  const fit = fitNames(xNames, provisionalW, cfg.fontSize, mode === 'auto' && cfg.categories.length === 0 ? 'thin' : mode, measure)
+  const fit = fitNames(
+    {
+      names: hasNames && cfg.categories.length > 0 ? cfg.categories : xNumbers.map((t) => t.label),
+      at: xNumbers.map((t) => t.pos / provisionalW),
+      left,
+      room: provisionalW,
+      fontSize: cfg.fontSize,
+      mode: mode === 'auto' && cfg.categories.length === 0 ? 'thin' : mode,
+    },
+    measure,
+  )
 
   // An upright VALUE label is centred on its tick, so the ones at the ends
   // of the axis hang past the plot by up to half their width. The slim right
@@ -316,14 +356,14 @@ export function computeLayout(cfg: LayoutConfig, measure: MeasureText): PlotLayo
   // axis hidden) do not hold a wide label ("300 ms", "$1.2M"), and the
   // canvas clipped it. The overhangs are measured on the provisional ticks
   // and the gutters widened to hold them, plus the label gap, so an end
-  // label never touches the canvas edge. Category ticks sit mid-band and a
-  // slanted label ends at its tick, so neither overhangs.
+  // label never touches the canvas edge. Category ticks sit mid-band; the
+  // room for slanted names comes with `fit.left`.
   let edgeLeft = 0.0
   let edgeRight = 0.0
   if (cfg.showXAxis && fit.rotate === 0.0 && (cfg.horizontal === true || cfg.categories.length === 0)) {
     const edgeTicks = cfg.horizontal === true
       ? makeTicks(cfg.yDomain, 0.0, provisionalW, yCount, cfg.yFormat)
-      : numericXTicks(0.0, provisionalW, xCount)
+      : xNumbers
     for (const tick of edgeTicks) {
       const half = measure(tick.label, cfg.fontSize) / 2.0
       const overLeft = half - tick.pos + LABEL_GAP
@@ -332,7 +372,7 @@ export function computeLayout(cfg: LayoutConfig, measure: MeasureText): PlotLayo
       if (tick.pos + half > provisionalW && overRight > edgeRight) edgeRight = overRight
     }
   }
-  const leftG = Math.max(left, edgeLeft)
+  const leftG = Math.max(fit.left, edgeLeft)
   const rightG = Math.max(right, edgeRight)
 
   const bottom = (cfg.showXAxis ? cfg.fontSize + LABEL_GAP + fit.slantH + tickLen : 0.0) + xTitleH
