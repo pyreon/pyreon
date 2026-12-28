@@ -5,9 +5,12 @@
  *   <!--pyreon-head-->     — replaced with <head> tags (title, meta, link, etc.)
  *   <!--pyreon-app-->      — replaced with rendered application HTML
  *   <!--pyreon-scripts-->  — replaced with client entry script + inline loader data
+ *
+ * A template without one of them gets it in its place (`template-slots.ts`).
  */
 import { applyDocumentAttrs, type DocumentTagSite, prepareDocumentAttrs } from '@pyreon/head/ssr'
 import { stringifyLoaderDataForScript } from '@pyreon/router'
+import { APP_SLOT, HEAD_SLOT, SCRIPTS_SLOT, withTemplateSlots } from './template-slots'
 
 export const DEFAULT_TEMPLATE = `<!DOCTYPE html>
 <html lang="en">
@@ -70,29 +73,21 @@ interface CompiledTagSite {
 interface CompiledDocumentTags {
   /** The located tags, LAST first, so splicing one never moves the other's offsets. */
   sites: CompiledTagSite[]
-  /**
-   * A tag spans a placeholder (`<html <!--pyreon-head-->>`), or the parts do
-   * not re-join to the template (a placeholder is missing): use the
-   * whole-template path.
-   */
-  unsplittable: boolean
 }
 
-const PLACEHOLDERS = ['<!--pyreon-head-->', '<!--pyreon-app-->', '<!--pyreon-scripts-->']
+const PLACEHOLDERS = [HEAD_SLOT, APP_SLOT, SCRIPTS_SLOT]
 
-export function compileTemplate(template: string): CompiledTemplate {
-  if (!template.includes('<!--pyreon-app-->')) {
-    throw new Error('[Pyreon] Template must contain <!--pyreon-app--> placeholder')
-  }
+export function compileTemplate(source: string): CompiledTemplate {
+  const template = withTemplateSlots(source)
   const parts = splitTemplate(template)
 
   return { parts, documentTags: compileDocumentTags(template, parts) }
 }
 
 function splitTemplate(template: string): CompiledTemplate['parts'] {
-  const [beforeHead, afterHead] = splitOnce(template, '<!--pyreon-head-->')
-  const [betweenHeadApp, afterApp] = splitOnce(afterHead, '<!--pyreon-app-->')
-  const [betweenAppScripts, afterScripts] = splitOnce(afterApp, '<!--pyreon-scripts-->')
+  const [beforeHead, afterHead] = splitOnce(template, HEAD_SLOT)
+  const [betweenHeadApp, afterApp] = splitOnce(afterHead, APP_SLOT)
+  const [betweenAppScripts, afterScripts] = splitOnce(afterApp, SCRIPTS_SLOT)
 
   return [beforeHead, betweenHeadApp, betweenAppScripts, afterScripts]
 }
@@ -102,10 +97,6 @@ function splitTemplate(template: string): CompiledTemplate['parts'] {
  * `applyDocumentAttrs` reads) and map each to the part that holds it.
  */
 function compileDocumentTags(template: string, parts: CompiledTemplate['parts']): CompiledDocumentTags {
-  const [p0, p1, p2, p3] = parts
-  if (`${p0}${PLACEHOLDERS[0]}${p1}${PLACEHOLDERS[1]}${p2}${PLACEHOLDERS[2]}${p3}` !== template) {
-    return { sites: [], unsplittable: true }
-  }
   const doc = prepareDocumentAttrs(template)
   // Where each part starts in the template.
   const starts: number[] = []
@@ -114,14 +105,15 @@ function compileDocumentTags(template: string, parts: CompiledTemplate['parts'])
     starts.push(at)
     at += (parts[p] as string).length + (p < PLACEHOLDERS.length ? (PLACEHOLDERS[p] as string).length : 0)
   }
-  let unsplittable = false
   const sites: CompiledTagSite[] = []
   const locate = (name: 'html' | 'body', site: DocumentTagSite | null): void => {
     if (site === null) return
     for (let p = parts.length - 1; p >= 0; p--) {
       const s = starts[p] as number
       if (site.start < s) continue
-      if (site.end > s + (parts[p] as string).length) unsplittable = true
+      if (site.end > s + (parts[p] as string).length) {
+        throw new Error(`[Pyreon] The HTML template has a placeholder inside its <${name}> tag: ${template.slice(site.start, site.end)}. Move the comment behind the tag; attributes come from useHead({ ${name}Attrs }).`)
+      }
       sites.push({ name, part: p, start: site.start - s, end: site.end - s, site })
       return
     }
@@ -130,7 +122,7 @@ function compileDocumentTags(template: string, parts: CompiledTemplate['parts'])
   locate('body', doc.body)
   sites.sort((x, y) => y.site.start - x.site.start)
 
-  return { sites, unsplittable }
+  return { sites }
 }
 
 function splitOnce(str: string, delimiter: string): [string, string] {
@@ -139,26 +131,9 @@ function splitOnce(str: string, delimiter: string): [string, string] {
   return [str.slice(0, idx), str.slice(idx + delimiter.length)]
 }
 
+/** One page in one step. A server that fills the same template many times compiles it once. */
 export function processTemplate(template: string, data: TemplateData): string {
-  // Use FUNCTION replacements, not string replacements. With a string
-  // replacement, `String.prototype.replace` still interprets `$$`, `$&`,
-  // `` $` ``, `$'`, `$n` in the *replacement* even though the search is a
-  // literal string. `data.app` is rendered SSR HTML and routinely
-  // contains literal `$&` / `$$` (prices, code samples, math) — string
-  // replacement would corrupt them. A replacer function returns its
-  // value verbatim with zero `$`-pattern interpretation. Same
-  // first-occurrence semantics as before.
-  // The document attributes go into the TEMPLATE first, so rendered head or
-  // app markup can never be mistaken for the document's own tags.
-  const doc
-    = hasAttrs(data.htmlAttrs) || hasAttrs(data.bodyAttrs)
-      ? applyDocumentAttrs(template, data.htmlAttrs, data.bodyAttrs)
-      : template
-
-  return doc
-    .replace('<!--pyreon-head-->', () => data.head)
-    .replace('<!--pyreon-app-->', () => data.app)
-    .replace('<!--pyreon-scripts-->', () => data.scripts)
+  return processCompiledTemplate(compileTemplate(template), data)
 }
 
 /** Fast path using a pre-compiled template */
@@ -166,12 +141,12 @@ export function processCompiledTemplate(compiled: CompiledTemplate, data: Templa
   let [p0, p1, p2, p3] = compiled.parts
   if (hasAttrs(data.htmlAttrs) || hasAttrs(data.bodyAttrs)) {
     const tags = compiled.documentTags
-    if (tags === undefined || tags.unsplittable) {
-      // The document attributes are located in the WHOLE template, exactly as
-      // `processTemplate` does: rewriting the parts one by one could take a
-      // tag from the wrong part, or write into two parts.
+    if (tags === undefined) {
+      // The document tags are located in the WHOLE template, as `compileTemplate`
+      // does: rewriting the parts one by one could take a tag from the wrong
+      // part, or write into two parts.
       const doc = applyDocumentAttrs(
-        `${p0}<!--pyreon-head-->${p1}<!--pyreon-app-->${p2}<!--pyreon-scripts-->${p3}`,
+        p0 + HEAD_SLOT + p1 + APP_SLOT + p2 + SCRIPTS_SLOT + p3,
         data.htmlAttrs,
         data.bodyAttrs,
       )
@@ -209,8 +184,7 @@ function spliceDocumentTags(
  * Stream mode (#5011): the two parts of the SHELL (before and after the head
  * slot) with `htmlAttrs` / `bodyAttrs` written into the `<html>` / `<body>`
  * start tags they hold, and which of the two tags the shell carries. A tag
- * after the app slot, or a template whose tags could not be located per part,
- * is not written: its attributes go out with the stream's head update script.
+ * after the app slot, or of a hand-built `CompiledTemplate`, is not written: its attributes go out with the stream's head update script.
  */
 export function shellDocumentAttrs(
   compiled: CompiledTemplate,
@@ -218,7 +192,7 @@ export function shellDocumentAttrs(
   bodyAttrs: Record<string, unknown>,
 ): { p0: string; p1: string; html: boolean; body: boolean } {
   const tags = compiled.documentTags
-  const sites = tags === undefined || tags.unsplittable ? [] : tags.sites.filter((t) => t.part < 2)
+  const sites = tags === undefined ? [] : tags.sites.filter((t) => t.part < 2)
   const [p0, p1] = spliceDocumentTags(compiled.parts, sites, htmlAttrs, bodyAttrs)
 
   return { p0, p1, html: sites.some((t) => t.name === 'html'), body: sites.some((t) => t.name === 'body') }

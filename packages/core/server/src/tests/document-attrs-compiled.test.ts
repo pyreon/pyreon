@@ -52,8 +52,6 @@ const TEMPLATES = [
   '<!--pyreon-head--><html><body><!--pyreon-app--><!--pyreon-scripts-->',
   // both tags in the last part
   '<!--pyreon-head--><!--pyreon-app--><!--pyreon-scripts--><html lang="x"><body class="b">',
-  // a tag that spans a placeholder (falls back to the whole-template path)
-  '<html <!--pyreon-head-->><body><!--pyreon-app--><!--pyreon-scripts-->',
   // missing head / scripts placeholders
   '<html><body><!--pyreon-app-->',
   '<html><head><!--pyreon-head--></head><body><!--pyreon-app-->',
@@ -81,11 +79,7 @@ describe('processCompiledTemplate with htmlAttrs / bodyAttrs', () => {
         const data = { head: '<title>t</title>', app: '<p>app <html lang="xx"><body></p>', scripts: '<script></script>', ...d }
         const out = processCompiledTemplate(compiled, data)
         expect(out, `${t}\n${JSON.stringify(d)}`).toBe(previous(t, data))
-        // A missing placeholder, or a tag spanning one, already made the two
-        // template functions differ before this change; every ordinary
-        // template agrees with processTemplate too.
-        const ordinary = !t.startsWith('<html <!--') && t.includes('<!--pyreon-head-->') && t.includes('<!--pyreon-scripts-->')
-        if (ordinary) expect(out).toBe(processTemplate(t, data))
+        expect(out).toBe(processTemplate(t, data))
       }
     }
   })
@@ -103,16 +97,20 @@ describe('processCompiledTemplate with htmlAttrs / bodyAttrs', () => {
     // A relative check, not a benchmark: before, every request re-tokenized
     // the template, so a 200 KB template cost ~35x a 2.5 KB one. Now both
     // render two start tags and concatenate. 4x leaves room for the larger
-    // final concatenation and timer noise on a loaded machine.
+    // final concatenation; the best of five runs, because one pause of a loaded
+    // machine is longer than a whole run.
     const small = compileTemplate(TEMPLATES[0] as string)
     const big = compileTemplate((TEMPLATES[0] as string).replace('</head>', `<style>${'p{color:red}'.repeat(17000)}</style></head>`))
     const data = { head: '', app: '<p></p>', scripts: '', htmlAttrs: { lang: 'cs' } }
     const time = (c: ReturnType<typeof compileTemplate>): number => {
-      for (let i = 0; i < 200; i++) processCompiledTemplate(c, data)
-      const t0 = performance.now()
-      for (let i = 0; i < 2000; i++) processCompiledTemplate(c, data)
+      let best = Infinity
+      for (let run = 0; run < 5; run++) {
+        const t0 = performance.now()
+        for (let i = 0; i < 2000; i++) processCompiledTemplate(c, data)
+        best = Math.min(best, performance.now() - t0)
+      }
 
-      return performance.now() - t0
+      return best
     }
     const ratio = time(big) / Math.max(time(small), 0.01)
     expect(ratio).toBeLessThan(4)

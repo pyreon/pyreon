@@ -514,6 +514,26 @@ Throw `redirect(url, status?)` from `@pyreon/router` inside a loader to redirect
 
 ## Rendering Modes
 
+### `index.html`
+
+Every page is written into the project's `index.html`. Three comments say where its parts go:
+
+```html title="index.html"
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <!--pyreon-head-->
+  </head>
+  <body>
+    <div id="app"><!--pyreon-app--></div>
+    <!--pyreon-scripts-->
+  </body>
+</html>
+```
+
+Since 0.62 dev, the static build and the built server follow one rule for a comment that is missing: the head tags go before `</head>`, the page inside the element with `id="app"` (in place of what it holds), the scripts before `</body>`. When a part has no place, for example with neither `<!--pyreon-app-->` nor an element with `id="app"`, the build stops, and dev answers, with an error that names the comment to add. `mode: 'spa'` needs none of the comments; an `index.html` without `<!--pyreon-scripts-->` holds the script tag of the client entry itself, in every mode.
+
 ### SSR (Server-Side Rendering)
 
 The default mode. Pages are rendered on the server for every request and hydrated on the client. SSR auto-bundles the server handler to `dist/server/entry-server.js` at build time and dispatches to platform adapters (vercel / cloudflare / netlify / node / bun). See the dedicated **[SSR & ISR reference](/docs/ssr)** for the build pipeline, loaders, streaming, runtime caching, the synthetic-vs-user-entry contract, and per-platform deployment.

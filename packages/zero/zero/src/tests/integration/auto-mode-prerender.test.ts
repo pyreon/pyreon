@@ -70,9 +70,8 @@ function ssgManifest(): string[] {
  * build that prerenders `/` writes that page to `dist/index.html` before the
  * SSR post-step runs; the post-step used to copy the file as it was then, so
  * `template.html` became the rendered home page (no `<!--pyreon-app-->`) and
- * the server threw at boot: `[Pyreon] Template must contain <!--pyreon-app-->
- * placeholder`. Booting the built handler and rendering an SSR route is the
- * end-to-end form of that check.
+ * the server had no place for a page. Booting the built handler and rendering
+ * an SSR route is the end-to-end form of that check.
  */
 async function expectServerBootsWithShellTemplate(): Promise<void> {
   const template = readFileSync(join(DIST, 'server', 'template.html'), 'utf-8')
@@ -80,8 +79,7 @@ async function expectServerBootsWithShellTemplate(): Promise<void> {
   expect(template).not.toContain('AUTO_INFERRED_SSG_HOME')
 
   // The built entry runs in its own Node process, as it does in production
-  // (importing it here would load a second copy of the runtime). Before the
-  // fix, importing it threw the placeholder error and the process exited 1.
+  // (importing it here would load a second copy of the runtime).
   const script = join(DIST, 'boot-probe.mjs')
   writeFileSync(
     script,
@@ -97,7 +95,7 @@ process.stdout.write(JSON.stringify({ status: res.status, body: await res.text()
     env: { ...process.env, NODE_ENV: 'production' },
     encoding: 'utf-8',
   })
-  expect(run.stderr).not.toContain('Template must contain')
+  expect(run.stderr).not.toContain('<!--pyreon-app-->')
   expect(run.status).toBe(0)
   const result = JSON.parse(run.stdout) as { status: number; body: string }
   expect(result.status).toBe(200)

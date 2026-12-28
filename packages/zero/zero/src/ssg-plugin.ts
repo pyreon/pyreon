@@ -1715,10 +1715,8 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
 
       // Read the user's built index.html template. Vite has just produced it
       // with hashed asset URLs (`/assets/index-XYZ.js`), preload links, etc.
-      // We inject the rendered head/body/loader-data into placeholder
-      // comments — same convention as zero's dev SSR. If the template lacks
-      // the placeholders, we fall back to inserting before `</head>` and
-      // `</body>` respectively so a bare `index.html` still works.
+      // We inject the rendered head/body/loader-data into the placeholder
+      // comments, as dev and the server do (`injectIntoTemplate`).
       const template = await readFile(indexHtmlPath, 'utf-8')
 
       // Per-route modulepreload: read the client build manifest (enabled via

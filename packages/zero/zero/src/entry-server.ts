@@ -25,7 +25,7 @@ import { render404Page } from './not-found'
 import { withResponseHooks } from './response-hooks'
 import { mergeServerConfig } from './server-config'
 import { _withHandlerScope } from '@pyreon/runtime-server/internal'
-import { _canonicalBase, _withServerParts } from '@pyreon/server/internal'
+import { _canonicalBase, _processTemplate, _withServerParts } from '@pyreon/server/internal'
 import type { RenderMode, RouteMiddlewareEntry, ZeroConfig } from './types'
 
 // PR-S5: drift gate. Every value in `RenderMode` must have an
@@ -543,10 +543,7 @@ export function wirePerRouteModes(
     .map((href) => `<link rel="modulepreload" href="${href.replace(/"/g, '&quot;')}" crossorigin>`)
     .join('\n')
   const spaShell = builtTemplate
-    ? builtTemplate
-        .replace('<!--pyreon-head-->', () => shellPreloads)
-        .replace('<!--pyreon-app-->', '')
-        .replace('<!--pyreon-scripts-->', '')
+    ? _processTemplate(builtTemplate, { head: shellPreloads, app: '', scripts: '' })
     : undefined
 
   const spaShellResponse = (): Response =>
