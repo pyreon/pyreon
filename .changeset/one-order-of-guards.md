@@ -76,3 +76,4 @@ Also different:
 - The address the router starts with can be left once its guards and loaders have answered. A test that expects its `beforeLeave` waits for `router.isReady()` before it calls `push()`. The page of a navigation that committed counts as shown, also without a view.
 - When a global guard and a step of a route both refuse, the global guard's answer counts.
 - When a route answers `notFound()`, the global guards have been asked about that route already. They are not asked again with `to.isNotFound`.
+- The first load of an app is the first page at an address with a fragment (`/a#x`), too: when it fails, it shows its error page and is reported once. A click on the link of the page that is shown is a later navigation, also when it is the first one.

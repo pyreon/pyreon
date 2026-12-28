@@ -2693,10 +2693,15 @@ export function createRouter<TNames extends string = string>(
       // The path as asked for (query spelled as written): what the data
       // request and a document load send.
       to._href = hrefOf(path)
-      // A fresh document's first navigation (zero's cold-start replay of the
-      // URL on screen), and the redirects that follow it. Not a redirect hop
-      // (`hops`), even when it started while the initial pipeline ran.
-      const coldStart = call.coldStart === true || (_navigationsStarted++ === 0 && hops === 0 && path === initialPath)
+      // The route at the path even while nothing is approved (the guards and
+      // the in-place check see the records the URL resolves to).
+      const from = pageGone() ? START_ROUTE : routeAtPath()
+      const shown = pageOnScreen(from, call.coldStart)
+      // A fresh document's first navigation, which loads its first page (zero
+      // starts so, with the fragment of the URL), and the redirects that follow
+      // it. Not a redirect hop (`hops`), even when it started while the initial
+      // pipeline ran, and not a click on the link of a page that is shown.
+      const coldStart = call.coldStart === true || (_navigationsStarted++ === 0 && hops === 0 && shown === START_ROUTE && isUrl(path, initialPath))
       if (coldStart) {
         to._coldStart = true
         // It loads the first page: when it is refused, nothing asks a second time.
@@ -2706,10 +2711,7 @@ export function createRouter<TNames extends string = string>(
       // already failed (reported, or a stale-chunk reload under way): one
       // attempt chain and one report, never a second retry series.
       if (coldStart && isClient && (staleReloadStarted || initialError.peek() !== null)) return 'cancelled'
-      // The route at the path even while nothing is approved (the guards and
-      // the in-place check see the records the URL resolves to).
-      const from = pageGone() ? START_ROUTE : routeAtPath()
-      const walk: Walk = { gen, from, shown: pageOnScreen(from, call.coldStart), asked: new Set(), nth: 0 }
+      const walk: Walk = { gen, from, shown, asked: new Set(), nth: 0 }
 
       _stepGen = gen
       const redirectTarget = callStep(() => resolveRedirect(to), process.env.NODE_ENV !== 'production' && `redirect (${to.path})`)
