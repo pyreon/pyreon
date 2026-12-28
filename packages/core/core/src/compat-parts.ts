@@ -13,6 +13,8 @@ export interface Part {
   now: Signal<unknown>
   /** What the last run gave to it: that one may not be shown. */
   next: unknown
+  /** The hook is this part and nothing else, such as a form: a body that calls it has set something up. */
+  whole: boolean
 }
 
 /** What a layer keeps for one component. */
@@ -30,12 +32,12 @@ const isSameHook = (a: unknown, b: unknown): boolean =>
 export function _lendParts(x: PartsHolder, scope: EffectScope, outlive: <T>(make: () => T) => { value: T; scope: EffectScope }): Part[] {
   const parts: Part[] = []
   const nth = (list: Part[], hook: unknown): Part[] => list.filter((part) => isSameHook(part.hook, hook))
-  const lend = <A, T>(hook: unknown, next: A, make: (now: () => A, last: () => A) => T): Part & { value: T } => {
+  const lend = <A, T>(hook: unknown, next: A, make: (now: () => A, last: () => A) => T, whole = true): Part & { value: T } => {
     let part = nth(x.parts ?? [], hook)[nth(parts, hook).length]
     if (part) part.next = next
     else {
       const now = signal<unknown>(next)
-      const made = { hook, now, next } as Part
+      const made = { hook, now, next, whole } as Part
       // A body that runs sees what it gave itself, or its content would show the options of the run before it.
       const last = (): unknown => (_currentScope()?._last ? made.next : now.peek())
       part = Object.assign(made, outlive(() => make(now as unknown as () => A, last as () => A)))
@@ -44,7 +46,7 @@ export function _lendParts(x: PartsHolder, scope: EffectScope, outlive: <T>(make
 
     return part as Part & { value: T }
   }
-  scope._last = (hook, next, make) => lend(hook, next, make).value
+  scope._last = (hook, next, make) => lend(hook, next, make, false).value
   scope._lastWith = (hook, options, make) => lend(hook, options, (now, last) => make(newest(last, options), now)).value
   scope._lastOn = (hook, options, make) => {
     const { now, value } = lend(hook, options, (given) => make(once(given)))

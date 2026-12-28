@@ -1,5 +1,5 @@
 import { isClient } from '@pyreon/reactivity'
-import { _lasting } from '@pyreon/reactivity/internal'
+import { _lastingWith } from '@pyreon/reactivity/internal'
 
 import { browserOnly } from './browser-only'
 import { createFilePicker } from './file-picker'
@@ -47,7 +47,7 @@ export interface UseCameraResult {
  * ```
  */
 export function useCamera(): UseCameraResult {
-  return _lasting(useCamera, null, makeCamera)
+  return _lastingWith(useCamera, undefined, makeCamera)
 }
 
 function makeCamera(): UseCameraResult {

@@ -179,7 +179,7 @@ So convert from the leaves up. State that several components share goes into a m
 
 `RouterProvider`, `RouterView`, `FormProvider`, `Form`, `QueryClientProvider`, `Toaster`, `ErrorBoundary`, `Suspense` and the other framework providers and boundaries already carry the mark. You can use Pyreon's router, forms and query inside a compat app today. Only **your own** Pyreon components whose body must run once need `nativeCompat()`, for example because it makes a signal or a form. Those that only put other components together don't.
 
-Pyreon's hooks work in React-style components too. The ones of `@pyreon/hooks`, `useSubscription()` and `useSSE()` last as long as the component calls them, as React's hooks do. `onMount()`, `effect()`, `useHead()` and `useQuery()` begin and end with each run of the body, so give `useQuery()` a `staleTime`, or it asks the server again on every run.
+Pyreon's hooks work in React-style components too. What a `use…` makes, such as a form or a query, lasts as long as the component calls it, as with React's hooks (since 0.62). `onMount()` and `effect()` begin and end with each run of the body, and a bare `signal()` starts over.
 
 > **Change two lines of config. Keep shipping. Convert where it pays.**
 

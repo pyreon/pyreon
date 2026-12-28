@@ -38,7 +38,7 @@
 // for the tracked save follow-up.
 
 import { isClient } from '@pyreon/reactivity'
-import { _lasting } from '@pyreon/reactivity/internal'
+import { _lastingWith } from '@pyreon/reactivity/internal'
 
 import { browserOnly } from './browser-only'
 import { createFilePicker } from './file-picker'
@@ -85,7 +85,7 @@ export interface UseFilePickerResult {
  * ```
  */
 export function useFilePicker(): UseFilePickerResult {
-  return _lasting(useFilePicker, null, makeFilePicker)
+  return _lastingWith(useFilePicker, undefined, makeFilePicker)
 }
 
 function makeFilePicker(): UseFilePickerResult {
