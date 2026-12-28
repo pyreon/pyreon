@@ -72,9 +72,8 @@ function Input(props: { intake: Intake; accept: () => readonly string[] | undefi
       aria-hidden="true"
       multiple={(() => props.multiple()) as never}
       accept={(() => props.accept()?.join(',')) as never}
-      {...(props.directories() === true ? ({ webkitdirectory: true } as Record<string, unknown>) : {})}
       onChange={p.onChange}
-      {...({ onCancel: p.onCancel } as Record<string, unknown>)}
+      {...({ webkitdirectory: () => props.directories() === true, onCancel: p.onCancel } as Record<string, unknown>)}
       ref={p.ref}
     />
   )
