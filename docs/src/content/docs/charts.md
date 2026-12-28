@@ -191,6 +191,8 @@ export const Revenue = () => (
 `data` accepts a plain array (static), a signal read such as `rows()` or an
 accessor (`() => rows()`). The compiler passes a signal read in a prop as a
 reactive prop, so a `rows.set(...)` repaints the chart with no other wiring.
+The same holds for everything else the chart draws: its size, titles, axes and
+legend, and a signal that an accessor or a formatter reads.
 
 <Example file="./examples/charts/plot-marks" title="Marks, reactivity and formatting" />
 
