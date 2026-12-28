@@ -8,11 +8,9 @@ import {
   computed,
   createSelector,
   effect,
-  type EffectScope,
   effectScope,
   onCleanup,
   renderEffect,
-  setCurrentScope,
   signal,
   watch,
 } from '@pyreon/reactivity'
