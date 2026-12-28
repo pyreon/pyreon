@@ -12,15 +12,15 @@ import { zeroPlugin } from '../../../vite-plugin'
 
 const FIXTURE = import.meta.dirname
 
-/** `zero` is the app's `zero({ … })`, `vite` what its Vite config adds. */
-export async function buildRouteStylesFixture(outDir: string, zero: ZeroConfig, vite: Omit<UserConfig, 'cacheDir'> = {}): Promise<void> {
+/** `zero` is the app's `zero({ … })`, `vite` what its Vite config adds, `root` another app than this one. */
+export async function buildRouteStylesFixture(outDir: string, zero: ZeroConfig, vite: Omit<UserConfig, 'cacheDir'> = {}, root = FIXTURE): Promise<void> {
   await build({
     cacheDir: testCacheDir(),
     ...vite,
-    root: FIXTURE,
+    root,
     configFile: false,
     logLevel: 'error',
-    plugins: [pyreon(), ...zeroPlugin(zero)],
+    plugins: [pyreon(), ...zeroPlugin(zero), vite.plugins],
     resolve: { conditions: ['bun'] },
     define: { 'globalThis.__PYREON_USERS__': 'false' },
     build: { assetsInlineLimit: 0, ...vite.build, outDir, emptyOutDir: true },

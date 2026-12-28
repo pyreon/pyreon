@@ -25,12 +25,12 @@ afterEach(() => void vi.unstubAllGlobals())
 type Page = (path: string) => Promise<string>
 
 /** Builds the fixture, and answers with the HTML of a path: the file of a static build, else what the server says. */
-async function buildApp(zero: ZeroConfig, vite?: UserConfig): Promise<{ dist: string; page: Page }> {
+async function buildApp(zero: ZeroConfig, vite?: UserConfig, root?: string): Promise<{ dist: string; page: Page }> {
   const dist = mkdtempSync(join(scratch, 'dist-'))
   // This process has loaded @pyreon/* from src; what a build renders with brings its own copy.
   vi.stubEnv('PYREON_SINGLE_INSTANCE', 'silent')
   allowSecondCopyOfRegistered({ rebind: true })
-  await buildRouteStylesFixture(dist, zero, vite)
+  await buildRouteStylesFixture(dist, zero, vite, root)
   if (zero.mode === 'ssg') {
     return { dist, page: async (path) => readFileSync(join(dist, path === '/404' ? '404.html' : join(path, 'index.html')), 'utf8') }
   }
@@ -99,6 +99,67 @@ describe.each<[name: string, zero: ZeroConfig]>([
   })
 })
 
+describe('assets of a page are those its component uses', { timeout: TIMEOUT_MS }, () => {
+  const ROOT = join(import.meta.dirname, 'fixture-page-files')
+  const ISLANDS_ONLY = { routeRules: { '/**': { hydrate: 'islands' as const } } }
+  const SHOWN = ['component', 'helper', 'meta', 'error']
+  /** Whose files are in the output: the export that uses them. */
+  const of = (dist: string): string[] =>
+    readdirSync(join(dist, 'assets')).flatMap((file) => {
+      if (file.endsWith('.css')) return readFileSync(join(dist, 'assets', file), 'utf8').includes('--from-mail') ? 'mail' : []
+
+      return /^of-(\w+)-/.exec(file)?.[1] ?? []
+    })
+
+  it.each<[name: string, zero: ZeroConfig]>([
+    ['static files', { mode: 'ssg', ...ISLANDS_ONLY }],
+    ['server', { mode: 'ssr', ...ISLANDS_ONLY }],
+    ['server for an edge runtime', { mode: 'ssr', adapter: 'deno', ...ISLANDS_ONLY }],
+    ['server that keeps its pages', { mode: 'isr', isr: { revalidate: 60 }, ...ISLANDS_ONLY }],
+  ])('%s, every page islands-only', async (_name, zero) => {
+    const { dist, page } = await buildApp(zero, {}, ROOT)
+    expect(of(dist).sort()).toEqual([...SHOWN].sort())
+    expect(hrefs(await page('/report/1'))).toEqual([])
+    expect(await page('/report/1')).toMatch(/of-component-[\w-]+\.svg/)
+  })
+
+  // The browser opens these pages itself: it runs their loader and their guard.
+  it.each<[name: string, zero: ZeroConfig]>([
+    ['static files', { mode: 'ssg' }],
+    ['server', { mode: 'ssr' }],
+  ])('%s', async (_name, zero) => {
+    const { dist } = await buildApp(zero, {}, ROOT)
+    expect(of(dist).sort()).toEqual([...SHOWN, 'glob', 'guard', 'loader', 'mail'].sort())
+  })
+})
+
+describe('the server build of an app whose every page is islands-only', { timeout: TIMEOUT_MS }, () => {
+  it('names the stylesheets also when a plugin makes it small', async () => {
+    const small: UserConfig = { plugins: [{ name: 'small', config: () => ({ build: { minify: true } }) }] }
+    const { dist, page } = await buildApp({ mode: 'ssr', ...ISLANDS }, small)
+    expect(readFileSync(join(dist, 'server/entry-server.js'), 'utf8')).not.toContain('//#region')
+    expect(stylesOf(dist, await page('/about')).slice(4)).toEqual(['card', 'about'])
+  })
+
+  it('fails when a plugin takes the place of their names away', async () => {
+    const cut: UserConfig = { plugins: [{ name: 'cut', renderChunk: (code) => code.replaceAll('PYREON_CLIENT_STYLES', 'SOMETHING') }] }
+    await expect(buildApp({ mode: 'ssr', ...ISLANDS }, cut)).rejects.toThrow('[Pyreon] The server build has no list of the stylesheets of the pages')
+  })
+})
+
+describe('the files of single pages', { timeout: TIMEOUT_MS }, () => {
+  it.each<[mode: 'ssg' | 'ssr']>([['ssg'], ['ssr']])('are kept by the service worker when a page is visited, not before (%s, every page islands-only)', async (mode) => {
+    const pwa = { manifest: { name: 'Pages', icons: [] } }
+    const { dist, page } = await buildApp({ mode, pwa, ...ISLANDS })
+    const { precache } = JSON.parse(/const CFG = (.*);/.exec(readFileSync(join(dist, 'sw.js'), 'utf8'))![1]!) as { precache: string[] }
+    const [entry, ...own] = hrefs(await page('/about'))
+    expect(precache).toContain(entry)
+    expect(precache.some((file) => /\/islands-runtime-[\w-]+\.js$/.test(file))).toBe(true)
+    expect(own).toHaveLength(3)
+    for (const file of [...own, .../\/assets\/picture-[\w-]+\.svg/.exec(await page('/'))!]) expect(precache).not.toContain(file)
+  })
+})
+
 describe('addresses', { timeout: TIMEOUT_MS }, () => {
   it('stand under the base path, and the hints of a host name them as well', async () => {
     const { dist, page } = await buildApp({ mode: 'ssg', ...LAZY, ssg: { earlyHints: true } }, { base: '/app/' })
@@ -119,6 +180,14 @@ describe('addresses', { timeout: TIMEOUT_MS }, () => {
       expect(link).toMatch(/ href="https:\/\/files\.example\.com\/assets\/[^"]+\.css"/)
       expect(link).toContain(' nonce="%NONCE%"')
     }
+  })
+
+  it('of a page that the app joins with others in one chunk is on each of them', async () => {
+    const groups = [{ name: 'pages', test: /src\/routes\/(?:about|live)/ }]
+    const { dist, page } = await buildApp({ mode: 'ssg' }, { build: { rolldownOptions: { output: { codeSplitting: { groups } } } } })
+    for (const path of ['/about', '/live']) expect(stylesOf(dist, await page(path)).slice(4).sort(), path).toEqual(['about', 'card', 'live'])
+    expect(stylesOf(dist, await page('/plain')).slice(4)).toEqual([])
+    expect(await page('/about')).toMatch(/<link rel="modulepreload"[^>]* href="\/assets\/pages-/)
   })
 
   it('there is one stylesheet, linked once, with `build.cssCodeSplit: false`', async () => {

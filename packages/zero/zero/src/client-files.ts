@@ -7,7 +7,7 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { ClientStyles } from '@pyreon/server'
-import type { BuildOptions, UserConfig } from 'vite'
+import type { BuildOptions, Rolldown, UserConfig } from 'vite'
 import { joinBase } from './join-base'
 
 /** A single chunk record in Vite's `build.manifest` output. */
@@ -27,17 +27,58 @@ export interface ViteManifestChunk {
 
 export type ViteManifest = Record<string, ViteManifestChunk>
 
-/** The manifest of the build that wrote `outDir`; `option` is its `build.manifest`. Undefined when there is none. */
-export async function readClientManifest(outDir: string, option: BuildOptions['manifest']): Promise<ViteManifest | undefined> {
+/**
+ * The manifest of the build that wrote `outDir`; `option` is its
+ * `build.manifest`. Undefined when there is none.
+ *
+ * Vite names a chunk by the module that it starts from. An app can put some of
+ * its pages into one chunk (`codeSplitting.groups`), which starts from none of
+ * them: each page in `chunks` gets the record of the chunk that has it.
+ */
+export async function readClientManifest(
+  outDir: string,
+  option: BuildOptions['manifest'],
+  chunks: ChunksByModule = new Map(),
+): Promise<ViteManifest | undefined> {
   if (!option) return undefined
   try {
-    return JSON.parse(await readFile(join(outDir, typeof option === 'string' ? option : '.vite/manifest.json'), 'utf-8')) as ViteManifest
+    const manifest = JSON.parse(await readFile(join(outDir, typeof option === 'string' ? option : '.vite/manifest.json'), 'utf-8')) as ViteManifest
+    const byFile = new Map(Object.values(manifest).map((chunk) => [chunk.file, chunk]))
+    for (const [module, file] of chunks) {
+      const chunk = byFile.get(file)
+      if (chunk) manifest[module] ??= chunk
+    }
+
+    return manifest
   } catch {
     return undefined
   }
 }
 
 const toPosix = (p: string): string => p.replace(/\\/g, '/')
+
+/** The file of the chunk that holds a route file, by the name that Vite's manifest would give the module. */
+export type ChunksByModule = ReadonlyMap<string, string>
+
+/** What the client build wrote, by the names in its folder. */
+export interface ClientOutput {
+  files: ReadonlySet<string>
+  /** Where it has the files of `src/routes`. Not those in its entry, which every page loads. */
+  routeChunks: ChunksByModule
+}
+
+export function clientOutput(bundle: Rolldown.OutputBundle): ClientOutput {
+  const chunks = new Map<string, string>()
+  for (const output of Object.values(bundle)) {
+    if (output.type !== 'chunk' || output.isEntry) continue
+    for (const id of output.moduleIds) {
+      const module = /(?:^|\/)(src\/routes\/[^?]+)$/.exec(toPosix(id))?.[1]
+      if (module !== undefined) chunks.set(module, output.fileName)
+    }
+  }
+
+  return { files: new Set(Object.keys(bundle)), routeChunks: chunks }
+}
 
 /**
  * Map a route component's source module path (the router record's `_hmrId`,
@@ -183,17 +224,16 @@ export function computeClientStyles(args: {
   const { manifest, routeFiles, root, address, nonce, relativeFn } = args
   const entryKey = entryKeyOf(manifest)
   const linked = new Set(entryKey === undefined ? [] : staticFiles(manifest, [entryKey]).css)
-  const stylesheets = (keys: readonly string[]): string[] =>
-    staticFiles(manifest, keys)
-      .css.filter((file) => !linked.has(file))
-      .map(address)
+  const stylesheets = (keys: readonly string[]): string[] => staticFiles(manifest, keys).css.filter((file) => !linked.has(file))
+  const shared = stylesheets(computeClientStartKeys(manifest).app)
+  for (const file of shared) linked.add(file)
 
   return clientStyles(
-    stylesheets(computeClientStartKeys(manifest).app),
+    shared.map(address),
     routeFiles.map((file) => {
       const key = resolveManifestKey(manifest, file, root, relativeFn)
 
-      return [file, key === null ? [] : stylesheets([key])]
+      return [file, key === null ? [] : stylesheets([key]).map(address)]
     }),
     nonce,
   )
