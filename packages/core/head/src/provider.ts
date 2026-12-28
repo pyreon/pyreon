@@ -1,6 +1,6 @@
 import type { ComponentFn, Props, VNodeChild } from '@pyreon/core'
 import { nativeCompat, onMount, provide, useContext } from '@pyreon/core'
-import { _notCounted, _placeCount, _showsChildren } from '@pyreon/core/internal'
+import { _inIslandAlone, _notCounted, _placeCount, _showsChildren } from '@pyreon/core/internal'
 import { effect, isClient } from '@pyreon/reactivity'
 import type { HeadContextValue } from './context'
 import { createHeadContext, HEAD_ATTR, HeadContext } from './context'
@@ -22,6 +22,7 @@ export function provideHead(context?: HeadContextValue): HeadContextValue {
   // descendant `useContext` walk finds it identically via either frame).
   const given = context ?? useContext(HeadContext)
   const ctx = given ?? createHeadContext()
+  if (_inIslandAlone()) ctx.island ??= new Map()
   provide(HeadContext, ctx)
 
   // Over tags of the server nothing is written before the whole page has registered: until

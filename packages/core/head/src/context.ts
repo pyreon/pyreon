@@ -278,6 +278,11 @@ export interface HeadContextValue {
   /** @internal The page is still being hydrated: the tags of the server stay as they are. A write that came meanwhile is kept here. */
   waits?: true | (() => void) | undefined
   /**
+   * @internal Only the head of an island on a static page has it: that leaves alone what the server wrote for the page. For
+   * <html> and <body>, what each attribute was before the island set it, and under `class` the tokens the island added.
+   */
+  island?: Map<Element, Map<string, string | null>> | undefined
+  /**
    * `place` is @internal: entries with the same one stand together, where the first of them was added. A component whose body
    * runs again gives the same one each time, so what it says does not move behind what the page inside it says.
    */

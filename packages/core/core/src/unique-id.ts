@@ -85,16 +85,26 @@ export function _nextIslandIdPrefix(): string {
 /**
  * Gives its subtree a scope of its own: an id namespace and, on the server, whether the browser leaves it as it is
  * (`still`). Rendered around an island on the server and around the island's root when it hydrates, with the same
- * prefix on both sides (the server writes it to `data-id-prefix`).
+ * prefix on both sides (the server writes it to `data-id-prefix`). `alone`: no app of the browser is around the island.
  */
 export const _IslandIds = /* @__PURE__ */ nativeCompat(function IslandIds(props: {
   prefix: string
   still?: boolean
+  alone?: boolean
   children?: VNodeChild
 }): VNodeChild {
   provide(IdScopeContext, { prefix: props.prefix, n: 0, islands: 0, still: props.still })
+  if (props.alone) provide(AloneContext, true)
+
   return props.children ?? null
 })
+
+const AloneContext = /* @__PURE__ */ createContext<boolean>(false)
+
+/** Browser: is this in an island on a static page? Then no app owns the page, and what the server wrote outside the island stays. */
+export function _inIslandAlone(): boolean {
+  return useContext(AloneContext)
+}
 
 /** Server: is this island inside one the browser does not run? Then the browser does not run it either. */
 export function _inStillIsland(): boolean {

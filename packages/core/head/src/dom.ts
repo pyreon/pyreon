@@ -7,12 +7,16 @@ import { applyTitleTemplate } from './title'
 const managedElements = new Map<string, Element>()
 
 /**
- * The head that wrote each of them, and each attribute of <html> and <body>. Two heads can be in one document (two
- * apps, a call beside a `<HeadProvider>`): each takes away only what it wrote itself, or the server did.
+ * The head that wrote each of them, and each attribute of <html> and <body>. Several can be in one document (two apps,
+ * a call beside a `<HeadProvider>`, islands): each takes away only what it wrote itself. What the server wrote belongs
+ * to the head of the app, and on a page without one to the page: an island leaves it.
  */
 const writtenBy = new WeakMap<Node, HeadContextValue>()
 
-const isOthers = (node: Node, ctx: HeadContextValue): boolean => (writtenBy.get(node) ?? ctx) !== ctx
+const isOthers = (node: Node, ctx: HeadContextValue): boolean => (writtenBy.get(node) ?? (ctx.island ? undefined : ctx)) !== ctx
+
+/** The tag of the page, while an island shows its own in that place. */
+const pageTags = new WeakMap<Element, Element>()
 
 /**
  * Who wrote the title of the tab. It stays when the component that set it is
@@ -52,22 +56,21 @@ function safeAttrs(el: Element, attrs: Record<string, unknown>): Record<string, 
   return headAttrs(attrs, el.localName)
 }
 
-function createNewTag(tag: HeadTag): void {
-  // SSR guard: only ever reached via the (also-guarded) `syncDom`, but
-  // keep the guard local so the contract is self-evident and SSR-safe
-  // even if a future caller invokes this directly. `syncDom` already
-  // returns on `document === undefined`, so this is unreachable via any
-  // real call path — an intentional defensive guard, hence v8-ignored.
-  /* v8 ignore next */
-  if (typeof document === 'undefined') return
+function createNewTag(tag: HeadTag): Element {
   const el = document.createElement(tag.tag)
   const key = tag.key as string
   el.setAttribute(ATTR, key)
   for (const [k, v] of Object.entries(safeAttrs(el, tag.props ?? {}))) el.setAttribute(k, v)
   if (tag.children) el.textContent = tag.children
-  document.head.appendChild(el)
-  managedElements.set(key, el)
+
+  return el
 }
+
+/** `el` has the text and the attributes of `tag`. */
+const shows = (el: Element, tag: HeadTag): boolean =>
+  el.localName === tag.tag &&
+  el.textContent === (tag.children ?? '') &&
+  Object.entries(safeAttrs(el, tag.props ?? {})).every(([k, v]) => el.getAttribute(k) === v)
 
 export function syncDom(ctx: HeadContextValue): void {
   if (ctx.waits) {
@@ -108,30 +111,36 @@ export function syncDom(ctx: HeadContextValue): void {
 
     const key = tag.key as string
     const found = managedElements.get(key)
+    const isPages = found && ctx.island && !writtenBy.has(found)
+    let el = found
 
-    if (found && found.tagName.toLowerCase() === tag.tag) {
-      patchExistingTag(found, tag)
-    } else {
-      if (found) {
-        found.remove()
-        managedElements.delete(key)
-      }
-      createNewTag(tag)
-    }
+    if (isPages ? !shows(found, tag) : found?.localName !== tag.tag) {
+      el = createNewTag(tag)
+      if (isPages) pageTags.set(el, found)
+      if (found?.parentNode) found.replaceWith(el)
+      else document.head.appendChild(el)
+      managedElements.set(key, el)
+    } else if (!isPages) patchExistingTag(found as Element, tag)
     kept.add(key)
-    writtenBy.set(managedElements.get(key) as Element, ctx)
+    writtenBy.set(el as Element, ctx)
   }
 
   // Remove stale elements
   for (const [key, el] of managedElements) {
-    if (!kept.has(key) && !isOthers(el, ctx)) {
+    if (kept.has(key) || isOthers(el, ctx)) continue
+    const pages = ctx.island && pageTags.get(el)
+    if (pages) {
+      el.replaceWith(pages)
+      managedElements.set(key, pages)
+    } else {
       el.remove()
       managedElements.delete(key)
     }
   }
 
-  syncElementAttrs(document.documentElement, ctx.resolveHtmlAttrs(), ctx)
-  syncElementAttrs(document.body, ctx.resolveBodyAttrs(), ctx)
+  const syncAttrs = ctx.island ? syncIslandAttrs : syncElementAttrs
+  syncAttrs(document.documentElement, ctx.resolveHtmlAttrs(), ctx)
+  syncAttrs(document.body, ctx.resolveBodyAttrs(), ctx)
 }
 
 /**
@@ -161,41 +170,70 @@ function patchAttrs(el: Element, props: Record<string, unknown>): void {
  * server's ownership: a server `light` the client replaces with `dark` is
  * removed, not orphaned.
  */
-function syncClassTokens(el: Element, value: string | undefined): void {
-  const marker = `${ATTR}-class`
-  const previous = (el.getAttribute(marker) ?? '').split(' ').filter(Boolean)
-  const next = (value ?? '').split(/\s+/).filter(Boolean)
+function syncClassTokens(el: Element, value: string | undefined, previous: string[]): string[] {
+  const next = tokensOf(value)
   for (const t of previous) if (!next.includes(t)) el.classList.remove(t)
-  const owned: string[] = []
-  for (const t of next) {
-    if (!previous.includes(t) && el.classList.contains(t)) continue
-    el.classList.add(t)
-    owned.push(t)
-  }
-  if (owned.length > 0) el.setAttribute(marker, owned.join(' '))
-  else el.removeAttribute(marker)
+  const owned = next.filter((t) => previous.includes(t) || !el.classList.contains(t))
+  el.classList.add(...owned)
   if (el.getAttribute('class') === '') el.removeAttribute('class')
+
+  return owned
 }
+
+const tokensOf = (value: string | null | undefined): string[] => (value ?? '').split(/\s+/).filter(Boolean)
 
 /** Sync pyreon-managed attributes on <html> or <body>. */
 function syncElementAttrs(el: Element, desired: Record<string, unknown>, ctx: HeadContextValue): void {
   const attrs = safeAttrs(el, desired)
-  const marker = `${ATTR}-attrs`
   const managed = Object.keys(attrs)
   // Remove previously managed attrs that are no longer present
-  for (const name of (el.getAttribute(marker) ?? '').split(',')) {
+  for (const name of (el.getAttribute(`${ATTR}-attrs`) ?? '').split(',')) {
     if (!name || name in attrs) continue
     const written = el.getAttributeNode(name)
     if (written && isOthers(written, ctx)) managed.push(name)
-    else if (name === 'class') syncClassTokens(el, undefined)
+    else if (name === 'class') syncClass(el, undefined)
     else el.removeAttribute(name)
   }
   for (const [k, v] of Object.entries(attrs)) {
-    if (k === 'class') syncClassTokens(el, v)
+    if (k === 'class') syncClass(el, v)
     else if (el.getAttribute(k) !== v) el.setAttribute(k, v)
     const written = el.getAttributeNode(k)
     if (written) writtenBy.set(written, ctx)
   }
-  if (managed.length > 0) el.setAttribute(marker, managed.join(','))
-  else el.removeAttribute(marker)
+  mark(el, 'attrs', managed.join(','))
+}
+
+const syncClass = (el: Element, value: string | undefined): void =>
+  mark(el, 'class', syncClassTokens(el, value, tokensOf(el.getAttribute(`${ATTR}-class`))).join(' '))
+
+function mark(el: Element, name: string, value: string): void {
+  if (value) el.setAttribute(`${ATTR}-${name}`, value)
+  else el.removeAttribute(`${ATTR}-${name}`)
+}
+
+/**
+ * On <html> and <body> an island only sets what it asks for. What the page had there is back when the island does not
+ * ask for it any more. An attribute or a class that the server wrote just so is the island's own from its first render.
+ */
+function syncIslandAttrs(el: Element, desired: Record<string, unknown>, ctx: HeadContextValue): void {
+  const { class: tokens, ...attrs } = safeAttrs(el, desired)
+  const all = ctx.island as Map<Element, Map<string, string | null>>
+  const before = all.get(el) ?? new Map<string, string | null>()
+  all.set(el, before)
+  const sent = (name: string) => (el.getAttribute(`${ATTR}-${name}`) ?? '').split(/[ ,]/)
+  const next = tokensOf(tokens)
+  const own = [...tokensOf(before.get('class')), ...sent('class').filter((t) => next.includes(t))]
+  before.set('class', syncClassTokens(el, tokens, own).join(' '))
+  for (const [name, value] of before) {
+    if (name === 'class' || name in attrs) continue
+    before.delete(name)
+    if (value === null) el.removeAttribute(name)
+    else el.setAttribute(name, value)
+  }
+  for (const [k, v] of Object.entries(attrs)) {
+    const now = el.getAttribute(k)
+    if (!before.has(k)) before.set(k, now === v && sent('attrs').includes(k) ? null : now)
+    if (now !== v) el.setAttribute(k, v)
+    writtenBy.set(el.getAttributeNode(k) as Attr, ctx)
+  }
 }
