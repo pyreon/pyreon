@@ -27,7 +27,7 @@ import { _takesUpdateErrors, ErrorBoundaryContext } from '@pyreon/core/internal'
 import { batch, computed, createSelector as coreCreateSelector, effect, runUntracked, signal } from '@pyreon/reactivity'
 import { _hasSubscribers, _requestOwner, _t } from '@pyreon/reactivity/internal'
 import { hydrateRoot, mount } from '@pyreon/runtime-dom'
-import { jsx, toCompatComponent } from './jsx-runtime'
+import { _spread, jsx, toCompatComponent } from './jsx-runtime'
 import type { JSX } from './jsx-types'
 import { createRoot, derived, runAtEnd, runInPart, runOwned } from './owner'
 import { type Accessor, createEffect, createMemo, createSignal, type EffectOptions, onCleanup } from './primitives'
@@ -462,7 +462,7 @@ export type DynamicProps<T extends ValidComponent, P = ComponentProps<T>> = { [N
 
 /** The props stay live, so they go on as a spread. */
 const make = (type: ValidComponent | undefined, props: object): VNodeChild =>
-  type ? jsx(type as string | ComponentFn, { _spread0: () => props }) : null
+  type ? jsx(type as string | ComponentFn, { _spread0: _spread(() => props as Props) }) : null
 
 /** Solid's `createComponent`: a component with its props, without JSX. */
 export function createComponent<P extends object>(component: Component<P>, props: P): VNodeChild {

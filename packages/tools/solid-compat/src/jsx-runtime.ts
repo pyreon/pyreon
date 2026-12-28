@@ -119,13 +119,23 @@ function elementProps(tag: string | symbol, props: Props): Props {
 /** Attributes, or a function that gives them. */
 type Source = Props | (() => Props)
 
+/** One `{...source}`. It brings the code for spreads, so an app without any does not load that. */
+interface Spread {
+  source: Source
+  element: typeof spreadElement
+  props: (props: Props) => Props
+}
+
+/** What the build makes of `{...props}` and `{...props()}`: `_spread0={_spread(props)}`. */
+export const _spread = (source: Source): Spread => ({ source, element: spreadElement, props: (props) => mergeProps(...sourcesOf(props)) as Props })
+
 /** The attributes in the order they are written: objects for the named ones and for `{...props}`, a function for `{...props()}`. */
 function sourcesOf(props: Props): Source[] {
   const sources: { spread?: Source; named: Props }[] = []
   for (const name of Object.keys(props)) {
     const value = props[name]
     const last = sources.at(-1)
-    if (name.startsWith('_spread')) sources.push({ spread: value as Source, named: {} })
+    if (name.startsWith('_spread')) sources.push({ spread: (value as Spread).source, named: {} })
     else if (last && !('spread' in last)) last.named[name] = value
     else sources.push({ named: { [name]: value } })
   }
@@ -187,19 +197,19 @@ const ownChild = (child: VNodeChild): VNodeChild =>
 /** `jsx()` without the note for development. */
 export function element(type: string | ComponentFn | symbol, { children, ...rest }: Given, key?: string | number | null): VNode {
   const props = rest as Props
-  const isSpread = '_spread0' in props
+  const spread = props._spread0 as Spread | undefined
   if (typeof type === 'function') {
     if (type === Suspense && isHeld()) return h(Suspense, { ...props, children: h(Awaits, { children }) } as never)
     if (children !== undefined) props.children = children
     if (key != null) props.key = key
-    const made = h(toCompatComponent(type), isSpread ? (mergeProps(...sourcesOf(props)) as Props) : props)
+    const made = h(toCompatComponent(type), spread ? spread.props(props) : props)
     // A prop like any other in Solid. The renderer would keep an old component for it.
     made.key = null
 
     return made
   }
   const content = children === undefined ? [] : Array.isArray(children) ? children.map(ownChild) : [ownChild(children)]
-  if (isSpread && typeof type === 'string') return spreadElement(type, props, content)
+  if (spread && typeof type === 'string') return spread.element(type, props, content)
 
   return h(type, elementProps(type, props), ...content)
 }

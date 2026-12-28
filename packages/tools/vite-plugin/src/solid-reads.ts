@@ -16,6 +16,7 @@ type Jsx = JSXElement | JSXFragment
 /** What the edits call, from the JSX runtime of the layer. */
 const HELPERS = {
   live: '_$live',
+  spread: '_$spread',
   cond: '_$cond',
   kids: '_$kids',
   on: '_$on',
@@ -268,8 +269,8 @@ function attributes(jsx: JSXElement, isPart: boolean, rule: Rule, text: Wraps, s
     if (item.type === 'JSXSpreadAttribute') {
       // Read by the runtime, at its place among the attributes.
       if (isLiveSpread(item.argument, rule)) {
-        text.replace(item.start, text.textOf(item).indexOf('...') + item.start + 3, `_spread${spreads++}={${rule.isLive(item.argument) ? '() => ' : ''}(`)
-        text.after(item.end - 1, ')')
+        text.replace(item.start, text.textOf(item).indexOf('...') + item.start + 3, `_spread${spreads++}={${text.helper('spread')}(${rule.isLive(item.argument) ? '() => ' : ''}(`)
+        text.after(item.end - 1, '))')
       }
       continue
     }
