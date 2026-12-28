@@ -2103,9 +2103,11 @@ public struct GeoTransform: Codable {
 public struct GeoLayout: Codable {
   public var regions: [GeoRegion]
   public var transform: GeoTransform
-  public init(regions: [GeoRegion], transform: GeoTransform) {
+  public var box: PyreonChartRect
+  public init(regions: [GeoRegion], transform: GeoTransform, box: PyreonChartRect) {
     self.regions = regions
     self.transform = transform
+    self.box = box
   }
 }
 
@@ -3554,6 +3556,11 @@ public func frameView(_ spec: FrameSpec, _ width: Double, _ height: Double) -> P
     return PyreonChartRect(x: x, y: y, w: max(0.0, w), h: max(0.0, h))
   }
 
+public func nameOffset(_ width: Double, _ x: Double, _ offset: Double, _ box: PyreonChartRect) -> Double {
+    let right = box.x + box.w - x
+    return right >= 0.0 && width + offset > right && x - box.x > right ? -offset : offset
+  }
+
 public func rotated(_ center: PyreonChartPt, _ x: Double, _ y: Double, _ cosA: Double, _ sinA: Double) -> PyreonChartPt { PyreonChartPt(x: center.x + x * cosA - y * sinA, y: center.y + x * sinA + y * cosA) }
 
 public func patternMarks(_ p: PyreonChartPattern, _ bounds: PyreonChartRect) -> [PyreonDrawCmd] {
@@ -4203,6 +4210,8 @@ public func barThickness(_ slot: Double, _ k: Double, _ gap: Double, _ barWidth:
     let w = (barWidth ?? 0.0)
     return w > 0.0 && w < natural ? w : natural
   }
+
+public func clamp01(_ v: Double) -> Double { v < 0.0 ? 0.0 : v > 1.0 ? 1.0 : v }
 
 public func barBand(_ spec: ChartSpec) -> Double {
     let xs = (spec.xValues ?? [])
@@ -10619,7 +10628,7 @@ public func layoutGraph(_ nodes: [GraphNode], _ links: [GraphLink], _ box: Pyreo
 
 public func graphAt(_ n: GraphLayoutNode, _ cx: Double, _ cy: Double, _ progress: Double) -> PyreonChartPt { PyreonChartPt(x: cx + (n.at.x - cx) * progress, y: cy + (n.at.y - cy) * progress) }
 
-public func renderGraph(_ layout: GraphLayout, _ box: PyreonChartRect, _ options: GraphOptions? = nil) -> [PyreonDrawCmd] {
+public func renderGraph(_ layout: GraphLayout, _ box: PyreonChartRect, _ options: GraphOptions? = nil, _ measure: ((String, Double) -> Double)? = nil) -> [PyreonDrawCmd] {
     var out: [PyreonDrawCmd] = []
     let rawP = (options?.progress ?? 1.0)
     let progress = rawP < 0.0 ? 0.0 : rawP > 1.0 ? 1.0 : rawP
@@ -10629,6 +10638,7 @@ public func renderGraph(_ layout: GraphLayout, _ box: PyreonChartRect, _ options
     let showLabels = (options?.showLabels ?? false)
     let fontSize = (options?.fontSize ?? 11.0)
     let labelColor = (options?.labelColor ?? "#334155")
+    let m = (measure ?? approxTextWidth)
     var maxLink = 0.0
     for l in layout.links {
       let v = (l.value ?? -1.0)
@@ -10646,7 +10656,8 @@ public func renderGraph(_ layout: GraphLayout, _ box: PyreonChartRect, _ options
       if !showLabels || progress < 1.0 {
         continue
       }
-      out.append(PyreonDrawCmd(kind: "text", fill: labelColor, text: nd.name, at: PyreonChartPt(x: nd.at.x + nd.radius + 3.0, y: nd.at.y), size: fontSize, align: "start", baseline: "middle"))
+      let dx = nameOffset(m(nd.name, fontSize), nd.at.x, nd.radius + 3.0, box)
+      out.append(PyreonDrawCmd(kind: "text", fill: labelColor, text: nd.name, at: PyreonChartPt(x: nd.at.x + dx, y: nd.at.y), size: fontSize, align: dx < 0.0 ? "end" : "start", baseline: "middle"))
     }
     return out
   }
@@ -11104,7 +11115,7 @@ public func layoutGeoShapes(_ shapes: [GeoShape], _ box: PyreonChartRect, _ opti
       let fills = rings.enumerated().map({ (ri, ring) in bridgeHoles(ring, holes.enumerated().filter({ (k, _h) in k < host.count && host[k] == ri }).map({ $0.element })) })
       return GeoRegion(name: r.name, label: (r.label ?? r.name), rings: rings, holes: holes, fills: fills, holeHost: host, centroid: centroid, bbox: bbox)
     })
-    return GeoLayout(regions: regions, transform: GeoTransform(minX: minX, maxY: maxY, scale: scale, ox: ox, oy: oy, projection: projection, params: geoOptionParams(projection, options)))
+    return GeoLayout(regions: regions, transform: GeoTransform(minX: minX, maxY: maxY, scale: scale, ox: ox, oy: oy, projection: projection, params: geoOptionParams(projection, options)), box: box)
   }
 
 public func geoRoamZoom(_ view: GeoView, _ factor: Double, _ px: Double, _ py: Double, _ box: PyreonChartRect, _ minZoom: Double, _ maxZoom: Double) -> GeoView {
@@ -11159,8 +11170,7 @@ public func renderGeoAligned(_ layout: GeoLayout, _ aligned: [Double], _ options
     let lo = dom.min
     let hi = dom.max
     let span = hi - lo
-    let rawP = (options?.progress ?? 1.0)
-    let progress = rawP < 0.0 ? 0.0 : rawP > 1.0 ? 1.0 : rawP
+    let progress = clamp01((options?.progress ?? 1.0))
     let fontSize = (options?.fontSize ?? 10.0)
     let labelColor = (options?.labelColor ?? "#1e293b")
     let m = (measure ?? approxTextWidth)
@@ -11176,7 +11186,7 @@ public func renderGeoAligned(_ layout: GeoLayout, _ aligned: [Double], _ options
       let has = isFiniteNumber(v) && progress > 0.0
       let t = !has ? 0.0 : span <= 0.0 ? 1.0 : ((v - lo) / span) * progress
       let hatched = !has && anyValue && ((options?.hatchColor ?? "")) != ""
-      let fill = !has ? emptyColor : visualOutside(v, options?.inRange, options?.outBands) ? (options?.outColor ?? "#cccccc") : rampColor(stops, t < 0.0 ? 0.0 : t > 1.0 ? 1.0 : t)
+      let fill = !has ? emptyColor : visualOutside(v, options?.inRange, options?.outBands) ? (options?.outColor ?? "#cccccc") : rampColor(stops, clamp01(t))
       let hatch = hatched ? PyreonChartPattern(kind: "diagonal", color: (options?.hatchColor ?? "#64748b"), spacing: 5.0, width: 1.0) : nil
       for ring in r.fills {
         out.append(PyreonDrawCmd(kind: "polygon", fill: fill, pattern: hatch, points: ring))
@@ -11701,8 +11711,7 @@ public func greatCircleDegrees(_ a: GeoCoordinate, _ b: GeoCoordinate) -> Double
 
 public func renderGeoFlows(_ layout: GeoLayout, _ flows: [GeoFlow], _ options: GeoFlowOptions? = nil) -> [PyreonDrawCmd] {
     var out: [PyreonDrawCmd] = []
-    let rawP = (options?.progress ?? 1.0)
-    let progress = rawP < 0.0 ? 0.0 : rawP > 1.0 ? 1.0 : rawP
+    let progress = clamp01((options?.progress ?? 1.0))
     if progress <= 0.0 {
       return out
     }
@@ -11918,14 +11927,14 @@ public func geoOverlayPointRadii(_ points: [GeoOverlayPoint], _ base: Double) ->
     return out
   }
 
-public func renderGeoOverlayPoints(_ layout: GeoLayout, _ points: [GeoOverlayPoint], _ options: GeoOverlayOptions? = nil) -> [PyreonDrawCmd] {
+public func renderGeoOverlayPoints(_ layout: GeoLayout, _ points: [GeoOverlayPoint], _ options: GeoOverlayOptions? = nil, _ measure: ((String, Double) -> Double)? = nil) -> [PyreonDrawCmd] {
     var out: [PyreonDrawCmd] = []
     let base = (options?.radius ?? 5.0)
     let color = (options?.color ?? "#b42318")
-    let rawP = (options?.progress ?? 1.0)
-    let progress = rawP < 0.0 ? 0.0 : rawP > 1.0 ? 1.0 : rawP
+    let progress = clamp01((options?.progress ?? 1.0))
     let fontSize = (options?.fontSize ?? 10.0)
     let labelColor = (options?.labelColor ?? "#1e293b")
+    let m = (measure ?? approxTextWidth)
     let radii = geoOverlayPointRadii(points, base)
     for i in 0..<points.count {
       let p = points[i]
@@ -11938,7 +11947,8 @@ public func renderGeoOverlayPoints(_ layout: GeoLayout, _ points: [GeoOverlayPoi
       }
       out.append(PyreonDrawCmd(kind: "circle", fill: fill, center: at, radius: r))
       if options?.showLabels == true && progress >= 1.0 && p.name != nil {
-        out.append(PyreonDrawCmd(kind: "text", fill: labelColor, text: p.name, at: PyreonChartPt(x: at.x + r + 3.0, y: at.y), size: fontSize, align: "start", baseline: "middle"))
+        let dx = nameOffset(m((p.name ?? ""), fontSize), at.x, r + 3.0, layout.box)
+        out.append(PyreonDrawCmd(kind: "text", fill: labelColor, text: p.name, at: PyreonChartPt(x: at.x + dx, y: at.y), size: fontSize, align: dx < 0.0 ? "end" : "start", baseline: "middle"))
       }
     }
     return out
@@ -11947,8 +11957,7 @@ public func renderGeoOverlayPoints(_ layout: GeoLayout, _ points: [GeoOverlayPoi
 public func renderGeoOverlayPaths(_ layout: GeoLayout, _ paths: [GeoOverlayPath], _ options: GeoOverlayOptions? = nil) -> [PyreonDrawCmd] {
     var out: [PyreonDrawCmd] = []
     let color = (options?.color ?? "#b42318")
-    let rawP = (options?.progress ?? 1.0)
-    let progress = rawP < 0.0 ? 0.0 : rawP > 1.0 ? 1.0 : rawP
+    let progress = clamp01((options?.progress ?? 1.0))
     for path in paths {
       let pts = path.coords.map({ c in geoProject(layout.transform, c.lon, c.lat) })
       if pts.count < 2 || progress <= 0.0 {
@@ -12003,7 +12012,7 @@ public func renderGeoHeat(_ layout: GeoLayout, _ points: [GeoHeatPoint], _ stops
       seen = pyreonAdd(seen, 1)
     }
     let span = hi - lo
-    let alpha = progress < 0.0 ? 0.0 : progress > 1.0 ? 1.0 : progress
+    let alpha = clamp01(progress)
     let ramp = stops.count > 0 ? stops : ["#3b82f6", "#facc15", "#ef4444"]
     for p in points {
       let at = geoProject(layout.transform, p.lon, p.lat)
@@ -12023,7 +12032,7 @@ public func geoHeatStops(_ stops: [String], _ fallback: [String]?) -> [String] {
 
 public func renderGeoPies(_ layout: GeoLayout, _ pies: [GeoPie], _ progress: Double) -> [PyreonDrawCmd] {
     var out: [PyreonDrawCmd] = []
-    let t = progress < 0.0 ? 0.0 : progress > 1.0 ? 1.0 : progress
+    let t = clamp01(progress)
     for pie in pies {
       let at = geoProject(layout.transform, pie.lon, pie.lat)
       let inner = pie.radius * (pie.innerRadius < 0.0 ? 0.0 : pie.innerRadius > 0.95 ? 0.95 : pie.innerRadius)
@@ -12042,7 +12051,7 @@ public func renderGeoTrails(_ layout: GeoLayout, _ paths: [GeoOverlayPath], _ tr
     let period = trail.period > 0.0 ? trail.period : 4.0
     let cycles = time / period
     let phase = cycles - floor(Double(cycles))
-    let share = trail.trailLength < 0.0 ? 0.0 : trail.trailLength > 1.0 ? 1.0 : trail.trailLength
+    let share = clamp01(trail.trailLength)
     for path in paths {
       let pts = path.coords.map({ c in geoProject(layout.transform, c.lon, c.lat) })
       if pts.count < 2 {

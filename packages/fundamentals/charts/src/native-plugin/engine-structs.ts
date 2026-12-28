@@ -9428,6 +9428,14 @@ export const CHART_ENGINE_STRUCTS: readonly StructIR[] = [
           "name": "GeoTransform",
           "args": []
         }
+      },
+      {
+        "name": "box",
+        "type": {
+          "kind": "typeRef",
+          "name": "PyreonChartRect",
+          "args": []
+        }
       }
     ],
     "external": true
