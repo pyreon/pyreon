@@ -430,13 +430,18 @@ export function defineFeature<TValues extends Record<string, unknown>>(
     },
 
     useSearch(searchTerm, options?: ListOptions) {
-      return _useQuery(() => ({
-        queryKey: featureKey('search', searchTerm()),
-        queryFn: ({ signal: abortSignal }) =>
-          http.list<TValues>(api, { ...options?.params, q: searchTerm() }, abortSignal),
-        enabled: searchTerm().length > 0,
-        ...(options?.staleTime != null ? { staleTime: options.staleTime } : {}),
-      }))
+      return _useQuery(() => {
+        const term = searchTerm()
+        const params = options?.params
+
+        return {
+          // The params are part of the answer, so they are part of its key.
+          queryKey: params ? featureKey('search', term, params) : featureKey('search', term),
+          queryFn: ({ signal: abortSignal }) => http.list<TValues>(api, { ...params, q: term }, abortSignal),
+          enabled: term.length > 0,
+          ...(options?.staleTime != null ? { staleTime: options.staleTime } : {}),
+        }
+      })
     },
 
     // ─── Mutations ──────────────────────────────────────────────────
