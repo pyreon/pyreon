@@ -130,6 +130,16 @@ describe('the rewrite itself', () => {
     expect(out?.code).toContain('(props1.a ?? 1) + props')
   })
 
+  it.each([
+    ['a parameter', `const f = (a: string) => a + b; return <Text>{f(a)}</Text>`, `const f = (a: string) => a + props.b; return <Text>{f((props.a ?? 'x'))}</Text>`],
+    ['a block', `let n = a; { const a = 1; n = a + b } return <Text>{n}</Text>`, `let n = (props.a ?? 'x'); { const a = 1; n = a + props.b } return <Text>{n}</Text>`],
+    ['a taken-apart parameter', `const f = ({ a }: P) => ({ a, b }); return <Text>{f({ a })}</Text>`, `const f = ({ a }: P) => ({ a, b: props.b }); return <Text>{f({ a: (props.a ?? 'x') })}</Text>`],
+    ['a `catch`', `try { log(a) } catch (a) { log(a) } return <Text>{b}</Text>`, `try { log((props.a ?? 'x')) } catch (a) { log(a) } return <Text>{props.b}</Text>`],
+  ])('leaves a name that %s declares again', (_where, body, rewritten) => {
+    const component = (params: string, inside: string): string => `function Card(${params}: { a?: string; b: string }) { ${inside} }`
+    expect(rewritePropsDestructuring(component(`{ a = 'x', b }`, body), 'c.tsx')).toEqual({ code: component('props', rewritten), warnings: [] })
+  })
+
   it('leaves the plain `{ a, b }` parameter alone — the parser already lowers it', () => {
     expect(rewritePropsDestructuring(`function Card({ a, b }: { a: string; b: string }) { return <Text>{a}{b}</Text> }`, 'c.tsx')).toBeNull()
   })
@@ -156,11 +166,6 @@ describe('refusals are named, never silent', () => {
       'a default reading another prop',
       `function Card({ a, b = a }: { a: string; b?: string }) { return <Text>{b}</Text> }`,
       /default of `b` reads `a`/,
-    ],
-    [
-      'a name re-declared in a nested function',
-      `function Card({ a = 'x' }: { a?: string }) { const f = (a: string) => a; return <Text>{f(a)}</Text> }`,
-      /`a` is declared again/,
     ],
   ]
   it.each(cases)('%s', (_label, source, reason) => {
