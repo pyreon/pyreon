@@ -7,6 +7,7 @@ export { failedFirstRunCases, failedRunCases, type FailingLayer, type Rebuilding
 export { createHookRunner, withHookCtx } from './hook-runner'
 export { hookCases } from './hook-cases'
 export { instanceCases } from './instance-cases'
+export { lastingOptionsCases } from './lasting-options-cases'
 export { compatAct, type CompatLayer } from './layer'
 export { nativeCases } from './native-cases'
 export { stage } from './stage'
