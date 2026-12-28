@@ -21,6 +21,7 @@ See [Multiplatform](/docs/multiplatform) for the capability matrix and [Multipla
 - Server loaders (zero integration): records carry `serverLoader` (SSR module graph only) / `hasServerLoader` (client marker) — client navigations fetch the whole chain via ONE request to the `dataEndpoint` (default `<base>/_pyreon/data`); redirect() from a server loader arrives as a JSON envelope the client turns into a navigation; a `{ document: true }` envelope (zero: a refusing gate, 401/403), a non-JSON answer or a fetch that followed a redirect loads the page as a DOCUMENT instead of parsing it (history mode; a hash/memory router fails the navigation with the reason); a 403/404 JSON answer without `document` (the server's router guards refused) CANCELS the navigation, and a 5xx or network failure rejects it without committing. A record with `hasServerMiddleware` (zero: a route file with `middleware`) makes that request without a server loader too, so the middleware decides a client navigation as it decides a page load
 - Loader cache: a route with a `search` is keyed on path + params + its checked search. Without one the key is path + params + the WHOLE query; with `queryReadKeys()` (zero passes it for apps with client loaders) it is path + params + the raw values of the query parameters the loader READ (`ctx.query` records them; enumerating it reads all), so a layout loader that never reads the query is not re-run by it and `utm_*` refetches nothing; `loaderKey` overrides either. A loader that reads `ctx.path` (the routed path of the page it runs for, the only correct source while the previous page is still on screen) gets its own entry per path, a layout loader included. Entries belong to the loader function: a layout and its index page, or two loaders with one `loaderKey`, each keep their own data, and `invalidateLoader(key)` drops the key for every loader that uses it. A query-only navigation re-runs only the loaders that read a changed parameter, while the page stays mounted. A data-endpoint page answer loads as a document, never the URL already on screen (one canonical form) and never another origin. The data-endpoint client is a separate value, `serverData()` (router option or per record), so apps without server loaders do not bundle it
 - createRouter() — factory with routes, guards, middleware, loaders, hash/history/memory mode
+- A route with `children` and no `component` is a group: the child stands in its place without an extra element, and the guards, loader, `meta` and `errorComponent` of the group count for every child, on the web, iOS and Android. The address of the group itself is no page (not found) unless a child has an empty path or the route has a `redirect`
 - RouterProvider / RouterView / Link — context-based rendering components
 - useRouter / useRoute — programmatic navigation and typed route access
 - useIsActive — reactive boolean for path matching (segment-aware prefix)
@@ -57,7 +58,7 @@ const router = createRouter({
         { path: "users", component: AdminUsers },
         { path: "settings", component: AdminSettings },
       ] },
-    { path: "/settings", redirect: "/admin/settings", component: AdminSettings },
+    { path: "/settings", redirect: "/admin/settings" },
     { path: "(.*)", component: NotFound },
   ],
 })

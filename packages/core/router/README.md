@@ -30,7 +30,9 @@ const router = createRouter<'home' | 'user'>({
       loader: ({ params }) => fetchUser(params.id) },
     { path: '/admin', component: AdminLayout,
       children: [{ path: 'users', component: AdminUsers }] },
-    { path: '/old-path', component: Home, redirect: '/new-path' }, // Home is never shown
+    { path: '/account', beforeEnter: () => isSignedIn() || '/login', // no component: a group
+      children: [{ path: 'orders', component: Orders }] },
+    { path: '/old-path', redirect: '/new-path' },
     { path: '/dashboard', component: lazy(() => import('./Dashboard')) },
     { path: '(.*)', component: NotFoundPage },
   ],

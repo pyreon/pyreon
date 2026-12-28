@@ -226,6 +226,18 @@ const RouterView: ComponentFn<RouterViewProps> = (props) => {
     useContext(RouterContext)) as RouterInstance | null
   if (!router) return null
 
+  // The double cast IS load-bearing here: `showRoute` gives `VNodeChild | null` and
+  // no `h()` overload accepts that union in rest position, so removing it is a
+  // TS2769. The `as-unknown-as-vnodechild` detector's premise ("JSX.Element is
+  // already assignable") holds for a JSX.Element, not for this nullable union.
+  // pyreon-lint-ignore pyreon-patterns/as-unknown-as-vnodechild
+  return h('div', { 'data-pyreon-router-view': true }, showRoute(router, props) as unknown as VNodeChild)
+}
+
+/** What a view shows: the route of the next depth. Called in the setup of a component. */
+function showRoute(router: RouterInstance, props: RouterViewProps): () => VNodeChild {
+  // A route without a component: its child stands in its place.
+  const group = nativeCompat(() => showRoute(router, props))
   // Inside a tab of a tab-bar router (`createRouter({ tabs: routerTabs([...]) })`), this view
   // shows ITS tab's top entry — not the URL's — so a hidden tab keeps its own
   // page mounted. Every view gets its depth from the views around it.
@@ -316,8 +328,8 @@ const RouterView: ComponentFn<RouterViewProps> = (props) => {
       if (cached) return { ...base, comp: cached, errored: false }
       const raw = rec.component
       if (!isLazy(raw)) {
-        cacheSet(router, rec, raw)
-        return { ...base, comp: raw, errored: false }
+        if (raw) cacheSet(router, rec, raw)
+        return { ...base, comp: raw ?? group, errored: false }
       }
       // Lazy and not yet cached — `child()` below renders the lazy
       // fallback and triggers the load; once the load completes,
@@ -370,12 +382,7 @@ const RouterView: ComponentFn<RouterViewProps> = (props) => {
     return renderLazyRoute(router, rec, rec.component as LazyComponent, route)
   }
 
-  // The double cast IS load-bearing here: `child` is `VNodeChild | null` and
-  // no `h()` overload accepts that union in rest position, so removing it is a
-  // TS2769. The `as-unknown-as-vnodechild` detector's premise ("JSX.Element is
-  // already assignable") holds for a JSX.Element, not for this nullable union.
-  // pyreon-lint-ignore pyreon-patterns/as-unknown-as-vnodechild
-  return h('div', { 'data-pyreon-router-view': true }, child as unknown as VNodeChild)
+  return child
 }
 
 /** A lazy route whose code is not there: what it shows while it loads, or why it did not. */
