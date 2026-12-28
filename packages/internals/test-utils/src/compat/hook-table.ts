@@ -46,7 +46,7 @@ export async function runHookRow(
   let made: unknown
   let change = (_: number): void => {}
   const Page = (): VNodeChild => {
-    if (++runs > 200) throw new Error('This body never rests.')
+    if (++runs > 200) throw new Error('[Pyreon] This body never rests.')
     const [n, setN] = useState(0)
     change = setN
     made = use(n, log)

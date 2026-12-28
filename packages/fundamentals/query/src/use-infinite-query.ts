@@ -121,14 +121,14 @@ export function useInfiniteQuery<
 }
 
 function makeInfiniteQuery<TQueryFnData, TError, TQueryKey extends QueryKey, TPageParam>(
-  options: () => InfiniteQueryObserverOptions<TQueryFnData, TError, InfiniteData<TQueryFnData>, TQueryKey, TPageParam> | undefined,
-): readonly [UseInfiniteQueryResult<TQueryFnData, TError>, () => void] {
+  follow: (use: (options: InfiniteQueryObserverOptions<TQueryFnData, TError, InfiniteData<TQueryFnData>, TQueryKey, TPageParam>) => void) => void,
+): UseInfiniteQueryResult<TQueryFnData, TError> {
   // Mount-N baseline — pairs with useQuery on the same name.
   if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('query.useQuery')
 
   const client = _useHookClient()
-  const [observer, follow] = observeOptions(
-    options,
+  const observer = observeOptions(
+    follow,
     (o) =>
       new InfiniteQueryObserver<
         TQueryFnData,
@@ -190,5 +190,5 @@ function makeInfiniteQuery<TQueryFnData, TError, TQueryKey extends QueryKey, TPa
   }
   Object.setPrototypeOf(result, InfiniteQueryResultProto)
 
-  return [result as unknown as UseInfiniteQueryResult<TQueryFnData, TError>, follow]
+  return result as unknown as UseInfiniteQueryResult<TQueryFnData, TError>
 }

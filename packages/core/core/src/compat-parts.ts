@@ -2,7 +2,7 @@
  * The parts of Pyreon's hooks that last over the runs of a body: see `_lasting` in `@pyreon/reactivity`. Every layer runs a body
  * again in a way of its own, so it brings how to make a value that outlives the run, and says when a run is on the page.
  */
-import { computed, type EffectScope, runUntracked, type Signal, signal } from '@pyreon/reactivity'
+import { type EffectScope, type Signal, signal } from '@pyreon/reactivity'
 import { _currentScope } from '@pyreon/reactivity/internal'
 
 export interface Part {
@@ -48,31 +48,33 @@ export function _lendParts(x: PartsHolder, scope: EffectScope, outlive: <T>(make
   }
   scope._last = (hook, next, make) => lend(hook, next, make, false).value
   scope._lastWith = (hook, options, make) => lend(hook, options, (now, last) => make(newest(last, options), now)).value
-  scope._lastOn = (hook, options, make) => {
-    const { now, value } = lend(hook, options, (given) => make(once(given)))
-    if (now.peek() !== options) {
-      now.set(options)
-      runUntracked(value[1])
-    }
+  scope._lastOn = (hook, options, make, start) => {
+    const { value } = lend(hook, options, () => {
+      let given: unknown
+      let use!: Parameters<Parameters<typeof make>[0]>[0]
+      let effect: { scope: EffectScope } | undefined
+      const end = (): void => effect?.scope.dispose()
+      _currentScope()!.add(end)
+      // The options of another run get an effect of their own, which runs here and now.
+      const bring = (next: typeof options): void => {
+        if (next === given) return
+        given = next
+        end()
+        effect = outlive(() => start(next, use))
+      }
+      const result = make((does) => {
+        use = does
+        bring(options)
+      })
 
-    return value[0]
+      return { bring, result }
+    })
+    value.bring(options)
+
+    return value.result
   }
 
   return parts
-}
-
-/** What the newest `options` answer, once: the effect of a part has nothing to do for what the body has brought already. */
-function once<O>(given: () => () => O): () => O | undefined {
-  // Another call could bring other objects.
-  const answer = computed(() => given()())
-  let told: O | undefined
-
-  return () => {
-    const options = answer()
-    if (options === told) return undefined
-
-    return (told = options)
-  }
 }
 
 const isPlain = (value: unknown): value is object => {

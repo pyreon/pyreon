@@ -62,7 +62,6 @@ export {
   _disposeAll,
   _hasRequestOwnerReader,
   _lasting,
-  _lastingOn,
   _lastingWith,
   _onRequestOwnerReader,
   _ownerScope,
@@ -74,6 +73,7 @@ export {
   _unbound,
   type CallbackBinder,
 } from './scope'
+export { _lastingOn } from './lasting-on'
 // Server only: one value per request (see ./request-computeds).
 export { _computedsPerRequest, _noteRequestRead, type RequestHost } from './request-computeds'
 export { _isPlainRecord } from './mergeable'

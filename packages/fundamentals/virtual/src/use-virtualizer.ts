@@ -69,10 +69,10 @@ export interface UseVirtualizerResult<
 export function useVirtualizer<TScrollElement extends Element, TItemElement extends Element>(
   options: UseVirtualizerOptions<TScrollElement, TItemElement>,
 ): UseVirtualizerResult<TScrollElement, TItemElement> {
-  return _lastingOn(useVirtualizer, options, (now) =>
+  return _lastingOn(useVirtualizer, options, (follow) =>
     createReactiveVirtualizer<TScrollElement, TItemElement>(
       { observeElementRect, observeElementOffset, scrollToFn: elementScroll },
-      now,
+      follow,
       'useVirtualizer',
     ),
   )

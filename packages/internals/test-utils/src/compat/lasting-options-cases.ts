@@ -140,21 +140,18 @@ export function lastingOptionsCases({ jsx, useCount, changes }: Runner): void {
       const name = signal('a')
       const log: string[] = []
       const useIt = (given: () => { n: number; name: string }) =>
-        _lastingOn(useIt, given, (options) => {
+        _lastingOn(useIt, given, (follow) => {
           const shown = signal<{ n: number; name: string } | null>(null)
-          const follow = (): void => {
-            const next = options()
-            if (!next) return
+          follow((next) => {
             log.push(`${next.n} ${next.name}`)
             shown.set(next)
-          }
-          effect(follow)
+          })
 
-          return [shown, follow]
+          return shown
         })
       let runs = 0
       const Page = (): VNodeChild => {
-        if (++runs > 100) throw new Error('This body never rests.')
+        if (++runs > 100) throw new Error('[Pyreon] This body never rests.')
         const n = useCount()
         // Another object in each run, and the body reads what comes of it.
         const shown = useIt(() => ({ n, name: name() }))

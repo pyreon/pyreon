@@ -1,6 +1,6 @@
 import { onMount, onUnmount } from '@pyreon/core'
 import type { Signal } from '@pyreon/reactivity'
-import { batch, effect, signal } from '@pyreon/reactivity'
+import { batch, signal } from '@pyreon/reactivity'
 import { type VirtualItem, Virtualizer, type VirtualizerOptions } from '@tanstack/virtual-core'
 import { deferDetachedMeasurement, guardDetachedSize } from './detached-measure'
 import { createItemRegistry, type VirtualItemMeasurement } from './item-registry'
@@ -83,9 +83,9 @@ export function createReactiveVirtualizer<
   TItemElement extends Element,
 >(
   defaults: Partial<VirtualizerOptions<TScrollElement, TItemElement>>,
-  options: () => (Partial<VirtualizerOptions<TScrollElement, TItemElement>> & VirtualMoreOptions) | undefined,
+  follow: (use: (options: Partial<VirtualizerOptions<TScrollElement, TItemElement>> & VirtualMoreOptions) => void) => void,
   hook: string,
-): readonly [ReactiveVirtualizer<TScrollElement, TItemElement>, follow: () => void] {
+): ReactiveVirtualizer<TScrollElement, TItemElement> {
   const virtualItems = signal<VirtualItem[]>([])
   const totalSize = signal(0)
   const isScrolling = signal(false)
@@ -129,9 +129,7 @@ export function createReactiveVirtualizer<
 
   // Track reactive options: when signals inside options() change, update the
   // virtualizer. The first run constructs it.
-  const follow = (): void => {
-    const user = options()
-    if (!user) return
+  follow((user) => {
     latestUserOpts = user
     if (instance === undefined) {
       instance = new Virtualizer<TScrollElement, TItemElement>(build(user))
@@ -142,8 +140,7 @@ export function createReactiveVirtualizer<
     instance._willUpdate()
     emit()
     more.sync(user.more, instance.options.count)
-  }
-  const watch = effect(follow)
+  })
 
   // Lifecycle: mount observers, clean up on unmount.
   let mountCleanup: (() => void) | undefined
@@ -201,10 +198,9 @@ export function createReactiveVirtualizer<
 
   onUnmount(() => {
     unmounted = true
-    watch.dispose()
     more.dispose()
     mountCleanup?.()
   })
 
-  return [{ instance: instance!, virtualItems, totalSize, isScrolling, item: registry.item }, follow]
+  return { instance: instance!, virtualItems, totalSize, isScrolling, item: registry.item }
 }

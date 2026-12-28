@@ -157,6 +157,10 @@ let _cancelPickup: (() => void) | undefined
  * only the two affected rows (O(2), `createSelector` semantics).
  */
 export function useSortable<T>(options: UseSortableOptions<T>): UseSortableResult {
+  return _lastingWith(useSortable, options, makeSortable<T>)
+}
+
+function makeSortable<T>(options: UseSortableOptions<T>): UseSortableResult {
   if (isServer) {
     const noop = (_el: HTMLElement | null) => {}
     return {
@@ -171,10 +175,6 @@ export function useSortable<T>(options: UseSortableOptions<T>): UseSortableResul
     }
   }
 
-  return _lastingWith(useSortable, options, makeSortable<T>)
-}
-
-function makeSortable<T>(options: UseSortableOptions<T>): UseSortableResult {
   const sortableId = `sortable-${++_sortableCounter}`
   const instructionsId = `${sortableId}-instructions`
   const activeId = signal<string | number | null>(null)

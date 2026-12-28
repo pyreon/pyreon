@@ -48,7 +48,7 @@ export interface UseWindowVirtualizerResult<TItemElement extends Element> {
 export function useWindowVirtualizer<TItemElement extends Element>(
   options: UseWindowVirtualizerOptions<TItemElement>,
 ): UseWindowVirtualizerResult<TItemElement> {
-  return _lastingOn(useWindowVirtualizer, options, (now) =>
+  return _lastingOn(useWindowVirtualizer, options, (follow) =>
     createReactiveVirtualizer<Window, TItemElement>(
       {
         observeElementRect: observeWindowRect,
@@ -57,7 +57,7 @@ export function useWindowVirtualizer<TItemElement extends Element>(
         initialOffset: typeof document !== 'undefined' ? window.scrollY : 0,
         getScrollElement: () => (typeof window !== 'undefined' ? window : (null as unknown as Window)),
       },
-      now,
+      follow,
       'useWindowVirtualizer',
     ),
   )

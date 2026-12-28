@@ -101,8 +101,8 @@ export function useQuery<
 }
 
 function makeQuery<TQueryFnData, TError, TData, TKey extends QueryKey>(
-  options: () => UseQueryOptions<TQueryFnData, TError, TData, TKey> | undefined,
-): readonly [UseQueryResult<TData, TError>, () => void] {
+  follow: (use: (options: UseQueryOptions<TQueryFnData, TError, TData, TKey>) => void) => void,
+): UseQueryResult<TData, TError> {
   // Mount-N baseline. Per-hook overhead is now: 1 observer alloc + 1 subscribe
   // + 1 setOptions effect — signals are lazy-allocated on first property
   // access (see slots below), so most consumers pay 1-2 signal allocs instead
@@ -112,8 +112,8 @@ function makeQuery<TQueryFnData, TError, TData, TKey extends QueryKey>(
   if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('query.useQuery')
 
   const client = _useHookClient()
-  const [observer, follow] = observeOptions(
-    options,
+  const observer = observeOptions(
+    follow,
     (o) => new QueryObserver<TQueryFnData, TError, TData, TQueryFnData, TKey>(client, o),
     (obs, o) => obs.setOptions(o),
   )
@@ -175,5 +175,5 @@ function makeQuery<TQueryFnData, TError, TData, TKey extends QueryKey>(
   }
   Object.setPrototypeOf(result, QueryResultProto)
 
-  return [result as unknown as UseQueryResult<TData, TError>, follow]
+  return result as unknown as UseQueryResult<TData, TError>
 }

@@ -46,8 +46,13 @@ export class EffectScope {
   declare _last?: <A, T>(hook: unknown, now: A, make: (now: () => A) => T) => T
   /** @internal As `_last`: see {@link _lastingWith}. */
   declare _lastWith?: <O, T>(hook: unknown, options: O, make: (options: O, now: () => O) => T) => T
-  /** @internal As `_last`: see {@link _lastingOn}. */
-  declare _lastOn?: <O, T>(hook: unknown, options: () => O, make: (options: () => O | undefined) => readonly [T, () => void]) => T
+  /** @internal As `_last`: see `_lastingOn`. `start` is the effect that hands the options on. */
+  declare _lastOn?: <O, T>(
+    hook: unknown,
+    options: () => O,
+    make: (follow: (use: (options: O) => void) => void) => T,
+    start: (options: () => O, use: (options: O) => void) => void,
+  ) => T
 
   /** Provide a context value at this owner. */
   provideContext(id: symbol, value: unknown): void {
@@ -285,22 +290,6 @@ export function _lastingWith<O, T>(hook: unknown, options: O, make: (options: O,
   const scope = _currentScope()
 
   return scope?._lastWith ? scope._lastWith(hook, options, make) : make(options, () => options)
-}
-
-/**
- * @internal {@link _lastingWith} for a hook that follows its options, a function: a query, a table. `make` gives back what the hook
- * returns, and how to bring that in line with what `options()` answers now, which is `undefined` when it has given the same ones
- * already. The next run of a body does so where it calls the hook. So the body reads what follows from its own options, and one
- * that brings new objects in each run (`data: []`) does not ask for another run.
- */
-export function _lastingOn<O, T>(
-  hook: unknown,
-  options: () => O,
-  make: (options: () => O | undefined) => readonly [T, follow: () => void],
-): T {
-  const scope = _currentScope()
-
-  return scope?._lastOn ? scope._lastOn(hook, options, make) : make(options)[0]
 }
 
 // ─── Lazy context owner ──────────────────────────────────────────────────────

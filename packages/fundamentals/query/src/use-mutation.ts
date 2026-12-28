@@ -144,11 +144,10 @@ function makeMutation<TData, TError, TVariables, TContext>(
     return finalOptions
   }
 
-  let observer!: MutationObserver<TData, TError, TVariables, TContext>
+  const observer = new MutationObserver<TData, TError, TVariables, TContext>(client, build())
+  // Those of a later run of the body.
   effect(() => {
-    now()
-    if (observer) observer.setOptions(build())
-    else observer = new MutationObserver<TData, TError, TVariables, TContext>(client, build())
+    if (now() !== options) observer.setOptions(build())
   })
 
   // Lazy signal slots — see use-query.ts for the pattern. useMutation observers

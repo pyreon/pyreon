@@ -1,5 +1,5 @@
 import type { Signal } from '@pyreon/reactivity'
-import { effect, signal } from '@pyreon/reactivity'
+import { signal } from '@pyreon/reactivity'
 import { _lastingOn } from '@pyreon/reactivity/internal'
 import { type Mutation, type MutationFilters, type MutationState, replaceEqualDeep } from '@tanstack/query-core'
 import { _onCacheChange, _useHookClient } from './query-client'
@@ -34,8 +34,8 @@ export function useMutationState<TResult = MutationState>(
 }
 
 function makeMutationState<TResult>(
-  options: () => UseMutationStateOptions<TResult> | undefined,
-): readonly [Signal<TResult[]>, () => void] {
+  follow: (use: (options: UseMutationStateOptions<TResult>) => void) => void,
+): Signal<TResult[]> {
   const client = _useHookClient()
   const cache = client.getMutationCache()
   const states = signal<TResult[]>([])
@@ -45,15 +45,11 @@ function makeMutationState<TResult>(
     // The same array for the same content: an event of another mutation tells nobody.
     states.update((last) => replaceEqualDeep(last, cache.findAll(filters).map((mutation) => select(mutation))))
   }
-  const follow = (): void => {
-    const next = options()
-    if (!next) return
-    wanted = next
+  follow((options) => {
+    wanted = options
     look()
-  }
-  // Again when a signal that the options read has changed.
-  effect(follow)
+  })
   _onCacheChange(client, cache, look)
 
-  return [states, follow]
+  return states
 }

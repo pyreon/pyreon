@@ -1696,7 +1696,7 @@
         "@codemirror/legacy-modes": "^6.5.3",
         "@pyreon/core": "workspace:^",
         "@pyreon/native-compiler": "workspace:^",
-        "@pyreon/reactivity": "workspace:^",
+        "@pyreon/reactivity": "workspace:*",
         "@pyreon/runtime-dom": "workspace:^",
         "@replit/codemirror-vim": ">=6.0.0",
       },
@@ -1772,7 +1772,7 @@
       "peerDependencies": {
         "@pyreon/core": "workspace:^",
         "@pyreon/native-compiler": "workspace:^",
-        "@pyreon/reactivity": "workspace:^",
+        "@pyreon/reactivity": "workspace:*",
       },
       "optionalPeers": [
         "@pyreon/native-compiler",
@@ -1834,7 +1834,7 @@
       "peerDependencies": {
         "@pyreon/core": "workspace:^",
         "@pyreon/native-compiler": "workspace:^",
-        "@pyreon/reactivity": "workspace:^",
+        "@pyreon/reactivity": "workspace:*",
       },
       "optionalPeers": [
         "@pyreon/native-compiler",
@@ -1860,7 +1860,7 @@
       "peerDependencies": {
         "@pyreon/core": "workspace:*",
         "@pyreon/native-compiler": "workspace:^",
-        "@pyreon/reactivity": "workspace:^",
+        "@pyreon/reactivity": "workspace:*",
         "@pyreon/runtime-dom": "workspace:^",
       },
       "optionalPeers": [
@@ -1972,7 +1972,7 @@
       "peerDependencies": {
         "@pyreon/core": "workspace:^",
         "@pyreon/native-compiler": "workspace:^",
-        "@pyreon/reactivity": "workspace:^",
+        "@pyreon/reactivity": "workspace:*",
       },
       "optionalPeers": [
         "@pyreon/native-compiler",
@@ -2381,7 +2381,7 @@
       "peerDependencies": {
         "@pyreon/core": "workspace:*",
         "@pyreon/native-compiler": "workspace:^",
-        "@pyreon/reactivity": "workspace:^",
+        "@pyreon/reactivity": "workspace:*",
       },
       "optionalPeers": [
         "@pyreon/native-compiler",
@@ -2575,7 +2575,7 @@
       },
       "peerDependencies": {
         "@pyreon/core": "workspace:^",
-        "@pyreon/reactivity": "workspace:^",
+        "@pyreon/reactivity": "workspace:*",
       },
     },
     "packages/internals/ai-guidance": {

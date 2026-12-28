@@ -99,13 +99,13 @@ export function useQueries<const T extends readonly UseQueriesInput[]>(
 }
 
 function makeQueries<const T extends readonly UseQueriesInput[]>(
-  queries: () => T | undefined,
-): readonly [UseQueriesResult<T>, () => void] {
+  follow: (use: (queries: T) => void) => void,
+): UseQueriesResult<T> {
   const client = _useHookClient()
   // The per-entry types exist for the CALLER; the observer is untyped by
   // design (TanStack's QueriesObserver takes a homogeneous options array).
-  const [observer, follow] = observeOptions(
-    () => queries() as readonly UseQueriesInput[] | undefined as UseQueriesOptions[] | undefined,
+  const observer = observeOptions(
+    (use: (queries: UseQueriesOptions[]) => void) => follow((q) => use(q as readonly UseQueriesInput[] as UseQueriesOptions[])),
     (q) => new QueriesObserver(client, q),
     (obs, q) => obs.setQueries(q),
   )
@@ -146,5 +146,5 @@ function makeQueries<const T extends readonly UseQueriesInput[]>(
     ),
   }
 
-  return [Object.assign(_trackField(observer, 'results', resultSig), all) as unknown as UseQueriesResult<T>, follow]
+  return Object.assign(_trackField(observer, 'results', resultSig), all) as unknown as UseQueriesResult<T>
 }

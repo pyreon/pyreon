@@ -21,7 +21,6 @@ import {
   useStream,
   useSubscription,
 } from '@pyreon/query'
-import { signal } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
 import { createSortedRowModel, rowSortingFeature, tableFeatures, useTable } from '@pyreon/table'
 import { useFileDrop as useUploadDrop, useFilePicker, useUploader } from '@pyreon/upload'
