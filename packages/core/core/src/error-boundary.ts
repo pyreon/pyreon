@@ -243,8 +243,8 @@ function boundary(props: ErrorBoundaryProps, rules: BoundaryRules): VNodeChild {
     // effect run (the run that mounted the throwing child), or later from a
     // rejected promise. The two-tier flush handles both: the write enqueues
     // the boundary's run, and that run swaps to the fallback subtree.
-    // The first error is the fallback's. A thrown `undefined` shows none, so a later error takes its place.
-    if (error.peek() == null) error.set(err)
+    // The first error is the fallback's. `null` says that there is none, so a thrown `null` or `undefined` comes as an error.
+    if (error.peek() === null) error.set(err ?? new Error(String(err)))
     if (!isReported) reportError({ component: 'ErrorBoundary', phase: 'render', error: err, timestamp: Date.now() })
 
     return true
@@ -262,7 +262,7 @@ function boundary(props: ErrorBoundaryProps, rules: BoundaryRules): VNodeChild {
   // does not handle) goes to the boundary outside.
   const render = (): VNodeChildAtom => {
     const err = error()
-    isShown = err != null
+    isShown = err !== null
     if (isShown) {
       try {
         return props.fallback(err, reset) as VNodeChildAtom

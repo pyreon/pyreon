@@ -352,6 +352,32 @@ describe('which boundary, and how often', () => {
 })
 
 describe('the fallback', () => {
+  it.each(['build', 'update'])('shows also a thrown undefined and null, as an error (%s)', (when) => {
+    for (const value of [undefined, null]) {
+      const bad = signal(when === 'build')
+      const text = () => {
+        if (bad()) throw value
+
+        return 'fine'
+      }
+      let reset = (): void => {}
+      const fallback = (error: unknown, again: () => void) => {
+        reset = again
+
+        return Core.h('b', null, (error as Error).message)
+      }
+      stop = mount(Core.h(Core.ErrorBoundary, { fallback }, Core.h('p', null, text)), host)
+      bad.set(true)
+      expect(hasFailed()).toBe(String(value))
+      bad.set(false)
+      reset()
+      expect(host.textContent).toBe('fine')
+      stop()
+    }
+    expect(told).toEqual([])
+    expect(reports).toHaveLength(2)
+  })
+
   it('that throws goes to the boundary outside, and the first error is not reported again', async () => {
     const page = `<section><Bounded><ErrorBoundary fallback={(error) => { throw error }}><p>{user().name}</p></ErrorBoundary></Bounded></section>`
     const w = await start('mounted', 'compiled', page)
