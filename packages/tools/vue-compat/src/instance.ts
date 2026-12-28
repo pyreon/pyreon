@@ -275,6 +275,7 @@ export function wrapComponent(type: Function): ComponentFn {
   if (!wrapped) {
     const { [OPTIONS]: options } = type as { [OPTIONS]?: Options }
     wrapped = compatComponent((x) => {
+      if (process.env.NODE_ENV !== 'production') x.type = type
       const instance = (x.hooks[0] ??= new Instance(x, type as unknown as Setup, options)) as Instance
 
       return instance.render()

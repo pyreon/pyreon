@@ -15,6 +15,7 @@ import {
   h as coreH,
   Match,
   nativeCompat,
+  onMount,
   Portal,
   type Props,
   Show,
@@ -23,7 +24,7 @@ import {
   type VNodeChild,
 } from '@pyreon/core'
 import { _createVNode } from '@pyreon/core/internal'
-import { signal } from '@pyreon/reactivity'
+import { effect as follow, signal } from '@pyreon/reactivity'
 import { renderToString } from '@pyreon/runtime-server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { hydrateRoot, KeepAlive, mount, Transition } from '../index'
@@ -37,7 +38,11 @@ import {
   INSERTION,
   LAYOUT,
   PASSIVE,
+  queueEffect,
   rootKids,
+  setUp,
+  takeTurn,
+  type Turn,
 } from '../compat'
 
 let el: HTMLElement
@@ -404,11 +409,17 @@ describe('renders', () => {
     expect(el.textContent).toBe('3')
   })
 
-  it.each(['development', 'production'])('stops a component that never settles (%s)', async (mode) => {
+  it.each([
+    { mode: 'development', most: 50, said: 'Stopped <component> after 50 renders' },
+    { mode: 'production', most: 50, said: 'Stopped a component after 50 renders' },
+    { mode: 'production', most: 100, said: 'Stopped a component after 100 renders' },
+  ])('stops a component that never settles: $mode, $most', async ({ mode, most, said: text }) => {
     vi.stubEnv('NODE_ENV', mode)
     let bodies = 0
     const App = component((x) => {
       bodies++
+      // The mark of a layer whose components may render more than once in a pass.
+      if (most > 50) x.turn = () => false
       const [n, set] = state(x, 0)
       effect(x, LAYOUT, () => set(n + 1))
 
@@ -417,8 +428,24 @@ describe('renders', () => {
     mount(h(App, null), el)
     await settled()
     vi.unstubAllEnvs()
-    expect(bodies).toBeLessThan(60)
-    expect(said()).toContain('50 renders')
+    expect(bodies).toBe(most + 1)
+    expect(said()).toContain(text)
+  })
+
+  it('a chain of many components, where each asks the next one, comes to its end', async () => {
+    const sets: ((n: number) => void)[] = []
+    const Row = component((x, props) => {
+      const { i } = props as { i: number }
+      const [n, set] = state(x, 0)
+      sets[i] = set
+      effect(x, LAYOUT, () => n === 1 && sets[i + 1]?.(1))
+
+      return String(n)
+    })
+    mount(h(Fragment, null, ...Array.from({ length: 120 }, (_, i) => h(Row, { i }))), el)
+    sets[0]!(1)
+    await settled()
+    expect(el.textContent).toBe('1'.repeat(120))
   })
 
   it('a signal that the body reads asks for a render, until the component is gone', async () => {
@@ -452,6 +479,223 @@ describe('renders', () => {
     await settled()
     expect(el.textContent).toBe('fine')
     expect(said()).toContain('no')
+  })
+})
+
+describe('what a layer like Vue asks for', () => {
+  it('a component with a turn of its own does that first, and a parent that it asks comes before it', async () => {
+    const n = signal(0)
+    let child!: CompatInstance
+    const Child = component((x, props) => {
+      child = x
+      log.push(`child ${(props as { from: number }).from}`)
+
+      return null
+    })
+    const Parent = component(() => {
+      log.push(`parent ${n()}`)
+
+      return h(Child, { from: n() })
+    })
+    mount(h(Parent, null), el)
+    log = []
+    child.turn = () => {
+      log.push('turn')
+      n.set(1)
+
+      return false
+    }
+    takeTurn(child)
+    await settled()
+    expect(log).toEqual(['turn', 'parent 1', 'child 1'])
+  })
+
+  it.each([
+    ['renders again in the pass that runs, when it has a turn', true, ['a1', 'turn', 'a2', 'b', 'effect 1', 'effect 2']],
+    ['waits for the next pass without one', false, ['a1', 'turn', 'b', 'effect 1', 'a2', 'effect 2']],
+  ])('one that has rendered and is asked again %s', async (_, hasTurn, expected) => {
+    const [a, b] = [signal(0), signal(0)]
+    const A = component((x) => {
+      if (hasTurn) x.turn = () => false
+      const n = a()
+      log.push(`a${n}`)
+      effect(x, LAYOUT, () => log.push(`effect ${n}`))
+
+      return null
+    })
+    const B = component((x) => {
+      if (b()) log.push('b')
+      x.turn = () => {
+        if (a.peek() === 1) {
+          log.push('turn')
+          a.set(2)
+        }
+
+        return false
+      }
+
+      return null
+    })
+    mount(h(Fragment, null, h(A, null), h(B, null)), el)
+    log = []
+    b.set(1)
+    a.set(1)
+    await settled()
+    expect(log).toEqual(expected)
+  })
+
+  it('something outside of the components has its turn before all of them', async () => {
+    const n = signal(0)
+    const outside: Turn = {
+      id: 0,
+      asked: [],
+      pass: 0,
+      turn: () => {
+        log.push('outside')
+
+        return log.length < 2
+      },
+    }
+    const App = component(() => {
+      log.push(`body ${n()}`)
+
+      return null
+    })
+    mount(h(App, null), el)
+    log = []
+    n.set(1)
+    takeTurn(outside)
+    await settled()
+    expect(log).toEqual(['outside', 'outside', 'body 1'])
+  })
+
+  it('a child that needs no render for the new props of its parent says so', async () => {
+    const n = signal(0)
+    const Child = component((x, props) => {
+      const { from } = props as { from: number }
+      x.skip = (given) => given.from === from
+      log.push(`child ${from}`)
+
+      return null
+    })
+    mount(h(component(() => h(Child, { from: Math.floor(n() / 2) })), null), el)
+    for (const next of [1, 2, 3]) {
+      n.set(next)
+      await settled()
+    }
+    expect(log).toEqual(['child 0', 'child 1'])
+  })
+
+  it('an effect of nobody runs at the end of the pass, or by itself', async () => {
+    const queue = (text: string): void => queueEffect({ when: LAYOUT, owner: null, fn: () => void log.push(text) })
+    queue('alone')
+    expect(log).toEqual([])
+    await settled()
+    const App = component((x) => {
+      queue('queued')
+      effect(x, INSERTION, () => log.push('insertion'))
+      log.push('body')
+
+      return null
+    })
+    mount(h(App, null), el)
+    expect(log).toEqual(['alone', 'body', 'insertion', 'queued'])
+  })
+
+  it('a ref that is called again after each render, and ends with the element', async () => {
+    const n = signal(0)
+    const App = component(() => {
+      const now = n()
+      const ref = (): (() => void) => {
+        log.push(`ref ${now}`)
+
+        return Object.assign(() => void log.push(`end ${now}`), { last: true })
+      }
+
+      return h('b', { ref })
+    })
+    const stop = mount(h(App, null), el)
+    n.set(1)
+    await settled()
+    stop()
+    expect(log).toEqual(['ref 0', 'ref 1', 'end 1'])
+  })
+
+  it('refs that are set before the effects of all components', () => {
+    const Child = component((x) => {
+      effect(x, LAYOUT, () => log.push('effect'))
+
+      return null
+    })
+    const ref = (at: object): (() => void) => Object.assign(() => void log.push('ref'), at)
+    const App = component((_, props) => h('b', props, h(Child, null)))
+    mount(h(App, { ref: ref({}) }), el)
+    mount(h(App, { ref: ref({ when: INSERTION }) }), el)
+    expect(log).toEqual(['effect', 'ref', 'ref', 'effect'])
+  })
+
+  describe('setUp', () => {
+    const [n, outside] = [signal(0), signal(0)]
+
+    /** A function that the setup gives back renders from then on. Any other body runs again as a whole. */
+    const Page = (setup: () => VNodeChild): ComponentFn =>
+      component((x) => {
+        const view = x.hooks[0] as (() => VNodeChild) | undefined
+        const out = view ? view() : setUp(x, setup)
+        x.hooks[0] ??= typeof out === 'function' ? out : setup
+
+        return typeof out === 'function' ? (out as () => VNodeChild)() : out
+      })
+
+    const setup = (): (() => string) => {
+      log.push('setup')
+      follow(() => void log.push(`follows ${outside()}`))
+      onMount(() => {
+        log.push('mount')
+
+        return () => void log.push('end')
+      })
+
+      return () => String(n())
+    }
+
+    beforeEach(() => {
+      n.set(0)
+      outside.set(0)
+    })
+
+    it.each<[string, () => VNodeChild, string[]]>([
+      ['lasts with a render function', setup, ['setup', 'follows 0', 'mount', 'follows 1', 'end']],
+      [
+        'belongs to its run without one',
+        () => setup()(),
+        ['setup', 'follows 0', 'mount', 'setup', 'follows 0', 'end', 'mount', 'follows 1', 'end'],
+      ],
+    ])('what the first run makes %s', async (_, body, expected) => {
+      const stop = mount(h(Page(body), null), el)
+      n.set(1)
+      await settled()
+      expect(el.textContent).toBe('1')
+      outside.set(1)
+      stop()
+      outside.set(2)
+      expect(log).toEqual(expected)
+    })
+
+    it('leaves nothing when it throws', () => {
+      const Throws = Page(() => {
+        setup()
+        throw new Error('no')
+      })
+      expect(() => mount(h(Throws, null), el)).toThrow('no')
+      outside.set(1)
+      expect(log).toEqual(['setup', 'follows 0'])
+    })
+
+    it('is only the body on a server', async () => {
+      expect(await renderToString(h(Page(setup), null))).toContain('0')
+      expect(log).not.toContain('mount')
+    })
   })
 })
 

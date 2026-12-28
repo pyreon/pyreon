@@ -365,7 +365,8 @@ export function run(x: CompatInstance): Thrown {
   return error
 }
 
-function nameOf(x: CompatInstance): string {
+/** The name of the component, for messages. */
+export function nameOf(x: CompatInstance): string {
   const type = (x.slot.v as VNode | null)?.type
 
   return (typeof type === 'function' && type.name) || 'Component'

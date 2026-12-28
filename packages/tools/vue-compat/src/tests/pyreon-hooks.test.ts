@@ -300,7 +300,7 @@ describe('a hint in development when onMount() starts again and again', () => {
   })
 })
 
-it('a cleanup that sets a new value each time is stopped after 50 runs', async () => {
+it('a cleanup that sets a new value each time is stopped after 100 runs', async () => {
   let runs = 0
   const Restless = (): VNodeChild => {
     runs++
@@ -313,12 +313,12 @@ it('a cleanup that sets a new value each time is stopped after 50 runs', async (
       spare.value++
     })
 
-    return jsx('p', { children: 'restless' })
+    return jsx('p', { children: `restless ${spare.value} ${n.value}` })
   }
   const stop = mount(jsx(Restless, {}), root)
   await changes(1)
-  expect(runs).toBe(51)
-  expect(String(warnings[1]!.mock.calls[0])).toContain('Stopped <Restless> after 50 renders in a row')
+  expect(runs).toBe(101)
+  expect(String(warnings[1]!.mock.calls[0])).toContain('Stopped <Restless> after 100 renders in a row')
   stop()
 })
 
@@ -330,7 +330,7 @@ describe('writing the value that is there already', () => {
       runs++
       state = make()
 
-      return jsx('p', { children: 'x' })
+      return jsx('p', { children: JSON.stringify([state.one.value, state.double.value, state.all]) })
     })
     await wait()
     const before = runs

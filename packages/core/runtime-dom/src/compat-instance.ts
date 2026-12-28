@@ -52,7 +52,7 @@ import { isCapture, startSelect } from './compat-dom'
 import { type Field, keepField, shows, writeProp } from './compat-field'
 import { COMPONENT, EMPTY, FOREIGN, holdsMatch, HOST, kindOf, LIST, listOf, rootKids, TEXT } from './compat-kind'
 import { EVENT_RE, Holes, isPlain, isSame, newest, raw, tell, tellAll } from './compat-props'
-import { endHooks, endRun, run, startHooks } from './compat-run'
+import { endHooks, endRun, nameOf, run, startHooks } from './compat-run'
 import { type HydrateWalk, keepsItself, type LiveFragment } from './live-fragment'
 import { componentProps, mountChild, noop } from './mount'
 import { clearContent } from './portal-targets'
@@ -322,7 +322,7 @@ function flush(): void {
         if (hasGrown()) break
         // What was already rendered in this pass and asked again waits for the next one.
         if (x.pass === passes && !x.turn) continue
-        if (x.asked.some((state) => !Object.is(state.value, state.shown)) && !isEndless(x)) {
+        if (x.asked.some((state) => !Object.is(state.value, state.shown)) && !isEndless(x as CompatInstance)) {
           rerender(x as CompatInstance, place((x as CompatInstance).slot))
         } else {
           x.asked = []
@@ -336,18 +336,19 @@ function flush(): void {
 }
 
 /** Whether `x` asked for a render so often that it will not come to rest. */
-function isEndless(x: Turn): boolean {
+function isEndless(x: CompatInstance): boolean {
   // Vue has the higher limit.
   const most = x.turn ? 100 : 50
   const count = (renders.get(x) ?? 0) + 1
   renders.set(x, count)
   if (count <= most) return false
+  const who = process.env.NODE_ENV === 'production' ? 'a component' : `<${nameOf(x)}>`
   const why =
     process.env.NODE_ENV === 'production'
       ? ''
       : ' It sets state every time it renders (in its body, a ref or a layout effect), so it never settles. ' +
         'Set the state only when the value differs.'
-  _errorHandler(new Error(`[Pyreon] Stopped a component after ${most} renders in a row.${why}`))
+  _errorHandler(new Error(`[Pyreon] Stopped ${who} after ${most} renders in a row.${why}`))
 
   return true
 }
