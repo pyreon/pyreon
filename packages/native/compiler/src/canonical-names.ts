@@ -10,11 +10,12 @@
  * A name that nothing declares stays: a snippet without imports means the framework. What the author wrote stays in each
  * node's binding (`binding.ts`).
  */
-import type { Binding, Meaning } from './binding'
+import type { Meaning } from './binding'
 import type { ParsedNames } from './binding-resolve'
 import { exportedValueNames, importedItemNames } from './module-index'
 import { type Declaration, FUNCTIONS } from './name-table'
 import type { PackageExport } from './package-exports'
+import { WrittenNames } from './written-names'
 
 // oxc's ESTree output, read structurally.
 // oxlint-disable-next-line typescript/no-explicit-any
@@ -34,8 +35,15 @@ export interface KnownFunctions {
 /** What a function of the app with the name of a known one ends in. */
 export const NOT_FRAMEWORK_SUFFIX = '_'
 
-/** Rewrite `program` in place. Returns what the author should hear about: an import that has the name of a known function and is none. */
-export function canonicalizeNames(program: Node, names: ParsedNames, known: KnownFunctions): string[] {
+export interface CanonicalResult {
+  /** What the author should hear about: an import that has the name of a known function and is none. */
+  readonly warnings: string[]
+  /** What the file calls the names that the program has now. */
+  readonly written: WrittenNames
+}
+
+/** Rewrite `program` in place. */
+export function canonicalizeNames(program: Node, names: ParsedNames, known: KnownFunctions): CanonicalResult {
   return new CanonicalNames(program, names, known).run()
 }
 
@@ -47,6 +55,7 @@ class CanonicalNames {
   private readonly aside = new Set<Declaration>()
   /** The exports that no import of the file brings in under their own name. */
   private readonly missing = new Map<string, PackageExport>()
+  private readonly written = new WrittenNames()
 
   constructor(
     private readonly program: Node,
@@ -54,7 +63,7 @@ class CanonicalNames {
     private readonly known: KnownFunctions,
   ) {}
 
-  run(): string[] {
+  run(): CanonicalResult {
     const { table } = this.names
     // An item that a file of the app shares is read as if this one declared it, also under the name of a known function.
     const shared = importedItemNames()
@@ -67,9 +76,17 @@ class CanonicalNames {
     const own = new Map<Declaration, PackageExport>()
     for (const d of declarations) {
       const export_ = d.kind === 'import' ? this.exportOf(this.names.meaning(d)) : undefined
-      if (export_ !== undefined && export_.name !== d.id.name && this.isFree(export_)) own.set(d, export_)
+      if (export_ === undefined || export_.name === d.id.name) continue
+      this.written.add(export_.name, this.names.written(d), this.names.meaning(d))
+      if (this.isFree(export_)) own.set(d, export_)
     }
-    for (const d of this.aside) this.names.rename(d, `${d.id.name}${NOT_FRAMEWORK_SUFFIX}`)
+    // Before anything is renamed: what the file itself has under each name.
+    const inFile = new Set(table.references.filter(({ declaration }) => declaration === null || declaration.kind !== 'local').map(({ name }) => name))
+    for (const d of this.aside) {
+      const name = `${d.id.name}${NOT_FRAMEWORK_SUFFIX}`
+      this.written.add(name, this.names.written(d), this.names.meaning(d))
+      this.names.rename(d, name)
+    }
     for (const [d, { module, name }] of own) {
       this.names.rename(d, name)
       if (d.kind === 'import' && d.module !== module) this.missing.set(name, { module, name })
@@ -77,8 +94,9 @@ class CanonicalNames {
     for (const reference of table.references) this.member(reference.node)
     for (const { d, target } of constants) this.constant(d, target)
     this.importMissing()
+    this.written.addThemselves(inFile)
 
-    return this.warnings
+    return { warnings: this.warnings, written: this.written }
   }
 
   /** The export of a Pyreon package that something stands for. */
@@ -134,16 +152,12 @@ class CanonicalNames {
     const node = this.names.table.around(object)
     if (node?.type !== 'MemberExpression' && node?.type !== 'JSXMemberExpression' && node?.type !== 'TSQualifiedName') return
     const binding = this.names.memberBinding(node)
-    if (binding !== undefined) this.writeExport(binding, (export_) => this.names.replaceMember(node, export_.name, binding))
-  }
-
-  private writeExport(binding: Binding, write: (export_: PackageExport) => void): boolean {
-    const export_ = this.exportOf(binding)
-    if (export_ === undefined || !this.isFree(export_)) return false
-    write(export_)
+    const export_ = binding && this.exportOf(binding)
+    if (export_ === undefined) return
+    this.written.add(export_.name, binding!.written, binding!)
+    if (!this.isFree(export_)) return
+    this.names.replaceMember(node, export_.name, binding!)
     if (this.names.table.top(export_.name, 'value') === undefined) this.missing.set(export_.name, export_)
-
-    return true
   }
 
   /** The constants that only give something another name, each with that name as the file has it. */
@@ -178,6 +192,7 @@ class CanonicalNames {
     if (target.type !== 'Identifier') return
     // The known functions are not looked up by scope: a parameter named `signal` hides none of them.
     if (this.exportOf(this.names.meaning(d)) === undefined && !this.isSeenFromEverywhere(target.name)) return
+    this.written.add(target.name, this.names.written(d), this.names.meaning(d))
     this.names.rename(d, target.name)
     for (const statement of this.program.body) {
       const declaration = statement.type === 'ExportNamedDeclaration' ? statement.declaration : statement

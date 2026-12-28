@@ -44,7 +44,7 @@ import type { EffectFile } from './effect-names'
 import { moduleStateClassName, moduleStateDecls } from './module-state'
 import type { TargetLanguage, TransformResult, CrossFileFacts, ExprIR, ComponentIR, ShapeScope, TypeIR } from './types'
 import { cloneIr, errorLocation } from './source-location'
-import { withSourceTrace } from './source-trace'
+import { inWrittenNames, withSourceTrace } from './source-trace'
 import { parseModule } from './module-language'
 
 export { BUILT_IN_PLUGINS }
@@ -553,6 +553,26 @@ function inSourceSpelling<T>(swift: SwiftNames, fn: () => T): T {
   }
 }
 
+/** The errors that have the names of the file they are about. */
+const inNamesOfFile = new WeakSet<Error>()
+
+const hasNamesOfFile = (error: Error): boolean => inNamesOfFile.has(error) || (error.cause instanceof Error && hasNamesOfFile(error.cause))
+
+/** Run one compile. Its warnings, and a `[Pyreon]` error it throws, have the names of its file; an error from another file that it checked keeps that one's. */
+function inNamesOfAuthor(compile: () => TransformResult): TransformResult {
+  try {
+    const result = compile()
+
+    return { ...result, warnings: result.warnings.map(inWrittenNames) }
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith('[Pyreon] ') && !hasNamesOfFile(error)) {
+      error.message = inWrittenNames(error.message)
+      inNamesOfFile.add(error)
+    }
+    throw error
+  }
+}
+
 /**
  * The result as the author reads it: a compiler-synthesized type with a reserved name renamed too, the emit naming
  * each rename, and every warning naming the user's types as they spelled them. `merged` are the types plugins merged
@@ -757,7 +777,7 @@ export function createCompiler<Target extends string = never>(
 
   /** One compile. Its warnings and errors name lines of `original`, so its rewriting steps are traced. */
   function run(original: string, options: CompilerOptions<TargetLanguage | Target>, guard: GuardCheck = { roots: [], seen: new Set() }): TransformResult {
-    return withSourceTrace(original, () => compile(original, options, guard))
+    return withSourceTrace(original, () => inNamesOfAuthor(() => compile(original, options, guard)))
   }
 
   function compile(original: string, options: CompilerOptions<TargetLanguage | Target>, guard: GuardCheck): TransformResult {

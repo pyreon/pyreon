@@ -22,7 +22,7 @@ function nodesOf(value: unknown): Node[] {
 function run(source: string, isFrom = (_name: string, module: string) => module.startsWith('@pyreon/'), unloadedOwner: (module: string) => string | undefined = () => undefined) {
   const { program } = parseSync('a.tsx', source, { sourceType: 'module', lang: 'tsx' })
   const names = new ParsedNames(program, source, undefined, undefined)
-  const warnings = canonicalizeNames(program, names, { names: KNOWN, isFrom, unloadedOwner })
+  const { warnings } = canonicalizeNames(program, names, { names: KNOWN, isFrom, unloadedOwner })
   const nodes = nodesOf(program)
 
   return {
@@ -152,6 +152,6 @@ it('a file without any of it is left as it is', () => {
   const { program } = parseSync('a.tsx', source, { sourceType: 'module', lang: 'tsx' })
   const before = JSON.stringify(program)
   const names = new ParsedNames(program, source, undefined, undefined)
-  expect(canonicalizeNames(program, names, { names: KNOWN, isFrom: () => true, unloadedOwner: () => undefined })).toEqual([])
+  expect(canonicalizeNames(program, names, { names: KNOWN, isFrom: () => true, unloadedOwner: () => undefined }).warnings).toEqual([])
   expect(JSON.stringify(program)).toBe(before)
 })

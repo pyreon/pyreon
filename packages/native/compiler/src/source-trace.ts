@@ -4,6 +4,8 @@
 // hooks and imported types are copied in. A line counted in that text is not the author's line. Each step goes through
 // `applyEdits`, which notes the edits for the compile that runs, and `writtenAt` follows them back.
 
+import type { WrittenNames } from './written-names'
+
 /** One replacement in a source text; `start === end` inserts. */
 export interface Edit {
   readonly start: number
@@ -26,6 +28,8 @@ interface Trace {
   readonly original: string
   /** By the text a step wrote. */
   readonly steps: Map<string, Step>
+  /** What the file calls the names that the parsed program has. */
+  written?: WrittenNames
 }
 
 /** The running compile's trace. It is set for the call of `withSourceTrace` and holds nothing after it. */
@@ -72,6 +76,14 @@ export function noteSameLines(from: string, to: string): void {
 function note(to: string, step: Step): void {
   if (trace !== undefined && to !== step.from && !trace.steps.has(to)) trace.steps.set(to, step)
 }
+
+/** Note what the file as written calls the names in the program parsed from `text`. Another file that the compile reads has its own. */
+export function noteWrittenNames(text: string, written: WrittenNames): void {
+  if (trace !== undefined && writtenAt(text, 0)[0] === trace.original) trace.written = written
+}
+
+/** `message` of the running compile with the names that the file has. */
+export const inWrittenNames = (message: string): string => trace?.written?.inMessage(message) ?? message
 
 /** The offset in `step.from` of `offset` in `text`, which the step wrote. Inside a replacement it is where the replaced text starts. */
 function before(step: Step, text: string, offset: number): number {

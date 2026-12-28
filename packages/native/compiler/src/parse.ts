@@ -132,7 +132,7 @@ import { declaredExport } from './package-exports'
 import { withoutReturnedValues } from './callback-body'
 import { fileFunctionGives, holdsFunction, runDecls, type CleanupScope, type PendingRun } from './returned-cleanup'
 import { cloneIr, recordParsedText, recordSourceLocation, recordSourceOffset } from './source-location'
-import { noteSameLines, writtenLocation } from './source-trace'
+import { noteSameLines, noteWrittenNames, writtenLocation } from './source-trace'
 import { parseModule } from './module-language'
 
 // oxc-parser's typed AST is rich; for Phase 0 we walk it loosely via
@@ -546,18 +546,18 @@ function parsePyreonClassic(
   ctx.handedOnCollections = collectHandedOnCollections(ast.program as AnyNode, ctx.collectionBindings)
   ctx.arrayBindings = collectArrayBindings(ast.program as AnyNode)
   // Before any recognizer reads a name: an export of the framework has its own one, and a function of the app has another.
-  ctx.warnings.push(
-    ...canonicalizeNames(ast.program, ctx.names, {
-      names: new Set([...CORE_FUNCTIONS, ...nativeLoweredHooks()]),
-      isFrom: (name, module) =>
-        name === 'signal' || name === 'computed'
-          ? hookClaimsSource(name, module)
-          : CORE_FUNCTIONS.has(name)
-            ? module === '@pyreon/reactivity'
-            : module.startsWith('@pyreon/') || hookClaimsSource(name, module),
-      unloadedOwner: unloadedPluginModule,
-    }),
-  )
+  const canonical = canonicalizeNames(ast.program, ctx.names, {
+    names: new Set([...CORE_FUNCTIONS, ...nativeLoweredHooks()]),
+    isFrom: (name, module) =>
+      name === 'signal' || name === 'computed'
+        ? hookClaimsSource(name, module)
+        : CORE_FUNCTIONS.has(name)
+          ? module === '@pyreon/reactivity'
+          : module.startsWith('@pyreon/') || hookClaimsSource(name, module),
+    unloadedOwner: unloadedPluginModule,
+  })
+  ctx.warnings.push(...canonical.warnings)
+  noteWrittenNames(source, canonical.written)
   for (const node of ast.program.body as AnyNode[]) {
     if (node.type === 'ImportDeclaration') {
       for (const spec of (node.specifiers as AnyNode[] | undefined) ?? []) {

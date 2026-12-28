@@ -281,6 +281,11 @@ export class ParsedNames {
     return this.file.behind(declaration)
   }
 
+  /** The name the author gave `declaration`. */
+  written(declaration: Declaration): string {
+    return writtenName(this.file.text, declaration.id.start, this.parsedIds.get(declaration.id) ?? declaration.id.name)
+  }
+
   /** Write `name` wherever the file has the name of `declaration`. The bindings keep what the author wrote. */
   rename(declaration: Declaration, name: string): void {
     const { table } = this.file
