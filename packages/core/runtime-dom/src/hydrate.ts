@@ -57,11 +57,12 @@ import {
   _devOwner,
   _swapPendingOwner,
   _closeOwnerFrame,
-  _disposeAll,
+  _errorHandler,
   _leaveOwnerFrame,
   _of,
   _openOwnerFrame,
   _ownEnd,
+  type PagePart,
 } from '@pyreon/reactivity/internal'
 import { setupDelegation } from './delegate'
 import { heldBy } from './held'
@@ -1367,6 +1368,7 @@ function hydrateVNode(
         let rowPlan: RowPlan | null = null
         let planTried = false
         const rowsAdoptable = parseOk
+        let isHalf = false
         const before = _b.u
         _setPendingForAdoption({
           startMarker: domNode as Comment,
@@ -1407,6 +1409,7 @@ function hydrateVNode(
               }
               keys[i] = key
             }
+            isHalf = true
             for (let i = 0; i < rowCount; i++) {
               const rowMarker = rowMarkers[i] as ChildNode
               const rowFirst = rowFirsts[i] as ChildNode
@@ -1469,11 +1472,14 @@ function hydrateVNode(
               }
               cache.set(keys[i] as ListKey, { anchor: rowAnchor, cleanup: withRowScope(scope, cleanup), pos: i, end: endNode, seen: 0 })
             }
+            isHalf = false
 
             return keys
           }),
         })
         const cleanup = mountChild(vnode, parent, end)
+        // A row failed: the list knows the rows before it. Its next run clears the block, its end does not.
+        if (isHalf) keep(domNode.nextSibling, end as Comment)
 
         return [cleanup, after ? firstReal(after) : null]
       }
@@ -1922,7 +1928,8 @@ function hydrateRegion(
   missing = ''
   kept = later = null
   atRoot = isRoot
-  const mark = _of.l.length
+  const before = first && first.previousSibling
+  const frame = _openOwnerFrame()
   try {
     const start = firstReal(first)
     const [cleanup, rest] = hydrateChild(value, start === end ? null : start, parent, end, path)
@@ -1933,15 +1940,22 @@ function hydrateRegion(
     }
 
     const isUntouched = isRoot && rest === start && rest !== refused
+    const close = closeRegion(cleanup, rest === end || isUntouched ? null : rest, parent, boundary ?? end, path)
+    _leaveOwnerFrame(frame)
 
-    return closeRegion(cleanup, rest === end || isUntouched ? null : rest, parent, boundary ?? end, path)
+    return close
   } catch (err) {
-    // Only for a function child: its update would tell the boundary, and what is bound already would have no owner. Else the
-    // component around it catches the error, and tells who failed.
-    if (!boundary || !dispatchToErrorBoundary(err)) throw err
-    _disposeAll(_of.l.splice(mark))
+    // The component around it catches the error, and tells who failed.
+    if (!boundary) {
+      _leaveOwnerFrame(frame)
+      throw err
+    }
+    // A function child has an update of its own: the server's nodes stay until it shows something else, or ends.
+    if (!dispatchToErrorBoundary(err)) _errorHandler(err, _b.o as PagePart)
+    _abandon(parent, frame)
+    keep(before ? before.nextSibling : parent.firstChild, boundary)
 
-    return noop
+    return closeRegion(noop, null, parent, boundary, path)
   } finally {
     // The component around it catches what throws in it, and the walk goes on behind that one.
     loose = wasLoose
