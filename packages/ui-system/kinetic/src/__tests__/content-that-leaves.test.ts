@@ -241,4 +241,20 @@ describe.each([
     expect(texts()).toEqual(['ANNA', 'BERT'])
     expect(told).not.toHaveBeenCalled()
   })
+
+  describe.each(kinds)('in %s that still leaves', (__, Kind) => {
+    it.each(['first', 'last', 'in one batch'])('a row that has left comes back: %s', (when) => {
+      const isThere = signal(true)
+      stop()
+      start(h(Kind, { show: () => isThere(), timeoutMs: 60_000 }, h('div', null, group(() => keys().map((key) => h('li', { key }, key))))))
+      const back = [() => keys.set(['a', 'b']), () => isThere.set(true)]
+      keys.set(['a'])
+      isThere.set(false)
+      endLeave()
+      if (when === 'in one batch') batch(() => back.forEach((set) => set()))
+      else for (const set of when === 'first' ? back : back.reverse()) set()
+      vi.advanceTimersByTime(120_000)
+      expect(texts()).toEqual(['a', 'b'])
+    })
+  })
 })

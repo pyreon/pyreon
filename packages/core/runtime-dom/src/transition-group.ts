@@ -4,7 +4,7 @@ import { _createVNode, _isNativeItem, _isVNode } from '@pyreon/core/internal'
 import { effect, runUntracked, signal } from '@pyreon/reactivity'
 import { _endRest, _ownContent, _rest, _wake, type QueuedEffect } from '@pyreon/reactivity/internal'
 import { _inParent, _rootAt } from './child-ns'
-import { phaseClasses, runCssMove, runCssPhase, tell } from './css-phase'
+import { leaveClasses, phaseClasses, runCssMove, runCssPhase, tell } from './css-phase'
 import { mountOwned } from './mount'
 import { runMount } from './on-mount'
 import { joinRefs } from './teardown'
@@ -130,6 +130,7 @@ function TransitionGroup<T = unknown>(props: TransitionGroupProps<T>): VNodeChil
           'rendering children as a plain container instead.',
       )
     }
+
     return h(tag, {}, props.children)
   }
 
@@ -155,7 +156,7 @@ function TransitionGroup<T = unknown>(props: TransitionGroupProps<T>): VNodeChil
     tell(props, 'onBeforeLeave', el)
     // The callback unmounted the group: the row has ended with it.
     if (gone) return
-    entry.cancelTransition = runCssPhase(el, phaseClasses(props, 'leave'), () => {
+    entry.cancelTransition = runCssPhase(el, leaveClasses(props, entry.row), () => {
       // Removed first, as in <Transition>: a callback that puts the item back
       // then gets a new one instead of the one being taken down.
       onDone()
@@ -245,6 +246,7 @@ function TransitionGroup<T = unknown>(props: TransitionGroupProps<T>): VNodeChil
       entries.set(key, entry)
       entering.push(entry)
     }
+
     return entering
   }
 
@@ -283,6 +285,7 @@ function TransitionGroup<T = unknown>(props: TransitionGroupProps<T>): VNodeChil
         oldPositions.set(key, entry.el.getBoundingClientRect())
       }
     }
+
     return oldPositions
   }
 

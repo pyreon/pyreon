@@ -3,7 +3,7 @@ import { Fragment, h, nativeCompat, onMount, onUnmount } from '@pyreon/core'
 import { _createVNode, _isVNode } from '@pyreon/core/internal'
 import { effect, runUntracked, signal } from '@pyreon/reactivity'
 import { _b, _contentOf, _endRest, _rest, _wake, type QueuedEffect } from '@pyreon/reactivity/internal'
-import { phaseClasses, runCssPhase, tell } from './css-phase'
+import { leaveClasses, phaseClasses, runCssPhase, tell } from './css-phase'
 import { keepsItself } from './live-fragment'
 import { joinRefs } from './teardown'
 import { _isHydrationActive } from './hydration-seam'
@@ -113,8 +113,10 @@ function Transition(props: TransitionProps): VNodeChild {
     tell(props, 'onBeforeLeave', el)
     // The callback unmounted it: nothing is left to leave.
     if (gone) return
-    cancelTransition = runCssPhase(el, phaseClasses(props, 'leave'), () => {
+    cancelTransition = runCssPhase(el, leaveClasses(props, content), () => {
       cancelTransition = null
+      // It is gone, also when it is removed later: the content around it rests, or a batch is open.
+      element = null
       _endRest(content, () => isMounted.set(false))
       tell(props, 'onAfterLeave', el)
     })

@@ -57,6 +57,7 @@ const keyedChildren = (children: unknown, warnState: { warned: boolean }): Keyed
     seen.add(key)
     out.push({ key, element })
   }
+
   return out
 }
 
@@ -85,6 +86,7 @@ const mergeOrder = (previous: PresenceEntry[], next: Keyed[], nextKeys: Set<stri
     order.push(key)
   }
   order.push(...pending)
+
   return order
 }
 
@@ -95,9 +97,10 @@ const mergeOrder = (previous: PresenceEntry[], next: Keyed[], nextKeys: Set<stri
  * that enters, a removed key flips its row's `show` to `false` so it leaves,
  * and `leave(entry)` (called from the row's `onAfterLeave`) drops the row once
  * its animation has finished. A key that comes back while leaving re-enters
- * the same row. Render `entries` with `<For by={(e) => e.key}>`, so rows that
- * stay are never rebuilt (rebuilding every row on each change is what lost the
- * per-row transition state before).
+ * the same row. Render `entries` with `<For by={(entry) => entry}>`: an entry is
+ * the same object for as long as its row stays, so that row is never rebuilt. Not
+ * by its key: a key that comes back after its row has left gets a new entry, also
+ * when the list has not taken the old row away yet.
  *
  * Must be called during component setup.
  */

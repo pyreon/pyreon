@@ -20,5 +20,6 @@ After `user.set(null)` the card fades out with the name on it.
 - The class and the style of the element rest too. Event handlers in it still work, and the rest of the page goes on.
 - `<Transition>` and `<TransitionGroup>` read `name` and the other class props when an enter, a leave or a move starts. So `name={isForward() ? 'slide-left' : 'slide-right'}` works, also when it changes together with `show`.
 - Content that stays on the page while it is hidden does not rest: a `<KeepAlive>`, and kinetic content that was hidden at the start.
+- In one update, parents now run before a plain text too, as they already did before an attribute. So an effect may see the new page a moment earlier than before.
 
 Upgrade: manual — an `effect()` in content that leaves waits until the leave is cancelled, and does not run when it ends. Move an effect that has to run in between out of that content, or use `onBeforeLeave` (`onLeave` in kinetic). A reactive class on the child that sets the direction of the animation belongs in `name`.

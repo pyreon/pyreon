@@ -1,5 +1,6 @@
 import { reportError } from '@pyreon/core'
 import { runUntracked } from '@pyreon/reactivity'
+import { _reportLater, _wake, type QueuedEffect } from '@pyreon/reactivity/internal'
 
 /** How long after its computed end an animation is ended by the timer. */
 const END_MARGIN = 50
@@ -152,6 +153,16 @@ type ClassProps = { name?: string } & { [K in `${Way}${Step}`]?: string }
 export const phaseClasses = (props: ClassProps, way: Way): string[] =>
   runUntracked(() => (['From', 'Active', 'To'] as const).map((step) => props[`${way}${step}`] ?? `${props.name ?? 'pyreon'}-${way}-${step.toLowerCase()}`))
 
+/** The classes of a leave of `content`, which rests already. When a prop throws there is no leave, so the content goes on. */
+export const leaveClasses = (props: ClassProps, content: QueuedEffect | null): string[] => {
+  try {
+    return phaseClasses(props, 'leave')
+  } catch (err) {
+    _wake(content)
+    throw err
+  }
+}
+
 /**
  * One phase in CSS classes, `names` in the order of `phaseClasses`: `active` (and `from`) now, `to` instead of `from`
  * in the next frame, and `onEnd` when what they started has ended.
@@ -166,12 +177,19 @@ export const runCssPhase = (
   const [from, active, to] = names.map(words) as [string[], string[], string[]]
   const since = clock(el)
   let stopWait: (() => void) | undefined
+  let isStopped = false
   const stop = () => {
+    isStopped = true
     takeBack()
     stopWait?.()
     el.classList.remove(...from, ...active, ...to)
   }
-  el.classList.add(...from, ...active)
+  const putOn = () => {
+    if (!isStopped) el.classList.add(...from, ...active)
+  }
+  putOn()
+  // A class binding of the element that runs later in this update writes over them.
+  _reportLater(putOn)
   const takeBack = startNextFrame({
     el,
     change: () => {

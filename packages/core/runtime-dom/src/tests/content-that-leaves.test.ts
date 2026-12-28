@@ -4,7 +4,7 @@
  * takes the content away with what it has missed.
  */
 import * as Core from '@pyreon/core'
-import { batch, computed, effect, registerReset, resetScope, setErrorHandler, signal } from '@pyreon/reactivity'
+import { batch, computed, createSelector, effect, registerReset, resetScope, setErrorHandler, signal } from '@pyreon/reactivity'
 import { _b } from '@pyreon/reactivity/internal'
 import { renderToString } from '@pyreon/runtime-server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -63,7 +63,7 @@ const IN: Record<string, (content: string, when?: string) => string> = {
 function world(page: string, more = '', ssr = false) {
   const w = { log: [] as string[], user: signal<User | null>({ name: 'Ann' }), other: signal(1), box: {} as Record<string, () => void> }
   const { createContext, ErrorBoundary, For, lazy, Match, onMount, onUnmount, provide, Show, Suspense, Switch, useContext } = Core
-  const names = { ...w, batch, computed, createContext, effect, ErrorBoundary, For, lazy, Match, mount, onMount, onUnmount, provide, Show, signal, Suspense, Switch, Transition, TransitionGroup, useContext }
+  const names = { ...w, batch, computed, createContext, createSelector, effect, ErrorBoundary, For, lazy, Match, mount, onMount, onUnmount, provide, Show, signal, Suspense, Switch, Transition, TransitionGroup, useContext }
   const source = `${PARTS}\n${more}\nexport const App = () => <main>${page}<i>{() => 'other ' + other()}</i></main>`
 
   return { ...w, App: compilePlainModule<{ App: Core.ComponentFn }>(source, ['App'], names, { ssr }).exports.App }
@@ -357,6 +357,56 @@ for (const [where, wrap] of Object.entries(IN)) {
       expect(told).toEqual([])
     })
 
+    describe('a binding of createSelector()', () => {
+      const more = (text: string) => `const chosen = signal(1); const isChosen = createSelector(() => chosen()); box.choose = () => chosen.set(3 - chosen())
+        const Row = (props) => <p class={isChosen(props.id) ? 'on ' + user().name : 'off'}>{isChosen(props.id) ? ${text} : 'off'}</p>`
+      const rows = wrap('<Row id={1} /><Row id={2} />')
+
+      it('stays as it was, follows once after a cancel, and is gone at the end', () => {
+        const w = start(rows, more('(log.push(props.id), user().name)'))
+        w.user.set(null)
+        w.log.length = 0
+        for (let i = 0; i < 3; i++) w.box.choose!()
+        expect(content()).toBe('<p class="on Ann">Ann</p><p class="off">off</p>')
+        w.user.set({ name: 'Bob' })
+        expect(content()).toBe('<p class="off">off</p><p class="on Bob">Bob</p>')
+        expect(w.log).toEqual([2])
+        w.user.set(null)
+        w.box.choose!()
+        endLeave()
+        expect(section()).toBeNull()
+        expect(told).toEqual([])
+      })
+
+      it('rests too when the condition hears of the change after it', () => {
+        const w = start(rows, `${more('user().name')}\nbox.leave = () => batch(() => { box.choose(); user.set(null) })`)
+        w.box.leave!()
+        expect(content()).toBe('<p class="on Ann">Ann</p><p class="off">off</p>')
+        expect(told).toEqual([])
+      })
+    })
+
+    it('what is built just when the leave starts is built to the end', () => {
+      const more = `const isOpen = signal(false); box.open = () => batch(() => isOpen.set(true))
+        const Leaves = () => { other.set(2); return null }
+        const Says = () => <p title={user().name}>{other()}</p>`
+      const w = start(wrap('<Show when={() => isOpen()}><div><Leaves /><Says /></div></Show>', 'other() === 1'), more)
+      w.box.open!()
+      expect(content()).toBe('<div><p title="Ann">2</p></div>')
+      endLeave()
+      expect(section()).toBeNull()
+      expect(told).toEqual([])
+    })
+
+    it('a class name that throws when the leave starts: nothing leaves, and the content goes on', () => {
+      const w = start(wrap('<p>{other()}</p>').replace(' ', ' name={user().name} '))
+      w.user.set(null)
+      expect(_b.l).toBeNull()
+      expect(told).toEqual(["Cannot read properties of null (reading 'name')"])
+      w.other.set(2)
+      expect(content()).toBe('<p>2</p>')
+    })
+
     it('<Suspense> in it whose promise resolves in the meantime shows its content after a cancel', async () => {
       const more = `const Late = lazy(() => new Promise((r) => { box.arrive = () => r({ default: () => <p>{name()}</p> }) }))`
       const w = start(wrap('<Suspense fallback={<em>wait</em>}><Late /></Suspense>'), more)
@@ -401,6 +451,37 @@ describe('one inside the other', () => {
     endLeave(host.querySelector('div'))
     expect(host.querySelector('div')).toBeNull()
     expect(told).toEqual([])
+  })
+
+  describe.each(['first', 'last', 'in one batch'])('what has left inside comes back while the content around it leaves: %s', (when) => {
+    const inner: Record<string, string> = {
+      '<Transition>': '<Transition show={() => user() !== null}><div>inside</div></Transition>',
+      '<TransitionGroup>': '<TransitionGroup items={() => user() ? [1] : []} by={(n) => n} render={() => <div>inside</div>} />',
+    }
+    for (const [outside, wrap] of Object.entries(IN)) {
+      it.each(Object.keys(inner))(`%s in ${outside}`, (what) => {
+        const w = start(wrap(inner[what]!, 'other() === 1'))
+        const back = [() => w.user.set({ name: 'Bob' }), () => w.other.set(1)]
+        w.user.set(null)
+        w.other.set(2)
+        endLeave([...host.querySelectorAll('section div')].find((el) => el.textContent === 'inside' && !el.firstElementChild))
+        if (when === 'in one batch') batch(() => back.forEach((set) => set()))
+        else for (const set of when === 'first' ? back : back.reverse()) set()
+        vi.advanceTimersByTime(20_000)
+        expect(section()?.textContent).toBe('inside')
+        expect(told).toEqual([])
+      })
+    }
+  })
+
+  it('a leave that ends in the same batch in which its condition turns true again: it enters', () => {
+    const w = start('<Transition show={() => user() !== null}><section>x</section></Transition>')
+    w.user.set(null)
+    batch(() => {
+      endLeave()
+      w.user.set({ name: 'Bob' })
+    })
+    expect(section()?.className).toBe('pyreon-enter-from pyreon-enter-active')
   })
 
   it('both end', () => {
@@ -462,6 +543,25 @@ describe('the classes of a transition', () => {
     expect(section()?.className).toBe('right-leave-active right-leave-to')
     w.box.turn!()
     expect(section()?.className).toBe('right-enter-from right-enter-active')
+  })
+
+  it.each(Object.keys(IN))('%s: an enter after a cancel keeps its start classes when the class of the element has changed', (where) => {
+    const page = IN[where]!('x', 'user() !== null').replace('<section>', '<section class={other() === 1 ? "panel" : "wide panel"}>')
+    const w = start(page)
+    w.user.set(null)
+    w.other.set(2)
+    expect(section()?.className).toBe('panel pyreon-leave-from pyreon-leave-active')
+    w.user.set({ name: 'Bob' })
+    expect(section()?.className).toBe('wide panel pyreon-enter-from pyreon-enter-active')
+    frame()
+    expect(section()?.className).toBe('wide panel pyreon-enter-active pyreon-enter-to')
+  })
+
+  it('an enter that its own callback turns into a leave has only the classes of the leave', () => {
+    const w = start('<Transition show={() => other() !== 2} onBeforeEnter={() => other.set(2)}><section>x</section></Transition>')
+    w.other.set(2)
+    w.other.set(3)
+    expect(section()?.className).toBe('pyreon-leave-from pyreon-leave-active')
   })
 
   it('so are the classes that are given one by one', () => {
