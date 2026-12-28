@@ -226,7 +226,7 @@ class CanonicalNames {
   /** `const Tile = Card`: every `Tile` is written `Card`, and the constant goes. */
   private constant(d: TopDeclaration, target: Node): void {
     if (target.type !== 'Identifier') return
-    // The known functions are not looked up by scope: a parameter named `signal` hides none of them.
+    // Nothing hides an export: what the app declares under its name is an own name by now.
     if (this.exportOf(this.names.meaning(d)) === undefined && !this.isSeenFromEverywhere(target.name)) return
     this.written.add(target.name, this.names.written(d), this.names.meaning(d))
     this.names.rename(d, target.name)
