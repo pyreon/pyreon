@@ -1,4 +1,4 @@
-import { _b, _reportLater, _waits, type QueuedEffect } from './batch'
+import { _b, _reportLater, _waits, type Owner, type QueuedEffect } from './batch'
 import { isServer } from './environment'
 import { _isFlowControl } from './flow-control'
 import {
@@ -601,12 +601,20 @@ function registerEffectHere(e: Effect, owned = false): void {
 
 /**
  * What a run captured with `_captureRun`: the effects it created and the
- * `onCleanup` callbacks it registered (`null` = none).
+ * `onCleanup` callbacks it registered (`null` = none). It is also the owner of the
+ * content that run built: it stands for the run that will take the content over.
  * @internal
  */
-export interface RunCapture {
+export interface RunCapture extends Owner {
   inner: Effect[] | null
   cleanups: (() => void)[] | null
+  _eq: number
+  _o: Owner | null
+}
+
+/** @internal All fields at once: one shape, and no second allocation. */
+export function _newRun(): RunCapture {
+  return { inner: null, cleanups: null, _eq: 0, _o: _b.o }
 }
 
 /**
@@ -622,9 +630,12 @@ export function _captureRun<T>(fn: () => T, out: RunCapture): T {
   const outerCollector = getInnerEffectCollector()
   setInnerEffectCollector(LAZY_INNER)
   const token = _enterCleanupFrame()
+  const owner = _b.o
+  _b.o = out
   try {
     return fn()
   } finally {
+    _b.o = owner
     out.cleanups = _exitCleanupFrame(token)
     const mine = getInnerEffectCollector()
     out.inner = mine !== LAZY_INNER && mine !== null ? (mine as Effect[]) : null
@@ -634,14 +645,43 @@ export function _captureRun<T>(fn: () => T, out: RunCapture): T {
 
 /**
  * Register what `_captureRun` recorded with the CURRENT frame, in creation
- * order, as if it had been created here.
+ * order, as if it had been created here. From now on its content waits for what
+ * is running here ("Content waits for its owner" in batch.ts): without that,
+ * content built for a slot ran once more before the slot that removes it.
  * @internal
  */
 export function _releaseRun(cap: RunCapture): void {
-  if (cap.inner !== null) for (const e of cap.inner) registerEffectHere(e)
+  cap._o = _b.o
+  cap._eq = 0
+  if (cap.inner !== null) {
+    _b.p |= 8
+    for (const e of cap.inner) registerEffectHere(e)
+  }
   if (cap.cleanups !== null) for (const c of cap.cleanups) onCleanup(c)
   cap.inner = null
   cap.cleanups = null
+}
+
+/**
+ * `call(at, read)`, the value of a text slot, called in the run of its binding: what
+ * `read` builds is content of that slot and waits for it. The link from there to the
+ * slot's own owner costs a binding memory, so a slot gets it only once `read` built
+ * something. Almost every slot only ever reads text.
+ * @internal
+ */
+export function _slotValue<A, R>(call: (at: A, read: () => R) => R, at: A, read: () => R): R {
+  const slot = _t.e as QueuedEffect
+  const owner = _b.o
+  const did = _b.p
+  _b.o = slot
+  _b.p = 0
+  try {
+    return call(at, read)
+  } finally {
+    if (_b.p & 8 && slot._o === undefined) slot._o = owner
+    _b.p |= did
+    _b.o = owner
+  }
 }
 
 /** @internal End what `_captureRun` recorded: nobody uses what that run returned. */
@@ -742,6 +782,7 @@ export function _ownEnd<T extends () => void>(mark: number, end: T): T {
     _of.l.length = mark
     _of.l.push(end)
   }
+
   return end
 }
 
@@ -763,6 +804,7 @@ const enum BIND {
   Again = 2,
   Disposed = 3,
 }
+
 type BindState = BIND
 
 /**
@@ -797,6 +839,7 @@ export function _bind(fn: () => void): () => void {
         state = BIND.Again
         run._ag = true
       }
+
       return
     }
     if (_waits(owner, run)) return
@@ -932,6 +975,7 @@ function renderEffectImpl(fn: () => void, owned: boolean): () => void {
         state = BIND.Again
         run._ag = true
       }
+
       return
     }
     if (_waits(owner, run)) return
@@ -996,6 +1040,8 @@ function renderEffectImpl(fn: () => void, owned: boolean): () => void {
     if (state === BIND.Disposed) return
     state = BIND.Disposed
     owner = null
+    // Only a slot that built something has it.
+    if (run._o) run._o = null
     if (deps.length === 1) {
       removeSubscriber(deps[0] as SubscriberHost, run)
       deps.pop()
