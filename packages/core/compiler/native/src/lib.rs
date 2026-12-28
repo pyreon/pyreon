@@ -6,6 +6,7 @@ use napi_derive::napi;
 
 mod built_here;
 mod built_in_calls;
+mod controls;
 mod plain;
 mod read_once;
 mod shown_in_html;
@@ -18,6 +19,7 @@ use oxc_parser::Parser;
 use oxc_span::{GetSpan, SourceType, Span};
 use rustc_hash::{FxHashMap, FxHashSet};
 use built_here::{is_known_element, Elements};
+use controls::Controls;
 use shown_in_html::{is_shown_in_html, ShownInHtml};
 use taken_values::{take_as, taken_values, Part, TakeAs, TakenValues};
 
@@ -880,8 +882,8 @@ struct Ctx<'a> {
 
     needs_tpl_import: bool,
     needs_tpl_ns_import: bool,
-    /// The module's controls that need a handler of the runtime (see `find_controls`).
-    controls: Controls,
+    /// The functions of the runtime the module calls for its controls (`controls.rs`).
+    control_hooks: Vec<&'static str>,
     needs_rp_import: bool,
     needs_rpd_import: bool,
     needs_pk_import: bool,
@@ -1203,7 +1205,7 @@ impl<'a> Ctx<'a> {
             hoist_idx: 0,
             needs_tpl_import: false,
             needs_tpl_ns_import: false,
-            controls: Controls::default(),
+            control_hooks: Vec::new(),
             needs_rp_import: false,
             needs_rpd_import: false,
             needs_pk_import: false,
@@ -1343,13 +1345,7 @@ impl<'a> Ctx<'a> {
     }
 
     fn build_result(mut self) -> TransformResult {
-        let control_hooks: Vec<&str> = [
-            (self.controls.has_select_value, "trackSelectOptions"),
-            (self.controls.has_input_limits, "trackInputLimits"),
-        ]
-        .into_iter()
-        .filter_map(|(is_needed, hook)| (is_needed && !self.ssr).then_some(hook))
-        .collect();
+        let control_hooks = if self.ssr { Vec::new() } else { std::mem::take(&mut self.control_hooks) };
         if self.replacements.is_empty() && self.hoists.is_empty() && control_hooks.is_empty() {
             return TransformResult {
                 code: self.source.to_string(),
@@ -3066,116 +3062,6 @@ fn jsx_tag_name<'a>(el: &'a JSXElement<'a>) -> &'a str {
 
 fn is_self_closing(el: &JSXElement) -> bool {
     el.closing_element.is_none()
-}
-
-/// `<select … value=…>` or `<select {...spread}>` (a plain `select` tag with a
-/// `value` attribute, or a spread that may carry one: the compiler cannot see
-/// inside it). Mirrors the JS `isSelectWithValue`.
-fn is_select_with_value(opening: &JSXOpeningElement) -> bool {
-    matches!(&opening.name, JSXElementName::Identifier(name) if name.name.as_str() == "select")
-        && opening.attributes.iter().any(|a| match a {
-            JSXAttributeItem::SpreadAttribute(_) => true,
-            JSXAttributeItem::Attribute(attr) => jsx_attr_name(&attr.name) == "value",
-        })
-}
-
-fn attr_expression<'b, 'a>(attr: &'b JSXAttribute<'a>) -> Option<&'b Expression<'a>> {
-    match &attr.value {
-        Some(JSXAttributeValue::ExpressionContainer(c)) => c.expression.as_expression().map(unwrap_value_layers),
-        _ => None,
-    }
-}
-
-/// The text of a string literal, `""` for a number, `None` for anything that can
-/// change. Mirrors the JS `literalInputText`.
-fn literal_input_text<'a>(attr: &JSXAttribute<'a>) -> Option<std::borrow::Cow<'a, str>> {
-    match &attr.value {
-        None => return Some("".into()),
-        Some(JSXAttributeValue::StringLiteral(s)) => return Some(js_text(s.value)),
-        _ => {}
-    }
-    match attr_expression(attr)? {
-        Expression::StringLiteral(s) => Some(js_text(s.value)),
-        Expression::NumericLiteral(_) => Some("".into()),
-        Expression::TemplateLiteral(t) if t.expressions.is_empty() => {
-            Some(t.quasis.first().and_then(|q| q.value.cooked).map_or("".into(), js_text))
-        }
-        Expression::UnaryExpression(u) if matches!(unwrap_value_layers(&u.argument), Expression::NumericLiteral(_)) => {
-            Some("".into())
-        }
-        _ => None,
-    }
-}
-
-/// `visible() ? 'text' : 'password'`: both take any text. Mirrors the JS
-/// `isPasswordToggle`.
-fn is_password_toggle(attr: &JSXAttribute) -> bool {
-    let takes_any_text = |side: &Expression| {
-        matches!(unwrap_value_layers(side), Expression::StringLiteral(s) if matches!(&*js_text(s.value), "text" | "password"))
-    };
-    matches!(attr_expression(attr), Some(Expression::ConditionalExpression(c))
-        if takes_any_text(&c.consequent) && takes_any_text(&c.alternate))
-}
-
-/// An `<input>` whose value the browser may change when another attribute is
-/// written: its `type` is an expression, or it is a range with a limit that is an
-/// expression or stands behind the value. A spread may carry the value and the
-/// limits. It does not count as a `type`: `{...form.register('email')}` is how
-/// most fields are written, so every app with a form would pay for a range.
-/// Mirrors the JS `isInputWithLimits`.
-fn is_input_with_limits(opening: &JSXOpeningElement) -> bool {
-    if !matches!(&opening.name, JSXElementName::Identifier(name) if name.name.as_str() == "input") {
-        return false;
-    }
-    let mut has_value = false;
-    let mut is_range = false;
-    let mut is_type_open = false;
-    let mut is_limit_open = false;
-    for item in &opening.attributes {
-        let JSXAttributeItem::Attribute(attr) = item else {
-            has_value = true;
-            is_limit_open = true;
-            continue;
-        };
-        let name = jsx_attr_name(&attr.name);
-        if name == "value" || name == "defaultValue" {
-            has_value = true;
-        }
-        if !matches!(&*name, "type" | "min" | "max" | "step") {
-            continue;
-        }
-        let text = literal_input_text(attr);
-        if text.is_none() || has_value {
-            is_limit_open = true;
-        }
-        if name == "type" {
-            is_type_open = text.is_none() && !is_password_toggle(attr);
-            is_range = text.is_some_and(|t| t.eq_ignore_ascii_case("range"));
-        }
-    }
-    has_value && (is_type_open || (is_range && is_limit_open))
-}
-
-/// The controls of a module that need a handler of the runtime.
-#[derive(Default)]
-struct Controls {
-    has_select_value: bool,
-    has_input_limits: bool,
-}
-
-impl<'a> Visit<'a> for Controls {
-    fn visit_jsx_opening_element(&mut self, it: &JSXOpeningElement<'a>) {
-        self.has_select_value |= is_select_with_value(it);
-        self.has_input_limits |= is_input_with_limits(it);
-        oxc_ast_visit::walk::walk_jsx_opening_element(self, it);
-    }
-}
-
-/// Mirrors the JS check in `buildMaps`.
-fn find_controls(program: &Program) -> Controls {
-    let mut controls = Controls::default();
-    controls.visit_program(program);
-    controls
 }
 
 /// Does expr contain JSX (element or fragment)?
@@ -5280,7 +5166,7 @@ pub fn transform_jsx(
     );
     ctx.client_tpl_components = client_tpl_components;
     (ctx.foreign_holes, ctx.foreign_elements) = collect_foreign_content(&ret.program);
-    ctx.controls = find_controls(&ret.program);
+    ctx.control_hooks = Controls::find(&ret.program).hooks();
 
     // Seed signal_vars from known_signals (cross-module imports resolved by Vite plugin)
     if let Some(signals) = known_signals {
@@ -10418,7 +10304,11 @@ fn is_component_tag(tag: &str) -> bool {
 /// `<motion.div>`, `<this.X>`) always is; an identifier tag by
 /// `is_component_tag`; a namespaced tag (`<svg:a>`) is not.
 fn is_component_element(el: &JSXElement) -> bool {
-    match &el.opening_element.name {
+    is_component_name(&el.opening_element.name)
+}
+
+fn is_component_name(name: &JSXElementName) -> bool {
+    match name {
         JSXElementName::Identifier(id) => is_component_tag(id.name.as_str()),
         JSXElementName::IdentifierReference(id) => is_component_tag(id.name.as_str()),
         JSXElementName::MemberExpression(_) => true,

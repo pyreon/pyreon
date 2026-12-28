@@ -180,7 +180,7 @@ describe('<select value> turns on late-option handling for its module (#4820)', 
     ['a component named Select', 'const A = () => <Select value="b" />'],
     ['a component named Select with a spread', 'const A = (p) => <Select {...p} />'],
     ['a spread on another element', 'const A = (p) => <input {...p} />'],
-    ['h() with a select', "const A = () => h('select', { value: 'b' })"],
+    ['h() with a select without value', "const A = () => h('select', { name: 'x' })"],
     ['no JSX at all', 'const x = 1'],
   ])('not for %s', (_label, src) => {
     expect(both(src)).not.toContain('trackSelectOptions')

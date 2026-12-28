@@ -66,6 +66,7 @@ import {
   storeSignals,
 } from './reactive-calls'
 import { answerHydrates } from './hydrates-flag'
+import { scriptControls } from './script-controls'
 import { createAppScriptFilter } from './store-hmr'
 import {
   detectPlain,
@@ -1326,6 +1327,13 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
       // same way a `.tsx` one's are. Parsed only when the text may export one.
       if (isScript) recordSignalExports(syntax, signalExportRegistry)
       if (!isJsx && !isPlainTs) {
+        // ── The controls a script makes: `styled('select')` in a `styles.ts` ──
+        // The JSX compile below writes the same lines into a `.tsx` module. Not for
+        // the files of a `@pyreon/*` package: a built one is a single module, and
+        // everybody who uses a part of it would carry the handling.
+        if (isScript && !compat && transformOptions?.ssr !== true && !isPyreonPackageFile(id, pyreonDirCache)) {
+          chain.append(scriptControls(syntax))
+        }
         // ── Dev: keep a script module's top-level signals across hot reload ──
         // A store in `src/stores/app.ts` is the state a developer most
         // expects an edit to keep, and it never reaches the JSX compile
