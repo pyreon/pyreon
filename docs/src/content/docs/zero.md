@@ -546,12 +546,13 @@ export default function Members() {
 }
 ```
 
-Since 0.62 a built page links what its layouts and the page itself import, with everything that those import, so it has its styles from the first paint and without JavaScript. That holds for prerendered pages, for server-rendered ones (string, streaming, ISR), for error pages and the not-found page. The stylesheets of other pages are not among them.
+Since 0.62 a built page links what its layouts and the page itself import, with everything that those import, and the stylesheets of the islands that it shows, so it has its styles from the first paint and without JavaScript. That holds for prerendered pages, for server-rendered ones (string, streaming, ISR), for error pages and the not-found page. The stylesheets of other pages are not among them.
 
-- **Order.** The client entry, the layouts, the page. What a file imports comes before its own rules. A click in the app adds the stylesheets of the next page in the same order.
+- **Order.** The client entry, the layouts, the page, its islands. What a file imports comes before its own rules. A click in the app adds the stylesheets of the next page in the same order.
 - **Once.** The app in the browser finds the links of the HTML: it asks for no file twice, and the links stay when the page changes.
 - **Layouts.** The layouts, the error pages and the not-found page load with the list of routes, so their styles are one file, on every page.
-- **On demand.** A stylesheet that only an island or a `lazy()` component imports comes with the script of that component.
+- **Islands.** A page links the stylesheets of the islands that are in its HTML, also of one with `hydrate: 'never'`, and of no others that its code only imports. In a stream, an island that renders after the head went out brings its link with it.
+- **`lazy()` components.** A stylesheet that only a `lazy()` component imports comes with the script of that component. A page with `hydrate = 'islands'` loads no such script, so its HTML links these as well.
 - **Hints.** `ssg: { earlyHints: true }` names the stylesheets of a page as well.
 
 A page with `renderMode = 'spa'` links the stylesheet of the client entry, and gets its own with its script. In dev all stylesheets come with the scripts.

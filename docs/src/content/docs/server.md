@@ -200,7 +200,7 @@ const handler = createHandler({
 
 ### Stylesheets of the built client
 
-Since 0.62. A built `index.html` links the stylesheet of the client entry. `clientStyles` names the ones that the routes bring, and each page links those of its own layouts and page, at the end of its `<head>`:
+Since 0.62. A built `index.html` links the stylesheet of the client entry. `clientStyles` names the ones that the routes and the islands bring, and each page links those of its own layouts, its page and the islands that it shows, at the end of its `<head>`:
 
 ```ts
 createHandler({
@@ -211,11 +211,12 @@ createHandler({
   clientStyles: {
     shared: ['/assets/layouts-x1.css'], // on every page
     routes: { '/src/routes/about.tsx': ['/assets/about-x1.css'] }, // by the route's `hmrId`
+    islands: { Counter: ['/assets/counter-x1.css'] }, // by the island's `name`
   },
 })
 ```
 
-The addresses are ready for a link, base and host included. An error page or a not-found page links the stylesheets of what is shown, not of the page that was asked for. `nonce` is for a client build with Vite's `html.cspNonce`. `@pyreon/zero` fills all of it from the manifest of the client build.
+The addresses are ready for a link, base and host included. An error page or a not-found page links the stylesheets of what is shown, not of the page that was asked for. In streaming mode, an island that renders after the first part went out brings its link with it: an inline script puts it into the `<head>`. `nonce` is for a client build with Vite's `html.cspNonce`. `@pyreon/zero` fills all of it from the manifest of the client build.
 
 ### Streaming mode
 

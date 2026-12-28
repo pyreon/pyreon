@@ -206,9 +206,9 @@ export interface HandlerOptions {
   clientPreload?: ClientStartPreload
   /**
    * The stylesheets of the built client that `template` does not link, by
-   * route. Every page then links those of its own layouts and page, at the end
-   * of its `<head>`, so it is styled from the first paint and without
-   * JavaScript. `@pyreon/zero` fills this from the client build manifest.
+   * route and by island. Every page then links those of its own layouts, its
+   * page and the islands that it shows, at the end of its `<head>`, so it is
+   * styled from the first paint and without JavaScript. `@pyreon/zero` fills this from the client build manifest.
    *
    * @example
    * createHandler({ App, routes, clientStyles: { routes: { '/app/src/routes/about.tsx': ['/assets/about-x1.css'] } } })
