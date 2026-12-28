@@ -46,6 +46,7 @@ export function parseJobBlocks(workflow: string): JobBlock[] {
     }
   }
   flush()
+
   return jobs
 }
 
@@ -129,7 +130,34 @@ export function findCiFailFastViolations(workflow: string, aggregateScript: stri
   if (!aggregateScript.includes("if (name === 'Fast Gates') return 'preflight'")) {
     violations.push('Test aggregate must wait for and validate Fast Gates')
   }
+
   return violations
+}
+
+/**
+ * Every job of the run waits for Install. Its checkout has a limit of its own, and a second step repeats it when the
+ * first one did not succeed; the second one decides.
+ */
+function retriesCheckout(job: string): boolean {
+  const steps = job.split(/^ {6}- /m).slice(1)
+  const [first, second, ...more] = steps.filter((step) => step.includes('uses: actions/checkout@'))
+  if (first === undefined || second === undefined || more.length > 0) return false
+  const limited = (step: string) => /^ {8}timeout-minutes: [1-5]$/m.test(step)
+  const lenient = (step: string) => step.includes('continue-on-error')
+  const inputs = (step: string) => /uses: (\S+)[\s\S]*fetch-depth: (\d+)/.exec(step)?.slice(1).join(' ')
+
+  return (
+    steps.indexOf(first) === 0 &&
+    steps.indexOf(second) === 1 &&
+    limited(first) &&
+    limited(second) &&
+    /^ {8}id: checkout$/m.test(first) &&
+    /^ {8}continue-on-error: true$/m.test(first) &&
+    /^ {8}if: steps\.checkout\.outcome != 'success'$/m.test(second) &&
+    !lenient(second) &&
+    inputs(first) !== undefined &&
+    inputs(first) === inputs(second)
+  )
 }
 
 /** Scheduling optimizations must preserve selection and single-writer caches. */
@@ -141,6 +169,7 @@ export function findCiSchedulingViolations(workflow: string, setupAction: string
   const jobs = new Map(parseJobBlocks(code).map((job) => [job.name, job.body]))
   const errors: string[] = []
   const install = jobs.get('install') ?? ''
+  if (!retriesCheckout(install)) errors.push('Install must stop a hanging checkout at its own limit and try it once more, with the same inputs')
   const scaffold = jobs.get('scaffold-smoke-cell') ?? ''
   if (
     !scaffold.includes("PYREON_BOOTSTRAP_SKIP: '1'") ||
@@ -169,6 +198,7 @@ export function findCiSchedulingViolations(workflow: string, setupAction: string
       const condition = saving
         ? "always() && contains(matrix.members, 'native-rest')"
         : "contains(matrix.members, 'native-rest')"
+
       return !step.includes(`if: ${condition}`)
     })
   )
@@ -177,6 +207,7 @@ export function findCiSchedulingViolations(workflow: string, setupAction: string
     errors.push('Test must validate scheduler results and selection outputs')
   if (/restore-keys:\s*node-modules-/m.test(setupAction))
     errors.push('node_modules must not download a stale prefix tree that fallback discards')
+
   return errors
 }
 
@@ -217,6 +248,7 @@ export function findNativeCacheSnapshotViolations(workflow: string): string[] {
         )
     })
   }
+
   return errors
 }
 
@@ -262,6 +294,7 @@ export function findDiffBaseViolations(workflow: string, file: string): string[]
         errors.push(`${file}: ${job.name} calls scripts/diff-base.ts on a checkout without its parents (fetch-depth ${depth ?? '1 (default)'}); set fetch-depth: 2 or 0`)
     }
   }
+
   return errors
 }
 
@@ -270,6 +303,7 @@ export function findCoverageConcurrencyViolations(workflow: string): string[] {
   const concurrency = /^concurrency:\n((?:[ \t]+[^\n]*\n)*)/m.exec(workflow)?.[1] ?? ''
   const group = /^ {2}group:\s*(.+)$/m.exec(concurrency)?.[1]?.trim()
   const cancellation = /^ {2}cancel-in-progress:\s*(.+)$/m.exec(concurrency)?.[1]?.trim()
+
   return group === 'ci-main-${{ github.ref }}' &&
     cancellation === "${{ github.event_name == 'pull_request' && true || false }}"
     ? []
