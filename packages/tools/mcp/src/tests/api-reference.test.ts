@@ -468,11 +468,11 @@ describe('api-reference', () => {
       expect(entry!.notes).toBeTruthy()
     })
 
-    it('createRouter carries 16 mistakes covering hash mode, memory mode, catch-all, tab stacks, initial-navigation guards, guard push loops, loading, guard throws, refused and failed revalidate and the data of the first page', () => {
+    it('createRouter carries 17 mistakes covering hash mode, memory mode, catch-all, tab stacks, initial-navigation guards, the order of guards, guard push loops, loading, guard throws, refused and failed revalidate and the data of the first page', () => {
       const entry = API_REFERENCE['router/createRouter']
       expect(entry?.notes).toContain('routes')
       expect(entry?.notes).toContain('Router')
-      expect(entry?.mistakes?.split('\n').length).toBe(16)
+      expect(entry?.mistakes?.split('\n').length).toBe(17)
       expect(entry?.mistakes).toContain('without handling its rejection')
       expect(entry?.mistakes).toContain('at the start so that the first page gets its loader data')
       expect(entry?.mistakes).toContain('mode: "memory"')
@@ -485,6 +485,7 @@ describe('api-reference', () => {
       expect(entry?.mistakes).toContain('revalidate()')
       expect(entry?.mistakes).toContain('RETURNING the path')
       expect(entry?.mistakes).toContain('useRoute().meta')
+      expect(entry?.mistakes).toContain('beforeEach: [loadSession, checkSession]')
     })
 
     it('useRouter documents the View Transition await semantics', () => {
