@@ -1049,10 +1049,8 @@ export function createRouter<TNames extends string = string>(
   const initialGate = signal(false)
 
   /** Is `path` the URL `at` (a normalised one): path and query, the hash aside? */
-  function isUrl(path: string, at: string, slash = trailingSlash): boolean {
-    const url = (p: string): string => hrefOf(normalizeTrailingSlash(p, slash))
-
-    return url(path) === url(at)
+  function isUrl(path: string, at: string): boolean {
+    return hrefOf(normalizeTrailingSlash(path, trailingSlash)) === hrefOf(at)
   }
   /** Is `path` the URL the router is AT? */
   const isOwnUrl = (path: string): boolean => isUrl(path, currentPath.peek())
@@ -1137,7 +1135,8 @@ export function createRouter<TNames extends string = string>(
         // The router's one way out of the SPA (`applyRedirect` → `loadDocument`),
         // `replace` honoured. The navigation counts as committed, so a traversal
         // does not undo the URL the load is going to.
-        if (!isUrl(pathOf(window.location), pathOf(url), 'strip')) return applyRedirect(url.href, replace, depth + 1)
+        const own = (at: Location | URL): string => normalizeTrailingSlash(pathOf(at), 'strip')
+        if (own(url) !== own(window.location)) return applyRedirect(url.href, replace, depth + 1)
         // The document has this address already (its own, or Back/Forward moved
         // it), written with or without the slash at its end: once a minute, or a
         // page that comes here on every start would reload for ever.
