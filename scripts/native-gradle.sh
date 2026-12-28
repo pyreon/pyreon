@@ -24,8 +24,9 @@
 # With an exact hit of the dependency store the workflow writes the init file
 # `store-only.init.gradle.kts`, and every Gradle call of the job runs offline
 # (native-device.yml, "Choose between the store alone and the network"). When a build then
-# misses a module, this script removes that file and runs the build again with
-# the network. That run is attempt 1; the rest of the job uses the network too.
+# misses a module, or an SDK part that the Android plugin only installs online,
+# this script removes that file and runs the build again with the network. That
+# run is attempt 1; the rest of the job uses the network too.
 #
 # Each failed attempt also asks the three plugin repositories for the artifact
 # Gradle named and prints the HTTP status of each (`repository probe`), because
@@ -71,6 +72,8 @@ backoff="${PYREON_GRADLE_RETRY_SLEEP:-30}"
 # A plugin marker Gradle could not fetch is worded in lower case inside "Plugin [...] was not found": #5096's
 # Android job failed on it in 13 s, twice, with no retry, while a main run on the same cache resolved it.
 download_failure='Could not resolve all (artifacts|files|dependencies|task dependencies)|Could not (GET|HEAD|download) |Could not resolve [A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+:|could not resolve plugin artifact '"'"'[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+:'
+# What the Android plugin says offline when the runner lacks the platform or the build tools (online it installs them).
+sdk_part_missing='Failed to find (target with hash string|Build Tools revision) '
 generated_code='/com/pyreon/generated/'
 # `w: file:///a/b/X.kt:12:3 message` / `w: /a/b/build.gradle.kts:83:17: message`
 compiler_warning='^w: (file://)?/[^ ]+\.kts?:[0-9]+:[0-9]+:? '
@@ -135,10 +138,10 @@ while :; do
     echo "::error::gradle $*: the build succeeded with ${count} compiler warning(s); an app's build must be warning-free (#4946). Fix each at its cause."
     exit 1
   fi
-  if [ -f "$store_only" ] && grep -Eq "$download_failure" "$log"; then
-    cause="$(grep -Em1 "$download_failure" "$log" | sed 's/^[[:space:]>*]*//')"
+  if [ -f "$store_only" ] && grep -Eq "$download_failure|$sdk_part_missing" "$log"; then
+    cause="$(grep -Em1 "$download_failure|$sdk_part_missing" "$log" | sed 's/^[[:space:]>*]*//')"
     rm -f "$store_only"
-    echo "::warning::gradle $*: the restored dependency store lacks a module (${cause}); Gradle modules: from the network for the rest of the job"
+    echo "::warning::gradle $*: something is missing offline (${cause}); Gradle modules: from the network for the rest of the job"
     continue
   fi
   if [ "$attempt" -lt "$max_attempts" ] && grep -Eq "$download_failure" "$log"; then

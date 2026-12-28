@@ -473,11 +473,16 @@ describe('native-gradle.sh', () => {
     expect(runWithFakeGradle(['BUILD SUCCESSFUL in 2s'], [0], {}, true)).toMatchObject({ status: 0, calls: 1, offline: true })
   })
 
-  it('goes online at once, for the rest of the job, when the store lacks a module', () => {
-    for (const missing of [STORE_LACKS_MODULE, PLUGIN_RESOLVE_FAILURE]) {
+  // The Android plugin installs a missing SDK part online only.
+  const SDK_PART_MISSING = ["Failed to find target with hash string 'android-37.0' in: /usr/local/lib/android/sdk", 'Failed to find Build Tools revision 36.0.0'].map(
+    (reason) => `Could not determine the dependencies of task ':app:compileDebugJavaWithJavac'.\n> ${reason}`,
+  )
+
+  it('goes online at once, for the rest of the job, when a module or an SDK part is missing', () => {
+    for (const missing of [STORE_LACKS_MODULE, PLUGIN_RESOLVE_FAILURE, ...SDK_PART_MISSING]) {
       const r = runWithFakeGradle([missing, 'BUILD SUCCESSFUL in 2s'], [1, 0], { PYREON_GRADLE_PROBE: '1' }, true)
       expect(r).toMatchObject({ status: 0, calls: 2, offline: false, slept: [], probed: [] })
-      expect(r.stdout).toContain('::warning::gradle assembleDebug --stacktrace: the restored dependency store lacks a module (')
+      expect(r.stdout).toContain('::warning::gradle assembleDebug --stacktrace: something is missing offline (')
     }
   })
 
