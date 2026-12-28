@@ -147,7 +147,7 @@ class FileNames {
   }
 
   /** `defineStore(…)`, by the role its package gives the function. */
-  private isStore(value: Node): boolean {
+  isStore(value: Node): boolean {
     if (value?.type !== 'CallExpression') return false
     const maker = this.read(value.callee)
 
@@ -227,6 +227,11 @@ export class ParsedNames {
       const place: Place = { names: this, name, offset: node.start, declaration }
       ;(node as { [PLACE]?: Place })[PLACE] = place
     }
+  }
+
+  /** Whether `value` defines a store. */
+  isStore(value: Node): boolean {
+    return this.file.isStore(value)
   }
 
   /** Whether the name that the program has now is a request of an API client, which only the plugin that owns it can tell. The parser sets it when the plugins have read the file. */

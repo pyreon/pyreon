@@ -6,7 +6,8 @@
  *
  * What the compiler writes has the author's name again: the code, a message, the tag of a file, and the parse of a file
  * that another one reads. Only the hooks that native code calls by their own names keep one apart: an app's `useParams` is
- * `useParams_` in the code, in every file, because the files of an app share one module.
+ * `useParams_` in the code, in every file, because the files of an app share one module. A prop, a key of a store and a type
+ * have the author's name there as well.
  */
 import type { ImportedDeclarations } from './module-index'
 import type { ExtModuleItem } from './types'
@@ -17,8 +18,8 @@ const OWN = '__pyOwn'
 /** The exports that the native router declares under their own names. */
 export const NATIVE_HOOKS: ReadonlySet<string> = new Set(['useNavigate', 'useParams', 'useRouter', 'useLoaderData'])
 
-/** What the compiled file calls the app's own `name`. */
-export const ownName = (name: string): string => `${name}${NATIVE_HOOKS.has(name) ? '_' : ''}${OWN}`
+/** What the compiled file calls the app's own `name`. A type and a key of a store have the author's name in native code (`isPlain`). */
+export const ownName = (name: string, isPlain = false): string => `${name}${NATIVE_HOOKS.has(name) && !isPlain ? '_' : ''}${OWN}`
 
 /** `text`, or a single name, as the author has it. */
 export const authorsNames = (text: string): string => (text.includes(OWN) ? text.replace(/_?__pyOwn/g, '') : text)

@@ -91,7 +91,8 @@ class CanonicalNames {
     )
     for (const [d, { name }] of imports) if (d.id.name === name) inFile.add(name)
     const ownNames = new Set([...this.own].map((d) => d.id.name as string))
-    for (const d of this.own) this.names.rename(d, ownName(d.id.name))
+    const keys = this.storeKeys()
+    for (const d of this.own) this.names.rename(d, ownName(d.id.name, keys.has(d.id) || this.isImportedType(d)))
     for (const [d, { module, name }] of renamed) {
       this.names.rename(d, name)
       if (d.kind === 'import' && d.module !== module) this.missing.set(name, { module, name })
@@ -127,6 +128,21 @@ class CanonicalNames {
     if (d.kind === 'import' && this.known.names.has(name) && (meaning.kind !== 'app' || meaning.is === 'unknown')) this.sayWhy(d)
 
     return true
+  }
+
+  /** Whether `d` is a type that another file declares. */
+  private isImportedType(d: Declaration): boolean {
+    const meaning = this.names.meaning(d)
+
+    return meaning.kind === 'app' && meaning.is === 'type'
+  }
+
+  /** What the setup of each store of the file declares: the keys of the store. */
+  private storeKeys(): ReadonlySet<Node> {
+    const inits: Node[] = this.program.body.flatMap((statement: Node) => (statement.declaration ?? statement).declarations?.map(({ init }: Node) => init) ?? [])
+    const statements: Node[] = inits.filter((init) => this.names.isStore(init)).flatMap(({ arguments: [, setup] }) => setup?.body?.body ?? [])
+
+    return new Set(statements.flatMap((statement) => [statement.id, ...(statement.declarations ?? []).map(({ id }: Node) => id)]))
   }
 
   private sayWhy({ id, module, name: imported }: Extract<Declaration, { kind: 'import' }>): void {

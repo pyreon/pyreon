@@ -20,11 +20,11 @@ const PLAIN = `'use plain'\nimport { derived, state } from '@pyreon/core/plain'\
 
 type Files = Readonly<Record<string, string>>
 
-/** Everything the compiler says about `App.tsx` of an app with these files. */
-function emit(files: Files, target: EmitTarget): string {
+/** Everything the compiler says about `App.tsx`, or another file, of an app with these files. */
+function emit(files: Files, target: EmitTarget, name = 'App.tsx'): string {
   const paths: Record<string, string> = Object.fromEntries(Object.entries(files).map(([name, source]) => [`/app/${name}`, source]))
   const moduleIndex = createModuleIndex({ readModule: (path) => paths[path], compiledModules: Object.keys(paths).filter((path) => path.endsWith('.tsx')) })
-  const { code, warnings } = transform(files['App.tsx']!, { target, filename: '/app/App.tsx', moduleIndex })
+  const { code, warnings } = transform(files[name]!, { target, filename: `/app/${name}`, moduleIndex })
 
   return [code, ...warnings].join('\n//// ')
 }
@@ -168,6 +168,23 @@ export function App() { return <Text>{useParams(1) + 1}</Text> }
 ` }, target)
     expect(code).toMatch(/\buseParams_\(/)
     expect(code).not.toMatch(/\buseParams\(/)
+  })
+
+  it('has no suffix as a key of a store and as a type, which other files read', () => {
+    const files = {
+      'own.tsx': `import { defineStore, signal } from '@pyreon/store'
+export type useParams = { title: string }
+export const useLot = defineStore('lot', () => { const useParams = signal(0); const add = () => useParams.set(useParams() + 1); return { useParams, add } })
+`,
+      'App.tsx': `${PRIMITIVES}import { type useParams, useLot } from './own'
+export function App(props: { one: useParams }) { const { store } = useLot(); return <Text>{store.useParams() + props.one.title}</Text> }
+`,
+    }
+    const code = `${emit(files, target)}\n${emit(files, target, 'own.tsx')}`
+    expect(code).toMatch(isSwift ? /struct useParams\b/ : /data class useParams\b/)
+    expect(code).toMatch(/\bvar useParams\b/)
+    expect(code).toMatch(/\.useParams\b/)
+    expect(code).not.toContain('useParams_')
   })
 })
 
