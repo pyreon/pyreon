@@ -1,7 +1,7 @@
 /** What a Pyreon component in a compat layer reads of its props, and when two renders gave it the same: see `compat-instance.ts`. */
 import type { Props } from '@pyreon/core'
 import { _peekCurrentHooks } from '@pyreon/core/internal'
-import { type Signal, signal } from '@pyreon/reactivity'
+import { batch, type Signal, signal } from '@pyreon/reactivity'
 import { _hasSubscribers, _t } from '@pyreon/reactivity/internal'
 import type { Hole } from './compat-instance'
 
@@ -12,6 +12,22 @@ export function raw(props: Props, key: string): unknown {
   const d = Object.getOwnPropertyDescriptor(props, key)
 
   return d && (d.get ?? d.value)
+}
+
+/** What tells accessors and Pyreon components about the values of a new render. */
+const told = new Set<Signal<number>>()
+
+/** Tell those who follow `changes`, once all components have rendered. */
+export function tell(changes: Signal<number> | undefined): void {
+  if (changes) told.add(changes)
+}
+
+export function tellAll(): void {
+  const all = [...told]
+  told.clear()
+  batch(() => {
+    for (const changes of all) changes.set(changes.peek() + 1)
+  })
 }
 
 /** The live positions in the props of a Pyreon component, and how it reads its props. */
@@ -37,8 +53,7 @@ export class Holes {
 
   /** Tell those who follow the prop. */
   tell(key: string): void {
-    const told = this.followers[key]
-    told?.set(told.peek() + 1)
+    tell(this.followers[key])
   }
 
   /** Whether the page shows what a setup read, and nothing reads it again. */
@@ -49,14 +64,16 @@ export class Holes {
   }
 }
 
-/** A function a render makes anew. A signal and a component with marks of its own are none, and neither are the children. */
-export const isPlain = (key: string, v: unknown): v is (...args: unknown[]) => unknown =>
+/** A function as the app writes it. A signal and a component with marks of its own are none. */
+export const isPlainFunction = (v: unknown): v is (...args: unknown[]) => unknown =>
   typeof v === 'function' &&
-  key !== 'children' &&
-  key !== 'ref' &&
   Object.getPrototypeOf(v) === Function.prototype &&
   !Object.keys(v).length &&
   !Object.getOwnPropertySymbols(v).length
+
+/** One that a render makes anew: not the children. */
+export const isPlain = (key: string, v: unknown): v is (...args: unknown[]) => unknown =>
+  key !== 'children' && key !== 'ref' && isPlainFunction(v)
 
 /**
  * The function for a setup, which reads it once: it calls that of the last render, and an effect that calls it follows.

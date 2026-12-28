@@ -1,6 +1,7 @@
 /**
  * Compat instances: the patch core of the layers whose components run again on
- * every render (`@pyreon/react-compat`; preact and vue follow).
+ * every render: `@pyreon/react-compat`, `@pyreon/preact-compat` and
+ * `@pyreon/vue-compat`.
  *
  * One owner decides over the whole lifetime of a component instance: its
  * POSITION in the tree. The instance is made when that position is mounted,
@@ -33,7 +34,6 @@ import {
   dispatchToErrorBoundary,
 } from '@pyreon/core/internal'
 import {
-  batch,
   type EffectScope,
   getContextOwner,
   getCurrentScope,
@@ -51,7 +51,7 @@ import {
 import { isCapture, startSelect } from './compat-dom'
 import { type Field, keepField, shows, writeProp } from './compat-field'
 import { COMPONENT, EMPTY, FOREIGN, holdsMatch, HOST, kindOf, LIST, listOf, rootKids, TEXT } from './compat-kind'
-import { EVENT_RE, Holes, isPlain, isSame, newest, raw } from './compat-props'
+import { EVENT_RE, Holes, isPlain, isSame, newest, raw, tell, tellAll } from './compat-props'
 import { endHooks, endRun, run, startHooks } from './compat-run'
 import { type HydrateWalk, keepsItself, type LiveFragment } from './live-fragment'
 import { componentProps, mountChild, noop } from './mount'
@@ -89,10 +89,13 @@ export interface CompatEffect {
   fn: () => unknown
   /** What the last body that asked for it gave: the same again asks for nothing. */
   deps?: readonly unknown[] | undefined
-  cleanup?: (() => void) | undefined
+  cleanup?: EffectCleanup | undefined
   /** The component that owns it: a throw goes to that component's error boundary. */
   owner: CompatInstance | null
 }
+
+/** `last`: it is not called before the effect runs again, only when the effect goes. */
+type EffectCleanup = Cleanup & { last?: true }
 
 const queues: [CompatEffect[], CompatEffect[], CompatEffect[]] = [[], [], []]
 let depth = 0
@@ -106,7 +109,7 @@ function fail(x: CompatInstance | null, err: unknown): void {
 /** Every cleanup first, then every effect: children before parents, as queued. */
 function runQueue(when: 0 | 1 | 2): void {
   const list = queues[when].splice(0)
-  for (const e of list) endEffect(e)
+  for (const e of list) if (!e.cleanup?.last) endEffect(e)
   for (const e of list) {
     if (e.owner?.dead) continue
     try {
@@ -137,6 +140,12 @@ function runPassive(): void {
   if (!dirty.size) turns = 0
 }
 
+/** Run `e` when the pass that runs has ended, or after one in the next microtask. */
+export function queueEffect(e: CompatEffect): void {
+  queues[e.when].push(e)
+  wake()
+}
+
 /** Run `fn` as part of one pass; the outermost pass commits its effects and refs. */
 function pass<T>(fn: () => T): T {
   depth++
@@ -148,6 +157,8 @@ function pass<T>(fn: () => T): T {
       for (const x of later) if (!x.dead) dirty.add(x)
       later.clear()
       runUntracked(() => {
+        // What a new component waits for is done before its first effects.
+        for (const x of dirty) while (x.turn?.());
         runQueue(INSERTION)
         runQueue(LAYOUT)
       })
@@ -168,7 +179,11 @@ type Render = (x: CompatInstance, props: Props) => VNodeChild
 let ids = 0
 let passes = 0
 let queued = false
-let dirty = new Set<CompatInstance>()
+let dirty = new Set<Turn>()
+/** Those who asked since `dirty` was put in order. */
+const added = new Set<Turn>()
+/** How often each of them has rendered by itself since the flush began. */
+const renders = new Map<Turn, number>()
 /** Asked by a state while a pass was rendering: their turn is after its commit. */
 const later = new Set<CompatInstance>()
 
@@ -177,6 +192,9 @@ export interface CompatState {
   value: unknown
   shown?: unknown
 }
+
+/** What has a turn in a pass: a component, or something that a layer runs before all of them. */
+export type Turn = Pick<CompatInstance, 'id' | 'asked' | 'pass' | 'turn'>
 
 const ALWAYS: CompatState = { value: 1 }
 /** An answer that a body waited for asks for the run: nothing it reads has changed. */
@@ -198,6 +216,8 @@ export class CompatInstance {
   /** @internal The parts of Pyreon's hooks that last over the runs, and those of a run whose content is not in place yet. */
   parts: LastingPart[] = []
   nextParts: LastingPart[] | null = null
+  /** @internal Those that the run which goes on has asked for. */
+  lent: LastingPart[] = []
   dead = false
   /** The states that asked for a render since the last one. */
   asked: CompatState[] = []
@@ -205,6 +225,13 @@ export class CompatInstance {
   self = false
   /** Set by a body that shows its last render again: what that one read still counts. */
   kept = false
+  /**
+   * Does one thing that comes before this component renders, such as a watcher of Vue. Returns whether more waits. A component that
+   * has it renders as often in one pass as it is asked.
+   */
+  turn: (() => boolean) | null = null
+  /** Asked with the props of the parent's new render: true if this component does not render for them. */
+  skip: ((props: Props) => boolean) | null = null
   /** Takes this component's own errors, when it is a boundary for what it shows. */
   above: ((err: unknown) => boolean) | null = null
   /** Set by a hook that threw to stop the body: what was shown stays, or is what the hook put into `out`. */
@@ -253,34 +280,76 @@ export class CompatInstance {
     if (_requestOwner()) return
     // A ref that goes to `null` and back in one pass changes nothing in the end.
     // A context reaches its readers in the pass that changed it.
-    if (depth && state !== ALWAYS) later.add(this)
-    else dirty.add(this)
-    if (!queued) {
-      queued = true
-      queueMicrotask(flushCompat)
-    }
+    if (depth && state !== ALWAYS) {
+      later.add(this)
+      wake()
+    } else takeTurn(this)
   }
+}
+
+function wake(): void {
+  if (queued) return
+  queued = true
+  queueMicrotask(flushCompat)
+}
+
+/** Give `x` a turn in the pass that runs, or in one in the next microtask. */
+export function takeTurn(x: Turn): void {
+  // One that has rendered in this pass and has its turn in the next needs no place in this one.
+  if (!dirty.has(x) && (x.turn || x.pass !== passes)) added.add(x)
+  dirty.add(x)
+  wake()
+}
+
+/** Whether somebody asked since `dirty` was put in order, and still waits: the parent may have rendered it on the way. */
+function hasGrown(): boolean {
+  for (const x of added) if (!dirty.has(x)) added.delete(x)
+
+  return added.size > 0
 }
 
 function flush(): void {
   runPassive()
   passes++
-  // Parents first. A child its parent renders on the way is done by then.
-  dirty = new Set([...dirty].sort((a, b) => a.id - b.id))
-  pass(() =>
-    batch(() => {
-      // A Set visits what is added on the way (a context's readers). What was
-      // already rendered in this pass and asked again waits for the next one.
+  pass(() => {
+    do {
+      added.clear()
+      // Parents first. A child its parent renders on the way is done by then.
+      dirty = new Set([...dirty].sort((a, b) => a.id - b.id))
       for (const x of dirty) {
-        if (x.pass === passes) continue
-        if (x.asked.some((s) => !Object.is(s.value, s.shown))) rerender(x, place(x.slot))
-        else {
+        while (!hasGrown() && x.turn?.());
+        // An older one may have asked, such as a parent that a watcher told something: that one is next.
+        if (hasGrown()) break
+        // What was already rendered in this pass and asked again waits for the next one.
+        if (x.pass === passes && !x.turn) continue
+        if (x.asked.some((state) => !Object.is(state.value, state.shown)) && !isEndless(x)) {
+          rerender(x as CompatInstance, place((x as CompatInstance).slot))
+        } else {
           x.asked = []
           dirty.delete(x)
         }
+        if (hasGrown()) break
       }
-    }),
-  )
+    } while (hasGrown())
+    tellAll()
+  })
+}
+
+/** Whether `x` asked for a render so often that it will not come to rest. */
+function isEndless(x: Turn): boolean {
+  // Vue has the higher limit.
+  const most = x.turn ? 100 : 50
+  const count = (renders.get(x) ?? 0) + 1
+  renders.set(x, count)
+  if (count <= most) return false
+  const why =
+    process.env.NODE_ENV === 'production'
+      ? ''
+      : ' It sets state every time it renders (in its body, a ref or a layout effect), so it never settles. ' +
+        'Set the state only when the value differs.'
+  _errorHandler(new Error(`[Pyreon] Stopped a component after ${most} renders in a row.${why}`))
+
+  return true
 }
 
 /** Render everything that is waiting, now, and what its layout effects and refs ask for. */
@@ -288,21 +357,13 @@ export function flushCompat(): void {
   // Who asks now is served by this loop.
   queued = true
   try {
-    for (let again = 0; again <= 50; again++) {
-      flush()
-      if (!dirty.size) return
-    }
+    do flush()
+    while (dirty.size || queues[LAYOUT].length)
   } finally {
     queued = false
+    renders.clear()
     if (process.env.NODE_ENV !== 'production') _devCause(undefined)
   }
-  dirty.clear()
-  const why =
-    process.env.NODE_ENV === 'production'
-      ? ''
-      : ' It sets state every time it renders (in its body, a ref or a layout effect), so it never settles. ' +
-        'Set the state only when the value differs.'
-  _errorHandler(new Error(`[Pyreon] Stopped a component after 50 renders in a row.${why}`))
 }
 
 function rerender(x: CompatInstance, [parent, anchor]: Place): void {
@@ -442,7 +503,7 @@ class Slot extends Live {
   ): [Cleanup, ChildNode | null] {
     const { x } = this
     // One inside another slot is ended by that slot.
-    const end = this.up ? noop : (): void => remove(this)
+    const end = this.up ? noop : (): void => pass(() => remove(this))
     if (x && h && walk.length && isMarked(x, node)) {
       const close = walk[0](node)
       if (close) return [end, keep(this, node, close, h, walk)]
@@ -726,23 +787,21 @@ function capture(s: Slot, key: string): void {
   s.n!.addEventListener(key.slice(2, -7).toLowerCase(), (e) => (s.p?.[key] as ((e: Event) => void) | undefined)?.(e), true)
 }
 
-type Ref = ((el: Node | null) => unknown) | { current: unknown } | null | undefined
+/** `when`: a layer whose refs are set before the effects of all components says so on the function. */
+type Ref = (((el: Node | null) => unknown) & { when?: 0 | 1 }) | { current: unknown } | null | undefined
 
-/** Refs are effects of the element: set once the DOM is in place. */
+/** Refs are effects of the element: set once the DOM is in place. What the last one did ends just before that. */
 function attach(s: Slot): void {
   const { ref } = (s.v as VNode).props as { ref?: Ref }
-  if (!ref) return
+  if (!ref) return detach(s)
   const el = s.n
-  const e: CompatEffect = {
-    when: LAYOUT,
-    owner: null,
-    fn: () => {
-      const cleanup = typeof ref === 'function' ? ref(el) : void (ref.current = el)
-      return typeof cleanup === 'function' ? cleanup : () => releaseRef(ref)
-    },
+  const when = (ref as { when?: 0 | 1 }).when ?? LAYOUT
+  const e = ((s.w!.ref as CompatEffect | undefined) ??= s.w!.ref = { when, owner: null, fn: noop })
+  e.fn = () => {
+    const cleanup = typeof ref === 'function' ? ref(el) : void (ref.current = el)
+    return typeof cleanup === 'function' ? cleanup : () => releaseRef(ref)
   }
-  s.w!.ref = e
-  queues[LAYOUT].push(e)
+  queues[when].push(e)
 }
 
 /** Once the DOM of the pass is in place, for the renderer itself, or for a component that is still there. */
@@ -915,6 +974,8 @@ function drop(s: Slot): void {
   if (!x) c?.()
   // The cleanups had it still: an error of one goes to the boundary above.
   s.v = s.w = s.h = s.r = s.n = s.e = s.o = s.t = null
+  // What its cleanups asked for once all of it has left the page.
+  if (x) settle(x)
 }
 
 function remove(s: Slot): void {
@@ -947,12 +1008,15 @@ function patch(s: Slot, v: VNodeChild, parent: Node, anchor: Node | null): void 
     const vnode = v as VNode
     if (vnode.type === (old as VNode).type) {
       if (kind === HOST) return patchHost(s, vnode)
-      if (kind === COMPONENT && s.x && !s.x.dead) {
+      const { x } = s
+      if (kind === COMPONENT && x && !x.dead) {
+        const props = componentProps(vnode)
         s.v = v
-        s.x.props = componentProps(vnode)
-        s.x.asked.push(ALWAYS)
+        if (x.skip?.(props)) return
+        x.props = props
+        x.asked.push(ALWAYS)
 
-        return rerender(s.x, [parent, anchor])
+        return rerender(x, [parent, anchor])
       }
       if (kind === FOREIGN && patchForeign(s, vnode)) return
     }
@@ -1017,11 +1081,8 @@ function patchHost(s: Slot, vnode: VNode): void {
     keepDefault(field, value)
   }
   // The accessors read the functions of this render, once the options of a select are there.
-  if (bump) s.r!.set(s.r!.peek() + 1)
-  if (ref !== vnode.props.ref) {
-    detach(s)
-    attach(s)
-  }
+  if (bump) tell(s.r!)
+  if (ref !== vnode.props.ref) attach(s)
 }
 
 const keyOf = (v: VNodeChild): unknown => (v as VNode | null)?.key ?? null

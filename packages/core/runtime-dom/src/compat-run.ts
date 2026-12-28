@@ -1,5 +1,5 @@
 /**
- * One run of the body of a React or Preact component. Its layer runs the body again without a new mount. So what the body sets
+ * One run of the body of a React, Preact or Vue component. Its layer runs the body again without a new mount. So what the body sets
  * up belongs to the run: an effect, and Pyreon's own hooks (`onMount`, `onUnmount`, and `useHead` or `useQuery`, which are made
  * of them).
  */
@@ -106,6 +106,29 @@ export function keep<T>(x: CompatInstance, keeper: Keeper, make: () => T): T {
   } else if (scope._isDroppable()) return value
   else (x.keeps ??= []).push(() => keeper.scope?.dispose())
   keeper.scope = scope
+
+  return value
+}
+
+/**
+ * The first run of a body that may be a setup of Vue. If it gives back a function, that one renders from now on, and what the setup
+ * made lasts until the component goes. Any other body runs again, so what this one made belongs to this run.
+ */
+export function setUp<T>(x: CompatInstance, body: () => T): T {
+  if (_requestOwner()) return body()
+  const run = _currentScope() as BodyScope
+  const { value, scope } = outlive(x, () => {
+    const { _last, _lastWith, _lastOn } = run
+    Object.assign(_currentScope()!, { _last, _lastWith, _lastOn })
+
+    return body()
+  })
+  const end = (): void => scope.dispose()
+  if (typeof value === 'function') {
+    const parts = x.lent.splice(0)
+    scope.add(() => _endParts(parts))
+    ;(x.keeps ??= []).push(end)
+  } else run.add(end)
 
   return value
 }
@@ -250,7 +273,7 @@ function tracked(x: CompatInstance, render: () => VNodeChild): Ran {
     return { error }
   }
   const scope = new BodyScope()
-  const parts = _lendParts(x, scope, (make) => outlive(x, make))
+  const parts = (x.lent = _lendParts(x, scope, (make) => outlive(x, make)))
   let ran = false
   const reads = runUntracked(() =>
     _effectOwned(() => {
