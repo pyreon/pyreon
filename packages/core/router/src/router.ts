@@ -495,8 +495,8 @@ function* eachOnce<T>(entries: Iterable<T>, asked = new Set<T>()): Generator<T, 
 
 /**
  * In-component guard: called before the route that the component belongs to is
- * left (see `leftRecords`): in a layout not for another page inside it, and
- * never for a new query or hash alone.
+ * left, by the rule of `beforeLeave` (`leftRecords`): in a layout not for
+ * another page inside it, unless its loader's key changes with that page.
  * Return `false` to cancel, a string to redirect, or `undefined`/`true` to proceed.
  * Any other value proceeds too, with a warning in development.
  * Automatically removed on component unmount.
@@ -516,7 +516,7 @@ export function onBeforeRouteLeave(guard: NavigationGuard): () => void {
   const scope = viewScopeOf(router)
   const own = (scope.tab === null ? router.currentRoute() : router._tabRoute(scope.tab)).matched[scope.depth - 1]
   const wrappedGuard: NavigationGuard = async (to, from) => {
-    const left = leftRecords(from, to)
+    const left = leftRecords(from, to, router._loaderMountKeyOf)
     if (own ? left.includes(own) : left.length > 0) return leaveAnswer(await guard(to, from), guard, 'onBeforeRouteLeave', from)
   }
   if (process.env.NODE_ENV !== 'production') nameAfter(wrappedGuard, guard, 'onBeforeRouteLeave')
@@ -1545,6 +1545,7 @@ export function createRouter<TNames extends string = string>(
     for (const record of leaving) for (const fn of listOf(record.beforeLeave)) yield { fn, call: () => fn(to, from) }
     yield* globalSteps(to, from, asked, 0)
     for (const guard of guards) asked.add(guard)
+    asked.delete(router._askAgain!)
     yield* recordSteps(to, from)
     yield* globalSteps(to, from, asked, to.matched.length)
   }
@@ -1801,8 +1802,10 @@ export function createRouter<TNames extends string = string>(
    * `loaderKey`, else path + params. Deliberately WITHOUT the search: a
    * query-only navigation (a search box, a filter) keeps the page and its
    * focus, and the new data arrives in place through `useLoaderData()`.
+   * `undefined` for a record without a loader.
    */
-  function getMountKey(record: RouteRecord, route: LoaderSource): string {
+  function getMountKey(record: RouteRecord, route: LoaderSource): string | undefined {
+    if ((globalThis as { __PYREON_ROUTER_LOADERS__?: boolean }).__PYREON_ROUTER_LOADERS__ === false || !hasLoader(record)) return undefined
     if (record.loaderKey) return record.loaderKey(addressOf(record, route))
 
     return `${record.path}:${JSON.stringify(route.params)}`
@@ -2668,7 +2671,7 @@ export function createRouter<TNames extends string = string>(
       // From here every await is a step that can navigate (see `_stepGen`).
       _stepGen = gen
       const asked = new Set<NavigationGuard>()
-      let gate: ResolvedRoute | GuardOutcome = await runSteps(stepsOf(to, from, asked, leftRecords(from, to)), to, from, gen)
+      let gate: ResolvedRoute | GuardOutcome = await runSteps(stepsOf(to, from, asked, leftRecords(from, to, getMountKey)), to, from, gen)
       // On the server a middleware's throw rejects the navigation.
       if (!isClient && gate.action === 'threw' && gate.isMiddleware) throw gate.error
       // A guard's `notFound()`: the not-found page above the record that
@@ -3079,7 +3082,7 @@ export function createRouter<TNames extends string = string>(
     _loaderInflight: new Map(),
     _executeLoader: (record, ctx, route) => executeLoader(record, ctx, route),
     _loaderKeyOf: (record, route) => exactKeyOf(record, route),
-    _loaderMountKeyOf: (record, route) => getMountKey(record, route),
+    _loaderMountKeyOf: getMountKey,
     _loadSearches: (matched) => loadSearches(matched),
     _reloadForStaleChunk: (path) => reloadForStaleChunk(path),
     _initialError: initialError,

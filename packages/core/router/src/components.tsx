@@ -12,7 +12,7 @@ import { computed, isClient, signal, untrack } from '@pyreon/reactivity'
 import { announceRouteChange } from './announcer'
 import { createLoaderDataCell, LoaderDataContext, type LoaderDataCell } from './loader'
 import { hasLoader } from './loader-data-store'
-import { _setDefaultChromeLayout, sameParams } from './match'
+import { _setDefaultChromeLayout, sameParams, staysMounted } from './match'
 import { isLazy, RouterContext, setActiveRouter } from './router'
 import { ViewScopeContext, viewScopeOf } from './tab-context'
 import type { LazyComponent, ResolvedRoute, RouteRecord, Router, RouterInstance } from './types'
@@ -214,9 +214,8 @@ function sameDepth(a: DepthEntry, b: DepthEntry, depth: number, shown: ViewState
   if (shown?.boundaryErrored && a.route !== b.route) return false
   // A parent layout persists across child navigations and reads the leaf's
   // params reactively (`useParams()`); the LEAF is the page, keyed on params.
-  const isLeaf = depth >= b.route.matched.length - 1
-  if (isLeaf && !sameParams(a.route.params, b.route.params)) return false
-  if (a.loaderKey !== b.loaderKey) return false
+  // `leftRecords` asks the same: who loses what was typed is asked first.
+  if (!staysMounted(a, b, depth)) return false
 
   return !b.view || !shown?.view || shown.view === b.view
 }
@@ -321,7 +320,7 @@ function showRoute(router: RouterInstance, props: RouterViewProps): () => VNodeC
       const view = loads ? viewOf(router, rec, route) : undefined
       // The MOUNT key, not the cache key: the search is not part of it, so a
       // query-only navigation keeps the page and its data arrives in place.
-      const loaderKey = loads ? router._loaderMountKeyOf(rec, route) : undefined
+      const loaderKey = router._loaderMountKeyOf(rec, route)
       const base = { rec, route, view, loaderKey }
       if (router._erroredChunks.has(rec)) return { ...base, comp: null, errored: true }
       const cached = router._componentCache.get(rec)
