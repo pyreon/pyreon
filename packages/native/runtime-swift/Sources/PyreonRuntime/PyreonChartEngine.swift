@@ -10619,7 +10619,7 @@ public func layoutGraph(_ nodes: [GraphNode], _ links: [GraphLink], _ box: Pyreo
 
 public func graphAt(_ n: GraphLayoutNode, _ cx: Double, _ cy: Double, _ progress: Double) -> PyreonChartPt { PyreonChartPt(x: cx + (n.at.x - cx) * progress, y: cy + (n.at.y - cy) * progress) }
 
-public func renderGraph(_ layout: GraphLayout, _ box: PyreonChartRect, _ options: GraphOptions? = nil) -> [PyreonDrawCmd] {
+public func renderGraph(_ layout: GraphLayout, _ box: PyreonChartRect, _ options: GraphOptions? = nil, _ measure: ((String, Double) -> Double)? = nil) -> [PyreonDrawCmd] {
     var out: [PyreonDrawCmd] = []
     let rawP = (options?.progress ?? 1.0)
     let progress = rawP < 0.0 ? 0.0 : rawP > 1.0 ? 1.0 : rawP
@@ -10629,6 +10629,7 @@ public func renderGraph(_ layout: GraphLayout, _ box: PyreonChartRect, _ options
     let showLabels = (options?.showLabels ?? false)
     let fontSize = (options?.fontSize ?? 11.0)
     let labelColor = (options?.labelColor ?? "#334155")
+    let m = (measure ?? approxTextWidth)
     var maxLink = 0.0
     for l in layout.links {
       let v = (l.value ?? -1.0)
@@ -10646,7 +10647,11 @@ public func renderGraph(_ layout: GraphLayout, _ box: PyreonChartRect, _ options
       if !showLabels || progress < 1.0 {
         continue
       }
-      out.append(PyreonDrawCmd(kind: "text", fill: labelColor, text: nd.name, at: PyreonChartPt(x: nd.at.x + nd.radius + 3.0, y: nd.at.y), size: fontSize, align: "start", baseline: "middle"))
+      let offset = nd.radius + 3.0
+      let roomRight = box.x + box.w - nd.at.x - offset
+      let roomLeft = nd.at.x - offset - box.x
+      let onLeft = m(nd.name, fontSize) > roomRight && roomLeft > roomRight
+      out.append(PyreonDrawCmd(kind: "text", fill: labelColor, text: nd.name, at: PyreonChartPt(x: onLeft ? nd.at.x - offset : nd.at.x + offset, y: nd.at.y), size: fontSize, align: onLeft ? "end" : "start", baseline: "middle"))
     }
     return out
   }

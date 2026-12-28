@@ -7630,7 +7630,7 @@ fun layoutGraph(nodes: List<GraphNode>, links: List<GraphLink>, box: PyreonChart
 
 fun graphAt(n: GraphLayoutNode, cx: Double, cy: Double, progress: Double): PyreonChartPt = PyreonChartPt(x = cx + (n.at.x - cx) * progress, y = cy + (n.at.y - cy) * progress)
 
-fun renderGraph(layout: GraphLayout, box: PyreonChartRect, options: GraphOptions? = null): List<PyreonDrawCmd> {
+fun renderGraph(layout: GraphLayout, box: PyreonChartRect, options: GraphOptions? = null, measure: ((String, Double) -> Double)? = null): List<PyreonDrawCmd> {
     val out: MutableList<PyreonDrawCmd> = mutableListOf()
     val rawP = (options?.progress ?: 1.0)
     val progress = if (rawP < 0.0) 0.0 else if (rawP > 1.0) 1.0 else rawP
@@ -7640,6 +7640,7 @@ fun renderGraph(layout: GraphLayout, box: PyreonChartRect, options: GraphOptions
     val showLabels = (options?.showLabels ?: false)
     val fontSize = (options?.fontSize ?: 11.0)
     val labelColor = (options?.labelColor ?: "#334155")
+    val m = (measure ?: ::approxTextWidth)
     var maxLink = 0.0
     for (l in layout.links) {
       val v = (l.value ?: -1.0)
@@ -7657,7 +7658,11 @@ fun renderGraph(layout: GraphLayout, box: PyreonChartRect, options: GraphOptions
       if (!showLabels || progress < 1.0) {
         continue
       }
-      out.add(PyreonDrawCmd(kind = "text", fill = labelColor, text = nd.name, at = PyreonChartPt(x = nd.at.x + nd.radius + 3.0, y = nd.at.y), size = fontSize, align = "start", baseline = "middle"))
+      val offset = nd.radius + 3.0
+      val roomRight = box.x + box.w - nd.at.x - offset
+      val roomLeft = nd.at.x - offset - box.x
+      val onLeft = m(nd.name, fontSize) > roomRight && roomLeft > roomRight
+      out.add(PyreonDrawCmd(kind = "text", fill = labelColor, text = nd.name, at = PyreonChartPt(x = if (onLeft) nd.at.x - offset else nd.at.x + offset, y = nd.at.y), size = fontSize, align = if (onLeft) "end" else "start", baseline = "middle"))
     }
     return out
   }
