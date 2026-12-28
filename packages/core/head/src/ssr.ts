@@ -9,8 +9,6 @@ import { orderedHeadContext } from './stream'
 
 export type { DocumentTagSite, PreparedDocumentAttrs } from './serialize'
 export { applyDocumentAttrs, prepareDocumentAttrs, serializeHead } from './serialize'
-// Server plumbing for `@pyreon/server`'s template slots (no manifest entry).
-export { type DocumentTag, scanDocumentTags } from './serialize'
 // Server plumbing for `@pyreon/server`'s stream mode (#5011); not documented
 // API while the streaming design settles (no manifest entry).
 export {

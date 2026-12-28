@@ -1,4 +1,4 @@
-import { type DocumentTag, scanDocumentTags } from '@pyreon/head/ssr'
+import { type DocumentTag, scanDocumentTags } from '@pyreon/head/internal'
 
 export const HEAD_SLOT = '<!--pyreon-head-->'
 export const APP_SLOT = '<!--pyreon-app-->'

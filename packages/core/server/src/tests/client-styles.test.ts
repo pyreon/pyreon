@@ -31,13 +31,13 @@ const Outer = island(() => Promise.resolve({ default: () => h('div', null, h(Inn
 const Still = island(() => Promise.resolve({ default: text('still') }), { name: 'Still', hydrate: 'never' })
 const Bare = island(() => Promise.resolve({ default: text('bare') }), { name: 'toString', hydrate: 'load' })
 
-const Later: ComponentFn = async () => {
+const Later = (async () => {
   await new Promise((done) => setImmediate(done))
 
   return h(Still, null)
-}
+}) as unknown as ComponentFn
 
-const errorPage = text('error page') as RouteRecord['errorComponent']
+const errorPage = text('error page') as NonNullable<RouteRecord['errorComponent']>
 
 // pyreon-lint-disable-next-line pyreon/no-missing-fallback -- a test fixture: the layout's `notFoundComponent` answers
 const routes = [
