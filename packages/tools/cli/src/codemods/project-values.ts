@@ -37,6 +37,17 @@ export const valueOf = ({ ts }: Ctx, property: Node): Node => {
   return ts.isShorthandPropertyAssignment(property) ? property.name : property
 }
 
+/** `export const name = …`, `export function name`, `export default …`: the name or the value that a statement exports. */
+function declaredExport({ ts }: Ctx, st: import('typescript').Statement, name: string): Node | undefined {
+  if (ts.isExportAssignment(st)) return name === 'default' ? st.expression : undefined
+  const modifiers = ts.canHaveModifiers(st) ? (ts.getModifiers(st) ?? []) : []
+  if (!modifiers.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)) return undefined
+  if (modifiers.some((m) => m.kind === ts.SyntaxKind.DefaultKeyword)) return name === 'default' ? st : undefined
+  const names = ts.isVariableStatement(st) ? st.declarationList.declarations.map((d) => d.name) : [(st as { name?: Node }).name]
+
+  return names.find((id) => id !== undefined && ts.isIdentifier(id) && id.text === name)
+}
+
 export function projectValues(codemod: string, files: readonly ProjectFile[]): ProjectValues {
   const sources = new Map(files.map(({ path, source }) => [path, source]))
   const byModule = new Map(files.map(({ path }) => [withoutEnd(path), path]))
@@ -65,20 +76,18 @@ export function projectValues(codemod: string, files: readonly ProjectFile[]): P
     seen.add(ctx)
     const { ts, sf } = ctx
     for (const st of sf.statements) {
-      if (ts.isExportAssignment(st) && name === 'default') return { ctx, node: st.expression }
-      if (ts.isExportDeclaration(st)) {
-        const clause = st.exportClause
-        const entry = clause && ts.isNamedExports(clause) ? clause.elements.find((el) => el.name.text === name) : undefined
-        const own = entry && (entry.propertyName ?? entry.name)
-        if (own && !st.moduleSpecifier) return { ctx, node: own }
-        const found = own || !clause ? exported(moduleFile(ctx, st.moduleSpecifier), own ? own.text : name, seen) : undefined
-        if (found) return found
+      if (!ts.isExportDeclaration(st)) {
+        const node = declaredExport(ctx, st, name)
+        if (node) return { ctx, node }
+        continue
       }
-      if (!ts.canHaveModifiers(st) || !ts.getModifiers(st)?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)) continue
-      const declared = ts.isVariableStatement(st) ? st.declarationList.declarations.map((d) => d.name) : [(st as { name?: Node }).name]
-      const own = declared.find((id) => id !== undefined && ts.isIdentifier(id) && id.text === name)
-      if (own) return { ctx, node: own }
-      if (name === 'default' && ts.getModifiers(st)!.some((m) => m.kind === ts.SyntaxKind.DefaultKeyword)) return { ctx, node: st }
+      const clause = st.exportClause
+      const entry = clause && ts.isNamedExports(clause) ? clause.elements.find((el) => el.name.text === name) : undefined
+      if (clause && !entry) continue
+      const own = entry ? (entry.propertyName ?? entry.name) : undefined
+      if (own && !st.moduleSpecifier) return { ctx, node: own }
+      const found = exported(moduleFile(ctx, st.moduleSpecifier), own?.text ?? name, seen)
+      if (found) return found
     }
 
     return undefined
