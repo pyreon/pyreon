@@ -36,6 +36,19 @@ export function xPx(d: Domain, plot: Rect, v: Double): Double {
 }
 
 /**
+ * The value a bar, a stack or a stacked area starts from: zero, or the end of the axis nearer to it when zero is
+ * outside the domain. Bars of a chart with only negative values hang from it.
+ */
+export function zeroLine(d: Domain): Double {
+  // A domain set by hand can run from its high end to its low one.
+  const low = Math.min(d.min, d.max)
+  const high = Math.max(d.min, d.max)
+  if (low > 0.0) return low
+
+  return high < 0.0 ? high : 0.0
+}
+
+/**
  * Round a raw step up to a "nice" one — 1, 2, 5 or 10 times a power of ten.
  * The standard axis-labelling choice: those are the steps whose multiples read
  * as round numbers to a human.

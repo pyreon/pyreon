@@ -282,8 +282,36 @@ function halfGrown(kind: string, horizontal: boolean, b: Double): string {
   return renderChart(spec, (t: string, s: Double): Double => 10.0).filter((c) => c.kind === 'rect').map((c) => rectText(c)).join(' ')
 }
 
+/** The finished bars of a chart with only negative values: -100 is full, -50 is half, both from zero. */
+function negativeBars(kind: string, horizontal: boolean): string {
+  const series: Series[] = [{ kind: kind, label: 'a', values: [-100.0, -50.0], color: '#111', width: 1.0, radius: 1.0 }]
+  const spec: ChartSpec = { width: 400.0, height: 300.0, series: series, categories: ['p', 'q'], theme: defaultTheme, showXAxis: false, showYAxis: false, showGrid: false, horizontal: horizontal }
+  return renderChart(spec, (t: string, s: Double): Double => 10.0).filter((c) => c.kind === 'rect').map((c) => rectText(c)).join(' ')
+}
+
+export function c_negative_bars(): string {
+  return negativeBars('bars', false) + '|' + negativeBars('bars', true) + '|' + negativeBars('grouped', false) + '|' + negativeBars('grouped', true)
+}
+
 export function c_stacked_half_grown(): string {
   return halfGrown('stacked', false, 100.0) + '|' + halfGrown('stacked', true, 100.0) + '|' + halfGrown('stacked', true, -60.0)
+}
+
+/** The values of two bars beside each other, one of them a gap in the second row: number, place and side. */
+function barValues(kind: string, horizontal: boolean, reversed: boolean, scale: 'linear' | 'log'): string {
+  const series: Series[] = [
+    { kind: kind, label: 'a', values: [10.0, 200.0], color: '#111', width: 1.0, radius: 1.0, showValues: true },
+    { kind: kind, label: 'b', values: [1000.0, NaN], color: '#222', width: 1.0, radius: 1.0, showValues: true },
+  ]
+  const spec: ChartSpec = { width: 400.0, height: 300.0, series: series, categories: ['p', 'q'], theme: defaultTheme, showXAxis: false, showYAxis: false, showGrid: false, horizontal: horizontal, yInverse: reversed, yScale: scale }
+  return renderChart(spec, (t: string, s: Double): Double => 10.0).filter((c) => c.kind === 'text').map((c) => {
+    const at = c.at ?? { x: 0.0, y: 0.0 }
+    return (c.text ?? '') + '@' + r3(at.x) + '/' + r3(at.y)
+  }).join(' ')
+}
+
+export function c_bar_values(): string {
+  return barValues('grouped', true, false, 'linear') + '|' + barValues('grouped', true, true, 'linear') + '|' + barValues('grouped', false, true, 'log') + '|' + barValues('stacked', false, false, 'log')
 }
 
 export function c_grouped_half_grown(): string {

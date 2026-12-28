@@ -1,6 +1,6 @@
 // Plot-area layout and per-mark geometry.
 
-import { barThickness, isFiniteNumber, makeTicks, xPx, yPx } from './scale'
+import { barThickness, isFiniteNumber, makeTicks, xPx, yPx, zeroLine } from './scale'
 import { logViewTicks, timeTicks } from './scale-extra'
 import type { Formatter } from './format'
 import type { Domain, MeasureText, Pt, Rect, Tick, Double } from './types'
@@ -558,9 +558,9 @@ export function layoutBars(
   const ratio = gapRatio < 0.0 ? 0.0 : gapRatio > 0.9 ? 0.9 : gapRatio
   const band = plot.w / n
   const bw = barThickness(band * (1.0 - ratio), 1.0, 0.0, barWidth)
-  // Bars are measured from the axis zero line when the domain straddles zero,
-  // so a negative value draws downward from it rather than up from the floor.
-  const zero = yDomain.min < 0.0 && yDomain.max > 0.0 ? 0.0 : yDomain.min
+  // Bars are measured from the axis' zero line, so a negative value draws
+  // downward from it rather than up from the floor.
+  const zero = zeroLine(yDomain)
   const zeroY = yPx(yDomain, plot, zero)
   for (let i = 0; i < n; i++) {
     const raw = values[i]!
@@ -694,7 +694,7 @@ export function layoutBarsH(
   const ratio = gapRatio < 0.0 ? 0.0 : gapRatio > 0.9 ? 0.9 : gapRatio
   const band = plot.h / n
   const bh = barThickness(band * (1.0 - ratio), 1.0, 0.0, barWidth)
-  const zero = vDomain.min < 0.0 && vDomain.max > 0.0 ? 0.0 : vDomain.min
+  const zero = zeroLine(vDomain)
   const zeroX = xPx(vDomain, plot, zero)
   for (let i = 0; i < n; i++) {
     const raw = values[i]!

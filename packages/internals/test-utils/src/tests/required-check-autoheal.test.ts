@@ -166,9 +166,34 @@ describe('required-check-autoheal — decision', () => {
 
   it('does not treat any other failed job as an aggregator', async () => {
     const c = await run({
-      jobs: [unstarted(2, 'iOS shard b'), failed(3, 'Android — gradlew assembleDebug')],
+      jobs: [unstarted(2, 'iOS shard b'), failed(3, 'Android shard a')],
       annotations: { 2: [NOT_ACQUIRED] },
     })
+    expect(c.rerun).toBe(0)
+  })
+
+  // The required Android check is the same kind of aggregator, over two Linux
+  // emulator shards.
+  const ANDROID_AGG = 'Android — gradlew assembleDebug'
+  it('heals a not-acquired Android shard whose aggregator failed because of it', async () => {
+    const c = await run({
+      jobs: [ok(1, 'Android shard a'), unstarted(2, 'Android shard b'), failed(3, ANDROID_AGG)],
+      annotations: { 2: [NOT_ACQUIRED] },
+    })
+    expect(c.rerun).toBe(1)
+    expect(c.comments[0]).toContain('`Android shard b`')
+  })
+
+  it('does not heal the Android aggregator when a shard genuinely failed', async () => {
+    const c = await run({
+      jobs: [failed(1, 'Android shard a'), unstarted(2, 'Android shard b'), failed(3, ANDROID_AGG)],
+      annotations: { 2: [NOT_ACQUIRED] },
+    })
+    expect(c.rerun).toBe(0)
+  })
+
+  it('does not heal an Android aggregator failure with no unstarted job behind it', async () => {
+    const c = await run({ jobs: [ok(1, 'Android shard a'), failed(3, ANDROID_AGG)] })
     expect(c.rerun).toBe(0)
   })
 
