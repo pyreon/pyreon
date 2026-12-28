@@ -248,7 +248,7 @@ describe('Overlay component — active modal render (mount)', () => {
       closeOn: 'manual',
       type: 'dropdown',
       offsetY: 32,
-      trigger: (p: { ref?: unknown; showContent?: () => void; hideContent?: () => void }) => {
+      trigger: (p: { ref?: unknown; showContent: () => void; hideContent: () => void }) => {
         calls.show = p.showContent
         calls.hide = p.hideContent
 
@@ -313,5 +313,32 @@ describe('Overlay component — active modal render (mount)', () => {
     unmount()
     root.remove()
     layer.remove()
+  })
+
+  it('keeps Tab in an open dialog, and leads it back from a menu that was opened there', () => {
+    const open = { isOpen: true, openOn: 'manual', closeOn: 'manual' }
+    const menu: Record<string, unknown> = {
+      ...open,
+      type: 'dropdown',
+      trigger: (p: { ref?: unknown }) => h('button', { ref: p.ref, id: 'menu' }, 'Menu'),
+      children: (p: { ref?: unknown }) => h('div', { ref: p.ref }, h('button', { id: 'copy' }, 'Copy')),
+    }
+    const { cleanup } = mountOverlay({
+      ...open,
+      type: 'modal',
+      trigger: (p: { ref?: unknown }) => h('button', { ref: p.ref }, 'open'),
+      children: (p: { ref?: unknown }) =>
+        h('div', { ref: p.ref }, h(Overlay, menu), h('button', { id: 'save' }, 'Save')),
+    })
+    const tabFrom = (id: string) => {
+      document.getElementById(id)!.focus()
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }))
+
+      return document.activeElement!.id
+    }
+
+    expect(tabFrom('save')).toBe('menu')
+    expect(tabFrom('copy')).toBe('save')
+    cleanup()
   })
 })
