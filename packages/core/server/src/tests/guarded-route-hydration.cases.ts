@@ -140,6 +140,23 @@ export function guardedHydrationSuite(entry: string, start: Start): void {
         expect(ran).not.toContain('loaded-loader')
       })
 
+      it('middleware runs again in the browser, before the page, and its data is what that run wrote (#5350)', async () => {
+        const r = land('/account/orders', mode)
+        await wait(30)
+        r.off()
+        expect(r.mismatches).toEqual([])
+        expectServerNodes(r.input)
+        // The loader does not run again: its name came with the page.
+        expect(host.querySelector('#account b')!.textContent).toBe('Ada')
+        expect(ran.filter((e) => !/:(effect|mount)$/.test(e))).toEqual([
+          'account-middleware',
+          'account-guard',
+          'account:setup',
+          'orders:setup',
+          'orders-data {"ranOn":"browser"}',
+        ])
+      })
+
       for (const [what, blob] of [
         ['no data at all', null],
         ['no entry for the loader', {}],

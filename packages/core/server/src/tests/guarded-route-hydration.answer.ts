@@ -24,6 +24,7 @@ export const PATHS = [
   '/validate-fails',
   '/nested/inner',
   '/loaded',
+  '/account/orders',
   '/lazy',
   '/open',
 ]
