@@ -5,7 +5,7 @@
  */
 
 import { _rp, type ClassValue, cx, type VNode, type VNodeChild } from '@pyreon/core'
-import { renderChild } from '@pyreon/ui-core/internal'
+import { renderChild, withProps } from '@pyreon/ui-core/internal'
 import { PKG_NAME } from '../constants'
 import type { PyreonComponent } from '../types'
 import { hasGetterProps } from '../utils'
@@ -38,6 +38,7 @@ const Component: PyreonComponent<Props> = ((props: Props) => {
   }
   const live = hasGetterProps(props, ['className', 'style'])
   const given = {
+    attach: withProps,
     each: true,
     // An element follows a value that changes, and keeps its state.
     element: live ? { className: _rp(className), style: _rp(() => props.style) } : values(),

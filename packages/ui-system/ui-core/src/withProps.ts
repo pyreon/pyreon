@@ -7,6 +7,9 @@
  * An element has three forms. `h()` makes a VNode. The compiler makes an item that builds its element when it is
  * mounted, and on the server HTML. A VNode gets new props, the element of an item gets them at its mount, and the
  * HTML gets them in its first tag.
+ *
+ * There are two ways to do it, so that an app pays for what it uses: `withProps` for any props, `withAttributes` for a
+ * ref and attributes. They share the rule and `attach`, which knows the three forms.
  */
 import type { ClassValue, NativeItem, VNode, VNodeChild } from '@pyreon/core'
 import { _rp, _wrapSpread, cx, h, makeReactiveProps, mergeProps, normalizeStyleValue, onMount, toKebabCase } from '@pyreon/core'
@@ -18,6 +21,12 @@ import { _declareRootDecoration, _isHydrationActive } from '@pyreon/runtime-dom/
 type Props = Record<string, unknown>
 /** The HTML of one element on the server (`_ssr` of `@pyreon/runtime-server`), known by its method. */
 type ServerElement = { withRootAttrs?: (added: Props, ownStay: true) => VNodeChild }
+
+/** How props get to a VNode, and to the element of an item: `bind` runs at the setup and returns what to do at the mount. */
+interface Way {
+  merge: (own: Props, added: Props) => Props
+  bind: (item: NativeItem, added: Props, served: boolean) => () => () => void
+}
 
 const HANDLER = /^on[A-Z]/
 const CLASS = /^class(Name)?$/
@@ -54,29 +63,46 @@ const mergeStyle = (added: unknown, own: unknown): unknown =>
     ? [styleText(added), styleText(own)].filter(Boolean).join('; ')
     : { ...(added as object), ...(own as object) }
 
+const put = (props: Props, key: string, value: unknown): void => {
+  // A new property, because the one there may be a getter.
+  Object.defineProperty(props, key, { value, writable: true, enumerable: true, configurable: true })
+}
+
 /** `own` with what `added` brings. Nothing that can change is read here: a read would subscribe the parent. */
-const merge = (own: Props, added: Props): Props => {
+const mergeAttributes = (own: Props, added: Props): Props => {
   const props = mergeProps<Props>(added, own)
   // It belongs to the VNode, and the content has one of its own.
   if (!('key' in own)) delete props.key
+  if ('ref' in own && 'ref' in added) put(props, 'ref', both('ref', own, added))
+
+  return props
+}
+
+const mergeAll = (own: Props, added: Props): Props => {
+  const props = mergeAttributes(own, added)
   for (const key in added) {
     const isClass = CLASS.test(key)
     // A class has two names.
-    const ownKey = isClass && !(key in own) ? (key === 'class' ? 'className' : 'class') : key
-    if (!(ownKey in own)) continue
-    const value = isClass
-      ? _rp(() => cx([now(own[ownKey]), now(added[key])] as ClassValue[]))
-      : key === 'style'
-        ? _rp(() => mergeStyle(now(added.style), now(own.style)))
-        : key === 'ref' || HANDLER.test(key)
-          ? both(key, own, added)
-          : undefined
-    if (!value) continue
-    delete props[key]
-    Object.defineProperty(props, ownKey, { value, writable: true, enumerable: true, configurable: true })
+    const ownKey = isClass ? ['class', 'className'].find((name) => name in own) : key
+    if (!ownKey || !(ownKey in own)) continue
+    if (isClass) {
+      delete props[key]
+      put(props, ownKey, _rp(() => cx([now(own[ownKey]), now(added[key])] as ClassValue[])))
+    } else if (key === 'style') put(props, key, _rp(() => mergeStyle(now(added.style), now(own.style))))
+    else if (HANDLER.test(key)) put(props, key, both(key, own, added))
   }
 
-  return _wrapSpread(props)!
+  return props
+}
+
+/** Whether the element has set this attribute itself. After hydration ours is there too: the server wrote it. */
+const isOwn = (el: Element, name: string, value: unknown, served: boolean): boolean => {
+  const present = el.getAttribute(name)
+  if (present === null || !served) return present !== null
+  // Read only here: the value of a ref or of another function is not for calling.
+  const ours = now(value)
+
+  return present !== (ours === true && !name.startsWith('aria-') ? '' : `${ours}`)
 }
 
 /**
@@ -85,7 +111,7 @@ const merge = (own: Props, added: Props): Props => {
  */
 const dress = (el: HTMLElement, added: Props, served: boolean): (() => void) => {
   const { classList, style } = el
-  const probe = document.createElement('i')
+  const probe = el.ownerDocument.createElement('i')
   const wanted = probe.style
   let classes: string[] = []
   let styles: [name: string, value: string][] = []
@@ -117,47 +143,63 @@ const dress = (el: HTMLElement, added: Props, served: boolean): (() => void) => 
   })
 }
 
-/** Shows a compiled item with more props on its element. */
-const DressedItem = (props: { item: NativeItem; added: Props }): VNodeChild => {
-  const { added } = props
+const bindAll: Way['bind'] = (item, added, served) => {
   const dressed = 'class' in added || 'className' in added || 'style' in added
-  // An item knows the element that it made last, and it may be shown in two places. A copy knows the one of this place.
-  const item = Object.create(props.item) as NativeItem
-  const served = _isHydrationActive()
   // The server put the class and the style into the tag, which the template does not know.
   if (dressed) _declareRootDecoration(item)
-  onMount(() => {
-    const el = item.el
+
+  return () => {
+    const el = item.el as HTMLElement
     const attributes = { ..._wrapSpread(added) }
     for (const key in attributes) {
-      const present = el.getAttribute(key)
       if (CLASS.test(key) || key === 'style') delete attributes[key]
       else if (HANDLER.test(key)) {
         const name = key.slice(2).toLowerCase()
         const own = (el as unknown as Props)[delegatedPropName(name === 'doubleclick' ? 'dblclick' : name)]
         attributes[key] = both(key, { [key]: own }, added)
-      } else if (present !== null) {
-        const value = now(added[key])
-        // The element's own, unless the server wrote ours.
-        if (!served || present !== (value === true && !key.startsWith('aria-') ? '' : `${value}`)) delete attributes[key]
-      }
+      } else if (isOwn(el, key, added[key], served)) delete attributes[key]
     }
     const ends = [_applyProps(el, makeReactiveProps(attributes)), dressed && dress(el, added, served)]
 
     return () => {
       for (const end of ends) if (end) end()
     }
-  })
+  }
+}
+
+/** For a ref and for attributes whose value is a text, an ARIA state or nothing. */
+const bindAttributes: Way['bind'] = (item, added, served) => () => {
+  const { ref, ...attributes } = added
+  const { el } = item
+  const setRef = both('ref', {}, { ref })
+  setRef(el)
+  const ends = Object.entries(attributes)
+    .filter(([name, value]) => !isOwn(el, name, value, served))
+    .map(([name, value]) =>
+      renderEffect(() => {
+        const text = now(value)
+        if (text == null) el.removeAttribute(name)
+        else el.setAttribute(name, `${text}`)
+      }),
+    )
+
+  return () => {
+    setRef(null)
+    for (const end of ends) end()
+  }
+}
+
+/** Shows a compiled item with more props on its element. */
+const BoundItem = (props: { item: NativeItem; added: Props; bind: Way['bind'] }): VNodeChild => {
+  // An item knows the element that it made last, and it may be shown in two places. A copy knows the one of this place.
+  const item = Object.create(props.item) as NativeItem
+  onMount(props.bind(item, props.added, _isHydrationActive()))
 
   return item as unknown as VNodeChild
 }
 
-/**
- * `content` with `added` on it. A list, a fragment, text and data have no one element that could take the props, so they
- * are returned as they are.
- */
-export const withProps = (content: unknown, added: Props): VNodeChild => {
-  if (_isNativeItem(content)) return h(DressedItem, { item: content, added })
+const attach = (content: unknown, added: Props, { merge, bind }: Way): VNodeChild => {
+  if (_isNativeItem(content)) return h(BoundItem, { item: content, added, bind })
   if (!_isVNode(content)) {
     const { withRootAttrs } = content as ServerElement
 
@@ -166,9 +208,19 @@ export const withProps = (content: unknown, added: Props): VNodeChild => {
   const { type, children, key } = content as VNode
   if (typeof type === 'symbol') return content
   const own = content.props as Props
-  if (type === DressedItem) return h(DressedItem, { item: own.item as NativeItem, added: merge(own.added as Props, added) })
-  const props = merge(own, added)
+  if (type === BoundItem) return _createVNode(type, { ...own, added: merge(own.added as Props, added) }, children, key)
+  const props = _wrapSpread(merge(own, added))!
   if (children.length > 0 && !('children' in own)) delete props.children
 
   return _createVNode(type, props, children, key)
 }
+
+/**
+ * `content` with `added` on it. A list, a fragment, text and data have no one element that could take the props, so they
+ * are returned as they are.
+ */
+export const withProps = (content: unknown, added: Props): VNodeChild => attach(content, added, { merge: mergeAll, bind: bindAll })
+
+/** The same for a ref and attributes only, for a parent that adds no class, style or handler. */
+export const withAttributes = (content: unknown, added: Props): VNodeChild =>
+  attach(content, added, { merge: mergeAttributes, bind: bindAttributes })

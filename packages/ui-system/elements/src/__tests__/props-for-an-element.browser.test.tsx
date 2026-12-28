@@ -18,6 +18,7 @@ const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => r
 const item = (html: string) => _tpl(html, () => null, 1) as unknown as VNodeChild
 
 const undo: (() => void)[] = []
+
 afterEach(() => {
   for (const step of undo.splice(0)) step()
 })

@@ -31,6 +31,7 @@ const show = (content: unknown, attachProps: Attached | undefined, attach: typeo
       const { key: _key, ...rest } = attachProps
       return h(_appComponent(content as ComponentFn), rest as Props)
     }
+
     return h(_appComponent(content as ComponentFn), (attachProps ?? {}) as Props)
   }
 
@@ -54,6 +55,8 @@ const isBare = (value: unknown): value is (props?: Attached) => unknown =>
 
 /** What a parent gives to its children. */
 export interface Given {
+  /** How: `withProps`, or `withAttributes` if a ref and attributes are all. An app carries only what is named here. */
+  attach: typeof withProps
   /** For a component or a function. */
   component: Attached | undefined
   /** For an element. */
@@ -81,10 +84,10 @@ export const renderChild = (content: unknown, given: Given): VNodeChild => {
   if (_isVNode(content)) {
     if (content.type === Fragment && given.each) return h(Fragment, null, ...each(content.children))
 
-    return render(content, typeof content.type === 'function' ? given.component : given.element)
+    return show(content, typeof content.type === 'function' ? given.component : given.element, given.attach)
   }
 
-  return render(content as VNodeChild, typeof content === 'function' ? given.component : given.element)
+  return show(content, typeof content === 'function' ? given.component : given.element, given.attach)
 }
 
 export default render

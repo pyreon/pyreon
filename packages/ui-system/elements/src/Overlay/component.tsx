@@ -24,8 +24,7 @@ import {
   splitProps,
 } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
-import { render } from '@pyreon/ui-core'
-import { renderChild } from '@pyreon/ui-core/internal'
+import { renderChild, renderPlain, withAttributes } from '@pyreon/ui-core/internal'
 import { PKG_NAME } from '../constants'
 import type { Content, PyreonComponent } from '../types'
 import { hasGetterProps } from '../utils'
@@ -82,46 +81,13 @@ export type Props = {
   contentRefName?: string
 } & UseOverlayProps
 
-const Component: PyreonComponent<Props> = (props) => {
-  const [own, overlayProps] = splitProps(props, [
-    'children',
-    'trigger',
-    'DOMLocation',
-    'triggerRefName',
-    'contentRefName',
-  ])
-
-  const triggerRefName = own.triggerRefName ?? 'ref'
-  const contentRefName = own.contentRefName ?? 'ref'
-
-  const {
-    active,
-    triggerRef,
-    contentRef,
-    showContent,
-    hideContent,
-    align,
-    alignX,
-    alignY,
-    // The hook attaches its listeners by itself.
-    setupListeners: _setupListeners,
-    Provider,
-    ...ctx
-  } = useOverlay(overlayProps)
-
-  // LAZY config reads — `overlayProps` is a splitProps rest, so a compiler
-  // getter-shaped prop (`type={sig()}` → `_rp()` → getter) survives onto it;
-  // a destructure (`const { type } = overlayProps`) would fire the getter
-  // once and freeze it. The CONTENT render calls these per open/close cycle
-  // (its accessor re-runs), so they stay live there. The TRIGGER render runs
-  // once at mount: it gets live ARIA props, but whether it gets showContent /
-  // hideContent is decided there. They cannot always be passed: a trigger that
-  // spreads its props on an element would have them called as accessors.
+/** What the trigger and the content say to a screen reader about each other. */
+const useRoles = (
+  overlayProps: Partial<UseOverlayProps>,
+  active: () => boolean,
+  contentRef: (node: HTMLElement | null) => void,
+) => {
   const readType = () => overlayProps.type
-  const passHandlers = () =>
-    overlayProps.openOn === 'manual' ||
-    overlayProps.closeOn === 'manual' ||
-    overlayProps.closeOn === 'clickOutsideContent'
 
   const ariaHasPopup = () => {
     // Mirror useOverlay's documented default (`props.type ?? 'dropdown'`) so
@@ -172,6 +138,65 @@ const Component: PyreonComponent<Props> = (props) => {
     'aria-haspopup': byType(ariaHasPopup),
     'aria-describedby': readType() === 'tooltip' ? _reactiveProp(describedBy) : byType(describedBy),
   }
+
+  const contentAttributes = () => ({
+    // Structural (drive the DOM shape) so they may re-run the accessor if a
+    // getter-shaped `type` flips — acceptable, that is a genuine structure
+    // change (dialog↔tooltip↔menu).
+    role: readType() === 'modal' ? 'dialog' : readType() === 'tooltip' ? 'tooltip' : undefined,
+    id: readType() === 'tooltip' ? tooltipId.peek() : undefined,
+    // ARIA STATE attr — the literal STRING, never a boolean (a boolean `true`
+    // renders presence-only `aria-modal=""`, which assistive tech does NOT read
+    // as "true"; see anti-patterns "Boolean ARIA-STATE attributes"). The runtime
+    // now special-cases boolean aria, but passing the string is the defensive
+    // contract and matches SSR serialization.
+    'aria-modal': readType() === 'modal' ? 'true' : undefined,
+  })
+
+  return { triggerAttributes, contentAttributes, contentIsHere }
+}
+
+const Component: PyreonComponent<Props> = (props) => {
+  const [own, overlayProps] = splitProps(props, [
+    'children',
+    'trigger',
+    'DOMLocation',
+    'triggerRefName',
+    'contentRefName',
+  ])
+
+  const triggerRefName = own.triggerRefName ?? 'ref'
+  const contentRefName = own.contentRefName ?? 'ref'
+
+  const {
+    active,
+    triggerRef,
+    contentRef,
+    showContent,
+    hideContent,
+    align,
+    alignX,
+    alignY,
+    // The hook attaches its listeners by itself.
+    setupListeners: _setupListeners,
+    Provider,
+    ...ctx
+  } = useOverlay(overlayProps)
+
+  // LAZY config reads — `overlayProps` is a splitProps rest, so a compiler
+  // getter-shaped prop (`type={sig()}` → `_rp()` → getter) survives onto it;
+  // a destructure (`const { type } = overlayProps`) would fire the getter
+  // once and freeze it. The CONTENT render calls these per open/close cycle
+  // (its accessor re-runs), so they stay live there. The TRIGGER render runs
+  // once at mount: it gets live ARIA props, but whether it gets showContent /
+  // hideContent is decided there. They cannot always be passed: a trigger that
+  // spreads its props on an element would have them called as accessors.
+  const passHandlers = () =>
+    overlayProps.openOn === 'manual' ||
+    overlayProps.closeOn === 'manual' ||
+    overlayProps.closeOn === 'clickOutsideContent'
+
+  const { triggerAttributes, contentAttributes, contentIsHere } = useRoles(overlayProps, active, contentRef)
   const triggerProps = {
     [triggerRefName]: triggerRef,
     active: _reactiveProp(() => active()),
@@ -180,24 +205,12 @@ const Component: PyreonComponent<Props> = (props) => {
   }
 
   const renderContent = () => {
-    // Inside the accessor these re-read `overlayProps` per
-    // open/close cycle — live for getter-shaped config props.
-    // Structural (drive the DOM shape) so they may re-run the
-    // accessor if a getter-shaped `type` flips — acceptable, that
-    // is a genuine structure change (dialog↔tooltip↔menu).
-    const attributes = {
-      role: readType() === 'modal' ? 'dialog' : readType() === 'tooltip' ? 'tooltip' : undefined,
-      id: readType() === 'tooltip' ? tooltipId.peek() : undefined,
-      // ARIA STATE attr — the literal STRING, never a boolean
-      // (a boolean `true` renders presence-only `aria-modal=""`,
-      // which assistive tech does NOT read as "true"; see
-      // anti-patterns "Boolean ARIA-STATE attributes"). The runtime
-      // now special-cases boolean aria, but passing the string is
-      // the defensive contract and matches SSR serialization.
-      'aria-modal': readType() === 'modal' ? 'true' : undefined,
-    }
+    // Inside the accessor this re-reads `overlayProps` per open/close cycle:
+    // live for getter-shaped config props.
+    const attributes = contentAttributes()
 
     return renderChild(own.children, {
+      attach: withAttributes,
       component: {
         [contentRefName]: contentIsHere,
         ...attributes,
@@ -253,8 +266,12 @@ const Component: PyreonComponent<Props> = (props) => {
         // An element takes the ref and the attributes; the other props are for
         // a component or a function.
         typeof own.trigger === 'function'
-          ? render(own.trigger as Content, triggerProps)
-          : renderChild(own.trigger, { component: triggerProps, element: { ref: triggerRef, ...triggerAttributes } })
+          ? renderPlain(own.trigger, triggerProps)
+          : renderChild(own.trigger, {
+              attach: withAttributes,
+              component: triggerProps,
+              element: { ref: triggerRef, ...triggerAttributes },
+            })
       }
 
       {() =>

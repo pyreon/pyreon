@@ -43,8 +43,10 @@ export const resolveSlot = (value: unknown): VNodeChildAtom | VNodeChildAtom[] =
     if (isPyreonComponent(value)) {
       return h(_appComponent(value as ComponentFn), null) as VNodeChildAtom
     }
+
     return (value as () => VNodeChildAtom | VNodeChildAtom[])()
   }
+
   return renderPlain(value) as VNodeChildAtom | VNodeChildAtom[]
 }
 

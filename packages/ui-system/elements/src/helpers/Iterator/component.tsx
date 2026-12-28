@@ -100,10 +100,12 @@ const HTML_FIELD = /^(?:innerhtml|dangerouslysetinnerhtml|srcdoc)$/i
 let told: Set<string> | undefined
 
 const warnOnce = (message: string) => {
-  told ??= new Set()
-  // oxlint-disable-next-line no-console
-  if (!told.has(message)) console.warn(message)
-  told.add(message)
+  if (process.env.NODE_ENV !== 'production' && !told?.has(message)) {
+    told ??= new Set()
+    told.add(message)
+    // oxlint-disable-next-line no-console
+    console.warn(message)
+  }
 }
 
 /** What an item gives to `component`: to a component all its fields, to an element only text and attributes. */

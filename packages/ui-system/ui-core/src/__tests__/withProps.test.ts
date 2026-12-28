@@ -1,7 +1,8 @@
 /**
  * `render(content, props)` for content that is an element already (#5452): the rule of `withProps`, for a VNode, for
- * a compiled item (`_tpl`) and for compiled HTML (`_ssr`). What apps write is tested in `@pyreon/elements`
- * (`props-for-an-element.test.ts`), through the compiler.
+ * a compiled item (`_tpl`) and for compiled HTML (`_ssr`). `withAttributes` has the same rule for a ref and attributes,
+ * so those tests run for both. What apps write is tested in `@pyreon/elements` (`props-for-an-element.test.ts`),
+ * through the compiler.
  */
 import { _rp, Fragment, h } from '@pyreon/core'
 import type { Props, VNode, VNodeChild } from '@pyreon/core'
@@ -10,11 +11,12 @@ import { _tpl, hydrateRoot, mount } from '@pyreon/runtime-dom'
 import { _ssr, renderToString } from '@pyreon/runtime-server'
 import { afterEach, describe, expect, it } from 'vitest'
 import { render } from '../index'
-import { renderChild } from '../internal'
+import { renderChild, renderPlain, withAttributes, withProps } from '../internal'
 
 type Given = Record<string, unknown>
 
 const stops: (() => void)[] = []
+
 afterEach(() => {
   for (const stop of stops.splice(0)) stop()
   document.body.innerHTML = ''
@@ -28,6 +30,7 @@ const show = (content: VNodeChild): HTMLElement => {
 }
 
 const vnode = (props: Given = {}, ...children: VNodeChild[]) => h('b', props as Props, ...children)
+
 /** What the compiler writes for `<b …>x</b>` as a value: the HTML, a function that binds what is live, and `1`. */
 const item = (attributes = '', bind: (el: HTMLElement) => (() => void) | null = () => null) =>
   _tpl(`<b${attributes}>x</b>`, bind as never, 1) as unknown as VNodeChild
@@ -35,28 +38,38 @@ const item = (attributes = '', bind: (el: HTMLElement) => (() => void) | null = 
 const first = (content: unknown, props: Given) => show(render(content as VNodeChild, props)).querySelector('b')!
 const settled = () => new Promise((resolve) => setTimeout(resolve, 0))
 
-describe('attributes', () => {
+describe.each([
+  ['withProps', withProps],
+  ['withAttributes', withAttributes],
+])('attributes and refs, %s', (_name, add) => {
+  const el = (content: unknown, props: Given) => show(add(content, props)).querySelector('b')!
+
   it('adds what is missing, and leaves what is there', () => {
-    const props = { title: 'added', id: 'added', 'aria-expanded': 'false', hidden: undefined }
-    for (const el of [first(vnode({ id: 'own' }), props), first(item(' id="own"'), props)]) {
-      expect(el.title).toBe('added')
-      expect(el.id).toBe('own')
-      expect(el.getAttribute('aria-expanded')).toBe('false')
-      expect(el.hasAttribute('hidden')).toBe(false)
+    const props = { title: 'added', id: 'added', 'aria-expanded': 'false', role: undefined }
+    for (const one of [el(vnode({ id: 'own' }), props), el(item(' id="own"'), props)]) {
+      expect(one.title).toBe('added')
+      expect(one.id).toBe('own')
+      expect(one.getAttribute('aria-expanded')).toBe('false')
+      expect(one.hasAttribute('role')).toBe(false)
     }
   })
 
   it('a prop that is undefined counts as not set', () => {
-    expect((render(vnode({ title: undefined }), { title: 'added' }) as VNode).props.title).toBe('added')
-    expect((render(vnode({ title: 'own' }), { title: undefined }) as VNode).props.title).toBe('own')
+    expect((add(vnode({ title: undefined }), { title: 'added' }) as VNode).props.title).toBe('added')
+    expect((add(vnode({ title: 'own' }), { title: undefined }) as VNode).props.title).toBe('own')
   })
 
-  it.each(['VNode', 'item'])('a live one stays live, %s', (form) => {
-    const open = signal('no')
-    const el = first(form === 'item' ? item() : vnode(), { 'data-open': _rp(() => open()) })
-    expect(el.dataset.open).toBe('no')
+  it.each(['VNode', 'item'])('a live one stays live, comes and goes, %s', (form) => {
+    const open = signal<string | boolean | undefined>('no')
+    const props = { 'data-open': _rp(() => open()), 'aria-pressed': _rp(() => open()) }
+    const one = el(form === 'item' ? item() : vnode(), props)
+    expect(one.dataset.open).toBe('no')
     open.set('yes')
-    expect(el.dataset.open).toBe('yes')
+    expect(one.dataset.open).toBe('yes')
+    open.set(false)
+    expect(one.getAttribute('aria-pressed')).toBe('false')
+    open.set(undefined)
+    expect([one.hasAttribute('data-open'), one.hasAttribute('aria-pressed')]).toEqual([false, false])
   })
 
   it('no live value is read before the element is made', () => {
@@ -67,25 +80,105 @@ describe('attributes', () => {
       return 'a'
     }
     const added = Object.defineProperty({ id: _rp(read) } as Given, 'title', { get: read, enumerable: true })
-    render(vnode({ class: _rp(read) }), added)
-    render(item(), added)
+    add(vnode({ class: _rp(read) }), added)
+    add(item(), added)
     expect(reads).toBe(0)
   })
 
+  it('a getter of the content stays live beside a live one of the parent', () => {
+    const own = signal('one')
+    const props = Object.defineProperty({}, 'title', { get: () => own(), enumerable: true, configurable: true })
+    const Box = (given: Props) => h('b', { title: () => given.title, id: () => given.id } as Props)
+    const one = el(h(Box, props), { id: _rp(() => `${own()}!`) })
+    own.set('two')
+    expect([one.title, one.id]).toEqual(['two', 'two!'])
+  })
+
   it('leaves the content as it was, for a second use', () => {
-    const own = vnode({ class: 'own' }, 'x')
-    render(own, { class: 'added', id: 'a' })
-    expect(own.props).toEqual({ class: 'own' })
+    const own = vnode({ title: 'own' }, 'x')
+    add(own, { title: 'added', id: 'a' })
+    expect(own.props).toEqual({ title: 'own' })
     expect(own.children).toEqual(['x'])
   })
 
   it('a key of the parent is not for the content, and the content keeps its own', () => {
-    const plain = render(vnode(), { key: 1, id: 'a' }) as VNode
+    const plain = add(vnode(), { key: 1, id: 'a' }) as VNode
     expect('key' in plain.props).toBe(false)
-    expect((render(h('b', { key: 'own' }), { key: 1, id: 'a' }) as VNode).key).toBe('own')
+    expect((add(h('b', { key: 'own' }), { key: 1, id: 'a' }) as VNode).key).toBe('own')
   })
 
-  it('children of the parent do not replace the ones of the content', () => {
+  it('both refs get the element and let go of it, whatever their form', () => {
+    for (const make of [(ref: unknown) => vnode({ ref }), (ref: unknown) => withProps(item(), { ref })]) {
+      for (const form of ['function', 'object'] as const) {
+        const seen: unknown[] = []
+        const own = { current: null as unknown }
+        const root = document.body.appendChild(document.createElement('div'))
+        const added = form === 'object' ? { current: null as unknown } : (one: unknown) => seen.push(one)
+        const stop = mount(add(make(own), { ref: added }), root)
+        const one = root.querySelector('b')
+        expect(own.current).toBe(one)
+        expect(typeof added === 'function' ? seen : [added.current]).toEqual([one])
+        stop()
+        expect(own.current).toBeNull()
+        expect(typeof added === 'function' ? seen.at(-1) : added.current).toBeNull()
+      }
+    }
+  })
+
+  it('a ref that one of them does not have', () => {
+    const makes = [
+      (ref: unknown) => el(item(), { ref }),
+      (ref: unknown) => el(vnode({ ref: undefined }), { ref }),
+      (ref: unknown) => el(vnode({ ref }), { ref: null }),
+      (ref: unknown) => el(vnode({ ref }), { id: 'a' }),
+    ]
+    for (const make of makes) {
+      const ref = { current: null as unknown }
+      const one = make(ref)
+      expect(ref.current).toBe(one)
+    }
+    expect(el(item(), { ref: null, id: 'a' }).id).toBe('a')
+  })
+
+  it('an element that left the page is not followed any more', () => {
+    const added = signal('one')
+    const root = document.body.appendChild(document.createElement('div'))
+    const stop = mount(add(item(), { title: _rp(() => added()) }), root)
+    const one = root.querySelector('b')!
+    stop()
+    added.set('two')
+    expect(one.title).toBe('one')
+  })
+
+  it('one item in two places: each element gets the attributes of its place', () => {
+    const shared = item()
+    const root = show(h(Fragment, null, add(shared, { title: 'near' }), add(shared, { title: 'far' }), shared))
+    expect([...root.querySelectorAll('b')].map((one) => one.title)).toEqual(['near', 'far', ''])
+  })
+
+  it('returns what has no one element as it is', () => {
+    for (const content of [h(Fragment, null, vnode()), [vnode()], 'text', 1, { data: 1 }]) {
+      expect(add(content, { title: 'added' })).toBe(content)
+    }
+  })
+
+  it('after hydration what the server wrote for the parent changes, and what the element sets itself stays', async () => {
+    const open = signal(false)
+    const added = { 'aria-expanded': _rp(() => open()), 'data-open': _rp(() => `${open()}`), title: _rp(() => `${open()}`) }
+    const root = document.body.appendChild(document.createElement('div'))
+    root.innerHTML = await renderToString(add(_ssr(['<b title="own">x</b>'] as never), added) as never)
+    const one = root.querySelector('b')!
+    stops.push(hydrateRoot(root, add(item(' title="own"'), added)))
+    const look = () => [one.getAttribute('aria-expanded'), one.dataset.open, one.title]
+    expect(look()).toEqual(['false', 'false', 'own'])
+    open.set(true)
+    expect(look()).toEqual(['true', 'true', 'own'])
+    expect(root.querySelector('b')).toBe(one)
+  })
+})
+
+describe('children of the parent', () => {
+  it('do not replace the ones of the content', () => {
     expect(first(vnode({}, 'own'), { children: 'added' }).textContent).toBe('own')
     const Box = (props: Props) => h('b', null, props.children as VNodeChild)
     expect(first(h(Box, null, 'own'), { children: 'added' }).textContent).toBe('own')
@@ -177,31 +270,7 @@ describe('style of an item, the edges', () => {
   })
 })
 
-describe('refs and handlers', () => {
-  it('both refs get the element and let go of it, whatever their form', () => {
-    for (const form of ['function', 'object'] as const) {
-      const seen: unknown[] = []
-      const own = { current: null as unknown }
-      const root = document.body.appendChild(document.createElement('div'))
-      const added = form === 'object' ? { current: null as unknown } : (el: unknown) => seen.push(el)
-      const stop = mount(render(vnode({ ref: own }), { ref: added }), root)
-      const el = root.querySelector('b')
-      expect(own.current).toBe(el)
-      expect(typeof added === 'function' ? seen : [added.current]).toEqual([el])
-      stop()
-      expect(own.current).toBeNull()
-      expect(typeof added === 'function' ? seen.at(-1) : added.current).toBeNull()
-    }
-  })
-
-  it('a ref that one of them does not have', () => {
-    for (const make of [(ref: unknown) => first(item(), { ref }), (ref: unknown) => first(vnode({ ref: undefined }), { ref }), (ref: unknown) => first(vnode({ ref }), { ref: null })]) {
-      const ref = { current: null as unknown }
-      const el = make(ref)
-      expect(ref.current).toBe(el)
-    }
-  })
-
+describe('handlers', () => {
   it('both handlers run, the own one first, and its result counts', () => {
     const calls: string[] = []
     const both = (own: unknown, added: unknown) =>
@@ -308,10 +377,10 @@ describe('an element that the server has dressed', () => {
 })
 
 describe('renderChild', () => {
-  const given = { component: { class: 'component' }, element: { class: 'element' } }
+  const given = { attach: withProps, component: { class: 'component' }, element: { class: 'element' } }
   const each = { ...given, each: true }
   const Named = Object.assign((props: Props) => h('i', { class: props.class } as Props), { displayName: 'Named' })
-  const html = (content: unknown, to: object = each) => show(renderChild(content, to as never)).innerHTML
+  const html = (content: unknown, to: Parameters<typeof renderChild>[1] = each) => show(renderChild(content, to)).innerHTML
 
   it('an element, a component and a function get their own set', () => {
     expect(html(vnode())).toBe('<b class="element"></b>')
@@ -341,4 +410,11 @@ describe('renderChild', () => {
       expect(html(content, given)).toBe('<b></b>text<i class=""></i>')
     }
   })
+})
+
+it('renderPlain gives props to a component and leaves an element alone', () => {
+  const props = { key: 1, title: 'added' }
+  for (const content of [vnode(), item(), 'text', [vnode()]]) expect(renderPlain(content, props)).toBe(content)
+  expect(show(renderPlain((given: Props) => h('u', given), props)).innerHTML).toBe('<u title="added"></u>')
+  expect(renderPlain(false, props)).toBeNull()
 })
