@@ -6,7 +6,8 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { hydrateIslands } from '../client'
 
 const html = document.documentElement
-const counted = window as unknown as { __runs?: number }
+const counted = window as unknown as { __runs?: number | undefined }
+// pyreon-lint-disable-next-line pyreon/prefer-request-context -- this file runs in the browser only
 const theme = signal('light')
 
 const Island = () => {
@@ -71,5 +72,7 @@ describe('an island with a HeadProvider on a static page', () => {
     end = undefined
     expect(sent.map((el) => el.isConnected)).toEqual([true, true, false, false])
     expect([html.lang, html.className, html.dataset.theme]).toEqual(['cs', 'base', undefined])
+    // Nothing of the island is left.
+    expect(html.getAttributeNames().sort()).toEqual(['class', 'data-pyreon-head-attrs', 'data-pyreon-head-class', 'lang'])
   })
 })
