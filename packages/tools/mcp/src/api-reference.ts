@@ -8758,9 +8758,9 @@ function MyNode(props: NodeComponentProps<WorkflowData>) {
   'flow/Controls': {
     signature: '(props?: { showZoomIn?: boolean; showZoomOut?: boolean; showFitView?: boolean; showLock?: boolean; position?: "top-left" | "top-right" | "bottom-left" | "bottom-right" }) => VNodeChild',
     example: `<Flow instance={flow}>
-  <Controls position="bottom-right" showLock />
+  <Controls position={wide() ? 'bottom-right' : 'top-right'} showLock={canEdit()} />
 </Flow>`,
-    notes: 'Zoom / fit-view button cluster plus a live zoom-level readout. Renders absolutely inside the flow viewport at the configured corner (default `"bottom-left"`). `showZoomIn` / `showZoomOut` / `showFitView` default to `true` and dispatch to `instance.zoomIn()` / `zoomOut()` / `fitView()`; `showLock` (default `false`) adds a lock/unlock toggle. Each button is `title`-labelled for accessibility. See also: Flow, Background, MiniMap.',
+    notes: 'Zoom / fit-view button cluster plus a live zoom-level readout. Renders absolutely inside the flow viewport at the configured corner (default `"bottom-left"`). `showZoomIn` / `showZoomOut` / `showFitView` default to `true` and dispatch to `instance.zoomIn()` / `zoomOut()` / `fitView()`; `showLock` (default `false`) adds a lock/unlock toggle. These props follow a signal; the buttons that stay keep their element and their focus. Each button is `title`-labelled for accessibility. Children are shown after the buttons. See also: Flow, Background, MiniMap.',
   },
 
   'flow/MiniMap': {
