@@ -306,7 +306,7 @@ interface RouteRecord<TPath extends string = string> {
 | `meta` | `RouteMeta` | Route metadata (title, auth, scroll, custom fields) |
 | `redirect` | `string \| (to) => string` | Redirect target, evaluated before guards |
 | `beforeEnter` | `NavigationGuard \| NavigationGuard[]` | Guard(s) run before entering this route |
-| `beforeLeave` | `NavigationGuard \| NavigationGuard[]` | Guard(s) run before this record is left ([when](#guard-execution-order)) |
+| `beforeLeave` | `NavigationGuard \| NavigationGuard[]` | Guard(s) run before this record is left ([when](#guard-execution-order)). Web only |
 | `alias` | `string \| string[]` | Alternative path(s) that render the same component and share guards, loaders, and metadata |
 | `children` | `RouteRecord[]` | Nested child routes |
 | `loader` | `RouteLoaderFn` | Data loader function |
@@ -518,7 +518,7 @@ function AnalyticsLayout() {
 
 **How depth tracking works:**
 
-Each `RouterView` captures `router._viewDepth` at setup time and increments it, so sibling and child views get the correct index into the `matched[]` array. When a `RouterView` unmounts, the counter decrements. This means each `RouterView` automatically renders the correct nesting level without any manual configuration.
+A `RouterView` shows the record after the one whose component it is in, on the web, iOS and Android. It does not matter when it mounts or where in that component it is, and two of them in one component show the same record (since 0.62).
 
 ### Route Metadata
 
@@ -1378,7 +1378,7 @@ The blocker is automatically removed when the component unmounts. To remove it e
 
 ### onBeforeRouteLeave
 
-In-component guard called before the user navigates away from the current page. A new query or hash alone does not call it (since 0.62), and in a layout's component it is called for every page inside the layout:
+In-component guard called before the user leaves the route that the component belongs to. Since 0.62 it follows the [same rule as `beforeLeave`](#guard-execution-order): a new query or hash alone does not call it, and in a layout, or a part of one, it is called when the user leaves the layout, not for another page inside it. In a component outside every `<RouterView>` it is called whenever a page is left:
 
 ```ts
 function onBeforeRouteLeave(guard: NavigationGuard): () => void
@@ -1534,7 +1534,7 @@ A **record is left** when the new page does not match it, or matches it with ano
 | `/users/1` to `/users/2` | the page of the user |
 | only a new query or hash | nobody |
 
-A layout that wants a say about every page inside it asks in a global `beforeEach`, or calls `onBeforeRouteLeave` in its component.
+`onBeforeRouteLeave` follows the same rule for the record in whose component it is called. A layout that wants a say about every page inside it asks in a global `beforeEach`. `beforeLeave` runs on the web only.
 
 **A global guard does not see what a route's steps write**, because it runs before them. Load what it needs in a global guard as well:
 

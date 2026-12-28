@@ -17,9 +17,9 @@ export interface ViewScope {
 
 export const ViewScopeContext = createContext<ViewScope | null>(null)
 
-/** The scope of the component that calls it. Not the one around another router's provider. */
-export function viewScopeOf(router: Router): ViewScope | null {
+/** The scope of the component that calls it: outside every view of `router`, the start of its chain. */
+export function viewScopeOf(router: Router): ViewScope {
   const scope = useContext(ViewScopeContext)
 
-  return scope?.router === router ? scope : null
+  return scope?.router === router ? scope : { router, tab: null, depth: 0 }
 }

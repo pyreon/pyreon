@@ -90,10 +90,8 @@ export interface RouterViewProps extends Props {
  * component — it automatically renders the next level of the matched route.
  *
  * How depth tracking works:
- * Pyreon components run once in depth-first tree order. Each `RouterView`
- * captures `router._viewDepth` at setup time and immediately increments it,
- * so sibling and child views get the correct index. `onUnmount` decrements
- * the counter so dynamic route swaps work correctly.
+ * Each `RouterView` provides its depth to what it renders, so a view inside
+ * shows the next record of the matched chain, whenever it mounts.
  *
  * @example
  * // Route config:
@@ -230,15 +228,8 @@ const RouterView: ComponentFn<RouterViewProps> = (props) => {
 
   // Inside a tab of a tab-bar router (`createRouter({ tabs: routerTabs([...]) })`), this view
   // shows ITS tab's top entry — not the URL's — so a hidden tab keeps its own
-  // page mounted. Its depth comes from the scope (a tab's first view continues
-  // where the views around the tab bar end) rather than the shared counter,
-  // which numbers views in mount order and so cannot describe N parallel stacks.
-  const scope = viewScopeOf(router)
-  const tab = scope && scope.tab
-  const depth = tab === null ? router._viewDepth++ : scope!.depth
-  onUnmount(() => {
-    if (tab === null) router._viewDepth--
-  })
+  // page mounted. Every view gets its depth from the views around it.
+  const { tab, depth } = viewScopeOf(router)
   // For the views and hooks inside: this one shows the record at `depth`.
   provide(ViewScopeContext, { router, tab, depth: depth + 1 })
   const routeOf = (): ResolvedRoute =>

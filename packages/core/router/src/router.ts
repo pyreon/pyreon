@@ -319,7 +319,7 @@ const _countSink = globalThis as { __pyreon_count__?: (name: string, n?: number)
 export const RouterContext = createContext<RouterInstance | null>(null)
 
 /** The tab a hook call sits inside, when its router has tabs. */
-const tabScopeOf = (router: Router): string | null => viewScopeOf(router)?.tab ?? null
+const tabScopeOf = (router: Router): string | null => viewScopeOf(router).tab
 
 // Module-level fallback — a CLIENT-only convenience (one process, one user). It is
 // never written on a server and never read there (see `resolveRouter`).
@@ -351,10 +351,7 @@ export function getActiveRouter(): RouterInstance | null {
 }
 
 export function setActiveRouter(router: RouterInstance | null): void {
-  if (router) {
-    router._viewDepth = 0
-    if (router._destroyed) router._enter()
-  }
+  if (router?._destroyed) router._enter()
   // A server never reads the slot, so it never holds a request's router either.
   if (isClient) {
     _activeRouter = router
@@ -497,9 +494,9 @@ function* eachOnce<T>(entries: Iterable<T>, asked = new Set<T>()): Generator<T, 
 }
 
 /**
- * In-component guard: called before the page that the component is on is left
- * (see `leftRecords`; a new query or hash alone leaves nothing). In a layout's
- * component it is called for every page inside the layout.
+ * In-component guard: called before the route that the component belongs to is
+ * left (see `leftRecords`): in a layout not for another page inside it, and
+ * never for a new query or hash alone.
  * Return `false` to cancel, a string to redirect, or `undefined`/`true` to proceed.
  * Any other value proceeds too, with a warning in development.
  * Automatically removed on component unmount.
@@ -515,9 +512,9 @@ export function onBeforeRouteLeave(guard: NavigationGuard): () => void {
     throw new Error(
       '[Pyreon] No router installed. Wrap your app in <RouterProvider router={router}>.',
     )
-  // The record that this component belongs to; outside every `RouterView`, whichever is left.
+  // The record in whose component this is. None outside every `RouterView`: asked whichever is left.
   const scope = viewScopeOf(router)
-  const own = scope && (scope.tab === null ? router.currentRoute() : router._tabRoute(scope.tab)).matched[scope.depth - 1]
+  const own = (scope.tab === null ? router.currentRoute() : router._tabRoute(scope.tab)).matched[scope.depth - 1]
   const wrappedGuard: NavigationGuard = async (to, from) => {
     const left = leftRecords(from, to)
     if (own ? left.includes(own) : left.length > 0) return leaveAnswer(await guard(to, from), guard, 'onBeforeRouteLeave', from)
@@ -3059,7 +3056,6 @@ export function createRouter<TNames extends string = string>(
     _viewTick: viewTick,
     _scrollPositions: scrollManager.positions,
     _scrollBehavior: scrollBehavior,
-    _viewDepth: 0,
     _erroredChunks: new Map(),
     _loaderData: new Map(),
     _loaderDataKeys: new Map(),

@@ -487,7 +487,7 @@ blocker.dispose()`,
       kind: 'function',
       signature: 'onBeforeRouteLeave(guard: NavigationGuard): () => void',
       summary:
-        'Register a per-component navigation guard that fires before the current page is left: another page, or another value of a path param. A new query or hash alone does not call it (since 0.62), and in the component of a layout it is called for every page inside the layout. Return `false` to cancel, a string path to redirect, or `undefined` to allow. Must be called during component setup.',
+        'Register a per-component navigation guard that fires before the route that the component belongs to is left: another page, or another value of a path param. Since 0.62 a new query or hash alone does not call it, and in a layout it is called when the layout is left, not for another page inside it. Return `false` to cancel, a string path to redirect, or `undefined` to allow. Must be called during component setup.',
       example: `onBeforeRouteLeave((to, from) => {
   if (hasUnsavedChanges()) return false  // cancel navigation
 })`,

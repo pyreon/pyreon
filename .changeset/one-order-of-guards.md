@@ -40,7 +40,8 @@ createRouter({ routes, beforeEach: [(to, from) => (from.path.startsWith('/edit')
 
 Also different:
 
-- `onBeforeRouteLeave` is not called for a new query or hash alone.
+- `onBeforeRouteLeave` follows the rule of `beforeLeave` for the route in whose component it is called: a layout is asked when it is left, not for another page inside it, and a new query or hash asks nobody.
+- A `<RouterView>` shows the record after the one whose component it is in, as on iOS and Android. Two of them in one component show the same record: a page beside its list is a child route with its `<RouterView>` in the component of the list.
 - When a global guard and a step of a route both refuse, the global guard's answer counts.
 - A child's `middleware` runs after its parent's `beforeEnter`, so the parent's guard does not see the child's `ctx.data`.
 - When a route answers `notFound()`, the global guards have been asked about that route already. They are not asked again with `to.isNotFound`.

@@ -1104,12 +1104,6 @@ export interface RouterInstance extends Router {
   _reportFailure: (error: unknown, path: string) => unknown
   _linkConfig: LinkConfig | undefined
   _maxCacheSize: number
-  /**
-   * Current RouterView nesting depth. Incremented by each RouterView as it
-   * mounts (in tree order = depth-first), so each view knows which level of
-   * `matched[]` to render. Reset to 0 by RouterProvider.
-   */
-  _viewDepth: number
   /** Why the code of a lazy route did not load (all retries failed). The next visit tries again. */
   _erroredChunks: Map<RouteRecord, unknown>
   /** Loader data keyed by route record — populated before each navigation commits */

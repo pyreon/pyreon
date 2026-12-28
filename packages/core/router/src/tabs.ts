@@ -261,12 +261,9 @@ const RouterTabScope = (props: {
   // A tab's first view sits one level BELOW the views that enclose the tab bar,
   // not at depth 0: `<Tabs router>` inside a root layout route (a zero
   // `_layout.tsx`) would otherwise render `matched[0]` — the layout itself —
-  // inside every tab, recursively. The enclosing non-tab views have each
-  // claimed a depth by now (`_viewDepth` counts them in mount order); a tab bar
-  // nested in another tab's page continues from that tab's depth.
+  // inside every tab, recursively.
   const { router, tab } = props
-  const outer = viewScopeOf(router)
-  provide(ViewScopeContext, { router, tab, depth: outer?.tab ? outer.depth : router._viewDepth })
+  provide(ViewScopeContext, { ...viewScopeOf(router), tab })
 
   return props.render()
 }

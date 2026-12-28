@@ -410,7 +410,7 @@ Blocking every navigation on a 200-300ms animation is unacceptable; `.ready` and
 ## Component-level hooks
 
 ```ts
-onBeforeRouteLeave((to, from) => confirm('Leave?') || false) // another page or path param, not a new query
+onBeforeRouteLeave((to, from) => confirm('Leave?') || false) // this route is left; not for a new query, nor in a layout for a page inside it
 onBeforeRouteUpdate((to, from) => { /* same-route params changed */ })
 
 // Browser navigation guard for unsaved changes

@@ -1240,11 +1240,6 @@ describe('ScrollManager', () => {
 // ─── Router internal state ───────────────────────────────────────────────────
 
 describe('router internal state', () => {
-  test('_viewDepth starts at 0', () => {
-    const router = createRouter(routes) as RouterInstance
-    expect(router._viewDepth).toBe(0)
-  })
-
   test('_componentCache is initially empty', () => {
     const router = createRouter(routes) as RouterInstance
     expect(router._componentCache.size).toBe(0)
@@ -1286,13 +1281,6 @@ describe('getActiveRouter / setActiveRouter', () => {
     const router = createRouter({ routes, url: '/' }) as RouterInstance
     setActiveRouter(router)
     expect(getActiveRouter()).toBe(router)
-  })
-
-  test('setActiveRouter resets _viewDepth to 0', () => {
-    const router = createRouter({ routes, url: '/' }) as RouterInstance
-    router._viewDepth = 5
-    setActiveRouter(router)
-    expect(router._viewDepth).toBe(0)
   })
 
   test('setActiveRouter(null) clears active router', () => {

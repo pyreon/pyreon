@@ -1,0 +1,208 @@
+/**
+ * Where a view, and a component in one, is in the matched chain: each view
+ * shows the record after the one around it, whenever it mounts, and
+ * `onBeforeRouteLeave` belongs to the record in whose component it is called.
+ */
+import { h, lazy, Show, Suspense } from '@pyreon/core'
+import type { ComponentFn, VNodeChild } from '@pyreon/core'
+import { signal } from '@pyreon/reactivity'
+import { mount } from '@pyreon/runtime-dom'
+import { afterEach, describe, expect, test, vi } from 'vitest'
+import { onBeforeRouteLeave, RouterProvider, RouterView, routerTabs } from '../index'
+import { createRouter, setActiveRouter } from '../router'
+import type { Router, RouteRecord } from '../types'
+
+let asked: string[] = []
+const cleanups: (() => void)[] = []
+
+afterEach(() => {
+  for (const cleanup of cleanups.splice(0)) cleanup()
+  asked = []
+  setActiveRouter(null)
+})
+
+/** A component that wants to be asked. */
+const Asks = (props: { name: string }) => {
+  onBeforeRouteLeave((to) => void asked.push(`${props.name} → ${to.path}`))
+
+  return h('i', null, props.name)
+}
+
+/** The next view of the chain. */
+const View = () => h(RouterView, null)
+
+const leaf = (name: string): ComponentFn => () => h('b', null, name, h(Asks, { name }))
+
+function show(router: Router, app: () => unknown): HTMLElement {
+  const el = document.createElement('div')
+  const unmount = mount(h(RouterProvider, { router }, h(app as ComponentFn, null)), el)
+  cleanups.push(() => {
+    unmount()
+    router.destroy()
+  })
+
+  return el
+}
+
+async function open(routes: RouteRecord[], url: string, app: () => unknown = View) {
+  const router = createRouter({ routes, url, mode: 'memory' })
+  const el = show(router, app)
+  await router.isReady()
+  await vi.waitFor(() => expect(el.textContent).not.toBe(''))
+
+  return { router, el }
+}
+
+const section = (Layout: ComponentFn): RouteRecord[] => [
+  {
+    path: '/team/:team',
+    component: Layout,
+    children: [
+      { path: 'board', component: leaf('board') },
+      { path: 'member/:member', component: leaf('member') },
+    ],
+  },
+  { path: '/', component: leaf('home') },
+]
+
+describe('onBeforeRouteLeave belongs to the route in whose component it is called', () => {
+  const layouts: Record<string, ComponentFn> = {
+    'in the layout itself': () => {
+      onBeforeRouteLeave((to) => void asked.push(`layout → ${to.path}`))
+
+      return View()
+    },
+    'in a part before the page': () => h('section', null, h(Asks, { name: 'layout' }), View()),
+    'in a part after the page': () => h('section', null, View(), h(Asks, { name: 'layout' })),
+  }
+
+  test.each(Object.entries(layouts))('a layout is asked when it is left, not for a page inside it: %s', async (_where, Layout) => {
+    const { router } = await open(section(Layout), '/team/1/board')
+    await router.push('/team/1/member/7')
+    expect(asked).toEqual(['board → /team/1/member/7'])
+    await router.push('/team/1/member/8?tab=a')
+    expect(asked.splice(0)).toEqual(['board → /team/1/member/7', 'member → /team/1/member/8'])
+    await router.push('/team/2/member/8')
+    expect(asked.splice(0).sort()).toEqual(['layout → /team/2/member/8', 'member → /team/2/member/8'])
+    await router.push('/')
+    expect(asked.sort()).toEqual(['layout → /', 'member → /'])
+  })
+
+  test('a part that is set up later belongs to the same route', async () => {
+    const isOpen = signal(false)
+    let arrives: (component: ComponentFn) => void = () => {}
+    const Late = lazy(() => new Promise<{ default: ComponentFn }>((resolve) => (arrives = (component) => resolve({ default: component }))))
+    const Layout = () =>
+      h(
+        'section',
+        null,
+        View(),
+        h(Show, { when: () => isOpen() }, () => h(Asks, { name: 'shown later' })),
+        h(Suspense, { fallback: null }, h(Late, null)),
+      )
+    const { router, el } = await open(section(Layout), '/team/1/board')
+    isOpen.set(true)
+    arrives(() => h(Asks, { name: 'loaded later' }))
+    await vi.waitFor(() => expect(el.textContent).toContain('loaded later'))
+    expect(el.textContent).toContain('shown later')
+
+    await router.push('/team/1/member/7')
+    expect(asked.splice(0)).toEqual(['board → /team/1/member/7'])
+    await router.push('/')
+    expect(asked.sort()).toEqual(['loaded later → /', 'member → /', 'shown later → /'])
+  })
+
+  test('outside every view it is asked whenever a page is left', async () => {
+    const { router } = await open(section(View), '/team/1/board', () => h('div', null, h(Asks, { name: 'header' }), View()))
+    await router.push('/team/1/board?tab=a')
+    expect(asked).toEqual([])
+    await router.push('/team/1/member/7')
+    await router.push('/')
+    expect(asked.filter((line) => line.startsWith('header'))).toEqual(['header → /team/1/member/7', 'header → /'])
+  })
+
+  test('false keeps the layout, and the page in it', async () => {
+    let stays = true
+    const Layout = () => {
+      onBeforeRouteLeave(() => !stays)
+
+      return View()
+    }
+    const { router, el } = await open(section(Layout), '/team/1/board')
+    expect(await router.push('/team/1/member/7')).toBe('committed')
+    expect(await router.push('/')).toBe('cancelled')
+    expect(el.textContent).toContain('member')
+    stays = false
+    expect(await router.push('/')).toBe('committed')
+  })
+
+  test('on a page that was not found', async () => {
+    const routes: RouteRecord[] = [{ path: '/', component: View, notFoundComponent: leaf('nothing here'), children: [{ path: 'home', component: leaf('home') }] }]
+    const { router } = await open(routes, '/unknown')
+    await router.push('/home')
+    expect(asked).toEqual(['nothing here → /home'])
+  })
+
+  test('in a tab: the page of that tab, not the one of another tab', async () => {
+    const page = (name: string, path: string): RouteRecord => ({ path, component: leaf(name) })
+    const router: Router = createRouter({
+      routes: [{ path: '/', component: () => h(Tabs, null), children: [page('feed', 'feed'), page('post', 'feed/:id'), page('me', 'me'), page('settings', 'me/settings')] }],
+      tabs: routerTabs([
+        { name: 'feed', root: '/feed' },
+        { name: 'me', root: '/me' },
+      ]),
+      url: '/feed',
+      mode: 'memory',
+    })
+    const Tabs = (): VNodeChild => h('div', null, router.withTab('feed', View), router.withTab('me', View))
+    const el = show(router, View)
+    await router.isReady()
+    await vi.waitFor(() => expect(el.textContent).toContain('feed'))
+
+    await router.push('/feed/1')
+    expect(asked.splice(0)).toEqual(['feed → /feed/1'])
+    await router.selectTab('me')
+    await router.push('/me/settings')
+    // `post` was left for the other tab; it stays mounted there and has no say in this one.
+    expect(asked).toEqual(['post → /me', 'me → /me/settings'])
+  })
+
+  test('with another router inside a page: each router asks its own', async () => {
+    const inner = createRouter({ routes: [{ path: '/', component: leaf('step 1') }, { path: '/two', component: leaf('step 2') }], url: '/', mode: 'memory' })
+    cleanups.push(() => inner.destroy())
+    const Wizard = () => h(RouterProvider, { router: inner }, h(Asks, { name: 'wizard' }), View())
+    const { router, el } = await open([{ path: '/wizard', component: Wizard }, { path: '/', component: leaf('home') }], '/wizard')
+    await vi.waitFor(() => expect(el.textContent).toContain('step 1'))
+    await inner.push('/two')
+    expect(asked.splice(0).sort()).toEqual(['step 1 → /two', 'wizard → /two'])
+    await router.push('/')
+    expect(asked).toEqual([])
+  })
+})
+
+describe('a view shows the record after the one around it', () => {
+  const chain: RouteRecord[] = [
+    { path: '/a', component: () => h(Outer, null), children: [{ path: 'b', component: () => h('em', null, 'middle ', View()), children: [{ path: 'c', component: () => h('b', null, 'leaf') }] }] },
+  ]
+  let Outer: ComponentFn
+
+  test('also when it is taken away and comes back, or moves', async () => {
+    const isWide = signal(true)
+    const isOpen = signal(true)
+    Outer = () => h('main', null, () => isOpen() && (isWide() ? h('section', null, View()) : h('aside', null, h('div', null, View()))))
+    const { el } = await open(chain, '/a/b/c')
+    expect(el.textContent).toBe('middle leaf')
+    isWide.set(false)
+    expect(el.textContent).toBe('middle leaf')
+    isOpen.set(false)
+    expect(el.textContent).toBe('')
+    isOpen.set(true)
+    expect(el.textContent).toBe('middle leaf')
+  })
+
+  test('two views beside each other show the same record', async () => {
+    Outer = () => h('section', null, View(), h('hr', null), View())
+    const { el } = await open(chain, '/a/b/c')
+    expect(el.textContent).toBe('middle leafmiddle leaf')
+  })
+})
