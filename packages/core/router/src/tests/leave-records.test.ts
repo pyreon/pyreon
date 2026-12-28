@@ -39,7 +39,8 @@ function routes(asked: string[]): RouteRecord[] {
 async function open(url: string) {
   const asked: string[] = []
   const router = createRouter({ routes: routes(asked), url, mode: 'memory' })
-  await router.isReady()
+  // Without a view, the page of a navigation counts as shown.
+  await router.replace(url)
 
   return { router, asked }
 }
@@ -80,19 +81,19 @@ describe('beforeLeave', () => {
     const asked: string[] = []
     const all = routes(asked)
     const router = createRouter({ routes: [...all, { path: '/old', component: Page, beforeEnter: () => '/app/teams/1/members/7' }], url: '/app/teams/1/board', mode: 'memory' })
-    await router.isReady()
+    await router.replace('/app/teams/1/board')
     await router.replace('/old')
     expect(router.currentRoute().path).toBe('/app/teams/1/members/7')
     // Out of everything to `/old`, then only out of the page.
     expect(asked).toEqual(['app', 'team', 'board', 'board'])
   })
 
-  test.each<[start: string, more: Partial<RouteRecord>, guard: boolean, first: string[]]>([
-    ['nothing to wait for: it is shown at once', {}, false, ['start']],
-    ['a global guard', {}, true, []],
-    ['a guard of its own', { beforeEnter: () => true }, false, []],
-    ['a loader', { loader: async () => 1 }, false, []],
-  ])('without a view, and without `isReady()`: the page of a navigation that committed counts as shown. The start has %s', async (_what, more, isGuarded, first) => {
+  test.each<[start: string, more: Partial<RouteRecord>, guard?: boolean]>([
+    ['nothing to wait for', {}],
+    ['a global guard', {}, true],
+    ['a guard of its own', { beforeEnter: () => true }],
+    ['a loader', { loader: async () => 1 }],
+  ])('before a view shows anything nobody is asked, and without a view the page of a navigation counts as shown. The start has %s', async (_what, more, isGuarded) => {
     const asked: string[] = []
     let answer = true
     const page = (path: string, extra: Partial<RouteRecord> = {}): RouteRecord =>
@@ -104,9 +105,9 @@ describe('beforeLeave', () => {
       routes: [page('/start', more), page('/a', { loader: async () => 1 }), page('/b')],
     })
     expect(await router.push('/a')).toBe('committed')
-    expect(asked).toEqual(first)
+    expect(asked).toEqual([])
     expect(await router.push('/b')).toBe('committed')
-    expect(asked).toEqual([...first, 'a'])
+    expect(asked).toEqual(['a'])
     answer = false
     expect(await router.push('/a')).toBe('cancelled')
     expect(router.currentRoute().path).toBe('/b')
@@ -381,27 +382,29 @@ describe('who is asked, and whose view goes', () => {
     app.close()
   })
 
-  test.each<[where: 'says' | 'leaves', what: string, step: Answer, errors: number]>([
-    ['says', 'throws', breaks, 1],
-    ['says', 'throws `notFound()`', () => notFound(), 0],
-    ['says', 'throws `redirect()`', () => redirect('/plain'), 0],
-    ['leaves', 'throws', breaks, 1],
-    ['leaves', 'throws `notFound()`', () => notFound(), 0],
-    ['leaves', 'throws `redirect()`', () => redirect('/plain'), 0],
-  ])('behind the loaders a leave guard (%s) that %s ends the navigation like one in front of them', async (where, _what, step, errors) => {
+  test.each(
+    [true, false].flatMap((isGuarded) =>
+      (['says', 'leaves'] as const).flatMap((where): [where: 'says' | 'leaves', what: string, isGuarded: boolean, step: Answer, errors: number][] => [
+        [where, 'throws', isGuarded, breaks, 1],
+        [where, 'throws `notFound()`', isGuarded, () => notFound(), 0],
+        [where, 'throws `redirect()`', isGuarded, () => redirect('/plain'), 0],
+      ]),
+    ),
+  )('behind the loaders a leave guard (%s) that %s ends the navigation like one in front of them, a global guard: %s', async (where, _what, isGuarded, step, errors) => {
     const printed = vi.spyOn(console, 'error').mockImplementation(() => {})
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     const ends: unknown[] = []
     // `shop` goes for another part of the app, and for the not-found page that the loader brings.
     for (const to of ['/plain/1', '/shop/9']) {
-      const app = open('/shop/1')
+      const app = open('/shop/1', { isGuarded })
       await app.settled()
       const before = app.shows()
       app.log[where].shop = step
       const { result, gone } = await app.go(to)
       expect(app.shows()).toEqual(before)
       expect(app.log.errors.length).toBe(errors)
-      ends.push([result, gone, printed.mock.calls.map(([message]) => message)])
+      // A copy: what `close` takes down is written in as well.
+      ends.push([result, [...gone], printed.mock.calls.map(([message]) => message)])
       printed.mockClear()
       app.close()
     }
@@ -485,21 +488,49 @@ describe('who is asked, and whose view goes', () => {
       router.destroy()
     })
 
-    /** A page that the server drew, whose guard waits for `decide` in the browser. */
-    function drawn() {
+    test('one that comes while a navigation waits is asked behind the loaders', async () => {
       const beforeLeave = vi.fn(() => false)
-      let decide!: (answer: true | string) => void
-      const decision = new Promise<true | string>((done) => (decide = done))
+      let code!: (page: () => string) => void
+      let answer!: (data: number) => void
       const router = createRouter({
         url: '/form',
         mode: 'memory',
         routes: [
-          { path: '/form', component: lazy(async () => Page), beforeLeave, beforeEnter: () => decision },
+          { path: '/form', component: lazy(() => new Promise((done) => (code = done))), beforeLeave },
+          { path: '/slow', component: Page, loader: () => new Promise((done) => (answer = done)) },
+        ],
+      })
+      const el = document.createElement('div')
+      const unmount = mount(h(RouterProvider, { router }, h(RouterView, {})), el)
+      await vi.waitFor(() => expect(code).toBeTypeOf('function'))
+      const end = router.push('/slow')
+      await vi.waitFor(() => expect(answer).toBeTypeOf('function'))
+      expect(beforeLeave).not.toHaveBeenCalled()
+      code(() => 'form')
+      await vi.waitFor(() => expect(el.textContent).toBe('form'))
+      answer(1)
+      expect(await end).toBe('cancelled')
+      expect(beforeLeave).toHaveBeenCalledTimes(1)
+      expect([router.currentRoute().path, el.textContent]).toEqual(['/form', 'form'])
+      unmount()
+      router.destroy()
+    })
+
+    /** A page that the server drew, whose guard waits for `decide` in the browser. */
+    function drawn(more: Partial<RouteRecord> = {}) {
+      const beforeLeave = vi.fn(() => false)
+      let decide!: (answer: boolean | string) => void
+      const decision = new Promise<boolean | string>((done) => (decide = done))
+      const router = createRouter({
+        url: '/form',
+        mode: 'memory',
+        routes: [
+          { path: '/form', component: lazy(async () => Page), beforeLeave, beforeEnter: () => decision, ...more },
           { path: '/login', component: Page },
         ],
       }) as unknown as RouterInstance
 
-      return { router, beforeLeave, decide, wait: _beforeHydration(router, true) }
+      return { router, beforeLeave, decide, wait: _beforeHydration(router, !more.loader) }
     }
 
     test('one that the server drew is on the screen from the start', async () => {
@@ -511,6 +542,25 @@ describe('who is asked, and whose view goes', () => {
       router.destroy()
     })
 
+    test('also while its loader, which has an error page, has not answered', async () => {
+      const loader = vi.fn(() => new Promise<never>(() => {}))
+      const { router, beforeLeave } = drawn({ beforeEnter: [], loader, errorComponent: Page })
+      await vi.waitFor(() => expect(loader).toHaveBeenCalled())
+      expect(await router.push('/login')).toBe('cancelled')
+      expect(beforeLeave).toHaveBeenCalledTimes(1)
+      router.destroy()
+    })
+
+    test('until its guard refuses it, and a view shows nothing of it', async () => {
+      const { router, beforeLeave, decide, wait } = drawn()
+      decide(false)
+      expect(await wait).toBe(true)
+      const unmount = mount(h(RouterProvider, { router }, h(RouterView, {})), document.createElement('div'))
+      expect(await router.push('/login')).toBe('committed')
+      expect(beforeLeave).not.toHaveBeenCalled()
+      unmount()
+    })
+
     test('until its guard sends the visitor elsewhere', async () => {
       const { router, beforeLeave, decide, wait } = drawn()
       decide('/login')
@@ -519,6 +569,36 @@ describe('who is asked, and whose view goes', () => {
       expect(beforeLeave).not.toHaveBeenCalled()
       router.destroy()
     })
+  })
+
+  test.each(['/desk/lazy', '/'])('a page whose code does not come shows an error, so only the layout around it is asked, from %s', async (url) => {
+    vi.useFakeTimers()
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const asked: string[] = []
+    const router = createRouter({
+      url,
+      mode: 'memory',
+      routes: [
+        { path: '/', component: Page },
+        {
+          path: '/desk',
+          component: () => h(RouterView, {}),
+          beforeLeave: () => void asked.push('desk'),
+          children: [{ path: 'lazy', component: lazy(() => Promise.reject(new Error('no code'))), beforeLeave: () => void asked.push('page') }],
+        },
+      ],
+    })
+    const el = document.createElement('div')
+    const unmount = mount(h(RouterProvider, { router }, h(RouterView, {})), el)
+    if (url === '/') void router.push('/desk/lazy')
+    // The code is asked for four times.
+    await vi.advanceTimersByTimeAsync(10_000)
+    vi.useRealTimers()
+    expect(el.querySelector('[role=alert]')).not.toBeNull()
+    expect(await router.push('/')).toBe('committed')
+    expect(asked).toEqual(['desk'])
+    unmount()
+    router.destroy()
   })
 
   test('a view that is built again after a no shows the data of its page', async () => {

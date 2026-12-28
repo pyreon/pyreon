@@ -167,6 +167,8 @@ interface ViewState {
   view: LoaderView
   /** `viewOf` for the route on screen now. */
   answer: () => LoaderView
+  /** It is the page, and not a layout around it. */
+  isLeaf: boolean
 }
 
 function createViewState(
@@ -196,7 +198,7 @@ function createViewState(
     return last
   })
 
-  return { cell, boundaryErrored: false, view: undefined, answer: () => viewOf(router, rec, routeOf()) }
+  return { cell, boundaryErrored: false, view: undefined, answer: () => viewOf(router, rec, routeOf()), isLeaf }
 }
 
 /**
@@ -245,6 +247,8 @@ function showRoute(router: RouterInstance, props: RouterViewProps): () => VNodeC
   const { tab, depth } = viewScopeOf(router)
   // For the views and hooks inside: this one shows the record at `depth`.
   provide(ViewScopeContext, { router, tab, depth: depth + 1 })
+  // From here on it is what the views show, and not what the server drew.
+  if (router._shows === 'drawn') router._shows = undefined
   const routeOf = (): ResolvedRoute =>
     tab !== null ? router._tabRoute(tab) : router.currentRoute()
 
@@ -390,6 +394,7 @@ function showRoute(router: RouterInstance, props: RouterViewProps): () => VNodeC
 function renderLazyRoute(router: RouterInstance, record: RouteRecord, raw: LazyComponent, route: ResolvedRoute): VNodeChild {
   if (router._erroredChunks.has(record)) {
     const chain = route.matched.slice(0, route.matched.indexOf(record) + 1)
+    router._shows = 'page'
 
     return renderFailure(route, [...chain, raw], router._erroredChunks.get(record), () => raw._show(router, record, route))
   }
@@ -476,6 +481,12 @@ function renderWithLoader(
 ): VNodeChild {
   // With loaders compiled out this is `false`, which drops the loader render path from both branches below.
   const loads = (globalThis as { __PYREON_ROUTER_LOADERS__?: boolean }).__PYREON_ROUTER_LOADERS__ !== false && hasLoader(record)
+  const content = (): VNodeChild => {
+    if (loads) return renderLoaderContent(router, record, Comp, routeProps, state)
+    if (state.isLeaf) router._shows = 'page'
+
+    return given(Comp, routeProps)
+  }
 
   // If route has an error component, wrap rendering in error boundary
   if (record.errorComponent) {
@@ -493,17 +504,11 @@ function renderWithLoader(
 
         return given(record.errorComponent!, withError(routeProps, error as Error, recover))
       },
-      children: loads
-        ? renderLoaderContent(router, record, Comp, routeProps, state)
-        : given(Comp, routeProps),
+      children: content(),
     })
   }
 
-  if (!loads) {
-    return given(Comp, routeProps)
-  }
-
-  return renderLoaderContent(router, record, Comp, routeProps, state)
+  return content()
 }
 
 /**
@@ -535,6 +540,7 @@ function renderLoaderContent(
 ): VNodeChild {
   const show = (view: LoaderView): VNodeChild => {
     state.view = view
+    if (state.isLeaf || view === 'error') router._shows = 'page'
 
     return view === 'error'
       ? given(record.errorComponent!, routeProps)

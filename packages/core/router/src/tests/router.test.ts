@@ -636,6 +636,7 @@ describe('beforeLeave guard', () => {
       { path: '/b', component: User },
     ]
     const router = createRouter({ routes: leaveRoutes, url: '/a' })
+    await router.push('/a')
     await router.push('/b')
     expect(router.currentRoute().path).toBe('/a')
   })
@@ -661,6 +662,7 @@ describe('beforeLeave guard', () => {
       },
     ]
     const router = createRouter({ routes: leaveRoutes, url: '/a' })
+    await router.push('/a')
     await router.push('/b')
     expect(order).toEqual(['leave-a', 'enter-b'])
   })
@@ -672,6 +674,7 @@ describe('beforeLeave guard', () => {
       { path: '/c', component: Home },
     ]
     const router = createRouter({ routes: leaveRoutes, url: '/a' })
+    await router.push('/a')
     await router.push('/b')
     expect(router.currentRoute().path).toBe('/c')
   })
@@ -696,6 +699,7 @@ describe('beforeLeave guard', () => {
       { path: '/b', component: User },
     ]
     const router = createRouter({ routes: leaveRoutes, url: '/a' })
+    await router.push('/a')
     await router.push('/b')
     expect(order).toEqual(['g1', 'g2'])
   })
@@ -710,6 +714,7 @@ describe('beforeLeave guard', () => {
       { path: '/b', component: User },
     ]
     const router = createRouter({ routes: leaveRoutes, url: '/a' })
+    await router.push('/a')
     await router.push('/b')
     expect(router.currentRoute().path).toBe('/a')
   })
@@ -946,8 +951,8 @@ describe('guard execution order', () => {
     router.afterEach(() => {
       order.push('afterEach')
     })
-    // The first page, which has to be shown before it can be left.
-    await router.isReady()
+    // Without a view, the page of a navigation counts as shown.
+    await router.push('/a')
     order.length = 0
     await router.push('/b')
     expect(order).toEqual(['beforeLeave', 'beforeEach', 'beforeEnter', 'afterEach'])
@@ -3124,6 +3129,7 @@ describe('stale navigation cancellation during beforeLeave guard', () => {
       { path: '/c', component: User },
     ]
     const router = createRouter({ routes: guardRoutes, url: '/a' })
+    await router.push('/a')
 
     // Start slow navigation (triggers slow beforeLeave)
     const slow = router.push('/b')

@@ -558,8 +558,8 @@ interface RouteFields<TPath extends string> {
    * matches it with another value of a path param of its own, or builds its
    * view anew. A layout stays as long as its key stays: with a loader that is
    * every param of the address, or what `loaderKey` returns. So a new query or
-   * hash asks only a record whose `loaderKey` reads it. It is asked for another
-   * value of its own param even when its key stays.
+   * hash asks only a record whose `loaderKey` reads it. A record is asked for
+   * another value of its own param even when its key stays.
    *
    * Who is on the screen and goes away is asked, once in a navigation: also when
    * a not-found page or an error page comes instead of the new page. As long as
@@ -1205,8 +1205,11 @@ export interface RouterInstance extends Router {
    * while it is set, so a guarded deep link never shows its content first.
    */
   _initialGate: Signal<boolean>
-  /** The page that the server drew is on the screen, and is not hydrated yet (`_beforeHydration`). */
-  _isDrawn?: boolean
+  /**
+   * What is on the screen. `page`: a view has shown a page or its error, or a navigation has committed. `drawn`: the page that
+   * the server drew, until a view takes it over (`_beforeHydration`). Not set: no page has been shown.
+   */
+  _shows?: 'page' | 'drawn' | undefined
   /** End the turn of everything in flight (`destroy()`, `resetScope()`): from here on it writes, commits and reports nothing. */
   _cancel(): void
   /**

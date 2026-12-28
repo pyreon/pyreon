@@ -40,9 +40,8 @@ export function _askAgain(router: Pick<Router, 'beforeEach'>, guard: NavigationG
 export async function _beforeHydration(router: RouterInstance, hasData: boolean): Promise<boolean> {
   const isAlive = _lifeOf(router)
   const at = router._currentPath.peek()
-  router._isDrawn = true
+  router._shows = 'drawn'
   await Promise.allSettled([router.preloadComponents(at), hasData || router._loadFirst()])
-  router._isDrawn = false
 
   return isAlive() && router._currentPath.peek() === at
 }
