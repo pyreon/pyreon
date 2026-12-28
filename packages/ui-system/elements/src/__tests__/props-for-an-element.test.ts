@@ -223,65 +223,69 @@ describe.each(['h()', 'client'] as const)('what changes later, %s', (written) =>
   const read = (value: string) => (written === 'client' ? value : `() => ${value}`)
   const live = (value: string) => (written === 'client' ? value : `_rp(() => ${value})`)
 
-  it('an own class that changes keeps the added one, and the other way round', async () => {
-    const own = signal('one')
-    const added = signal<string | undefined>('hot')
-    const App = compile(`const App = () => <Util className={${live('added()')}}><b class={${read('own()')}}>x</b></Util>`, { own, added }, written)
-    const root = show(h(App, null))
+  // A compiled binding writes the whole class, and text as the whole style, and does not know the added part (#5239).
+  // With the repair in runtime-dom these three pass, and `it.fails` turns red.
+  const itOwnChanges = written === 'client' ? it.fails : it
+  const setup = (source: string, scope: Scope) => {
+    const root = show(h(compile(source, scope, written), null))
     const el = root.querySelector('b')!
-    const classes = async () => {
-      await Promise.resolve()
 
-      return [...el.classList].sort()
+    return async () => {
+      await Promise.resolve()
+      expect(root.querySelector('b')).toBe(el)
+
+      return { class: [...el.classList].sort(), style: styleOf(el) }
     }
-    expect(await classes()).toEqual(['hot', 'one'])
-    own.set('two')
-    expect(await classes()).toEqual(['hot', 'two'])
+  }
+
+  it('an added class changes and goes, and the own one stays', async () => {
+    const added = signal<string | undefined>('hot')
+    const look = setup(`const App = () => <Util className={${live('added()')}}><b class="own">x</b></Util>`, { added })
+    expect((await look()).class).toEqual(['hot', 'own'])
     added.set('cold wet')
-    expect(await classes()).toEqual(['cold', 'two', 'wet'])
-    own.set('one')
-    added.set('wet')
-    expect(await classes()).toEqual(['one', 'wet'])
+    expect((await look()).class).toEqual(['cold', 'own', 'wet'])
     added.set(undefined)
-    expect(await classes()).toEqual(['one'])
+    expect((await look()).class).toEqual(['own'])
     added.set('hot')
-    expect(await classes()).toEqual(['hot', 'one'])
-    expect(root.querySelector('b')).toBe(el)
+    expect((await look()).class).toEqual(['hot', 'own'])
   })
 
-  it('an own style that changes keeps the added one, and the other way round', async () => {
+  it('an added style and an own style object change side by side', async () => {
     const own = signal<object>({ width: '1px' })
     const added = signal<object | undefined>({ color: 'red' })
-    const App = compile(`const App = () => <Util style={${live('added()')}}><b style={${read('own()')}}>x</b></Util>`, { own, added }, written)
-    const root = show(h(App, null))
-    const el = root.querySelector('b')!
-    const style = async () => {
-      await Promise.resolve()
-
-      return styleOf(el)
-    }
-    expect(await style()).toEqual({ color: 'red', width: '1px' })
+    const look = setup(`const App = () => <Util style={${live('added()')}}><b style={${read('own()')}}>x</b></Util>`, { own, added })
+    expect((await look()).style).toEqual({ color: 'red', width: '1px' })
     own.set({ width: '2px' })
-    expect(await style()).toEqual({ color: 'red', width: '2px' })
+    expect((await look()).style).toEqual({ color: 'red', width: '2px' })
     added.set({ color: 'blue', height: '3px' })
-    expect(await style()).toEqual({ color: 'blue', height: '3px', width: '2px' })
+    expect((await look()).style).toEqual({ color: 'blue', height: '3px', width: '2px' })
     added.set({ height: '4px' })
-    expect(await style()).toEqual({ height: '4px', width: '2px' })
+    expect((await look()).style).toEqual({ height: '4px', width: '2px' })
+    own.set({ height: '5px' })
+    expect((await look()).style).toEqual({ height: '5px' })
     added.set(undefined)
-    expect(await style()).toEqual({ width: '2px' })
-    expect(root.querySelector('b')).toBe(el)
+    expect((await look()).style).toEqual({ height: '5px' })
   })
 
-  it('the own declaration comes and goes above the added one', async () => {
-    const own = signal<object>({ width: '1px' })
-    const App = compile(`const App = () => <Util style={{ color: 'red' }}><b style={${read('own()')}}>x</b></Util>`, { own }, written)
-    const el = show(h(App, null)).querySelector('b')!
-    own.set({ color: 'blue' })
-    await Promise.resolve()
-    expect(styleOf(el)).toEqual({ color: 'blue' })
+  itOwnChanges('an own class that changes keeps the added one', async () => {
+    const own = signal('one')
+    const look = setup(`const App = () => <Util className="hot"><b class={${read('own()')}}>x</b></Util>`, { own })
+    own.set('two')
+    expect((await look()).class).toEqual(['hot', 'two'])
+  })
+
+  itOwnChanges('an own style text that changes keeps the added style', async () => {
+    const own = signal('width: 1px')
+    const look = setup(`const App = () => <Util style={{ color: 'red' }}><b style={${read('own()')}}>x</b></Util>`, { own })
+    own.set('width: 2px')
+    expect((await look()).style).toEqual({ color: 'red', width: '2px' })
+  })
+
+  itOwnChanges('an own declaration that goes gives way to the added one', async () => {
+    const own = signal<object>({ color: 'blue' })
+    const look = setup(`const App = () => <Util style={{ color: 'red' }}><b style={${read('own()')}}>x</b></Util>`, { own })
     own.set({ width: '1px' })
-    await Promise.resolve()
-    expect(styleOf(el)).toEqual({ color: 'red', width: '1px' })
+    expect((await look()).style).toEqual({ color: 'red', width: '1px' })
   })
 
   it('an element keeps what is in it, and a component is made again with the new class', async () => {

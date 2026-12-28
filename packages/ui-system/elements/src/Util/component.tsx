@@ -4,7 +4,7 @@
  * stays: the classes are joined, the styles merged.
  */
 
-import { type ClassValue, cx, type VNode, type VNodeChild } from '@pyreon/core'
+import { _rp, type ClassValue, cx, type VNode, type VNodeChild } from '@pyreon/core'
 import { renderChild } from '@pyreon/ui-core/internal'
 import { PKG_NAME } from '../constants'
 import type { PyreonComponent } from '../types'
@@ -25,38 +25,30 @@ export interface Props {
   style?: Record<string, unknown> | undefined
 }
 
-/** The values of now, without the ones that are not set. */
-const pickSet = (props: Record<string, unknown>) => Object.fromEntries(Object.entries(props).filter(([, value]) => value))
-
-const UTIL_KEYS = ['children', 'className', 'style'] as const
-
 const Component: PyreonComponent<Props> = ((props: Props) => {
-  const readers = {
-    // An accessor stays one, so the child follows it.
-    className: () => (typeof props.className === 'function' ? props.className : cx(props.className)),
-    style: () => props.style,
+  // An accessor stays one, so the child follows it.
+  const className = () => (typeof props.className === 'function' ? props.className : cx(props.className))
+  const values = () => {
+    const given: Record<string, unknown> = {}
+    const classes = className()
+    if (props.style) given.style = props.style
+    if (classes) given.className = classes
+
+    return given
   }
-  const element: Record<string, unknown> = {}
-  for (const key of ['className', 'style'] as const) {
-    if (hasGetterProps(props, [key])) {
-      Object.defineProperty(element, key, { get: readers[key], enumerable: true, configurable: true })
-    } else {
-      const value = readers[key]()
-      if (value) element[key] = value
-    }
-  }
+  const live = hasGetterProps(props, ['className', 'style'])
   const given = {
     each: true,
-    // It follows a value that changes, and keeps its state.
-    element,
+    // An element follows a value that changes, and keeps its state.
+    element: live ? { className: _rp(className), style: _rp(() => props.style) } : values(),
     // Read here, so a component is made again with the new value. It may be one that reads its props once.
     get component() {
-      return pickSet(element)
+      return values()
     },
   }
   const renderBody = () => renderChild(props.children, given) as VNode | null
 
-  return hasGetterProps(props, UTIL_KEYS) ? () => renderBody() : renderBody()
+  return live || hasGetterProps(props, ['children']) ? () => renderBody() : renderBody()
 }) as PyreonComponent<Props>
 
 const name = `${PKG_NAME}/Util` as const

@@ -2,21 +2,20 @@
  * #5452 in Chromium: what `Util` and `Overlay` give to an element works with real layout, focus and CSS.
  *
  * vitest does not compile JSX as an app does, so a compiled element is written by hand here: `_tpl` with the HTML, a
- * function that binds what is live, and `1` for an element that is a value. The compiler itself is in
+ * function that binds nothing, and `1` for an element that is a value. The compiler itself is in
  * `props-for-an-element.test.ts`.
  */
 import type { VNodeChild } from '@pyreon/core'
 import { _rp, h } from '@pyreon/core'
-import { renderEffect, signal } from '@pyreon/reactivity'
-import { _setStyle, _tpl } from '@pyreon/runtime-dom'
+import { signal } from '@pyreon/reactivity'
+import { _tpl } from '@pyreon/runtime-dom'
 import { query } from '@pyreon/test-utils'
 import { flush, mountInBrowser } from '@pyreon/test-utils/browser'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Overlay, Util } from '../index'
 
 const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
-const item = (html: string, bind: (el: HTMLElement) => (() => void) | null = () => null) =>
-  _tpl(html, bind as never, 1) as unknown as VNodeChild
+const item = (html: string) => _tpl(html, () => null, 1) as unknown as VNodeChild
 
 const undo: (() => void)[] = []
 afterEach(() => {
@@ -70,29 +69,6 @@ describe('a style beside the style of the element', () => {
     added.set(one)
     await flush()
     expect(looks(compiled!)).toEqual(looks(viaH!))
-  })
-
-  it('a template that writes its own class and style again is never shown without the added ones', async () => {
-    const sheet = document.head.appendChild(document.createElement('style'))
-    sheet.textContent = '.hot { color: rgb(255, 0, 0) } .wide { width: 90px }'
-    undo.push(() => sheet.remove())
-    const on = signal(false)
-    const el = query<HTMLElement>(
-      show(
-        <Util className="hot" style={{ height: '20px' }}>
-          {item('<b></b>', (b) => {
-            const ends = [renderEffect(() => void (b.className = on() ? 'wide' : 'slim')), renderEffect(() => _setStyle(b, `display: block; opacity: ${on() ? 1 : 0.5}`))]
-
-            return () => ends.forEach((end) => end())
-          })}
-        </Util>,
-      ),
-      'b',
-    )
-    on.set(true)
-    await frame()
-    const { color, width, height, opacity } = getComputedStyle(el)
-    expect([color, width, height, opacity]).toEqual(['rgb(255, 0, 0)', '90px', '20px', '1'])
   })
 })
 

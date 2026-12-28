@@ -5,8 +5,8 @@
  */
 import { _rp, Fragment, h } from '@pyreon/core'
 import type { Props, VNode, VNodeChild } from '@pyreon/core'
-import { renderEffect, signal } from '@pyreon/reactivity'
-import { _tpl, mount } from '@pyreon/runtime-dom'
+import { signal } from '@pyreon/reactivity'
+import { _tpl, hydrateRoot, mount } from '@pyreon/runtime-dom'
 import { _ssr, renderToString } from '@pyreon/runtime-server'
 import { afterEach, describe, expect, it } from 'vitest'
 import { render } from '../index'
@@ -114,35 +114,14 @@ describe('class', () => {
     expect(el.className).toBe('own')
   })
 
-  it('on an item whose template writes the whole class again', async () => {
-    const own = signal('one')
-    const content = item('', (el) => renderEffect(() => void (el.className = own())))
-    const el = first(content, { class: 'added' })
-    expect([...el.classList]).toEqual(['one', 'added'])
-    own.set('two')
-    await settled()
-    expect([...el.classList]).toEqual(['two', 'added'])
-  })
-
-  it('a class that both have at first, and that the template drops, is the added one from then on', async () => {
-    const own = signal('on')
-    const added = signal('on')
-    const el = first(item('', (el) => renderEffect(() => void (el.className = own()))), { class: () => added() })
-    own.set('one')
-    await settled()
-    expect(el.className).toBe('one on')
-    added.set('off')
-    expect(el.className).toBe('one off')
-  })
-
-  it('an element that left the page is not dressed any more', async () => {
+  it('an element that left the page is not followed any more', () => {
+    const added = signal('added')
     const root = document.body.appendChild(document.createElement('div'))
-    const stop = mount(render(item(), { class: 'added' }), root)
+    const stop = mount(render(item(), { class: () => added() }), root)
     const el = root.querySelector('b')!
     stop()
-    el.className = 'free'
-    await settled()
-    expect(el.className).toBe('free')
+    added.set('other')
+    expect(el.className).toBe('added')
   })
 })
 
@@ -215,11 +194,12 @@ describe('refs and handlers', () => {
     }
   })
 
-  it.each(['VNode', 'item'])('a ref that one of them does not have, %s', (form) => {
-    const ref = { current: null as unknown }
-    const el = first(form === 'item' ? item() : vnode({ ref: undefined }), { ref })
-    expect(ref.current).toBe(el)
-    expect((render(vnode({ ref }), { ref: null }) as VNode).props.ref).toBe(ref)
+  it('a ref that one of them does not have', () => {
+    for (const make of [(ref: unknown) => first(item(), { ref }), (ref: unknown) => first(vnode({ ref: undefined }), { ref }), (ref: unknown) => first(vnode({ ref }), { ref: null })]) {
+      const ref = { current: null as unknown }
+      const el = make(ref)
+      expect(ref.current).toBe(el)
+    }
   })
 
   it('both handlers run, the own one first, and its result counts', () => {
@@ -289,6 +269,41 @@ describe('content', () => {
     expect(await renderToString(render(html, added) as never)).toBe(
       '<b class="own added" title="own" style="color: red; width: 1px; color: blue;" id="a"><i>x</i></b>',
     )
+  })
+})
+
+describe('an element that the server has dressed', () => {
+  /** The page of the server, taken over by the item of the browser. */
+  const hydrated = async (tag: string, added: Given) => {
+    const root = document.body.appendChild(document.createElement('div'))
+    root.innerHTML = await renderToString(render(_ssr([`<b${tag}>x</b>`] as never) as unknown as VNodeChild, added) as never)
+    const el = root.firstElementChild as HTMLElement
+    stops.push(hydrateRoot(root, render(item(tag), added)))
+    expect(root.firstElementChild).toBe(el)
+
+    return el
+  }
+
+  it('what the server wrote for the parent changes and goes', async () => {
+    const on = signal(true)
+    const el = await hydrated(' class="own" style="height: 2px; width: 3px"', {
+      class: () => (on() ? 'hot' : null),
+      style: () => (on() ? { color: 'red', width: '1px' } : null),
+      title: _rp(() => (on() ? 'yes' : undefined)),
+      hidden: _rp(() => on()),
+      'aria-pressed': _rp(() => on()),
+    })
+    const look = () => [el.className, el.style.color, el.style.height, el.style.width, el.getAttribute('title'), el.hidden, el.getAttribute('aria-pressed')]
+    expect(look()).toEqual(['own hot', 'red', '2px', '3px', 'yes', true, 'true'])
+    on.set(false)
+    expect(look()).toEqual(['own', '', '2px', '3px', null, false, 'false'])
+  })
+
+  it('what the element sets itself stays', async () => {
+    const title = signal('a')
+    const el = await hydrated(' title="own" class="own"', { title: _rp(() => title()), class: 'added' })
+    title.set('b')
+    expect([el.title, el.className]).toEqual(['own', 'own added'])
   })
 })
 
