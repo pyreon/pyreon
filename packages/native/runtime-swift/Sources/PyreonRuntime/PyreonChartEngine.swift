@@ -6964,7 +6964,7 @@ public func renderChartIn(_ raw: ChartSpec, _ measure: (String, Double) -> Doubl
         }
         let vG = printed(groupedAt[seg.seriesIndex], seg.datumIndex)
         if groupedSeries[seg.seriesIndex].showValues == true && progress >= 1.0 && isFiniteValue(vG) {
-          let labG = barLabel(fmtG(vG), rG, vG >= 0.0, spec.horizontal == true, t)
+          let labG = barLabel(fmtG(vG), rG, growsToward(spec, groupedSeries[seg.seriesIndex], vG), spec.horizontal == true, t)
           out.append(seg.datumIndex < rowKeys.count ? keyedLabel(rowKeys[seg.datumIndex], labG) : labG)
         }
       }
@@ -7057,7 +7057,7 @@ public func renderChartIn(_ raw: ChartSpec, _ measure: (String, Double) -> Doubl
             if !isFiniteValue(v) {
               continue
             }
-            let labH = barLabel(fmt(v), r, v >= 0.0, true, t)
+            let labH = barLabel(fmt(v), r, growsToward(spec, s, v), true, t)
             out.append(i < rowKeys.count ? keyedLabel(rowKeys[i], labH) : labH)
           }
         }
@@ -7092,7 +7092,7 @@ public func renderChartIn(_ raw: ChartSpec, _ measure: (String, Double) -> Doubl
             if !isFiniteValue(v) {
               continue
             }
-            let labV = barLabel(fmt(v), r, v >= 0.0, false, t)
+            let labV = barLabel(fmt(v), r, growsToward(spec, s, v), false, t)
             out.append(i < rowKeys.count ? keyedLabel(rowKeys[i], labV) : labV)
           }
         }
@@ -7118,7 +7118,7 @@ public func renderChartIn(_ raw: ChartSpec, _ measure: (String, Double) -> Doubl
             if s.showValues == true && progress >= 1.0 {
               let fmt = (spec.yFormat ?? plain)
               let v = printed(sIdx, st.datumIndex)
-              let labW = barLabel(fmt(v), st.rect, v >= 0.0, false, t)
+              let labW = barLabel(fmt(v), st.rect, growsToward(spec, s, v), false, t)
               out.append(st.datumIndex < rowKeys.count ? keyedLabel(rowKeys[st.datumIndex], labW) : labW)
             }
           }

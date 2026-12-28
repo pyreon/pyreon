@@ -3975,7 +3975,7 @@ fun renderChartIn(raw: ChartSpec, measure: (String, Double) -> Double, l: PlotLa
         }
         val vG = printed(groupedAt[(seg.seriesIndex).toInt()], seg.datumIndex)
         if (groupedSeries[(seg.seriesIndex).toInt()].showValues == true && progress >= 1.0 && isFiniteValue(vG)) {
-          val labG = barLabel(fmtG(vG), rG, vG >= 0.0, spec.horizontal == true, t)
+          val labG = barLabel(fmtG(vG), rG, growsToward(spec, groupedSeries[(seg.seriesIndex).toInt()], vG), spec.horizontal == true, t)
           out.add(if (seg.datumIndex < rowKeys.length) keyedLabel(rowKeys[(seg.datumIndex).toInt()], labG) else labG)
         }
       }
@@ -4068,7 +4068,7 @@ fun renderChartIn(raw: ChartSpec, measure: (String, Double) -> Double, l: PlotLa
             if (!isFiniteValue(v)) {
               continue
             }
-            val labH = barLabel(fmt(v), r, v >= 0.0, true, t)
+            val labH = barLabel(fmt(v), r, growsToward(spec, s, v), true, t)
             out.add(if (i < rowKeys.length) keyedLabel(rowKeys[(i).toInt()], labH) else labH)
           }
         }
@@ -4103,7 +4103,7 @@ fun renderChartIn(raw: ChartSpec, measure: (String, Double) -> Double, l: PlotLa
             if (!isFiniteValue(v)) {
               continue
             }
-            val labV = barLabel(fmt(v), r, v >= 0.0, false, t)
+            val labV = barLabel(fmt(v), r, growsToward(spec, s, v), false, t)
             out.add(if (i < rowKeys.length) keyedLabel(rowKeys[(i).toInt()], labV) else labV)
           }
         }
@@ -4129,7 +4129,7 @@ fun renderChartIn(raw: ChartSpec, measure: (String, Double) -> Double, l: PlotLa
             if (s.showValues == true && progress >= 1.0) {
               val fmt = (spec.yFormat ?: ::plain)
               val v = printed(sIdx, st.datumIndex)
-              val labW = barLabel(fmt(v), st.rect, v >= 0.0, false, t)
+              val labW = barLabel(fmt(v), st.rect, growsToward(spec, s, v), false, t)
               out.add(if (st.datumIndex < rowKeys.length) keyedLabel(rowKeys[(st.datumIndex).toInt()], labW) else labW)
             }
           }

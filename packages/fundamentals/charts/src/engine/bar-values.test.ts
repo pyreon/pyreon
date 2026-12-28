@@ -53,4 +53,12 @@ describe.each(['plain', 'grouped'] as const)('%s bars', (kind) => {
       expect([label.align, label.baseline]).toEqual(['middle', negative ? 'top' : 'bottom'])
     }
   })
+
+  it.each([false, true])('on a reversed axis the value is at the free end too (horizontal: %s)', (horizontal) => {
+    for (const { bar, label } of pairs(specOf(kind, ROWS, { horizontal, yInverse: true }))) {
+      const negative = label.text.startsWith('-')
+      if (horizontal) expect(label.at.x, label.text).toBe(negative ? bar.x + bar.w + 4 : bar.x - 4)
+      else expect(label.at.y, label.text).toBe(negative ? bar.y - 4 : bar.y + bar.h + 4)
+    }
+  })
 })

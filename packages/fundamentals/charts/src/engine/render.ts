@@ -502,7 +502,7 @@ function valueLabel(text: string, at: Pt, align: 'start' | 'middle' | 'end', bas
   return { kind: 'text', text, at, fill: t.label, size: t.fontSize, align, baseline }
 }
 
-/** The value of a bar, past its free end: `positive` is the direction the bar grows in, as for `themeCorners`. */
+/** The value of a bar, past its free end: `positive` is the direction the bar grows in (`growsToward`), as for `themeCorners`. */
 function barLabel(text: string, r: Rect, positive: boolean, horizontal: boolean, t: ChartTheme): DrawCmd {
   if (horizontal) return valueLabel(text, { x: positive ? r.x + r.w + 4.0 : r.x - 4.0, y: r.y + r.h / 2.0 }, positive ? 'start' : 'end', 'middle', t)
 
@@ -1397,7 +1397,7 @@ export function renderChartIn(raw: ChartSpec, measure: MeasureText, l: PlotLayou
       // plain bar.
       const vG = printed(groupedAt[seg.seriesIndex]!, seg.datumIndex)
       if (groupedSeries[seg.seriesIndex]!.showValues === true && progress >= 1.0 && isFiniteValue(vG)) {
-        const labG = barLabel(fmtG(vG), rG, vG >= 0.0, spec.horizontal === true, t)
+        const labG = barLabel(fmtG(vG), rG, growsToward(spec, groupedSeries[seg.seriesIndex]!, vG), spec.horizontal === true, t)
         out.push(seg.datumIndex < rowKeys.length ? keyedLabel(rowKeys[seg.datumIndex]!, labG) : labG)
       }
     }
@@ -1508,7 +1508,7 @@ export function renderChartIn(raw: ChartSpec, measure: MeasureText, l: PlotLayou
           const v = printed(sIdx, i)
           // A gap has no value to print.
           if (!isFiniteValue(v)) continue
-          const labH = barLabel(fmt(v), r, v >= 0.0, true, t)
+          const labH = barLabel(fmt(v), r, growsToward(spec, s, v), true, t)
           out.push(i < rowKeys.length ? keyedLabel(rowKeys[i]!, labH) : labH)
         }
       }
@@ -1541,7 +1541,7 @@ export function renderChartIn(raw: ChartSpec, measure: MeasureText, l: PlotLayou
           const r = rects[i]!
           const v = printed(sIdx, i)
           if (!isFiniteValue(v)) continue
-          const labV = barLabel(fmt(v), r, v >= 0.0, false, t)
+          const labV = barLabel(fmt(v), r, growsToward(spec, s, v), false, t)
           out.push(i < rowKeys.length ? keyedLabel(rowKeys[i]!, labV) : labV)
         }
       }
@@ -1568,7 +1568,7 @@ export function renderChartIn(raw: ChartSpec, measure: MeasureText, l: PlotLayou
         if (s.showValues === true && progress >= 1.0) {
           const fmt = spec.yFormat ?? plain
           const v = printed(sIdx, st.datumIndex)
-          const labW = barLabel(fmt(v), st.rect, v >= 0.0, false, t)
+          const labW = barLabel(fmt(v), st.rect, growsToward(spec, s, v), false, t)
           out.push(st.datumIndex < rowKeys.length ? keyedLabel(rowKeys[st.datumIndex]!, labW) : labW)
         }
       }
