@@ -116,10 +116,11 @@ it.each<[string, (head: UseHeadInput) => UseHeadInput | (() => UseHeadInput)]>([
   }
   const log = vi.spyOn(console, 'error').mockImplementation(() => {})
   const page = signal('Page')
+  const opened = signal(false)
 
   for (const context of [undefined, createHeadContext()]) {
     page.set('Page')
-    const opened = signal(false)
+    opened.set(false)
     const dialog = () => h(ErrorBoundary, { fallback: () => h('p', null, 'closed') }, () => h(HeadProvider, { context }, h(Broken, null)))
     const says = h(Says, { head: () => ({ ...PAGE, title: page() }) }, () => h(Show, { when: () => opened() }, dialog))
     const end = show(h(HeadProvider, null, says))
