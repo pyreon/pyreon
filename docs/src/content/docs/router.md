@@ -301,14 +301,14 @@ interface RouteRecord<TPath extends string = string> {
 | Field | Type | Description |
 | --- | --- | --- |
 | `path` | `string` | Path pattern with `:param` segments |
-| `component` | `ComponentFn \| LazyComponent` | Component to render, or a `lazy()` wrapper |
+| `component` | `ComponentFn \| LazyComponent` | Component to render, or a `lazy()` wrapper. Leave it out for a [group of routes](#a-group-of-routes) or a `redirect` |
 | `name` | `string` | Optional name for named navigation |
 | `meta` | `RouteMeta` | Route metadata (title, auth, scroll, custom fields) |
 | `redirect` | `string \| (to) => string` | Redirect target, evaluated before guards |
 | `beforeEnter` | `NavigationGuard \| NavigationGuard[]` | Guard(s) run before entering this route |
 | `beforeLeave` | `NavigationGuard \| NavigationGuard[]` | Guard(s) run before leaving this route |
 | `alias` | `string \| string[]` | Alternative path(s) that render the same component and share guards, loaders, and metadata |
-| `children` | `RouteRecord[]` | Nested child routes |
+| `children` | `RouteRecord[]` | Nested child routes, shown in the component's `<RouterView />`, or in its place when the route has no component |
 | `loader` | `RouteLoaderFn` | Data loader function |
 | `serverLoader` | `RouteLoaderFn` | Server-only data loader — present as a real function ONLY in the SSR module graph (zero's `.server.ts` sibling convention); never ships to the client. A record must not have both `loader` and `serverLoader` |
 | `hasServerLoader` | `boolean` | Serializable marker on client builds that this record has a server loader — triggers the single-fetch to the data endpoint on client navigations |
@@ -473,6 +473,26 @@ function AdminLayout() {
   )
 }
 ```
+
+#### A group of routes
+
+A route with `children` and no `component` is a group: it adds no element, and the child stands in its place. Use one to give several pages the same guard, loader, `meta` or error page without a layout.
+
+```tsx
+{
+  path: '/admin',
+  beforeEnter: () => isAdmin() || '/login',
+  errorComponent: AdminError,
+  children: [
+    { path: 'users', component: AdminUsers }, // /admin/users
+    { path: 'settings', component: AdminSettings }, // /admin/settings
+  ],
+}
+```
+
+- What the group declares counts for every child: its guards run first, `useLoaderData()` in a child without a loader gives the group's data, and its `errorComponent` shows what goes wrong in a child.
+- The group's own address (`/admin` above) is no page and answers "not found". Give it one with a child whose path is empty (`{ path: '', component: AdminStart }`), or with a `redirect`.
+- It works the same on iOS and Android.
 
 **Multi-level nesting:**
 
