@@ -376,8 +376,7 @@ function applyData(host: ServerDataHost, request: ServerDataRequest, payload: Da
     // isomorphic loaders in the chain ran locally.
     if (!r || !records.includes(r)) continue
     // JSON leaves out what a loader did not return: it has loaded, too.
-    setLoaderData(host.router, r, to, data?.[String(i)])
-    if (!data) host.router._loaderData.delete(r)
+    setLoaderData(host.router, r, to, data?.[String(i)], !data)
   }
 }
 

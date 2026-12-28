@@ -21,7 +21,8 @@ async function open(url: string, step?: string, how?: Refusal, options = {}) {
   const errors: string[] = []
   const router = createRouter({ ...app, url, onError: (error) => void errors.push((error as Error).message), ...options }) as unknown as RouterInstance
   router.beforeEach(added)
-  await router.isReady()
+  // Without a view, the page of a navigation counts as shown. The steps of the first page run once, for `isReady()`.
+  await (url === '/' ? router.push(url) : router.isReady())
 
   return { log, router, at: () => [router.currentRoute().path, router.currentRoute().matched.length], errors, refuse }
 }

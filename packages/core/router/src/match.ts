@@ -1618,40 +1618,37 @@ export function sameMatchedRoute(a: ResolvedRoute, b: ResolvedRoute): boolean {
 /** `record`, in its path or an alias, names a path param that differs between `a` and `b`. */
 const ownParamDiffers = (record: RouteRecord, a: ResolvedRoute, b: ResolvedRoute): boolean =>
   // A plain segment has the name '', which no route has a param for.
-  [record.path, record.alias].flat().join('/').split('/').some((segment) => a.params[compileSegment(segment).paramName] !== b.params[compileSegment(segment).paramName])
+  [record.path, record.alias].flat().join('/').split('/').map(compileSegment).some(({ paramName }) => a.params[paramName] !== b.params[paramName])
 
 /** The key of a record's loader for a route (`_loaderMountKeyOf`), `undefined` without a loader. */
 type MountKeyOf = (record: RouteRecord, route: ResolvedRoute) => string | undefined
 
-/** A route on screen, and the key of the loader that one of its records has. */
-interface Shown {
-  route: ResolvedRoute
-  loaderKey: string | undefined
-}
-
 /**
  * Does the view at `depth` keep what it shows of a record that is in both
  * routes? A page (the last record) stays for the same params, and any record
- * with a loader for the same key. Else the view is built anew.
+ * with a loader for the same key, which the caller compares. Else the view is
+ * built anew.
  */
-export const staysMounted = (a: Shown, b: Shown, depth: number): boolean =>
-  (depth < b.route.matched.length - 1 || sameParams(a.route.params, b.route.params)) && a.loaderKey === b.loaderKey
+export const staysMounted = (a: ResolvedRoute, b: ResolvedRoute, depth: number): boolean =>
+  depth < b.matched.length - 1 || sameParams(a.params, b.params)
 
 /**
  * The records that a navigation from `from` to `to` leaves, parent first: the
  * first one whose view goes (`staysMounted`) or with another value of a param
  * of its own (`/users/1/edit` to `/users/2/edit`, where a layout can keep its
- * view), and every record inside it.
+ * view), and every record inside it. `there`: the records of `from` that are
+ * on the screen.
  */
-export function leftRecords(from: ResolvedRoute, to: ResolvedRoute, keyOf: MountKeyOf): RouteRecord[] {
-  const first = from.matched.findIndex(
+export function leftRecords(there: RouteRecord[], from: ResolvedRoute, to: ResolvedRoute, keyOf: MountKeyOf): RouteRecord[] {
+  const first = there.findIndex(
     (record, depth) =>
       record !== to.matched[depth] ||
       ownParamDiffers(record, from, to) ||
-      !staysMounted({ route: from, loaderKey: keyOf(record, from) }, { route: to, loaderKey: keyOf(record, to) }, depth),
+      keyOf(record, from) !== keyOf(record, to) ||
+      !staysMounted(from, to, depth),
   )
 
-  return first < 0 ? [] : from.matched.slice(first)
+  return first < 0 ? [] : there.slice(first)
 }
 
 /**

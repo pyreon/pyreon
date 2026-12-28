@@ -33,6 +33,8 @@ afterEach(() => {
   setActiveRouter(null)
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
+  // The time of the last reload.
+  sessionStorage.clear()
   window.history.replaceState(null, '', '/')
 })
 
@@ -603,4 +605,104 @@ describe('a server loader', () => {
     await settle()
     expect(shows()).toBe('LAYOUT PAGE 1')
   })
+})
+
+const stale = async () => {
+  throw new TypeError('Failed to fetch dynamically imported module')
+}
+
+/** As zero starts an app without the page of a server: it mounts, and replaces the address by itself, with its fragment. */
+describe.each(['/a', '/a#x'])('the first load, at %s', (address) => {
+  /** A new document. */
+  async function load(record: Partial<RouteRecord>, { isReady = false, ...extra }: Partial<RouterOptions> & { isReady?: boolean } = {}) {
+    for (const c of cleanups.splice(0)) c()
+    window.history.replaceState(null, '', address)
+    const made = create(record, { mode: 'history', ...extra })
+    const shows = show(made.router)
+    if (isReady) await made.router.isReady()
+    const result = await made.router.replace(address, { scroll: false })
+    await settle()
+
+    return { ...made, shows, result }
+  }
+
+  it('succeeds: the page, loaded once, and its whole address', async () => {
+    const loader = slow(1)
+    const { result, shows } = await load({ loader })
+    expect([result, shows(), window.location.pathname + window.location.hash]).toEqual(['committed', 'PAGE 1', address])
+    expect(loader).toHaveBeenCalledTimes(1)
+  })
+
+  it('its loader fails: the error page also when `onError` says false, because there is no page to stay on', async () => {
+    const loader = vi.fn(boom)
+    const onError = vi.fn(() => false as const)
+    const { result, shows } = await load({ loader }, { onError })
+    expect([result, shows()]).toEqual(['committed', 'ERROR'])
+    expect([loader.mock.calls.length, onError.mock.calls.length]).toEqual([1, 1])
+  })
+
+  it('its guard refuses: nothing of the page, no loader, and no second question', async () => {
+    const loader = slow(1)
+    const beforeEnter = vi.fn(async () => false as const)
+    const { result, shows, onError } = await load({ loader, beforeEnter })
+    expect([result, shows()]).toEqual(['cancelled', ''])
+    expect([beforeEnter.mock.calls.length, loader.mock.calls.length, onError.mock.calls.length]).toEqual([1, 0, 0])
+  })
+
+  it('its guard has thrown before the address is replaced: one report, and the guard does not run again', async () => {
+    const beforeEnter = vi.fn(boom)
+    const { result, shows, onError } = await load({ beforeEnter }, { isReady: true })
+    expect([result, shows()]).toEqual(['cancelled', 'ERROR'])
+    expect([beforeEnter.mock.calls.length, onError.mock.calls.length]).toEqual([1, 1])
+  })
+
+  it('its code is gone after a deploy: one reload, and the document that comes then shows the error', async () => {
+    const reload = vi.spyOn(window.location, 'reload').mockImplementation(() => {})
+    const first = await load({ beforeEnter: stale })
+    expect([reload.mock.calls.length, first.onError.mock.calls.length]).toEqual([1, 0])
+    const second = await load({ beforeEnter: stale })
+    expect([reload.mock.calls.length, second.onError.mock.calls.length, second.shows()]).toEqual([1, 1, 'ERROR'])
+  })
+})
+
+it.each(['/a', '/a#x'])('the link of the page that is shown is no first load, also as the first navigation: %s', async (address) => {
+  const reload = vi.spyOn(window.location, 'reload').mockImplementation(() => {})
+  window.history.replaceState(null, '', '/a')
+  let isGone = false
+  const { router, onError } = create({ gcTime: 0, loader: async () => (isGone ? stale() : 1) }, { mode: 'history' })
+  const shows = show(router)
+  await router.isReady()
+  await settle()
+  expect(shows()).toBe('PAGE 1')
+  // Its code is gone after a deploy: the document is loaded, as for every later navigation, and nothing is reported.
+  isGone = true
+  await router.push(address)
+  expect(reload).toHaveBeenCalledTimes(1)
+  expect(window.location.pathname + window.location.hash).toBe(address)
+  expect(onError).not.toHaveBeenCalled()
+  expect(shows()).toBe('PAGE 1')
+})
+
+it.each(['/a', '/a#x'])('a page that replaces its own address (%s) on every start, with code that is gone: one reload in a minute, then a report', async (address) => {
+  const reload = vi.spyOn(window.location, 'reload').mockImplementation(() => {})
+  /** A new document, whose page is shown before its address is replaced. */
+  const start = async () => {
+    for (const c of cleanups.splice(0)) c()
+    window.history.replaceState(null, '', address)
+    let runs = 0
+    const { router, onError } = create({ gcTime: 0, loader: async () => (runs++ === 0 ? 1 : stale()) }, { mode: 'history' })
+    const shows = show(router)
+    await router.isReady()
+    await settle()
+    expect(shows()).toBe('PAGE 1')
+    const result = await router.replace(address)
+    expect(shows()).toBe('PAGE 1')
+
+    return [result, reload.mock.calls.length, onError.mock.calls.length]
+  }
+  expect(await start()).toEqual(['committed', 1, 0])
+  expect(await start()).toEqual(['cancelled', 1, 1])
+  const now = Date.now()
+  vi.spyOn(Date, 'now').mockImplementation(() => now + 61_000)
+  expect(await start()).toEqual(['committed', 2, 0])
 })
