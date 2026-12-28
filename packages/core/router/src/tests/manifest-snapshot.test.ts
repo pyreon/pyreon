@@ -30,7 +30,7 @@ describe('gen-docs — router snapshot', () => {
             meta: { title: "User Profile" } },
           { path: "/admin", component: AdminLayout,
             beforeEnter: (to, from) => isAdmin() || "/login",
-            middleware: [authMiddleware, loggerMiddleware], // per-route middleware — runs before guards
+            middleware: [authMiddleware, loggerMiddleware], // per-route middleware, runs before the route's beforeEnter
             children: [
               { path: "users", component: AdminUsers },
               { path: "settings", component: AdminSettings },
