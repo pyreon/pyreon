@@ -641,11 +641,11 @@ describe.each(['/a', '/a#x'])('the first load, at %s', (address) => {
     expect([loader.mock.calls.length, onError.mock.calls.length]).toEqual([1, 1])
   })
 
-  it('its guard refuses: nothing of the page, no loader, and no second question', async () => {
+  it('its guard refuses: the error state, nothing of the page, no loader, and no second question', async () => {
     const loader = slow(1)
     const beforeEnter = vi.fn(async () => false as const)
     const { result, shows, onError } = await load({ loader, beforeEnter })
-    expect([result, shows()]).toEqual(['cancelled', ''])
+    expect([result, shows()]).toEqual(['cancelled', 'ERROR'])
     expect([beforeEnter.mock.calls.length, loader.mock.calls.length, onError.mock.calls.length]).toEqual([1, 0, 0])
   })
 

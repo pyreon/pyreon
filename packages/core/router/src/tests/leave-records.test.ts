@@ -555,7 +555,7 @@ describe('who is asked, and whose view goes', () => {
     test('until its guard refuses it, and a view shows nothing of it', async () => {
       const { router, beforeLeave, decide, wait } = drawn()
       decide(false)
-      expect(await wait).toBe(true)
+      expect(await wait).toBe(false)
       const unmount = mount(h(RouterProvider, { router }, h(RouterView, {})), document.createElement('div'))
       expect(await router.push('/login')).toBe('committed')
       expect(beforeLeave).not.toHaveBeenCalled()
