@@ -638,7 +638,7 @@ Each dependency keeps the form it has: `0.59.1` becomes `0.60.0`, `^0.59.1` beco
 
 **In a workspace** the command works on one package: the versions in the `package.json` of the folder you run it in, and the code that belongs to it. Packages below that folder (a `package.json` with a name or dependencies) are left alone. The report names those that need a run of their own, with the command: `not raised` when their versions are below the target, `not read` when they use `@pyreon/*` without a version to start from (`notRaised` and `noVersion` in `--json`). When no `@pyreon/*` dependency of the folder has a version to start from, nothing is changed.
 
-**In a workspace with a version catalog** run it in the root, once: it raises the catalog and migrates the code of every package in the same run.
+**In a workspace with a version catalog** run it in the root, once: it raises the catalog and migrates the code of every package in the same run. Since 0.62. In 0.61 the command raises nothing there and says what to do by hand.
 
 ```text
   packages: this run takes the 12 packages of the workspace that use @pyreon/* to 0.60.0. The codemods start from 0.59.1 in all of them.
