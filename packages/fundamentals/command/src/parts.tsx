@@ -143,7 +143,7 @@ export function CommandItem(props: CommandItemProps): VNodeChild {
   const icon = item.command.icon as VNodeChild
 
   return (
-    <div class={props.class ?? 'pcmd-item'} style={props.style} {...(palette.itemProps(item) as Record<string, unknown>)}>
+    <div class={() => props.class ?? 'pcmd-item'} style={() => props.style} {...(palette.itemProps(item) as Record<string, unknown>)}>
       {props.children ?? (
         <>
           {icon === undefined ? null : <span class="pcmd-icon">{icon}</span>}

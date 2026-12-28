@@ -286,6 +286,7 @@ export function imagePlugin(config: ImagePluginConfig = {}): Plugin {
       const carried = resolved ? `${resolved.id}${query}` : id
 
       if (isSvgComponent) return `\0virtual:zero-svg:${carried}`
+
       return `\0virtual:zero-image:${carried}`
     },
 
@@ -362,6 +363,7 @@ export default function SvgComponent(props) {
           placeholderStrategy,
           placeholderSize,
         )
+
         return emitDescriptor(result)
       }
 

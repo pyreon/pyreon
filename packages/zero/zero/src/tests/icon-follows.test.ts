@@ -30,6 +30,7 @@ const glyph =
   (path: string): SvgComponent =>
   (props) =>
     h('svg', mergeProps<object>({ viewBox: '0 0 10 10' }, props), h('path', { d: path }))
+
 const markup = (path: string) => `<svg viewBox="0 0 10 10"><path d="${path}"></path></svg>`
 
 const onHost: Partial<Samples<IconProps>> = {
@@ -39,6 +40,7 @@ const onHost: Partial<Samples<IconProps>> = {
   id: ['one', 'two'],
   'aria-label': ['one', 'two'],
 }
+
 const onSvg: Partial<Samples<IconProps>> = { ...onHost, fill: ['red', 'blue'], viewBox: ['0 0 1 1', '0 0 2 2'] }
 
 it('<Icon> follows every prop', async () => {
