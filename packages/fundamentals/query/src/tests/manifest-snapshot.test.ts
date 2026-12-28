@@ -162,7 +162,7 @@ describe('gen-docs — query snapshot', () => {
 
     // Spot-check flagship entry density
     const useQuery = record['query/useQuery']!
-    expect(useQuery.mistakes?.split('\n').length).toBe(6)
+    expect(useQuery.mistakes?.split('\n').length).toBe(7)
     expect(useQuery.notes).toContain('fine-grained reactive signals')
     expect(useQuery.notes).toContain('FUNCTION')
     expect(useQuery.notes).toContain('See also:')
