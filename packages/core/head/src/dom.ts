@@ -8,15 +8,16 @@ import { applyTitleTemplate } from './title'
 const managedElements = new Map<string, Element>()
 
 /**
- * The head that wrote each of them, and each attribute of <html> and <body>. Two heads can be in one document (two
- * apps, a call beside a `<HeadProvider>`): each takes away only what it wrote itself, or the server did. What the server
- * wrote may belong to a part whose code still loads: it stays until none waits.
+ * The head that wrote each of them, and each attribute of <html> and <body>. Several can be in one document (two apps,
+ * a call beside a `<HeadProvider>`, islands): each takes away only what it wrote itself. What the server wrote belongs
+ * to the app, too, but maybe to a part whose code still loads: it stays until none waits. An island has only its own
+ * part of the page, so there it belongs to the page.
  */
 const writtenBy = new WeakMap<Node, HeadContextValue>()
 
 function isOthers(node: Node, ctx: HeadContextValue): boolean {
   const by = writtenBy.get(node)
-  if (by || !_serverParts.waiting) return (by ?? ctx) !== ctx
+  if (by || ctx.island || !_serverParts.waiting) return (by ?? (ctx.island ? undefined : ctx)) !== ctx
   _serverParts.done = () => syncDom(ctx)
 
   return true
@@ -117,13 +118,9 @@ export function syncDom(ctx: HeadContextValue): void {
     const key = tag.key as string
     const found = managedElements.get(key)
 
-    if (found && found.tagName.toLowerCase() === tag.tag) {
-      patchExistingTag(found, tag)
-    } else {
-      if (found) {
-        found.remove()
-        managedElements.delete(key)
-      }
+    if (found?.localName === tag.tag) patchExistingTag(found, tag)
+    else {
+      found?.remove()
       createNewTag(tag)
     }
     kept.add(key)
@@ -167,16 +164,18 @@ function patchAttrs(el: Element, props: Record<string, unknown>): void {
  * belongs to whoever put it there and is never removed by head. The server
  * writes the same marker (`applyDocumentAttrs`), so hydration starts from the
  * server's ownership: a server `light` the client replaces with `dark` is
- * removed, not orphaned.
+ * removed, not orphaned. An island has a marker of its own (`prefix`). Of the
+ * server's tokens it owns those it asks for: it wrote them there itself.
  */
-function syncClassTokens(el: Element, value: string | undefined): void {
-  const marker = `${ATTR}-class`
-  const previous = (el.getAttribute(marker) ?? '').split(' ').filter(Boolean)
+function syncClassTokens(el: Element, value: string | undefined, prefix: string): void {
+  const marker = `${prefix}-class`
   const next = (value ?? '').split(/\s+/).filter(Boolean)
+  const previous = (el.getAttribute(marker) ?? '').split(' ').filter(Boolean)
+  const sent = (el.getAttribute(`${ATTR}-class`) ?? '').split(' ')
   for (const t of previous) if (!next.includes(t)) el.classList.remove(t)
   const owned: string[] = []
   for (const t of next) {
-    if (!previous.includes(t) && el.classList.contains(t)) continue
+    if (!previous.includes(t) && !sent.includes(t) && el.classList.contains(t)) continue
     el.classList.add(t)
     owned.push(t)
   }
@@ -185,23 +184,26 @@ function syncClassTokens(el: Element, value: string | undefined): void {
   if (el.getAttribute('class') === '') el.removeAttribute('class')
 }
 
-/** Sync pyreon-managed attributes on <html> or <body>. */
+/** Sync pyreon-managed attributes on <html> or <body>. An island has markers of its own beside those of the page. */
 function syncElementAttrs(el: Element, desired: Record<string, unknown>, ctx: HeadContextValue): void {
   const attrs = safeAttrs(el, desired)
-  const marker = `${ATTR}-attrs`
+  const prefix = ctx.island ?? ATTR
+  const marker = `${prefix}-attrs`
   const managed = Object.keys(attrs)
+  // Several heads can have tokens in one `class`, so there it is the marker that a head writes.
+  const nodeOf = (name: string) => el.getAttributeNode(name === 'class' ? `${prefix}-class` : name)
   // Remove previously managed attrs that are no longer present
   for (const name of (el.getAttribute(marker) ?? '').split(',')) {
     if (!name || name in attrs) continue
-    const written = el.getAttributeNode(name)
+    const written = nodeOf(name)
     if (written && isOthers(written, ctx)) managed.push(name)
-    else if (name === 'class') syncClassTokens(el, undefined)
+    else if (name === 'class') syncClassTokens(el, undefined, prefix)
     else el.removeAttribute(name)
   }
   for (const [k, v] of Object.entries(attrs)) {
-    if (k === 'class') syncClassTokens(el, v)
+    if (k === 'class') syncClassTokens(el, v, prefix)
     else if (el.getAttribute(k) !== v) el.setAttribute(k, v)
-    const written = el.getAttributeNode(k)
+    const written = nodeOf(k)
     if (written) writtenBy.set(written, ctx)
   }
   if (managed.length > 0) el.setAttribute(marker, managed.join(','))

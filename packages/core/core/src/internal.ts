@@ -74,6 +74,7 @@ export {
   safeDomValue,
 } from './url-guard'
 export {
+  _islandAlone,
   _inStillIsland,
   _IslandIds,
   _nextIslandIdPrefix,
