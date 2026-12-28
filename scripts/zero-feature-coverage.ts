@@ -142,6 +142,11 @@ export const ZERO_FEATURE_COVERAGE: Record<string, Coverage> = {
     mode: 'ssr',
     evidence: "join(dist, 'hybrid-spa', 'index.html')",
   },
+  'The stylesheets of a page': {
+    kind: 'e2e',
+    spec: 'e2e/zero-page-styles.spec.ts',
+    evidence: 'each page has the styles of its layouts and its own',
+  },
   "Islands-only pages (`export const hydrate = 'islands'`)": {
     kind: 'e2e',
     spec: 'e2e/zero-islands-only.spec.ts',
