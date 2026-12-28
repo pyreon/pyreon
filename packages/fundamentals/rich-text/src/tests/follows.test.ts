@@ -12,5 +12,5 @@ it('<RichText>', async () => {
     style: ['color: red', 'color: blue'],
   }
   const instance = { _mount: () => Promise.resolve() }
-  expect(summary(await follows<RichTextProps>(RichText as ComponentFn, samples, { props: { instance } }))).toEqual([])
+  expect(summary(await follows<RichTextProps>(RichText as unknown as ComponentFn, samples, { props: { instance } }))).toEqual([])
 })
