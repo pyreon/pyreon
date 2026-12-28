@@ -19,6 +19,17 @@
   - If any package is still missing or stale afterwards, the script exits non-zero, including on the postinstall path. `PYREON_BOOTSTRAP_SOFT=1` lets the install complete anyway (builds then fail with confusing errors until you re-run bootstrap).
   - **Builds are bounded**: dirty packages build in dependency-ordered batches of at most `min(cores, memory ÷ 1.5 GB)` (`PYREON_BOOTSTRAP_CONCURRENCY` overrides). One unbounded `bun run --filter=… build` starts every build at once — a near-full rebuild measured ~88 processes and ~23 GB peak, which took 16 GB CI runners down so completely that neither a GNU `timeout` nor a step `timeout-minutes` fired (2026-10-22: every main CI run hung in Install until the job kill, triggered by a dependency edge that made one package's change dirty most of the repo). Bounded, the same rebuild peaked at 4.5 GB.
 
+### The JSX of our own packages
+
+A plain JSX transform writes `jsx('div', { class: props.class ?? 'row' })`: the prop is read once, when the component runs, and a signal behind it changes nothing. An app never sees this in its own code, because our compiler writes `class: () => props.class ?? 'row'`. A package on the list is compiled with the same compiler, so its code follows the same rules as the code of an app.
+
+- **The list**: a package is on it when its `vl-tools.config.mjs` has `import { ownJsx } from '../../../scripts/own-jsx.mjs'` and `export default { build: { plugins: [ownJsx()] } }`. Give it `@pyreon/compiler: workspace:*` as a devDependency, so that a change of the compiler runs its tests. Nothing else: the build, the tests, the bootstrap hash and the CI cache keys read the list.
+- **Output**: `ssr: true`, the JavaScript backend. It keeps the `jsx()` calls and makes no templates, so one file works in the browser, on the server and with every bundler, and is the same on every machine.
+- **The compiler comes from its source** (`bun build packages/core/compiler/src/jsx.ts`, some 20 ms): no package has to be built first, and an old `lib/` of the compiler is never used. The version of that bundle is a part of the bootstrap hash of these packages only.
+- **`const` or `let`**: the compiler repeats what a `const` taken from props holds at every place of use in the JSX, and there it is live. Use `let` (with `// oxlint-disable-next-line prefer-const` and the reason) for what must be read once: a factory (`useIntake(props)`), or a value whose change must not mount the content again.
+- **What stays as it is written**: a call of `h()` (write `class: () => props.class`), and a spread whose OBJECT a prop chooses (`{...(props.on ? a : {})}`, read once; give the attribute a function instead). A spread of `props` itself or of `splitProps` stays live.
+- **A signal without `()` in JSX** gets its call from the compiler, as in an app. Write `each={() => ids()}` or `{ids()}` in a package, so that the text means the same in both.
+
 ### Server-only code behind a `browser` export condition
 
 A package whose main entry carries server-only code that browsers never run (`@pyreon/query`'s request scoping, #5019) splits it by export condition, with anything uncertain resolving to the FULL version:
