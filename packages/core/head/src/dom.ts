@@ -162,15 +162,17 @@ function syncElementAttrs(el: Element, asked: Record<string, string>[], ctx: Hea
   }
 
   const all = asked.map((next) => headAttrs(next, el.localName))
-  const { class: _, ...attrs }: Record<string, string> = Object.assign({}, ...all)
+  const attrs: Record<string, string> = Object.assign({}, ...all)
+  const names = Object.keys(attrs)
   const had = (el.getAttribute(`${ATTR}-class`) ?? '').split(' ')
   const tokens = new Set(all.flatMap((next) => (next.class ?? '').split(/\s+/)).filter(Boolean))
   const owned = [...tokens].filter((token) => had.includes(token) || !el.classList.contains(token))
 
+  delete attrs.class
   writeAttrs(el, attrs)
   for (const token of owned) el.classList.add(token)
   mark('-class', ' ', owned, (token) => el.classList.remove(token))
-  mark('-attrs', ',', [...Object.keys(attrs), ...(owned.length > 0 ? ['class'] : [])], (name) => {
+  mark('-attrs', ',', names, (name) => {
     if (name !== 'class' || el.classList.length === 0) el.removeAttribute(name)
   })
 }
