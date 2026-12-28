@@ -307,7 +307,7 @@ await router.replace('/login') // replaces the current step
 router.back()
 ```
 
-After `await router.push(…)` the address is new and the data is loaded. On the first visit to a `lazy` page its code still has to load. Until then its place is empty, unless you pass a `loading` component: `lazy(() => import('./pages/BookPage'), { loading: Spinner })`.
+After `await router.push(…)` the address is new, the data is loaded and the page is in the document. On the first visit to a `lazy` page its code loads beside its data, and the page you are on stays until both are there. To show something in its place sooner, pass a `loading` component: `lazy(() => import('./pages/BookPage'), { loading: Spinner })`. The page then opens when its data is there.
 
 Navigate in an event handler or a guard, never directly in the body of a component. To send visitors somewhere else when they open a page, use `beforeEnter`, or `redirect('/login')` in the loader. Both decide before anything shows.
 

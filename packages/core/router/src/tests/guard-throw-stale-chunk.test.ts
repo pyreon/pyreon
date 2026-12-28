@@ -19,7 +19,7 @@
  */
 import { h } from '@pyreon/core'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { lazy } from '../types'
+import { lazy } from '../lazy'
 import { createRouter } from '../router'
 import type { RouteMiddleware, RouteRecord, RouterInstance, RouterOptions } from '../types'
 

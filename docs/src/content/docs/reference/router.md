@@ -505,7 +505,7 @@ const isExactAdmin = useIsActive("/admin", { exact: true })  // exact only
 useTransition(): () => boolean
 ```
 
-Returns a reactive accessor for route transition state: `router.loading()`, the number of navigations in flight above zero. True while a navigation runs (guards, loaders), false once every navigation settled, whatever the outcome: committed, cancelled, superseded, redirected, or a step that threw. A lazy route component loading in RouterView does not count. Call it inside a reactive scope. Useful for progress bars and global loading indicators.
+Returns a reactive accessor for route transition state: `router.loading()`, the number of navigations in flight above zero. True while a navigation runs (guards, loaders, the code of a `lazy()` page), false once every navigation settled, whatever the outcome: committed, cancelled, superseded, redirected, or a step that threw. Code that loads behind a `loading` component does not count. Call it inside a reactive scope. Useful for progress bars and global loading indicators.
 
 **Example**
 
@@ -900,7 +900,7 @@ const app = (
 lazy(loader: () => Promise<ComponentFn | { default: ComponentFn }>, options?: { loading?: ComponentFn; error?: ComponentFn; hmrId?: string }) => LazyComponent
 ```
 
-Code-split a route component. Returns a LazyComponent DESCRIPTOR (a branded object, NOT a rendered component) to assign as a route `component`. The loader may resolve a bare component OR an ES-module `{ default }` namespace (so `() => import('./Page')` works). `options.loading` / `options.error` supply Suspense fallbacks; `options.hmrId` is the dev-only module id fs-router emits for hot-swap. The ROUTER caches resolved chunks in a bounded LRU (`maxCacheSize`, default 100); `lazy()` itself does not dedupe.
+Code-split a route component. Returns a LazyComponent DESCRIPTOR (a branded object, NOT a rendered component) to assign as a route `component`. The loader may resolve a bare component OR an ES-module `{ default }` namespace (so `() => import('./Page')` works). A navigation loads the code after its guards and beside its loaders, and commits when both are there: the page on screen stays, `useTransition()` is true and `push()` waits. With `options.loading` it commits when the data is there and shows that component until the code arrives. `options.error` shows when the code did not load after three retries (else the nearest `errorComponent`, else a short alert); it gets `error`, `reset` and the route's props, `onError` is called, and `false` from it keeps the page on screen. `options.hmrId` is the dev-only module id fs-router emits for hot-swap. The ROUTER caches resolved chunks in a bounded LRU (`maxCacheSize`, default 100).
 
 **Example**
 
@@ -913,7 +913,8 @@ const routes = [
 **Common mistakes**
 
 - Calling the result like a component (`lazy(...)()`) — it is an inert DESCRIPTOR; assign it to a route `component` and the router resolves it (into `_componentCache`) on navigation.
-- Assuming `lazy()` dedupes concurrent imports — it does not; the router owns caching (bounded LRU, default 100; `preloadRoute()` / `router.preloadComponents()` warm it before SSR renderToString, which is required so a lazy route is not blank on the server).
+- Rendering a page with `lazy()` routes on the server without `preloadRoute()` / `router.preloadComponents()` first — `renderToString` is synchronous, so a route whose code is not loaded is blank there.
+- Passing `loading` to avoid an empty page — without it the page on screen stays until the new one is there. Pass it when something should take its place at once.
 
 **See also:** `createRouter` · `RouterView`
 
