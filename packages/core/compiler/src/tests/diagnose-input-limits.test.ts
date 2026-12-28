@@ -6,7 +6,7 @@ import { diagnoseError } from '../diagnose'
 describe('diagnose: a range that shows a cut value', () => {
   it('names both ways to keep the value', () => {
     const d = diagnoseError(
-      `[Pyreon] An <input type="range"> shows 100 instead of 150, because its limits changed after its value was written. In JSX, write type="range" on the element itself and not only in a spread. With h() or a compat package, call trackInputLimits() from '@pyreon/runtime-dom' once when the app starts.`,
+      `[Pyreon] An <input type="range"> shows 100 instead of 150, because its limits changed after its value was written. Write type="range" on the element itself and not only in a spread. In an app that is not compiled or uses a compat package, call trackInputLimits() from '@pyreon/runtime-dom' once when the app starts.`,
     )
     expect(d?.cause).toContain('cuts its value')
     expect(d?.fix).toContain('type="range"')

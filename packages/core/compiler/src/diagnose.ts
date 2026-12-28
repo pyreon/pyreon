@@ -2990,10 +2990,10 @@ const geometry = () => props.shape
     pattern: /An <input type="range"> shows .* because its limits changed after its value was written/,
     diagnose: () => ({
       cause:
-        "A range cuts its value to `min`, `max` and `step` at the moment it is written, and it ends at 100 until it has another `max`. This field got its value first and its limits later, so the browser cut the value and the wider limits do not bring it back. Pyreon writes the value again after each limit, but only in an app that has asked for it: the compiler does that when it sees `type=\"range\"` on the element. It cannot see a type that comes from a spread, from `h()` or from a compat package.",
+        "A range cuts its value to `min`, `max` and `step` at the moment it is written, and it ends at 100 until it has another `max`. This field got its value first and its limits later, so the browser cut the value and the wider limits do not bring it back. Pyreon writes the value again after each limit, but only in an app that has asked for it: the compiler does that when it sees `type=\"range\"` on the element. It cannot see a type that comes from a spread, and it does not compile the modules of a compat app.",
       fix: 'Write `type="range"` on the `<input>` itself, next to the spread. For a field that the compiler does not see, call `trackInputLimits()` once when the app starts.',
       fixCode:
-        "<input type=\"range\" {...field} max={max()} />\n\n// with h() or a compat package, once at the start\nimport { trackInputLimits } from '@pyreon/runtime-dom'\ntrackInputLimits()",
+        "<input type=\"range\" {...field} max={max()} />\n\n// in an app that is not compiled or uses a compat package, once at the start\nimport { trackInputLimits } from '@pyreon/runtime-dom'\ntrackInputLimits()",
     }),
   },
   {

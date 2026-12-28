@@ -13,7 +13,8 @@
 // `Intl.PluralRules` returns, so these expectations are real CLDR data.
 //
 // The `<number-text-cases>` block is shared the same way: every text in it is what the
-// web `t()` writes for that number.
+// web `t()` writes for that number. So is `<filled-text-cases>`: a message, and
+// what `t()` writes with the values beside the list.
 
 import Foundation
 
@@ -315,6 +316,29 @@ struct PyreonI18nTests {
     ]
     // </number-text-cases>
 
+    // <filled-text-cases>
+    static let filledTextCases: [(String, String)] = [
+        ("{{a}} {{b}}", "{{b}} B"),
+        ("{{b}} {{a}}", "B {{b}}"),
+        ("{{a}}{{a}}", "{{b}}{{b}}"),
+        ("{{b}} and {{b}}", "B and B"),
+        ("{{ b }}", "B"),
+        ("{{\t b}}{{b  }}", "BB"),
+        ("{{ n }} m, {{flag}}", "5 m, true"),
+        ("{{none}}", "null"),
+        ("{{gone}}", "{{gone}}"),
+        ("{{ gone }} {{b}}", "{{ gone }} B"),
+        ("{{missing}} {{b}}", "{{missing}} B"),
+        ("{{not a name}} {{b}}", "{{not a name}} B"),
+        ("{{é}} {{b}}", "{{é}} B"),
+        ("{{{b}}}", "{B}"),
+        ("{{b} {b}} {{}} {{b}}", "{{b} {b}} {{}} B"),
+        ("{{b", "{{b"),
+        ("no name", "no name"),
+    ]
+    // </filled-text-cases>
+    static let filledTextValues: [String: Any?] = ["a": "{{b}}", "b": "B", "n": 5.0, "flag": true, "none": nil, "gone": nil]
+
     static func main() {
         // single-arg t(): active-locale lookup, fallback chain, key-verbatim miss
         var i18n = PyreonI18n(
@@ -367,6 +391,23 @@ struct PyreonI18nTests {
             eq(i18n.t("value", ["v": text]), "\(text) m", "a String stays as it is")
             eq(i18n.t("counted", ["count": text]), "\(text) m", "a String count stays as it is")
         }
+
+        // all placeholders in one pass, each read as on the web
+        let filled = { (text: String, values: [String: Any?]) in
+            PyreonI18n(locale: "en", messages: ["en": ["m": text]]).t("m", values, undefined: ["gone"])
+        }
+        for (message, text) in filledTextCases { eq(filled(message, filledTextValues), text, message) }
+        // the spaces of JavaScript's `trim`, and none more
+        for space in ["\u{A0}", "\u{FEFF}", "\u{3000}", "\u{2009}", "\u{0B}", "\n"] {
+            eq(filled("{{\(space)b\(space)}}", filledTextValues), "B", "a space of the web")
+        }
+        eq(filled("{{\u{85}b}}", filledTextValues), "{{\u{85}b}}", "no space of the web")
+        for value in ["$1", "\\1", "\\", "👩‍👩‍👧 {{b}}"] { eq(filled("👍 {{v}} é {{b}}", ["v": value, "b": "B"]), "👍 \(value) é B", value) }
+
+        // a count without a value picks its form as `Number()` of the web does
+        i18n = PyreonI18n(locale: "en", messages: ["en": ["items_zero": "none", "items_other": "{{count}} items"]])
+        eq(i18n.t("items", ["count": nil]), "none", "null counts as 0")
+        eq(i18n.t("items", ["count": nil], undefined: ["count"]), "{{count}} items", "undefined is no number")
 
         // the text of the count does not change which plural form is chosen
         i18n = PyreonI18n(locale: "en", messages: [

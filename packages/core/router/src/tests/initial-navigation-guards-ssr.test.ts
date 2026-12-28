@@ -6,7 +6,7 @@ import { getRedirectInfo, redirect } from '../redirect'
 import { preloadRoute, runServerLoaders } from '../server-loaders'
 import { createRouter } from '../router'
 import { guardNotFoundPages } from '../guard-not-found'
-import { lazy } from '../types'
+import { lazy } from '../lazy'
 import type { RouteRecord, Router, RouterInstance, RouterOptions } from '../types'
 
 // Server half of the initial-navigation guard contract: an SSR host calls

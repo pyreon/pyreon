@@ -35,6 +35,7 @@ import {
   type GuardStepOutcome,
   type InitialNavigationOutcome,
   isLazy,
+  type LazyComponent,
   _pendingSearches,
   type InferSearch,
   type AnyLoaderContext,
@@ -1152,7 +1153,7 @@ export function createRouter<TNames extends string = string>(
    * too: an error nobody reports is a click that silently did nothing,
    * #5130).
    */
-  function reportNavigationFailure(error: unknown, path: string, kind: FailureKind = 'unawaited'): void {
+  function reportNavigationFailure(error: unknown, path: string, kind: FailureKind = 'unawaited'): unknown {
     if (process.env.NODE_ENV !== 'production') {
       // Constant format strings only: the path and error are arguments, never
       // part of the format (a path containing `%s` would otherwise reformat).
@@ -1162,7 +1163,8 @@ export function createRouter<TNames extends string = string>(
       // oxlint-disable-next-line no-console
       console.error(error)
     }
-    if (onError) onError(error, resolvePage(path, routes))
+
+    return onError?.(error, resolvePage(path, routes))
   }
 
   // Loader-not-found state: the pathname whose loaders threw `notFound()`
@@ -1980,6 +1982,18 @@ export function createRouter<TNames extends string = string>(
     }
   }
 
+  /** Load the pages of `to`: their data and, beside it, the code of the `lazy()` ones (`lazy.ts`). */
+  async function loadPages(to: ResolvedRoute, gen: number, ac: AbortController, from: ResolvedRoute): Promise<GuardOutcome> {
+    const codes = to.matched.map((record) => (record.component as LazyComponent | undefined)?._start?.(router, record, to, ac.signal))
+    let outcome = await runLoaders(to, gen, ac, from)
+    for (const code of codes) {
+      // A redirect or a not-found page does not wait for them.
+      if (code && outcome.action === 'continue' && !to._loaderNotFound) outcome = await code
+    }
+
+    return outcome
+  }
+
   /**
    * Run the loaders of `to`. In a `revalidate()` (`_failures`) one that fails
    * stops nothing.
@@ -2729,7 +2743,7 @@ export function createRouter<TNames extends string = string>(
       const ac = new AbortController()
       router._abortController = ac
 
-      const loaderOutcome = await runLoaders(target, gen, ac, from)
+      const loaderOutcome = await loadPages(target, gen, ac, from)
       if (isOver(gen, loaderOutcome)) return 'superseded'
       if (loaderOutcome.action !== 'continue') {
         if (loaderOutcome.action === 'redirect') {
@@ -3096,7 +3110,7 @@ export function createRouter<TNames extends string = string>(
     _scrollPositions: scrollManager.positions,
     _scrollBehavior: scrollBehavior,
     _viewDepth: 0,
-    _erroredChunks: new Set(),
+    _erroredChunks: new Map(),
     _loaderData: new Map(),
     _loaderDataKeys: new Map(),
     _abortController: null,

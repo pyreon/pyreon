@@ -205,9 +205,9 @@ export interface LazyComponent {
   readonly [LAZY_SYMBOL]: true
   readonly loader: () => Promise<ComponentFn | { default: ComponentFn }>
   /** Optional component shown while the lazy chunk is loading */
-  readonly loadingComponent?: ComponentFn
+  readonly loadingComponent?: ComponentFn | undefined
   /** Optional component shown after all retries have failed */
-  readonly errorComponent?: ComponentFn
+  readonly errorComponent?: ComponentFn | undefined
   /**
    * Dev-only module id, emitted by `@pyreon/zero`'s fs-router codegen as
    * `lazy(() => import("/abs/X"), { hmrId: "/abs/X" })`. The HMR coordinator
@@ -218,20 +218,15 @@ export interface LazyComponent {
    * non-invalidated virtual routes module would return the OLD module.
    * Inert in production (no coordinator is registered when not in dev).
    */
-  readonly _hmrId?: string
-}
-
-export function lazy(
-  loader: () => Promise<ComponentFn | { default: ComponentFn }>,
-  options?: { loading?: ComponentFn; error?: ComponentFn; hmrId?: string },
-): LazyComponent {
-  return {
-    [LAZY_SYMBOL]: true,
-    loader,
-    ...(options?.loading ? { loadingComponent: options.loading } : {}),
-    ...(options?.error ? { errorComponent: options.error } : {}),
-    ...(options?.hmrId ? { _hmrId: options.hmrId } : {}),
-  }
+  readonly _hmrId?: string | undefined
+  /**
+   * @internal The navigation to `to` starts the code of `record`. It gives what
+   * the navigation waits for, with an answer like the one of a loader: nothing when
+   * the code is there, or when the route shows a `loading` component meanwhile.
+   */
+  _start: (router: RouterInstance, record: RouteRecord, to: ResolvedRoute, signal: AbortSignal) => Promise<GuardStepOutcome> | undefined
+  /** @internal A view shows `record` of `to` and its code is not there: load it. */
+  _show: (router: RouterInstance, record: RouteRecord, to: ResolvedRoute) => void
 }
 
 export function isLazy(c: RouteComponent): c is LazyComponent {
@@ -1099,9 +1094,9 @@ export interface RouterInstance extends Router {
    * Report a navigation the framework started and nobody awaits (a link
    * click, a locale switch, a form's revalidate): `onError`, else the
    * console; once per error. A rejected `push()` from such a caller goes
-   * here, never to an unhandled rejection.
+   * here, never to an unhandled rejection. Gives what `onError` returned.
    */
-  _reportFailure: (error: unknown, path: string) => void
+  _reportFailure: (error: unknown, path: string) => unknown
   _linkConfig: LinkConfig | undefined
   _maxCacheSize: number
   /**
@@ -1110,8 +1105,8 @@ export interface RouterInstance extends Router {
    * `matched[]` to render. Reset to 0 by RouterProvider.
    */
   _viewDepth: number
-  /** Route records whose lazy chunk permanently failed (all retries exhausted) */
-  _erroredChunks: Set<RouteRecord>
+  /** Why the code of a lazy route did not load (all retries failed). The next visit tries again. */
+  _erroredChunks: Map<RouteRecord, unknown>
   /** Loader data keyed by route record — populated before each navigation commits */
   _loaderData: Map<RouteRecord, unknown>
   /**
