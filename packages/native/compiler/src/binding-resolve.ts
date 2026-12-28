@@ -10,7 +10,7 @@ import { isAbsolute, resolve } from 'node:path'
 import { JSX_AUTO_IMPORTS } from '@pyreon/compiler/jsx-auto-imports'
 import { activeRegistries } from './active-registries'
 import type { AppDeclaration, Binding, Meaning } from './binding'
-import { type ImportedFrom, type ImportResolution, renamedValue } from './module-index'
+import { type ImportedFrom, type ImportResolution, renamedValue, resolveMember } from './module-index'
 import { parseModule } from './module-language'
 import { looksLikeAppModule } from './module-resolve'
 import { type Declaration, FUNCTIONS, isComponentTag, type NameTable, nameTable } from './name-table'
@@ -185,7 +185,7 @@ class FileNames {
 /** What the app's file at `path` exports as `name`. */
 function exportOf(path: string, name: string, siblings: Siblings): Meaning {
   if (name === '*') return ofApp(path, name, 'module', siblings)
-  const found = siblings.index.resolveExport(path, name, siblings.view)
+  const found = resolveMember(siblings.index, path, name, siblings.view)
   if (!('reason' in found)) return fileNames(found.path, siblings)?.exported(found.name) ?? ofApp(found.path, found.name, 'unknown', siblings)
   if (found.declaredAt !== undefined) return ofApp(found.declaredAt.path, name, name === 'default' ? 'unknown' : 'value', siblings)
   // `export *` of several packages: the name can be any one's.

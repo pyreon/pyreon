@@ -81,6 +81,8 @@ export interface SourceView {
   readonly rewrite: (source: string, path: string) => string
   /** What the author calls the top-level declaration that `rewrite` spells `name`. */
   readonly written: (name: string) => string
+  /** What `rewrite` calls the top-level declaration that the author calls `name`. */
+  readonly spelled: (name: string) => string
 }
 
 export interface ModuleIndex {
@@ -647,13 +649,14 @@ export function importedDeclarations(source: string, filename: string | undefine
     for (const sp of imp.specifiers as Node[]) {
       if (sp.importKind === 'type' || !used.has(sp.local.name)) continue
       if (sp.type === 'ImportNamespaceSpecifier') {
-        const warning = namespaceWarning(sp.local.name as string, spec, members.get(sp.local.name) ?? [])
+        const used = (members.get(sp.local.name) ?? []).filter((member) => !isMemberOfPackage({ path: callerPath, module: spec, name: '*' }, member, resolution))
+        const warning = namespaceWarning(sp.local.name as string, spec, used)
         if (warning !== undefined) out.warnings.push(warning)
         out.bindings.set(sp.local.name as string, { spec, home: undefined, unreachable: warning, undeclared: false })
         continue
       }
       const exportName = sp.type === 'ImportDefaultSpecifier' ? 'default' : ((sp.imported.name ?? sp.imported.value) as string)
-      bindImport({ local: sp.local.name as string, exportName, spec, path: mod?.path, alias: !isRelative(spec) }, resolution, out)
+      bindImport({ local: sp.local.name as string, exportName, spec, path: mod?.path, alias: !isRelative(spec), members: members.get(sp.local.name) ?? [] }, resolution, out)
     }
   }
   carryDeclaringModuleItems(parsed.program as Node, callerPath, resolution, out)
@@ -780,6 +783,24 @@ function namespaceWarning(local: string, spec: string, used: readonly string[]):
   return `\`${local}\` is a namespace import of the app module '${spec}' (\`import * as ${local}\`), read here as ${names.map((n) => `\`${local}.${n}\``).join(', ')}; an app's files compile into one Swift module / Kotlin package, which has no module namespaces, so the native emit cannot reach \`${local}.${names[0]}\` and the build fails. Import the names instead: \`import { ${names.join(', ')} } from '${spec}'\`.`
 }
 
+/** What the member `name` of everything that the module at `path` exports binds. A member is as the author wrote it, and a declaration as `view` spells it. */
+export function resolveMember(index: ModuleIndex, path: string, name: string, view: SourceView): ResolvedExport | UnresolvedExport {
+  const found = index.resolveExport(path, name, view)
+  const spelled = view.spelled(name)
+
+  return 'reason' in found && found.standsFor === undefined && spelled !== name ? index.resolveExport(path, spelled, view) : found
+}
+
+/** Whether `member`, read off everything that `space` names, is an export of a Pyreon package. The parser gives such a member the package's name, so nothing is left of the namespace. */
+function isMemberOfPackage(space: ImportedFrom, member: string, { index, view }: ImportResolution): boolean {
+  if (!index.isAppImport(space.path, space.module)) return space.module.startsWith('@pyreon/')
+  const file = index.resolve(space.path, space.module)
+  const found = file && resolveMember(index, file.path, member, view)
+  const [site, other] = (found && 'reason' in found && found.standsFor) || []
+
+  return site !== undefined && other === undefined && site.name !== '*' && site.module.startsWith('@pyreon/')
+}
+
 /** Namespace binding → the members read off it in VALUE positions (`ns.x`, `ns.x()`, `<ns.X>`); types are skipped. */
 function namespaceMembers(program: Node): Map<string, string[]> {
   const out = new Map<string, string[]>()
@@ -834,6 +855,8 @@ interface ImportSite {
   readonly path: string | undefined
   /** `spec` is a path alias, not a relative specifier. */
   readonly alias: boolean
+  /** The members the file reads off `local`. */
+  readonly members: readonly string[]
 }
 
 /**
@@ -867,7 +890,12 @@ function collectImport(site: ImportSite, resolution: ImportResolution, out: Coll
     return unresolved(notFoundReason(spec))
   }
   const found = resolution.index.resolveExport(site.path, site.exportName, resolution.view)
-  if ('reason' in found) return unresolved(found.reason)
+  if ('reason' in found) {
+    const [space] = found.standsFor ?? []
+    const isOnlyRead = space?.name === '*' && site.members.length > 0 && site.members.every((member) => isMemberOfPackage(space, member, resolution))
+
+    return isOnlyRead ? undefined : unresolved(found.reason)
+  }
   const what = declarationIn(found, resolution)
   if (what === undefined) return undefined
   // A hook from a file the build does not compile is inlined where its call is a whole statement; a call that survives

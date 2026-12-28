@@ -66,3 +66,9 @@ export function App() { return <Text /> }`
     expect(transform(besides, { target: 'swift' }).code).toContain('struct App: View {\n  var body: some View {\n    Text("y")')
   })
 })
+
+it('an element of another package under a built-in name: the message says where the built-in one is from', () => {
+  const app = (tag: string): string => `import { ${tag} as Mine } from '@pyreon/ui-components'\nexport function App() { return <Mine /> }`
+  expect(() => transform(app('Show'), { target: 'swift' })).toThrow('`<Mine>` is `Show` of @pyreon/ui-components, which has no native lowering, and a native build would show the built-in `Show` in its place. Import `Show` from @pyreon/core for iOS and Android')
+  expect(() => transform(app('Button'), { target: 'swift' })).toThrow('would show the built-in `Button` in its place. Import `Button` from @pyreon/primitives for iOS and Android')
+})

@@ -15,7 +15,7 @@ import { applyEdits, type Edit } from './source-trace'
 type Node = any
 
 /** The files as written: the names of a package are the same for every target. */
-const AS_WRITTEN: SourceView = { key: 'as-written', rewrite: (source) => source, written: (name) => name }
+const AS_WRITTEN: SourceView = { key: 'as-written', rewrite: (source) => source, written: (name) => name, spelled: (name) => name }
 
 /** A module without one of these passes nothing on. */
 const PASSES_ON = /\bexport\s*(?:\*|\{|default\b|const\b)/

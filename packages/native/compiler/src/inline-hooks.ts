@@ -331,7 +331,7 @@ function importedFunctionVerdict(
   if (index.readModule(caller) === undefined) return 'this file is not on disk, so its imports cannot be read'
   const mod = index.resolve(caller, spec)
   if (mod === undefined) return isRelative(spec) ? `'${spec}' was not found` : 'unresolved-alias'
-  const view = resolution?.view ?? { key: '', rewrite: (t: string) => t, written: (name: string) => name }
+  const view = resolution?.view ?? { key: '', rewrite: (t: string) => t, written: (name: string) => name, spelled: (name: string) => name }
   const found = index.resolveExport(mod.path, exportName, view)
   if ('reason' in found) return `'${spec}' ${found.reason}`
   // Imported under another name: module-index.ts names it (a declaration has one name natively).
