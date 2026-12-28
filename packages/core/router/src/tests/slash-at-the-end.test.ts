@@ -8,7 +8,8 @@ import { prefetchLoaderData, serializeLoaderData } from '../loader'
 import { notFound } from '../not-found'
 import { createRouter } from '../router'
 import { preloadRoute } from '../server-loaders'
-import { lazy, type RouteRecord, type RouterInstance, type RouterOptions } from '../types'
+import { lazy } from '../lazy'
+import type { RouteRecord, RouterInstance, RouterOptions } from '../types'
 
 const Page = () => null
 const Missing = () => null

@@ -106,16 +106,20 @@ public final class PyreonI18n {
     /// Two-arg `t(key, values)` — interpolation + plurals, mirroring the
     /// web `@pyreon/i18n/core` contract:
     ///
-    ///   - `{{name}}` placeholders replace with `values["name"]`; a number reads
-    ///     as on the web (`5`, not `5.0`).
+    ///   - `{{name}}` placeholders replace with `values["name"]`, all in one
+    ///     pass: a value that contains `{{other}}` stays as it is. A number reads
+    ///     as on the web (`5`, not `5.0`), a `nil` as `null`. A placeholder
+    ///     without a value stays, and so does one whose value is `undefined` on
+    ///     the web: `undefined` names the values whose `nil` means that.
     ///   - When `values["count"]` is present the candidates are, in order:
     ///     `key_zero` (count == 0 only), `key_<CLDR category>`, then — the
     ///     bare key being the singular form — `key` before `key_other` when the
     ///     category is `one`, and `key_other` before `key` otherwise.
-    public func t(_ key: String, _ values: [String: CustomStringConvertible]) -> String {
+    public func t(_ key: String, _ values: [String: Any?], undefined: Set<String> = []) -> String {
         var candidates = [key]
         if let countValue = values["count"] {
-            let count = Double(countValue.description) ?? .nan
+            // As `Number(count)`: 0 for `null`, NaN for `undefined`.
+            let count = countValue.map { Double("\($0)") ?? .nan } ?? (undefined.contains("count") ? .nan : 0)
             var suffixes: [String] = []
             if count == 0 { suffixes.append("zero") }
             let category = PyreonPluralRules.select(locale: locale, count: count)
@@ -124,16 +128,30 @@ public final class PyreonI18n {
             // The bare key IS the singular form: for `one` it beats `_other`.
             candidates += category == "one" ? [key, "\(key)_other"] : (category == "other" ? [key] : ["\(key)_other", key])
         }
-        var out = lookup(candidates) ?? key
-        for (name, value) in values {
-            out = out.replacingOccurrences(of: "{{\(name)}}", with: PyreonI18n.text(value))
+        let template = lookup(candidates) ?? key
+        guard template.contains("{{") else { return template }
+        let source = template as NSString
+        var out = ""
+        var last = 0
+        for match in PyreonI18n.placeholder.matches(in: template, range: NSRange(location: 0, length: source.length)) {
+            let name = source.substring(with: match.range(at: 1))
+            guard let value = values[name], value != nil || !undefined.contains(name) else { continue }
+            out += source.substring(with: NSRange(location: last, length: match.range.location - last)) + PyreonI18n.text(value)
+            last = match.range.location + match.range.length
         }
-        return out
+        return out + source.substring(from: last)
     }
 
-    private static func text(_ value: CustomStringConvertible) -> String {
+    /// `{{name}}`, also `{{ name }}`: the spaces JavaScript's `trim` takes away.
+    /// The Kotlin port has the same pattern.
+    private static let placeholder = try! NSRegularExpression(
+        pattern: #"\{\{[\t\n\u000B\f\r \u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF]*([A-Za-z0-9_]+)[\t\n\u000B\f\r \u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF]*\}\}"#
+    )
+
+    private static func text(_ value: Any?) -> String {
+        guard let value else { return "null" }
         if let number = value as? Double { return pyreonNumberString(number) }
-        return value.description
+        return "\(value)"
     }
 }
 

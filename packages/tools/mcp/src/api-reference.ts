@@ -2287,7 +2287,7 @@ const isExactAdmin = useIsActive("/admin", { exact: true })  // exact only
 <Show when={isTransitioning()}>
   <ProgressBar />
 </Show>`,
-    notes: 'Returns a reactive accessor for route transition state: `router.loading()`, the number of navigations in flight above zero. True while a navigation runs (guards, loaders), false once every navigation settled, whatever the outcome: committed, cancelled, superseded, redirected, or a step that threw. A lazy route component loading in RouterView does not count. Call it inside a reactive scope. Useful for progress bars and global loading indicators. See also: useRouter, useRoute.',
+    notes: 'Returns a reactive accessor for route transition state: `router.loading()`, the number of navigations in flight above zero. True while a navigation runs (guards, loaders, the code of a `lazy()` page), false once every navigation settled, whatever the outcome: committed, cancelled, superseded, redirected, or a step that threw. Code that loads behind a `loading` component does not count. Call it inside a reactive scope. Useful for progress bars and global loading indicators. See also: useRouter, useRoute.',
   },
 
   'router/useMiddlewareData': {
@@ -2500,9 +2500,10 @@ const app = (
     example: `const routes = [
   { path: '/reports', component: lazy(() => import('./Reports')) },
 ]`,
-    notes: `Code-split a route component. Returns a LazyComponent DESCRIPTOR (a branded object, NOT a rendered component) to assign as a route \`component\`. The loader may resolve a bare component OR an ES-module \`{ default }\` namespace (so \`() => import('./Page')\` works). \`options.loading\` / \`options.error\` supply Suspense fallbacks; \`options.hmrId\` is the dev-only module id fs-router emits for hot-swap. The ROUTER caches resolved chunks in a bounded LRU (\`maxCacheSize\`, default 100); \`lazy()\` itself does not dedupe. See also: createRouter, RouterView.`,
+    notes: `Code-split a route component. Returns a LazyComponent DESCRIPTOR (a branded object, NOT a rendered component) to assign as a route \`component\`. The loader may resolve a bare component OR an ES-module \`{ default }\` namespace (so \`() => import('./Page')\` works). A navigation loads the code after its guards and beside its loaders, and commits when both are there: the page on screen stays, \`useTransition()\` is true and \`push()\` waits. With \`options.loading\` it commits when the data is there and shows that component until the code arrives. \`options.error\` shows when the code did not load after three retries (else the nearest \`errorComponent\`, else a short alert); it gets \`error\`, \`reset\` and the route's props, \`onError\` is called, and \`false\` from it keeps the page on screen. \`options.hmrId\` is the dev-only module id fs-router emits for hot-swap. The ROUTER caches resolved chunks in a bounded LRU (\`maxCacheSize\`, default 100). See also: createRouter, RouterView.`,
     mistakes: `- Calling the result like a component (\`lazy(...)()\`) — it is an inert DESCRIPTOR; assign it to a route \`component\` and the router resolves it (into \`_componentCache\`) on navigation.
-- Assuming \`lazy()\` dedupes concurrent imports — it does not; the router owns caching (bounded LRU, default 100; \`preloadRoute()\` / \`router.preloadComponents()\` warm it before SSR renderToString, which is required so a lazy route is not blank on the server).`,
+- Rendering a page with \`lazy()\` routes on the server without \`preloadRoute()\` / \`router.preloadComponents()\` first — \`renderToString\` is synchronous, so a route whose code is not loaded is blank there.
+- Passing \`loading\` to avoid an empty page — without it the page on screen stays until the new one is there. Pass it when something should take its place at once.`,
   },
 
   'router/serverData': {
@@ -3979,7 +3980,7 @@ import { mount, trackInputLimits } from "@pyreon/runtime-dom"
 
 trackInputLimits()
 mount(h("input", { value: 150, type: "range", max: 200 }), document.body) // shows 150, not 100`,
-    notes: `Keep the value of an \`<input>\` right when its \`type\`, \`min\`, \`max\` or \`step\` is written after it or changes later. A range ends at 100 until it has another \`max\`, so the browser cuts a value of 150 that comes first; with this on, the app's value is written again after each of these attributes, until the user changes the field. The compiler emits the call for a module with such an \`<input>\`, so call it yourself only for a field that the compiler cannot see: \`type: 'range'\` in a spread, in \`h()\`, or with a compat package. Once when the app starts; calling it again does nothing. In development a warning says when a range was cut for that reason. See also: trackSelectOptions, mount. Added in v0.60.0.`,
+    notes: `Keep the value of an \`<input>\` right when its \`type\`, \`min\`, \`max\` or \`step\` is written after it or changes later. A range ends at 100 until it has another \`max\`, so the browser cuts a value of 150 that comes first; with this on, the app's value is written again after each of these attributes, until the user changes the field. The compiler emits the call for a module with such an \`<input>\`, also in \`h()\` or as \`tag="input"\`, and for a component with \`type="range"\`, such as a styled input. Call it yourself only for a field that the compiler cannot see: \`type: 'range'\` in a spread, or an app that is not compiled or uses a compat package. Once when the app starts; calling it again does nothing. In development a warning says when a range was cut for that reason. See also: trackSelectOptions, mount. Added in v0.60.0.`,
     mistakes: `- Calling it in an app that writes \`<input type="range">\` in JSX: the compiler does that already, also with a spread beside the literal \`type\`
 - Expecting it to bring back a value that the limits forbid: a range shows the nearest allowed value, and the app's value returns when the limits allow it`,
   },
@@ -3998,7 +3999,7 @@ mount(
   document.body,
 )
 names.set(["a", "b"]) // selects "b"`,
-    notes: 'Let a `<select value>` wait for its option. Setting the value selects an option only if it exists at that moment, so a list that loads after the mount would leave the first option selected. With this on, the select takes the value once the option arrives, unless the user has picked one before. It also gives the option of the first value the `selected` attribute, as the server does, so `form.reset()` goes back to it. The compiler emits the call for a module with a `<select value>` or a `<select {...spread}>`; call it yourself, once when the app starts, only when you build selects with `h()` or a compat package. See also: trackInputLimits, mount. Added in v0.60.0.',
+    notes: `Let a \`<select value>\` wait for its option. Setting the value selects an option only if it exists at that moment, so a list that loads after the mount would leave the first option selected. With this on, the select takes the value once the option arrives, unless the user has picked one before. It also gives the option of the first value the \`selected\` attribute, as the server does, so \`form.reset()\` goes back to it. The compiler emits the call for a module with a \`<select value>\` or a \`<select {...spread}>\`, also in \`h()\` or as \`tag="select"\`, and for one that makes a component of it: \`styled('select')\`. Call it yourself, once when the app starts, only in an app that is not compiled or uses a compat package. See also: trackInputLimits, mount. Added in v0.60.0.`,
     mistakes: `- Calling it in an app that writes \`<select value={…}>\` in JSX: the compiler does that already
 - Expecting it to undo a choice: once the value was applied or the user picked an option, the selection is the user's; set the signal to select something else`,
   },

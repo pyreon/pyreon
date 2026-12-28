@@ -40,7 +40,6 @@ import {
   setContextOwner,
   setCurrentScope,
   type EffectScope,
-  type RunCapture,
 } from '@pyreon/reactivity'
 import {
   _noopDispose,
@@ -57,7 +56,9 @@ import {
   _openOwnerFrame,
   _ownEnd,
   _renderBind,
+  _slotValue,
   _captureRun,
+  _newRun,
   _dropRun,
   _isAsked,
   _frameReads,
@@ -1275,7 +1276,7 @@ export function bindPolymorphicText(
   const into = _at(parentAtSetup)
   const dispose = _renderBind(() => {
     if (process.env.NODE_ENV !== 'production') _noteReads()
-    const v = _call(into, child)
+    const v = _slotValue(_call, into, child)
     if (core === null) {
       if (isPolyTextish(v)) {
         written = writePolyText(text, v, written)
@@ -1415,7 +1416,7 @@ function mountAccessorChild(child: () => VNodeChild | VNodeChild[], parent: Node
     if (text !== null) {
       // Classified textish on the first run: write text until a non-text value
       // arrives, then hand every later value to the swap core.
-      const v = _call(foreign, child as () => VNodeChild)
+      const v = _slotValue(_call, foreign, child as () => VNodeChild)
       if (core === null) {
         if (isPolyTextish(v)) {
           written = writePolyText(text, v, written)
@@ -1436,7 +1437,7 @@ function mountAccessorChild(child: () => VNodeChild | VNodeChild[], parent: Node
     // ends up owning the binding — here for text, the structural machinery's
     // first run otherwise — so a single call registers exactly where it did
     // when the machinery made its own call.
-    const run: RunCapture = { inner: null, cleanups: null }
+    const run = _newRun()
     // Re-run while undecided: mount where the placeholder holds the slot, in its
     // LIVE parent, and let errors propagate as any re-run's do.
     const at: Node | null = placeholder ?? anchor

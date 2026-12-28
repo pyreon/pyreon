@@ -118,7 +118,7 @@ interface RouterOptions {
 | `scrollBehavior` | `ScrollBehaviorFn \| "top" \| "restore" \| "none"` | `"top"`   | Scroll behavior on navigation                                                                                                                      |
 | `trailingSlash`  | `"strip" \| "add" \| "ignore"`                     | `"strip"` | Trailing slash handling: `"strip"` removes trailing slashes before matching, `"add"` ensures paths end with `/`, `"ignore"` does no normalization. |
 | `url`            | `string`                                           | -         | Initial URL for SSR (when `window.location` is unavailable)                                                                                        |
-| `onError`        | `(err, route) => undefined \| false`               | -         | Called when a loader or a navigation fails. Return `false` to cancel the navigation of a loader that failed.                                      |
+| `onError`        | `(err, route) => undefined \| false`               | -         | Called when a loader, the code of a `lazy()` page or a navigation fails. Return `false` to cancel the navigation when a loader or the code failed. |
 | `maxCacheSize`   | `number`                                           | `100`     | Max number of resolved lazy components to cache (LRU eviction)                                                                                     |
 | `links`          | `LinkConfig`                                       | -         | `<Link>` external-link behaviour — `sameOriginAbsolute` (`'internal'` \| `'external'`), `externalNewTab`, `externalRel`. See [External links](#external-links). |
 | `tabs`           | `RouterTabs` (from `routerTabs([{ name, root }])`) | -         | One back stack per tab for a tab-bar app. See [Tab stacks](#tab-stacks). |
@@ -898,7 +898,7 @@ function AdminLayout() {
 }
 ```
 
-`RouterView` handles lazy-loaded components automatically: it shows the loading component while the chunk loads, retries on failure, and shows the error component after all retries are exhausted.
+A page made with [`lazy()`](#lazy-loading) appears here when its code and its data are there. With a `loading` component, that one appears first.
 
 When a route has a loader, `RouterView` wraps the route component with a `LoaderDataContext` provider so `useLoaderData()` works inside.
 
@@ -1481,7 +1481,7 @@ If a named route does not exist, the router logs a warning and navigates to `/`.
 
 **Navigation is async — and reports what it did:**
 
-`push()` and `replace()` return promises that resolve after all guards, loaders, and the navigation commit have completed — with a `NavigationResult` telling you what happened:
+`push()` and `replace()` return promises that resolve after all guards, loaders, the code of a [`lazy()`](#lazy-loading) page, and the navigation commit have completed — with a `NavigationResult` telling you what happened:
 
 ```tsx
 async function handleLogin() {
@@ -2112,14 +2112,14 @@ const routes = [
   {
     path: '/dashboard',
     component: lazy(() => import('./pages/Dashboard'), {
-      loading: LoadingSpinner, // shown while loading
+      loading: LoadingSpinner, // shown while the code loads
       error: LoadError, // shown if all retries fail
     }),
   },
   {
     path: '/settings',
     component: lazy(() => import('./pages/Settings')),
-    // No loading or error component -- renders null while loading
+    // No loading component -- the page you are on stays until this one is there
   },
 ]
 ```
@@ -2131,27 +2131,34 @@ function lazy(
 ): LazyComponent
 ```
 
+### When the Page Appears
+
+After the guards have answered, the router loads the code of a page beside its data, and the code of a lazy layout beside both. The page you are on stays until everything is there. Then the address, the title and the page change together, and `await router.push(…)` resolves. Until then [`useTransition()`](#route-transitions) is `true`, so a layout can show that something is on its way.
+
+With a `loading` component the navigation does not wait for the code. It ends when the data is there, and `loading` stands in the page's place until the code arrives.
+
+A guard or a redirect that refuses never loads the code of the page. A `redirect()` or `notFound()` from a loader does not wait for it.
+
 ### Lazy Loading Features
 
 - **Automatic retries** -- 3 attempts with exponential backoff (500ms, 1s, 2s).
-- **Stale chunk detection** -- If a chunk still fails after the retries with a `TypeError` ("Failed to fetch") or `SyntaxError`, the router assumes a post-deploy stale chunk and reloads the page, at most once per path per minute (a page that still fails after that reload shows the error component instead of reloading again).
-- **Loading component** -- Optional component shown during loading. If not provided, `null` is rendered.
-- **Error component** -- Optional component shown after all retries fail. If not provided, `null` is rendered.
+- **Stale chunk detection** -- If a chunk still fails after the retries with a `TypeError` ("Failed to fetch") or `SyntaxError`, the router assumes a post-deploy stale chunk and loads the new address as a document. A page that is already open reloads, at most once per path per minute (if it still fails after that reload, it shows the error component instead of reloading again).
+- **Loading component** -- Optional component shown while the code loads. Without one, the page you are on stays.
+- **Error component** -- Optional component shown after all retries fail. Without one, the nearest `errorComponent` of the route and its parents is shown, else a short text. Each of them gets the same props as an `errorComponent`: `error`, `reset` and the route's. `reset()` loads the code again.
+- **`onError`** -- The router's [`onError`](#routeroptions) hears of a code that did not load. Return `false` to stay on the page you are on, as for a loader. The next visit tries again.
 - **LRU cache** -- Resolved components are cached in a per-router `Map`. When the cache exceeds `maxCacheSize` (default 100), the oldest entry is evicted.
 
 ```tsx
-function LoadingSpinner() {
-  return <div class="spinner">Loading...</div>
-}
+import type { ComponentFn } from '@pyreon/core'
 
-function LoadError() {
-  return (
-    <div class="error">
-      <p>Failed to load this page.</p>
-      <button onClick={() => window.location.reload()}>Reload</button>
-    </div>
-  )
-}
+const LoadingSpinner: ComponentFn = () => <div class="spinner">Loading...</div>
+
+const LoadError: ComponentFn = (props) => (
+  <div class="error">
+    <p>Failed to load this page.</p>
+    <button onClick={props.reset as () => void}>Try again</button>
+  </div>
+)
 ```
 
 ### Lazy Component Resolution
@@ -2838,7 +2845,7 @@ function App() {
 }
 ```
 
-`useTransition()` returns `() => boolean` directly (not an object). The accessor is `true` from the start of navigation (guard evaluation, loader fetching) until the navigation settles, whatever its outcome (the same count as `router.pending()`).
+`useTransition()` returns `() => boolean` directly (not an object). The accessor is `true` from the start of navigation (guard evaluation, loader fetching, the code of a `lazy()` page) until the navigation settles, whatever its outcome (the same count as `router.pending()`).
 
 ## Accessibility — route announcements
 
