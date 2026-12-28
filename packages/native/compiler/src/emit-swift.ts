@@ -46,6 +46,7 @@ import { swiftStr } from './string-literals'
 import { resolveDateFieldShape, type DateBound } from './date-field-shape'
 import { functionInJsonWarning } from './function-in-json'
 import { callbackProp, calledCallback, calledHandler, componentArities, functionArities, type HandlerScope, NO_ARGUMENTS, readsResult } from './handler-call'
+import { componentInReach, memberName, scopeInReach } from './hidden-functions'
 import { resolveFieldShape } from './field-shape'
 import { resolveSelectOptions } from './select-shape'
 import { effectTriggerPaths, effectUse, unseenCallWarning, type EffectRead } from './effect-deps'
@@ -1991,7 +1992,7 @@ export function emitSwift(
   // Emit components — populates _needsSwift{Suspense,ErrorBoundary,KeepAlive}Wrapper
   // if any of those elements is encountered.
   const componentParts: string[] = []
-  for (const c of [...components, ...preparedComponents]) componentParts.push(emitSwiftComponent(c))
+  for (const c of [...components, ...preparedComponents]) componentParts.push(componentInReach(c, 'swift', emitSwiftComponent))
   // Emit synthesized anonymous-object structs (collected during component
   // emit) at module scope. Swift allows top-level type forward refs, so
   // ordering vs the components is irrelevant.
@@ -2575,7 +2576,7 @@ function emitSwiftComponent(c: ComponentIR): string {
   _functionNames = moduleFunctionNamesSwift()
   _scopeModuleFunctions = new Set(_functionNames)
   _componentScopes = resolveComponentScopes(c, _scopeModuleFunctions, pluginDeclIsCallable)
-  _activeMemberPropNames = new Set(c.propsParamName === undefined ? [] : c.props.map((p) => p.name))
+  _activeMemberPropNames = new Set(c.propsParamName === undefined ? [] : c.props.map((p) => nativeNames(p.name)))
   _zeroArgFnNames = new Set(_zeroArgHelperNames)
   _fnArities = componentArities(c, _helperArities)
   _serviceBindings = bindServices(c.decls)
@@ -2606,7 +2607,7 @@ function emitSwiftComponent(c: ComponentIR): string {
   // Render props / view slots of THIS component, and the view helpers in
   // scope (file-scope + this component's own). Both must be known before any
   // of the body is emitted — a call to either is a view, not a value.
-  const slots = _componentSlotsMap.get(c.name) ?? slotPropsOf(c)
+  const slots = slotPropsOf(c)
   _activeSlots = new Map(slots.map((sl) => [sl.name, sl]))
   _viewHelpersSwift = new Map(_moduleViewHelpersSwift)
   for (const d of c.decls) {
@@ -5702,7 +5703,7 @@ function warnIntegerNaNTest(test: 'isNaN' | 'isFinite', arg: ExprIR, shown: stri
 
 /** `untrack(fn)` / `batch(fn)` / `sig.peek()` as their plain evaluation (see the call site), or `undefined`. */
 function swiftReactivityPassthrough(e: Extract<ExprIR, { kind: 'call' }>, indent: number): string | undefined {
-  if (e.args.length === 0 && e.callee.kind === 'member' && e.callee.property === 'peek' && !e.callee.optional) {
+  if (e.args.length === 0 && e.callee.kind === 'member' && e.callee.property === 'peek' && !e.callee.optional && propRefName(e.callee, _activePropsParamName) === null) {
     const read: ExprIR = { kind: 'call', callee: e.callee.object, args: [] }
     return emitSwiftExpr(read, indent)
   }
@@ -6318,7 +6319,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
         e.args.length === 0 &&
         _signalNames.has(e.callee.property)
       ) {
-        return swiftIdent(e.callee.property)
+        return swiftIdent(memberName(e.callee.property))
       }
       // Service accessor reads (services.ts `accessorReads`). On the web these
       // members are ACCESSORS (`bt.scanning()`, `cb.copied()`, and the hook's
@@ -6539,7 +6540,9 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       // Each rewrite preserves the semantic intent. Methods with the
       // same name AND semantics on both targets (`.filter`, `.map`,
       // `.reduce`) pass through unchanged.
-      if (e.callee.kind === 'member') {
+      // What a component calls on its props is the caller's function, also under the name of a method: `props.reverse()`.
+      const isProp = propRefName(e.callee, _activePropsParamName) !== null
+      if (e.callee.kind === 'member' && !isProp) {
         const obj = emitSwiftExpr(e.callee.object, indent)
         // A method call on an OPTIONAL receiver keeps the chain optional:
         // `m.handles?.filter(…)`. The member-READ emit decides this per link,
@@ -7472,7 +7475,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
         e.object.kind === 'identifier' &&
         e.object.name === _activePropsParamName
       ) {
-        return swiftIdent(e.property)
+        return swiftIdent(memberName(e.property))
       }
       // TS-method translation (property side). `.length` doesn't exist
       // on Swift String / Array — both use `.count` for the size
@@ -8363,9 +8366,11 @@ function swiftMemberScope<T>(scope: MemberEmitScope, run: () => T): T {
   _activePropsParamName = scope.receiver
   _activeMemberReceiver = scope.receiver
   try {
-    return scope.observable
+    const code = scope.observable
       ? withObservableMembers([..._signalNames, ...functionNames(decls)], run)
       : run()
+
+    return scopeInReach(code, scope, 'swift')
   } finally {
     _signalNames = savedSignals
     _functionNames = savedFunctions

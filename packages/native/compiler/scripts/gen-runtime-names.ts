@@ -1,23 +1,40 @@
 /**
  * Generate `src/runtime-names.ts`: every function, constant and variable that the native runtimes declare at the top level
- * of a file, in Swift or in Kotlin.
+ * of a file, in Swift or in Kotlin, and every function of the platform that native code calls by its bare name.
  *
  * The compiled code calls them by these names, and an app compiles beside them: each dependency's `native/swift/*.swift`
  * is in the app's own module, and Kotlin takes an app's own function before one that a star import brings in. So what an
- * app declares under one of these names has another one in native code (`own-names.ts`).
+ * app declares under one of these names has another one in native code (`own-names.ts`): in `function max(a, b)` that
+ * uses `Math.max`, the Swift `max` would be the function itself.
  *
- * The list is a pure function of the runtime sources: `runtime-names.test.ts` reads them again and fails when the
- * committed file is stale.
+ * `runtime-names.test.ts` reads the runtime sources again and fails when the committed file is stale, and it collects the
+ * calls that the emitters, the plugins and the co-located Swift runtimes write, and fails at one that no list has.
  *
  * Run: `bun packages/native/compiler/scripts/gen-runtime-names.ts`
  */
 
 import { globSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
+import { SWIFT_MODULES } from '../src/hidden-functions'
 import { shippedRuntimeSwift, swiftCode } from './gen-swift-reserved-names'
 
 const REPO = resolve(import.meta.dirname, '../../../..')
 const OUT = join(import.meta.dirname, '../src/runtime-names.ts')
+
+/** The functions of the platforms that native code calls by their bare names: Swift's and Foundation's, then the ones of Kotlin, Compose and Android. */
+export const PLATFORM_FUNCTIONS: readonly string[] = [
+  ...Object.values(SWIFT_MODULES).flat(),
+  ...`
+  arrayOf awaitEachGesture awaitFirstDown delay derivedStateOf detectDragGestures
+  detectHorizontalDragGestures detectTapGestures detectTransformGestures detectVerticalDragGestures drag emptyList emptyMap
+  fadeIn fadeOut heading isSystemInDarkTheme listOf mapOf maxOf minOf mutableListOf mutableMapOf mutableSetOf mutableStateOf
+  onDispose painterResource println remember rememberCoroutineScope rememberLauncherForActivityResult rememberScrollState
+  repeat run runCatching scaleIn scaleOut setOf slideInHorizontally slideInVertically slideOutHorizontally slideOutVertically
+  spring tween withContext
+  `
+    .trim()
+    .split(/\s+/),
+]
 
 /** Every shipped runtime Kotlin file: the co-located ones of a package, and the runtime and router packages. */
 export const shippedRuntimeKotlin = (repo: string = REPO): string[] =>
@@ -47,11 +64,11 @@ export function scanRuntimeNames(repo: string = REPO): string[] {
   return [...new Set([...swift, ...kotlin])].sort()
 }
 
-/** The generated module's text for `names`. */
-export function renderRuntimeNames(names: readonly string[]): string {
+/** The generated module's text for the `declared` names and the functions of the platforms. */
+export function renderRuntimeNames(declared: readonly string[]): string {
   const rows: string[] = []
   let row = ''
-  for (const name of names) {
+  for (const name of [...new Set([...declared, ...PLATFORM_FUNCTIONS])].sort()) {
     if (row.length + name.length + 1 > 116) {
       rows.push(row)
       row = ''
@@ -64,7 +81,8 @@ export function renderRuntimeNames(names: readonly string[]): string {
 // Regenerate: bun packages/native/compiler/scripts/gen-runtime-names.ts
 //
 // The functions, constants and variables that the native runtimes declare at the top level of a file, in Swift or in
-// Kotlin. What an app declares under one of these names has another one in native code (\`own-names.ts\`).
+// Kotlin, and the functions of the platforms that native code calls by their bare names. What an app declares under one of
+// these names has another one in native code (\`own-names.ts\`).
 // Freshness: \`tests/runtime-names.test.ts\`.
 
 // One string, not a list: the quotes and commas of a list are bytes for nothing.
@@ -79,7 +97,6 @@ ${rows.join('\n')}
 }
 
 if (import.meta.main) {
-  const names = scanRuntimeNames()
-  writeFileSync(OUT, renderRuntimeNames(names), 'utf8')
-  console.log(`wrote ${names.length} names to ${relative(REPO, OUT)}`)
+  writeFileSync(OUT, renderRuntimeNames(scanRuntimeNames()), 'utf8')
+  console.log(`wrote ${relative(REPO, OUT)}`)
 }

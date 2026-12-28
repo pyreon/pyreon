@@ -1286,10 +1286,11 @@ function namesTaken(isRuntime: boolean | undefined): (name: string) => boolean {
   const lowered = knownFunctions()
   // The source of a runtime declares the others itself.
   if (isRuntime === true) return (name) => lowered.has(name)
-  const { calls, exportRoles, unlowered } = activeRegistries()
+  const { calls, exprs, exportRoles, unlowered } = activeRegistries()
   const read = new Set([
     ...READ_FUNCTIONS,
     ...calls.tier2Calls.keys(),
+    ...exprs.identifiers.keys(),
     ...[...exportRoles.values()].flatMap((roles) => [...roles.keys()]),
     ...[...unlowered.values()].flatMap(({ supported }) => [...(supported ?? [])]).filter((name) => /^[a-z]/.test(name)),
   ])

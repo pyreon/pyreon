@@ -13,6 +13,7 @@
 // `remember {}` blocks run sequentially, so there the declarations name each other directly.
 
 import {
+  bindingOf,
   staticPropKey,
   unwrapTypeLayers,
   type CallRecognizer,
@@ -140,6 +141,15 @@ const recognizeSyncedSignal: CallRecognizer = (_call, ctx) => {
   }
 }
 
+/** The URL of `webSocketChannel(url)`. A function of the app with that name is another channel. */
+function channelUrl(node: AnyNode, ctx: Parameters<CallRecognizer>[1]): ExprIR | undefined {
+  if (node?.type !== 'CallExpression' || node.callee.name !== 'webSocketChannel' || node.arguments.length !== 1) return undefined
+  const channel = ctx.expr(node)
+  if (channel.kind !== 'call' || channel.callee.kind !== 'identifier' || bindingOf(channel.callee)?.kind === 'app') return undefined
+
+  return channel.args[0]
+}
+
 /**
  * `const link = connectPyreonSync(doc, webSocketChannel(url))` — the doc's LWW ops over a WebSocket relay. Natively
  * the transport is `PyreonSyncTransport` over `PyreonSyncWebSocketChannel`, opened when the component appears and
@@ -150,14 +160,8 @@ const recognizeSyncedSignal: CallRecognizer = (_call, ctx) => {
 const recognizeLink: CallRecognizer = (_call, ctx) => {
   const name = ctx.declName
   const docArg = unwrapTypeLayers(ctx.args[0] as AnyNode | undefined)
-  const channelArg = unwrapTypeLayers(ctx.args[1] as AnyNode | undefined)
-  const channelCallee = channelArg?.type === 'CallExpression' ? (channelArg.callee as AnyNode) : undefined
-  if (
-    docArg?.type !== 'Identifier' ||
-    channelCallee?.type !== 'Identifier' ||
-    channelCallee.name !== 'webSocketChannel' ||
-    (channelArg.arguments as AnyNode[]).length !== 1
-  ) {
+  const url = channelUrl(unwrapTypeLayers(ctx.args[1] as AnyNode | undefined), ctx)
+  if (docArg?.type !== 'Identifier' || url === undefined) {
     ctx.report(
       `connectPyreonSync \`${name}\`: native lowers \`connectPyreonSync(doc, webSocketChannel(url))\` — a \`new PyreonCrdtDoc(...)\` binding and an inline WebSocket channel with one URL argument. A custom SyncChannel has no native shape.`,
     )
@@ -167,10 +171,7 @@ const recognizeLink: CallRecognizer = (_call, ctx) => {
 
   return {
     type: LINK_TYPE,
-    payload: {
-      docBinding: docArg.name as string,
-      url: ctx.expr((channelArg.arguments as AnyNode[])[0]),
-    } as unknown as ExtPayload,
+    payload: { docBinding: docArg.name as string, url } as unknown as ExtPayload,
   }
 }
 

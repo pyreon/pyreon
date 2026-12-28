@@ -74,6 +74,7 @@ import { kotlinStr } from './string-literals'
 import { resolveDateFieldShape, type DateBound } from './date-field-shape'
 import { functionInJsonWarning } from './function-in-json'
 import { callbackProp, calledCallback, calledHandler, componentArities, functionArities, type HandlerScope, NO_ARGUMENTS, readsResult } from './handler-call'
+import { componentInReach, memberName, scopeInReach } from './hidden-functions'
 import { resolveFieldShape } from './field-shape'
 import { resolveSelectOptions } from './select-shape'
 import {
@@ -1677,7 +1678,7 @@ export function emitKotlin(
   // if any of those elements is encountered.
   const componentParts: string[] = []
   for (const c of [...components, ...preparedComponents])
-    componentParts.push(emitKotlinComponent(c))
+    componentParts.push(componentInReach(c, 'kotlin', emitKotlinComponent))
   // consulted AFTER helper + component emission — the flag is set during it
   if (_needsKotlinThrown) parts.push(KOTLIN_THROWN_PREAMBLE)
   // Emit synthesized anonymous-object data classes (collected during
@@ -2068,7 +2069,7 @@ function emitKotlinComponent(c: ComponentIR): string {
   _activeFunctionProps = new Map(
     c.propsParamName === undefined
       ? []
-      : c.props.flatMap((p) => (p.type.kind === 'function' ? [[p.name, p.type.params.length] as const] : [])),
+      : c.props.flatMap((p) => (p.type.kind === 'function' ? [[nativeNames(p.name), p.type.params.length] as const] : [])),
   )
   _componentFunNamesK = new Set(c.decls.flatMap((d) => (d.kind === 'function' ? [d.name] : [])))
   _zeroArgFnNames = new Set(_zeroArgHelperNames)
@@ -2088,9 +2089,7 @@ function emitKotlinComponent(c: ComponentIR): string {
     if (typeIsFunctionOrOptionalFunction(p.type)) _functionNames.add(p.name)
   }
   // Render props / view slots + view helpers in scope — see emit-swift.
-  _activeSlotsKotlin = new Map(
-    (_componentSlotsMapKotlin.get(c.name) ?? slotPropsOf(c)).map((sl) => [sl.name, sl]),
-  )
+  _activeSlotsKotlin = new Map(slotPropsOf(c).map((sl) => [sl.name, sl]))
   _viewHelpersKotlin = new Map(_moduleViewHelpersKotlin)
   for (const d of c.decls) {
     const vh = viewHelperFromDecl(d)
@@ -4576,7 +4575,7 @@ function warnKotlinIntegerNaNTest(test: 'isNaN' | 'isFinite', arg: ExprIR, shown
 
 /** Mirror of `swiftReactivityPassthrough`. */
 function kotlinReactivityPassthrough(e: Extract<ExprIR, { kind: 'call' }>, indent: number): string | undefined {
-  if (e.args.length === 0 && e.callee.kind === 'member' && e.callee.property === 'peek' && !e.callee.optional) {
+  if (e.args.length === 0 && e.callee.kind === 'member' && e.callee.property === 'peek' && !e.callee.optional && propRefName(e.callee, _activePropsParamName) === null) {
     const read: ExprIR = { kind: 'call', callee: e.callee.object, args: [] }
     return emitKotlinExpr(read, indent)
   }
@@ -5159,7 +5158,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
         e.args.length === 0 &&
         _signalNames.has(e.callee.property)
       ) {
-        return kotlinIdent(e.callee.property)
+        return kotlinIdent(memberName(e.callee.property))
       }
       // Service accessor reads (services.ts `accessorReads`) — the web spells
       // them as accessors (`bt.scanning()`), the native container stores them as
@@ -5349,7 +5348,9 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
       // The warning count after the method arms' operands are emitted — an arm
       // that already named its shape suppresses the generic shape warning.
       let warningsBeforeArms = -1
-      if (e.callee.kind === 'member') {
+      // What a component calls on its props is the caller's function, also under the name of a method: `props.reverse()`.
+      const isProp = propRefName(e.callee, _activePropsParamName) !== null
+      if (e.callee.kind === 'member' && !isProp) {
         const obj = emitKotlinExpr(e.callee.object, indent)
         // A method call whose RECEIVER chain is optional must keep the chain
         // optional: `m?.handles?.filter(…)`. The member emit already
@@ -5963,10 +5964,10 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
       }
       // Swift twin's rationale — a JS Array/String method with no lowering
       // reaches this verbatim re-emit; name it.
-      warnUnmappedMemberMethod(e)
+      if (!isProp) warnUnmappedMemberMethod(e)
       // A MAPPED method whose arm did not cover this argument shape (and did
       // not already name it) — see method-shapes.ts.
-      if (e.callee.kind === 'member' && _emitWarnings.length === warningsBeforeArms) {
+      if (e.callee.kind === 'member' && !isProp && _emitWarnings.length === warningsBeforeArms) {
         const w = uncoveredMethodShapeWarning(
           e.callee.property,
           e.args.length,
@@ -6096,7 +6097,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
         e.object.kind === 'identifier' &&
         e.object.name === _activePropsParamName
       ) {
-        return kotlinIdent(e.property)
+        return kotlinIdent(memberName(e.property))
       }
       // Phase 5: native data/services hooks. Each container's reactive fields
       // are Compose `MutableState` (read `.value`); Bool getters
@@ -6894,7 +6895,7 @@ function kotlinMemberScope<T>(scope: MemberEmitScope, run: () => T): T {
   _moduleStateShadowKt = scope.receiver === undefined ? namesDeclared(decls, scope.leftOut) : new Set()
   _memberFunctionsKotlin = scope.receiver === undefined ? { owner: scope.name, names: new Set(functionNames(decls)) } : undefined
   try {
-    return run()
+    return scopeInReach(run(), scope, 'kotlin')
   } finally {
     _signalNames = savedSignals
     _functionNames = savedFunctions

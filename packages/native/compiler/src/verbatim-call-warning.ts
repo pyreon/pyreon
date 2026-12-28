@@ -31,18 +31,22 @@ export const THIRD_PARTY_SCHEMA_LIBRARIES: ReadonlySet<string> = new Set(['zod',
 export type PyreonFunctionImports = ReadonlyMap<string, { readonly source: string; readonly imported: string }>
 
 /**
- * Strip string literals and comments so a name inside embedded HTML / JS text does not count as a call.
+ * `code` with a space for each character of a comment and of a string literal's text, so that a name inside embedded
+ * HTML / JS text does not count as a call. Every other character stays at its place.
  *
  * An INTERPOLATION inside a string is code, not text, and is kept: Swift's `"\(f(x))"` and Kotlin's `"${f(x)}"` are
  * where a JS template literal lands, and an unlowered call there (`` `<b>${escapeJsonForScript(s)}</b>` ``) survives
  * verbatim exactly like one outside a string. Stripping the whole literal hid it, and the build failed with no warning.
  */
-function stripLiteralsAndComments(code: string): string {
+export function codeOnly(code: string): string {
   return scanCode(code, 0, undefined).out
 }
 
+/** A space for each character, but for the ends of lines. */
+const blank = (text: string): string => text.replace(/[^\n]/g, ' ')
+
 /**
- * Scan `code` from `start` as CODE, dropping comments and string text. With a `close` character, stop at the first
+ * Scan `code` from `start` as CODE, blanking comments and string text. With a `close` character, stop at the first
  * unbalanced `close` (the end of an interpolation) and return the index just past it.
  */
 function scanCode(code: string, start: number, close: ')' | '}' | undefined): { out: string; end: number } {
@@ -53,17 +57,17 @@ function scanCode(code: string, start: number, close: ')' | '}' | undefined): { 
   while (i < code.length) {
     const c = code[i]!
     const n = code[i + 1]
-    if (close !== undefined && c === close && depth === 0) return { out, end: i + 1 }
+    if (close !== undefined && c === close && depth === 0) return { out: `${out} `, end: i + 1 }
     if (open !== undefined && c === open) depth++
     else if (close !== undefined && c === close) depth--
     const afterComment = c === '/' ? skipComment(code, i, n) : undefined
     if (afterComment !== undefined) {
+      out += blank(code.slice(i, afterComment))
       i = afterComment
     } else if (c === '"') {
       const triple = code.startsWith('"""', i)
       const s = scanString(code, i + (triple ? 3 : 1), triple)
-      // The literal's text is dropped; its interpolations stay, separated so they cannot glue onto a neighbour.
-      out += ` ${s.out} `
+      out += `${triple ? '   ' : ' '}${s.out}`
       i = s.end
     } else {
       out += c
@@ -87,7 +91,7 @@ function skipComment(code: string, i: number, next: string | undefined): number 
   let j = i + 2
   while (j < code.length && !(code[j] === '*' && code[j + 1] === '/')) j++
 
-  return j + 2
+  return Math.min(j + 2, code.length)
 }
 
 /** Scan a string body from `start` to its closing quote, returning only the code of its interpolations. */
@@ -95,16 +99,18 @@ function scanString(code: string, start: number, triple: boolean): { out: string
   let out = ''
   let i = start
   while (i < code.length) {
-    if (triple ? code.startsWith('"""', i) : code[i] === '"') return { out, end: i + (triple ? 3 : 1) }
+    if (triple ? code.startsWith('"""', i) : code[i] === '"') return { out: `${out}${triple ? '   ' : ' '}`, end: i + (triple ? 3 : 1) }
     const c = code[i]!
     const n = code[i + 1]
     // Swift `\(…)` and Kotlin `${…}`: the expression inside is code.
     if ((c === '\\' && n === '(') || (c === '$' && n === '{')) {
       const inner = scanCode(code, i + 2, c === '\\' ? ')' : '}')
-      out += ` ${inner.out} `
+      out += `  ${inner.out}`
       i = inner.end
     } else {
-      i += c === '\\' ? 2 : 1
+      const next = Math.min(i + (c === '\\' ? 2 : 1), code.length)
+      out += blank(code.slice(i, next))
+      i = next
     }
   }
 
@@ -113,7 +119,7 @@ function scanString(code: string, start: number, triple: boolean): { out: string
 
 /** Whether the emitted `code` still spells the imported `local` (as a call or a value) with nothing native declaring it. */
 export function survivesInOutput(local: string, code: string): boolean {
-  const body = stripLiteralsAndComments(code)
+  const body = codeOnly(code)
   const name = escapeRegExp(local)
   // Not a member (`x.name`), and not a label (`name:`, `name =`), which a native API's parameter can share.
   if (!new RegExp(`(?<![\\w.$])${name}(?![\\w$])(?!\\s*(?::|=(?!=)))`).test(body)) return false
@@ -134,7 +140,7 @@ export function verbatimPyreonCallWarnings(
   writtenAs: (name: string) => readonly string[] = (name) => [name],
 ): string[] {
   if (imports.size === 0) return []
-  const body = stripLiteralsAndComments(code)
+  const body = codeOnly(code)
   const out: string[] = []
   const reported = new Set<string>()
   // The source with its import lines removed: a name that only appears in an `import` is not a use.
@@ -206,7 +212,7 @@ export function verbatimPyreonTypeWarnings(
   existingWarnings: readonly string[],
 ): string[] {
   if (typeImports === undefined || typeImports.size === 0) return []
-  const body = stripLiteralsAndComments(code)
+  const body = codeOnly(code)
   const out: string[] = []
   const reported = new Set<string>()
   for (const [local, imp] of typeImports) {
@@ -384,8 +390,8 @@ export function platformLeftovers(
   target: string,
   existingWarnings: readonly string[],
 ): PlatformLeftover[] {
-  const body = stripLiteralsAndComments(code)
-  const sourceBody = stripLiteralsAndComments(source.replace(/^\s*import\b[^\n]*$/gm, ''))
+  const body = codeOnly(code)
+  const sourceBody = codeOnly(source.replace(/^\s*import\b[^\n]*$/gm, ''))
   const known = existingWarnings.join('\n')
   const mentioned = (name: string) => new RegExp(`(?<![\\w$])${escapeRegExp(name)}(?![\\w$])`).test(known)
   const out: PlatformLeftover[] = []
