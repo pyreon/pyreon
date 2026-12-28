@@ -78,7 +78,7 @@ import { For, Show } from '@pyreon/core'
 export function App() { const n = cell(1); return <Box><Show when={() => n() > 0}><Text>{n()}</Text></Show><For each={[1]} by={(i) => i}>{(i) => <Text>{i}</Text>}</For></Box> }`)
     expect(of('Box')).toEqual({ kind: 'package', module: '@pyreon/primitives', name: 'Stack', from: '@pyreon/primitives', written: 'Box' })
     expect(of('Show')).toEqual({ kind: 'package', module: '@pyreon/core', name: 'Show', from: '@pyreon/core', written: 'Show' })
-    expect(of('n')).toEqual({ kind: 'local', written: 'n' })
+    expect(of('n')).toEqual({ kind: 'local', at: expect.any(Number), written: 'n' })
   })
 
   it('the same export from every package that passes it on, also under another name', () => {
@@ -203,7 +203,7 @@ export function App() { const net = useNet(); return <Stack><Task title="a" /><T
     for (const target of ['swift', 'kotlin'] as const) {
       const of = inFile(source, target)
       expect(of('Task'), target).toMatchObject({ kind: 'app', is: 'component', written: 'Task' })
-      expect(of('net'), target).toEqual({ kind: 'local', written: 'net' })
+      expect(of('net'), target).toEqual({ kind: 'local', at: expect.any(Number), written: 'net' })
     }
   })
 
@@ -224,7 +224,7 @@ export function App() { const net = useNet(); return <Stack><Task title="a" /><T
       'lib/math.ts': `export function sum(n: number): number { return n + 1 }\n`,
     })
     expect(of('sum')).toEqual({ kind: 'app', file: join(dir, 'lib/math.ts'), name: 'sum', is: 'function', from: '../lib/math', written: 'sum' })
-    expect(of('base')).toEqual({ kind: 'local', written: 'base' })
+    expect(of('base')).toEqual({ kind: 'local', at: expect.any(Number), written: 'base' })
   })
 })
 
