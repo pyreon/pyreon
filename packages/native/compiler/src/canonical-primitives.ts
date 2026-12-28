@@ -154,6 +154,18 @@ export function refuseNameOfBuiltIn(e: JsxElementIR, isOwn: boolean, target: 'sw
   )
 }
 
+/** SwiftUI's names for a layout and a control. An app can write them without an import. */
+const SWIFTUI_NAMES: ReadonlySet<string> = new Set(['VStack', 'HStack', 'ZStack', 'ScrollView', 'TextField', 'Checkbox'])
+
+/** Stops the build at an element that nothing declares: the output would call a view that is not there. */
+export function refuseUndeclaredElement(e: JsxElementIR): void {
+  const binding = elementBinding(e)
+  if (binding.kind !== 'free' || SWIFTUI_NAMES.has(e.tag) || !/^[A-Z]/.test(e.tag)) return
+  throw new Error(
+    `[Pyreon] \`<${binding.written}>\` is neither imported nor declared in this file, and no built-in element has that name. Import it, or \`declare\` it when it is a view of your native project. A build for iOS or Android does not read \`jsxAutoImport.mappings\` of the Vite config.`,
+  )
+}
+
 // ============================================================================
 // Per-target tag name maps
 // ============================================================================

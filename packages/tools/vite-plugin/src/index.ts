@@ -462,6 +462,9 @@ export interface PyreonJsxAutoImportOptions {
    * Source → names mappings. Each entry says "auto-import these names
    * from this source". Order matters: the first mapping that includes
    * a used name wins.
+   *
+   * Only the web build reads this. An app that is also built for iOS or
+   * Android imports its own components explicitly.
    */
   mappings?: Array<{ source: string; names: string[] }>
 }

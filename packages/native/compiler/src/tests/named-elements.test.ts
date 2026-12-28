@@ -84,6 +84,27 @@ ${rest}${app(`<Stack><${tile} title="a" /></Stack>`)}`
     expect(() => compileApp(files, target)).toThrow(/`Tile` is imported from '.\/parts' under another name than the component `Card`/)
   })
 
+  it.each([
+    ['<Card title="a" />', 'Card'],
+    ['<Stack><Kit.Card /></Stack>', 'Kit.Card'],
+  ])('%s, which nothing declares, stops the build with its line and what to write', (body, name) => {
+    const stops = () => transform(`\n${app(body)}`, { target, filename: 'src/App.tsx' })
+    expect(stops).toThrow(/src\/App\.tsx:2:\d+: /)
+    expect(stops).toThrow(`\`<${name}>\` is neither imported nor declared in this file, and no built-in element has that name. Import it, or \`declare\` it`)
+    expect(stops).toThrow('does not read `jsxAutoImport.mappings`')
+  })
+
+  it.each([
+    ["import { MapPin } from './native-views'\n", '<MapPin />'],
+    ['declare const MapPin: () => VNodeChild\n', '<MapPin />'],
+    ['declare function MapPin(): VNodeChild\n', '<MapPin />'],
+    ['', '<VStack><Text>a</Text></VStack>'],
+    ['', '<Element><Heading>a</Heading></Element>'],
+    ['', `<Stack><${target === 'swift' ? 'NativeAndroid' : 'NativeIOS'}><MapPin /></${target === 'swift' ? 'NativeAndroid' : 'NativeIOS'}></Stack>`],
+  ])('%s%s builds', (head, body) => {
+    expect(() => transform(head + app(body), { target })).not.toThrow()
+  })
+
   it('a function of another file under a constant is called as it is', () => {
     const files = {
       'app.tsx': `import { Text } from '@pyreon/primitives'\nimport { add } from './parts'\n${app('<Text>{add(1, 2)}</Text>')}`,

@@ -114,6 +114,7 @@ import {
   isElementOf,
   isOfApp,
   refuseNameOfBuiltIn,
+  refuseUndeclaredElement,
   FIELD_KEYBOARD_SWIFT,
   TEXT_SIZE_PT,
   TEXT_WEIGHT_SWIFT,
@@ -8710,6 +8711,7 @@ function emitSwiftUnclaimedElement(e: Extract<ExprIR, { kind: 'jsx-element' }>, 
   // yet — they fall through to generic emit, which produces the
   // LITERAL tag name in output (not typecheck-clean against the
   // real platform). Ship as real apps demand each.
+  refuseUndeclaredElement(e)
   // Generic SwiftUI View by tag name.
   return emitSwiftGeneric(e, indent)
 }

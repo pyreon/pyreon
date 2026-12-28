@@ -134,6 +134,7 @@ import {
   isElementOf,
   isOfApp,
   refuseNameOfBuiltIn,
+  refuseUndeclaredElement,
   FIELD_KEYBOARD_KOTLIN,
   TEXT_SIZE_PT,
   TEXT_WEIGHT_KOTLIN,
@@ -7280,8 +7281,8 @@ function emitKotlinJsxTag(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: n
   if (tag === 'Link') return emitKotlinLink(e, indent)
   if (tag === 'RouterProvider') return emitKotlinRouterProvider(e, indent)
   if (tag === 'RouterView') return emitKotlinRouterView(e, indent)
-  // 8 other canonical primitives fall through to generic emit until
-  // real apps demand each (see emit-swift.ts comment).
+  refuseUndeclaredElement(e)
+
   return emitKotlinGeneric(e, indent)
 }
 

@@ -734,6 +734,8 @@ The DX-critical question: how does `import { Stack } from '@pyreon/primitives'` 
 - **Web**: `@pyreon/primitives` is a real npm package with real implementations. `Stack` is a `ComponentFn` that renders DOM. Standard module resolution.
 - **iOS / Android (via PMTC)**: The PMTC compiler INTERCEPTS JSX with `<Stack>` etc. at compile time and emits platform-native code BEFORE the runtime is involved. The import is type-anchor only — the JSX never calls into `@pyreon/primitives`'s runtime.
 
+The common elements (`Stack`, `Inline`, `Text`, `Button`, `Press`, `Field`, `Toggle`, `For`, `Show`, `TransitionGroup`) need no import on any target. Your own components do: only the web build reads `jsxAutoImport.mappings` of `@pyreon/vite-plugin`. An iOS or Android build stops at an element that is neither imported nor declared, and where a mapping gives a built-in name such as `Stack` to a component of yours, it shows the built-in one.
+
 The same source file works on all three targets. The compiler-side handling for each target is different but the developer doesn't see it.
 
 ## Migration
