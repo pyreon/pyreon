@@ -1,0 +1,182 @@
+/**
+ * Several heads in one document (#5510): a `<HeadProvider>` with a context of its own, nested or beside the first one, or
+ * another app. They count like the components of one head: of a tag that two of them set, the later one's is written, and
+ * the earlier one's is back when that is gone.
+ */
+import type { ComponentFn, VNodeChild } from '@pyreon/core'
+import { Fragment, h, Show } from '@pyreon/core'
+import { signal } from '@pyreon/reactivity'
+import { hydrateRoot, mount } from '@pyreon/runtime-dom'
+import { afterEach, describe, expect, it } from 'vitest'
+import { createHeadContext, HeadProvider, useHead, type UseHeadInput } from '../index'
+import { applyDocumentAttrs, renderWithHead } from '../ssr'
+
+const Says: ComponentFn<{ head: UseHeadInput | (() => UseHeadInput); children?: VNodeChild }> = (props) => {
+  useHead(props.head)
+
+  return props.children
+}
+
+const own = (head: UseHeadInput | (() => UseHeadInput)): VNodeChild => h(HeadProvider, { context: createHeadContext() }, h(Says, { head }))
+
+const PAGE: UseHeadInput = {
+  title: 'Page',
+  titleTemplate: '%s | Shop',
+  meta: [{ name: 'description', content: 'All we sell' }],
+  link: [{ rel: 'canonical', href: 'https://shop.test/' }],
+  htmlAttrs: { lang: 'en', class: 'light' },
+}
+
+const ends: (() => void)[] = []
+
+const show = (view: VNodeChild): (() => void) => {
+  const end = mount(view, document.body.appendChild(document.createElement('div')))
+  ends.push(end)
+
+  return end
+}
+
+const head = () => {
+  const { documentElement: root } = document
+
+  return [
+    document.title,
+    document.head.querySelector('meta[name="description"]')?.getAttribute('content'),
+    document.head.querySelector('link[rel="canonical"]')?.getAttribute('href'),
+    root.getAttribute('lang'),
+    root.getAttribute('class'),
+  ]
+}
+
+/** Renders the view on the server, puts the page into the document, and hydrates it. */
+const hydrate = async (view: VNodeChild, sent?: () => void): Promise<void> => {
+  const { html, head: tags, htmlAttrs, bodyAttrs } = await renderWithHead(h(Fragment, null, view))
+  const page = applyDocumentAttrs(`<html><head>${tags}</head><body><div>${html}</div></body></html>`, htmlAttrs, bodyAttrs)
+  const { documentElement, head, body } = new DOMParser().parseFromString(page, 'text/html')
+  document.head.innerHTML = head.innerHTML
+  document.body.innerHTML = body.innerHTML
+  for (const [from, to] of [[documentElement, document.documentElement], [body, document.body]] as const) {
+    for (const { name, value } of from.attributes) to.setAttribute(name, value)
+  }
+  sent?.()
+  ends.push(hydrateRoot(document.body.firstElementChild as HTMLElement, view))
+}
+
+const SENT = ['Page | Shop', 'All we sell', 'https://shop.test/', 'en', 'light']
+
+afterEach(() => {
+  for (const end of ends.splice(0)) end()
+  document.head.innerHTML = ''
+  document.body.innerHTML = ''
+  for (const el of [document.documentElement, document.body]) for (const { name } of [...el.attributes]) el.removeAttribute(name)
+})
+
+describe.each<[string, (second: () => VNodeChild) => VNodeChild]>([
+  ['nested', (second) => h(HeadProvider, null, h(Says, { head: PAGE }, second))],
+  ['beside the first one', (second) => [h(HeadProvider, null, h(Says, { head: PAGE })), second]],
+])('a second head, %s', (_place, page) => {
+  const opened = signal(false)
+  const dialog = (input: UseHeadInput) => page(() => h(Show, { when: () => opened() }, () => own(input)))
+
+  afterEach(() => opened.set(false))
+
+  it.each<[string, (view: VNodeChild) => Promise<void>]>([
+    ['a mounted page', async (view) => void show(view)],
+    ['a page of the server', hydrate],
+  ])('leaves the tags of %s, and its title goes with it', async (_kind, start) => {
+    await start(dialog({ title: 'Dialog' }))
+    expect(head()).toEqual(SENT)
+    const elements = [...document.head.querySelectorAll('meta, link')]
+    opened.set(true)
+    expect(head()).toEqual(['Dialog', ...SENT.slice(1)])
+    opened.set(false)
+    expect(head()).toEqual(SENT)
+    expect([...document.head.querySelectorAll('meta, link')]).toEqual(elements)
+    expect(elements.every((el) => el.isConnected)).toBe(true)
+  })
+
+  it('of a tag and an attribute that both set, its own is written, and the older one is back after it', () => {
+    show(dialog({ meta: [{ name: 'description', content: 'A dialog' }], htmlAttrs: { lang: 'cs', dir: 'ltr', class: 'dialog' } }))
+    opened.set(true)
+    expect(head()).toEqual(['Page | Shop', 'A dialog', 'https://shop.test/', 'cs', 'light dialog'])
+    expect(document.head.querySelectorAll('meta[name="description"]')).toHaveLength(1)
+    opened.set(false)
+    expect(head()).toEqual(SENT)
+    expect(document.documentElement.hasAttribute('dir')).toBe(false)
+  })
+})
+
+it('two heads of one server page both take their tags over', async () => {
+  const say = (name: string) => h(HeadProvider, null, h(Says, { head: { meta: [{ name, content: name }], bodyAttrs: { [`data-${name}`]: name } } }))
+  const tags = () => [...document.head.querySelectorAll('meta')]
+  const attrs = () => [...document.body.attributes].map((a) => a.name + '=' + a.value)
+  let elements: Element[] = []
+  let written: string[] = []
+  await hydrate([say('one'), say('two')], () => {
+    elements = tags()
+    written = attrs()
+  })
+  expect(elements).toHaveLength(2)
+  expect(attrs()).toEqual(written)
+  expect(tags().map((el) => elements.indexOf(el))).toEqual([0, 1])
+})
+
+describe('which head is the later one', () => {
+  it('the one below, also when both come at once', () => {
+    show(h(HeadProvider, null, h(Says, { head: { title: 'Page' } }, own({ title: 'Below' }))))
+    expect(document.title).toBe('Below')
+  })
+
+  it('stays the later one when the earlier one changes', () => {
+    const unread = signal(1)
+    const opened = signal(true)
+    const page = () => ({ title: `(${unread()}) Inbox`, meta: [{ name: 'description', content: `${unread()} unread` }] })
+    show([h(HeadProvider, null, h(Says, { head: page })), h(Show, { when: () => opened() }, () => own({ title: 'Letter', meta: [{ name: 'description', content: 'A letter' }] }))])
+    unread.set(2)
+    expect(head().slice(0, 2)).toEqual(['Letter', 'A letter'])
+    opened.set(false)
+    expect(head().slice(0, 2)).toEqual(['(2) Inbox', '2 unread'])
+  })
+
+  it('keeps its place while it says nothing', () => {
+    const page = signal<UseHeadInput>({ title: 'Page' })
+    show([h(HeadProvider, null, h(Says, { head: page })), own({ title: 'Second' })])
+    page.set({})
+    expect(document.title).toBe('Second')
+    page.set({ title: 'Page again' })
+    expect(document.title).toBe('Second')
+  })
+})
+
+it('three heads: each step back shows the one before, whichever goes first', () => {
+  const views = ['one', 'two', 'three'].map((name) => show(own({ title: name, meta: [{ name: 'description', content: name }] })))
+  expect(head().slice(0, 2)).toEqual(['three', 'three'])
+  views[1]!()
+  expect(head().slice(0, 2)).toEqual(['three', 'three'])
+  views[2]!()
+  expect(head().slice(0, 2)).toEqual(['one', 'one'])
+  views[0]!()
+  // The last title stays until another page sets one.
+  expect(head().slice(0, 2)).toEqual(['one', undefined])
+})
+
+it('a tag that something else removed is there again with the next change, and the other head keeps its own', () => {
+  const text = signal('a')
+  show(own({ meta: [{ name: 'author', content: 'Ada' }] }))
+  show(own(() => ({ meta: [{ name: 'description', content: text() }] })))
+  document.head.querySelector('meta[name="author"]')!.remove()
+  text.set('b')
+  expect([...document.head.querySelectorAll('meta')].map((el) => el.getAttribute('content')).sort()).toEqual(['Ada', 'b'])
+})
+
+it('a render on the server in the same process writes nothing into the document', async () => {
+  show(own({ title: 'Page' }))
+  await renderWithHead(h(Says, { head: () => ({ title: 'Mail', meta: [{ name: 'description', content: 'Mail' }] }) }))
+  expect(head().slice(0, 2)).toEqual(['Page', undefined])
+})
+
+it('on the server only the tags of the rendered context are in the page', async () => {
+  const { head: tags } = await renderWithHead(h(Says, { head: { title: 'Page' } }, own({ title: 'Own', meta: [{ name: 'author', content: 'Ada' }] })))
+  expect(tags).toContain('Page')
+  expect(tags).not.toMatch(/Own|Ada/)
+})

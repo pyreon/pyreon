@@ -158,7 +158,7 @@ function Newsletter() {
 }
 ```
 
-Since 0.62 the island adds, changes and removes only the tags, the attributes of `<html>` and `<body>`, and the class names that it sets itself. Everything else the server wrote for the page stays, also when the island goes. A tag that the page and the island both set belongs to the island: its value shows, and the tag goes with it.
+Since 0.62 the island adds, changes and removes only the tags, the attributes of `<html>` and `<body>`, and the class names that it sets itself. Everything else the server wrote for the page stays, also when the island goes. A tag that the page and the island both set belongs to the island: its value shows, and the tag goes with it. If two islands set it, the value of the one that stays is back when the other goes.
 
 ### Streaming SSR
 
@@ -876,6 +876,19 @@ const { html, head } = await renderWithHead(
 :::warning{title="Nested providers inherit, not isolate"}
 A `HeadProvider` nested inside another one (or inside `renderWithHead`) **inherits** the outer context by default -- both providers write into the same registry. If you genuinely want isolation, pass `context={createHeadContext()}` explicitly.
 :::
+
+### Several Heads in One Document
+
+A provider with a context of its own has a head of its own, and so has a second app on the page. The document shows all heads together:
+
+- A tag stays as long as the head that sets it.
+- If two heads set the same tag, title or attribute, the value of the later head is written. The later head is the one whose first `useHead()` ran later, so a dialog wins over the page that opened it.
+- When a head goes, its tags go with it, and the older value is back.
+- Class names on `<html>` and `<body>` add up.
+
+On the server the result has only the tags of the context that `renderWithHead()` or the handler made. Tags in a context of its own appear in the browser.
+
+In 0.62.0 and older the older value did not come back: a tag that both heads had set was gone with the later head, and the title of the later head stayed.
 
 ## createHeadContext
 

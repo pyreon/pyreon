@@ -1,5 +1,5 @@
 import { onMount, onUnmount, useContext } from '@pyreon/core'
-import { _islandAlone } from '@pyreon/core/internal'
+import { _countServerPart, _islandAlone } from '@pyreon/core/internal'
 import { effect, getContextOwner, isClient } from '@pyreon/reactivity'
 import { _address, _lasting } from '@pyreon/reactivity/internal'
 import type { HeadContextValue, HeadEntry, HeadTag, UseHeadInput } from './context'
@@ -173,14 +173,19 @@ function appHead(): HeadContextValue | undefined {
   // A page mounts in one go. Before all of it has registered, a tag of the server that belongs to a later component
   // looks stale: it would be removed and written again, and an inline script would run twice.
   ctx.waits = true
+  _countServerPart(1)
   queueMicrotask(() => {
     ctx.waits = undefined
     // An effect: a `titleTemplate` may read a signal, and only the write calls it.
     if (root._isLive()) root.runInScope(() => effect(() => syncDom(ctx)))
+    _countServerPart(-1)
   })
 
   return ctx
 }
+
+/** The heads that said something so far. */
+let count = 0
 
 /**
  * Register head tags (title, meta, link, script, style, noscript, base, jsonLd)
@@ -198,6 +203,8 @@ export function useHead(input: UseHeadInput | (() => UseHeadInput)): void {
   const ctx = useContext(HeadContext) ?? appHead()
   if (!ctx) return
 
+  // Not the order of the writes: below a component that says something too, a nested head writes first.
+  ctx.since ??= count++
   const id = Symbol()
   const place = _lasting(useHead, input, () => ({}))
 

@@ -91,7 +91,7 @@ useHead(() => ({
       kind: 'component',
       signature: '(props: HeadProviderProps) => VNodeChild',
       summary:
-        'Context provider that collects every `useHead()` call from descendants. Resolves its context as `props.context ?? outer HeadContext in scope ?? a fresh one`, so a `HeadProvider` mounted INSIDE `renderWithHead()` (or inside another `HeadProvider`) transparently inherits the outer registry instead of shadowing it with a write-only one. On the client it also syncs the resolved tags into the live `document.head`. In an island on a static page it adds and removes only the tags of that island, and the rest of the page\'s head stays. Mount once near the application root for the canonical CSR shape; the inheritance step makes nested mounts and the SSR-wrapped shape work without manual context plumbing.',
+        'Context provider that collects every `useHead()` call from descendants. Resolves its context as `props.context ?? outer HeadContext in scope ?? a fresh one`, so a `HeadProvider` mounted INSIDE `renderWithHead()` (or inside another `HeadProvider`) transparently inherits the outer registry instead of shadowing it with a write-only one. On the client it also syncs the resolved tags into the live `document.head`. Several providers with a context of their own (nested, side by side, two apps) add up there: of a tag, title or attribute that two set, the later one is written, and the older value is back when that provider goes. In an island on a static page it adds and removes only the tags of that island, and the rest of the page\'s head stays. Mount once near the application root for the canonical CSR shape; the inheritance step makes nested mounts and the SSR-wrapped shape work without manual context plumbing.',
       example: `<HeadProvider>{children}</HeadProvider>
 
 // CSR root — auto-creates a fresh context:
@@ -110,7 +110,7 @@ const { html, head } = await renderWithHead(
 // Explicit isolation (iframe / micro-frontend boundary):
 <HeadProvider context={createHeadContext()}><App /></HeadProvider>`,
       mistakes: [
-        'Mounting two `HeadProvider` instances at SIBLING roots — each owns an independent context, so a `useHead()` deeper in tree A is invisible to tree B (use a shared `context` prop or merge under a common parent provider)',
+        'Expecting the tags of a provider with `context={createHeadContext()}` in the HTML of the server — `renderWithHead()` returns only the tags of its own context; the others appear in the browser',
         'Forgetting `HeadProvider` in an app without a router and expecting `useHead()` to update `document.head` — silent no-op there. Below a `RouterProvider` it is not needed',
         'Assuming a NESTED `HeadProvider` isolates its subtree by default — it does the opposite, inheriting the outer context. Pass `context={createHeadContext()}` explicitly when you genuinely want isolation',
       ],

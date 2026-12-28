@@ -277,7 +277,9 @@ export interface HeadEntry {
 export interface HeadContextValue {
   /** @internal The page is still being hydrated: the tags of the server stay as they are. A write that came meanwhile is kept here. */
   waits?: true | (() => void) | undefined
-  /** @internal Only the head of an island on a static page has it: the start of its markers on <html> and <body>. */
+  /** @internal Its place among the heads of the document: the number of its first `useHead()`. */
+  since?: number | undefined
+  /** @internal Only the head of an island on a static page has it. */
   island?: string | undefined
   /**
    * `place` is @internal: entries with the same one stand together, where the first of them was added. A component whose body
@@ -285,6 +287,8 @@ export interface HeadContextValue {
    */
   add(id: symbol, entry: HeadEntry, place?: object): void
   remove(id: symbol, place?: object): void
+  /** @internal Every component that said something is gone. */
+  empty?(): boolean
   /** Returns deduplicated tags — last-added entry wins per key */
   resolve(): HeadTag[]
   /** Returns the merged titleTemplate (last-added wins) */
@@ -377,6 +381,7 @@ export function createHeadContext(): HeadContextValue {
       if (entries?.delete(id) && !entries.size) places.delete(place ?? id)
       dirty = true
     },
+    empty: () => !places.size,
     resolve() {
       rebuild()
       return cachedTags
