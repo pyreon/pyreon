@@ -50,8 +50,10 @@ const FIELDS: readonly Control[] = ['select', 'input', 'textarea']
  * The components of our packages that are a field. A built package is one module, which
  * writes no call: everybody who uses a part of it would carry the code. So the module
  * that uses one does: `import { Field } from '@pyreon/primitives'`, `<tasks.Field />`.
+ * `check-field-components` keeps the list complete, `visitor-changes-emit.test.ts` the
+ * one of `controls.rs` the same.
  */
-const FIELD_COMPONENTS: ReadonlySet<string> = new Set(['Field', 'Select', 'Toggle'])
+export const FIELD_COMPONENTS: ReadonlySet<string> = new Set(['Field', 'Playground', 'Select', 'Toggle'])
 
 /** The attributes of an `<input>` by which the browser changes its value. */
 const INPUT_LIMITS: ReadonlySet<string> = new Set(['type', 'min', 'max', 'step'])
@@ -201,7 +203,7 @@ export function findControls(program: N): Controls {
       }
       case 'ImportDeclaration':
       case 'ExportNamedDeclaration':
-        if (node.source?.value === '@pyreon/primitives') {
+        if (node.source?.value.startsWith('@pyreon/')) {
           hasField ||= node.specifiers.some((s: N) => FIELD_COMPONENTS.has((s.imported ?? s.local).name))
         }
         break

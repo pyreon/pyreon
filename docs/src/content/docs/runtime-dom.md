@@ -250,9 +250,11 @@ return <input type="email" value={email()} onInput={(e) => email.set(e.currentTa
 - **A part that hydrates later**, an island, a `lazy` or an async component, does the same when its own turn comes. Every handler of your app hears of a change once: those around the part when the page is hydrated, those inside when the part is.
 - **A choice that your app does not have**, an `<option>` that only the server rendered, is dropped, without an event.
 
-The compiler turns this on when it sees a field in your source: `<input>`, `<textarea>` and `<select>`, the same with `h('input')`, `<Element tag="input">`, `<Dynamic component="input">` or `styled('input')`, and `Field`, `Select` and `Toggle` of `@pyreon/primitives` or the `Field` of a feature. The `hydrate()` of a compat package turns it on as well.
+The compiler turns this on when it sees a field in your source: `<input>`, `<textarea>` and `<select>`, the same with `h('input')`, `<Element tag="input">`, `<Dynamic component="input">` or `styled('input')`, and a component of `@pyreon/*` that is a field: `Field`, `Select` and `Toggle` of `@pyreon/primitives`, or the `Field` of a feature. The `hydrate()` of a compat package turns it on as well.
 
 It cannot see a tag that is only known when the app runs, like `<Dynamic component={question.kind} />`, or a field inside a package that was built without the compiler. If your app has no other field, call it yourself, once before `hydrateRoot()`. An app that is not compiled does the same. In development a warning names such a field.
+
+If you write a package that is built without the compiler, call `trackVisitorChanges()` at the top of the module that holds the field. An app that uses the field then needs nothing.
 
 ```tsx
 import { hydrateRoot, trackVisitorChanges } from '@pyreon/runtime-dom'

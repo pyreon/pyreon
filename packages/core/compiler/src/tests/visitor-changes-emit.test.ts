@@ -8,6 +8,7 @@ import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseSync } from 'oxc-parser'
+import { FIELD_COMPONENTS } from '../controls'
 import { transformJSX_JS } from '../jsx'
 
 type Native = (code: string, file: string, ssr: boolean, known: null) => { code: string }
@@ -59,6 +60,17 @@ describe('a module with a form field asks for it once', () => {
   ])('%s', (_name, source) => {
     expect(asks(source)).toBe(1)
     expect(asks(source, true)).toBe(0)
+  })
+})
+
+// Both backends have the list: a name that one of them misses gives other code.
+describe.each([...FIELD_COMPONENTS])('%s of one of our packages', (name) => {
+  it.each([
+    ['imported', `import { ${name} } from '@pyreon/new'\nconst A = () => <${name} />`],
+    ['a member', `const A = () => <tasks.${name} />`],
+    ['passed on', `export { ${name} } from '@pyreon/new'`],
+  ])('%s', (_name, source) => {
+    expect(asks(source)).toBe(1)
   })
 })
 

@@ -31,7 +31,7 @@ const FIELDS: [&str; 3] = ["select", "input", "textarea"];
 
 /// Mirrors `FIELD_COMPONENTS`.
 fn is_field_component(name: &str) -> bool {
-    matches!(name, "Field" | "Select" | "Toggle")
+    matches!(name, "Field" | "Playground" | "Select" | "Toggle")
 }
 
 /// The name in `import { name as other }`, `None` for one in quotes.
@@ -260,7 +260,7 @@ impl<'a> Visit<'a> for Controls<'a> {
     }
 
     fn visit_import_declaration(&mut self, it: &ImportDeclaration<'a>) {
-        self.has_field |= it.source.value == "@pyreon/primitives"
+        self.has_field |= it.source.value.starts_with("@pyreon/")
             && it.specifiers.iter().flatten().any(|s| match s {
                 ImportDeclarationSpecifier::ImportSpecifier(s) => plain_name(&s.imported).is_some_and(is_field_component),
                 ImportDeclarationSpecifier::ImportDefaultSpecifier(s) => is_field_component(s.local.name.as_str()),
@@ -269,7 +269,7 @@ impl<'a> Visit<'a> for Controls<'a> {
     }
 
     fn visit_export_from_declaration(&mut self, it: &ExportFromDeclaration<'a>) {
-        self.has_field |= it.source.value == "@pyreon/primitives"
+        self.has_field |= it.source.value.starts_with("@pyreon/")
             && it.specifiers.iter().any(|s| plain_name(&s.local).is_some_and(is_field_component));
     }
 
