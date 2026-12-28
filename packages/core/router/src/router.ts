@@ -1544,9 +1544,11 @@ export function createRouter<TNames extends string = string>(
    *
    * A guard that is registered while the records' steps run is asked last: no page shows that a registered one has not
    * seen. What stood in for guards that had answered (see `eachOnce`) is not asked again.
+   *
+   * `isFirst`: nothing is on screen that could be left. The `from` of a data request is what a client says.
    */
-  function* stepsOf(to: ResolvedRoute, from: ResolvedRoute, asked: Set<NavigationGuard>): Generator<Step, void> {
-    yield* leaveSteps(to, from)
+  function* stepsOf(to: ResolvedRoute, from: ResolvedRoute, asked: Set<NavigationGuard>, isFirst?: boolean): Generator<Step, void> {
+    if (!isFirst) yield* leaveSteps(to, from)
     yield* globalSteps(to, from, asked, 0)
     for (const guard of guards) asked.add(guard)
     asked.delete(router._askAgain!)
@@ -2930,7 +2932,7 @@ export function createRouter<TNames extends string = string>(
 
     // The navigation's own steps, without `beforeLeave` (nothing is left).
     const asked = new Set<NavigationGuard>()
-    let gate: ResolvedRoute | GuardOutcome = await runSteps(route === to ? stepsOf(to, from, asked) : recordSteps(route, from, true), route, from, gen)
+    let gate: ResolvedRoute | GuardOutcome = await runSteps(route === to ? stepsOf(to, from, asked, true) : recordSteps(route, from, true), route, from, gen)
     // With the `guardNotFound` option, a `notFound()` approves the not-found
     // page above the record that denied (#5114). A navigation that started
     // while the page (or its chunk) loaded wins.
