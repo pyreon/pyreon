@@ -160,10 +160,12 @@ export { accessorBody } from './block-accessor-lift'
 export { PRESSED_STATE_IDENT, styleUsesPressedState } from './style-to-native'
 export { unconsumedSlotWarning } from './jsx-slot-attrs'
 export { isNumericLiteralOrNegation, substituteIdentifier } from './expr-utils'
+export { interpolandAbsentSpelling } from './optional-text'
 export { updatedValue, updateWarning } from './signal-update'
 export {
   classifyHeaderValue,
   headerValueProblem,
+  isObjectValue,
   kotlinHttpRequestArgs,
   kotlinSendLines,
   sendableHeaderExprs,
