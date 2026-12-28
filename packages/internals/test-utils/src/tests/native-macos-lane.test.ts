@@ -38,7 +38,10 @@ const deviceText = read(DEVICE)
 const CLASSIFIER = read('scripts/native-surface-touched.ts')
 
 /** The shard jobs that fail when they were planned but select no app; `app` is any app key. */
-const SELECT_GUARDS = [{ job: 'android-shard', v: 'ANDROID', planned: 'android-shards', app: 'todomvc' }]
+const SELECT_GUARDS = [
+  { job: 'ios-shard', v: 'IOS', planned: 'ios-shards', app: 'tasks' },
+  { job: 'android-shard', v: 'ANDROID', planned: 'android-shards', app: 'todomvc' },
+]
 
 const same = (file: string, text: string): SelfWorkflow => ({ file, head: text, base: text })
 const edited = (file: string, base: string, head: string): SelfWorkflow => ({ file, head, base })
@@ -483,6 +486,9 @@ const COMMON_AGG: Row[] = [
   ['success', 'true', '["b"]', 'all', 1],
   ['success', 'true', '["a"]', 'bogus', 1],
   ['skipped', 'false', '', 'none', 0],
+  // A plan next to SELECTED=false: the two disagree, so the skip is red.
+  ['skipped', 'false', '["a","b"]', 'all', 1],
+  ['skipped', 'false', '["a"]', 'tasks', 1],
   ['skipped', 'true', '', '', 1],
   ['skipped', '', '', '', 1],
   ['failure', 'false', '', '', 1],
@@ -558,9 +564,6 @@ const LANES: Lane[] = [
       ['success', 'true', '["a"]', 'counter todomvc', 1],
       ['success', 'true', '["a","b"]', 'tasks', 1],
       ['skipped', 'true', '["a"]', 'todomvc', 1],
-      // A plan next to SELECTED=false: the two disagree, so the skip is red.
-      ['skipped', 'false', '["a","b"]', 'all', 1],
-      ['skipped', 'false', '["a"]', 'todomvc', 1],
       ['failure', 'true', '["a"]', 'todomvc', 1],
     ],
     plan: [

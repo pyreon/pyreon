@@ -465,9 +465,16 @@ jobs:
       - name: Select this shard's apps
         env:
           SHARD: ${{ matrix.shard }}
+          PLANNED: ${{ needs.changes.outputs.ios-shards }}
         run: |
           set -euo pipefail
           sel=$(bash scripts/native-shards.sh ios select "$SHARD")
+          # A PLANNED shard has work by definition. `none` is only right when
+          # nothing was planned (the matrix fell back to every shard).
+          if [ -n "$PLANNED" ] && printf '%s\n' "$sel" | grep -qx 'IOS_APPS=none'; then
+            echo "::error::[Pyreon] shard $SHARD was planned (${PLANNED}) but selected no iOS app from '$IOS_SELECTED'; it would pass without building anything. Check scripts/native-shards.sh."
+            exit 1
+          fi
           echo "shard $SHARD: selected='$IOS_SELECTED' → $(printf '%s' "$sel" | tr '\n' ' ')"
           echo "$sel" >> "$GITHUB_ENV"
 
@@ -1163,9 +1170,10 @@ jobs:
   #
   #   - the shards concluded `success`, or
   #   - they were `skipped` AND the selection expression (SELECTED, the
-  #     shards' own `if:` without `!cancelled()`) is false — the lane was
-  #     legitimately not selected (non-native PR, `none` after the
-  #     fingerprint, merge queue).
+  #     shards' own `if:` without `!cancelled()`) is false AND the `changes`
+  #     job planned no shard — the lane was legitimately not selected
+  #     (non-native PR, `none` after the fingerprint, merge queue). A plan
+  #     next to SELECTED=false means the two disagree, so it fails.
   #
   # Anything else fails it: `failure`, `cancelled`, an empty or unknown
   # result, and a skip while the lane WAS selected (a shard skipped for any
@@ -1229,7 +1237,10 @@ jobs:
               echo "Every planned iOS shard succeeded (${PLANNED:-every shard})."
               ;;
             skipped)
-              if [ "${SELECTED}" = "false" ]; then
+              if [ -n "${PLANNED}" ]; then
+                echo "::error::[Pyreon] the iOS shards were skipped although ${PLANNED} were planned (selected='${SELECTED}'). A skip is accepted only when no shard was planned; check the outputs of the changes job."
+                exit 1
+              elif [ "${SELECTED}" = "false" ]; then
                 echo "The iOS lane was not selected for this run; the shards were skipped by the path decision."
               else
                 echo "::error::[Pyreon] the iOS shards were skipped although the lane was selected (selected='${SELECTED}'). A skip is accepted only when the selection is false; re-run the workflow, and check the changes job."
