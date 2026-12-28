@@ -284,6 +284,29 @@ describe('addresses', { timeout: TIMEOUT_MS }, () => {
     expect(await page('/about')).toMatch(/<link rel="modulepreload"[^>]* href="\/assets\/pages-/)
   })
 
+  it.each<[name: string, zero: ZeroConfig]>([
+    ['the app', { mode: 'ssg' }],
+    ['every page islands-only', { mode: 'ssg', ...ISLANDS }],
+  ])('of an island that the app joins with others in one chunk is on each page with it (%s)', async (_name, zero) => {
+    const groups = [{ name: 'islands', test: /src\/islands\/\w+\.tsx/ }]
+    const { dist, page } = await buildApp(zero, { build: { rolldownOptions: { output: { codeSplitting: { groups } } } } })
+    for (const path of ['/plain', '/live']) {
+      const html = await page(path)
+      expect(stylesOf(dist, html), path).toEqual(expect.arrayContaining(['footer', 'counter', 'panel', 'map']))
+      expect(new Set(hrefs(html)).size, path).toBe(hrefs(html).length)
+    }
+  })
+
+  it('of an island that the client entry imports itself is linked with the entry, once', async () => {
+    const entry: UserConfig = {
+      plugins: [{ name: 'entry', enforce: 'pre', transform: (code, id) => (id.endsWith('/entry-client-lazy.ts') ? `import './islands/Counter'\n${code}` : null) }],
+    }
+    const { dist, page } = await buildApp({ mode: 'ssg', ...ISLANDS }, entry)
+    const styles = stylesOf(dist, await page('/live'))
+    expect(styles.filter((name) => name === 'counter')).toEqual(['counter'])
+    expect(styles.indexOf('counter')).toBeLessThan(styles.indexOf('live'))
+  })
+
   it('there is one stylesheet, linked once, with `build.cssCodeSplit: false`', async () => {
     const { dist, page } = await buildApp({ mode: 'ssg' }, { build: { cssCodeSplit: false } })
     expect(hrefs(await page('/about'))).toHaveLength(1)

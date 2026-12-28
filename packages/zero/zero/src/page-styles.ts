@@ -8,10 +8,10 @@ import { existsSync, realpathSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import type { ClientStyles } from '@pyreon/server'
 import type { Plugin, Rolldown } from 'vite'
-import { type ClientStylesheets, type FileAddress, type ViteManifest, clientStyles, clientStylesheets, staticFiles } from './client-files'
+import { type ClientOutput, type ClientStylesheets, type FileAddress, type ViteManifest, clientStyles, clientStylesheets, staticFiles } from './client-files'
 import { CREATE_SERVER_ONLY, consoleWarn } from './config-code'
 import { everyPageIslandsOnly, islandsOnlyPages, scanRouteFilesWithExports, toPosixPath } from './fs-router'
-import { type ModuleGraph, type PageParts, partsOf } from './page-parts'
+import { type ModuleGraph, partsOf } from './page-parts'
 import { ShownModules } from './shown-modules'
 import { SYNTHETIC_ENTRY_NAME, mkdirOnce, writeFileAtomic } from './ssr-build-shared'
 import type { RenderMode, ZeroConfig } from './types'
@@ -21,8 +21,7 @@ export interface BuiltClient {
   root: string
   /** Where it wrote its files. */
   outDir: string
-  /** Their names there. */
-  files: ReadonlySet<string> | undefined
+  built: ClientOutput | undefined
   manifest: ViteManifest | undefined
   /** Its modules: the context of a plugin of that build. */
   graph: ModuleGraph
@@ -60,8 +59,8 @@ export async function serverPageStyles(client: BuiltClient, config: ZeroConfig, 
   return { define: { __ZERO_CLIENT_STYLES__: defined(styles) }, plugins: [], pageFiles: new Set() }
 }
 
-function stylesheetsOf({ manifest, root, address }: BuiltClient): ClientStylesheets | undefined {
-  return manifest && clientStylesheets({ manifest, root, address, relativeFn: relative })
+function stylesheetsOf({ manifest, built, root, address }: BuiltClient): ClientStylesheets | undefined {
+  return manifest && clientStylesheets({ manifest, chunks: built?.chunks, root, address, relativeFn: relative })
 }
 
 /** Stands in the server bundle until {@link pageFilesPlugin} knows the stylesheets. */
@@ -148,7 +147,7 @@ export function pageFilesPlugin(client: BuiltClient, files: ReadonlyMap<string, 
             }),
           )
           const assets = assetsOf(this, bundle, client.root, stylesheets, shown)
-          const added = [...new Set([...stylesheets, ...assets])].filter((file) => !client.files?.has(publicName(file)))
+          const added = [...new Set([...stylesheets, ...assets])].filter((file) => !client.built?.files.has(publicName(file)))
           for (const file of added) pageFiles.add(publicName(file))
           await Promise.all(added.map((file) => writeAsset(client.outDir, bundle[file])))
         }

@@ -34,7 +34,8 @@ export type ViteManifest = Record<string, ViteManifestChunk>
  *
  * Vite names a chunk by the module that it starts from. An app can put some of
  * its pages into one chunk (`codeSplitting.groups`), which starts from none of
- * them: each page in `chunks` gets the record of the chunk that has it.
+ * them: each page in `chunks` gets the record of the chunk that has it. Not one
+ * in the entry, which every page loads.
  */
 export async function readClientManifest(
   outDir: string,
@@ -46,8 +47,9 @@ export async function readClientManifest(
     const manifest = JSON.parse(await readFile(join(outDir, typeof option === 'string' ? option : '.vite/manifest.json'), 'utf-8')) as ViteManifest
     const byFile = new Map(Object.values(manifest).map((chunk) => [chunk.file, chunk]))
     for (const [module, file] of chunks) {
+      const page = /(?:^|\/)(src\/routes\/[^?]+)$/.exec(module)?.[1]
       const chunk = byFile.get(file)
-      if (chunk) manifest[module] ??= chunk
+      if (page !== undefined && chunk && !chunk.isEntry) manifest[page] ??= chunk
     }
 
     return manifest
@@ -58,27 +60,22 @@ export async function readClientManifest(
 
 const toPosix = (p: string): string => p.replace(/\\/g, '/')
 
-/** The file of the chunk that holds a route file, by the name that Vite's manifest would give the module. */
+/** The file of the chunk that holds a module, by the id of the module. */
 export type ChunksByModule = ReadonlyMap<string, string>
 
 /** What the client build wrote, by the names in its folder. */
 export interface ClientOutput {
   files: ReadonlySet<string>
-  /** Where it has the files of `src/routes`. Not those in its entry, which every page loads. */
-  routeChunks: ChunksByModule
+  chunks: ChunksByModule
 }
 
 export function clientOutput(bundle: Rolldown.OutputBundle): ClientOutput {
   const chunks = new Map<string, string>()
   for (const output of Object.values(bundle)) {
-    if (output.type !== 'chunk' || output.isEntry) continue
-    for (const id of output.moduleIds) {
-      const module = /(?:^|\/)(src\/routes\/[^?]+)$/.exec(toPosix(id))?.[1]
-      if (module !== undefined) chunks.set(module, output.fileName)
-    }
+    if (output.type === 'chunk') for (const id of output.moduleIds) chunks.set(toPosix(id), output.fileName)
   }
 
-  return { files: new Set(Object.keys(bundle)), routeChunks: chunks }
+  return { files: new Set(Object.keys(bundle)), chunks }
 }
 
 /**
@@ -220,11 +217,14 @@ export interface ClientStylesheets {
 
 export function clientStylesheets(args: {
   manifest: ViteManifest
+  /** For a module that shares its chunk with others, which has no name in the manifest. */
+  chunks?: ChunksByModule | undefined
   root: string
   address: FileAddress
   relativeFn: (from: string, to: string) => string
 }): ClientStylesheets {
-  const { manifest, root, address, relativeFn } = args
+  const { manifest, chunks, root, address, relativeFn } = args
+  const keyOf = new Map(Object.entries(manifest).map(([key, chunk]) => [chunk.file, key]))
   const entryKey = entryKeyOf(manifest)
   const linked = new Set(entryKey === undefined ? [] : staticFiles(manifest, [entryKey]).css)
   const notLinked = (keys: readonly string[]): string[] => staticFiles(manifest, keys).css.filter((file) => !linked.has(file))
@@ -234,7 +234,7 @@ export function clientStylesheets(args: {
   return {
     shared: shared.map(address),
     of: (file) => {
-      const key = resolveManifestKey(manifest, file, root, relativeFn)
+      const key = keyOf.get(chunks?.get(toPosix(file)) ?? '') ?? resolveManifestKey(manifest, file, root, relativeFn)
 
       return key === null ? undefined : notLinked([key]).map(address)
     },
