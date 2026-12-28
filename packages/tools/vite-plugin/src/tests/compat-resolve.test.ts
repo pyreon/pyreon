@@ -160,6 +160,14 @@ describe('compat-mode resolveId — solid', () => {
     })
     expect(resolved).toBe('/abs/solid-compat/jsx-runtime.ts')
   })
+
+  it('redirects @pyreon/core/jsx-dev-runtime in solid compat to the entry that has `jsxDEV`', async () => {
+    const plugin = bootstrap({ compat: 'solid' })
+    const resolved = await callResolveId(plugin, '@pyreon/core/jsx-dev-runtime', {
+      '@pyreon/solid-compat/jsx-dev-runtime': '/abs/solid-compat/jsx-dev-runtime.ts',
+    })
+    expect(resolved).toBe('/abs/solid-compat/jsx-dev-runtime.ts')
+  })
 })
 
 describe('compat-mode resolveId — framework-importer carve-out', () => {
