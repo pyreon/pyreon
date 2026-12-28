@@ -1,5 +1,5 @@
 /**
- * The ONE order of a navigation's steps (#5372), as a table that every path runs: a `push` and the first page in the
+ * The ONE order of a navigation's steps (#5372), as a table that every path runs: a `push`, Back and the first page in the
  * browser (`navigation-order.test.ts`), a page and a data request on the server (`navigation-order-ssr.test.ts`).
  *
  * `beforeLeave` of the page being left, the global `beforeEach`, then each matched record, parent first: its
@@ -50,17 +50,20 @@ export interface OrderApp {
   readonly options: RouterOptions
   /** The guard for `router.beforeEach()`. */
   readonly added: NavigationGuard
+  /** The step that refuses, from now on. */
+  refuse(step: string): void
 }
 
 /** The app. In `step`, `how` is the answer. Every step waits a moment, as one that asks a server does. */
 export function orderApp(loader: 'loader' | 'serverLoader', step?: string, how?: Refusal): OrderApp {
   const log: string[] = []
+  let refusing = step
   const at = (name: string) => async (first: ResolvedRoute | { to: ResolvedRoute }) => {
     if (('to' in first ? first.to : first).path !== '/admin/users') return
     log.push(name)
     await Promise.resolve()
 
-    return name === step ? REFUSALS[how!]() : undefined
+    return name === refusing ? REFUSALS[how!]() : undefined
   }
   const two = (name: string) => [at(`${name}1`), at(`${name}2`)]
   const routes: RouteRecord[] = [
@@ -77,7 +80,14 @@ export function orderApp(loader: 'loader' | 'serverLoader', step?: string, how?:
     },
   ]
 
-  return { log, options: { routes, mode: 'memory', beforeEach: [at('global.option')] }, added: at('global.added') }
+  return {
+    log,
+    options: { routes, mode: 'memory', beforeEach: [at('global.option')] },
+    added: at('global.added'),
+    refuse: (name) => {
+      refusing = name
+    },
+  }
 }
 
 /**

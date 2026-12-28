@@ -1,4 +1,4 @@
-/** The order of a navigation's steps in the browser: a `push`, and the first page (`navigation-order.cases.ts`). */
+/** The order of a navigation's steps in the browser: a `push`, Back, and the first page (`navigation-order.cases.ts`). */
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 // Registers the default chrome a layout-less not-found page renders in.
 import '../components'
@@ -17,16 +17,16 @@ afterEach(() => vi.restoreAllMocks())
 
 /** A router for the app at `url`, and how it stands once its first page is there. */
 async function open(url: string, step?: string, how?: Refusal, options = {}) {
-  const { log, options: app, added } = orderApp('loader', step, how)
+  const { log, options: app, added, refuse } = orderApp('loader', step, how)
   const errors: string[] = []
   const router = createRouter({ ...app, url, onError: (error) => void errors.push((error as Error).message), ...options }) as unknown as RouterInstance
   router.beforeEach(added)
   await router.isReady()
 
-  return { log, router, at: () => [router.currentRoute().path, router.currentRoute().matched.length], errors }
+  return { log, router, at: () => [router.currentRoute().path, router.currentRoute().matched.length], errors, refuse }
 }
 
-describe('push', () => {
+describe('push and Back', () => {
   const steps = [...LEAVE, ...ENTER]
 
   test('the order', async () => {
@@ -35,23 +35,53 @@ describe('push', () => {
     expect(log).toEqual([...steps, 'loader'])
   })
 
+  /** `/admin/users`, then `/`, then Back: how the page stands once `step` (or none) has refused. */
+  async function goBack(step?: string, how?: Refusal) {
+    const page = await open('/admin/users', undefined, how)
+    await page.router.push('/')
+    page.log.length = 0
+    if (step !== undefined) page.refuse(step)
+    page.router.back()
+    await vi.waitFor(
+      () => {
+        expect(page.log).not.toEqual([])
+        expect(page.router._busy()).toBe(0)
+      },
+      { interval: 1 },
+    )
+
+    return page
+  }
+
   test('Back runs the same steps', async () => {
-    const { log, router } = await open('/admin/users')
-    await router.push('/login')
-    log.length = 0
-    router.back()
-    await vi.waitFor(() => expect(router.currentRoute().path).toBe('/admin/users'))
+    const { log, at } = await goBack()
     // The data of the page is still in the cache.
-    expect(log).toEqual(ENTER)
+    expect(log).toEqual(steps)
+    expect(at()).toEqual(['/admin/users', 2])
   })
 
-  test.each<[Refusal, string, string, string[]]>([
+  const refusals: [Refusal, string, string, string[]][] = [
     ['false', 'cancelled', '/', []],
     ['path', 'committed', '/login', []],
     ['redirect', 'cancelled', '/', []],
     ['error', 'cancelled', '/', ['refused']],
     ['notFound', 'cancelled', '/', []],
-  ])('a step that refuses (%s): nothing after it runs', async (how, result, path, errors) => {
+  ]
+
+  test.each(refusals)('Back, and a step refuses (%s): nothing after it runs', async (how, _result, path, errors) => {
+    await eachStepRefuses(
+      steps,
+      how,
+      async (step) => {
+        const page = await goBack(step, how)
+
+        return { log: page.log, end: [...page.at(), page.errors] }
+      },
+      [path, 1, errors],
+    )
+  })
+
+  test.each(refusals)('a step that refuses (%s): nothing after it runs', async (how, result, path, errors) => {
     await eachStepRefuses(
       steps,
       how,
