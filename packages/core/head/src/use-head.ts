@@ -1,7 +1,7 @@
 import { onMount, useContext } from '@pyreon/core'
 import { _countServerPart, _islandAlone } from '@pyreon/core/internal'
 import { effect, getContextOwner, isClient, onScopeDispose } from '@pyreon/reactivity'
-import { _address, _lasting } from '@pyreon/reactivity/internal'
+import { _address, _currentScope, _lasting } from '@pyreon/reactivity/internal'
 import type { HeadContextValue, HeadEntry, HeadTag, UseHeadInput } from './context'
 import { createHeadContext, HeadContext } from './context'
 import { syncDom } from './dom'
@@ -228,8 +228,9 @@ export function useHead(input: UseHeadInput | (() => UseHeadInput)): void {
     })
   }
 
-  // Not `onUnmount`, which a component whose setup throws after this call never reaches.
-  if (isClient) {
+  // Not `onUnmount`, which a component whose setup throws after this call never reaches. A render to a string has no scope,
+  // also where a test gives it a document.
+  if (isClient && _currentScope()) {
     onScopeDispose(() => {
       ctx.remove(id, place)
       syncDom(ctx)

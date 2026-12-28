@@ -204,6 +204,18 @@ it('a render on the server in the same process writes nothing into the document'
   expect(head().slice(0, 2)).toEqual(['Page', undefined])
 })
 
+it.each<[string, UseHeadInput | (() => UseHeadInput)]>([
+  ['an object', { title: 'Page' }],
+  ['a function', () => ({ title: 'Page' })],
+])('a render to a string beside a document has %s in the page and no warning', async (_kind, input) => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const { head: tags } = await renderWithHead(h(Says, { head: input }))
+  const warned = warn.mock.calls.flat()
+  warn.mockRestore()
+  expect(tags).toBe('<title>Page</title>')
+  expect(warned).toEqual([])
+})
+
 it('on the server only the tags of the rendered context are in the page', async () => {
   const { head: tags } = await renderWithHead(h(Says, { head: { title: 'Page' } }, own({ title: 'Own', meta: [{ name: 'author', content: 'Ada' }] })))
   expect(tags).toContain('Page')
