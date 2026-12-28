@@ -41,6 +41,9 @@ export function pickInline(tags: string[]): string { return matchLocale(tags, ['
 export function pickAsConst(tags: string[]): string { return matchLocale(tags, AS_CONST, 'en') }
 export function pickFrom(tags: string[], langs: Lang[], fallback: Lang): string { return matchLocale(tags, langs, fallback) }
 export function pickRuntime(tags: string[]): string { return pickFrom(tags, LANGS, MANGLED) }
+export function pickOr(tags: string[], last: Lang, known: boolean): string { return matchLocale(tags, LANGS, known ? last : 'de') }
+export function pickLast(tags: string[]): string { return pickOr(tags, MANGLED, true) }
+export function pickOther(tags: string[]): string { return pickOr(tags, MANGLED, false) }
 export function label(tags: string[]): string { return 'lang: ' + matchLocale(tags, LANGS, 'en') }
 export function sentence(tags: string[]): string { return \`now \${matchLocale(tags, LANGS, 'en')}\` }
 export function pickLang(tags: string[]): Lang { return matchLocale(tags, LANGS, 'en') }
@@ -53,6 +56,9 @@ const FUNCTIONS: Array<[string, (tags: string[]) => string]> = [
   ['pickInline', (tags) => matchLocale(tags, LANGS, 'en')],
   ['pickAsConst', (tags) => matchLocale(tags, LANGS, 'en')],
   ['pickRuntime', (tags) => matchLocale(tags, LANGS, 'pt-br.v2')],
+  // A union in one branch and a string that is no member of it in the other.
+  ['pickLast', (tags) => matchLocale(tags, LANGS, 'pt-br.v2')],
+  ['pickOther', (tags) => matchLocale(tags, LANGS, 'de')],
   ['label', (tags) => `lang: ${matchLocale(tags, LANGS, 'en')}`],
   ['sentence', (tags) => `now ${matchLocale(tags, LANGS, 'en')}`],
   ['pickLang', (tags) => matchLocale(tags, LANGS, 'en')],
@@ -111,6 +117,8 @@ describe('matchLocale over a string union: the emit reads the union as its strin
     const kotlin = transform(SRC, { target: 'kotlin' }).code
     expect(kotlin).toContain('PyreonLocales.match(tags, langs.map { it.rawValue }, fallback.rawValue)')
     expect(kotlin).not.toMatch(/\.name\b/)
+    expect(swift).toContain('known ? last.rawValue : "de")')
+    expect(kotlin).toContain('if (known) last.rawValue else "de")')
   })
 })
 
