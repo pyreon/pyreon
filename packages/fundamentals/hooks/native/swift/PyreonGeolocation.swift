@@ -49,6 +49,15 @@ import Foundation
 import CoreLocation
 import Observation
 
+/// `useGeolocation({ timeout })` passed without a position. The watch goes on, as in the browser.
+public struct PyreonGeolocationTimeout: LocalizedError {
+    public let milliseconds: Double
+
+    public var errorDescription: String? {
+        "[Pyreon] useGeolocation: no position within \(Int(milliseconds)) ms"
+    }
+}
+
 /// Observable location container — the SwiftUI half of `useGeolocation`.
 @available(iOS 17.0, macOS 14.0, *)
 @Observable
@@ -74,8 +83,34 @@ public final class PyreonGeolocation: NSObject, CLLocationManagerDelegate {
     /// double-start AND `stop` against double-stop.
     @ObservationIgnored private var _started: Bool = false
 
-    public override init() {
+    /// When the watch started: what `maximumAge` is measured against.
+    @ObservationIgnored private var startedAt = Date()
+
+    /// The options of the hook. `nil` = not passed, so CoreLocation's own default stays. Times are milliseconds.
+    @ObservationIgnored private let enableHighAccuracy: Bool?
+    @ObservationIgnored private let timeout: Double?
+    @ObservationIgnored private let maximumAge: Double?
+    @ObservationIgnored let wait: PyreonPositionWait
+
+    /// - Parameters:
+    ///   - enableHighAccuracy: `true` asks for the best accuracy, `false` for about a hundred metres (less battery).
+    ///   - timeout: how long to wait for the first position before `error` is set.
+    ///   - maximumAge: how old a position known before `start()` may be; `0` waits for a new one.
+    public init(
+        enableHighAccuracy: Bool? = nil,
+        timeout: Double? = nil,
+        maximumAge: Double? = nil,
+        scheduler: PyreonScheduler = TaskScheduler()
+    ) {
+        self.enableHighAccuracy = enableHighAccuracy
+        self.timeout = timeout
+        self.maximumAge = maximumAge
+        self.wait = PyreonPositionWait(timeout: timeout, scheduler: scheduler)
         super.init()
+    }
+
+    public convenience override init() {
+        self.init(enableHighAccuracy: nil)
     }
 
     /// True iff currently receiving location updates (between a matched
@@ -109,6 +144,17 @@ public final class PyreonGeolocation: NSObject, CLLocationManagerDelegate {
         error = failure
     }
 
+    /// The accuracy CoreLocation is asked for, or `nil` to leave its default.
+    var desiredAccuracy: CLLocationAccuracy? {
+        enableHighAccuracy.map { $0 ? kCLLocationAccuracyBest : kCLLocationAccuracyHundredMeters }
+    }
+
+    /// Whether a position may be used: `age` is how old it was when the watch started, in milliseconds.
+    func accepts(age: Double) -> Bool {
+        guard let maximumAge else { return true }
+        return age <= max(maximumAge, 0)
+    }
+
     // MARK: - Live CoreLocation edge
 
     /// Request authorization + begin location updates. Idempotent — a second
@@ -117,7 +163,10 @@ public final class PyreonGeolocation: NSObject, CLLocationManagerDelegate {
     public func start() {
         guard !_started else { return }
         _started = true
+        startedAt = Date()
+        wait.begin()
         let m = CLLocationManager()
+        if let desiredAccuracy { m.desiredAccuracy = desiredAccuracy }
         m.delegate = self
         m.requestWhenInUseAuthorization()
         m.startUpdatingLocation()
@@ -130,9 +179,19 @@ public final class PyreonGeolocation: NSObject, CLLocationManagerDelegate {
     public func stop() {
         guard _started else { return }
         _started = false
+        wait.end()
         manager?.stopUpdatingLocation()
         manager?.delegate = nil
         manager = nil
+    }
+
+    /// Count `timeout` while the app may read the location.
+    func waitForPosition(_ granted: Bool) {
+        guard granted else { return wait.pause() }
+        wait.run { [weak self] in
+            guard let self, let timeout = self.timeout else { return }
+            self.fail(PyreonGeolocationTimeout(milliseconds: timeout))
+        }
     }
 
     // MARK: - CLLocationManagerDelegate (live edge → main-actor transitions)
@@ -145,8 +204,11 @@ public final class PyreonGeolocation: NSObject, CLLocationManagerDelegate {
         let lat = loc.coordinate.latitude
         let lon = loc.coordinate.longitude
         let acc = loc.horizontalAccuracy
+        let time = loc.timestamp
         DispatchQueue.main.async { [weak self] in
-            self?.update(latitude: lat, longitude: lon, accuracy: acc)
+            guard let self, self.accepts(age: self.startedAt.timeIntervalSince(time) * 1000) else { return }
+            self.wait.end()
+            self.update(latitude: lat, longitude: lon, accuracy: acc)
         }
     }
 
@@ -154,7 +216,10 @@ public final class PyreonGeolocation: NSObject, CLLocationManagerDelegate {
         _ manager: CLLocationManager,
         didFailWithError error: Error
     ) {
-        DispatchQueue.main.async { [weak self] in self?.fail(error) }
+        DispatchQueue.main.async { [weak self] in
+            self?.wait.end()
+            self?.fail(error)
+        }
     }
 
     public func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
@@ -167,6 +232,9 @@ public final class PyreonGeolocation: NSObject, CLLocationManagerDelegate {
         #else
         granted = status == .authorizedAlways
         #endif
-        DispatchQueue.main.async { [weak self] in self?.authorize(granted) }
+        DispatchQueue.main.async { [weak self] in
+            self?.authorize(granted)
+            self?.waitForPosition(granted)
+        }
     }
 }

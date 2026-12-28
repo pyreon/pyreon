@@ -145,6 +145,8 @@
         ],
         "PyreonGeolocationAndroid": [
           "PyreonGeolocation.kt",
+          "PyreonPositionWait.kt",
+          "PyreonRateLimit.kt",
           "PyreonGeolocationAndroid.kt",
           "@base/PyreonStorageBackends.kt"
         ],

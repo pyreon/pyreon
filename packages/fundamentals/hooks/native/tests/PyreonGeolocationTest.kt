@@ -10,6 +10,117 @@
 
 package com.pyreon.runtime
 
+/** A clock the test moves: it fires what is due, in milliseconds. */
+private class PositionClock : PyreonScheduler {
+    private var now = 0L
+    private var next = 0
+    private val work = LinkedHashMap<Int, Pair<Long, () -> Unit>>()
+    val waiting: Int get() = work.size
+
+    override fun schedule(milliseconds: Long, work: () -> Unit): Int {
+        next++
+        this.work[next] = Pair(now + milliseconds, work)
+        return next
+    }
+
+    override fun cancel(token: Int) { work.remove(token) }
+
+    fun pass(milliseconds: Long) {
+        now += milliseconds
+        for ((token, due) in LinkedHashMap(work)) if (due.first <= now) {
+            work.remove(token)
+            due.second()
+        }
+    }
+}
+
+private fun watching(clock: PositionClock, options: PyreonGeolocationOptions): Pair<PyreonGeolocation, GeolocationHandlers> {
+    val loc = PyreonGeolocation(options, clock)
+    var handlers: GeolocationHandlers? = null
+    loc.start { h -> handlers = h; {} }
+    return Pair(loc, handlers!!)
+}
+
+fun testGeoTimeoutSetsErrorAndTheWatchGoesOn() {
+    val clock = PositionClock()
+    val (loc, source) = watching(clock, PyreonGeolocationOptions(timeout = 5000.0))
+    clock.pass(4999)
+    check(loc.error.value == null) { "no error before the timeout" }
+    clock.pass(1)
+    check(loc.error.value is PyreonGeolocationTimeout) { "the timeout sets error" }
+    check(loc.error.value?.message == "[Pyreon] useGeolocation: no position within 5000 ms") { "the message names the time" }
+    check(loc.isTracking) { "the watch goes on after a timeout" }
+    source.onFix(1.0, 2.0, null)
+    check(loc.latitude.value == 1.0 && loc.error.value == null) { "a later position is taken and clears the error" }
+}
+
+fun testGeoFirstPositionOrErrorEndsTheWait() {
+    val clock = PositionClock()
+    val (loc, source) = watching(clock, PyreonGeolocationOptions(timeout = 5000.0))
+    source.onFix(1.0, 2.0, null)
+    check(clock.waiting == 0) { "a position ends the wait" }
+    clock.pass(60_000)
+    check(loc.error.value == null) { "no timeout after a position" }
+
+    val failure = RuntimeException("gps off")
+    val (failed, broken) = watching(clock, PyreonGeolocationOptions(timeout = 5000.0))
+    broken.onError(failure)
+    clock.pass(60_000)
+    check(failed.error.value === failure) { "a timeout does not replace the source's own error" }
+}
+
+fun testGeoTimeoutCountsFromThePermission() {
+    val clock = PositionClock()
+    val loc = PyreonGeolocation(PyreonGeolocationOptions(timeout = 5000.0), clock)
+    var source: GeolocationHandlers? = null
+    loc.start { h -> h.onAuthorization(false); source = h; {} }
+    clock.pass(60_000)
+    check(loc.error.value == null) { "the time of the permission prompt does not count" }
+    source!!.onAuthorization(true)
+    clock.pass(4999)
+    check(loc.error.value == null) { "the wait starts with the permission" }
+    clock.pass(1)
+    check(loc.error.value is PyreonGeolocationTimeout) { "and ends after the timeout" }
+}
+
+fun testGeoStopEndsTheWaitAndStartBeginsAnother() {
+    val clock = PositionClock()
+    val loc = PyreonGeolocation(PyreonGeolocationOptions(timeout = 5000.0), clock)
+    loc.start { _ -> {} }
+    loc.stop()
+    check(clock.waiting == 0) { "stop() leaves no timer behind" }
+    loc.start { _ -> {} }
+    clock.pass(5000)
+    check(loc.error.value is PyreonGeolocationTimeout) { "a second start() waits again" }
+}
+
+fun testGeoWithoutTimeoutNothingIsScheduled() {
+    val clock = PositionClock()
+    for (options in listOf(PyreonGeolocationOptions(), PyreonGeolocationOptions(timeout = Double.POSITIVE_INFINITY), PyreonGeolocationOptions(timeout = Double.NaN))) {
+        watching(clock, options)
+        check(clock.waiting == 0) { "no timer for timeout ${options.timeout}" }
+    }
+    // Past what an integer of milliseconds holds: the longest wait of a browser's timer.
+    watching(clock, PyreonGeolocationOptions(timeout = 1e300))
+    clock.pass(2_147_483_647)
+    check(clock.waiting == 0) { "a huge timeout is the longest one" }
+}
+
+fun testGeoMaximumAge() {
+    check(PyreonGeolocationOptions().accepts(1e9)) { "without maximumAge every position is taken" }
+    val minute = PyreonGeolocationOptions(maximumAge = 60_000.0)
+    check(minute.accepts(60_000.0) && !minute.accepts(60_001.0)) { "maximumAge is the oldest age taken" }
+    for (none in listOf(0.0, -5.0)) {
+        val options = PyreonGeolocationOptions(maximumAge = none)
+        check(options.accepts(0.0) && options.accepts(-10.0) && !options.accepts(1.0)) { "maximumAge $none takes only a new position" }
+    }
+}
+
+fun testGeoSourceSeesTheOptions() {
+    val (_, source) = watching(PositionClock(), PyreonGeolocationOptions(enableHighAccuracy = false, maximumAge = 1.0))
+    check(source.options.enableHighAccuracy == false && source.options.maximumAge == 1.0) { "a source reads what the app asked for" }
+}
+
 fun testGeoInitialState() {
     val loc = PyreonGeolocation()
     check(loc.latitude.value == null) { "latitude starts null" }
@@ -146,6 +257,13 @@ fun testGeoReactiveFieldShapes() {
 }
 
 fun main() {
+    testGeoTimeoutSetsErrorAndTheWatchGoesOn()
+    testGeoFirstPositionOrErrorEndsTheWait()
+    testGeoTimeoutCountsFromThePermission()
+    testGeoStopEndsTheWaitAndStartBeginsAnother()
+    testGeoWithoutTimeoutNothingIsScheduled()
+    testGeoMaximumAge()
+    testGeoSourceSeesTheOptions()
     testGeoInitialState()
     testGeoUpdateSetsFix()
     testGeoUpdateClearsPriorError()

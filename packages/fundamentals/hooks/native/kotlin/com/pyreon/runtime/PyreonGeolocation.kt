@@ -97,6 +97,26 @@ public fun installDefaultGeolocationSource(make: () -> PyreonGeolocationSource) 
     }
 }
 
+/**
+ * The options of `useGeolocation({ … })`. `null` = not passed, so the platform's own default stays. Times are
+ * milliseconds.
+ */
+public class PyreonGeolocationOptions(
+    /** `true` prefers the most exact provider, `false` the one that needs less battery. */
+    public val enableHighAccuracy: Boolean? = null,
+    /** How long to wait for the first position before [PyreonGeolocation.error] is set. */
+    public val timeout: Double? = null,
+    /** How old a position known before `start()` may be; 0 waits for a new one. */
+    public val maximumAge: Double? = null,
+) {
+    /** Whether a position may be used: [age] is how old it was when the watch started, in milliseconds. */
+    public fun accepts(age: Double): Boolean = maximumAge == null || age <= maximumAge.coerceAtLeast(0.0)
+}
+
+/** `useGeolocation({ timeout })` passed without a position. The watch goes on, as in the browser. */
+public class PyreonGeolocationTimeout(milliseconds: Double) :
+    RuntimeException("[Pyreon] useGeolocation: no position within ${milliseconds.toLong()} ms")
+
 public class GeolocationHandlers(
     /** Call with each fix → drives [PyreonGeolocation.update]. */
     public val onFix: (latitude: Double, longitude: Double, accuracy: Double?) -> Unit,
@@ -104,6 +124,8 @@ public class GeolocationHandlers(
     public val onAuthorization: (granted: Boolean) -> Unit,
     /** Call on failure → drives [PyreonGeolocation.fail]. */
     public val onError: (Throwable) -> Unit,
+    /** What the app asked for. A source follows `enableHighAccuracy` and `maximumAge`; the container keeps `timeout`. */
+    public val options: PyreonGeolocationOptions = PyreonGeolocationOptions(),
 )
 
 /**
@@ -111,7 +133,12 @@ public class GeolocationHandlers(
  * Exposes [latitude] / [longitude] / [accuracy] / [isAuthorized] / [error]
  * as Compose `MutableState` (read `.value`).
  */
-public class PyreonGeolocation {
+public class PyreonGeolocation(
+    private val options: PyreonGeolocationOptions = PyreonGeolocationOptions(),
+    scheduler: PyreonScheduler? = null,
+) {
+    private val wait = PyreonPositionWait(options.timeout, scheduler)
+
     /** Most recent latitude in degrees, or null before the first fix. */
     public val latitude: MutableState<Double?> = mutableStateOf(null)
 
@@ -195,13 +222,33 @@ public class PyreonGeolocation {
     public fun start(register: (GeolocationHandlers) -> (() -> Unit)) {
         if (started) return // idempotent — already tracking
         started = true
+        wait.begin()
+        // A source that asks for the permission itself says so; one that says nothing may read the location.
+        var allowed = true
         unregister = register(
             GeolocationHandlers(
-                onFix = { lat, lon, acc -> update(lat, lon, acc) },
-                onAuthorization = { granted -> authorize(granted) },
-                onError = { failed -> fail(failed) },
+                onFix = { lat, lon, acc ->
+                    wait.end()
+                    update(lat, lon, acc)
+                },
+                onAuthorization = { granted ->
+                    allowed = granted
+                    authorize(granted)
+                    waitForPosition(granted)
+                },
+                onError = { failed ->
+                    wait.end()
+                    fail(failed)
+                },
+                options = options,
             ),
         )
+        waitForPosition(allowed)
+    }
+
+    /** Count `timeout` while the app may read the location. */
+    private fun waitForPosition(granted: Boolean) {
+        if (granted) wait.run { fail(PyreonGeolocationTimeout(options.timeout ?: 0.0)) } else wait.pause()
     }
 
     /** Stop location updates and release the platform source. Safe to call
@@ -211,6 +258,7 @@ public class PyreonGeolocation {
     public fun stop() {
         if (!started) return
         started = false
+        wait.end()
         unregister?.invoke()
         unregister = null
     }

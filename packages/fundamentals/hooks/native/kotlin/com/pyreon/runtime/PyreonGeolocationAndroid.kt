@@ -11,6 +11,7 @@ import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Looper
+import android.os.SystemClock
 
 /**
  * Android location source — kept in its OWN file on purpose.
@@ -75,9 +76,11 @@ public class AndroidLocationSource(
             return {}
         }
 
+        val startedAt = SystemClock.elapsedRealtimeNanos()
         val listener =
             object : LocationListener {
                 override fun onLocationChanged(location: Location) {
+                    if (!handlers.options.accepts((startedAt - location.elapsedRealtimeNanos) / 1_000_000.0)) return
                     handlers.onFix(
                         location.latitude,
                         location.longitude,
@@ -104,18 +107,17 @@ public class AndroidLocationSource(
                 }
             }
 
-        val provider =
-            when {
-                manager.isProviderEnabled(LocationManager.GPS_PROVIDER) -> LocationManager.GPS_PROVIDER
-                manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER) -> LocationManager.NETWORK_PROVIDER
-                else -> null
-            }
+        val exactFirst = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+        val providers = if (handlers.options.enableHighAccuracy == false) exactFirst.reversed() else exactFirst
+        val provider = providers.firstOrNull { manager.isProviderEnabled(it) }
         if (provider == null) {
             handlers.onError(IllegalStateException("[Pyreon] no location provider enabled"))
             return {}
         }
 
         try {
+            // The app takes a position that is already known: the platform keeps the last one.
+            if ((handlers.options.maximumAge ?: 0.0) > 0) manager.getLastKnownLocation(provider)?.let(listener::onLocationChanged)
             manager.requestLocationUpdates(
                 provider,
                 minTimeMs,
@@ -158,12 +160,20 @@ public fun installDefaultGeolocationSource(context: Context) {
  * UNSET registry), so an app that wired its own source in
  * `Application.onCreate` is untouched. Keyed on the context so it runs once
  * per composition tree.
+ *
+ * The parameters are the options of the hook (see [PyreonGeolocationOptions]).
  */
 @Composable
-public fun rememberPyreonGeolocation(): PyreonGeolocation {
+public fun rememberPyreonGeolocation(
+    enableHighAccuracy: Boolean? = null,
+    timeout: Double? = null,
+    maximumAge: Double? = null,
+): PyreonGeolocation {
     val appContext = LocalContext.current
     remember(appContext) { installDefaultGeolocationSource(appContext); appContext }
-    val geo = remember { PyreonGeolocation() }
+    val geo = remember {
+        PyreonGeolocation(PyreonGeolocationOptions(enableHighAccuracy, timeout, maximumAge), PyreonTaskScheduler())
+    }
     // A watch the app started ends with the screen, as the web hook's cleanup ends it: a LocationManager listener left
     // registered keeps the GPS on after the user navigated away. `stop()` is a no-op when nothing is watching.
     DisposableEffect(geo) { onDispose { geo.stop() } }

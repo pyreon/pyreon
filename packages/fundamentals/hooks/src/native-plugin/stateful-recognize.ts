@@ -18,10 +18,12 @@ export const recognizeStateful: CallRecognizer = (call, ctx) => {
           ctx.report(
             `useToggle() \`${name}\`: the initial value must be a boolean literal to bake into the native state — this one is not, so the declaration is NOT lowered.`,
           )
+
           return null
         }
         initial = initialNode.value as boolean
       }
+
       return spec('pure-state', { hook: 'useToggle', initial })
     }
     let initial = 0
@@ -30,6 +32,7 @@ export const recognizeStateful: CallRecognizer = (call, ctx) => {
         ctx.report(
           `useCounter() \`${name}\`: the initial value must be a numeric literal to bake into the native state — this one is not, so the declaration is NOT lowered.`,
         )
+
         return null
       }
       initial = initialNode.value as number
@@ -44,6 +47,7 @@ export const recognizeStateful: CallRecognizer = (call, ctx) => {
         ctx.report(
           `useCounter() \`${name}\`: the options argument must be a literal { min, max } object — this one is not, so the declaration is NOT lowered.`,
         )
+
         return null
       }
       for (const prop of (opts.properties as AnyNode[] | undefined) ?? []) {
@@ -58,6 +62,7 @@ export const recognizeStateful: CallRecognizer = (call, ctx) => {
           ctx.report(
             `useCounter() \`${name}\`: option \`${key ?? (ctx.hasDynamicKey(prop) ? ctx.dynamicKeyText(prop) : '?')}\` is not a numeric literal, so the clamp cannot be baked into the native mutators and the declaration is NOT lowered.`,
           )
+
           return null
         }
         bounds[key] = val.value as number
@@ -65,6 +70,7 @@ export const recognizeStateful: CallRecognizer = (call, ctx) => {
     }
     const decl: PureStateData = { hook: 'useCounter', initial }
     if (bounds.min !== undefined || bounds.max !== undefined) decl.bounds = bounds
+
     return spec('pure-state', decl)
   }
   // `useDebouncedValue(() => expr, ms)` — see the DeclIR comment for the
@@ -79,15 +85,18 @@ export const recognizeStateful: CallRecognizer = (call, ctx) => {
       ctx.report(
         `useDebouncedValue() \`${name}\`: the source must be an expression-body getter (\`() => expr\`) to lower natively — this one is not, so the declaration is NOT lowered.`,
       )
+
       return null
     }
     if (delayNode?.type !== 'Literal' || typeof delayNode.value !== 'number') {
       ctx.report(
         `useDebouncedValue() \`${name}\`: the delay must be a numeric literal to bake into the native schedule — this one is not, so the declaration is NOT lowered.`,
       )
+
       return null
     }
     const source = ctx.expr(getter.body as AnyNode)
+
     return spec('debounced-value', {
       source,
       type: ctx.initialType(source),
@@ -104,12 +113,14 @@ export const recognizeStateful: CallRecognizer = (call, ctx) => {
       ctx.report(
         `${calleeName}() \`${name}\`: the callback must be an inline function to lower natively — this one is not, so the declaration is NOT lowered.`,
       )
+
       return null
     }
     if (delayNode?.type !== 'Literal' || typeof delayNode.value !== 'number') {
       ctx.report(
         `${calleeName}() \`${name}\`: the delay must be a numeric literal to bake into the native schedule — this one is not, so the declaration is NOT lowered.`,
       )
+
       return null
     }
     const params = (cb.params as AnyNode[] | undefined) ?? []
@@ -119,11 +130,14 @@ export const recognizeStateful: CallRecognizer = (call, ctx) => {
       ctx.report(
         `${calleeName}() \`${name}\`: the native runtime carries ONE argument and this callback takes ${params.length}, so the declaration is NOT lowered. Pass a single value (an object literal if you need several).`,
       )
+
       return null
     }
     const fn = ctx.functionDeclaration(name, cb)
+
     return spec('rate-limited', { mode, delayMs: delayNode.value as number, fn })
   }
+
   return undefined
 }
 
@@ -137,9 +151,11 @@ export const recognizePrevious: CallRecognizer = (_call, ctx) => {
     ctx.report(
       `usePrevious() \`${ctx.declName}\`: the source must be an expression-body getter (\`() => expr\`) to lower natively — this one is not, so the declaration is NOT lowered.`,
     )
+
     return null
   }
   const source = ctx.expr(getter.body as AnyNode)
+
   return spec('previous-value', { source, type: ctx.initialType(source) })
 }
 
@@ -162,12 +178,14 @@ export const recognizeUpdateEffect: CallRecognizer = (_call, ctx) => {
     ctx.report(
       `Component ${ctx.declName}: useUpdateEffect() needs an expression-body source getter (\`() => expr\`) to lower natively — this one is not, so it was DROPPED and will not run on device.`,
     )
+
     return null
   }
   if (!isFn(cb)) {
     ctx.report(
       `Component ${ctx.declName}: useUpdateEffect() needs an inline callback to lower natively — this one is not, so it was DROPPED and will not run on device.`,
     )
+
     return null
   }
   const body = cb.body as AnyNode
@@ -175,11 +193,13 @@ export const recognizeUpdateEffect: CallRecognizer = (_call, ctx) => {
     ctx.report(
       `Component ${ctx.declName}: useUpdateEffect() callbacks that return a cleanup function are not lowered natively (the native observers have no per-run cleanup slot) — so it was DROPPED and will not run on device. Move the cleanup into an onUnmount, or use effect().`,
     )
+
     return null
   }
   const params = (cb.params as AnyNode[] | undefined) ?? []
   const name = (p: AnyNode | undefined): string | undefined => (p?.type === 'Identifier' ? (p.name as string) : undefined)
   const source = ctx.expr(getter.body as AnyNode)
+
   return spec('update-effect', {
     source,
     type: ctx.initialType(source),
@@ -198,8 +218,10 @@ export const recognizeLatest: CallRecognizer = (_call, ctx) => {
     ctx.report(
       `useLatest() \`${ctx.declName}\`: the initial value must be a number, string or boolean literal — a SwiftUI \`@State\` default cannot read props or other state — so the declaration is NOT lowered. Start from a literal and assign \`.current\` on mount.`,
     )
+
     return null
   }
   const initial = ctx.expr(node)
+
   return spec('latest-value', { initial, type: ctx.initialType(initial) })
 }

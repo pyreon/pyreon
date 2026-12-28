@@ -77,11 +77,11 @@ describe('websocket lifecycle follows the web hook', () => {
     }
   })
 
-  it('an `autoConnect` that is not a boolean literal is named, and the socket connects (the web default)', () => {
-    const src = LAZY.replace('{ autoConnect: false }', '{ autoConnect: lazy }').replace('export function App() {', 'const lazy = false\nexport function App() {')
+  it('an `autoConnect` that is only known while the app runs is tested on mount', () => {
+    const src = LAZY.replace('{ autoConnect: false }', '{ autoConnect: props.live }').replace('export function App() {', 'export function App(props: { live: boolean }) {')
     const r = transform(src, { target: 'swift' })
-    expect(r.warnings.join('\n')).toContain('`autoConnect` must be a boolean literal')
-    expect(r.code).toMatch(/\.onAppear \{\n\s+ws\.connect/)
+    expect(r.warnings).toEqual([])
+    expect(r.code).toMatch(/\.onAppear \{\n\s+if live != false \{\n\s+ws\.connect/)
   })
 
   it('a component with no websocket decl is unchanged (no spurious mount harness)', () => {

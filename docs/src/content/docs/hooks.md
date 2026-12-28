@@ -202,6 +202,14 @@ A phone that opens your development server at `http://192.168.x.x` does not have
 
 A Zero app lets its own pages use the camera, the microphone and the location, so `useGeolocation` and `useAudioRecorder` need no setting. A page of another origin that you embed does: see [Security Headers](/docs/zero#security-headers).
 
+## Options in an app for iOS or Android
+
+`useClipboard`, `useDatabase`, `useGeolocation`, `useMap` and `useWebSocket` take the same options in a native app as in a browser. The native build has to know a value before the screen exists:
+
+- Write the options in the call: `useWebSocket(url, { maxMessages: 200 })`. A value can be a constant of the file or a prop.
+- The `camera` and the `markers` of `useMap` are written out in the call, or are a constant of the file. Add markers from your data with `addMarker` in `onMount`.
+- If the build cannot keep an option, it stops and names the option.
+
 ## Pass an element to a hook
 
 Some hooks work on an element of your component. Create it with [`elementRef`](/docs/core#elementref) and give it to `ref` and to the hook:
@@ -1611,6 +1619,9 @@ function useGeolocation(options?: {
 ```
 
 - The hook does not start by itself, because the browser asks the user for permission. Call `start()` in a click handler. A refusal is in `geo.error()`.
+- After `timeout` without a position, `geo.error()` is set. The hook keeps looking.
+- On iOS, `start()` asks for the permission too. On Android the app asks for it before; without it `geo.error()` is set.
+- The defaults are for browsers. In an app for iOS or Android, an option that you leave out keeps the behaviour of the platform: there is no timeout, and the hook does not check how old a position is. See [Options in an app for iOS or Android](#options-in-an-app-for-ios-or-android).
 - In a browser the hook [needs https](#hooks-that-need-https).
 
 ### useDeviceMotion
@@ -2199,7 +2210,9 @@ function Notes() {
 ```ts
 type PyreonRecord = { readonly id: string; readonly fields: Readonly<Record<string, string>> }
 
-function useDatabase(): {
+function useDatabase(options?: {
+  perUser?: boolean // false: resetScope('user') keeps the records, default: true
+}): {
   insert(collection: string, record: PyreonRecord): void // replaces a record with the same id
   get(collection: string, id: string): PyreonRecord | null
   all(collection: string): PyreonRecord[]
@@ -2213,6 +2226,7 @@ function useDatabase(): {
 - All fields are strings. On the server the store is empty. If a browser blocks `localStorage`, the records stay in memory until the page is reloaded.
 - If the storage of the browser is full, `insert` does not store the record and does not report it ([#5512](https://github.com/pyreon/pyreon/issues/5512)). For data that must not be lost, read it back with `get`, or send it to your server.
 - For values that are signals, use [`@pyreon/storage`](/docs/storage).
+- In an app for iOS or Android, `resetScope('user')` does not delete the records, so `perUser` can only be `false` there. Delete them in your own sign-out.
 
 ### useSecureStorage
 

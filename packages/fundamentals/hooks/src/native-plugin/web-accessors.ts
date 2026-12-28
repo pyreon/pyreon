@@ -3,7 +3,8 @@
 // optional handling and the emitters know one form.
 
 import type { CompilerModule, DeclIR, ExprIR } from '@pyreon/native-compiler/plugin-api'
-import { AUTH_TYPE, MAP_TYPE, WEBSOCKET_TYPE } from './containers'
+import { AUTH_TYPE, CLIPBOARD_TYPE, GEOLOCATION_TYPE, MAP_TYPE, WEBSOCKET_TYPE } from './containers'
+import { plainType } from './hook-options'
 
 /** The native member of a web accessor: a property, or a method that stays a call. */
 type Native = { property: string } | { method: string }
@@ -16,9 +17,10 @@ const READS: Readonly<Record<string, Readonly<Record<string, Native>>>> = {
   [WEBSOCKET_TYPE]: properties('lastMessage messages isConnected error'),
   [MAP_TYPE]: properties('camera markers selectedMarkerId selectedMarker'),
   [AUTH_TYPE]: { ...properties('status user isAuthenticated error'), pending: { property: 'isSigningIn' } },
+  [GEOLOCATION_TYPE]: properties('latitude longitude accuracy isTracking error'),
+  [CLIPBOARD_TYPE]: properties('copied text'),
   usePayments: properties('products ownedProductIds purchasing error'),
   usePush: properties('token lastNotification notifications isAuthorized isRegistered error'),
-  useGeolocation: properties('latitude longitude accuracy isTracking error'),
   useBackgroundTasks: properties('runs lastRun'),
   useCrashReporter: properties('lastCrash hadCrash'),
   useBiometrics: supported('isAvailable'),
@@ -31,7 +33,7 @@ const READS: Readonly<Record<string, Readonly<Record<string, Native>>>> = {
 function readsOf(d: DeclIR): Readonly<Record<string, Native>> | undefined {
   if (d.kind === 'service') return READS[d.hook]
 
-  return d.kind === 'ext' && d.plugin === '@pyreon/hooks' ? READS[d.type] : undefined
+  return d.kind === 'ext' && d.plugin === '@pyreon/hooks' ? READS[plainType(d.type)] : undefined
 }
 
 /** The native read a call stands for, or `undefined` when it is another call. */
