@@ -19,6 +19,7 @@ const mountOverlay = (props: Record<string, unknown>) => {
   const root = document.createElement('div')
   document.body.appendChild(root)
   const unmount = mount(h(Overlay, props), root)
+
   return {
     root,
     cleanup: () => {
@@ -210,9 +211,9 @@ describe('Overlay component — active modal render (mount)', () => {
     cleanup()
   })
 
-  it('repositions the content one frame after a manual open (rAF path)', async () => {
-    // showContent → content mounts → isContentLoaded flips → repositionOnOpen
-    // defers a frame, re-checks, and runs setContentPosition on the live node.
+  it('places the content after a manual open', async () => {
+    // showContent → content mounts → isContentLoaded flips → setContentPosition
+    // runs on the live node, still in the same task.
     let show: (() => void) | undefined
     const { cleanup } = mountOverlay({
       openOn: 'manual',
@@ -232,10 +233,9 @@ describe('Overlay component — active modal render (mount)', () => {
     const content = document.querySelector('[data-testid="content-6"]')
     expect(content).not.toBeNull()
 
-    // Let the deferred rAF measurement land with the overlay still open.
-    await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)))
+    await Promise.resolve()
     // Position pass ran against the live content — the overlay stayed mounted.
-    expect(document.querySelector('[data-testid="content-6"]')).not.toBeNull()
+    expect(document.querySelector<HTMLElement>('[data-testid="content-6"]')?.style.position).toBe('fixed')
 
     cleanup()
   })
