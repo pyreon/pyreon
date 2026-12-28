@@ -128,9 +128,11 @@ import { DEFAULT_THEME, mergeTheme, parseThemeDefinition, type ThemeTable } from
 import { rootReceiverName } from './expr-lowering'
 import { optionalLiteralCasts, propertyWrittenLocals, typeShapeKey, lowerRouteParams } from './expr-utils'
 import { bodyReturnsValue } from './async-function'
+import { type Binding, BOUND, bindingOf, boundIdentifier, madeIdentifier } from './binding'
+import { ParsedNames, parsedBinding, tagBinding } from './binding-resolve'
 import { withoutReturnedValues } from './callback-body'
 import { fileFunctionGives, holdsFunction, runDecls, type CleanupScope, type PendingRun } from './returned-cleanup'
-import { carryIrSideTables, recordParsedText, recordSourceLocation, recordSourceOffset } from './source-location'
+import { cloneIr, recordParsedText, recordSourceLocation, recordSourceOffset } from './source-location'
 import { noteSameLines, writtenLocation } from './source-trace'
 import { parseModule } from './module-language'
 
@@ -157,6 +159,8 @@ interface ParseCtx {
    * each shadows a module-scope or imported binding of that name, so a request lookup must not reach past it.
    */
   scopeShadows?: Set<string>
+  /** What each name of the file stands for (`binding.ts`). */
+  names: ParsedNames
   /** The file's program, and where each name a request lookup asked about is bound in it (`request-scope.ts`). */
   programAst?: AnyNode
   requestReferences?: Map<string, Reference[]>
@@ -479,7 +483,33 @@ function parsePyreonClassic(
   reader: ModuleReader = {},
 ): ParseResult {
   const { resolution } = reader
+  const ast = parseModule(filename, source)
+  // A SYNTAX ERROR must stop here, loudly.
+  //
+  // oxc reports these in `ast.errors` and this call used to ignore them, so an
+  // unparseable file produced an EMPTY program — which every pass below then
+  // walked without complaint, yielding `{ code: '', warnings: [] }`. That is
+  // indistinguishable from "a file with nothing to lower" (a types-only
+  // module, an imports-only barrel), so nothing downstream could tell the two
+  // apart, and both of the tools built on this reported success:
+  //
+  //   * `pyreon-native check` — whose entire job is to be a CI gate —
+  //     exited 0 on a file that is not TypeScript;
+  //   * `pyreon-native build` wrote an empty .swift/.kt and exited 0, so the
+  //     failure surfaced later as a missing symbol in Xcode or Gradle, with
+  //     nothing pointing back at the file that failed to parse.
+  //
+  // Throwing routes it through the same path a failed emit takes: `check`
+  // records it as an `error` finding and exits 2, `build` reports the file and
+  // exits 2. The message is formatted `file:line:col: message` because that is
+  // the form `extractPosition` already parses (the same shape swiftc and
+  // kotlinc emit), so the finding is editor-clickable without new plumbing.
+  const fatal = ast.errors.find((e) => e.severity !== 'Warning')
+  if (fatal) throw new Error(formatParseError(fatal, filename, source))
   const ctx: ParseCtx = {
+    // The scopes are the author's: read them before any step below renames or replaces a node.
+    names: new ParsedNames(ast.program, source, filename, resolution && { ...resolution, prepare: prepareForInlining }),
+    programAst: ast.program as unknown as AnyNode,
     importedElsewhere: reader.importedElsewhere ?? new Set(),
     collectDecodeEvidence: reader.collectDecodeEvidence,
     warnings: [],
@@ -512,30 +542,6 @@ function parsePyreonClassic(
     loweredRouters: new Set(),
     stringConsts: new Map(),
   }
-  const ast = parseModule(filename, source)
-  ctx.programAst = ast.program as unknown as AnyNode
-  // A SYNTAX ERROR must stop here, loudly.
-  //
-  // oxc reports these in `ast.errors` and this call used to ignore them, so an
-  // unparseable file produced an EMPTY program — which every pass below then
-  // walked without complaint, yielding `{ code: '', warnings: [] }`. That is
-  // indistinguishable from "a file with nothing to lower" (a types-only
-  // module, an imports-only barrel), so nothing downstream could tell the two
-  // apart, and both of the tools built on this reported success:
-  //
-  //   * `pyreon-native check` — whose entire job is to be a CI gate —
-  //     exited 0 on a file that is not TypeScript;
-  //   * `pyreon-native build` wrote an empty .swift/.kt and exited 0, so the
-  //     failure surfaced later as a missing symbol in Xcode or Gradle, with
-  //     nothing pointing back at the file that failed to parse.
-  //
-  // Throwing routes it through the same path a failed emit takes: `check`
-  // records it as an `error` finding and exits 2, `build` reports the file and
-  // exits 2. The message is formatted `file:line:col: message` because that is
-  // the form `extractPosition` already parses (the same shape swiftc and
-  // kotlinc emit), so the finding is editor-clickable without new plumbing.
-  const fatal = ast.errors.find((e) => e.severity !== 'Warning')
-  if (fatal) throw new Error(formatParseError(fatal, filename, source))
   // Resolve hook BINDINGS before any recognizer reads a callee name: an aliased
   // framework hook is renamed to its canonical export, and a same-named user
   // function or foreign import stops being claimed (see hook-binding.ts).
@@ -632,6 +638,7 @@ function parsePyreonClassic(
   // declarations carry (an `@pyreon/http` client and its endpoints) before any hook that reads
   // them is parsed, regardless of where the declaration sits relative to the component.
   runModuleScanners(ast.program as AnyNode, source, ctx)
+  ctx.names.isRequest = (name) => requestSourceFor(name, parseContextFor('', ast.program as unknown as AnyNode, ctx)) !== undefined
   warnUnloadedPluginImports(ast.program.body as AnyNode[], ctx)
   warnUnloweredPyreonHooks(ast.program.body as AnyNode[], ctx)
   warnUnloweredControlFlow(ast.program.body as AnyNode[], ctx)
@@ -662,7 +669,7 @@ function parsePyreonClassic(
   for (const node of ast.program.body as AnyNode[]) {
     // Alias bindings belong to the current top-level scope.
     ctx.pluginAliases.clear()
-    for (const name of instances) ctx.pluginAliases.set(name, { kind: 'identifier', name })
+    for (const name of instances) ctx.pluginAliases.set(name, boundIdentifier(name, ctx.names.named(name)))
     // Hook-field aliases (`const { data } = useFetch()`) are likewise
     // component-scoped — reset before each top-level node, and reset the
     // synthetic-name counter so names stay short + deterministic per component.
@@ -2934,6 +2941,7 @@ function collectObjectTypeAliases(body: AnyNode[], ctx: ParseCtx): void {
   const declared = collectDeclaredTypeNames(body)
   const scratch: ParseCtx = {
     warnings: [],
+    names: ctx.names,
     source: ctx.source,
     // Shared, not copied: this scratch ctx exists only to keep the alias pass's
     // warnings from double-firing, and the consts are read-only lookup either way.
@@ -3490,7 +3498,7 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
             {
               kind: 'on-mount',
               body: [
-                { kind: 'assign', target: { kind: 'identifier', name: decl.name }, op: '=', value: decl.expr },
+                { kind: 'assign', target: readOf(decl.name, declarator, ctx), op: '=', value: decl.expr },
               ],
             },
           )
@@ -3519,7 +3527,7 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
           })
           continue
         }
-        if (decl?.kind === 'ext' || decl?.kind === 'service') ctx.pluginAliases.set(decl.name, { kind: 'identifier', name: decl.name })
+        if (decl?.kind === 'ext' || decl?.kind === 'service') ctx.pluginAliases.set(decl.name, readOf(decl.name, declarator, ctx))
         if (decl) decls.push(decl)
         // A function runs where it is called. A value is left out, or only a part of it is there.
         const init = plainValue(declarator.init as AnyNode | null)
@@ -4829,7 +4837,7 @@ function refusedCall(refusal: DeferredRefusal, ctx: ParseCtx): ExprIR {
   const name = `__pyreonRefused${ctx.refusals.length}`
   ctx.refusals.push({ names: [name], message: refusal.refusal, reasons: refusal.reasons })
 
-  return { kind: 'identifier', name }
+  return madeIdentifier(name)
 }
 
 /** Run an expression-position recognizer, turning its `fail` into a recorded refusal (`refusedCall`). */
@@ -5052,6 +5060,7 @@ function runModuleScanners(program: AnyNode, source: string, ctx: ParseCtx): voi
     lowered: (module, name) => {
       ctx.loweredImports.add(`${module}#${name}`)
     },
+    identifier: (name) => boundIdentifier(name, ctx.names.named(name)),
     aliasFactory: (name, alias, destructureDiagnostic) => {
       if (
         !alias ||
@@ -5062,7 +5071,7 @@ function runModuleScanners(program: AnyNode, source: string, ctx: ParseCtx): voi
         throw new Error(`[Pyreon] Alias factory ${name} must use cloneable expression IR`)
       if (ctx.aliasFactories.has(name))
         throw new Error(`[Pyreon] Alias factory ${name} is already registered`)
-      ctx.aliasFactories.set(name, { alias: structuredClone(alias), destructureDiagnostic })
+      ctx.aliasFactories.set(name, { alias: cloneIr(alias), destructureDiagnostic })
     },
     report: (message) => {
       ctx.warnings.push(message)
@@ -5152,7 +5161,7 @@ function tryDeclFromVarDeclarator(node: AnyNode, ctx: ParseCtx): DeclIR | null {
       : undefined
   if (factory !== undefined) {
     if (node.id?.type === 'Identifier') {
-      ctx.pluginAliases.set(node.id.name as string, structuredClone(factory.alias))
+      ctx.pluginAliases.set(node.id.name as string, cloneIr(factory.alias))
       return null
     }
     if (node.id?.type === 'ObjectPattern' && factory.destructureDiagnostic !== undefined) {
@@ -5606,7 +5615,7 @@ function declOfSpec(owner: string, name: string, spec: DeclVerdict, call: AnyNod
       throw new Error(
         `[Pyreon] plugin ${owner}: alias for ${name} must be cloneable expression IR.`,
       )
-    ctx.pluginAliases.set(name, structuredClone(spec.alias))
+    ctx.pluginAliases.set(name, cloneIr(spec.alias))
     return null
   }
   if ('computed' in spec)
@@ -6657,6 +6666,7 @@ function lowerGuardFn(fn: FunctionDecl, site: GuardSite, ctx: ParseCtx): boolean
       const obj = (n.object as { name: string }).name
       if (obj === to && n.property === 'path') {
         // `to.path` IS the native argument.
+        Object.assign(n, { [BOUND]: bindingOf(n.object as ExprIR) })
         delete n.object
         delete n.property
         delete n.optional
@@ -6736,8 +6746,7 @@ function allowWhenNothingIsReturned(body: StatementIR[]): void {
  */
 function checkGuardReturns(guards: ReadonlyMap<FunctionDecl, { site: GuardSite; declared: boolean }>, ctx: ParseCtx, inferCtx: InferenceCtx): void {
   for (const [fn, { site, declared }] of guards) {
-    const allowing = structuredClone(fn.body)
-    carryIrSideTables(fn.body, allowing)
+    const allowing = cloneIr(fn.body)
     allowWhenNothingIsReturned(allowing)
     const result = inferReturnType(fn.params, allowing, inferCtx).kind
     const label = fn.name.startsWith('__pyreonGuard') ? 'an inline guard' : `guard \`${fn.name}\``
@@ -7192,7 +7201,7 @@ function tryFunctionDeclBody(
             name: local,
             expr: {
               kind: 'member',
-              object: { kind: 'identifier', name: synthName },
+              object: madeIdentifier(synthName),
               property: key,
             },
           })
@@ -7384,7 +7393,7 @@ function parseStatementBlockBody(block: AnyNode, ctx: ParseCtx, scope: AnyNode =
             name: local,
             expr: {
               kind: 'member',
-              object: { kind: 'identifier', name: synthName },
+              object: madeIdentifier(synthName),
               property: key,
             },
           })
@@ -7421,7 +7430,7 @@ function parseStatementBlockBody(block: AnyNode, ctx: ParseCtx, scope: AnyNode =
             name: (el as AnyNode).name as string,
             expr: {
               kind: 'index',
-              object: { kind: 'identifier', name: synthName },
+              object: madeIdentifier(synthName),
               index: { kind: 'literal', value: i },
               destructured: true,
             },
@@ -7806,7 +7815,7 @@ function substituteIdentifiers(node: AnyNode, replacements: ReadonlyMap<string, 
       const r = isPropertyName ? undefined : replacements.get(a.name as string)
       return r ?? a
     }
-    const copy: Record<string, unknown> = {}
+    const copy: Record<string, unknown> = { ...a }
     for (const key of Object.keys(a)) copy[key] = visit(a[key], key, a)
 
     return copy
@@ -8275,7 +8284,7 @@ function parseThrow(arg: AnyNode | undefined, ctx: ParseCtx): StatementIR | null
   return {
     kind: 'throw',
     // A non-string message is stringified, as `new Error(x)` does.
-    message: isText ? parsed : { kind: 'call', callee: { kind: 'identifier', name: 'String' }, args: [parsed] },
+    message: isText ? parsed : { kind: 'call', callee: madeIdentifier('String'), args: [parsed] },
     // `throw 'plain'` throws the string itself, which describes itself without the `Error: ` prefix.
     ...(msgNode === arg ? { raw: true } : {}),
   }
@@ -9048,6 +9057,17 @@ function parseExpr(node: AnyNode, ctx: ParseCtx): ExprIR {
   return expr
 }
 
+/** Reads what `declarator` declares as `name`: under its own name, or under the container that a pattern is taken apart through. */
+const readOf = (name: string, declarator: AnyNode, ctx: ParseCtx): ExprIR =>
+  declarator.id?.type === 'Identifier' ? boundIdentifier(name, ctx.names.declaredBy(declarator.id)) : madeIdentifier(name)
+
+/** What `.property` read off `object` stands for: an export of a namespace import, or a property of what the object is. */
+function memberBinding(object: ExprIR, property: string, ctx: ParseCtx): Binding | undefined {
+  const binding = bindingOf(object)
+
+  return binding === undefined ? undefined : ctx.names.member(binding, property)
+}
+
 function parseExprBody(node: AnyNode, ctx: ParseCtx): ExprIR {
   switch (node.type) {
     case 'Literal':
@@ -9108,7 +9128,8 @@ function parseExprBody(node: AnyNode, ctx: ParseCtx): ExprIR {
         }
       }
       const pluginAlias = ctx.pluginAliases.get(node.name as string)
-      if (pluginAlias !== undefined) return structuredClone(pluginAlias)
+      // An alias that is the name itself (a service, an instance) only marks it: this place of it has a binding of its own.
+      if (pluginAlias !== undefined && !(pluginAlias.kind === 'identifier' && pluginAlias.name === node.name)) return cloneIr(pluginAlias)
       // Hook-field-alias lowering: a name bound via `const { data } =
       // useFetch(url)` rewrites to a `container.field` member access
       // (`__pyHookN.data`), so `data()` / `isPending` lower to the same IR
@@ -9120,7 +9141,7 @@ function parseExprBody(node: AnyNode, ctx: ParseCtx): ExprIR {
         if (fieldAlias !== undefined) return recordWrittenName(destructureAccess(fieldAlias.object, fieldAlias.path), node.name as string)
       }
 
-      return { kind: 'identifier', name: node.name as string }
+      return boundIdentifier(node.name as string, parsedBinding(node))
     case 'CallExpression': {
       const frozen = frozenLiteral(node)
       if (frozen !== undefined) return parseExpr(frozen, ctx)
@@ -9184,12 +9205,12 @@ function parseExprBody(node: AnyNode, ctx: ParseCtx): ExprIR {
         parsedCallee0.object.kind === 'identifier' &&
         parsedCallee0.object.name === 'Number' &&
         NUMBER_NAMESPACE_ALIASES.has(parsedCallee0.property)
-          ? ({ kind: 'identifier' as const, name: parsedCallee0.property })
+          ? boundIdentifier(parsedCallee0.property, memberBinding(parsedCallee0.object, parsedCallee0.property, ctx))
           : parsedCallee0
       const irName =
         parsedCallee.kind === 'identifier' ? functionIrName(parsedCallee.name) : undefined
       const callee =
-        irName === undefined ? parsedCallee : { kind: 'identifier' as const, name: irName }
+        irName === undefined ? parsedCallee : boundIdentifier(irName, bindingOf(parsedCallee))
       const args = (node.arguments as AnyNode[]).map((a) => parseExpr(a, ctx))
       const [each] = args
       if (callee.kind === 'member' && callee.property === 'forEach' && each?.kind === 'arrow' && each.stmts !== undefined) {
@@ -9219,9 +9240,12 @@ function parseExprBody(node: AnyNode, ctx: ParseCtx): ExprIR {
       // `node.optional` is set for the `a?.b` link of an optional chain
       // (oxc wraps the whole chain in a ChainExpression, but each member
       // carries its own optional flag). Plain `a.b` has it false/undefined.
-      return node.optional === true
+      const read: Extract<ExprIR, { kind: 'member' }> = node.optional === true
         ? { kind: 'member', object, property, optional: true }
         : { kind: 'member', object, property }
+      const owner = bindingOf(object)
+
+      return (owner?.kind === 'package' || owner?.kind === 'app') && owner.name === '*' ? { ...read, [BOUND]: ctx.names.member(owner, property) } : read
     }
     case 'BinaryExpression': {
       // Arithmetic operators (existing) + comparison/equality operators
@@ -9446,7 +9470,7 @@ function parseExprBody(node: AnyNode, ctx: ParseCtx): ExprIR {
             for (const f of fields) {
               ctx.pluginAliases.set(f.local, {
                 kind: 'member',
-                object: { kind: 'identifier', name: synth },
+                object: madeIdentifier(synth),
                 property: f.field,
               })
             }
@@ -9601,7 +9625,7 @@ function parseExprBody(node: AnyNode, ctx: ParseCtx): ExprIR {
       // the hole produces on both the web and every native target, and
       // keeping element POSITIONS lined up rather than collapsing the array.
       const elements = (node.elements as (AnyNode | null)[]).map((e) =>
-        e === null ? ({ kind: 'identifier', name: 'undefined' } as ExprIR) : parseExpr(e, ctx),
+        e === null ? madeIdentifier('undefined') : parseExpr(e, ctx),
       )
 
       return { kind: 'array', elements }
@@ -10014,6 +10038,7 @@ function parseJsxElement(node: AnyNode, ctx: ParseCtx): ExprIR {
     tag = `${tagNode.object.name}.${tagNode.property.name}`
   }
   const written = tag
+  const binding = tagBinding(tagNode)
   tag = ctx.typedComponentAliases.get(tag) ?? tag
 
   const attrs: AttrIR[] = []
@@ -10076,7 +10101,7 @@ function parseJsxElement(node: AnyNode, ctx: ParseCtx): ExprIR {
     }
     // Under the name the file gives it, which is the one `scanModule` saw, then under the one it stands for (`const Row = Box<Item>`).
     for (const name of new Set([written, tag])) {
-      const element: JsxElementIR = { kind: 'jsx-element', tag: name, attrs, children }
+      const element: JsxElementIR = { kind: 'jsx-element', tag: name, attrs, children, [BOUND]: binding }
       for (const { owner, rewrite } of elementRewriters) {
         const replaced = runPluginHook(owner, 'rewriteElement', () => rewrite(element, rewriteCtx))
         if (replaced !== undefined) return replaced.kind === 'jsx-element' && replaced.tag === name ? { ...replaced, tag } : replaced
@@ -10084,7 +10109,7 @@ function parseJsxElement(node: AnyNode, ctx: ParseCtx): ExprIR {
     }
   }
 
-  return { kind: 'jsx-element', tag, attrs, children }
+  return { kind: 'jsx-element', tag, attrs, children, [BOUND]: binding }
 }
 
 /**
@@ -10437,7 +10462,7 @@ function partRead(node: AnyNode | undefined, ctx: ParseCtx, isTaken: boolean): E
   const isPart = isStoreRead(read, ctx) || (read.kind === 'identifier' ? isTaken || fields.length > 0 : fields.length === 0 && isServiceRead(read, ctx))
   if (!isPart) return undefined
 
-  return fields.reduce<ExprIR>((object, property) => ({ kind: 'member', object, property }), structuredClone(read))
+  return fields.reduce<ExprIR>((object, property) => ({ kind: 'member', object, property }), cloneIr(read))
 }
 
 /** What `e` reads its members off: `cart` for `cart.store.total`. */
@@ -10497,7 +10522,7 @@ function bindParts(declarator: AnyNode, kind: string, scope: AnyNode | readonly 
   if (id.type === 'Identifier' && !isPart(id.name as string)) return undefined
   const copies: Extract<StatementIR, { kind: 'let' }>[] = []
   for (const [name, path] of bindings) {
-    const part = readPath(structuredClone(read), path)
+    const part = readPath(cloneIr(read), path)
     if (changed.has(name)) copies.push({ kind: 'let', name, expr: part, mutable: true })
     else if (isPart(name)) ctx.pluginAliases.set(name, part)
     else if (usesName(scope, name, declarator, 'any')) copies.push({ kind: 'let', name, expr: part })
@@ -10515,7 +10540,7 @@ function nameServices(body: readonly AnyNode[], ctx: ParseCtx): void {
   for (const [{ id, init }, kind] of declarators(body)) {
     const callee = init?.type === 'CallExpression' ? init.callee : undefined
     if (kind !== 'const' || id.type !== 'Identifier' || callee?.type !== 'Identifier' || !nativeLoweredHooks().has(callee.name as string)) continue
-    ctx.pluginAliases.set(id.name as string, { kind: 'identifier', name: id.name as string })
+    ctx.pluginAliases.set(id.name as string, boundIdentifier(id.name as string, ctx.names.declaredBy(id)))
   }
 }
 
@@ -10592,7 +10617,7 @@ const moduleInstances = (program: AnyNode): string[] =>
   })
 
 /** The IR for reading a destructured binding: its container followed by each step. */
-const destructureAccess = (container: string, path: readonly DestructureStep[]): ExprIR => readPath({ kind: 'identifier', name: container }, path)
+const destructureAccess = (container: string, path: readonly DestructureStep[]): ExprIR => readPath(madeIdentifier(container), path)
 
 /** `from` with each step read off it. */
 function readPath(from: ExprIR, path: readonly DestructureStep[]): ExprIR {

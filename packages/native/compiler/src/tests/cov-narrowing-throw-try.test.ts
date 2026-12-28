@@ -3,13 +3,14 @@
 // branch or after a guard. A narrowed optional must be rewritten to its binder through these bodies too, and a
 // shape that would change meaning (a catch binding that SHADOWS the binder) must decline rather than mis-bind.
 
+import { madeIdentifier } from '../binding'
 import { describe, expect, it } from 'vitest'
 import { emptyInferenceCtx } from '../infer-type'
 import type { InferenceCtx } from '../infer-type'
 import { narrowStmts, planGuard } from '../optional-narrowing'
 import type { ExprIR, StatementIR, TypeIR } from '../types'
 
-const id = (name: string): ExprIR => ({ kind: 'identifier', name })
+const id = (name: string): ExprIR => madeIdentifier(name)
 const lit = (value: string | number | boolean | null): ExprIR => ({ kind: 'literal', value })
 const mem = (object: ExprIR, property: string): ExprIR => ({ kind: 'member', object, property })
 const opt = (t: TypeIR): TypeIR => ({ kind: 'union', branches: [t, { kind: 'undefined' }] })

@@ -9,6 +9,8 @@
  * not the global object.
  */
 
+import { inPlaceOf } from './binding-resolve'
+
 type AnyNode = Record<string, unknown> & { type?: string }
 
 const GLOBAL_OBJECTS = new Set(['window', 'globalThis', 'self'])
@@ -63,7 +65,7 @@ export function desugarGlobalTimers(program: AnyNode): void {
         property?.type === 'Identifier' &&
         TIMER_FUNCTIONS.has(property.name as string)
       ) {
-        node.callee = { ...property }
+        node.callee = inPlaceOf(property, object, property.name as string)
       }
     }
     for (const v of Object.values(node)) if (v !== null && typeof v === 'object') walk(v)

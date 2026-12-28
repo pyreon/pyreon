@@ -69,13 +69,18 @@ export const COMPILERS: readonly CompilerSpec[] = [
       // equal to them by `tests/plugin-packages.test.ts`), so the parser can name the package whose plugin is not
       // loaded instead of emitting its imports silently. It names packages; it lowers none of them.
       'plugin-packages.ts',
+      // Which package declares each export that the packages pass on: GENERATED from their entries by
+      // `gen-package-reexports.ts`, whose `--check` (a gate of `validate-fast`) keeps it equal to them. It says where
+      // an export comes from, and lowers none.
+      'package-reexports.ts',
     ],
   },
   {
     id: 'compiler',
     dir: 'packages/core/compiler/src',
-    // The runtime packages whose helpers the transform injects.
-    contract: ['core', 'reactivity', 'runtime-dom', 'runtime-server', 'compiler'],
+    // The runtime packages whose helpers the transform injects, and `primitives`, whose elements a `.tsx` file uses
+    // without an import (`jsx-auto-imports.ts`, the one list for the Vite plugin and the native compiler).
+    contract: ['core', 'reactivity', 'runtime-dom', 'runtime-server', 'compiler', 'primitives'],
     generated: [],
   },
 ]

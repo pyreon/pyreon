@@ -50,6 +50,9 @@ export function isSwiftReservedName(name: string | undefined): boolean {
 /** The Swift spelling of a reserved user name: one more trailing underscore. */
 export const swiftRenamed = (name: string): string => `${name}_`
 
+/** What the author calls the top-level declaration that the renamed source spells `name`: every reserved one has its underscore more. */
+export const swiftWritten = (name: string): string => (name.endsWith('_') && isSwiftReservedName(name) ? name.slice(0, -1) : name)
+
 /**
  * A module the app itself owns, by its spelling alone: relative, or a conventional path alias (`@/`, `~/`, `#…`).
  * Package imports are never renamed.
