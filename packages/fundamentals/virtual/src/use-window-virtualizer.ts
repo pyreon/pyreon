@@ -1,4 +1,5 @@
 import type { Signal } from '@pyreon/reactivity'
+import { _lastingOn } from '@pyreon/reactivity/internal'
 import {
   observeWindowOffset,
   observeWindowRect,
@@ -47,15 +48,17 @@ export interface UseWindowVirtualizerResult<TItemElement extends Element> {
 export function useWindowVirtualizer<TItemElement extends Element>(
   options: UseWindowVirtualizerOptions<TItemElement>,
 ): UseWindowVirtualizerResult<TItemElement> {
-  return createReactiveVirtualizer<Window, TItemElement>(
-    {
-      observeElementRect: observeWindowRect,
-      observeElementOffset: observeWindowOffset,
-      scrollToFn: windowScroll,
-      initialOffset: typeof document !== 'undefined' ? window.scrollY : 0,
-      getScrollElement: () => (typeof window !== 'undefined' ? window : (null as unknown as Window)),
-    },
-    options,
-    'useWindowVirtualizer',
+  return _lastingOn(useWindowVirtualizer, options, (now) =>
+    createReactiveVirtualizer<Window, TItemElement>(
+      {
+        observeElementRect: observeWindowRect,
+        observeElementOffset: observeWindowOffset,
+        scrollToFn: windowScroll,
+        initialOffset: typeof document !== 'undefined' ? window.scrollY : 0,
+        getScrollElement: () => (typeof window !== 'undefined' ? window : (null as unknown as Window)),
+      },
+      now,
+      'useWindowVirtualizer',
+    ),
   )
 }

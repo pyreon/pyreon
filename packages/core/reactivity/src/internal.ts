@@ -62,6 +62,8 @@ export {
   _disposeAll,
   _hasRequestOwnerReader,
   _lasting,
+  _lastingOn,
+  _lastingWith,
   _onRequestOwnerReader,
   _ownerScope,
   _ownRequestSource,

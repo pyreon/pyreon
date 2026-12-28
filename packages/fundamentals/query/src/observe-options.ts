@@ -14,24 +14,29 @@ const _countSink = globalThis as { __pyreon_count__?: (name: string, n?: number)
  * observer the same options — every mount paid for the builder twice (and any
  * allocation inside it: the key array, the inline `queryFn` closure, …).
  *
+ * Gives back the observer, and what the effect does: a hook hands it to `_lastingOn`.
+ *
  * The construction is `untrack`ed: only the builder's own reads are the
  * options' dependencies, not whatever the observer's constructor touches.
  */
 export function observeOptions<TOptions, TObserver extends object>(
-  read: () => TOptions,
+  read: () => TOptions | undefined,
   create: (options: TOptions) => TObserver,
   update: (observer: TObserver, options: TOptions) => void,
-): TObserver {
+): readonly [observer: TObserver, follow: () => void] {
   let observer: TObserver | undefined
-  effect(() => {
+  const follow = (): void => {
     if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('query.setOptions')
     const options = read()
+    if (options === undefined) return
     if (observer === undefined) {
       observer = untrack(() => create(options))
       _noteHook(observer)
     } else {
       update(observer, options)
     }
-  })
-  return observer as TObserver
+  }
+  effect(follow)
+
+  return [observer as unknown as TObserver, follow]
 }

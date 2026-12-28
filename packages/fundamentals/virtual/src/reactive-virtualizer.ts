@@ -83,9 +83,9 @@ export function createReactiveVirtualizer<
   TItemElement extends Element,
 >(
   defaults: Partial<VirtualizerOptions<TScrollElement, TItemElement>>,
-  options: () => Partial<VirtualizerOptions<TScrollElement, TItemElement>> & VirtualMoreOptions,
+  options: () => (Partial<VirtualizerOptions<TScrollElement, TItemElement>> & VirtualMoreOptions) | undefined,
   hook: string,
-): ReactiveVirtualizer<TScrollElement, TItemElement> {
+): readonly [ReactiveVirtualizer<TScrollElement, TItemElement>, follow: () => void] {
   const virtualItems = signal<VirtualItem[]>([])
   const totalSize = signal(0)
   const isScrolling = signal(false)
@@ -129,8 +129,9 @@ export function createReactiveVirtualizer<
 
   // Track reactive options: when signals inside options() change, update the
   // virtualizer. The first run constructs it.
-  const watch = effect(() => {
+  const follow = (): void => {
     const user = options()
+    if (!user) return
     latestUserOpts = user
     if (instance === undefined) {
       instance = new Virtualizer<TScrollElement, TItemElement>(build(user))
@@ -141,7 +142,8 @@ export function createReactiveVirtualizer<
     instance._willUpdate()
     emit()
     more.sync(user.more, instance.options.count)
-  })
+  }
+  const watch = effect(follow)
 
   // Lifecycle: mount observers, clean up on unmount.
   let mountCleanup: (() => void) | undefined
@@ -204,5 +206,5 @@ export function createReactiveVirtualizer<
     mountCleanup?.()
   })
 
-  return { instance: instance!, virtualItems, totalSize, isScrolling, item: registry.item }
+  return [{ instance: instance!, virtualItems, totalSize, isScrolling, item: registry.item }, follow]
 }

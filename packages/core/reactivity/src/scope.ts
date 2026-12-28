@@ -44,6 +44,10 @@ export class EffectScope {
   _pinned = false
   /** @internal Only the scope of a body that runs again has it: see {@link _lasting}. */
   declare _last?: <A, T>(hook: unknown, now: A, make: (now: () => A) => T) => T
+  /** @internal As `_last`: see {@link _lastingWith}. */
+  declare _lastWith?: <O, T>(hook: unknown, options: O, make: (options: O, now: () => O) => T) => T
+  /** @internal As `_last`: see {@link _lastingOn}. */
+  declare _lastOn?: <O, T>(hook: unknown, options: () => O, make: (options: () => O | undefined) => readonly [T, () => void]) => T
 
   /** Provide a context value at this owner. */
   provideContext(id: symbol, value: unknown): void {
@@ -268,6 +272,34 @@ export function _lasting<A, T>(hook: unknown, now: A, make: (now: () => A) => T)
   const scope = _currentScope()
 
   return scope?._last ? scope._last(hook, now, make) : make(() => now)
+}
+
+/**
+ * @internal A hook that is one lasting part as a whole: a form, a query, a table. `make` gets the `options` in such a way that they
+ * are always those of the last run: a function calls the newest one, and an object answers with what is in the newest one. So
+ * `make` reads an option where it uses it, and copies only what it starts with. Such a read is not tracked. `now()` is: an effect
+ * that has to run again when a run gave other options calls it, and nothing that a body may call does, or that body never rests.
+ */
+export function _lastingWith<O, T>(hook: unknown, options: O, make: (options: O, now: () => O) => T): T {
+  const scope = _currentScope()
+
+  return scope?._lastWith ? scope._lastWith(hook, options, make) : make(options, () => options)
+}
+
+/**
+ * @internal {@link _lastingWith} for a hook that follows its options, a function: a query, a table. `make` gives back what the hook
+ * returns, and how to bring that in line with what `options()` answers now, which is `undefined` when it has given the same ones
+ * already. The next run of a body does so where it calls the hook. So the body reads what follows from its own options, and one
+ * that brings new objects in each run (`data: []`) does not ask for another run.
+ */
+export function _lastingOn<O, T>(
+  hook: unknown,
+  options: () => O,
+  make: (options: () => O | undefined) => readonly [T, follow: () => void],
+): T {
+  const scope = _currentScope()
+
+  return scope?._lastOn ? scope._lastOn(hook, options, make) : make(options)[0]
 }
 
 // ─── Lazy context owner ──────────────────────────────────────────────────────

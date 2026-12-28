@@ -1,5 +1,6 @@
 import type { Signal } from '@pyreon/reactivity'
 import { batch } from '@pyreon/reactivity'
+import { _lastingOn } from '@pyreon/reactivity/internal'
 import type {
   DefaultError,
   QueryKey,
@@ -96,6 +97,12 @@ export function useQuery<
 >(
   options: () => UseQueryOptions<TQueryFnData, TError, TData, TKey>,
 ): UseQueryResult<TData, TError> {
+  return _lastingOn(useQuery, options, makeQuery<TQueryFnData, TError, TData, TKey>)
+}
+
+function makeQuery<TQueryFnData, TError, TData, TKey extends QueryKey>(
+  options: () => UseQueryOptions<TQueryFnData, TError, TData, TKey> | undefined,
+): readonly [UseQueryResult<TData, TError>, () => void] {
   // Mount-N baseline. Per-hook overhead is now: 1 observer alloc + 1 subscribe
   // + 1 setOptions effect — signals are lazy-allocated on first property
   // access (see slots below), so most consumers pay 1-2 signal allocs instead
@@ -105,7 +112,7 @@ export function useQuery<
   if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('query.useQuery')
 
   const client = _useHookClient()
-  const observer = observeOptions(
+  const [observer, follow] = observeOptions(
     options,
     (o) => new QueryObserver<TQueryFnData, TError, TData, TQueryFnData, TKey>(client, o),
     (obs, o) => obs.setOptions(o),
@@ -167,5 +174,6 @@ export function useQuery<
     refetch: () => observer.refetch(),
   }
   Object.setPrototypeOf(result, QueryResultProto)
-  return result as unknown as UseQueryResult<TData, TError>
+
+  return [result as unknown as UseQueryResult<TData, TError>, follow]
 }

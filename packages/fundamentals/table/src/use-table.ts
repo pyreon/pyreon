@@ -1,5 +1,6 @@
 import type { Signal } from '@pyreon/reactivity'
 import { effect, getCurrentScope, onScopeDispose, signal, untrack } from '@pyreon/reactivity'
+import { _lastingOn } from '@pyreon/reactivity/internal'
 import {
   constructTable,
   createCoreRowModel,
@@ -211,7 +212,13 @@ const isPlain = (note: unknown): note is Notes =>
 export function useTable<TFeatures extends TableFeatures, TData extends RowData>(
   options: UseTableOptions<TFeatures, TData>,
 ): Table<TFeatures, TData> {
-  const initial = untrack(options)
+  return _lastingOn(useTable, options, makeTable<TFeatures, TData>)
+}
+
+function makeTable<TFeatures extends TableFeatures, TData extends RowData>(
+  options: () => ReturnType<UseTableOptions<TFeatures, TData>> | undefined,
+): readonly [Table<TFeatures, TData>, () => void] {
+  const initial = untrack(options)!
   const lasting = lastingRows()
 
   // Pyreon's bindings go in FIRST so a caller can still override
@@ -246,8 +253,9 @@ export function useTable<TFeatures extends TableFeatures, TData extends RowData>
 
   // Sync user options into the table whenever a tracked signal inside
   // `options()` changes.
-  const sync = effect(() => {
+  const follow = (): void => {
     const userOptions = options()
+    if (!userOptions) return
     // `setOptions((prev) => …)` READS the options atom. Reading it inside this
     // tracked scope would subscribe the effect to the very atom it is about to
     // write — a self-retriggering loop (empirically: unbounded re-runs). So the
@@ -255,7 +263,8 @@ export function useTable<TFeatures extends TableFeatures, TData extends RowData>
     untrack(() => {
       table.setOptions((prev) => ({ ...prev, ...userOptions }))
     })
-  })
+  }
+  const sync = effect(follow)
 
   // Maintain per-row signals from the live row model.
   //
@@ -328,5 +337,5 @@ export function useTable<TFeatures extends TableFeatures, TData extends RowData>
     })
   }
 
-  return table
+  return [table, follow]
 }

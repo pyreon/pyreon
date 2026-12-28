@@ -1,6 +1,7 @@
 // pyreon-lint-disable-file pyreon/prefer-isserver -- the drag end listeners live on window and are removed when the drag ends; `typeof window` keeps the code testable with a bare window
 // pyreon-lint-disable-file pyreon/no-raw-addeventlistener -- the drag end listeners live on window and are removed when the drag ends; `typeof window` keeps the code testable with a bare window
 import { getCurrentScope, signal } from '@pyreon/reactivity'
+import { _lastingWith } from '@pyreon/reactivity/internal'
 import { matchesAccept } from './accept'
 import { collectDropped, collectPasted } from './collect'
 import type { FileRejection } from './types'
@@ -52,6 +53,10 @@ function judge(data: DataTransfer, options: FileDropOptions): boolean {
  * @example typeof useFileDrop({ accept: ['image/*'] }).dropProps.onDrop // => 'function'
  */
 export function useFileDrop(options: FileDropOptions = {}): FileDrop {
+  return _lastingWith(useFileDrop, options, makeFileDrop)
+}
+
+function makeFileDrop(options: FileDropOptions): FileDrop {
   const over = signal(false)
   const valid = signal<boolean | null>(null)
   // The element the pointer entered last. Not a count: when the content changes under the pointer, the element that
@@ -147,21 +152,24 @@ export function useFileDrop(options: FileDropOptions = {}): FileDrop {
     get 'data-drop-valid'() {
       return valid() === null ? undefined : String(valid())
     },
-    ...(options.paste === true
-      ? {
-          onPaste(e: ClipboardEvent) {
-            if (options.disabled === true) return
-            const files = collectPasted(e.clipboardData)
+  }
+  const onPaste = (e: ClipboardEvent): void => {
+    if (options.disabled === true) return
+    const files = collectPasted(e.clipboardData)
 
-            if (files.length === 0) return
-            e.preventDefault()
-            take(files)
-          },
-        }
-      : {}),
+    if (files.length === 0) return
+    e.preventDefault()
+    take(files)
   }
 
   getCurrentScope()?.add(reset)
 
-  return { isOver: () => over(), isValid: () => valid(), dropProps, dispose: reset }
+  return {
+    isOver: () => over(),
+    isValid: () => valid(),
+    get dropProps() {
+      return options.paste === true ? Object.defineProperties({ onPaste }, Object.getOwnPropertyDescriptors(dropProps)) : dropProps
+    },
+    dispose: reset,
+  }
 }

@@ -1,5 +1,6 @@
 import type { Signal } from '@pyreon/reactivity'
 import { batch } from '@pyreon/reactivity'
+import { _lastingOn } from '@pyreon/reactivity/internal'
 import type {
   DefaultError,
   InfiniteData,
@@ -116,11 +117,17 @@ export function useInfiniteQuery<
     TPageParam
   >,
 ): UseInfiniteQueryResult<TQueryFnData, TError> {
+  return _lastingOn(useInfiniteQuery, options, makeInfiniteQuery<TQueryFnData, TError, TQueryKey, TPageParam>)
+}
+
+function makeInfiniteQuery<TQueryFnData, TError, TQueryKey extends QueryKey, TPageParam>(
+  options: () => InfiniteQueryObserverOptions<TQueryFnData, TError, InfiniteData<TQueryFnData>, TQueryKey, TPageParam> | undefined,
+): readonly [UseInfiniteQueryResult<TQueryFnData, TError>, () => void] {
   // Mount-N baseline — pairs with useQuery on the same name.
   if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('query.useQuery')
 
   const client = _useHookClient()
-  const observer = observeOptions(
+  const [observer, follow] = observeOptions(
     options,
     (o) =>
       new InfiniteQueryObserver<
@@ -182,5 +189,6 @@ export function useInfiniteQuery<
     refetch: () => observer.refetch(),
   }
   Object.setPrototypeOf(result, InfiniteQueryResultProto)
-  return result as unknown as UseInfiniteQueryResult<TQueryFnData, TError>
+
+  return [result as unknown as UseInfiniteQueryResult<TQueryFnData, TError>, follow]
 }

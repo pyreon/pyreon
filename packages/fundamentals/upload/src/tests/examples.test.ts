@@ -129,8 +129,8 @@ describe('the published shape', () => {
 
       expect(found.filter((s) => s.startsWith('node:')), f).toEqual([])
       expect(found.filter((s) => s !== '@pyreon/reactivity/internal'), f).toEqual(f === 'components.tsx' ? ['@pyreon/core'] : reactive.has(f) ? ['@pyreon/reactivity'] : [])
-      // The user's files and their saved state, for `resetScope()`.
-      expect(found.includes('@pyreon/reactivity/internal'), f).toBe(f === 'uploader.ts' || f === 'resume.ts')
+      // The user's files and their saved state, for `resetScope()`; and what lasts over the runs of a React body.
+      expect(found.includes('@pyreon/reactivity/internal'), f).toBe(['uploader.ts', 'resume.ts', 'picker.ts', 'drop.ts'].includes(f))
     }
   })
 
