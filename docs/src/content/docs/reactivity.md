@@ -537,7 +537,7 @@ setErrorHandler((err) => {
 })
 ```
 
-On a page, the nearest [`<ErrorBoundary>`](/docs/core#errorboundary) around the failing part comes first: it shows its `fallback`, and the handler does not get the error. This holds for effects that a component made, for bindings, and for a `computed()` that something in the boundary reads. A `subscribe()` listener has no boundary.
+On a page, the nearest [`<ErrorBoundary>`](/docs/core#errorboundary) around the failing part comes first: it shows its `fallback`, and the handler does not get the error. This holds for effects that a component made, for bindings, and for a `computed()` that something in the boundary reads. A `subscribe()` listener has no boundary, and neither has anything that an `effectScope()` or a store made, whichever part of the page used it first.
 
 Without a handler of yours, an error is reported like any uncaught error of the page: the browser prints it and calls `window.onerror`, so error monitoring sees it. On a server, and in a browser without `reportError()`, it goes to `console.error`. An error is never silently swallowed.
 

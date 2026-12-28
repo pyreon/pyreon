@@ -42,6 +42,7 @@ async function countCollected(refs: WeakRef<object>[]): Promise<number> {
     gc()
     await new Promise((r) => setTimeout(r, 0))
   }
+
   return refs.reduce((n, r) => n + (r.deref() === undefined ? 1 : 0), 0)
 }
 
@@ -51,6 +52,7 @@ function makeHeavyUpdater(): (m: boolean) => void {
   const fn = (m: boolean): void => {
     if (m) payload[0] = 1
   }
+
   return fn
 }
 

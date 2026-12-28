@@ -16,6 +16,7 @@ function isSubscribed(host: SubscriberHost, fn: () => void): boolean {
   if (host._s1 === fn) return true
   const s = host._s
   if (s === fn) return true
+
   return s !== null && typeof s !== 'function' && (s as Set<() => void>).has(fn)
 }
 
@@ -46,6 +47,7 @@ function notifyBucket(host: SubscriberHost): void {
     // DURING this pass is still deliberately not notified here — same
     // semantics as the Set branch's `originalSize` cap below.
     if (s2 !== null && isSubscribed(host, s2)) s2()
+
     return
   }
   const bucket = host._s as Set<() => void> | null
@@ -284,21 +286,21 @@ export function createSelector<T>(source: () => T): Selector<T> {
       try {
         fn(matches)
       } catch (err) {
-        boundFailed(h, key, fn, h.owner, h.place, err)
+        boundFailed(h, key, fn, [h.owner, h.place], err)
       }
     } else if (fn !== null) {
-      for (const [one, [owner, place]] of fn) {
+      for (const [one, at] of fn) {
         try {
           one(matches)
         } catch (err) {
-          boundFailed(h, key, one, owner, place, err)
+          boundFailed(h, key, one, at, err)
         }
       }
     }
   }
 
   /** It is told at the end of the update, when the updater is still there. */
-  const boundFailed = (h: BoundHolder, key: T, fn: Updater, owner: Answer[0], place: Answer[1], err: unknown): void => {
+  const boundFailed = (h: BoundHolder, key: T, fn: Updater, [owner, place]: Answer, err: unknown): void => {
     const isThere = (): boolean => h.fn === fn || (h.fn instanceof Map && h.fn.has(fn))
     // Made only for one that failed: it says where that is, and can run it again.
     const run: QueuedEffect = () => {
@@ -343,6 +345,7 @@ export function createSelector<T>(source: () => T): Selector<T> {
       }
       trackSubscriber(host)
     }
+
     return Object.is(current, value)
   }) as Selector<T>
 
@@ -415,6 +418,7 @@ export function createSelector<T>(source: () => T): Selector<T> {
     // The first call wrote what the selector reads.
     if (Object.is(current, value) !== matches) updater(!matches)
     const h = holder
+
     return () => {
       // NO map lookup: the holder is closed over. `h.fn === updater` is the
       // same identity guard the old `boundSubs.get(value) === updater` gave —
