@@ -315,6 +315,7 @@ import {
   unnarrowableWarning,
   type Narrowing,
 } from './optional-narrowing'
+import { authorsNames, nativeNames } from './own-names'
 import { hiddenNames } from './hidden-names'
 import {
   blockBodiedRenderCallbackWarning,
@@ -1149,7 +1150,7 @@ function isViewHelperRefKotlin(x: ExprIR): x is Extract<ExprIR, { kind: 'identif
  * otherwise call the prop twice).
  */
 function kotlinModuleCallableRef(ref: Extract<ExprIR, { kind: 'identifier' }>): string {
-  const propArity = _activeFunctionProps.get(ref.name)
+  const propArity = _activeFunctionProps.get(nativeNames(ref.name))
   const arity = _componentScopes?.arity(ref)
   if (
     propArity !== undefined &&
@@ -4181,8 +4182,10 @@ function synthesizeDataClassName(componentName: string, signalName?: string): st
   // `TodoList` + `entries` → `TodoListEntry`
   // Fallback: `TodoListData`
   if (!signalName) return `${componentName}Data`
+  const name = authorsNames(signalName)
   // A one-letter `s` must not strip to nothing: the name would be the component's own.
-  const stripped = signalName.endsWith('s') && signalName.length > 1 ? signalName.slice(0, -1) : signalName
+  const stripped = name.endsWith('s') && name.length > 1 ? name.slice(0, -1) : name
+
   return componentName + stripped.charAt(0).toUpperCase() + stripped.slice(1)
 }
 

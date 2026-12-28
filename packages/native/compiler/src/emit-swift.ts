@@ -332,6 +332,7 @@ import {
   unnarrowableWarning,
   type Narrowing,
 } from './optional-narrowing'
+import { authorsNames, nativeNames } from './own-names'
 import { hiddenNames } from './hidden-names'
 import {
   blockBodiedRenderCallbackWarning,
@@ -1067,8 +1068,9 @@ function isViewHelperRefSwift(x: ExprIR): x is Extract<ExprIR, { kind: 'identifi
 function swiftModuleCallableRef(ref: Extract<ExprIR, { kind: 'identifier' }>): string {
   // A helper or a module constant named like a SwiftUI `View` member (`hidden`, `padding`, `opacity`, …) is captured by
   // that member inside the component's struct, as a prop is (`swiftui-view-members.ts`).
+  const native = nativeNames(ref.name)
   if (
-    (_activeMemberPropNames.has(ref.name) || SWIFTUI_VIEW_MEMBERS.has(ref.name)) &&
+    (_activeMemberPropNames.has(native) || SWIFTUI_VIEW_MEMBERS.has(native)) &&
     (_scopeModuleFunctions.has(ref.name) || (_componentScopes !== undefined && _moduleConstTypes.has(ref.name))) &&
     _componentScopes?.resolve(ref.name, ref).kind === 'module'
   ) {
@@ -5266,8 +5268,10 @@ function inlineObjectTypeWarning(t: Extract<TypeIR, { kind: 'object' }>): string
  */
 function synthesizeSwiftTypeName(componentName: string, declName?: string): string {
   if (!declName) return `${componentName}Data`
+  const name = authorsNames(declName)
   // A one-letter `s` must not strip to nothing: the name would be the component's own.
-  const stripped = declName.endsWith('s') && declName.length > 1 ? declName.slice(0, -1) : declName
+  const stripped = name.endsWith('s') && name.length > 1 ? name.slice(0, -1) : name
+
   return componentName + stripped.charAt(0).toUpperCase() + stripped.slice(1)
 }
 

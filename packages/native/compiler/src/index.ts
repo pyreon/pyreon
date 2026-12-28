@@ -1,6 +1,6 @@
 // Public API for @pyreon/native-compiler.
 import { createCompiler } from './compiler'
-import { restoreAuthorsNames } from './own-names'
+import { authorsNames, restoreAuthorsNames } from './own-names'
 import { parsePyreon as parseFile, type ParseOptions } from './parse'
 import type { EmitOptions, ParseResult, TransformResult } from './types'
 
@@ -90,9 +90,14 @@ export type * from './types'
 
 const defaultCompiler = createCompiler()
 
-/** What a file declares, under the names that its author gave. */
+/** What a file declares, under the names that its author gave. So is an error about the file. */
 export function parsePyreon(source: string, filename?: string, options?: ParseOptions): ParseResult {
-  return restoreAuthorsNames(parseFile(source, filename, options))
+  try {
+    return restoreAuthorsNames(parseFile(source, filename, options))
+  } catch (error) {
+    if (error instanceof Error) error.message = authorsNames(error.message)
+    throw error
+  }
 }
 
 /** Compile with the built-in Swift/Kotlin pipeline. */
