@@ -1,10 +1,10 @@
 import type { ComponentFn } from '@pyreon/core'
 import { h, isServer } from '@pyreon/core'
 import { _appComponent } from '@pyreon/core/internal'
-import type { RouteRecord } from '@pyreon/router'
+import type { Router, RouteRecord } from '@pyreon/router'
 import { _resetState } from '@pyreon/reactivity/internal'
 import { hydrateLoaderData, lazyGuardNotFoundPages, RouterProvider } from '@pyreon/router'
-import { _beforeHydration, _hydrateStored, _otherQuery } from '@pyreon/router/internal'
+import { _askAgain, _beforeHydration, _hydrateStored, _otherQuery } from '@pyreon/router/internal'
 import { hydrateRoot, mount } from '@pyreon/runtime-dom'
 import { type CreateAppOptions, createApp } from './app'
 import { type IslandsOnlyOptions, isIslandsOnlyPage, startIslandsOnlyPage } from './client-marker'
@@ -93,12 +93,13 @@ function startIfIslandsOnly(options: StartClientOptions): (() => void) | null {
  * this router renders; its loader output is in the HTML, not shipped as data),
  * and any after the session ended. Each compiled out like {@link startIfIslandsOnly}.
  */
-function guardDocumentLoads(router: { beforeEach: (g: ReturnType<typeof islandsOnlyNavigation>) => unknown }, base: string): void {
+function guardDocumentLoads(router: Pick<Router, 'beforeEach'>, base: string): void {
   if (typeof __ZERO_ISLANDS_ONLY__ === 'undefined' || __ZERO_ISLANDS_ONLY__) {
     router.beforeEach(islandsOnlyNavigation(base))
   }
   if (typeof __ZERO_SESSION__ === 'undefined' || __ZERO_SESSION__) {
-    router.beforeEach(signedOutNavigation(base))
+    // A step of the route can end the session, too.
+    _askAgain(router, signedOutNavigation(base))
   }
 }
 

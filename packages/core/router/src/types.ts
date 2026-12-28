@@ -548,9 +548,11 @@ interface RouteFields<TPath extends string> {
   beforeEnter?: NavigationGuard | NavigationGuard[]
   /**
    * Guard(s) run before this record is left: the new page does not match it,
-   * or matches it with another value of a path param of its own. A layout that
-   * stays is not asked, and nobody is for a new query or hash alone. Return
-   * false to cancel, a path to redirect.
+   * matches it with another value of a path param of its own, or builds its
+   * view anew. A layout stays as long as its key stays: with a loader that is
+   * every param of the address, or what `loaderKey` returns. So a new query or
+   * hash asks only a record whose `loaderKey` reads it. Return false to cancel,
+   * a path to redirect.
    */
   beforeLeave?: NavigationGuard | NavigationGuard[]
   /**
@@ -1141,9 +1143,9 @@ export interface RouterInstance extends Router {
    * The key RouterView remounts a page on: its `loaderKey`, else path + params
    * — never the search, so a query-only navigation keeps the page mounted and
    * its new data arrives in place (#4814). A different key is a different
-   * resource.
+   * resource. `undefined` for a record without a loader.
    */
-  _loaderMountKeyOf: (record: RouteRecord, route: Pick<ResolvedRoute, 'path' | 'params' | 'query' | 'search'>) => string
+  _loaderMountKeyOf: (record: RouteRecord, route: Pick<ResolvedRoute, 'path' | 'params' | 'query' | 'search'>) => string | undefined
   /** Load the matched chain's lazy `search` schemas; `null` when none is pending. */
   _loadSearches: (matched: readonly RouteRecord[]) => Promise<void> | null
   /** Reload the document once for a stale chunk (per-tab belt); `false` when it already did. */
@@ -1154,6 +1156,8 @@ export interface RouterInstance extends Router {
   _abortController: AbortController | null
   /** Registered navigation blockers */
   _blockers: Set<BlockerFn>
+  /** The global guard that is asked behind the steps of the records, too (`_askAgain`). */
+  _askAgain?: NavigationGuard
   /**
    * Run the INITIAL navigation's pipeline (route `redirect`, middleware,
    * `beforeEnter`, global guards) once. Idempotent — every call returns the
