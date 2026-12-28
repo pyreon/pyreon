@@ -4,6 +4,7 @@ import { _showsChildren } from '@pyreon/core/internal'
 import { effect } from '@pyreon/reactivity'
 import type { QueryClient } from '@tanstack/query-core'
 import { _onHookEnd } from './query-client'
+import { type Observed, watchFailure } from './throw-on-error'
 
 /**
  * Reactive flag: is the QueryClient cache currently being restored from a
@@ -69,19 +70,32 @@ export { _IsRestoringProvider as IsRestoringProvider }
  * observer then reconciles against the now-restored cache).
  *
  * Subscribes at most once (`isRestoring` only ever transitions `true → false`)
- * and unsubscribes when the hook ends (`_onHookEnd`).
+ * and unsubscribes when the hook ends (`_onHookEnd`). `throwOnError` is seen to here, for every hook that loads.
  */
 export function subscribeWhenRestored<TResult>(
   client: QueryClient,
-  observer: { subscribe(listener: (result: TResult) => void): () => void },
+  observer: Observed & { subscribe(listener: (result: TResult) => void): () => void },
   listener: (result: TResult) => void,
 ): void {
   const isRestoring = useIsRestoring()
+  const checkFailure = watchFailure(observer)
   let unsub: (() => void) | null = null
   effect(() => {
     if (unsub) return
     if (isRestoring()) return
-    unsub = observer.subscribe(listener)
+    unsub = observer.subscribe((result) => {
+      listener(result)
+      checkFailure()
+    })
   })
-  _onHookEnd(client, () => unsub?.(), observer)
+  const end = (): void => unsub?.()
+  _onHookEnd(client, end, observer)
+  try {
+    // It can have failed before, and not be loaded again now.
+    checkFailure(true)
+  } catch (err) {
+    // The `onUnmount` hooks of a component that throws while it is built do not run.
+    end()
+    throw err
+  }
 }
