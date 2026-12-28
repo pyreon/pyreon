@@ -60,9 +60,15 @@ const TOKEN = '%PYREON_CLIENT_STYLES%'
  * images and fonts beside the files of the client build, and says which
  * stylesheets belong to which route.
  *
+ * An adapter with an edge runtime builds the server once more, as a single
+ * file with a single stylesheet: that build takes the names from the first one.
+ *
  * Before Vite's own `generateBundle`, which drops every asset of a server build.
  */
 export function pageFilesPlugin(client: BuiltClient, routeFiles: readonly string[]): Plugin {
+  const address = (file: string): string => client.address(publicName(file))
+  let styles: string | undefined
+
   return {
     name: 'pyreon-zero:page-files',
     apply: 'build',
@@ -70,26 +76,36 @@ export function pageFilesPlugin(client: BuiltClient, routeFiles: readonly string
     generateBundle: {
       order: 'pre',
       async handler(_options, bundle) {
-        const address = (file: string): string => client.address(publicName(file))
-        const manifest = manifestOf(bundle)
-        const entries = Object.keys(manifest).filter((key) => manifest[key]?.isEntry)
-        const shared = staticFiles(manifest, entries).css
-        const routes = routeFiles.map((file): [string, string[]] => [file, staticFiles(manifest, chunksOf(bundle, file)).css])
-        const code = defined(
-          clientStyles(
-            shared.map(address),
-            routes.map(([file, stylesheets]) => [file, stylesheets.map(address)]),
-            client.nonce,
-          ),
-        )
+        const files = new Set(assetsOf(this, bundle, client.root, routeFiles))
+        if (styles === undefined) {
+          const { shared, routes } = stylesheetsOf(bundle, routeFiles)
+          for (const file of [...shared, ...routes.flatMap(([, own]) => own)]) files.add(file)
+          styles = defined(
+            clientStyles(
+              shared.map(address),
+              routes.map(([file, own]) => [file, own.map(address)]),
+              client.nonce,
+            ),
+          )
+        }
+        const code = styles
         for (const chunk of Object.values(bundle)) {
           if (chunk.type === 'chunk') chunk.code = chunk.code.replaceAll(JSON.stringify(TOKEN), () => code)
         }
-
-        const files = new Set([...shared, ...routes.flatMap(([, stylesheets]) => stylesheets), ...assetsOf(this, bundle, client.root, routeFiles)])
         await Promise.all([...files].map((file) => writeAsset(client.outDir, bundle[file])))
       },
     },
+  }
+}
+
+/** What the entry of a server build and each of its routes bring. */
+function stylesheetsOf(bundle: Rolldown.OutputBundle, routeFiles: readonly string[]): { shared: string[]; routes: [file: string, own: string[]][] } {
+  const manifest = manifestOf(bundle)
+  const entries = Object.keys(manifest).filter((key) => manifest[key]?.isEntry)
+
+  return {
+    shared: staticFiles(manifest, entries).css,
+    routes: routeFiles.map((file) => [file, staticFiles(manifest, chunksOf(bundle, file)).css]),
   }
 }
 

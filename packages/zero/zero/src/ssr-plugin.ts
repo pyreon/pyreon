@@ -385,26 +385,6 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
       }
 
       try {
-        if (edgeServerEntry !== undefined) {
-          await buildSsrBundle({
-            root,
-            entryPath,
-            outDir: edgeOutDir,
-            outputFilename: SSR_OUTPUT_FILENAME,
-            envFlag: SSR_BUILD_FLAG,
-            userConfig,
-            assetsInlineLimit,
-            assetsDir,
-            cssTarget,
-            cssMinify,
-            css: userCss,
-            outerPlugins: { resolved: resolvedPlugins, declared: declaredPlugins, environment: this.environment },
-            base: assetBase,
-            edge: true,
-            define,
-            plugins: styles.plugins,
-          })
-        }
         await buildSsrBundle({
           root,
           entryPath,
@@ -425,6 +405,26 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
           define,
           plugins: styles.plugins,
         })
+        if (edgeServerEntry !== undefined) {
+          await buildSsrBundle({
+            root,
+            entryPath,
+            outDir: edgeOutDir,
+            outputFilename: SSR_OUTPUT_FILENAME,
+            envFlag: SSR_BUILD_FLAG,
+            userConfig,
+            assetsInlineLimit,
+            assetsDir,
+            cssTarget,
+            cssMinify,
+            css: userCss,
+            outerPlugins: { resolved: resolvedPlugins, declared: declaredPlugins, environment: this.environment },
+            base: assetBase,
+            edge: true,
+            define,
+            plugins: styles.plugins,
+          })
+        }
       } catch (buildError) {
         // Surface with structured context — mode + entry + output +
         // cause — so failures are diagnosable without diffing build
