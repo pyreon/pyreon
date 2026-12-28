@@ -41,7 +41,6 @@ import {
   type EffectScope,
   effectScope,
   getContextOwner,
-  type RunCapture,
   type SubscriberHost,
   setContextOwner,
   setCurrentScope,
@@ -49,6 +48,7 @@ import {
 import {
   _b,
   _captureRun,
+  _newRun,
   _captureOwners,
   _releaseRun,
   _replayReads,
@@ -386,6 +386,7 @@ interface Later {
   at: number
   outer: Later | null
 }
+
 let later: Later | null = null
 
 /** The names no element has from the cursor on (`<li><b>`): a long list of other elements is searched once, not once for each. */
@@ -577,7 +578,7 @@ function soleAccessorChild(children: VNodeChild[] | undefined): (() => VNodeChil
 function primeAccessor<T, R>(child: () => T, parent: Node, adopt: (acc: () => T, initial: T) => R): R {
   const before = _b.u
   const reads: SubscriberHost[] = []
-  const run: RunCapture = { inner: null, cleanups: null }
+  const run = _newRun()
   let initial: T
   try {
     initial = _call(_at(parent), () => _captureRun(() => _sampleReads(child, reads), run))
@@ -2141,6 +2142,7 @@ function setHydrating(v: boolean, expected = _expected.on): boolean {
   missing = ''
   _expected.on = expected
   _setSuspenseHydrating(v)
+
   return _setHydrationActive(v)
 }
 
