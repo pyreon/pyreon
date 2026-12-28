@@ -140,11 +140,15 @@ async function spawnRunner(
  * `e2e/edge-runtimes.spec.ts`, and in `static-path.test.ts` when it is on
  * PATH. As in Deno: a file argument is a path or a file `URL`, the callback's
  * `Request` may carry any method, and the response is written after the
- * callback returned it, with its length.
+ * callback returned it, with its length. The event `rejectionHandled` gives the
+ * error before the promise.
  */
 const DENO_HOST = `import { createServer } from 'node:http'
 import { readFile, realpath } from 'node:fs/promises'
 import { Readable } from 'node:stream'
+
+const { emit } = process
+process.emit = (name, ...given) => emit.call(process, name, ...(name === 'rejectionHandled' ? [new Error('the error'), ...given] : given))
 
 globalThis.Deno = {
   env: { get: (name) => process.env[name] },

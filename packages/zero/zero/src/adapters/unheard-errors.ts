@@ -55,7 +55,8 @@ export const UNHEARD_ERRORS_RUNTIME = `function __pyreonReportUnheard(tellApp, w
     waiting.set(promise, { error, timer })
   }
   onUnheard[OURS] = true
-  const onHeard = (promise) => {
+  // Deno gives the error first.
+  const onHeard = (first, promise = first) => {
     clearTimeout(waiting.get(promise)?.timer)
     waiting.delete(promise)
   }
