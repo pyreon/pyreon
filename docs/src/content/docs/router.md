@@ -2202,6 +2202,8 @@ function lazy(
 
 After the guards have answered, the router loads the code of a page beside its data, and the code of a lazy layout beside both. The page you are on stays until everything is there. Then the address, the title and the page change together, and `await router.push(…)` resolves. Until then [`useTransition()`](#route-transitions) is `true`, so a layout can show that something is on its way.
 
+Since 0.62. In 0.61 the address changes when the data is there, and the place of the page is empty until the code has loaded, so write a `loading` component. An `error` component gets no `reset` there: load the page again with `window.location.reload()`.
+
 With a `loading` component the navigation does not wait for the code. It ends when the data is there, and `loading` stands in the page's place until the code arrives.
 
 A guard or a redirect that refuses never loads the code of the page. A `redirect()` or `notFound()` from a loader does not wait for it.
