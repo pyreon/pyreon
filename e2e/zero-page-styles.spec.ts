@@ -28,6 +28,8 @@ const ISLANDS: Record<string, [element: string, order: string][]> = {
   '/article': [
     ['.panel', '11'],
     ['.panel .counter', '9'],
+    // Pages use it too: the browser loads it with this island, the server build has it as a file of its own.
+    ['.panel .card', '10'],
   ],
 }
 

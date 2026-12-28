@@ -65,7 +65,7 @@ const PAGES: [path: string, own: string[], islands: string[]][] = [
   ['/about', ['card', 'about'], ['footer']],
   ['/plain', [], ['footer']],
   ['/live', ['live'], ['counter', 'footer']],
-  ['/article', ['article', 'quote'], ['panel', 'counter', 'footer']],
+  ['/article', ['article', 'quote'], ['card', 'panel', 'counter', 'footer']],
   ['/team', ['members'], ['footer']],
   ['/404', [], ['footer']],
 ]
