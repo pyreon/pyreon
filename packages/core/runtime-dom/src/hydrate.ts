@@ -1932,7 +1932,8 @@ function hydrateRegion(
   missing = ''
   kept = later = null
   atRoot = isRoot
-  const before = first && first.previousSibling
+  // Only a function child needs it, when it fails. Every other region (an element, a row) does without the read.
+  const before = boundary && first?.previousSibling
   const frame = _openOwnerFrame()
   try {
     const start = firstReal(first)
