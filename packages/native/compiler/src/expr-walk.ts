@@ -42,8 +42,11 @@ export function forEachChildExpr(e: ExprIR, visit: (child: ExprIR) => void): voi
       visit(e.right)
       return
     case 'unary':
+      visit(e.argument)
+      return
     case 'update':
       visit(e.argument)
+      if (e.value !== undefined) visit(e.value)
       return
     case 'ternary':
       visit(e.cond)

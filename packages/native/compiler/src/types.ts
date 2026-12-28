@@ -448,6 +448,9 @@ export type RouteGuardIR =
  * and `expr` (call-expression as statement). Future expansions
  * (`for`, `while`, `try`) deliberately deferred.
  */
+/** The assignments that both platforms have. The others (`**=`, `??=`) are written out: `x = x ** v`. */
+export type AssignOp = '=' | '+=' | '-=' | '*=' | '/=' | '%='
+
 export type StatementIR =
   /**
    * `const text = draft().trim()` — local binding inside a fn body.
@@ -532,6 +535,7 @@ export type StatementIR =
       item: string
       from: ExprIR
       to: ExprIR
+      label?: string
       inclusive?: boolean
       /** A DESCENDING loop (`for (let i = n; i >= 0; i--)` / `i -= k`) — Swift `stride(by: -k)`, Kotlin `downTo`. */
       down?: boolean
@@ -544,7 +548,7 @@ export type StatementIR =
    * leaving semantically wrong residue (the post-loop reads saw the
    * initial values).
    */
-  | { kind: 'do-while'; cond: ExprIR; body: StatementIR[] }
+  | { kind: 'do-while'; cond: ExprIR; body: StatementIR[]; label?: string }
   /**
    * `switch (x) { case 'a': …; default: … }` — Swift `switch x { case
    * "a": … }` / Kotlin `when (x) { "a" -> { … } }`. Each entry groups
@@ -847,7 +851,9 @@ export type ExprIR =
    * `x++` / `x--`, or `++x` / `--x` when `prefix`. In VALUE position the two differ: the postfix form yields the value
    * before the step, the prefix form the value after it. As a statement they are the same.
    */
-  | { kind: 'update'; op: '++' | '--'; argument: ExprIR; prefix?: true }
+  | { kind: 'update'; op: '++' | '--'; argument: ExprIR; prefix?: true; value?: undefined }
+  /** `x = v`, `x += v` where the value is used (`const b = (i += 2)`): it assigns, then yields `x`. A statement is an `assign`. */
+  | { kind: 'update'; op: AssignOp; argument: ExprIR; value: ExprIR }
   /**
    * Arrow function. A single-expression body (`() => count.set(1)`) or a
    * block body with exactly one expression/return statement lands in

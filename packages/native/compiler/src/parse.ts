@@ -27,6 +27,7 @@ import { widenLiteralsInDoubleContexts } from './contextual-double-literals'
 import { forEachExpr } from './expr-walk'
 import { assignedLets, discardedCalls, IN_PLACE_METHODS, inPlaceLocals, reassignedLists, receiverRootName } from './in-place-methods'
 import { alwaysReturns, liftBlockAccessors } from './block-accessor-lift'
+import { astReassignsIdent, runsPastEnd, statementForm, withFunctionsFirst, type CountLoop, type StatementPlace } from './statement-forms'
 import { CORE_LOWERED_SURFACE, PLUGIN_OWNED_MODULES } from './plugin-packages'
 import { WEB_ONLY_PACKAGES } from './web-only-packages'
 import { activeRegistries, withRegistries, type CompilerRegistries } from './active-registries'
@@ -103,6 +104,7 @@ import { normalizeComponentForms } from './component-forms'
 import { recordPatternNames, recordWrittenName } from './component-reads'
 import { rewritePropsDestructuring } from './props-destructure'
 import type {
+  AssignOp,
   AttrIR,
   ChildIR,
   ComponentIR,
@@ -7308,7 +7310,20 @@ function parseStatementBlock(block: AnyNode, ctx: ParseCtx): StatementIR[] {
 /** `scope`: the block the statements stand in, when `block` holds one of them only. */
 function parseStatementBlockBody(block: AnyNode, ctx: ParseCtx, scope: AnyNode = block): StatementIR[] {
   const out: StatementIR[] = []
-  for (const stmt of (block.body as AnyNode[] | undefined) ?? []) {
+  for (const stmt of withFunctionsFirst((block.body as AnyNode[] | undefined) ?? [])) {
+    const around = Array.isArray(scope) ? scope : ((scope.body as AnyNode[] | undefined) ?? [])
+    const form = 'stop' in stmt ? stmt : statementForm(stmt, statementPlace(around, ctx))
+    if (form !== undefined && 'stop' in form) {
+      out.push(refusedStatement(form.stop, form.at, ctx))
+      continue
+    }
+    if (form !== undefined) {
+      const written = { type: 'BlockStatement', body: form.statements }
+      const names = form.statements.flatMap((s) => (s.type === 'VariableDeclaration' ? (s.declarations as AnyNode[]).map((d) => d.id as AnyNode) : []))
+      const place = { type: 'BlockStatement', body: [...around.filter((other) => other !== stmt), ...form.statements] }
+      out.push(...withoutAliases(names, ctx, () => parseStatementBlockBody(written, ctx, place)))
+      continue
+    }
     // Multi-declarator (`const a = 1, b = 2`) → split into N single-decl
     // statements (Swift + Kotlin both emit one `let`/`val` per binding;
     // there is no combined-declarator form on either target). Re-parse each
@@ -7459,7 +7474,8 @@ function parseStatementBlockBody(block: AnyNode, ctx: ParseCtx, scope: AnyNode =
       (stmt.expression as AnyNode | undefined)?.type === 'SequenceExpression'
     ) {
       for (const x of ((stmt.expression as AnyNode).expressions as AnyNode[]) ?? []) {
-        out.push({ kind: 'expr', expr: parseExpr(x, ctx) })
+        const one = parseStatement({ ...stmt, expression: x }, ctx)
+        if (one !== null) out.push(one)
       }
       continue
     }
@@ -7719,209 +7735,36 @@ function markReassignedLocalsMutable(stmts: StatementIR[]): void {
   block(stmts)
 }
 
-/**
- * Classify a ForStatement as the canonical count-loop → `for-range` IR,
- * or null when any part is non-canonical (the caller warns). Canonical:
- * init `let/var i = <expr>`; test `i < LIMIT` / `i <= LIMIT`; update
- * `i++` / `++i` / `i += K` (positive numeric literal K); and the body
- * never REASSIGNS the counter (Swift's range binding is a `let`).
- */
-/**
- * `for (let i = 0, n = xs.length; i < n; i++)` — the "cache the bound" idiom. A native range loop evaluates its
- * bound ONCE, which is exactly what caching it in a second declarator achieves in JS, so when every extra
- * declarator is read in the loop TEST and nowhere else, substituting its initialiser into the test and lowering the canonical
- * single-counter loop is semantically identical. Returns `node` unchanged when that does not hold — an extra name
- * used in the body or the update (its value could be read after a mutation), an initialiser that reads the
- * counter or another extra (its value would differ per iteration once inlined), or a non-identifier binding —
- * and the caller's warning stands.
- */
-function withCachedBoundsInlined(node: AnyNode): AnyNode {
-  const init = node.init as AnyNode | undefined
-  const decls = (init?.type === 'VariableDeclaration' ? (init.declarations as AnyNode[] | undefined) : undefined) ?? []
-  if (decls.length < 2 || !node.test) return node
-  const [counter, ...extras] = decls
-  if (counter?.id?.type !== 'Identifier') return node
-  const names = new Set<string>()
-  for (const d of extras) {
-    if (d?.id?.type !== 'Identifier' || !d.init) return node
-    names.add(d.id.name as string)
-  }
-  const replacements = new Map<string, AnyNode>()
-  for (const d of extras) {
-    if (identifiersRead(d.init).some((n) => n === counter.id.name || names.has(n))) return node
-    replacements.set(d.id.name as string, d.init as AnyNode)
-  }
-  if ([...identifiersRead(node.body), ...identifiersRead(node.update)].some((n) => names.has(n))) return node
-  // Every extra name must be READ by the test. An unread one would vanish with the substitution, and with it any
-  // side effect of its initialiser (`for (let i = 0, j = tick(); …)`).
-  const readByTest = new Set(identifiersRead(node.test))
-  if ([...names].some((n) => !readByTest.has(n))) return node
+const statementPlace = (block: readonly AnyNode[], ctx: ParseCtx): StatementPlace => ({
+  block,
+  params: ctx.blockParams ?? new Set(),
+  fresh: () => `__pyLoop${ctx.hookDestructureCounter++}`,
+})
 
-  return {
-    ...node,
-    init: { ...init, declarations: [counter] },
-    test: substituteIdentifiers(node.test, replacements),
-  }
+const ASSIGN_OPS: ReadonlySet<string> = new Set<AssignOp>(['=', '+=', '-=', '*=', '/=', '%='])
+
+/** `x = v`, `x += v`. The operators that a platform does not have are written out: `x **= 2` is `x = x ** 2`. */
+function parseAssignment(node: AnyNode, ctx: ParseCtx): { target: ExprIR; op: AssignOp; value: ExprIR } {
+  warnAssignedParameter(node.left, ctx)
+  const operator = node.operator as string
+  const target = parseExpr(node.left, ctx)
+  if (ASSIGN_OPS.has(operator)) return { target, op: operator as AssignOp, value: parseExpr(node.right, ctx) }
+  const op = operator.slice(0, -1)
+  const whole = { type: /^(?:&&|\|\||\?\?)$/.test(op) ? 'LogicalExpression' : 'BinaryExpression', start: node.start, end: node.end, operator: op, left: node.left, right: node.right }
+
+  return { target, op: '=', value: parseExpr(whole, ctx) }
 }
 
-/** Identifier names READ in a subtree: not a non-computed member property or object key, which are names, not reads. */
-function identifiersRead(node: unknown): string[] {
-  const out: string[] = []
-  const visit = (n: unknown, parentKey?: string, parent?: AnyNode): void => {
-    if (!n || typeof n !== 'object') return
-    if (Array.isArray(n)) {
-      for (const x of n) visit(x, parentKey, parent)
-      return
-    }
-    const a = n as AnyNode
-    if (a.type === 'Identifier') {
-      const isPropertyName =
-        (parent?.type === 'MemberExpression' && parentKey === 'property' && !parent.computed) ||
-        ((parent?.type === 'Property' || parent?.type === 'ObjectProperty') && parentKey === 'key' && !parent.computed)
-      if (!isPropertyName) out.push(a.name as string)
-      return
-    }
-    for (const key of Object.keys(a)) {
-      if (key === 'type' || key === 'loc' || key === 'range' || key === 'span' || key === 'start' || key === 'end') {
-        continue
-      }
-      visit(a[key], key, a)
-    }
-  }
-  visit(node)
+/** A statement that no platform can say. The build stops where it is reached (`Refusal`), as for a call that cannot lower. */
+function refusedStatement(why: string, at: AnyNode, ctx: ParseCtx): StatementIR {
+  const message = `${ctx.filename ?? 'input.tsx'}:${locOf(at, ctx)}: this statement cannot be lowered to iOS/Android: ${why}`
+  ctx.warnings.push(message)
 
-  return out
-}
-
-/** A copy of `node` with every READ of a name in `replacements` swapped for its replacement subtree. */
-function substituteIdentifiers(node: AnyNode, replacements: ReadonlyMap<string, AnyNode>): AnyNode {
-  const visit = (n: unknown, parentKey?: string, parent?: AnyNode): unknown => {
-    if (!n || typeof n !== 'object') return n
-    if (Array.isArray(n)) return n.map((x) => visit(x, parentKey, parent))
-    const a = n as AnyNode
-    if (a.type === 'Identifier') {
-      const isPropertyName =
-        (parent?.type === 'MemberExpression' && parentKey === 'property' && !parent.computed) ||
-        ((parent?.type === 'Property' || parent?.type === 'ObjectProperty') && parentKey === 'key' && !parent.computed)
-      const r = isPropertyName ? undefined : replacements.get(a.name as string)
-      return r ?? a
-    }
-    const copy: Record<string, unknown> = {}
-    for (const key of Object.keys(a)) copy[key] = visit(a[key], key, a)
-
-    return copy
-  }
-
-  return visit(node) as AnyNode
-}
-
-function classifyForRange(
-  node: AnyNode,
-  ctx: ParseCtx,
-): Extract<StatementIR, { kind: 'for-range' }> | null {
-  const init = node.init as AnyNode | undefined
-  const test = node.test as AnyNode | undefined
-  const update = node.update as AnyNode | undefined
-  if (!init || !test || !update) return null
-  if (init.type !== 'VariableDeclaration') return null
-  const decls = (init.declarations as AnyNode[] | undefined) ?? []
-  if (decls.length !== 1 || decls[0]?.id?.type !== 'Identifier' || !decls[0]?.init) return null
-  const item = decls[0].id.name as string
-  const testOp = test.operator as string
-  // Descending twin: `i > LIMIT` / `i >= LIMIT` paired with `i--` / `i -= k`.
-  // The test and update DIRECTIONS must agree — a mixed pair (`i < n; i--`)
-  // is an infinite loop in JS and stays a warn-bail.
-  const descending = testOp === '>' || testOp === '>='
-  if (
-    test.type !== 'BinaryExpression' ||
-    (testOp !== '<' && testOp !== '<=' && !descending) ||
-    (test.left as AnyNode)?.type !== 'Identifier' ||
-    (test.left as AnyNode)?.name !== item
-  ) {
-    return null
-  }
-  let step: ExprIR | undefined
-  if (
-    update.type === 'UpdateExpression' &&
-    update.operator === (descending ? '--' : '++') &&
-    (update.argument as AnyNode)?.type === 'Identifier' &&
-    (update.argument as AnyNode)?.name === item
-  ) {
-    step = undefined
-  } else if (
-    update.type === 'AssignmentExpression' &&
-    update.operator === (descending ? '-=' : '+=') &&
-    (update.left as AnyNode)?.type === 'Identifier' &&
-    (update.left as AnyNode)?.name === item &&
-    ((update.right as AnyNode)?.type === 'Literal' ||
-      (update.right as AnyNode)?.type === 'NumericLiteral') &&
-    typeof (update.right as AnyNode)?.value === 'number' &&
-    ((update.right as AnyNode).value as number) > 0
-  ) {
-    step = { kind: 'literal', value: (update.right as AnyNode).value as number }
-  } else {
-    return null
-  }
-  // The body must not REASSIGN the counter — walk the raw AST before
-  // parsing (an inner shadowing loop with the same name is rare enough
-  // to accept the conservative bail).
-  if (astReassignsIdent(node.body as AnyNode, item)) return null
-  const body = parseLoopBody(node.body as AnyNode, ctx)
-
-  return {
-    kind: 'for-range',
-    item,
-    from: parseExpr(decls[0].init as AnyNode, ctx),
-    to: parseExpr(test.right as AnyNode, ctx),
-    ...(testOp === '<=' || testOp === '>=' ? { inclusive: true } : {}),
-    ...(descending ? { down: true } : {}),
-    ...(step !== undefined ? { step } : {}),
-    body,
-  }
-}
-
-/** Does any AST node under `root` write to identifier `name`? */
-function astReassignsIdent(root: AnyNode, name: string): boolean {
-  let found = false
-  const walk = (n: unknown): void => {
-    if (found || n === null || typeof n !== 'object') return
-    if (Array.isArray(n)) {
-      for (const x of n) walk(x)
-      return
-    }
-    const node = n as AnyNode
-    if (
-      (node.type === 'AssignmentExpression' &&
-        (node.left as AnyNode)?.type === 'Identifier' &&
-        (node.left as AnyNode)?.name === name) ||
-      (node.type === 'UpdateExpression' &&
-        (node.argument as AnyNode)?.type === 'Identifier' &&
-        (node.argument as AnyNode)?.name === name)
-    ) {
-      found = true
-      return
-    }
-    for (const key of Object.keys(node)) {
-      if (key === 'type' || key === 'loc' || key === 'range' || key === 'span') continue
-      walk((node as Record<string, unknown>)[key])
-    }
-  }
-  walk(root)
-
-  return found
+  return { kind: 'expr', expr: refusedCall(new DeferredRefusal(message, []), ctx) }
 }
 
 function parseStatement(node: AnyNode, ctx: ParseCtx): StatementIR | null {
-  const head =
-    node.type === 'ForStatement'
-      ? node.init
-      : node.type === 'ForOfStatement'
-        ? node.left
-        : undefined
-  const bindings =
-    head?.type === 'VariableDeclaration'
-      ? ((head.declarations as AnyNode[] | undefined) ?? []).map((decl) => decl.id as AnyNode)
-      : []
+  const bindings: AnyNode[] = node.type === 'ForOfStatement' ? [node.left.declarations[0].id] : node.type === 'CountLoop' ? [{ type: 'Identifier', name: node.count.item }] : []
 
   return withoutAliases(bindings, ctx, () => parseStatementBody(node, ctx))
 }
@@ -7929,28 +7772,9 @@ function parseStatement(node: AnyNode, ctx: ParseCtx): StatementIR | null {
 function parseStatementBody(node: AnyNode, ctx: ParseCtx): StatementIR | null {
   switch (node.type) {
     case 'VariableDeclaration': {
-      // Only single-decl `const`/`let`/`var` for now — multi-declarator
-      // (`const a = 1, b = 2`) is rare in real Pyreon code; warn + drop.
-      const declarators = (node.declarations as AnyNode[] | undefined) ?? []
-      if (declarators.length !== 1) {
-        ctx.warnings.push(
-          `Unsupported statement: multi-declarator VariableDeclaration (${declarators.length} decls).`,
-        )
-
-        return null
-      }
-      const d = declarators[0]!
-      const declName = d.id?.name as string | undefined
-      if (!declName) {
-        // A destructuring declaration reaching here came from a position the
-        // block walker's destructure expansion does not see — an un-braced
-        // `if`/`else`/loop body or a `switch` case. It was dropped silently.
-        ctx.warnings.push(
-          `A destructuring declaration outside a braced block (e.g. an un-braced \`if\` body or a \`switch\` case) is not lowered to native and was dropped — wrap the body in \`{ … }\` so it can be expanded, or bind the fields explicitly.`,
-        )
-
-        return null
-      }
+      // One name: the block walker takes several, and a pattern, apart.
+      const d = (node.declarations as AnyNode[])[0]!
+      const declName = d.id.name as string
       const ann = (d.id as AnyNode | undefined)?.typeAnnotation?.typeAnnotation as
         | AnyNode
         | undefined
@@ -7978,27 +7802,9 @@ function parseStatementBody(node: AnyNode, ctx: ParseCtx): StatementIR | null {
     }
     case 'IfStatement': {
       const cond = parseExpr(node.test, ctx)
-      const consequent = node.consequent as AnyNode
-      const then =
-        consequent?.type === 'BlockStatement'
-          ? parseStatementBlock(consequent, ctx)
-          : ((): StatementIR[] => {
-              const s = parseStatement(consequent, ctx)
-              return s ? [s] : []
-            })()
-      const alt = node.alternate as AnyNode | undefined
-      let elseBody: StatementIR[] | undefined
-      if (alt) {
-        elseBody =
-          alt.type === 'BlockStatement'
-            ? parseStatementBlock(alt, ctx)
-            : ((): StatementIR[] => {
-                const s = parseStatement(alt, ctx)
-                return s ? [s] : []
-              })()
-      }
+      const then = parseLoopBody(node.consequent, ctx)
 
-      return elseBody ? { kind: 'if', cond, then, elseBody } : { kind: 'if', cond, then }
+      return node.alternate == null ? { kind: 'if', cond, then } : { kind: 'if', cond, then, elseBody: parseLoopBody(node.alternate, ctx) }
     }
     case 'ReturnStatement': {
       const arg = node.argument as AnyNode | undefined
@@ -8009,23 +7815,8 @@ function parseStatementBody(node: AnyNode, ctx: ParseCtx): StatementIR | null {
       // Reassignment (`t = t + x`, `acc += 1`) → an `assign` statement.
       // Signals reassign via `.set()` (a CallExpression, handled by parseExpr
       // below), so a raw AssignmentExpression is always a plain local /
-      // member / index reassignment. Only `=` + arithmetic compound ops lower
-      // cleanly to BOTH targets; exotic ops (`**= &&= ||= ??=` / bitwise)
-      // fall through to the warn path.
-      if (inner.type === 'AssignmentExpression') {
-        const op = inner.operator as string
-        const SUPPORTED = ['=', '+=', '-=', '*=', '/=', '%=']
-        if (SUPPORTED.includes(op)) {
-          warnAssignedParameter(inner.left, ctx)
-
-          return {
-            kind: 'assign',
-            target: parseExpr(inner.left, ctx),
-            op,
-            value: parseExpr(inner.right, ctx),
-          }
-        }
-      }
+      // member / index reassignment.
+      if (inner.type === 'AssignmentExpression') return { kind: 'assign', ...parseAssignment(inner, ctx) }
 
       return { kind: 'expr', expr: parseExpr(node.expression, ctx) }
     }
@@ -8047,29 +7838,12 @@ function parseStatementBody(node: AnyNode, ctx: ParseCtx): StatementIR | null {
         ? { kind: 'continue', label: node.label.name as string }
         : { kind: 'continue' }
     case 'LabeledStatement': {
-      // `outer: for (…) { … break outer … }` — both targets support loop
-      // labels natively (Swift `outer: for`; Kotlin `outer@ for`). Only a
-      // LOOP body lowers; a labeled non-loop statement (rare) warns.
-      const labelName = node.label?.name as string | undefined
-      const inner = node.body as AnyNode | undefined
-      if (
-        labelName &&
-        inner &&
-        (inner.type === 'ForOfStatement' || inner.type === 'WhileStatement')
-      ) {
-        const loop = parseStatement(inner, ctx)
-        if (loop && (loop.kind === 'for-of' || loop.kind === 'while')) {
-          loop.label = labelName
-          return loop
-        }
+      // `outer: for (…) { … break outer … }`: Swift `outer: for`, Kotlin `outer@ for`. On anything else the build stops
+      // (`statementForm`).
+      const loop = parseStatement(node.body, ctx)
+      if (loop?.kind === 'for-of' || loop?.kind === 'for-range' || loop?.kind === 'while' || loop?.kind === 'do-while') loop.label = node.label.name as string
 
-        return loop
-      }
-      ctx.warnings.push(
-        `A labeled statement is only supported on a LOOP (\`outer: for (…)\` / \`outer: while (…)\`) — other labeled statements have no native lowering.`,
-      )
-
-      return null
+      return loop
     }
     case 'DoWhileStatement': {
       // `do { … } while (cond)` — Swift `repeat { } while` / Kotlin
@@ -8081,59 +7855,30 @@ function parseStatementBody(node: AnyNode, ctx: ParseCtx): StatementIR | null {
         body: parseLoopBody(node.body, ctx),
       }
     }
-    case 'ForStatement': {
-      // The canonical C-style COUNT loop — `for (let i = START; i < LIMIT;
-      // i++)` (also `<=`, and `i += K` for a positive literal step) —
-      // lowers to a native RANGE loop; ranges keep `break`/`continue`
-      // semantics intact (a while-desugar would skip the update on
-      // `continue` → infinite loop). Anything non-canonical (other
-      // conditions/updates, a counter REASSIGNED in the body — Swift's
-      // range binding is immutable) warns by name; pre-fix EVERY
-      // ForStatement warn-dropped the whole loop.
-      const range = classifyForRange(withCachedBoundsInlined(node), ctx)
-      if (range !== null) return range
-      if (((node.init?.declarations as AnyNode[] | undefined)?.length ?? 0) > 1) {
-        ctx.warnings.push(
-          `A \`for\` loop with more than one declarator lowers only in the "cached bound" shape — \`for (let i = 0, n = xs.length; i < n; i++)\`, where every extra name is read in the test and nowhere else, and its initialiser does not read the counter. Here an extra name is unused, used in the body or update, or reads the counter — declare it before the loop instead.`,
-        )
-
-        return null
-      }
-      ctx.warnings.push(
-        `Only the canonical count-loop lowers to native (\`for (let i = 0; i < n; i++)\` or the descending \`for (let i = n; i >= 0; i--)\`; \`<=\`/\`>=\`, or \`i += k\`/\`i -= k\` with a positive literal step; the test and update must agree in direction and the counter must not be reassigned in the body) — rewrite this \`for\` as a \`while\` (or \`for…of\`).`,
-      )
-
-      return null
-    }
-    case 'ForOfStatement': {
-      // `for (const x of items) { … }` — only the single-identifier
-      // `const`/`let` binding lowers. Destructured (`for (const {a} of …)`)
-      // or C-style `for (let i=0; …)` (a ForStatement, different node)
-      // fall through to warn-drop.
-      const left = node.left as AnyNode | undefined
-      let item: string | undefined
-      if (
-        left?.type === 'VariableDeclaration' &&
-        ((left.declarations as AnyNode[] | undefined) ?? []).length === 1
-      ) {
-        const d = (left.declarations as AnyNode[])[0]!
-        if (d.id?.type === 'Identifier') item = d.id.name as string
-      }
-      if (item === undefined) {
-        ctx.warnings.push(
-          'Unsupported for-of binding — only `for (const x of …)` (single identifier) lowers on native.',
-        )
-
-        return null
-      }
+    // A `for` that only counts: a native range, which keeps what `break` and `continue` do. Every other `for` is a
+    // `while` by now (`statementForm`).
+    case 'CountLoop': {
+      const loop = node.count as CountLoop
 
       return {
-        kind: 'for-of',
-        item,
-        iterable: parseExpr(node.right, ctx),
+        kind: 'for-range',
+        item: loop.item,
+        from: parseExpr(loop.from, ctx),
+        to: parseExpr(loop.to, ctx),
+        ...(loop.inclusive ? { inclusive: true } : {}),
+        ...(loop.down ? { down: true } : {}),
+        ...(loop.step !== undefined ? { step: { kind: 'literal', value: loop.step } } : {}),
         body: parseLoopBody(node.body, ctx),
       }
     }
+    // `for (const x of items)`: any other binding is the first statement of the body by now (`statementForm`).
+    case 'ForOfStatement':
+      return {
+        kind: 'for-of',
+        item: node.left.declarations[0].id.name as string,
+        iterable: parseExpr(node.right, ctx),
+        body: parseLoopBody(node.body, ctx),
+      }
     case 'SwitchStatement': {
       // `switch (x) { case 'a': …; break; default: … }`. Consecutive empty
       // `case` labels share the following body (label grouping → Swift
@@ -8190,33 +7935,22 @@ function parseStatementBody(node: AnyNode, ctx: ParseCtx): StatementIR | null {
     case 'TryStatement':
       return parseTry(node, ctx)
     default:
-      ctx.warnings.push(`Unsupported statement: ${node.type}.`)
-      return null
+      // A type is gone on the web as well: only its name is missing, which the build says where it is read.
+      if (/^TS/.test(node.type as string)) {
+        ctx.warnings.push(`Unsupported statement: ${node.type}.`)
+
+        return null
+      }
+
+      return refusedStatement(`${node.type === 'ClassDeclaration' ? `the class \`${node.id?.name}\` is` : `a ${node.type} is`} declared or used inside a function. Move it to the top level of the file, or write it with functions.`, node, ctx)
   }
-}
-
-/** Whether control can reach the end of a statement list: no statement of it always returns, throws, breaks or continues. */
-function runsPastEnd(statements: readonly AnyNode[]): boolean {
-  const ends = (s: AnyNode | null | undefined): boolean => {
-    if (!s) return false
-    if (s.type === 'ReturnStatement' || s.type === 'ThrowStatement' || s.type === 'BreakStatement' || s.type === 'ContinueStatement') return true
-    if (s.type === 'BlockStatement') return !runsPastEnd(s.body as AnyNode[])
-    if (s.type === 'IfStatement') return ends(s.consequent) && ends(s.alternate)
-    if (s.type === 'TryStatement') return ends(s.finalizer) || (ends(s.block) && (!s.handler || ends(s.handler.body)))
-
-    return false
-  }
-
-  return !statements.some(ends)
 }
 
 /** Parse a loop/branch body that may be a `BlockStatement` or a single statement. */
 function parseLoopBody(node: AnyNode | undefined, ctx: ParseCtx): StatementIR[] {
   if (!node) return []
-  if (node.type === 'BlockStatement') return parseStatementBlock(node, ctx)
-  const s = parseStatement(node, ctx)
 
-  return s ? [s] : []
+  return parseStatementBlock(node.type === 'BlockStatement' ? node : { type: 'BlockStatement', start: node.start, end: node.end, body: [node] }, ctx)
 }
 
 /**
@@ -9372,6 +9106,12 @@ function parseExprBody(node: AnyNode, ctx: ParseCtx): ExprIR {
         then: parseExpr(node.consequent, ctx),
         otherwise: parseExpr(node.alternate, ctx),
       }
+    }
+    // `const b = (i += 2)`, `while ((x = next()) > 0)`.
+    case 'AssignmentExpression': {
+      const { target, op, value } = parseAssignment(node, ctx)
+
+      return { kind: 'update', op, argument: target, value }
     }
     case 'UpdateExpression': {
       // `nextId++` (post) or `++nextId` (pre). Used by TodoMVC's

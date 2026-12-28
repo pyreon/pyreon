@@ -786,6 +786,7 @@ function readValues(s: StatementIR, sinks: ReadSinks, ids: WeakMap<ExprIR, strin
     visitIndexes(s.iterable, (i) => own.push(i))
   } else if (s.kind === 'expr' && s.expr.kind === 'update') {
     visitIndexes(s.expr.argument, (i) => own.push(i))
+    if (s.expr.value !== undefined) own.push(s.expr.value)
   } else {
     for (const [k, v] of Object.entries(s)) {
       if (s.kind === 'let' && k === 'name') continue

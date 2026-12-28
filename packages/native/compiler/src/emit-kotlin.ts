@@ -142,6 +142,7 @@ import type { RouterTabIR } from './navigation-lowering'
 import { intrinsicElementWarning, isIntrinsicElementTag } from './intrinsic-element-warning'
 import { kotlinTruth, optionalTruthTest, truthTest, type TruthTest } from './truthiness'
 import {
+  asAssignment,
   buildComponentConstMap,
   chainHasOptional,
   buildJsonLiteralParts,
@@ -189,8 +190,14 @@ import {
   optionalMemberTernary,
   recordObservation,
   rewriteObjectMapCall,
+  OBJECT_IS_NUMBERS,
+  pairRead,
+  rewriteObjectIs,
   rewriteObjectKeys,
   rewriteObjectValues,
+  walkedItemType,
+  walkedPairs,
+  walksNothing,
   seedHandlerLocals,
   localObjectLiteral,
   localShadowed,
@@ -3559,6 +3566,20 @@ function kotlinTruthOf(test: TruthTest, emit: (x: ExprIR) => string): string {
 // inference). Consumed by the first arrow emitted.
 let _typedLambdaLet = false
 
+/** What a `for (… in …)` walks over. Pairs are `Map.Entry` values (`walkedPairs`), in a list of their own: a loop may remove the entry it is at. */
+function kotlinWalked(iterable: ExprIR, indent: number): string {
+  const nothing = walksNothing(iterable, _kotlinExprInferCtx)
+  if (nothing !== undefined) throw new Error(`[Pyreon] ${nothing}`)
+  const pairs = walkedPairs(iterable, _kotlinExprInferCtx)
+  if (pairs === undefined) return emitKotlinExpr(iterable, indent)
+  const entry = 'java.util.AbstractMap.SimpleEntry'
+  if (pairs.from === 'fields') return `${emitKotlinExpr(pairs.keys, indent)}.zip(${emitKotlinExpr(pairs.values, indent)}) { k, v -> ${entry}(k, v) }`
+  const of = emitKotlinExpr(pairs.of, indent)
+  if (pairs.from === 'map') return `${of}.entries.toList()`
+
+  return pairs.from === 'list' ? `${of}.mapIndexed { i, x -> ${entry}(i.toLong(), x) }` : `pyreonRecordKeys(${of}).zip(pyreonRecordValues(${of})) { k, v -> ${entry}(k, v) }`
+}
+
 function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): string {
   switch (s.kind) {
     // Mirror of the Swift branch — `var`, since a later statement assigns it.
@@ -3738,6 +3759,7 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
       // `i -= 1` (uniform with Swift). The general `update` expr emit returns
       // the OLD value (value-position form) and mis-compiles as a statement.
       if (s.expr.kind === 'update') {
+        if (s.expr.value !== undefined) return emitKotlinStatement(asAssignment(s.expr), indent, ctx)
         const target = emitKotlinExpr(s.expr.argument, indent)
         if (kotlinNumericKind(s.expr.argument) === 'int') {
           return `${target} = ${s.expr.op === '++' ? 'pyreonAdd' : 'pyreonSub'}(${target}, 1L)`
@@ -3851,14 +3873,14 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
     }
     case 'for-of': {
       const pad = ' '.repeat(indent)
-      const iter = emitKotlinExpr(s.iterable, indent)
+      const iter = kotlinWalked(s.iterable, indent)
       // The item carries the iterated array's element type in the body, so a
       // narrowing guard over `item.field` can see that it is optional. Mirror
       // of the Swift for-of.
-      const iterT = inferType(s.iterable, _kotlinExprInferCtx)
+      const itemT = walkedItemType(s.iterable, _kotlinExprInferCtx)
       const hadItem = _kotlinExprInferCtx.locals.has(s.item)
       const prevItem = _kotlinExprInferCtx.locals.get(s.item)
-      if (iterT.kind === 'array') _kotlinExprInferCtx.locals.set(s.item, iterT.element)
+      if (itemT !== undefined) _kotlinExprInferCtx.locals.set(s.item, itemT)
       const lines = emitKotlinStmtLines(s.body, indent + 2, ctx).join('\n')
       if (hadItem) _kotlinExprInferCtx.locals.set(s.item, prevItem!)
       else _kotlinExprInferCtx.locals.delete(s.item)
@@ -3932,14 +3954,16 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
             : `${from} until ${to}`
       const stepPart = s.step !== undefined ? ` step ${emitKotlinExpr(s.step, indent)}` : ''
 
-      return `for (${kotlinIdent(s.item)} in ${range}${stepPart}) {\n${lines}\n${pad}}`
+      const rangeLabel = s.label !== undefined ? `${kotlinIdent(s.label)}@ ` : ''
+
+      return `${rangeLabel}for (${kotlinIdent(s.item)} in ${range}${stepPart}) {\n${lines}\n${pad}}`
     }
     case 'do-while': {
       const pad = ' '.repeat(indent)
       const cond = kotlinCondition(s.cond, (x) => emitKotlinExpr(x, indent))
       const lines = emitKotlinStmtLines(s.body, indent + 2, ctx).join('\n')
 
-      return `do {\n${lines}\n${pad}} while (${cond})`
+      return `${s.label !== undefined ? `${kotlinIdent(s.label)}@ ` : ''}do {\n${lines}\n${pad}} while (${cond})`
     }
     case 'switch': {
       const pad = ' '.repeat(indent)
@@ -4807,6 +4831,9 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
       // struct field names (statically known). Recurse into the rewritten
       // array literal so the array emit produces the `List<String>`.
       {
+        const same = rewriteObjectIs(e, _kotlinExprInferCtx)
+        if (same === 'numbers') throw new Error(`[Pyreon] ${OBJECT_IS_NUMBERS}`)
+        if (same !== null) return emitKotlinExpr(same, indent)
         const record = recordObservation(e, _kotlinExprInferCtx)
         if (record !== null) return `${record.fn}(${emitKotlinExpr(record.arg, indent)})`
         const rw = rewriteObjectMapCall(e, _kotlinExprInferCtx) ?? rewriteObjectKeys(e, _kotlinExprInferCtx)
@@ -6017,6 +6044,8 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
         } finally {
           _activeEnumType = prevEnum
         }
+      const half = pairRead(e, _kotlinExprInferCtx)
+      if (half !== undefined) return emitKotlinExpr(half, indent)
       }
       // `xs[i]` — Kotlin lists share the subscript syntax verbatim. An
       // OPTIONAL read — the source's `xs?.[i]`, or a read it tests for
@@ -6497,6 +6526,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
       //      call (should be id=1).
       //   2. Drops the side-effect entirely — `nextId` never
       //      incremented. Every new Todo got id=2 forever.
+      if (e.value !== undefined) return `run { ${emitKotlinStatement(asAssignment(e), indent, _activeKotlinCtx!)}; ${emitKotlinExpr(e.argument, indent)} }`
       if (kotlinNumericKind(e.argument) === 'int') {
         // A Long `++` wraps at `Long.MAX_VALUE`; the web's never does (`integer-arithmetic.ts`).
         const arg = emitKotlinExpr(e.argument, indent)

@@ -1,5 +1,5 @@
 import { forEachExpr } from './expr-walk'
-import { inferReturnType, inferType, type InferenceCtx } from './infer-type'
+import { inferReturnType, inferType, walkedItemType, type InferenceCtx } from './infer-type'
 import type { ComponentIR, DeclIR, ExprIR, StatementIR, TypeIR } from './types'
 
 type FunctionDecl = Extract<DeclIR, { kind: 'function' }>
@@ -170,10 +170,10 @@ function walkStatement(s: StatementIR, visit: (n: ExprIR) => void, ctx: Inferenc
     case 'for-of': {
       expr(s.iterable)
       // The loop variable carries the iterable's element type into the body, as a `let` would.
-      const it = inferType(s.iterable, ctx)
+      const it = walkedItemType(s.iterable, ctx)
       const saved = ctx.locals
       ctx.locals = new Map(saved)
-      if (it.kind === 'array' && it.element.kind !== 'unknown') ctx.locals.set(s.item, it.element)
+      if (it !== undefined && it.kind !== 'unknown') ctx.locals.set(s.item, it)
       try {
         walkStatements(s.body, visit, ctx)
       } finally {

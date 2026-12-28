@@ -1460,9 +1460,9 @@ export function widenFloatLocals(stmts: StatementIR[], outer: InferenceCtx): voi
         continue
       }
       if (s.kind === 'for-of') {
-        const it = inferType(s.iterable, ctx)
+        const it = walkedItemType(s.iterable, ctx)
         const inner: InferenceCtx = { ...ctx, locals: new Map(ctx.locals) }
-        if (it.kind === 'array') inner.locals.set(s.item, it.element)
+        if (it !== undefined) inner.locals.set(s.item, it)
         scan(s.body, inner)
         continue
       }
@@ -1715,10 +1715,10 @@ function typeNilLocals(stmts: readonly StatementIR[], ctx: InferenceCtx): void {
       for (const s of list) {
         bind(s)
         if (s.kind === 'for-of') {
-          const iterable = inferType(s.iterable, ctx)
+          const item = walkedItemType(s.iterable, ctx)
           const saved = ctx.locals
           ctx.locals = new Map(saved)
-          if (iterable.kind === 'array') ctx.locals.set(s.item, iterable.element)
+          if (item !== undefined) ctx.locals.set(s.item, item)
           try {
             walk(s.body)
           } finally {
@@ -2293,6 +2293,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
       // hard-coding the type here) keeps ONE source of truth for the
       // detection + lowering (the emitters call the same `rewriteObjectKeys`).
       {
+        if (rewriteObjectIs(expr, ctx) !== null) return { kind: 'boolean' }
         const rw = rewriteObjectMapCall(expr, ctx) ?? rewriteObjectKeys(expr, ctx)
         if (rw !== null) return inferType(rw, ctx)
       }
@@ -2690,6 +2691,8 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
       return { kind: 'unknown' }
     }
     case 'index': {
+      const half = pairRead(expr, ctx)
+      if (half !== undefined) return inferType(half, ctx)
       // `xs[i]` on an array-typed object → the element type. The OPTIONAL
       // form (`xs?.[i]`, the safe-index lowering) → `element | undefined` so
       // a chained `?? fallback` collapses to the non-optional type (#1957).
@@ -3114,8 +3117,8 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
     }
     case 'update':
       // `x++` / `x--` — operates on numbers in valid JS; result is
-      // number.
-      return { kind: 'number' }
+      // number. An assignment yields what it wrote to.
+      return expr.value === undefined ? { kind: 'number' } : inferType(expr.argument, ctx)
     case 'spread':
       // Bare spread outside a context — degrade. The array case
       // handles the common path.
@@ -3435,6 +3438,104 @@ export function rewriteObjectValues(expr: ExprIR, ctx: InferenceCtx): ExprIR | n
     elements: fields.map((f) => ({ kind: 'member', object: arg, property: f.name })),
   }
 }
+
+/** `Object.<method>(…)`, with its arguments. */
+function objectCallOf(e: ExprIR, ctx: InferenceCtx): { method: string; args: readonly ExprIR[] } | undefined {
+  if (e.kind !== 'call' || e.callee.kind !== 'member' || e.callee.object.kind !== 'identifier' || e.callee.object.name !== 'Object' || ctx.locals.has('Object')) return undefined
+
+  return { method: e.callee.property, args: e.args }
+}
+
+const pairType = (key: TypeIR, value: TypeIR): TypeIR => ({ kind: 'object', fields: [{ name: 'key', type: key }, { name: 'value', type: value }] })
+
+/** What a loop walks over when it walks over pairs: where they come from, and the type of one (`key`, `value`). */
+export type WalkedPairs =
+  | { readonly from: 'map' | 'record' | 'list'; readonly of: ExprIR; readonly pair: TypeIR }
+  | { readonly from: 'fields'; readonly keys: ExprIR; readonly values: ExprIR; readonly pair: TypeIR }
+
+/**
+ * A `Map`, `xs.entries()`, `Object.entries(record)`: `for (const [k, v] of …)` gets a pair. Both platforms name its two
+ * halves `key` and `value`, so `pairRead` can write `pair[0]` as `pair.key`.
+ */
+export function walkedPairs(iterable: ExprIR, ctx: InferenceCtx): WalkedPairs | undefined {
+  const called = objectCallOf(iterable, ctx)
+  if (called?.method === 'entries' && called.args.length === 1) return entriesOf(called.args[0]!, ctx)
+  const own = inferType(iterable, ctx)
+  if (own.kind === 'map') return { from: 'map', of: iterable, pair: pairType(own.key, own.value) }
+  if (own.kind === 'array' || iterable.kind !== 'call' || iterable.callee.kind !== 'member' || iterable.callee.property !== 'entries' || iterable.args.length > 0) return undefined
+  const of = iterable.callee.object
+  const t = inferType(of, ctx)
+  if (t.kind === 'map') return { from: 'map', of, pair: pairType(t.key, t.value) }
+
+  return t.kind === 'array' ? { from: 'list', of, pair: pairType({ kind: 'number' }, t.element) } : undefined
+}
+
+function entriesOf(of: ExprIR, ctx: InferenceCtx): WalkedPairs | undefined {
+  const t = inferType(of, ctx)
+  if (t.kind === 'map') return t.key.kind === 'string' ? { from: 'record', of, pair: pairType(t.key, t.value) } : undefined
+  const listed = (method: string): ExprIR => ({ kind: 'call', callee: { kind: 'member', object: { kind: 'identifier', name: 'Object' }, property: method }, args: [of] })
+  const keys = rewriteObjectKeys(listed('keys'), ctx)
+  const values = rewriteObjectValues(listed('values'), ctx)
+  const element = values === null ? undefined : inferType(values, ctx)
+
+  return keys === null || values === null || element?.kind !== 'array' ? undefined : { from: 'fields', keys, values, pair: pairType({ kind: 'string' }, element.element) }
+}
+
+/** The type of what a loop over `iterable` gets each turn. */
+export function walkedItemType(iterable: ExprIR, ctx: InferenceCtx): TypeIR | undefined {
+  const pairs = walkedPairs(iterable, ctx)
+  if (pairs !== undefined) return pairs.pair
+  const t = inferType(iterable, ctx)
+
+  return t.kind === 'array' ? t.element : undefined
+}
+
+/** `pair[0]` and `pair[1]` of what `walkedPairs` gives, as the `pair.key` and `pair.value` that both platforms have. */
+export function pairRead(e: Extract<ExprIR, { kind: 'index' }>, ctx: InferenceCtx): ExprIR | undefined {
+  if (e.index.kind !== 'literal' || (e.index.value !== 0 && e.index.value !== 1)) return undefined
+  const t = inferType(e.object, ctx)
+  if (t.kind !== 'object' || t.fields.length !== 2 || t.fields[0]!.name !== 'key' || t.fields[1]!.name !== 'value') return undefined
+
+  return { kind: 'member', object: e.object, property: t.fields[e.index.value]!.name }
+}
+
+/** Why a loop over `iterable` has nothing to walk over: `Object.keys(x)` of something whose names nobody knows here. */
+export function walksNothing(iterable: ExprIR, ctx: InferenceCtx): string | undefined {
+  const called = objectCallOf(iterable, ctx)
+  if (called === undefined || walkedPairs(iterable, ctx) !== undefined) return undefined
+  if ((rewriteObjectMapCall(iterable, ctx) ?? rewriteObjectKeys(iterable, ctx) ?? rewriteObjectValues(iterable, ctx)) !== null) return undefined
+
+  return (
+    `a loop over \`Object.${called.method}(…)\`, which is also what \`for (… in …)\` walks over, needs a \`Record<string, …>\` or an object of a known type on iOS and Android, ` +
+    'and for the values one type for all of them. Give the object such a type. For the positions of a list write `for (const [i, x] of list.entries())`.'
+  )
+}
+
+/**
+ * `Object.is(a, b)` as what both platforms have, `null` when `e` is something else. `'numbers'`: two numbers, or values of
+ * an unknown type, which could be `0` and `-0`. The web tells them apart, and a whole number has no `-0` on a platform.
+ */
+export function rewriteObjectIs(e: ExprIR, ctx: InferenceCtx): ExprIR | 'numbers' | null {
+  const called = objectCallOf(e, ctx)
+  if (called?.method !== 'is' || called.args.length !== 2) return null
+  const [left, right] = [called.args[0]!, called.args[1]!]
+  const isNaNName = (x: ExprIR): boolean => (x.kind === 'identifier' && x.name === 'NaN') || (x.kind === 'member' && x.property === 'NaN' && x.object.kind === 'identifier' && x.object.name === 'Number')
+  if (isNaNName(left) || isNaNName(right)) {
+    return { kind: 'call', callee: { kind: 'member', object: { kind: 'identifier', name: 'Number' }, property: 'isNaN' }, args: [isNaNName(left) ? right : left] }
+  }
+  const known = (x: ExprIR): boolean => {
+    if (x.kind === 'unary' && x.op === '-') return known(x.argument) && x.argument.kind === 'literal'
+    if (x.kind === 'literal' && typeof x.value === 'number') return x.value !== 0
+    const { kind } = unwrapOptionalType(inferType(x, ctx))
+
+    return kind === 'string' || kind === 'boolean' || kind === 'null' || kind === 'undefined'
+  }
+
+  return known(left) || known(right) ? { kind: 'comparison', op: '==', left, right, strict: true } : 'numbers'
+}
+
+export const OBJECT_IS_NUMBERS =
+  '`Object.is` with two numbers tells `0` from `-0`, and a whole number has no `-0` on iOS and Android. Write `a === b`, and `Number.isNaN(a)` where it can be NaN.'
 
 /** Whether `e` is a read rooted at a plugin declaration's binding (`flow`, `flow.nodes`, `flow()`). */
 export function rootedAtExtDecl(e: ExprIR, ctx: InferenceCtx): boolean {

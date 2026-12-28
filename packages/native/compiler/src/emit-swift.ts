@@ -134,6 +134,7 @@ import {
   namedInlineParamType,
   classifyDynamicStylingAttr,
   exprHasOptionalLink,
+  asAssignment,
   exprReferencesIdent,
   structShapeKey as rawStructShapeKey,
   literalShapeKey,
@@ -201,8 +202,14 @@ import {
   optionalMemberTernary,
   recordObservation,
   rewriteObjectMapCall,
+  OBJECT_IS_NUMBERS,
+  pairRead,
+  rewriteObjectIs,
   rewriteObjectKeys,
   rewriteObjectValues,
+  walkedItemType,
+  walkedPairs,
+  walksNothing,
   seedHandlerLocals,
   localObjectLiteral,
   localShadowed,
@@ -4640,6 +4647,19 @@ function swiftTruthOf(test: TruthTest, emit: (x: ExprIR) => string): string {
 // callback arrows inside the bound closure's body see it false.
 let _typedClosureLet = false
 
+/** What a `for … in` walks over. Pairs are tuples of `key` and `value` (`walkedPairs`), as `PyreonMap` gives them. */
+function swiftWalked(iterable: ExprIR, indent: number): string {
+  const nothing = walksNothing(iterable, _activeInferCtx)
+  if (nothing !== undefined) throw new Error(`[Pyreon] ${nothing}`)
+  const pairs = walkedPairs(iterable, _activeInferCtx)
+  if (pairs === undefined) return emitSwiftExpr(iterable, indent)
+  if (pairs.from === 'fields') return `zip(${emitSwiftExpr(pairs.keys, indent)}, ${emitSwiftExpr(pairs.values, indent)}).map { (key: $0, value: $1) }`
+  const of = emitSwiftExpr(pairs.of, indent)
+  if (pairs.from === 'map') return of
+
+  return pairs.from === 'list' ? `${of}.enumerated().map { (key: $0.offset, value: $0.element) }` : `zip(pyreonRecordKeys(${of}), pyreonRecordValues(${of})).map { (key: $0, value: $1) }`
+}
+
 function emitSwiftStatement(s: StatementIR, indent: number): string {
   switch (s.kind) {
     // `let out: string` with no initializer. Always `var`: the whole point of
@@ -4787,6 +4807,7 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
       // as a statement (`{ let v = i; i += 1; return v }()` → "cannot call
       // value of non-function type"). Swift removed `++`/`--` in Swift 3.
       if (s.expr.kind === 'update') {
+        if (s.expr.value !== undefined) return emitSwiftStatement(asAssignment(s.expr), indent)
         const target = emitSwiftExpr(s.expr.argument, indent)
         if (numericFloatness(s.expr.argument) === 'int') {
           return `${target} = ${s.expr.op === '++' ? 'pyreonAdd' : 'pyreonSub'}(${target}, 1)`
@@ -4880,19 +4901,19 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
     }
     case 'for-of': {
       const pad = ' '.repeat(indent)
-      const iter = emitSwiftExpr(s.iterable, indent)
+      const iter = swiftWalked(s.iterable, indent)
       // The item carries the iterated array's element type in the body's
       // scope — the sibling of the `for-range` counter registration below.
       // Unregistered, `acc += it * RATE` over an `[Int]` inferred `it` as
       // unknown, the binary coercion never fired, and swiftc rejected
       // `Int * Double` (Kotlin promotes, so only iOS failed).
-      const iterT = inferType(s.iterable, _activeInferCtx)
+      const itemT = walkedItemType(s.iterable, _activeInferCtx)
       // Both contexts: the narrowing guard reads the expression context, so an
       // item typed only in the active one could not be seen as optional.
       const itemCtxs =
         _exprInferCtx === _activeInferCtx ? [_activeInferCtx] : [_activeInferCtx, _exprInferCtx]
       const itemSaved = itemCtxs.map((c) => [c.locals.has(s.item), c.locals.get(s.item)] as const)
-      if (iterT.kind === 'array') for (const c of itemCtxs) c.locals.set(s.item, iterT.element)
+      if (itemT !== undefined) for (const c of itemCtxs) c.locals.set(s.item, itemT)
       const lines = emitSwiftStmtLines(s.body, indent + 2).join('\n')
       itemCtxs.forEach((c, i) => {
         const [had, prev] = itemSaved[i]!
@@ -4959,14 +4980,16 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
               ? `${from}...${to}`
               : `${from}..<${to}`
 
-      return `for ${swiftLoopBinding(s.item, lines)} in ${head} {\n${lines}\n${pad}}`
+      const rangeLabel = s.label !== undefined ? `${swiftIdent(s.label)}: ` : ''
+
+      return `${rangeLabel}for ${swiftLoopBinding(s.item, lines)} in ${head} {\n${lines}\n${pad}}`
     }
     case 'do-while': {
       const pad = ' '.repeat(indent)
       const cond = swiftCondition(s.cond, (x) => emitSwiftExpr(x, indent))
       const lines = emitSwiftStmtLines(s.body, indent + 2).join('\n')
 
-      return `repeat {\n${lines}\n${pad}} while ${cond}`
+      return `${s.label !== undefined ? `${swiftIdent(s.label)}: ` : ''}repeat {\n${lines}\n${pad}} while ${cond}`
     }
     case 'switch': {
       const pad = ' '.repeat(indent)
@@ -5918,6 +5941,9 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       // known, so the rewrite lowers to a plain string-array literal;
       // recursing into the array emit produces the precise `[String]`.
       {
+        const same = rewriteObjectIs(e, _exprInferCtx)
+        if (same === 'numbers') throw new Error(`[Pyreon] ${OBJECT_IS_NUMBERS}`)
+        if (same !== null) return emitSwiftExpr(same, indent)
         const record = recordObservation(e, _exprInferCtx)
         if (record !== null) return `${record.fn}(${emitSwiftExpr(record.arg, indent)})`
         const rw = rewriteObjectMapCall(e, _exprInferCtx) ?? rewriteObjectKeys(e, _exprInferCtx)
@@ -7377,6 +7403,8 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
           _activeEnumType = prevEnum
         }
       }
+      const half = pairRead(e, _exprInferCtx)
+      if (half !== undefined) return emitSwiftExpr(half, indent)
       // `xs[i]` — Swift arrays share the subscript syntax verbatim. An
       // OPTIONAL read — the source's `xs?.[i]`, or a read it tests for
       // absence (`xs[i] ?? d`, `xs[i] === undefined`; destructure-absence.ts)
@@ -7952,6 +7980,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       // usually the case in struct-init args). Swift's closure-return
       // inference covers it without annotation.
       const arg = emitSwiftExpr(e.argument, indent)
+      if (e.value !== undefined) return `({ ${emitSwiftStatement(asAssignment(e), indent)}; return ${arg} }())`
       const whole = numericFloatness(e.argument) === 'int'
       const step = whole ? `= ${e.op === '++' ? 'pyreonAdd' : 'pyreonSub'}(${arg}, 1)` : e.op === '++' ? '+= 1' : '-= 1'
       // `++x` yields the value AFTER the step (#5287): step first, then read.
