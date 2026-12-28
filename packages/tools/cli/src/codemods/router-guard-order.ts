@@ -1,145 +1,187 @@
-import { type Ctx, isMemberName, moduleOf, parse } from './bindings'
-import { declaredBy, isConstant, resolved, unwrap, walk } from './scope'
+import type { Ctx } from './bindings'
+import { type At, keyOf, type ProjectValues, projectValues, valueOf } from './project-values'
+import { declarationOf, declaredBy, resolved, unwrap, walk } from './scope'
 import { placeAt } from './taken-from'
-import type { ByHand, ProjectCodemod, ProjectFile } from './types'
-import { viewsBeside } from './views-beside'
+import type { ByHand, ProjectCodemod } from './types'
+import { componentAround, isView, viewsBeside } from './views-beside'
 
 type Node = import('typescript').Node
-type ObjectLiteral = import('typescript').ObjectLiteralExpression
 
 const ID = 'router-guard-order'
 const DOCS = 'https://pyreon.dev/docs/router#guard-execution-order'
 
 const GUARD =
-  'This global guard runs before the `middleware` and the `beforeEnter` of the routes now. If it reads something that one of them writes, ' +
-  `write that in a global guard in front of this one: ${DOCS}`
+  'This global guard runs before the `middleware` and the `beforeEnter` of the routes now, also for a page that one of them refuses. ' +
+  'If it reads something that they write, write that in a global guard in front of this one. If it counts or marks a page, ' +
+  `do that in \`afterEach\`: ${DOCS}`
 
-const LEAVE =
-  'The `beforeLeave` of a route with `children` is asked when the visitor leaves all of them, no longer for every page inside. ' +
-  `To ask for every page, use a global guard: ${DOCS}`
+const PARENT =
+  'This `beforeEnter` runs before the `middleware` of the routes inside its route now. If it checks what one of them loads, ' +
+  `move the check into that route, behind the step that loads it: ${DOCS}`
+
+const left = (what: string): string =>
+  `${what} is asked when the visitor leaves the layout, no longer for every page inside. To ask for every page, use a global guard: ${DOCS}`
+
+const LEAVE = left('The `beforeLeave` of a route with `children`')
+const LEAVE_HOOK = left('An `onBeforeRouteLeave` in a layout')
 
 const VIEW =
   'Two `<RouterView>` in one component show the same page now. If this one showed the child of the page in the first one, ' +
   'move it into the component of that page: https://pyreon.dev/docs/router#nested-routes'
 
-const propertyOf = ({ ts }: Ctx, object: ObjectLiteral, name: string): Node | undefined =>
-  object.properties.find((p) => p.name !== undefined && ts.isIdentifier(p.name) && p.name.text === name)
+const elsewhere = (places: readonly string[]): string =>
+  `${places.length === 1 ? 'This router gets its options' : `${places.length} routers (${places.join(', ')}) get their options`} from elsewhere, ` +
+  `read ${places.length === 1 ? 'its' : 'their'} global guards yourself: ${DOCS}`
 
-/** `useRouter()`, `createRouter(…)`, or something that is called a router. */
-function isRouter(ctx: Ctx, node: Node): boolean {
+const TEST_RUNNER = /^(?:bun:test|node:test|vitest|mocha|qunit|@jest\/globals|@?playwright\b.*)$/
+
+/** `test.beforeEach()` of Playwright and the like. */
+function isTestRunner(ctx: Ctx, node: Node): boolean {
   const { ts } = ctx
   const at = unwrap(ctx, node)
-  if (ts.isCallExpression(at)) return ts.isIdentifier(at.expression) && /^(?:use|create|getActive)Router$/.test(at.expression.text)
-  if (ts.isPropertyAccessExpression(at)) return /router$/i.test(at.name.text)
+  if (!ts.isIdentifier(at)) return false
+  const by = resolved(ctx, at)
+  const from = ts.isImportSpecifier(by) ? by.parent.parent.parent : ts.isImportClause(by) ? by.parent : undefined
 
-  return ts.isIdentifier(at) && (/router$/i.test(at.text) || (resolved(ctx, at) !== at && isRouter(ctx, resolved(ctx, at))))
+  return /^(?:test|it|describe|suite|setup|hooks|QUnit)$/.test(at.text) || (from !== undefined && ts.isStringLiteral(from.moduleSpecifier) && TEST_RUNNER.test(from.moduleSpecifier.text))
 }
 
-const SAFE_GLOBALS = new Set(['undefined', 'Boolean', 'String', 'Number', 'Array', 'Object', 'Math', 'Promise', 'URL', 'URLSearchParams', 'console'])
-
-/** A guard that is written out here and asks only about its routes and about constants: `(to) => to.path !== '/admin'`. */
-function readsNoState(ctx: Ctx, guard: Node): boolean {
+/** `router.beforeEach` and `router['beforeEach']`, or the name that `const { beforeEach } = router` gave it. */
+function isBeforeEach(ctx: Ctx, node: Node): boolean {
   const { ts } = ctx
-  const fn = resolved(ctx, guard)
-  if (!ts.isArrowFunction(fn) && !ts.isFunctionExpression(fn) && !ts.isFunctionDeclaration(fn)) return false
-  let isPure = true
-  const visit = (node: Node): void => {
-    if (ts.isTypeNode(node)) return
-    if (ts.isIdentifier(node) && node !== fn.name && !isMemberName(ts, node)) {
-      const name = declaredBy(ctx, node)
-      const isOwn = name !== undefined && name.getStart(ctx.sf) >= fn.getStart(ctx.sf) && name.getEnd() <= fn.getEnd()
-      if (!isOwn && !(name === undefined ? SAFE_GLOBALS.has(node.text) : isPlainValue(ctx, name.parent))) isPure = false
-    }
-    ts.forEachChild(node, visit)
-  }
-  visit(fn)
+  if (ts.isPropertyAccessExpression(node)) return node.name.text === 'beforeEach' && !isTestRunner(ctx, node.expression)
+  if (ts.isElementAccessExpression(node)) return ts.isStringLiteralLike(node.argumentExpression) && node.argumentExpression.text === 'beforeEach' && !isTestRunner(ctx, node.expression)
+  const name = ts.isIdentifier(node) ? declaredBy(ctx, node) : undefined
+  if (!name || name === node || !ts.isBindingElement(name.parent) || (name.parent.propertyName ?? name).getText() !== 'beforeEach') return false
+  const from = declarationOf(ctx, name)
 
-  return isPure
+  return !ts.isVariableDeclaration(from) || !from.initializer || !isTestRunner(ctx, from.initializer)
 }
 
-/** `const PUBLIC = ['/login']`: text, a number, a pattern, or a list of them. */
-function isPlainValue(ctx: Ctx, declaration: Node): boolean {
+/** The global guards of the file: the entries of a `beforeEach` option, and what `beforeEach()` is given. */
+function globalGuards(values: ProjectValues, ctx: Ctx): At[] {
   const { ts } = ctx
-  const isPlain = (value: Node): boolean => {
-    const at = unwrap(ctx, value)
-
-    return ts.isStringLiteralLike(at) || ts.isNumericLiteral(at) || ts.isRegularExpressionLiteral(at) || (ts.isArrayLiteralExpression(at) && at.elements.every(isPlain))
-  }
-
-  return isConstant(ctx, declaration) && isPlain(declaration.initializer)
-}
-
-/** Every global guard of the file: the elements of a `beforeEach` option, and what `router.beforeEach()` is given. */
-function globalGuards(ctx: Ctx): Node[] {
-  const { ts } = ctx
-  const guards: Node[] = []
+  const guards: At[] = []
   walk(ctx, (node) => {
-    if (!ts.isCallExpression(node)) return
-    const [first] = node.arguments
-    if (!first) return
-    const callee = node.expression
-    if (ts.isPropertyAccessExpression(callee) && callee.name.text === 'beforeEach' && isRouter(ctx, callee.expression)) guards.push(first)
-    if (!ts.isIdentifier(callee) || callee.text !== 'createRouter') return
-    const options = resolved(ctx, first)
-    const option = ts.isObjectLiteralExpression(options) ? propertyOf(ctx, options, 'beforeEach') : undefined
-    if (!option) return
-    const list = resolved(ctx, ts.isPropertyAssignment(option) ? option.initializer : (option as import('typescript').ShorthandPropertyAssignment).name)
-    guards.push(...(ts.isArrayLiteralExpression(list) ? list.elements : [option]))
+    if (ts.isObjectLiteralElement(node) && keyOf(ctx, node) === 'beforeEach') {
+      const list = values.follow({ ctx, node: valueOf(ctx, node) })
+      guards.push(...(ts.isArrayLiteralExpression(list.node) ? list.node.elements.map((guard) => ({ ctx: list.ctx, node: guard })) : [{ ctx, node }]))
+    } else if (isBeforeEach(ctx, node)) {
+      const { parent } = node
+      guards.push({ ctx, node: ts.isCallExpression(parent) && parent.expression === node ? (parent.arguments[0] ?? node) : node })
+    }
   })
 
   return guards
 }
 
-interface Found {
-  hasRouteStep: boolean
-  guards: ByHand[]
-  leaves: ByHand[]
-  views: ByHand[]
+/** `createRouter(…)` of the router, not a function of the project with that name. */
+function isCreateRouter({ follow }: ProjectValues, ctx: Ctx, node: Node): node is import('typescript').CallExpression {
+  const { ts } = ctx
+  if (!ts.isCallExpression(node)) return false
+  const callee = follow({ ctx, node: node.expression }).node
+  if (ts.isImportSpecifier(callee)) return (callee.propertyName ?? callee.name).text === 'createRouter'
+
+  return (ts.isIdentifier(callee) && callee.text === 'createRouter') || (ts.isPropertyAccessExpression(callee) && callee.name.text === 'createRouter')
 }
 
-function read({ path, source }: ProjectFile): Found {
-  const ctx = parse(ID, source, path)
-  const { ts, sf } = ctx
-  // The `guard` of a route file of zero is a `beforeEnter`.
-  let hasRouteStep = /(?:^|\/)routes\//.test(path) && /^export\s+(?:const|let|async\s+function|function)\s+guard\b/m.test(source)
-  const leaves: ByHand[] = []
-  walk(ctx, (node) => {
-    if (!ts.isObjectLiteralExpression(node) || !propertyOf(ctx, node, 'path')) return
-    if (propertyOf(ctx, node, 'middleware') || propertyOf(ctx, node, 'beforeEnter')) hasRouteStep = true
-    const leave = propertyOf(ctx, node, 'beforeLeave')
-    if (leave && propertyOf(ctx, node, 'children')) leaves.push(placeAt(ctx, leave, LEAVE))
-  })
-  const usesRouter = sf.statements.some((st) => ts.isImportDeclaration(st) && /^@pyreon\/(?:router|zero)/.test(moduleOf(ts, st.moduleSpecifier)))
-  const guards = usesRouter || /router/i.test(source) ? globalGuards(ctx).filter((guard) => !readsNoState(ctx, guard)) : []
+/** Are all options of a router in files of the project, so that their `beforeEach` is found there? */
+function isKnown(values: ProjectValues, from: At, seen = new Set<Node>()): boolean {
+  const { ctx, node } = values.follow(from)
+  const { ts } = ctx
+  if (seen.has(node)) return true
+  seen.add(node)
+  const isKnownHere = (...parts: Node[]): boolean => parts.every((part) => isKnown(values, { ctx, node: part }, seen))
+  if (ts.isObjectLiteralExpression(node)) return node.properties.every((p) => (ts.isSpreadAssignment(p) ? isKnownHere(p.expression) : keyOf(ctx, p) !== undefined))
+  // `...(isDev && { … })`: what is not spread is the condition.
+  if (ts.isConditionalExpression(node)) return isKnownHere(node.whenTrue, node.whenFalse)
+  if (ts.isBinaryExpression(node)) return node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken ? isKnownHere(node.right) : isKnownHere(node.left, node.right)
 
-  return { hasRouteStep, leaves, guards: guards.map((guard) => placeAt(ctx, guard, GUARD)), views: usesRouter ? viewsBeside(ctx).map((view) => placeAt(ctx, view, VIEW)) : [] }
+  // A list of routes in the place of the options.
+  return ts.isArrayLiteralExpression(node) || (ts.isIdentifier(node) && node.text === 'undefined')
+}
+
+/** Has one of these routes a `middleware`, or can that not be seen? */
+function hasMiddleware(values: ProjectValues, from: At, seen = new Set<Node>()): boolean {
+  const { ctx, node } = values.follow(from)
+  const { ts } = ctx
+  if (seen.has(node)) return false
+  seen.add(node)
+  if (ts.isArrayLiteralExpression(node)) return node.elements.some((el) => hasMiddleware(values, { ctx, node: ts.isSpreadElement(el) ? el.expression : el }, seen))
+  if (!ts.isObjectLiteralExpression(node) || values.field({ ctx, node }, 'middleware')) return true
+  const children = values.field({ ctx, node }, 'children')
+
+  return children !== undefined && hasMiddleware(values, children, seen)
+}
+
+type Place = [at: At, message: string]
+
+/** The steps of the routes that one file writes out. */
+function routeSteps(values: ProjectValues, ctx: Ctx): Place[] {
+  const found: Place[] = []
+  walk(ctx, (node) => {
+    if (!ctx.ts.isObjectLiteralExpression(node)) return
+    const [children, enter, leave] = ['children', 'beforeEnter', 'beforeLeave'].map((name) => values.field({ ctx, node }, name))
+    if (!children) return
+    if (enter && hasMiddleware(values, children)) found.push([enter, PARENT])
+    if (leave) found.push([leave, LEAVE])
+  })
+
+  return found
+}
+
+/** `onBeforeRouteLeave()` in a component that shows the page inside it, or in a layout file of zero. */
+function leaveHooks(ctx: Ctx): Node[] {
+  const { ts, sf } = ctx
+  const calls: Node[] = []
+  const layouts = new Set<Node | undefined>()
+  walk(ctx, (node) => {
+    if (isView(ctx, node)) layouts.add(componentAround(ctx, node))
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'onBeforeRouteLeave') calls.push(node)
+  })
+
+  return calls.filter((call) => /(?:^|\/)_layout\.\w+$/.test(sf.fileName) || layouts.has(componentAround(ctx, call)))
 }
 
 /**
- * 0.62: every navigation runs the global guards before the `middleware` and
- * `beforeEnter` of the routes, and asks a `beforeLeave` only when its record
- * is left. No code can be changed for that without knowing what a guard reads,
- * so this lists the places: each global guard that reads anything but its
- * routes, in a project whose routes have steps of their own, and each
- * `beforeLeave` of a route with children. And the second `<RouterView>` of a
- * component: each one shows the record after the one it is in, so both show
- * the same.
+ * 0.62: every navigation runs the global guards, then `middleware` and
+ * `beforeEnter` of one route after the other, parent first, and asks a
+ * `beforeLeave` only when its record is left. No code can be changed for that
+ * without knowing what a guard reads, so this lists the places: each global
+ * guard, each `beforeEnter` above a route with a `middleware`, each
+ * `beforeLeave` of a route with children and `onBeforeRouteLeave` of a layout.
+ * And the second `<RouterView>` of a component: each one shows the record after
+ * the one it is in, so both show the same.
  */
 export const routerGuardOrder: ProjectCodemod = {
   id: ID,
   package: '@pyreon/router',
   introducedIn: '0.62.0',
-  description: 'List the global guards that read state, which run before the steps of the routes now, each `beforeLeave` of a route with children, and a second `<RouterView>` in one component.',
+  description:
+    'List the global guards, which run before the steps of the routes now, each `beforeEnter` above a route with a `middleware`, each `beforeLeave` and `onBeforeRouteLeave` of a layout, and a second `<RouterView>` in one component.',
   matches: (p) => /\.[mc]?[jt]sx?$/.test(p) && !/\.(?:test|spec)\.[mc]?[jt]sx?$|\.d\.[mc]?ts$/.test(p),
   transformProject: (_root, files) => {
-    const found = files
-      .filter(({ source }) => /\b(?:beforeEach|beforeEnter|middleware|beforeLeave|guard|RouterView)\b/.test(source))
-      .map((file) => ({ path: file.path, ...read(file) }))
-    const hasRouteStep = found.some((file) => file.hasRouteStep)
-
-    return {
-      files: [],
-      byHand: found.flatMap(({ path, guards, leaves, views }) => [...(hasRouteStep ? guards : []), ...leaves, ...views].map((place) => ({ path, ...place }))),
+    const values = projectValues(ID, files)
+    const byHand = new Map<string, { path: string } & ByHand>()
+    const list = ({ ctx, node }: At, message: string): void => {
+      const place = { path: ctx.sf.fileName, ...placeAt(ctx, node, message) }
+      byHand.set(`${place.path}:${place.line} ${message}`, place)
     }
+    const unread: At[] = []
+    for (const { path, source } of files) {
+      if (!/\b(?:beforeEach|beforeEnter|beforeLeave|createRouter|onBeforeRouteLeave|RouterView)\b/.test(source) || /\bfrom\s*['"]vue-router['"]/.test(source)) continue
+      const ctx = values.file(path)
+      for (const guard of globalGuards(values, ctx)) list(guard, GUARD)
+      for (const [at, message] of routeSteps(values, ctx)) list(at, message)
+      for (const node of leaveHooks(ctx)) list({ ctx, node }, LEAVE_HOOK)
+      for (const node of viewsBeside(ctx)) list({ ctx, node }, VIEW)
+      walk(ctx, (node) => {
+        if (isCreateRouter(values, ctx, node) && node.arguments[0] && !isKnown(values, { ctx, node: node.arguments[0] })) unread.push({ ctx, node })
+      })
+    }
+    const [first] = unread
+    if (first) list(first, elsewhere(unread.map(({ ctx, node }) => `${ctx.sf.fileName}:${placeAt(ctx, node, '').line}`)))
+
+    return { files: [], byHand: [...byHand.values()] }
   },
 }
