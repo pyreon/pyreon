@@ -301,12 +301,14 @@ describe('addresses', { timeout: TIMEOUT_MS }, () => {
     expect(await page('/about')).toMatch(/<link rel="modulepreload"[^>]* href="\/assets\/pages-/)
   })
 
-  it.each<[name: string, zero: ZeroConfig]>([
-    ['the app', { mode: 'ssg' }],
-    ['every page islands-only', { mode: 'ssg', ...ISLANDS }],
-  ])('of an island that the app joins with others in one chunk is on each page with it (%s)', async (_name, zero) => {
-    const groups = [{ name: 'islands', test: /src\/islands\/\w+\.tsx/ }]
-    const { dist, page } = await buildApp(zero, { build: { rolldownOptions: { output: { codeSplitting: { groups } } } } })
+  it.each<[name: string, zero: ZeroConfig, withImports: boolean]>([
+    ['the app', { mode: 'ssg' }, true],
+    ['the app, without what they import', { mode: 'ssg' }, false],
+    ['every page islands-only', { mode: 'ssg', ...ISLANDS }, true],
+    ['every page islands-only, without what they import', { mode: 'ssg', ...ISLANDS }, false],
+  ])('of an island that the app joins with others in one chunk is on each page with it (%s)', async (_name, zero, withImports) => {
+    const codeSplitting = { includeDependenciesRecursively: withImports, groups: [{ name: 'islands', test: /src\/islands\/\w+\.tsx/ }] }
+    const { dist, page } = await buildApp(zero, { build: { rolldownOptions: { output: { codeSplitting } } } })
     for (const path of ['/plain', '/live']) {
       const html = await page(path)
       expect(stylesOf(dist, html), path).toEqual(expect.arrayContaining(['footer', 'counter', 'panel', 'map']))
