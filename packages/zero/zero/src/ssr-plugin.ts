@@ -83,7 +83,7 @@ import { resolveConfig } from './config'
 import { consoleWarn } from './config-code'
 import { checkEntry, findServerEntry, readSecondCache, reportBundle } from './entry-source'
 import { hasServer } from './has-server'
-import { type ViteManifest, fileAddress, readClientManifest } from './client-files'
+import { type ClientOutput, type ViteManifest, clientOutput, fileAddress, readClientManifest } from './client-files'
 import { collectFileRouteModes } from './fs-router'
 import { serverPageStyles } from './page-styles'
 import { formatRouteModeTable } from './route-modes'
@@ -178,6 +178,7 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
   // (which enables it, for modulepreload) deletes it in its own closeBundle,
   // which runs before ours.
   let clientManifest: ViteManifest | undefined
+  let ofClient: ClientOutput | undefined
   // Capture inner-build state once at plugin instantiation. The inner
   // build re-loads zero's plugin chain (same as SSG); without this gate
   // the inner plugin instance would re-enter its own closeBundle.
@@ -257,8 +258,9 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
     // page as `template.html` and the server refused to boot. Every
     // `writeBundle` runs before any `closeBundle`, so this read sees exactly
     // what Vite emitted, whatever a later post-step writes to `dist/`.
-    async writeBundle(outputOptions) {
+    async writeBundle(outputOptions, bundle) {
       output.written()
+      ofClient = clientOutput(bundle)
       if (postStepSkipReason() !== null) return
       try {
         builtTemplate = await readFile(
@@ -268,7 +270,7 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
       } catch {
         builtTemplate = undefined
       }
-      clientManifest = await readClientManifest(outputOptions.dir ?? distDir, thisBuild.build.manifest)
+      clientManifest = await readClientManifest(outputOptions.dir ?? distDir, thisBuild.build.manifest, ofClient.routeChunks)
     },
 
     async closeBundle() {
@@ -372,7 +374,7 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
           ? computeClientStartPreload(clientManifest, builtTemplate, address)
           : undefined
       const styles = await serverPageStyles(
-        { root, outDir: distDir, manifest: clientManifest, graph: this, address, nonce: thisBuild.html?.cspNonce },
+        { root, outDir: distDir, files: ofClient?.files, manifest: clientManifest, graph: this, address, nonce: thisBuild.html?.cspNonce },
         config,
         mode,
       )
@@ -507,6 +509,7 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
           base: config.base,
           assetsDir: assetsDir ?? 'assets',
           includeHtml: false,
+          except: styles.pageFiles,
         })
       }
 

@@ -372,7 +372,7 @@ export async function renderPage(
       ?? (globalThis as { __PYREON_STYLER_COLLECT__?: (nonce?: string) => string })
         .__PYREON_STYLER_COLLECT__
     const styleTag = collectStyles ? collectStyles(cspNonce) : ''
-    const stylesheets = pageStylesheets(options.clientStyles, router, shown)
+    const stylesheets = pageStylesheets(options.clientStyles, router, { islandsOnly, islands: shown })
     // An empty tag keeps the place of the rules that the browser adds later:
     // in front of the page's stylesheets, as on a page that has rules already.
     const styleIsEmpty = !styleTag || (stylesheets.length === 0 && styleTag.indexOf('></style>') !== -1)

@@ -53,6 +53,7 @@ const routes = [
       { path: 'waits', ...page('/src/plain.tsx', () => h('main', null, h(Suspense, { fallback: 'wait' }, h(Later, null)))) },
       { path: 'slow', ...page('/src/plain.tsx', () => h('main', null, h(Later, null))) },
       { path: 'islands', ...page('/src/islands.tsx', text('islands'), { meta: { hydrate: 'islands' } as never }) },
+      { path: 'islands-fail', ...page('/src/islands.tsx', throws, { errorComponent: errorPage, meta: { hydrate: 'islands' } as never }) },
       { path: 'fails', ...page('/src/about.tsx', throws, { errorComponent: errorPage }) },
       { path: 'no-data', ...page('/src/about.tsx', text('about'), { errorComponent: errorPage, loader: () => Promise.reject(new Error('no data')) }) },
       { path: 'gone', ...page('/src/about.tsx', text('about'), { loader: () => notFound() }) },
@@ -92,6 +93,13 @@ const STYLES: ClientStyles = {
     Still: ['/assets/still.css'],
     Other: ['/assets/other.css'],
   },
+  lazy: {
+    shared: ['/assets/menu.css'],
+    routes: {
+      '/src/about.tsx': ['/assets/map.css'],
+      '/src/islands.tsx': ['/assets/reset.css', '/assets/quote.css'],
+    },
+  },
 }
 
 const LAYOUT = ['start', 'reset', 'layout']
@@ -120,7 +128,8 @@ describe.each(['string', 'stream'] as const)('a page links the stylesheets of wh
     ['another page, a shared file where its layout put it', '/about', 200, ['card', 'about']],
     ['a page without styles', '/plain', 200, []],
     ['a page inside two layouts', '/shop/cart', 200, ['shop', 'cart']],
-    ['a page that hydrates only its islands', '/islands', 200, ['islands']],
+    ['a page that hydrates only its islands, with what `lazy()` loads', '/islands', 200, ['islands', 'menu', 'quote']],
+    ['the error page of a page that hydrates only its islands', '/islands-fail', 500, ['menu']],
     ['the not-found page of an address without a route', '/nope', 404, []],
     ['the not-found page of a loader', '/gone', 404, []],
     ['the error page of a page that threw', '/fails', 500, []],
@@ -129,6 +138,15 @@ describe.each(['string', 'stream'] as const)('a page links the stylesheets of wh
 
     expect(answer.status).toBe(status)
     expect(answer.styles).toEqual(['entry', ...LAYOUT, ...own])
+  })
+
+  it.each([
+    ['/about', ['card', 'about', 'menu', 'map']],
+    ['/nope', ['menu']],
+  ])('%s has what `lazy()` loads also when no page of the app is another one', async (path, own) => {
+    const { styles } = await get(path, { mode, clientStyles: { ...STYLES, lazy: { ...STYLES.lazy, always: true } } })
+
+    expect(styles).toEqual(['entry', ...LAYOUT, ...own])
   })
 
   it('the error page of a layout has not the styles of what was in it', async () => {

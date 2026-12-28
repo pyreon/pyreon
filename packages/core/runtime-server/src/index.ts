@@ -1933,13 +1933,13 @@ export interface RenderToStreamOptions {
   interleave?: (last: boolean) => string
   /**
    * Called before the content of each part that the stream had to wait for,
-   * once the prefix went out: an awaited component of the shell, and the swap
-   * of a resolved Suspense boundary. A non-empty return is written in front of
-   * it, so the browser reads it first. `@pyreon/server` uses it for the
-   * stylesheets that the part needs. The place can be anywhere in the shell:
-   * what is written must take itself out of the document again, because the
-   * app starts on the elements around it. A throwing `beforePart` is logged
-   * and skipped.
+   * once the prefix went out: an awaited component or a promise of the shell,
+   * and the swap of a resolved Suspense boundary. A non-empty return is
+   * written in front of it as it is, without escaping, so the browser reads it
+   * first. `@pyreon/server` uses it for the stylesheets that the part needs.
+   * The place can be anywhere in the shell: what is written must take itself
+   * out of the document again, because the app starts on the elements around
+   * it. A throwing `beforePart` is logged and skipped.
    *
    * Added in 0.62.
    */
@@ -2770,6 +2770,7 @@ async function streamPart(p: unknown, enqueue: (s: string) => void, at: Place = 
   if (p instanceof Promise) {
     flushStream()
     const value: unknown = await p
+    writeBeforePart()
     await streamPart(value, enqueue, at)
 
     return

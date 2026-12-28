@@ -33,13 +33,23 @@ const ISLANDS: Record<string, [element: string, order: string][]> = {
 
 const FOOTER: [element: string, order: string] = ['.footer', '12']
 
+/** What `lazy()` loads where the code never runs in the browser: in the island of the root layout, in the layout of an islands-only page, and in that page. */
+const LAZY: Record<string, [element: string, order: string][]> = {
+  '/live': [['.map', '16']],
+  '/article': [
+    ['.map', '16'],
+    ['.side', '15'],
+    ['.quote', '13'],
+  ],
+}
+
 const orderOf = (page: Page, element: string) => page.locator(element).evaluate((el) => getComputedStyle(el).order)
 
 const linksOf = (page: Page) =>
   page.evaluate(() => [...document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')].map((link) => link.href))
 
 /** An island of a layout has loaded its stylesheet before the page changes, as it did on a first load of the page before. */
-const withoutFooter = (links: string[]): string[] => links.filter((link) => !link.includes('/Footer-'))
+const withoutFooter = (links: string[]): string[] => links.filter((link) => !/\/(?:Footer|Map)-/.test(link))
 
 /** The stylesheets that the HTML of `url` links, before any script ran. */
 async function servedLinks(page: Page, url: string): Promise<string[]> {
@@ -68,9 +78,10 @@ test.describe('without JavaScript', () => {
         await page.goto(`${root}${path}`)
         expect(await orderOf(page, element), path).toBe(order)
         expect(await orderOf(page, '.shell'), path).toBe('2')
-        // The islands of `/article` stand in a `<Suspense>`: a stream puts them into the page with a script.
+        // A stream puts what stands in a `<Suspense>` into the page with a script.
         const islands = site === STREAM && path === '/article' ? [] : (ISLANDS[path] ?? [])
-        for (const [island, styled] of [...islands, FOOTER]) expect(await orderOf(page, island), path).toBe(styled)
+        const lazy = site === STREAM ? [] : (LAZY[path] ?? [])
+        for (const [part, styled] of [...islands, ...lazy, FOOTER]) expect(await orderOf(page, part), path).toBe(styled)
       }
       await page.goto(`${root}/`)
       expect(await orderOf(page, '.card')).toBe('10')
@@ -95,7 +106,7 @@ for (const site of [...SITES, ISLANDS_ONLY]) {
         }).toPass()
       }
 
-      const styled = [[element, order], ...(ISLANDS[path] ?? []), FOOTER, ...(path === '/article' ? [['.quote', '13']] : [])]
+      const styled = [[element, order], ...(ISLANDS[path] ?? []), ...(LAZY[path] ?? []), FOOTER]
       for (const [shown, itsOrder] of styled) await expect(page.locator(shown!), path).toHaveCSS('order', itsOrder!)
       expect(await linksOf(page), path).toEqual(served)
       expect([...asked].sort(), path).toEqual([...served].sort())

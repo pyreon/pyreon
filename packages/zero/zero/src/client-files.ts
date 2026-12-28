@@ -7,7 +7,7 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { ClientStyles } from '@pyreon/server'
-import type { BuildOptions, UserConfig } from 'vite'
+import type { BuildOptions, Rolldown, UserConfig } from 'vite'
 import { joinBase } from './join-base'
 import type { PageParts } from './page-parts'
 
@@ -28,17 +28,58 @@ export interface ViteManifestChunk {
 
 export type ViteManifest = Record<string, ViteManifestChunk>
 
-/** The manifest of the build that wrote `outDir`; `option` is its `build.manifest`. Undefined when there is none. */
-export async function readClientManifest(outDir: string, option: BuildOptions['manifest']): Promise<ViteManifest | undefined> {
+/**
+ * The manifest of the build that wrote `outDir`; `option` is its
+ * `build.manifest`. Undefined when there is none.
+ *
+ * Vite names a chunk by the module that it starts from. An app can put some of
+ * its pages into one chunk (`codeSplitting.groups`), which starts from none of
+ * them: each page in `chunks` gets the record of the chunk that has it.
+ */
+export async function readClientManifest(
+  outDir: string,
+  option: BuildOptions['manifest'],
+  chunks: ChunksByModule = new Map(),
+): Promise<ViteManifest | undefined> {
   if (!option) return undefined
   try {
-    return JSON.parse(await readFile(join(outDir, typeof option === 'string' ? option : '.vite/manifest.json'), 'utf-8')) as ViteManifest
+    const manifest = JSON.parse(await readFile(join(outDir, typeof option === 'string' ? option : '.vite/manifest.json'), 'utf-8')) as ViteManifest
+    const byFile = new Map(Object.values(manifest).map((chunk) => [chunk.file, chunk]))
+    for (const [module, file] of chunks) {
+      const chunk = byFile.get(file)
+      if (chunk) manifest[module] ??= chunk
+    }
+
+    return manifest
   } catch {
     return undefined
   }
 }
 
 const toPosix = (p: string): string => p.replace(/\\/g, '/')
+
+/** The file of the chunk that holds a route file, by the name that Vite's manifest would give the module. */
+export type ChunksByModule = ReadonlyMap<string, string>
+
+/** What the client build wrote, by the names in its folder. */
+export interface ClientOutput {
+  files: ReadonlySet<string>
+  /** Where it has the files of `src/routes`. Not those in its entry, which every page loads. */
+  routeChunks: ChunksByModule
+}
+
+export function clientOutput(bundle: Rolldown.OutputBundle): ClientOutput {
+  const chunks = new Map<string, string>()
+  for (const output of Object.values(bundle)) {
+    if (output.type !== 'chunk' || output.isEntry) continue
+    for (const id of output.moduleIds) {
+      const module = /(?:^|\/)(src\/routes\/[^?]+)$/.exec(toPosix(id))?.[1]
+      if (module !== undefined) chunks.set(module, output.fileName)
+    }
+  }
+
+  return { files: new Set(Object.keys(bundle)), routeChunks: chunks }
+}
 
 /**
  * Map a route component's source module path (the router record's `_hmrId`,
@@ -184,54 +225,64 @@ export function computeClientStyles(args: {
   const { manifest, parts, root, address, nonce, relativeFn } = args
   const entryKey = entryKeyOf(manifest)
   const linked = new Set(entryKey === undefined ? [] : staticFiles(manifest, [entryKey]).css)
+  const stylesheets = (keys: readonly string[]): string[] => staticFiles(manifest, keys).css.filter((file) => !linked.has(file))
+  const shared = stylesheets(computeClientStartKeys(manifest).app)
+  for (const file of shared) linked.add(file)
 
   return clientStyles({
     parts,
-    shared: computeClientStartKeys(manifest).app,
+    shared: shared.map(address),
     chunksOf: (file) => resolveManifestKey(manifest, file, root, relativeFn) ?? [],
-    stylesheets: (keys) =>
-      staticFiles(manifest, keys)
-        .css.filter((file) => !linked.has(file))
-        .map(address),
+    stylesheets: (keys) => stylesheets(keys).map(address),
     nonce,
   })
 }
 
 /**
  * {@link ClientStyles} of a build, without what is empty, because every server
- * answer reads it. A route file without a chunk of its own, as a layout, is in
- * the chunks that every page has (`shared`), and what it loads belongs there.
+ * answer reads it.
  */
 export function clientStyles(build: {
   parts: PageParts
-  /** The chunks that every page has. */
+  /** The addresses of what every page has. */
   shared: readonly string[]
   /** The chunks with a module. */
   chunksOf: (file: string) => string | string[]
   /** The addresses of what loads with these chunks. */
   stylesheets: (chunks: readonly string[]) => string[]
+  /** The islands that another build has, with their stylesheets. */
+  islands?: Readonly<Record<string, readonly string[]>> | undefined
+  /** Every page is islands-only. */
+  noAppPages?: boolean
   nonce: string | undefined
 }): ClientStyles | undefined {
-  const { parts, stylesheets, nonce } = build
+  const { parts, shared, stylesheets, islands = {}, noAppPages = false, nonce } = build
   const chunksOf = (files: readonly string[]): string[] => files.flatMap(build.chunksOf)
-  const shared = [...build.shared]
-  const routes: [file: string, stylesheets: string[]][] = []
-  for (const [file, loaded] of parts.routes) {
-    const own = chunksOf([file])
-    if (own.length > 0) routes.push([file, stylesheets([...own, ...chunksOf(loaded)])])
-    else shared.push(...chunksOf(loaded))
-  }
-  const styles = {
-    shared: stylesheets(shared),
-    routes: filled(routes),
-    islands: filled([...parts.islands].map(([name, files]) => [name, stylesheets(chunksOf(files))])),
-  }
-  if (styles.shared.length === 0 && !styles.routes && !styles.islands) return undefined
+  const stylesOf = ([key, files]: [key: string, files: readonly string[]]): StylesOf => [key, stylesheets(chunksOf(files))]
+  const others = [...parts.islands].filter(([name]) => !Object.hasOwn(islands, name))
+  const own = withoutEmpty(shared, [...parts.routes.keys()].map((file) => stylesOf([file, [file]])))
+  const lazy = withoutEmpty(stylesheets(chunksOf(parts.everywhere)), [...parts.routes].map(stylesOf))
+  const ofIslands = filled([...Object.entries(islands), ...others.map(stylesOf)])
+  if (!own && !lazy && !ofIslands) return undefined
 
-  return { ...styles, ...(nonce ? { nonce } : {}) }
+  return {
+    ...own,
+    ...(lazy ? { lazy: { ...lazy, ...(noAppPages ? { always: true } : {}) } } : {}),
+    ...(ofIslands ? { islands: ofIslands } : {}),
+    ...(nonce ? { nonce } : {}),
+  }
 }
 
-const filled = (lists: [key: string, stylesheets: string[]][]): Record<string, string[]> | undefined => {
+type StylesOf = [key: string, stylesheets: readonly string[]]
+
+function withoutEmpty(shared: readonly string[], routes: StylesOf[]): Pick<ClientStyles, 'shared' | 'routes'> | undefined {
+  const own = filled(routes)
+  if (shared.length === 0 && !own) return undefined
+
+  return { ...(shared.length > 0 ? { shared } : {}), ...(own ? { routes: own } : {}) }
+}
+
+const filled = (lists: StylesOf[]): Record<string, readonly string[]> | undefined => {
   const own = lists.filter(([, stylesheets]) => stylesheets.length > 0)
 
   return own.length > 0 ? Object.fromEntries(own) : undefined

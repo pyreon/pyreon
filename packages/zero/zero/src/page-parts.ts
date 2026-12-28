@@ -3,17 +3,11 @@
  * shows them already, so their stylesheets belong into that HTML:
  *
  *   - its islands. The page says by name which ones it shows.
- *   - what `lazy()` loads on an islands-only page. The browser never loads the
- *     code of such a page, so the stylesheet would never come.
+ *   - what `lazy()` loads where the browser does not run the code: anywhere on
+ *     an islands-only page, and in an island that waits for the visitor or
+ *     never becomes interactive. The stylesheet would come late or never.
  */
 import type { Rolldown } from 'vite'
-
-/** A route file, by the id that the routes module gives it. */
-export interface RouteFile {
-  id: string
-  /** The page is islands-only (`hydrate = 'islands'`). */
-  islandsOnly: boolean
-}
 
 /** What Vite tells a plugin about the modules of a build. */
 export type ModuleGraph = Pick<Rolldown.PluginContext, 'getModuleIds' | 'getModuleInfo' | 'resolve'>
@@ -21,52 +15,72 @@ export type ModuleGraph = Pick<Rolldown.PluginContext, 'getModuleIds' | 'getModu
 export interface PageParts {
   /** The modules of each island, by its name. */
   islands: Map<string, string[]>
-  /** What each route file loads with `lazy()` and shows without its own code, by its id. */
+  /** The route files that load on demand, by id, each with what it loads with `lazy()`. An answer of the server names these when it shows them. */
   routes: Map<string, string[]>
+  /** What the other route files load with `lazy()`. They are in the list of routes, and with it on every page: the layouts, the error pages, a page with a loader. */
+  everywhere: string[]
 }
 
-export async function partsOf(graph: ModuleGraph, routes: readonly RouteFile[]): Promise<PageParts> {
+/** These load their code by themselves, before the visitor sees the island or soon after the page. */
+const STARTS_BY_ITSELF = new Set(['load', 'idle', 'visible'])
+
+/**
+ * `files` are the route files, by the ids that the routes module gives them,
+ * with the module of each. In an app that starts on every page nothing counts
+ * that they load with `lazy()`.
+ */
+export async function partsOf(graph: ModuleGraph, files: ReadonlyMap<string, string>, hasIslandsOnlyPages: boolean): Promise<PageParts> {
   const { ModuleSyntax, loaderCalls } = await import('@pyreon/vite-plugin/internal')
-  /** What the calls of `callee` in a module load, each with the name it gives. */
-  const loadedBy = async (module: string, callee: 'island' | 'lazy'): Promise<[name: string | undefined, file: string][]> => {
+  /** The calls of `callee` in a module, each with the modules that it loads. */
+  const callsIn = async (module: string, callee: 'island' | 'lazy'): Promise<{ name: string | undefined; hydrate: string | undefined; loaded: string[] }[]> => {
     const code = graph.getModuleInfo(module)?.code
     if (!code) return []
-    const loaded = loaderCalls(new ModuleSyntax(code, module), callee).flatMap(({ name, imports }) =>
-      imports.map(async (source): Promise<[string | undefined, string][]> => {
-        const file = await graph.resolve(source, module)
 
-        return file ? [[name, file.id]] : []
+    return await Promise.all(
+      loaderCalls(new ModuleSyntax(code, module), callee).map(async ({ name, hydrate, imports }) => {
+        const found = await Promise.all(imports.map((source) => graph.resolve(source, module)))
+
+        return { name, hydrate, loaded: found.flatMap((file) => (file ? [file.id] : [])) }
       }),
     )
-
-    return (await Promise.all(loaded)).flat()
   }
-
-  const islands = new Map<string, string[]>()
-  for (const module of graph.getModuleIds()) {
-    for (const [name, file] of await loadedBy(module, 'island')) {
-      if (name) islands.set(name, [...(islands.get(name) ?? []), file])
-    }
-  }
-
-  const lazyParts = async (route: string): Promise<string[]> => {
+  /** What a module loads with `lazy()`, itself or in what it imports, and what is in those parts. */
+  const lazyIn = async (start: string): Promise<string[]> => {
     const found = new Set<string>()
     const seen = new Set<string>()
     const visit = async (module: string): Promise<void> => {
       if (seen.has(module)) return
       seen.add(module)
       for (const file of graph.getModuleInfo(module)?.importedIds ?? []) await visit(file)
-      for (const [, file] of await loadedBy(module, 'lazy')) {
+      for (const file of (await callsIn(module, 'lazy')).flatMap(({ loaded }) => loaded)) {
         found.add(file)
         await visit(file)
       }
     }
-    await visit(route)
+    await visit(start)
 
     return [...found]
   }
-  const parts = new Map<string, string[]>()
-  for (const { id, islandsOnly } of routes) parts.set(id, islandsOnly ? await lazyParts(id) : [])
 
-  return { islands, routes: parts }
+  const islands = new Map<string, string[]>()
+  for (const module of graph.getModuleIds()) {
+    for (const { name, hydrate, loaded } of await callsIn(module, 'island')) {
+      if (!name) continue
+      const parts = islands.get(name) ?? []
+      parts.push(...loaded)
+      if (hydrate === undefined || !STARTS_BY_ITSELF.has(hydrate)) {
+        for (const file of loaded) parts.push(...(await lazyIn(file)))
+      }
+      islands.set(name, parts)
+    }
+  }
+  const routes = new Map<string, string[]>()
+  const everywhere: string[] = []
+  for (const [id, module] of files) {
+    const loaded = hasIslandsOnlyPages ? await lazyIn(module) : []
+    if (graph.getModuleInfo(module)?.dynamicImporters.length) routes.set(id, loaded)
+    else everywhere.push(...loaded)
+  }
+
+  return { islands, routes, everywhere }
 }

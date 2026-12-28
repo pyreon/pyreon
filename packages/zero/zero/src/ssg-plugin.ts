@@ -70,7 +70,7 @@ import {
   mkdirOnce,
   writeFileAtomic,
 } from './ssr-build-shared'
-import { computeClientStartKeys, fileAddress, readClientManifest } from './client-files'
+import { type ClientOutput, clientOutput, computeClientStartKeys, fileAddress, readClientManifest } from './client-files'
 import { serverPageStyles } from './page-styles'
 import {
   computeEntryHrefs,
@@ -1379,6 +1379,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
   let resolvedPlugins: readonly Plugin[] = []
   /** This build, as every plugin of it sees it: the key of what it hands to the sitemap plugin. */
   let thisBuild!: ResolvedConfig
+  let ofClient: ClientOutput | undefined
   // The raw `plugins` option, read in `config()`: which of the resolved
   // entries the USER supplied (see `pickUserPlugins`).
   let declaredPlugins: PluginOption | undefined
@@ -1483,7 +1484,10 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
       resolvedPlugins = resolved.plugins as readonly Plugin[]
     },
 
-    writeBundle: output.written,
+    writeBundle(_options, bundle) {
+      output.written()
+      ofClient = clientOutput(bundle)
+    },
 
     async closeBundle() {
       if (!output.take()) return
@@ -1574,10 +1578,11 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
       const i18nLocales = config.i18n?.locales ?? []
       await materializeEntry(entryPath, renderSsgEntrySource(i18nLocales, config.mode ?? 'ssg', config.routeRules))
 
-      const clientManifest = await readClientManifest(distDir, thisBuild.build.manifest)
+      const clientManifest = await readClientManifest(distDir, thisBuild.build.manifest, ofClient?.routeChunks)
       const address = fileAddress(assetBase, thisBuild.experimental.renderBuiltUrl)
       const nonce = thisBuild.html?.cspNonce
-      const client = { root, outDir: distDir, manifest: clientManifest, graph: this, address, nonce }
+      const client = { root, outDir: distDir, files: ofClient?.files, manifest: clientManifest, graph: this, address, nonce }
+      const { pageFiles, ...pageStyles } = await serverPageStyles(client, config, config.mode ?? 'ssg')
 
       // Inner SSR sub-build via the shared helper. Owns the env-flag
       // set/clear recipe — see `ssr-build-shared.ts:buildSsrBundle`.
@@ -1599,7 +1604,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
           css: userCss,
           outerPlugins: { resolved: resolvedPlugins, declared: declaredPlugins, environment: this.environment },
           base: assetBase,
-          ...(await serverPageStyles(client, config, config.mode ?? 'ssg')),
+          ...pageStyles,
         })
       } finally {
         // Remove the synthetic entry file so it never lands in user's
@@ -2370,6 +2375,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
           base: config.base,
           assetsDir: assetsDir ?? 'assets',
           includeHtml: true,
+          except: pageFiles,
         })
       }
 

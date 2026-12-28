@@ -25,12 +25,12 @@ afterEach(() => void vi.unstubAllGlobals())
 type Page = (path: string) => Promise<string>
 
 /** Builds the fixture, and answers with the HTML of a path: the file of a static build, else what the server says. */
-async function buildApp(zero: ZeroConfig, vite?: UserConfig): Promise<{ dist: string; page: Page }> {
+async function buildApp(zero: ZeroConfig, vite?: UserConfig, root?: string): Promise<{ dist: string; page: Page }> {
   const dist = mkdtempSync(join(scratch, 'dist-'))
   // This process has loaded @pyreon/* from src; what a build renders with brings its own copy.
   vi.stubEnv('PYREON_SINGLE_INSTANCE', 'silent')
   allowSecondCopyOfRegistered({ rebind: true })
-  await buildRouteStylesFixture(dist, zero, vite)
+  await buildRouteStylesFixture(dist, zero, vite, root)
   if (zero.mode === 'ssg') {
     return { dist, page: async (path) => readFileSync(join(dist, path === '/404' ? '404.html' : join(path, 'index.html')), 'utf8') }
   }
@@ -58,17 +58,25 @@ const stylesOf = (dist: string, html: string, base = '/'): string[] =>
 
 /**
  * What each page needs, besides the entry's `body` rule and the layouts that come with the routes: what the page
- * imports, in this order, then its islands. The root layout shows the island `Footer`, and `Panel` shows `Counter`.
+ * imports, in this order, then its islands. The root layout shows the island `Footer`, which loads `Map` with `lazy()`
+ * and never runs in the browser, and `Panel` shows `Counter`.
  */
 const PAGES: [path: string, own: string[], islands: string[]][] = [
-  ['/', ['card', 'home'], ['footer']],
-  ['/about', ['card', 'about'], ['footer']],
-  ['/plain', [], ['footer']],
-  ['/live', ['live'], ['counter', 'footer']],
-  ['/article', ['article', 'quote'], ['card', 'panel', 'counter', 'footer']],
-  ['/team', ['members'], ['footer']],
-  ['/404', [], ['footer']],
+  ['/', ['card', 'home'], ['footer', 'map']],
+  ['/about', ['card', 'about'], ['footer', 'map']],
+  ['/plain', [], ['footer', 'map']],
+  ['/live', ['live'], ['counter', 'footer', 'map']],
+  ['/article', ['article'], ['card', 'panel', 'counter', 'footer', 'map']],
+  ['/team', ['members'], ['footer', 'map']],
+  ['/404', [], ['footer', 'map']],
 ]
+
+/** What an islands-only page needs besides: the layout around `/article` loads `Side` with `lazy()`, the page loads `Quote`. */
+const lazyOf = (path: string, zero: ZeroConfig): string[] => {
+  if (path === '/article') return ['side', 'quote']
+
+  return zero.routeRules ? ['side'] : []
+}
 
 describe.each<[name: string, zero: ZeroConfig]>([
   ['static files', { mode: 'ssg' }],
@@ -83,7 +91,8 @@ describe.each<[name: string, zero: ZeroConfig]>([
 ])('%s', (_name, zero) => {
   it('links the stylesheets of the page, outermost first, then those of its islands, each once', { timeout: TIMEOUT_MS }, async () => {
     const { dist, page } = await buildApp(zero)
-    for (const [path, own, islands] of PAGES) {
+    for (const [path, ofPage, islands] of PAGES) {
+      const own = [...ofPage, ...lazyOf(path, zero)]
       const html = await page(path)
       const styles = stylesOf(dist, html)
 
@@ -107,10 +116,72 @@ describe.each<[name: string, zero: ZeroConfig]>([
   })
 })
 
+describe('assets of a page are those its component uses', { timeout: TIMEOUT_MS }, () => {
+  const ROOT = join(import.meta.dirname, 'fixture-page-files')
+  const ISLANDS_ONLY = { routeRules: { '/**': { hydrate: 'islands' as const } } }
+  const SHOWN = ['component', 'helper', 'meta', 'error']
+  /** Whose files are in the output: the export that uses them. */
+  const of = (dist: string): string[] =>
+    readdirSync(join(dist, 'assets')).flatMap((file) => {
+      if (file.endsWith('.css')) return readFileSync(join(dist, 'assets', file), 'utf8').includes('--from-mail') ? 'mail' : []
+
+      return /^of-(\w+)-/.exec(file)?.[1] ?? []
+    })
+
+  it.each<[name: string, zero: ZeroConfig]>([
+    ['static files', { mode: 'ssg', ...ISLANDS_ONLY }],
+    ['server', { mode: 'ssr', ...ISLANDS_ONLY }],
+    ['server for an edge runtime', { mode: 'ssr', adapter: 'deno', ...ISLANDS_ONLY }],
+    ['server that keeps its pages', { mode: 'isr', isr: { revalidate: 60 }, ...ISLANDS_ONLY }],
+  ])('%s, every page islands-only', async (_name, zero) => {
+    const { dist, page } = await buildApp(zero, {}, ROOT)
+    expect(of(dist).sort()).toEqual([...SHOWN].sort())
+    expect(hrefs(await page('/report/1'))).toEqual([])
+    expect(await page('/report/1')).toMatch(/of-component-[\w-]+\.svg/)
+  })
+
+  // The browser opens these pages itself: it runs their loader and their guard.
+  it.each<[name: string, zero: ZeroConfig]>([
+    ['static files', { mode: 'ssg' }],
+    ['server', { mode: 'ssr' }],
+  ])('%s', async (_name, zero) => {
+    const { dist } = await buildApp(zero, {}, ROOT)
+    expect(of(dist).sort()).toEqual([...SHOWN, 'glob', 'guard', 'loader', 'mail'].sort())
+  })
+})
+
+describe('the server build of an app whose every page is islands-only', { timeout: TIMEOUT_MS }, () => {
+  it('names the stylesheets also when a plugin makes it small', async () => {
+    const small: UserConfig = { plugins: [{ name: 'small', config: () => ({ build: { minify: true } }) }] }
+    const { dist, page } = await buildApp({ mode: 'ssr', ...ISLANDS }, small)
+    expect(readFileSync(join(dist, 'server/entry-server.js'), 'utf8')).not.toContain('//#region')
+    expect(stylesOf(dist, await page('/about')).slice(4)).toEqual(['card', 'about', 'side', 'footer', 'map'])
+  })
+
+  it('fails when a plugin takes the place of their names away', async () => {
+    const cut: UserConfig = { plugins: [{ name: 'cut', renderChunk: (code) => code.replaceAll('PYREON_CLIENT_STYLES', 'SOMETHING') }] }
+    await expect(buildApp({ mode: 'ssr', ...ISLANDS }, cut)).rejects.toThrow('[Pyreon] The server build has no list of the stylesheets of the pages')
+  })
+})
+
+describe('the files of single pages', { timeout: TIMEOUT_MS }, () => {
+  it.each<[mode: 'ssg' | 'ssr']>([['ssg'], ['ssr']])('are kept by the service worker when a page is visited, not before (%s, every page islands-only)', async (mode) => {
+    const pwa = { manifest: { name: 'Pages', icons: [] } }
+    const { dist, page } = await buildApp({ mode, pwa, ...ISLANDS })
+    const { precache } = JSON.parse(/const CFG = (.*);/.exec(readFileSync(join(dist, 'sw.js'), 'utf8'))![1]!) as { precache: string[] }
+    // The files of the islands are in the client build, with their scripts.
+    const [entry, ...own] = hrefs(await page('/about')).filter((file) => !/\/(?:Footer|Map)-/.test(file))
+    expect(precache).toContain(entry)
+    expect(precache.some((file) => /\/islands-runtime-[\w-]+\.js$/.test(file))).toBe(true)
+    expect(own).toHaveLength(4)
+    for (const file of [...own, .../\/assets\/picture-[\w-]+\.svg/.exec(await page('/'))!]) expect(precache).not.toContain(file)
+  })
+})
+
 describe('addresses', { timeout: TIMEOUT_MS }, () => {
   it('stand under the base path, and the hints of a host name them as well', async () => {
     const { dist, page } = await buildApp({ mode: 'ssg', ...LAZY, ssg: { earlyHints: true } }, { base: '/app/' })
-    expect(stylesOf(dist, await page('/about'), '/app/').slice(4)).toEqual(['card', 'about', 'footer'])
+    expect(stylesOf(dist, await page('/about'), '/app/').slice(4)).toEqual(['card', 'about', 'footer', 'map'])
     const hints = readFileSync(join(dist, '_headers'), 'utf8').split(/\n(?=\/)/).find((block) => block.startsWith('/about\n'))!
     const hinted = [...hints.matchAll(/Link: <([^>]*)>; rel=preload; as=style; crossorigin/g)].map((m) => m[1])
     expect(hinted).toEqual(hrefs(await page('/about')).slice(1))
@@ -122,11 +193,22 @@ describe('addresses', { timeout: TIMEOUT_MS }, () => {
       { experimental: { renderBuiltUrl: (file) => `https://files.example.com/${file}` }, html: { cspNonce: '%NONCE%' } },
     )
     const links = [...(await page('/about')).matchAll(/<link rel="stylesheet"[^>]*>/g)].map((m) => m[0])
-    expect(links).toHaveLength(4)
+    expect(links).toHaveLength(5)
     for (const link of links) {
       expect(link).toMatch(/ href="https:\/\/files\.example\.com\/assets\/[^"]+\.css"/)
       expect(link).toContain(' nonce="%NONCE%"')
     }
+  })
+
+  it('of a page that the app joins with others in one chunk is on each of them', async () => {
+    const groups = [{ name: 'pages', test: /src\/routes\/(?:about|live|article\/index)/ }]
+    const { dist, page } = await buildApp({ mode: 'ssg' }, { build: { rolldownOptions: { output: { codeSplitting: { groups } } } } })
+    const joined = ['about', 'article', 'card', 'footer', 'live', 'map']
+    for (const [path, more] of [['/about', []], ['/live', ['counter']], ['/article', ['counter', 'panel', 'quote', 'side']]] as const) {
+      expect(stylesOf(dist, await page(path)).slice(4).sort(), path).toEqual([...joined, ...more].sort())
+    }
+    expect(stylesOf(dist, await page('/plain')).slice(4)).toEqual(['footer', 'map'])
+    expect(await page('/about')).toMatch(/<link rel="modulepreload"[^>]* href="\/assets\/pages-/)
   })
 
   it('there is one stylesheet, linked once, with `build.cssCodeSplit: false`', async () => {

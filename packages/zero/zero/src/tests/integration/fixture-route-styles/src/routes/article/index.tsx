@@ -1,10 +1,10 @@
 import { Suspense, lazy } from '@pyreon/core'
-import { Panel } from '../islands'
-import '../styles/article.css'
+import { Panel } from '../../islands'
+import '../../styles/article.css'
 
 export const hydrate = 'islands'
 
-const Quote = lazy(() => import('../parts/Quote'))
+const Quote = lazy(() => import('../../parts/Quote'))
 
 async function LatePanel() {
   await new Promise((done) => setTimeout(done, 20))

@@ -829,7 +829,7 @@ async function renderStreamResponse(
   const shellTail = (): string => p2 + (sawIsland ? `${islandPreloads}\n  ` : '') + scripts + p3
   const safeNonce = nonce ? nonce.replace(/["'<>\s]/g, '') : ''
   const nonceAttr = safeNonce ? ` nonce="${safeNonce}"` : ''
-  const links = streamedLinks(clientStyles, router, nonceAttr)
+  const links = streamedLinks(clientStyles, router, islandsOnly, nonceAttr)
   const head = streamShellHead(compiled, { preload: islandsOnly ? '' : preload.app, styles: links.inHead }, nonce, nonceAttr, reportStreamError)
   // Server-to-browser state (store, query) goes out wherever the stream can
   // write a script: after the shell, after each Suspense swap (a store first

@@ -13,7 +13,7 @@
  */
 import { type ComponentFn, ErrorBoundary, For, h, Suspense } from '@pyreon/core'
 import { vi } from 'vitest'
-import { renderToStream } from '../index'
+import { _ssr, _ssrDeferred, _ssrNode, renderToStream } from '../index'
 
 function deferred(): { promise: Promise<void>; resolve: () => void } {
   let resolve!: () => void
@@ -209,6 +209,13 @@ describe('renderToStream beforePart', () => {
 
   it('is written in front of a promise that is a child', async () => {
     expect(await read(h('main', null, Promise.resolve(h('p', null, 'one')) as never))).toContain('[1]<p>one</p>')
+  })
+
+  it('is written in front of a promise in a compiled template', async () => {
+    const Page: ComponentFn = () =>
+      _ssrDeferred(() => _ssr(['<main>', '', '</main>'], Promise.resolve('<p>one</p>'), _ssrNode(h(Late, { text: 'two' })))) as never
+
+    expect(await read(h(Page, null))).toBe('<main>[1]<p>one</p><!--$pas-->[2]<p>two</p><!--$pae--></main>')
   })
 
   it('is written in front of the rows of a list that waited', async () => {
