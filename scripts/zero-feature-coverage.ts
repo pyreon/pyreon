@@ -165,7 +165,7 @@ export const ZERO_FEATURE_COVERAGE: Record<string, Coverage> = {
   'The stylesheets of a page': {
     kind: 'e2e',
     spec: 'e2e/zero-page-styles.spec.ts',
-    evidence: 'each page has the styles of its layouts and its own',
+    evidence: 'each page has the styles of its layouts, its own and those of its islands',
   },
   Link: {
     kind: 'e2e',
