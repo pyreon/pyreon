@@ -4,16 +4,17 @@
  * of its own under the name. This step rewrites the parsed file, so that the comparison is right everywhere:
  *
  *   - an export of a Pyreon package has the name that its package gives it;
- *   - a function of the app that has the name of a known one gets another one (`useOnline_`);
+ *   - whatever the app declares under the name of an export, in any scope, is an own name (`own-names.ts`);
  *   - a constant that only gives a component or a function another name (`const Tile = Card`) is gone.
  *
  * A name that nothing declares stays: a snippet without imports means the framework. What the author wrote stays in each
  * node's binding (`binding.ts`).
  */
-import type { Meaning } from './binding'
+import type { Binding, Meaning } from './binding'
 import type { ParsedNames } from './binding-resolve'
-import { exportedValueNames, importedItemNames } from './module-index'
-import { type Declaration, FUNCTIONS } from './name-table'
+import { exportedValueNames } from './module-index'
+import type { Declaration } from './name-table'
+import { ownName } from './own-names'
 import type { PackageExport } from './package-exports'
 import { WrittenNames } from './written-names'
 
@@ -32,14 +33,13 @@ export interface KnownFunctions {
   unloadedOwner(module: string): string | undefined
 }
 
-/** What a function of the app with the name of a known one ends in. */
-export const NOT_FRAMEWORK_SUFFIX = '_'
-
 export interface CanonicalResult {
   /** What the author should hear about: an import that has the name of a known function and is none. */
   readonly warnings: string[]
   /** What the file calls the names that the program has now. */
   readonly written: WrittenNames
+  /** The author's names that the program has as `ownName`. */
+  readonly ownNames: ReadonlySet<string>
 }
 
 /** Rewrite `program` in place. */
@@ -51,8 +51,10 @@ class CanonicalNames {
   private readonly warnings: string[] = []
   /** The package whose plugin is not loaded → what is imported from it. */
   private readonly unloaded = new Map<string, string[]>()
-  /** The names of the app that make room for a known function. */
-  private readonly aside = new Set<Declaration>()
+  /** What the app declares under the name of an export. */
+  private readonly own = new Set<Declaration>()
+  /** The exports that the file takes from Pyreon packages, by their own names. */
+  private readonly taken = new Set<string>()
   /** The exports that no import of the file brings in under their own name. */
   private readonly missing = new Map<string, PackageExport>()
   private readonly written = new WrittenNames()
@@ -65,39 +67,41 @@ class CanonicalNames {
 
   run(): CanonicalResult {
     const { table } = this.names
-    // An item that a file of the app shares is read as if this one declared it, also under the name of a known function.
-    const shared = importedItemNames()
-    const declarations = [...table.declarations.keys()].filter((d) => !shared.has(d.id.name))
-    for (const d of declarations) if (this.makesRoom(d)) this.aside.add(d)
-    for (const [owner, names] of this.unloaded) this.warnings.push(unloadedPluginWarning(owner, names))
-
+    const declarations = [...table.declarations.keys()]
     // Read before anything is renamed: the nodes stay, and their names change.
     const constants = this.constants(declarations)
-    const own = new Map<Declaration, PackageExport>()
+    const imports = new Map<Declaration, PackageExport>()
     for (const d of declarations) {
       const export_ = d.kind === 'import' ? this.exportOf(this.names.meaning(d)) : undefined
-      if (export_ === undefined || export_.name === d.id.name) continue
+      if (export_ !== undefined) imports.set(d, export_)
+    }
+    for (const { name } of [...imports.values(), ...table.references.flatMap(({ node }) => this.member(node)?.export_ ?? [])]) this.taken.add(name)
+    for (const d of declarations) if (this.isOwn(d)) this.own.add(d)
+    for (const [owner, names] of this.unloaded) this.warnings.push(unloadedPluginWarning(owner, names))
+
+    const renamed = new Map<Declaration, PackageExport>()
+    for (const [d, export_] of imports) {
+      if (export_.name === d.id.name) continue
       this.written.add(export_.name, this.names.written(d), this.names.meaning(d))
-      if (this.isFree(export_)) own.set(d, export_)
+      if (this.isFree(export_)) renamed.set(d, export_)
     }
     // Before anything is renamed: what the file itself has under each name. An import has its name without a use of it.
-    const inFile = new Set(table.references.filter(({ declaration }) => declaration === null || declaration.kind !== 'local').map(({ name }) => name))
-    for (const d of declarations) if (d.kind === 'import' && !this.aside.has(d) && this.exportOf(this.names.meaning(d))?.name === d.id.name) inFile.add(d.id.name)
-    for (const d of this.aside) {
-      const name = `${d.id.name}${NOT_FRAMEWORK_SUFFIX}`
-      this.written.add(name, this.names.written(d), this.names.meaning(d))
-      this.names.rename(d, name)
-    }
-    for (const [d, { module, name }] of own) {
+    const inFile = new Set(
+      table.references.filter(({ declaration: d }) => d === null || (d.kind !== 'local' && !this.own.has(d))).map(({ name }) => name),
+    )
+    for (const [d, { name }] of imports) if (d.id.name === name) inFile.add(name)
+    const ownNames = new Set([...this.own].map((d) => d.id.name as string))
+    for (const d of this.own) this.names.rename(d, ownName(d.id.name))
+    for (const [d, { module, name }] of renamed) {
       this.names.rename(d, name)
       if (d.kind === 'import' && d.module !== module) this.missing.set(name, { module, name })
     }
-    for (const reference of table.references) this.member(reference.node)
+    for (const { node } of table.references) this.replaceMember(node)
     for (const { d, target } of constants) this.constant(d, target)
     this.importMissing()
     this.written.leave(inFile)
 
-    return { warnings: this.warnings, written: this.written }
+    return { warnings: this.warnings, written: this.written, ownNames }
   }
 
   /** The export of a Pyreon package that something stands for. */
@@ -109,29 +113,29 @@ class CanonicalNames {
     return isOurs ? { module, name } : undefined
   }
 
-  /** Whether the name of a known function is one of the app's own here. */
-  private makesRoom(d: Declaration): boolean {
-    const { name } = d.id as { name: string }
-    if (!this.known.names.has(name)) return false
-    if (d.kind === 'import') {
-      const meaning = this.names.meaning(d)
-      if (this.exportOf(meaning) !== undefined) return false
-      if (meaning.kind !== 'app' || meaning.is === 'unknown') this.sayWhy(name, d)
-
-      return true
-    }
-    if (d.kind === 'top') return FUNCTIONS.has(d.by.type) || FUNCTIONS.has(d.by.init?.type)
-
-    // A local name matters where it is called: nothing takes a value of the name `signal` for the function.
-    return this.names.table.references.some(({ node, declaration }) => declaration === d && this.names.table.around(node)?.type === 'CallExpression')
+  /** Whether the compiler looks for an export under `name`. An element is found by what it stands for (`element-lowering.ts`). */
+  private isLookedUp(name: string): boolean {
+    return this.known.names.has(name) || (this.taken.has(name) && !/^[A-Z]/.test(name))
   }
 
-  private sayWhy(name: string, { module, name: imported }: Extract<Declaration, { kind: 'import' }>): void {
-    const owner = imported === name ? this.known.unloadedOwner(module) : undefined
+  /** Whether the app declares `d` under the name of an export. */
+  private isOwn(d: Declaration): boolean {
+    const { name } = d.id as { name: string }
+    if (d.only !== undefined || !this.isLookedUp(name)) return false
+    const meaning = this.names.meaning(d)
+    if (this.exportOf(meaning) !== undefined) return false
+    if (d.kind === 'import' && this.known.names.has(name) && (meaning.kind !== 'app' || meaning.is === 'unknown')) this.sayWhy(d)
+
+    return true
+  }
+
+  private sayWhy({ id, module, name: imported }: Extract<Declaration, { kind: 'import' }>): void {
+    const name = ownName(id.name)
+    const owner = imported === id.name ? this.known.unloadedOwner(module) : undefined
     if (owner !== undefined) {
       this.unloaded.set(owner, [...(this.unloaded.get(owner) ?? []), name])
     } else if (module.startsWith('@pyreon/')) {
-      this.warnings.push(`\`${name}\` is imported here as \`${imported}\` from \`${module}\`, not as the \`${name}\` hook, so it is NOT lowered as the framework hook of that name.`)
+      this.warnings.push(`\`${name}\` is imported here as \`${imported === id.name ? name : imported}\` from \`${module}\`, not as the \`${name}\` hook, so it is NOT lowered as the framework hook of that name.`)
     } else {
       this.warnings.push(
         `\`${name}\` is imported from \`${module}\`, so it is NOT lowered as the framework hook of that name — PMTC has no module graph and cannot see what that file exports. Import it from its \`@pyreon/*\` package to use the native lowering.`,
@@ -139,28 +143,39 @@ class CanonicalNames {
     }
   }
 
-  /** Whether the file can have `export_` under its own name: nothing else at the top level has it, or that one makes room. */
+  /** Whether the file can have `export_` under its own name: what the app declares under it is an own name, or nothing is. */
   private isFree(export_: PackageExport): boolean {
+    if (this.isLookedUp(export_.name)) return true
+
     return (['value', 'type'] as const).every((space) => {
       const d = this.names.table.top(export_.name, space)
-      if (d === undefined || this.aside.has(d)) return true
+      if (d === undefined) return true
       const other = this.exportOf(this.names.meaning(d))
 
       return other?.module === export_.module && other.name === export_.name
     })
   }
 
-  /** `R.signal` is `signal`, where `R` is a namespace import. */
-  private member(object: Node): void {
+  /** What `R.signal` reads, where `object` is the namespace import `R`. */
+  private member(object: Node): { readonly node: Node; readonly binding: Binding; readonly export_: PackageExport } | undefined {
     const node = this.names.table.around(object)
-    if (node?.type !== 'MemberExpression' && node?.type !== 'JSXMemberExpression' && node?.type !== 'TSQualifiedName') return
+    if (node?.type !== 'MemberExpression' && node?.type !== 'JSXMemberExpression' && node?.type !== 'TSQualifiedName') return undefined
     const binding = this.names.memberBinding(node)
     const export_ = binding && this.exportOf(binding)
-    if (export_ === undefined) return
-    this.written.add(export_.name, binding!.written, binding!)
+
+    return export_ === undefined ? undefined : { node, binding: binding!, export_ }
+  }
+
+  /** `R.signal` is `signal`, where `R` is a namespace import. */
+  private replaceMember(object: Node): void {
+    const read = this.member(object)
+    if (read === undefined) return
+    const { node, binding, export_ } = read
+    this.written.add(export_.name, binding.written, binding)
     if (!this.isFree(export_)) return
-    this.names.replaceMember(node, export_.name, binding!)
-    if (this.names.table.top(export_.name, 'value') === undefined) this.missing.set(export_.name, export_)
+    this.names.replaceMember(node, export_.name, binding)
+    const top = this.names.table.top(export_.name, 'value')
+    if (top === undefined || this.own.has(top)) this.missing.set(export_.name, export_)
   }
 
   /** The constants that only give something another name, each with that name as the file has it, and after the one it names. */

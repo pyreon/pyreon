@@ -9,6 +9,7 @@
 import { madeIdentifier } from './binding'
 import { mentions } from './expr-walk'
 import { swiftIdent } from './identifier-safety'
+import { authorsNames } from './own-names'
 import { irSideTable } from './source-location'
 import { hashServiceDeclsAsLegacy, itemLegacyList } from './registry-lookup'
 import { ROUTE_PARAMS } from './route-ir-helpers'
@@ -374,7 +375,7 @@ export function moduleTag(parsed: ParseResult): string {
   const lane = (name: string): unknown[] =>
     own.filter((item) => itemLegacyList(item) === name).map((item) => item.payload)
   const foreign = own.filter((item) => itemLegacyList(item) === undefined)
-  const key = JSON.stringify(
+  const content = JSON.stringify(
     [
       parsed.components,
       parsed.enums,
@@ -393,6 +394,7 @@ export function moduleTag(parsed: ParseResult): string {
     ],
     hashServiceDeclsAsLegacy,
   )
+  const key = authorsNames(content)
   let h = 0x811c9dc5
   for (let i = 0; i < key.length; i++) {
     h ^= key.charCodeAt(i)

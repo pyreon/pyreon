@@ -17,7 +17,7 @@
  * nested pattern, a computed key, a default that reads another destructured name, or a destructured name re-declared in
  * a nested function or block. Plain-Mode files never reach this pass with a destructure left (the Plain pre-pass rewrites
  * them the same way, for the same reason). The plain `{ a, b }` parameter with no rename and no default is already
- * lowered by the parser and is left untouched.
+ * lowered by the parser and is left untouched, unless a name in it is an export of the framework too (`own-names.ts`).
  */
 
 import { collectAllIdentifierNames, collectNestedBindings, lineEnd, walkRefs } from './inline-hooks'
@@ -41,15 +41,16 @@ interface Entry {
 
 const COMPONENT_NAME = /^[A-Z]/
 
-/** Rewrite props destructuring in every component of the file; `null` when there is nothing to rewrite. */
-export function rewritePropsDestructuring(source: string, filename: string): PropsDestructureResult | null {
+/** Rewrite props destructuring in every component of the file; `null` when there is nothing to rewrite. `known` are the functions of the framework that the compiler looks for by name. */
+export function rewritePropsDestructuring(source: string, filename: string, known: ReadonlySet<string> = new Set()): PropsDestructureResult | null {
   // Cheap gate: no destructuring pattern anywhere means nothing to do.
   if (!/[({,]\s*\{/.test(source) && !/(const|let)\s*\{/.test(source)) return null
   const parsed = parseModule(filename, source)
   if (parsed.errors.length > 0) return null
   const edits: Edit[] = []
   const warnings: string[] = []
-  for (const { name, fn } of components(parsed.program as Node)) rewriteComponent(name, fn, source, edits, warnings)
+  const exports = new Set([...known, ...exportsRead(parsed.program as Node)])
+  for (const { name, fn } of components(parsed.program as Node)) rewriteComponent(name, fn, { text: source, exports }, edits, warnings)
   if (edits.length === 0 && warnings.length === 0) return null
   return { code: edits.length > 0 ? applyEdits(source, edits) : source, warnings }
 }
@@ -80,7 +81,34 @@ function components(program: Node): { name: string; fn: Node }[] {
   return out
 }
 
-function rewriteComponent(name: string, fn: Node, source: string, edits: Edit[], warnings: string[]): void {
+/** What the file takes from other modules, by the names that those give it (`toast` in `{ toast as notify }`, and in `T.toast` of a namespace import). */
+function exportsRead(program: Node): Set<string> {
+  const names = new Set<string>()
+  const namespaces = new Set<string>()
+  for (const { type, specifiers } of program.body as Node[]) {
+    if (type !== 'ImportDeclaration') continue
+    for (const { imported, local } of specifiers) {
+      if (imported === undefined) namespaces.add(local.name)
+      else names.add(imported.name ?? imported.value)
+    }
+  }
+  const visit = (node: Node): void => {
+    if (node === null || typeof node !== 'object') return
+    if (node.type === 'MemberExpression' && namespaces.has(node.object.name)) names.add(node.property.name)
+    for (const key of Object.keys(node)) visit(node[key])
+  }
+  if (namespaces.size > 0) visit(program.body)
+
+  return names
+}
+
+interface ReadFile {
+  readonly text: string
+  /** The names that mean an export of the framework, or may. */
+  readonly exports: ReadonlySet<string>
+}
+
+function rewriteComponent(name: string, fn: Node, { text: source, exports }: ReadFile, edits: Edit[], warnings: string[]): void {
   const param = (fn.params as Node[] | undefined)?.[0]
   if (!param) return
   const statements: Node[] = fn.body?.type === 'BlockStatement' ? (fn.body.body as Node[]) : []
@@ -97,7 +125,7 @@ function rewriteComponent(name: string, fn: Node, source: string, edits: Edit[],
       return
     }
     // The plain `{ a, b }` shape is lowered by the parser directly.
-    if (entries.every((e) => e.key === e.local && e.defaultText === undefined)) return
+    if (entries.every((e) => e.key === e.local && e.defaultText === undefined && !exports.has(e.local))) return
     const annotation = param.typeAnnotation
     if (!annotation) {
       warnings.push(refusal(name, 'its destructured props parameter has no type annotation'))

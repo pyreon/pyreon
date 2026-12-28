@@ -301,7 +301,7 @@ export class ParsedNames {
   /** Write `name` wherever the file has the name of `declaration`. The bindings keep what the author wrote. */
   rename(declaration: Declaration, name: string): void {
     const { table } = this.file
-    this.give(name, () => this.bindingAt({ names: this, name: declaration.as, offset: declaration.id.start, declaration }))
+    if (declaration.kind !== 'local') this.give(name, () => this.bindingAt({ names: this, name: declaration.as, offset: declaration.id.start, declaration }))
     for (const id of table.declarations.get(declaration) ?? []) {
       this.parsedNames.set(id, declaration.as)
       this.write(id, name)

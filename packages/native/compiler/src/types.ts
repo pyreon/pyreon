@@ -1154,6 +1154,8 @@ export interface ParseResult {
    * here). A store or other shared module item a sibling declares arrives in `moduleItems`, marked `external`.
    */
   crossFile?: CrossFileFacts | undefined
+  /** The author's names that the parse has as `ownName` (own-names.ts): each is an export of the framework too. */
+  ownNames?: ReadonlySet<string> | undefined
   /** Constructs that cannot lower, raised per target only where the emit reaches them (see {@link Refusal}). */
   refusals?: Refusal[] | undefined
   /** Diagnostic messages produced during IR construction. */

@@ -16,7 +16,12 @@ type Node = any
 type Space = 'value' | 'type'
 
 /** Where a name is declared. `as` is the name in the file that was read: a later step can rename `id`. */
-export type Declaration = { readonly id: Node; readonly as: string } & (
+export type Declaration = {
+  readonly id: Node
+  readonly as: string
+  /** Only a type, or a member of an enum, which the rest of the file reads by its key. */
+  readonly only?: 'type' | 'key' | undefined
+} & (
   /** By an import: `name` is the exported name, `default`, or `*` for the whole module. */
   | { readonly kind: 'import'; readonly module: string; readonly name: string }
   /** At the top level of the file. `by` is what declares it: a function, a class, a type, or one declarator of a `const`. */
@@ -141,12 +146,13 @@ class TableBuilder {
 
   private declare(id: Node, scope: Scope, spaces: readonly Space[], by: Node, isConst = false): void {
     if (id?.type !== 'Identifier') return
+    const only = by.type === 'TSEnumMember' ? 'key' : spaces.includes('value') ? undefined : 'type'
     for (const space of spaces) {
       const names = scope[space]
       const first = names.get(id.name)
       // A function beside a namespace of its name, or an overload: the first declaration stands for all.
       if (first !== undefined) this.declarations.get(first)?.push(id)
-      else this.add(names, id, scope === this.root ? { kind: 'top', id, as: id.name, by, isConst } : { kind: 'local', id, as: id.name })
+      else this.add(names, id, scope === this.root ? { kind: 'top', id, as: id.name, only, by, isConst } : { kind: 'local', id, as: id.name, only })
     }
   }
 

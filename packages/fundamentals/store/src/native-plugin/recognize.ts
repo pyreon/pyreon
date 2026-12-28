@@ -1,4 +1,4 @@
-import type { DeclIR, ExprIR, ModuleParseContext, StatementIR, TypeIR } from '@pyreon/native-compiler/plugin-api'
+import { authorsNames, restoreAuthorsNames, type DeclIR, type ExprIR, type ModuleParseContext, type StatementIR, type TypeIR } from '@pyreon/native-compiler/plugin-api'
 import type { StoreComputed, StoreIR } from './types'
 
 // biome-ignore lint/suspicious/noExplicitAny: ESTree nodes are read structurally.
@@ -221,17 +221,18 @@ export function recognizeStore(
   ])
   for (const prop of (unwrapped.properties as AnyNode[]) ?? []) {
     if (prop?.type !== 'Property' && prop?.type !== 'ObjectProperty') continue
-    if (prop.shorthand !== true) {
+    const { key, value } = prop
+    // A shorthand property whose value is an own name (own-names.ts) has a key of its own.
+    const isShorthand = prop.shorthand === true || (value?.type === 'Identifier' && value.name !== key?.name && authorsNames(value.name as string) === key?.name)
+    if (!isShorthand) {
       ctx.report(
         `defineStore \`${hookName}\`: only shorthand keys are supported in the returned object (\`return { x, y }\`, not \`return { x: x }\`).`,
       )
       return null
     }
-    if (prop.key?.type !== 'Identifier') continue
-    const k = prop.key.name as string
-    if (!declaredNames.has(k)) {
+    if (!declaredNames.has(value.name as string)) {
       ctx.report(
-        `defineStore \`${hookName}\`: returned key \`${k}\` doesn't match any setup-body decl.`,
+        `defineStore \`${hookName}\`: returned key \`${key.name}\` doesn't match any setup-body decl.`,
       )
       return null
     }
@@ -240,9 +241,12 @@ export function recognizeStore(
   // — a method may write a non-returned signal, and a computed may read
   // one; filtering to the exported subset (the v1 behavior) silently
   // broke those bodies.
-  const result: StoreIR = { hookName, storeId, fields: signalDecls }
-  if (computedDecls.length > 0) result.computeds = computedDecls
-  if (methodDecls.length > 0) result.methods = methodDecls
+  const declared = { fields: signalDecls, computeds: computedDecls, methods: methodDecls }
+  // The rest of the app reads them by their keys.
+  restoreAuthorsNames(declared, declaredNames)
+  const result: StoreIR = { hookName, storeId, fields: declared.fields }
+  if (computedDecls.length > 0) result.computeds = declared.computeds
+  if (methodDecls.length > 0) result.methods = declared.methods
   if (leftOut.length > 0) {
     result.leftOut = leftOut
     ctx.report(leftOutWarning(hookName, leftOut))

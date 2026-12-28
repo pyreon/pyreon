@@ -86,6 +86,7 @@ import {
 } from './infer-type'
 import { canonicalizeNames } from './canonical-names'
 import { importedBindings, importedItems } from './module-index'
+import { authorsNames, itemsInOwnNames, messagesInOwnNames } from './own-names'
 import { recordDecodeEvidence, refineDecodeTypes } from './decode-evidence'
 import { warnFunctionsInJson } from './function-in-json'
 import { declarationsAround, declarationsOf, freeNames, isFunctionNode, referencesOf, walkFree, type Reference } from './request-scope'
@@ -161,6 +162,10 @@ interface ParseCtx {
   scopeShadows?: Set<string>
   /** What each name of the file stands for (`binding.ts`). */
   names: ParsedNames
+  /** The module items the file imports from its siblings, under the names it has for them. */
+  importedItems: readonly ExtModuleItem[]
+  /** The author's names that the program has as own ones (own-names.ts). */
+  ownNames: ReadonlySet<string>
   /** The file's program, and where each name a request lookup asked about is bound in it (`request-scope.ts`). */
   programAst?: AnyNode
   requestReferences?: Map<string, Reference[]>
@@ -396,7 +401,7 @@ function parsePyreonWithPlain(source: string, filename: string, readModule: Modu
 export function prepareForInlining(source: string, filename: string): string {
   const plained = plainStage(source, filename)?.code ?? source
   const forms = normalizeComponentForms(plained, filename)
-  const destructured = rewritePropsDestructuring(forms?.code ?? plained, filename)
+  const destructured = rewritePropsDestructuring(forms?.code ?? plained, filename, knownFunctions())
 
   return destructured?.code ?? forms?.code ?? plained
 }
@@ -411,12 +416,12 @@ function parseWithInlinedHooks(source: string, filename: string, readModule: Mod
   // then hook inlining. Each is a property of how a component is WRITTEN, so each normalises the source into the one
   // form the parser lowers.
   const forms = normalizeComponentForms(source, filename)
-  const destructured = rewritePropsDestructuring(forms?.code ?? source, filename)
+  const destructured = rewritePropsDestructuring(forms?.code ?? source, filename, knownFunctions())
   const code = destructured?.code ?? forms?.code ?? source
   const inlined = inlineCustomHooks(code, filename, inlineOptionsOf(readModule))
   const result = parsePyreonClassic(inlined?.code ?? code, filename, new Set(inlined?.externalTypes ?? []), readModule)
   const prepended = [...(forms?.warnings ?? []), ...(destructured?.warnings ?? []), ...(inlined?.warnings ?? [])]
-  if (prepended.length > 0) result.warnings.unshift(...prepended)
+  if (prepended.length > 0) result.warnings.unshift(...messagesInOwnNames(prepended, result.ownNames))
 
   return result
 }
@@ -434,7 +439,7 @@ function parsePyreonPlainStage(source: string, filename: string, readModule: Mod
     (w) => `${w.message} (${filename}:${w.line}:${w.column})`,
   )
   const result = parseWithInlinedHooks(plained.code, filename, readModule)
-  if (plainWarnings.length > 0) result.warnings.unshift(...plainWarnings)
+  if (plainWarnings.length > 0) result.warnings.unshift(...messagesInOwnNames(plainWarnings, result.ownNames))
 
   return result
 }
@@ -504,6 +509,8 @@ function parsePyreonClassic(
     // The scopes are the author's: read them before any step below renames or replaces a node.
     names: new ParsedNames(ast.program, source, filename, resolution && { ...resolution, prepare: prepareForInlining }),
     programAst: ast.program as unknown as AnyNode,
+    importedItems: importedItems(),
+    ownNames: new Set(),
     importedElsewhere: reader.importedElsewhere ?? new Set(),
     collectDecodeEvidence: reader.collectDecodeEvidence,
     warnings: [],
@@ -548,7 +555,7 @@ function parsePyreonClassic(
   ctx.arrayBindings = collectArrayBindings(ast.program as AnyNode)
   // Before any recognizer reads a name: an export of the framework has its own one, and a function of the app has another.
   const canonical = canonicalizeNames(ast.program, ctx.names, {
-    names: new Set([...CORE_FUNCTIONS, ...nativeLoweredHooks()]),
+    names: knownFunctions(),
     isFrom: (name, module) =>
       name === 'signal' || name === 'computed'
         ? hookClaimsSource(name, module)
@@ -559,6 +566,8 @@ function parsePyreonClassic(
   })
   ctx.warnings.push(...canonical.warnings)
   noteWrittenNames(source, canonical.written)
+  ctx.ownNames = canonical.ownNames
+  ctx.importedItems = itemsInOwnNames(ctx.importedItems, ctx.ownNames)
   for (const node of ast.program.body as AnyNode[]) {
     if (node.type === 'ImportDeclaration') {
       for (const spec of (node.specifiers as AnyNode[] | undefined) ?? []) {
@@ -972,6 +981,7 @@ function parsePyreonClassic(
     helperFns: ctx.helperFns,
     refusals: ctx.refusals,
     warnings: ctx.warnings,
+    ...(ctx.ownNames.size > 0 ? { ownNames: ctx.ownNames } : {}),
     ...(guardReads !== undefined ? { guardReads } : {}),
   }
   // What this file's plugin scans recorded, for a file that imports from it (`ModuleScan.importedBindings`).
@@ -1261,6 +1271,9 @@ function warnDynamicKey(prop: AnyNode, where: string, ctx: ParseCtx): void {
 
 /** The functions of @pyreon/reactivity that the parser and the emitters know themselves. */
 const CORE_FUNCTIONS: ReadonlySet<string> = new Set(['signal', 'computed', 'effect', 'batch', 'untrack'])
+
+/** The functions of the framework that the compiler and the loaded plugins look for by name. */
+const knownFunctions = (): ReadonlySet<string> => new Set([...CORE_FUNCTIONS, ...nativeLoweredHooks()])
 
 /**
  * Loaded plugins declare the supported hook set. Calls outside that set receive
@@ -3765,7 +3778,7 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
   // silently: it used to emit as a View around its raw body (`useQuery(` verbatim), which at least failed to build.
   if (/^use[A-Z0-9]/.test(name) && !returnContainsJsx(returnExpr) && ctx.viewFns?.has(name) !== true) {
     ctx.componentDeclRequests.clear()
-    if (ctx.importedElsewhere?.has(name) !== true) {
+    if (ctx.importedElsewhere?.has(authorsNames(name)) !== true) {
       ctx.warnings.push(
         `${name}() is a hook that is not inlined into any component of ${ctx.filename ?? 'input.tsx'}, so it is not ` +
           `lowered: native code has no standalone hook — it inlines one only where a component calls it as a whole ` +
@@ -3950,7 +3963,7 @@ const callbackStatements = (cb: AnyNode, ctx: ParseCtx): StatementIR[] =>
   cb.body?.type === 'BlockStatement' ? parseStatementBlock(cb.body, ctx) : [{ kind: 'return', expr: parseExpr(cb.body, ctx) }]
 
 function cleanupScope(decls: readonly DeclIR[], props: import('./types').PropIR[], propsParamName: string | undefined, ctx: ParseCtx, receiver?: string): CleanupScope {
-  const items = [...importedItems(), ...ctx.moduleItems]
+  const items = [...ctx.importedItems, ...ctx.moduleItems]
   let inference: InferenceCtx | undefined
 
   return {
@@ -4966,7 +4979,7 @@ function runModuleScanners(program: AnyNode, source: string, ctx: ParseCtx): voi
     report: (message) => {
       ctx.warnings.push(message)
     },
-    importedItems: importedItems(),
+    importedItems: ctx.importedItems,
     get importedBindings() {
       return (bindings ??= importedBindings(program, ctx.filename, ctx.resolution))
     },

@@ -10,6 +10,8 @@ import { createRegistries, withRegistries, type CompilerRegistries } from './act
 import { kotlinBackend, swiftBackend } from './backends'
 import { BUILT_IN_PLUGINS } from './built-in-plugins'
 import { isUntypeableLiteralWarning, moduleTag, untypeableLiteralSurvives, withSynthStructSuffix } from './expr-utils'
+import { scanStateOf } from './module-scan'
+import { authorsNames, inOwnNames, ownName, restoreAuthorsNames } from './own-names'
 import { parsePyreon, prepareForInlining } from './parse'
 import { importPassedOnNamesDirectly } from './passed-on-imports'
 import { importedRefusals, raiseReachedRefusals, type ModuleRefusals } from './refusals'
@@ -43,6 +45,7 @@ import { layoutNames } from './route-ir-helpers'
 import type { EffectFile } from './effect-names'
 import { moduleStateClassName, moduleStateDecls } from './module-state'
 import type { TargetLanguage, TransformResult, CrossFileFacts, ExprIR, ComponentIR, ShapeScope, TypeIR } from './types'
+import { mentions } from './expr-walk'
 import { cloneIr, errorLocation } from './source-location'
 import { inWrittenNames, withSourceTrace, writtenAs } from './source-trace'
 import { parseModule } from './module-language'
@@ -170,11 +173,19 @@ function siblingResolution(
       rewrite: (source, path) => swiftNames(source, target, path, runtimeSource, index).source,
       written: renamesReserved(target, runtimeSource) ? swiftWritten : (name) => name,
     },
-    parse: (source, path) => withImportedItems([], () => parsePyreon(source, path, { resolution })),
+    parse: (source, path) => inAuthorsNames(withImportedItems([], () => parsePyreon(source, path, { resolution }))),
     isSharedItem: (item) => registries.items.emitter(item.plugin, item.type)?.shared === true,
   }
 
   return resolution
+}
+
+/** The parse of a file that another one reads: what it declares has the author's names (own-names.ts). */
+function inAuthorsNames(module: CompilerModule): CompilerModule {
+  if (module.ownNames === undefined) return module
+  restoreAuthorsNames(scanStateOf(module))
+
+  return restoreAuthorsNames(module)
 }
 
 /**
@@ -188,9 +199,10 @@ function parseWithSiblings(
   target: string,
   guardRoots: readonly GuardRead[],
 ): { module: CompilerModule; imported: ImportedDeclarations } {
-  const imported = importedDeclarationsAfterInlining(source, filename, resolution)
+  const siblings = importedDeclarationsAfterInlining(source, filename, resolution)
   const importedElsewhere = /\buse[A-Z0-9]/.test(source) ? importedByBuild(filename, resolution) : undefined
-  const module = withImportedItems(imported.moduleItems, () => parsePyreon(source, filename, { resolution, importedElsewhere, collectDecodeEvidence: true, guardRoots }))
+  const module = withImportedItems(siblings.moduleItems, () => parsePyreon(source, filename, { resolution, importedElsewhere, collectDecodeEvidence: true, guardRoots }))
+  const imported = inOwnNames(siblings, module.ownNames)
   recordUnreachableImports(module, imported)
   const carried = importedRefusals(imported.bindings, (path) => siblingRefusals(path, resolution), target)
   if (carried.length > 0) (module.refusals ??= []).push(...carried)
@@ -201,7 +213,7 @@ function parseWithSiblings(
   module.structs.push(...imported.structs.filter((st) => !ownTypes.has(st.name)))
   module.enums.push(...imported.enums.filter((e) => !ownTypes.has(e.name)))
   module.crossFile = {
-    exported: [...moduleVisibleNames(source, filename, resolution, new Set(module.moduleDecls.map((md) => md.name)))],
+    exported: [...moduleVisibleNames(source, filename, resolution, new Set(module.moduleDecls.map((md) => authorsNames(md.name))))].map((name) => (module.ownNames?.has(name) ? ownName(name) : name)),
     components: imported.components,
     moduleDecls: imported.moduleDecls,
     helperFns: imported.helperFns,
@@ -559,15 +571,18 @@ const inNamesOfFile = new WeakSet<Error>()
 
 const hasNamesOfFile = (error: Error): boolean => inNamesOfFile.has(error) || (error.cause instanceof Error && hasNamesOfFile(error.cause))
 
+/** `message` as the author reads it: each name is the one in the file. */
+const inNamesOfFileRead = (message: string): string => authorsNames(inWrittenNames(message))
+
 /** Run one compile. Its warnings, and a `[Pyreon]` error it throws, have the names of its file; an error from another file that it checked keeps that one's. */
 function inNamesOfAuthor(compile: () => TransformResult): TransformResult {
   try {
     const result = compile()
 
-    return { ...result, warnings: result.warnings.map(inWrittenNames) }
+    return { ...result, warnings: result.warnings.map(inNamesOfFileRead) }
   } catch (error) {
     if (error instanceof Error && error.message.startsWith('[Pyreon] ') && !hasNamesOfFile(error)) {
-      error.message = inWrittenNames(error.message)
+      error.message = inNamesOfFileRead(error.message)
       inNamesOfFile.add(error)
     }
     throw error
@@ -610,6 +625,17 @@ function distinctUntypeableLiterals(warnings: readonly string[]): string[] {
 
     return true
   })
+}
+
+/**
+ * The functions imported from packages that the output can still have. A prop reads as its bare name there
+ * (`props.toast(…)` is `toast(…)`), so an import of that name counts only where the parsed file reads it.
+ */
+function importsLeft(module: CompilerModule): CompilerModule['aliasImports'] {
+  const props = new Set(module.components.flatMap((c) => c.props.map((p) => p.name)))
+  const isRead = (name: string): boolean => mentions([module.components, module.helperFns, module.moduleDecls, module.moduleItems], name)
+
+  return new Map([...module.aliasImports].filter(([name]) => !props.has(name) || isRead(name)))
 }
 
 /** `warnings` without an untypeable-literal warning whose tuple is not in `code` (`untypeableLiteralSurvives`). */
@@ -883,10 +909,10 @@ export function createCompiler<Target extends string = never>(
     const known = survivingWarnings([...module.warnings, ...own, ...emitted.warnings], emitted.code, resolvedOptions.target)
 
     return withSwiftRenames(swift, {
-      code: emitted.code,
+      code: authorsNames(emitted.code),
       warnings: distinctUntypeableLiterals([
         ...known,
-        ...verbatimPyreonCallWarnings(module.aliasImports, swift.source, emitted.code, known, writtenAs),
+        ...verbatimPyreonCallWarnings(importsLeft(module), swift.source, emitted.code, known, writtenAs),
         ...verbatimPyreonTypeWarnings(module.typeImports, emitted.code, registries.runtimeTypes, known),
         ...platformLeftovers(swift.source, emitted.code, resolvedOptions.target, known).map((left) => left.warning),
       ]),
