@@ -13,7 +13,8 @@ import { announceRouteChange } from './announcer'
 import { createLoaderDataCell, LoaderDataContext, type LoaderDataCell } from './loader'
 import { hasLoader } from './loader-data-store'
 import { _setDefaultChromeLayout, sameParams } from './match'
-import { isLazy, RouterContext, RouterTabContext, setActiveRouter } from './router'
+import { isLazy, RouterContext, setActiveRouter } from './router'
+import { ViewScopeContext, viewScopeOf } from './tab-context'
 import type { LazyComponent, ResolvedRoute, RouteRecord, Router, RouterInstance } from './types'
 
 // ─── RouterProvider ───────────────────────────────────────────────────────────
@@ -229,24 +230,17 @@ const RouterView: ComponentFn<RouterViewProps> = (props) => {
 
   // Inside a tab of a tab-bar router (`createRouter({ tabs: routerTabs([...]) })`), this view
   // shows ITS tab's top entry — not the URL's — so a hidden tab keeps its own
-  // page mounted. Depth comes from the tab scope (each tab starts at 0) rather
-  // than the shared counter, which numbers sibling views in mount order and so
-  // cannot describe N parallel stacks.
-  const tabScope = useContext(RouterTabContext)
-  const tab = tabScope !== null && router.activeTab() !== undefined ? tabScope.tab : null
-  let depth: number
-  if (tab !== null) {
-    depth = tabScope!.depth
-    provide(RouterTabContext, { tab, depth: depth + 1 })
-  } else {
-    // Claim this view's depth at setup time (depth-first component init order)
-    depth = router._viewDepth
-    router._viewDepth++
-
-    onUnmount(() => {
-      router._viewDepth--
-    })
-  }
+  // page mounted. Its depth comes from the scope (a tab's first view continues
+  // where the views around the tab bar end) rather than the shared counter,
+  // which numbers views in mount order and so cannot describe N parallel stacks.
+  const scope = viewScopeOf(router)
+  const tab = scope && scope.tab
+  const depth = tab === null ? router._viewDepth++ : scope!.depth
+  onUnmount(() => {
+    if (tab === null) router._viewDepth--
+  })
+  // For the views and hooks inside: this one shows the record at `depth`.
+  provide(ViewScopeContext, { router, tab, depth: depth + 1 })
   const routeOf = (): ResolvedRoute =>
     tab !== null ? router._tabRoute(tab) : router.currentRoute()
 

@@ -1,10 +1,25 @@
-import { createContext } from '@pyreon/core'
+import { createContext, useContext } from '@pyreon/core'
+import type { Router } from './types'
 
 /**
- * Which tab of a tab-bar router (`createRouter({ tabs: routerTabs([...]) })`)
- * a subtree belongs to, and the `RouterView` nesting depth reached inside it.
- * Provided by `router.withTab()` and re-provided by each tab-scoped
- * `RouterView` (depth + 1). A tab's views and hooks read THAT tab's stack, so
- * a hidden tab keeps rendering its own page while another tab is active.
+ * Where in the views of `router` a subtree is: `depth` is the matched record
+ * that its next `RouterView` shows, so the page around it is the record before
+ * that. `tab`: the tab of a tab-bar router (`createRouter({ tabs:
+ * routerTabs([...]) })`) it belongs to; its views and hooks read THAT tab's
+ * stack, so a hidden tab keeps rendering its own page while another one is
+ * active. Provided by each `RouterView` and by `router.withTab()`.
  */
-export const RouterTabContext = createContext<{ tab: string; depth: number } | null>(null)
+export interface ViewScope {
+  router: Router
+  tab: string | null
+  depth: number
+}
+
+export const ViewScopeContext = createContext<ViewScope | null>(null)
+
+/** The scope of the component that calls it. Not the one around another router's provider. */
+export function viewScopeOf(router: Router): ViewScope | null {
+  const scope = useContext(ViewScopeContext)
+
+  return scope?.router === router ? scope : null
+}

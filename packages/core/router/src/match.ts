@@ -1610,9 +1610,10 @@ export function sameMatchedRoute(a: ResolvedRoute, b: ResolvedRoute): boolean {
   return sameParams(a.params, b.params)
 }
 
-/** The path params that `record` names itself, in its path or an alias (`''` for a plain segment). */
-const ownParams = (record: RouteRecord): string[] =>
-  [record.path, ...[record.alias ?? []].flat()].flatMap((path) => path.split('/').map((segment) => compileSegment(segment).paramName))
+/** `record`, in its path or an alias, names a path param that differs between `a` and `b`. */
+const ownParamDiffers = (record: RouteRecord, a: ResolvedRoute, b: ResolvedRoute): boolean =>
+  // A plain segment has the name '', which no route has a param for.
+  [record.path, record.alias].flat().join('/').split('/').some((segment) => a.params[compileSegment(segment).paramName] !== b.params[compileSegment(segment).paramName])
 
 /**
  * The records that a navigation from `from` to `to` leaves, parent first: the
@@ -1621,9 +1622,7 @@ const ownParams = (record: RouteRecord): string[] =>
  * left, and a new query or hash leaves nothing.
  */
 export function leftRecords(from: ResolvedRoute, to: ResolvedRoute): RouteRecord[] {
-  const first = from.matched.findIndex(
-    (record, i) => record !== to.matched[i] || ownParams(record).some((name) => from.params[name] !== to.params[name]),
-  )
+  const first = from.matched.findIndex((record, i) => record !== to.matched[i] || ownParamDiffers(record, from, to))
 
   return first < 0 ? [] : from.matched.slice(first)
 }

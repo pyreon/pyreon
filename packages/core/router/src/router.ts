@@ -22,7 +22,7 @@ import type { ServerData, ServerDataHost } from './server-data'
 import { isNotFoundError } from './not-found'
 import { classifyRedirectTarget, getRedirectInfo, redirect as throwRedirect } from './redirect'
 import { ScrollManager } from './scroll'
-import { RouterTabContext } from './tab-context'
+import { viewScopeOf } from './tab-context'
 import type { TabController, TabPlan } from './tabs'
 import { classifyHref } from './typed-routes'
 import {
@@ -318,14 +318,8 @@ const _countSink = globalThis as { __pyreon_count__?: (name: string, n?: number)
 
 export const RouterContext = createContext<RouterInstance | null>(null)
 
-export { RouterTabContext }
-
 /** The tab a hook call sits inside, when its router has tabs. */
-function tabScopeOf(router: Router): string | null {
-  const scope = useContext(RouterTabContext)
-  if (scope === null || router.activeTab() === undefined) return null
-  return scope.tab
-}
+const tabScopeOf = (router: Router): string | null => viewScopeOf(router)?.tab ?? null
 
 // Module-level fallback — a CLIENT-only convenience (one process, one user). It is
 // never written on a server and never read there (see `resolveRouter`).
@@ -521,13 +515,12 @@ export function onBeforeRouteLeave(guard: NavigationGuard): () => void {
     throw new Error(
       '[Pyreon] No router installed. Wrap your app in <RouterProvider router={router}>.',
     )
-  // Register as a global guard that only fires when leaving the current route
-  const currentMatched = router.currentRoute().matched
+  // The record that this component belongs to; outside every `RouterView`, whichever is left.
+  const scope = viewScopeOf(router)
+  const own = scope && (scope.tab === null ? router.currentRoute() : router._tabRoute(scope.tab)).matched[scope.depth - 1]
   const wrappedGuard: NavigationGuard = async (to, from) => {
-    // Only when a page is left, and it is one that this component is on.
-    const isLeaving = leftRecords(from, to).length > 0 && from.matched.some((r) => currentMatched.includes(r))
-    if (!isLeaving) return undefined
-    return leaveAnswer(await guard(to, from), guard, 'onBeforeRouteLeave', from)
+    const left = leftRecords(from, to)
+    if (own ? left.includes(own) : left.length > 0) return leaveAnswer(await guard(to, from), guard, 'onBeforeRouteLeave', from)
   }
   if (process.env.NODE_ENV !== 'production') nameAfter(wrappedGuard, guard, 'onBeforeRouteLeave')
   const remove = router.beforeEach(wrappedGuard)
