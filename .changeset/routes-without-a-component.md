@@ -1,5 +1,6 @@
 ---
 '@pyreon/router': minor
+'@pyreon/compiler': patch
 ---
 
 A route with `children` and no `component` is a group: the child stands in its place, with no extra element. The guards, the loader, `meta` and the `errorComponent` of the group count for every child, as on iOS and Android.
