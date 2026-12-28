@@ -798,19 +798,20 @@ export function useTransition(): () => boolean {
 }
 
 /**
- * Read data accumulated by route middleware.
+ * Read data accumulated by route middleware. It stays where it was made: after
+ * the first page of a server-rendered app it holds what the browser's own run
+ * wrote. What the page shows comes from a `loader`.
  *
  * @example
  * ```ts
  * // In middleware:
- * const authMiddleware: RouteMiddleware = async (ctx) => {
- *   ctx.data.user = await getUser(ctx.to)
- *   if (!ctx.data.user) return '/login'
+ * const region: RouteMiddleware = (ctx) => {
+ *   ctx.data.region = regionOf(ctx.to.path)
  * }
  *
  * // In component:
  * const data = useMiddlewareData()
- * const user = () => data().user as User
+ * const region = () => data().region as string
  * ```
  */
 export function useMiddlewareData(): () => Record<string, unknown> {

@@ -365,13 +365,15 @@ export interface RouteMiddlewareContext {
   to: ResolvedRoute
   /** The route being navigated from. */
   from: ResolvedRoute
-  /** Shared data — middleware can accumulate state here for downstream middleware/components. */
+  /** Values for the next middleware and for `useMiddlewareData()`. The router never sends them to the browser. */
   data: Record<string, unknown>
 }
 
 /**
  * Route middleware function. Called before the `beforeEnter` of its route,
- * after the global guards and the steps of the parent routes.
+ * after the global guards and the steps of the parent routes. For the first page
+ * of a server-rendered app it runs on the server and again in the browser, so a
+ * second run must change nothing.
  * - Return nothing/undefined to continue
  * - Return `false` to cancel navigation
  * - Return a string to redirect

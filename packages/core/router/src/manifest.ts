@@ -352,15 +352,19 @@ const isExactAdmin = useIsActive("/admin", { exact: true })  // exact only
       kind: 'hook',
       signature: 'useMiddlewareData(): () => Record<string, unknown>',
       summary:
-        'Returns a reactive accessor for data set by `RouteMiddleware` in the middleware chain. Middleware functions receive `ctx` with a mutable `ctx.data` object — properties set there are read by calling the returned accessor inside a reactive scope. The data is per-navigation: it resets to `{}` when a navigation whose chain has no middleware commits. (Stored on the router at commit time — the in-flight route object never becomes `currentRoute()`, which is why the pre-fix accessor always returned `{}`.)',
+        'Returns a reactive accessor for data set by `RouteMiddleware` in the middleware chain. Middleware functions receive `ctx` with a mutable `ctx.data` object — properties set there are read by calling the returned accessor inside a reactive scope. The data is per-navigation: it resets to `{}` when a navigation whose chain has no middleware commits. For the first page of a server-rendered app the middleware runs on the server and again in the browser, and the router never sends `ctx.data`: after hydration this holds what the browser\'s own run wrote, so a value that only the server can read is missing. Return what the page shows from a loader: its data comes with the page.',
       example: `// Middleware:
-const authMiddleware: RouteMiddleware = async (ctx) => {
-  ctx.data.user = await getUser(ctx.to)
+const region: RouteMiddleware = (ctx) => {
+  ctx.data.region = regionOf(ctx.to.path)
 }
 
 // Component:
 const data = useMiddlewareData()
-// data().user is available`,
+// data().region is available`,
+      mistakes: [
+        "Reading a value that only the server's run of the middleware wrote — it is there in the server's HTML and missing after hydration. Return it from a `loader`",
+        'Adding to a value in middleware or a guard (`count++`, `list.push()`) — for the first page of a server-rendered app they run twice. Set the value, or do it in an action or an API route',
+      ],
       seeAlso: ['createRouter', 'useLoaderData'],
     },
     {
