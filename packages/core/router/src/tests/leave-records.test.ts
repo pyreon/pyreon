@@ -1,12 +1,17 @@
 /** Which records a navigation leaves (#5372): their `beforeLeave` runs, parent first, and no other one. */
 import { afterEach, describe, expect, test, vi } from 'vitest'
-import { h, onUnmount } from '@pyreon/core'
+import { h, onUnmount, Show } from '@pyreon/core'
+import { signal } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
 import { RouterProvider, RouterView } from '../components'
 import { guardNotFoundPages } from '../guard-not-found'
+import { lazy } from '../lazy'
+import { _beforeHydration } from '../life'
+import { useLoaderData } from '../loader'
 import { notFound } from '../not-found'
+import { redirect } from '../redirect'
 import { createRouter, onBeforeRouteLeave } from '../router'
-import type { RouteRecord, RouterInstance } from '../types'
+import type { AnyLoaderContext, ResolvedRoute, RouteRecord, RouterInstance } from '../types'
 
 const Page = () => null
 
@@ -109,62 +114,136 @@ describe('onBeforeRouteLeave', () => {
   })
 })
 
-/** The view and the guards go by one rule: nothing that is typed into a page goes without a question. */
+/** Who is on the screen and goes away is asked, once in a navigation: nothing that is typed into a page goes without a question. */
 describe('who is asked, and whose view goes', () => {
-  /** An app whose records write down who was asked, in `beforeLeave` and in the component, and whose view is gone. */
-  function open(url: string) {
-    const log = { asked: [] as string[], hooks: [] as string[], gone: [] as string[], refuses: '' }
-    const App = (name: string) => () => {
-      onBeforeRouteLeave(() => {
-        log.hooks.push(name)
+  type Answer = () => unknown
 
-        return log.refuses !== name
+  afterEach(() => vi.restoreAllMocks())
+
+  /**
+   * An app that writes down who is asked, in `beforeLeave` and in the component, and whose view is gone. Its global guard, its
+   * loaders and its leave guards answer what a test wants. `isFlat`: the parts of the app stand beside its home page, and not
+   * inside a layout. So the not-found page has no layout, and a global guard can show it. `isGuarded: false`: no global guard.
+   */
+  function open(url: string, { isFlat = false, isGuarded = true, guard }: { isFlat?: boolean; isGuarded?: boolean; guard?: (to: ResolvedRoute) => unknown } = {}) {
+    const log = {
+      /** The records whose `beforeLeave` was asked, and those in whose component `onBeforeRouteLeave` was. */
+      asked: [] as string[],
+      hooks: [] as string[],
+      /** Each question, with the address it is about. */
+      questions: [] as string[],
+      gone: [] as string[],
+      errors: [] as unknown[],
+      /** The address of the last navigation, which can be a redirect. */
+      last: '',
+      guard,
+      /** What a component's guard, a `beforeLeave`, a route's own guard and a loader answer, by the name of the record. */
+      says: {} as Record<string, Answer | undefined>,
+      leaves: {} as Record<string, Answer | undefined>,
+      enters: {} as Record<string, Answer | undefined>,
+      loads: {} as Record<string, Answer | undefined>,
+      /** What every loader does first. */
+      load: undefined as ((path: string) => unknown) | undefined,
+    }
+    const App = (name: string) => () => {
+      onBeforeRouteLeave((to) => {
+        log.hooks.push(name)
+        log.questions.push(`component of ${name} → ${to.path}`)
+
+        return log.says[name]?.() as undefined
       })
       onUnmount(() => void log.gone.push(name))
 
       return h('div', null, name, h(RouterView, {}))
     }
     const record = (name: string, path: string, more: Partial<RouteRecord> = {}): RouteRecord =>
-      ({ path, component: App(name), beforeLeave: () => void log.asked.push(name), ...more }) as RouteRecord
+      ({
+        path,
+        component: App(name),
+        beforeLeave: (to: ResolvedRoute) => {
+          log.asked.push(name)
+          log.questions.push(`${name} → ${to.path}`)
+
+          return log.leaves[name]?.()
+        },
+        ...more,
+        ...(more.loader && {
+          // Each navigation asks the loader.
+          gcTime: 0,
+          loader: async (ctx: AnyLoaderContext) => {
+            log.load?.(ctx.path)
+            const answer = log.loads[name]?.()
+
+            return answer ?? more.loader!(ctx)
+          },
+        }),
+      }) as RouteRecord
     const loader = async () => 1
     const missing = async ({ params }: { params: Record<string, string> }) => (params.id === '9' ? notFound() : 1)
+    const fails = async ({ query }: { query: Record<string, string> }) => {
+      if (query.q === 'b') throw new Error('no feed')
+    }
+    const errorComponent = () => h('i', null, 'failed')
+    const parts = [
+      record('app', '/app', { loader, errorComponent, children: [record('item', ':id'), record('list', 'list/all')] }),
+      record('outer', '/m', { children: [record('middle', '', { loader, children: [record('page', ':id')] })] }),
+      record('path', '/path', { loader, loaderKey: ({ path }) => path, children: [record('path.page', ':id')] }),
+      record('query', '/query', { loader, loaderKey: ({ query }) => String(query.id) }),
+      record('fixed', '/fixed/:id', { loader, loaderKey: () => 'one', children: [record('fixed.page', ':tab')] }),
+      record('one', '/one/:id', { loader, loaderKey: () => 'one' }),
+      record('plain', '/plain', { children: [record('plain.page', ':id'), record('plain.new', 'new')] }),
+      record('user', '/user/:id', { children: [record('edit', 'edit')] }),
+      record('shop', '/shop', { children: [record('shop.item', ':id', { loader: missing }), record('shop.old', 'old/:id', { beforeEnter: missing as never })] }),
+      record('own', '/own', {
+        notFoundComponent: () => 'no such page',
+        beforeEnter: () => log.enters.own?.() as undefined,
+        children: [record('own.item', ':id', { loader: missing })],
+      }),
+      record('feed', '/feed', { loader: fails, errorComponent }),
+      record('panel', '/panel', { loader: fails, loaderKey: () => 'panel', errorComponent, children: [record('panel.page', ':id')] }),
+    ]
+    const home = { notFoundComponent: () => 'nothing here' }
     const router = createRouter({
       url,
+      mode: 'memory',
       guardNotFound: guardNotFoundPages(),
-      routes: [
-        record('root', '/', {
-          notFoundComponent: () => 'nothing here',
-          children: [
-            record('app', '/app', { loader, children: [record('item', ':id'), record('list', 'list/all')] }),
-            record('outer', '/m', { children: [record('middle', '', { loader, children: [record('page', ':id')] })] }),
-            record('path', '/path', { loader, loaderKey: ({ path }) => path, children: [record('path.page', ':id')] }),
-            record('query', '/query', { loader, loaderKey: ({ query }) => String(query.id) }),
-            record('fixed', '/fixed/:id', { loader, loaderKey: () => 'one', children: [record('fixed.page', ':tab')] }),
-            record('one', '/one/:id', { loader, loaderKey: () => 'one' }),
-            record('plain', '/plain', { children: [record('plain.page', ':id'), record('plain.new', 'new')] }),
-            record('user', '/user/:id', { children: [record('edit', 'edit')] }),
-            record('shop', '/shop', { children: [record('shop.item', ':id', { loader: missing }), record('shop.old', 'old/:id', { beforeEnter: missing as never })] }),
-            record('own', '/own', { notFoundComponent: () => 'no such page', children: [record('own.item', ':id', { loader: missing })] }),
-          ],
-        }),
-      ],
+      onError: (error) => void log.errors.push(error),
+      beforeEach: isGuarded
+        ? [
+            (to) => {
+              log.last = to.path
+
+              return log.guard?.(to) as undefined
+            },
+          ]
+        : [],
+      routes: isFlat ? [record('root', '/', home), ...parts] : [record('root', '/', { ...home, loader, loaderKey: () => 'root', children: parts })],
     }) as RouterInstance
     const el = document.createElement('div')
     const unmount = mount(h(RouterProvider, { router }, h(RouterView, {})), el)
-    /** Every view shows its page, and every loader has answered. */
-    const settled = async () => {
-      const { matched, isNotFound } = router.currentRoute()
-      await vi.waitFor(() => expect(el.querySelectorAll('[data-pyreon-router-view]').length).toBe(isNotFound ? matched.length : matched.length + 1))
-    }
+    /** No navigation runs, and every view shows its page, or the error page of the first record that failed. */
+    const settled = () =>
+      vi.waitFor(
+        () => {
+          const { matched, isNotFound } = router.currentRoute()
+          const failed = matched.findIndex((r) => r.errorComponent && router._loaderDataKeys.has(r) && !router._loaderData.has(r))
+          expect(matched.length).toBeGreaterThan(0)
+          expect(router._busy()).toBe(0)
+          expect(el.querySelectorAll('[data-pyreon-router-view]').length).toBe(failed >= 0 ? failed + 1 : matched.length + (isNotFound ? 0 : 1))
+        },
+        { interval: 1 },
+      )
 
     return {
       log,
       router,
       el,
       settled,
+      /** What stands in the address, on the screen and in the store. */
+      shows: () => [router.currentRoute().path, router.currentRoute().query, el.textContent, [...router._loaderData.values()], [...router._loaderDataKeys.values()]],
       /** One navigation: who was asked, and whose view went. */
       go: async (to: string) => {
-        Object.assign(log, { asked: [], hooks: [], gone: [] })
+        Object.assign(log, { asked: [], hooks: [], questions: [], gone: [] })
         const result = await router.push(to)
         await settled()
 
@@ -196,6 +275,10 @@ describe('who is asked, and whose view goes', () => {
     ['a page that a guard does not find', ['/shop/1', '/shop/old/9'], ['shop.item', 'shop']],
     ['from the layout itself, which leaves nobody at first', ['/shop', '/shop/9'], ['shop']],
     ['a layout with a not-found page of its own stays', ['/own/1', '/own/9'], ['own.item']],
+    ['a loader that fails, and has an error page: the page goes', ['/feed?q=a', '/feed?q=b'], ['feed']],
+    ['in a layout: it, and the page in it', ['/panel/1?q=a', '/panel/1?q=b'], ['panel', 'panel.page']],
+    ['a page whose error page is on the screen is not there', ['/feed?q=a', '/feed?q=b', '/plain'], []],
+    ['nor one inside the error page of a layout', ['/panel/1?q=a', '/panel/1?q=b', '/panel/2?q=a'], []],
   ])('%s: %j', async (_why, way, left, gone = left) => {
     const app = open(way[0]!)
     await app.settled()
@@ -210,38 +293,295 @@ describe('who is asked, and whose view goes', () => {
   test.each([
     ['the loader', '/shop/9'],
     ['the guard', '/shop/old/9'],
-  ])('a layout that says no to the not-found page of %s keeps the page and the address', async (_who, to) => {
+  ])('a layout that says no to the not-found page of %s keeps the page, its data and the address', async (_who, to) => {
     const app = open('/shop/1')
     await app.settled()
-    app.log.refuses = 'shop'
+    const before = app.shows()
+    app.log.says.shop = () => false
     expect(await app.go(to)).toEqual({ result: 'cancelled', asked: ['shop.item', 'shop'], hooks: ['shop.item', 'shop'], gone: [] })
-    expect(app.router.currentRoute().path).toBe('/shop/1')
+    expect(app.shows()).toEqual(before)
     expect(app.el.textContent).toBe('rootshopshop.item')
-    app.log.refuses = ''
+    app.log.says = {}
     expect(await app.go('/shop/2')).toMatchObject({ result: 'committed', asked: ['shop.item'], gone: ['shop.item'] })
     app.close()
   })
 
-  test('any way through the app: nobody goes unasked, and nobody is asked twice', async () => {
+  test('a page that says no to its error page keeps its data and the address', async () => {
+    const app = open('/feed?q=a')
+    await app.settled()
+    const before = app.shows()
+    app.log.says.feed = () => false
+    expect(await app.go('/feed?q=b')).toEqual({ result: 'cancelled', asked: ['feed'], hooks: ['feed'], gone: [] })
+    expect(app.shows()).toEqual(before)
+    app.close()
+  })
+
+  test.each([
+    ['from a page in the layout', '/shop/1', ['shop.item', 'shop']],
+    ['from the layout itself', '/shop', ['shop']],
+  ])('a global guard that says `notFound()`: each is asked once, %s', async (_where, from, left) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const app = open(from, { isFlat: true })
+    await app.settled()
+    const before = app.shows()
+    app.log.guard = (to) => (to.path === '/shop/2' ? notFound() : undefined)
+
+    // A layout that says no.
+    app.log.says.shop = () => false
+    expect(await app.go('/shop/2')).toMatchObject({ result: 'cancelled', hooks: ['shop'], gone: [] })
+    expect(app.shows()).toEqual(before)
+
+    app.log.says = {}
+    const { result, asked, hooks, gone } = await app.go('/shop/2')
+    expect([result, asked, hooks.toSorted(), gone.toSorted()]).toEqual(['committed', left, left.toSorted(), left.toSorted()])
+    expect(app.el.textContent).toBe('nothing here')
+    app.close()
+  })
+
+  test('the page that shows is asked about, when a guard and then a loader say `notFound()`', async () => {
+    const app = open('/own/1')
+    await app.settled()
+    // The guard of `own` has no page inside `own`. The loader of the layout around it finds one there, which does not show.
+    app.log.enters.own = () => notFound()
+    app.log.loads.root = () => notFound()
+    const { result, asked, hooks, gone } = await app.go('/own/2')
+    expect([result, asked, hooks.toSorted(), gone.toSorted()]).toEqual(['committed', ['own.item', 'own'], ['own', 'own.item'], ['own', 'own.item']])
+    expect(app.el.textContent).toBe('rootnothing here')
+    app.close()
+  })
+
+  test.each<[where: 'says' | 'leaves', what: string, step: Answer, errors: number]>([
+    ['says', 'throws', () => { throw new Error('broken') }, 1],
+    ['says', 'throws `notFound()`', () => notFound(), 0],
+    ['says', 'throws `redirect()`', () => redirect('/plain'), 0],
+    ['leaves', 'throws', () => { throw new Error('broken') }, 1],
+    ['leaves', 'throws `notFound()`', () => notFound(), 0],
+    ['leaves', 'throws `redirect()`', () => redirect('/plain'), 0],
+  ])('behind the loaders a leave guard (%s) that %s ends the navigation like one in front of them', async (where, _what, step, errors) => {
+    const printed = vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const ends: unknown[] = []
+    // `shop` goes for another part of the app, and for the not-found page that the loader brings.
+    for (const to of ['/plain/1', '/shop/9']) {
+      const app = open('/shop/1')
+      await app.settled()
+      const before = app.shows()
+      app.log[where].shop = step
+      const { result, gone } = await app.go(to)
+      expect(app.shows()).toEqual(before)
+      expect(app.log.errors.length).toBe(errors)
+      ends.push([result, gone, printed.mock.calls.map(([message]) => message)])
+      printed.mockClear()
+      app.close()
+    }
+    expect(ends[0]).toEqual(['cancelled', [], errors ? [expect.stringContaining('guard')] : []])
+    expect(ends[1]).toEqual(ends[0])
+  })
+
+  test('Back to an address that has no page any more: a layout that says no gets the old address back', async () => {
+    const app = open('/shop/1')
+    await app.settled()
+    await app.go('/shop/2')
+    const before = app.shows()
+    app.log.loads['shop.item'] = () => notFound()
+    app.log.says.shop = () => false
+    app.log.hooks.length = 0
+    app.router.back()
+    await vi.waitFor(() => expect(app.log.hooks).toEqual(['shop.item', 'shop']))
+    await app.settled()
+    expect(app.shows()).toEqual(before)
+
+    // And the place in the history: Back goes to the same page again.
+    app.log.loads = {}
+    app.log.says = {}
+    app.router.back()
+    await vi.waitFor(() => expect(app.router.currentRoute().path).toBe('/shop/1'))
+    app.close()
+  })
+
+  describe('the first page: as long as none has been shown, nobody is asked', () => {
+    const no = Object.fromEntries(['root', 'shop', 'shop.item', 'shop.old', 'plain', 'plain.page'].map((name) => [name, () => false]))
+
+    test.each(
+      [true, false].flatMap((isGuarded) => ['/shop/9', '/shop/9#x', '/shop/old/9', '/shop/old/9#x'].map((address) => [address, isGuarded] as const)),
+    )('loaded with `replace()`, as zero does it without the page of a server: %s, a global guard: %s', async (address, isGuarded) => {
+      const app = open(address.split('#')[0]!, { isGuarded })
+      Object.assign(app.log, { says: no, leaves: no })
+      expect(await app.router.replace(address, { scroll: false })).toBe('committed')
+      await app.settled()
+      expect(app.log.questions).toEqual([])
+      expect([app.router.currentRoute().path, app.router.currentRoute().hash]).toEqual([address.split('#')[0], address.split('#')[1] ?? ''])
+      expect(app.el.textContent).toBe('rootnothing here')
+      app.close()
+    })
+
+    test.each(['a global guard', 'a loader'])('%s sends the first page elsewhere', async (who) => {
+      const isThere = (path: string) => path === '/user/1'
+      const app = open('/plain/1', { guard: (to) => (who === 'a loader' || isThere(to.path) ? undefined : '/user/1') })
+      if (who === 'a loader') app.log.load = (path) => (isThere(path) ? undefined : redirect('/user/1'))
+      Object.assign(app.log, { says: no, leaves: no })
+      await app.router.isReady()
+      await app.settled()
+      expect(app.router.currentRoute().path).toBe('/user/1')
+      expect(app.log.questions).toEqual([])
+      app.close()
+    })
+
+    test.each(['its guard', 'its data', 'its code'])('somebody goes on while it waits for %s', async (what) => {
+      const never = () => new Promise<never>(() => {})
+      const beforeLeave = vi.fn(() => false)
+      const router = createRouter({
+        url: '/slow',
+        mode: 'memory',
+        routes: [
+          {
+            path: '/slow',
+            component: what === 'its code' ? lazy(never) : Page,
+            beforeLeave,
+            ...(what === 'its guard' && { beforeEnter: never }),
+            ...(what === 'its data' && { loader: never }),
+          },
+          { path: '/other', component: Page },
+          { path: '/last', component: Page },
+        ],
+      })
+      const unmount = mount(h(RouterProvider, { router }, h(RouterView, {})), document.createElement('div'))
+      await new Promise((done) => setTimeout(done, 1))
+      void router.push('/other')
+      expect(await router.push('/last')).toBe('committed')
+      expect(beforeLeave).not.toHaveBeenCalled()
+      unmount()
+      router.destroy()
+    })
+
+    /** A page that the server drew, whose guard waits for `decide` in the browser. */
+    function drawn() {
+      const beforeLeave = vi.fn(() => false)
+      let decide!: (answer: true | string) => void
+      const decision = new Promise<true | string>((done) => (decide = done))
+      const router = createRouter({
+        url: '/form',
+        mode: 'memory',
+        routes: [
+          { path: '/form', component: lazy(async () => Page), beforeLeave, beforeEnter: () => decision },
+          { path: '/login', component: Page },
+        ],
+      }) as unknown as RouterInstance
+
+      return { router, beforeLeave, decide, wait: _beforeHydration(router, true) }
+    }
+
+    test('one that the server drew is on the screen from the start', async () => {
+      const { router, beforeLeave, decide, wait } = drawn()
+      expect(await router.push('/login')).toBe('cancelled')
+      expect(beforeLeave).toHaveBeenCalledTimes(1)
+      decide(true)
+      await wait
+      router.destroy()
+    })
+
+    test('until its guard sends the visitor elsewhere', async () => {
+      const { router, beforeLeave, decide, wait } = drawn()
+      decide('/login')
+      expect(await wait).toBe(false)
+      expect(router.currentRoute().path).toBe('/login')
+      expect(beforeLeave).not.toHaveBeenCalled()
+      router.destroy()
+    })
+  })
+
+  test('a view that is built again after a no shows the data of its page', async () => {
+    const isOpen = signal(true)
+    const Item = () => {
+      const data = useLoaderData<string>()
+
+      return h('b', null, () => data())
+    }
+    const router = createRouter({
+      url: '/shop/1',
+      mode: 'memory',
+      routes: [
+        {
+          path: '/shop',
+          component: () => h(RouterView, {}),
+          beforeLeave: () => false,
+          children: [{ path: ':id', component: Item, loader: async ({ params }) => (params.id === '9' ? notFound() : `goods ${params.id}`) }],
+        },
+      ],
+    })
+    const el = document.createElement('div')
+    const unmount = mount(h(RouterProvider, { router }, h(Show, { when: () => isOpen() }, () => h(RouterView, {}))), el)
+    await vi.waitFor(() => expect(el.textContent).toBe('goods 1'))
+    expect(await router.push('/shop/9')).toBe('cancelled')
+    isOpen.set(false)
+    expect(el.textContent).toBe('')
+    isOpen.set(true)
+    await vi.waitFor(() => expect(el.textContent).toBe('goods 1'))
+    unmount()
+    router.destroy()
+  })
+
+  test.each([false, true])('any way through the app: nobody goes unasked, nobody is asked twice, and a no changes nothing (flat: %s)', async (isFlat) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
     const pages = ['/app', '/app/1', '/app/2', '/app/list/all', '/m/1', '/m/2', '/path/a', '/path/b', '/query?id=1', '/query?id=1&tab=a', '/query?id=2', '/fixed/1/a', '/fixed/2/a']
     pages.push('/one/1', '/one/2', '/plain', '/plain/1', '/plain/2', '/plain/new', '/user/1', '/user/1/edit', '/user/2/edit', '/shop', '/shop/1', '/shop/9', '/shop/old/9', '/own', '/own/1', '/own/9')
-    let state = 1
-    const next = (list: string[]): string => list[(state = (state * 48271) % 2147483647) % list.length]!
-    for (let walk = 0; walk < 60; walk++) {
-      const app = open('/app')
+    pages.push('/feed', '/feed?q=a', '/feed?q=b', '/panel/1', '/panel/1?q=b', '/panel/2')
+    const names = ['root', 'app', 'item', 'shop', 'shop.item', 'own', 'own.item', 'plain', 'plain.page', 'user', 'edit', 'feed', 'panel', 'panel.page', 'fixed', 'middle']
+    // Where a redirect goes. Nothing is refused there, or a walk would not end.
+    const end = '/plain/new'
+    let state = isFlat ? 7 : 1
+    const random = (): number => (state = (state * 48271) % 2147483647)
+    const next = <T>(list: T[]): T => list[random() % list.length]!
+    const isTime = (times: number): boolean => random() % times === 0
+    /** What the global guard and each loader answer to an address. */
+    const guard = (to: ResolvedRoute): unknown => (to.path === end ? undefined : isTime(8) ? notFound() : isTime(12) ? false : isTime(12) ? end : undefined)
+    const load = (path: string): void => {
+      if (isTime(8)) throw new Error('the loader failed')
+      if (isTime(12)) notFound()
+      if (path !== end && isTime(16)) redirect(end)
+    }
+    const results: Record<string, number> = {}
+
+    for (let walk = 0; walk < 80; walk++) {
+      const start = next(pages)
+      const app = open(start, { isFlat, guard: (to) => (to.path !== end && isTime(8) ? end : undefined) })
+      app.log.load = load
+      const way = [start]
+      if (isTime(2)) await app.router.replace(`${start}#x`, { scroll: false })
+      await app.router.isReady()
       await app.settled()
-      const way: string[] = []
+      expect({ way, questions: app.log.questions }).toEqual({ way, questions: [] })
+
+      app.log.guard = guard
       for (let step = 0; step < 5; step++) {
         // Half of the steps stay in one part of the app.
-        const near = pages.filter((page) => page.split('/')[1] === way.at(-1)?.split('/')[1])
-        way.push(next(state % 2 && near.length > 0 ? near : pages))
-        const { asked, hooks, gone } = await app.go(way.at(-1)!)
+        const near = pages.filter((page) => page.split('/')[1]!.split('?')[0] === way.at(-1)!.split('/')[1]!.split('?')[0])
+        way.push(next(isTime(2) ? near : pages))
+        const before = app.shows()
+        app.log.says = isTime(4) ? { [next(names)]: () => false } : {}
+        app.log.leaves = isTime(8) ? { [next(names)]: () => false } : {}
+        const { result, gone } = await app.go(way.at(-1)!)
+        results[result] = (results[result] ?? 0) + 1
+        const { questions, last } = app.log
+        const twice = questions.filter((question, i) => questions.indexOf(question) !== i)
+        if (result === 'cancelled') {
+          expect({ way, twice, gone, shows: app.shows() }).toEqual({ way, twice: [], gone: [], shows: before })
+          continue
+        }
+        // The questions about the page that shows: a redirect is a navigation of its own.
+        const about = questions.filter((question) => question.endsWith(` → ${last}`)).map((question) => question.slice(0, question.indexOf(' → ')))
+        const records = about.filter((name) => !name.startsWith('component'))
+        const components = about.filter((name) => name.startsWith('component')).map((name) => name.slice('component of '.length))
         // Their view stays, and the param they are left for is their own.
-        const kept = asked.filter((name) => !gone.includes(name) && name !== 'fixed' && name !== 'user')
-        expect({ way, unasked: gone.filter((name) => !asked.includes(name)), kept, twice: asked.filter((name, i) => asked.indexOf(name) !== i) }).toEqual({ way, unasked: [], kept: [], twice: [] })
-        expect(hooks.toSorted()).toEqual(asked.toSorted())
+        const kept = records.filter((name) => !gone.includes(name) && name !== 'fixed' && name !== 'user')
+        expect({ way, result, twice, unasked: gone.filter((name) => !records.includes(name)), kept }).toEqual({ way, result: 'committed', twice: [], unasked: [], kept: [] })
+        expect({ way, components: components.toSorted() }).toEqual({ way, components: records.toSorted() })
       }
       app.close()
     }
+    // The walk came by every end often enough to mean something.
+    expect(results.committed).toBeGreaterThan(150)
+    expect(results.cancelled).toBeGreaterThan(40)
   })
 })

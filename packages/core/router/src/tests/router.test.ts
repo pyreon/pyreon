@@ -946,6 +946,9 @@ describe('guard execution order', () => {
     router.afterEach(() => {
       order.push('afterEach')
     })
+    // The first page, which has to be shown before it can be left.
+    await router.isReady()
+    order.length = 0
     await router.push('/b')
     expect(order).toEqual(['beforeLeave', 'beforeEach', 'beforeEnter', 'afterEach'])
   })
@@ -4115,6 +4118,7 @@ describe('onBeforeRouteLeave', () => {
     }
 
     mount(h(RouterProvider, { router }, h(App, {})), el)
+    await router.isReady()
     await router.push('/about')
     expect(leaveCalled).toBe(true)
     expect(router.currentRoute().path).toBe('/')

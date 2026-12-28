@@ -135,6 +135,15 @@ export interface ResolvedRoute<
    * with the server's.
    */
   _guard?: GuardNotFoundState | undefined
+  /** @internal What the loaders of a navigation came to, until it commits (`setLoaderData`). */
+  _loaded?: Map<RouteRecord, LoaderAnswer> | undefined
+}
+
+/** @internal What a loader came to, and the loader key it ran for. */
+export interface LoaderAnswer {
+  key: string
+  value: unknown
+  hasFailed: boolean
 }
 
 /**
@@ -549,8 +558,13 @@ interface RouteFields<TPath extends string> {
    * matches it with another value of a path param of its own, or builds its
    * view anew. A layout stays as long as its key stays: with a loader that is
    * every param of the address, or what `loaderKey` returns. So a new query or
-   * hash asks only a record whose `loaderKey` reads it. Return false to cancel,
-   * a path to redirect.
+   * hash asks only a record whose `loaderKey` reads it. It is asked for another
+   * value of its own param even when its key stays.
+   *
+   * Who is on the screen and goes away is asked, once in a navigation: also when
+   * a not-found page or an error page comes instead of the new page. As long as
+   * no page has been shown, nobody is asked. Return false to cancel, a path to
+   * redirect.
    */
   beforeLeave?: NavigationGuard | NavigationGuard[]
   /**
@@ -1126,8 +1140,7 @@ export interface RouterInstance extends Router {
   /**
    * The loader key each `_loaderData` entry was loaded for (`setLoaderData`).
    * RouterView shows a stored value only while its key matches the route on
-   * screen, so the next page's data, written before the route switches, never
-   * reaches the page that is leaving.
+   * screen, so what was loaded for another address never reaches it.
    */
   _loaderDataKeys: Map<RouteRecord, string>
   /**
@@ -1192,6 +1205,8 @@ export interface RouterInstance extends Router {
    * while it is set, so a guarded deep link never shows its content first.
    */
   _initialGate: Signal<boolean>
+  /** The page that the server drew is on the screen, and is not hydrated yet (`_beforeHydration`). */
+  _isDrawn?: boolean
   /** End the turn of everything in flight (`destroy()`, `resetScope()`): from here on it writes, commits and reports nothing. */
   _cancel(): void
   /**

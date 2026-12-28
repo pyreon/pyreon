@@ -145,8 +145,7 @@ type LoaderView = 'page' | 'error' | undefined
 /**
  * What a route shows for what its loader came to (#5408): its page, or its
  * `errorComponent` when the loader failed. `undefined`: it has not answered
- * for `route` (a navigation writes the next page's answer before the route
- * switches), so what is on screen stays.
+ * for `route`, so what is on screen stays.
  */
 function viewOf(router: RouterInstance, rec: RouteRecord, route: ResolvedRoute): LoaderView {
   const key = router._loaderDataKeys.get(rec)
@@ -188,9 +187,8 @@ function createViewState(
     router._loadingSignal()
     const r = routeOf()
     // The stored value must have been loaded for the route on screen (`viewOf`):
-    // a navigation writes the next page's data BEFORE the route switches (a
-    // View Transition defers the switch), and a tick in that window must not
-    // hand it to this page.
+    // the store can hold another address's (`staleWhileRevalidate`), and a tick
+    // must not hand it to this page.
     if (r.matched[depth] === rec && (!isLeaf || sameParams(r.params, rendered.params)) && viewOf(router, rec, r)) {
       last = router._loaderData.get(rec)
     }
