@@ -1,17 +1,24 @@
 // An app may call anything of its own like an export of the framework: a prop `effect`, a constant `signal`, a function
 // `announce`. The name says nothing about whose it is; the scope does. So what an app declares lowers as it would under
-// any other name, and an export it imports under an alias stays the export.
+// any other name, and an export it imports under an alias stays the export. Only where a native runtime has a function of
+// that name too, native code has another one for the app's (`compact_`).
 import { globSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { kotlinIdent, swiftIdent } from '../identifier-safety'
 import { parsePyreon } from '../index'
 import { createModuleIndex } from '../module-index'
 import { parseModule } from '../module-language'
 import { nameTable } from '../name-table'
-import { NATIVE_HOOKS } from '../own-names'
+import { isRuntimeName } from '../own-names'
 import { packageOfBuiltIn } from '../refused-elements'
+import { RUNTIME_NAMES } from '../runtime-names'
+import { swiftCode } from '../swift-source'
+import { SWIFTUI_VIEW_MEMBERS } from '../swiftui-view-members'
 import type { EmitTarget } from '../types'
-import { transform } from './first-party-plugins'
+import { isKotlincAvailable, isSwiftUIAvailable } from '../validate'
+import { firstPartyCompiler, transform, validateKotlinFiles } from './first-party-plugins'
+import { typecheckAgainstRealRuntime } from './real-runtime-swift'
 
 const REPO = resolve(import.meta.dirname, '../../../../..')
 const TARGETS: readonly EmitTarget[] = ['swift', 'kotlin']
@@ -21,37 +28,93 @@ const PLAIN = `'use plain'\nimport { derived, state } from '@pyreon/core/plain'\
 
 type Files = Readonly<Record<string, string>>
 
-/** Everything the compiler says about `App.tsx`, or another file, of an app with these files. */
-function emit(files: Files, target: EmitTarget, name = 'App.tsx'): string {
+interface Output {
+  readonly code: string
+  readonly messages: string
+}
+
+/** What the compiler makes of `App.tsx`, or another file, of an app with these files. */
+function compile(files: Files, target: EmitTarget, name = 'App.tsx'): Output {
   const paths: Record<string, string> = Object.fromEntries(Object.entries(files).map(([name, source]) => [`/app/${name}`, source]))
   const moduleIndex = createModuleIndex({ readModule: (path) => paths[path], compiledModules: Object.keys(paths).filter((path) => path.endsWith('.tsx')) })
   const { code, warnings } = transform(files[name]!, { target, filename: `/app/${name}`, moduleIndex })
 
-  return [code, ...warnings].join('\n//// ')
+  return { code, messages: warnings.join('\n') }
 }
 
-const FREE = 'Zq7'
+/** Everything the compiler says about a file. */
+const emit = (files: Files, target: EmitTarget, name?: string): string => Object.values(compile(files, target, name)).join('\n//// ')
+
+/** What an app calls something of its own, as a value and as a key: a prop, a key of a store, a type. */
+interface Called {
+  readonly value: string
+  readonly key: string
+}
+
+/** `{ effect }`, or `{ effectKey: effectValue }`. */
+const taken = ({ key, value }: Called): string => (key === value ? key : `${key}: ${value}`)
+
+const calledBoth = (name: string): Called => ({ value: name, key: name })
+
+/** The names of the same app where nobody else has them. A value that native code keeps apart does not meet a key of its name there. */
+const free = (name: string): Called => (isRuntimeName(name) ? { value: `${name}Zq7`, key: `${name}Zk7` } : calledBoth(`${name}Zp7`))
+
+/** The code that an app with free names has when it has the others: exactly these, so that two things under one name are a difference. A type begins with a capital, and is named after what the author wrote. */
+const withOwnNames = (code: string): string => code.replace(/\b([A-Z]\w*?)Zq7/g, '$1').replaceAll('Zq7', '_').replace(/Z[pk]7/g, '')
+
+/** The names in `code` that stand for themselves: no member, no label, no text. */
+function bareNames(code: string, target: EmitTarget): Set<string> {
+  const text =
+    target === 'swift' ? swiftCode(code) : code.replace(/\/\/.*$/gm, '').replace(/"(?:\\.|[^"\\])*"/g, (string) => [...string.matchAll(/\$\{?([^}"]*)/g)].map(([, inside]) => inside).join(' '))
+
+  return new Set([...text.matchAll(/(?<![\w$.])[a-z_]\w*(?!\w|\s*[:=](?![:=]))/g)].map(([name]) => name))
+}
+
+/** The tag of a file is made of its text. */
+const untagged = (text: string): string => text.replace(/_[a-z0-9]{3,7}(?![a-z0-9_])/g, '_tag')
 
 /** The output for `app(names)`, which has to be the output of the same app where the names are nobody else's. */
-function likeFreeNames(names: readonly string[], target: EmitTarget, app: (names: readonly string[]) => string | Files): string {
-  const output = (called: readonly string[]): string => {
+function likeFreeNames(names: readonly string[], target: EmitTarget, app: (names: readonly Called[]) => string | Files): string {
+  const filesOf = (called: readonly Called[]): Files => {
     const made = app(called)
 
-    return emit(typeof made === 'string' ? { 'App.tsx': made } : made, target)
+    return typeof made === 'string' ? { 'App.tsx': made } : made
   }
-  // The tag of a file is made of its text.
-  const untagged = (text: string): string => text.replace(/_[a-z0-9]{3,7}(?![a-z0-9_])/g, '_tag')
-  const own = output(names)
-  const inNative = own.replace(NATIVE_NAME, '$1')
-  expect(untagged(inNative)).toBe(untagged(output(names.map((name) => `${name}${FREE}`))).replaceAll(FREE, ''))
+  const files = filesOf(names.map(calledBoth))
+  const freeFiles = filesOf(names.map(free))
+  const outputs = Object.keys(files)
+    .filter((file) => file.endsWith('.tsx'))
+    .map((file) => {
+      const { code, messages } = compile(files, target, file)
+      const like = compile(freeFiles, target, file)
+      expect(untagged(code)).toBe(untagged(withOwnNames(like.code)))
+      expect(untagged(messages)).toBe(untagged(like.messages.replace(/Z[qpk]7/g, '')))
+      // What is not the app's in the code has none of the names that the app's own things have there.
+      const others = bareNames(like.code, target)
+      expect(names.filter((name) => others.has(isRuntimeName(name) ? `${name}_` : name))).toEqual([])
+      expect(hasOwnMark(parsePyreon(files[file]!, `/app/${file}`, { registries: firstPartyCompiler.registries }))).toBe(false)
 
-  return own
+      return `${code}\n//// ${messages}`
+    })
+
+  return outputs.join('\n')
 }
 
-/** An own name that native code keeps apart from a hook of the router. */
-const NATIVE_NAME = new RegExp(`(?<![\\w$])(${[...NATIVE_HOOKS].join('|')})_(?![\\w$])`, 'g')
+/** Whether a text anywhere in `value` has the end of a name that only the compiler uses, as it is or in another spelling. */
+function hasOwnMark(value: unknown, seen = new Set<unknown>()): boolean {
+  if (typeof value === 'string') return /py_?own/i.test(value)
+  if (typeof value !== 'object' || value === null || seen.has(value)) return false
+  seen.add(value)
 
-const likeAFreeName = (name: string, target: EmitTarget, app: (name: string) => string | Files): string => likeFreeNames([name], target, ([called]) => app(called!))
+  return (value instanceof Map ? [...value].flat() : value instanceof Set ? [...value] : Object.values(value)).some((part) => hasOwnMark(part, seen))
+}
+
+/** For a name that no runtime has: there an own thing and a free one differ in nothing. */
+function likeAFreeName(name: string, target: EmitTarget, app: (name: string) => string | Files): string {
+  expect(isRuntimeName(name)).toBe(false)
+
+  return likeFreeNames([name], target, ([called]) => app(called!.value))
+}
 
 describe.each(TARGETS)('what an app declares under the name of an export [%s]', (target) => {
   const isSwift = target === 'swift'
@@ -141,7 +204,7 @@ export function App() { return <Button onPress={() => { announce('own'); say('fr
         throw error
       }
     }).toThrow("`announce` is imported from './own'")
-    expect(message).not.toContain('__pyOwn')
+    expect(message).not.toMatch(/py_?own/i)
   })
 
   it('may come from another file, with the props, the keys and the state it has there', () => {
@@ -163,12 +226,75 @@ export function App() {
     expect(code).toContain(isSwift ? 'Card(batch: {' : 'Card(batch = {')
   })
 
-  it('has a suffix in native code where the native router declares the name', () => {
-    const code = emit({ 'App.tsx': `${PRIMITIVES}function useParams(k: number): number { return k + 1 }
-export function App() { return <Text>{useParams(1) + 1}</Text> }
+  it.each(['useParams', 'compact'])('has a suffix in native code where a native runtime declares the name: %s', (name) => {
+    const code = emit({ 'App.tsx': `${PRIMITIVES}function ${name}(k: number): number { return k + 1 }
+export function App() { return <Text>{${name}(1) + 1}</Text> }
 ` }, target)
-    expect(code).toMatch(/\buseParams_\(/)
-    expect(code).not.toMatch(/\buseParams\(/)
+    expect(code).toMatch(new RegExp(`\\b${name}_\\(`))
+    expect(code).not.toMatch(new RegExp(`\\b${name}\\(`))
+  })
+
+  it('has another suffix where the app has the name with one as well', () => {
+    const code = emit({ 'App.tsx': `${PRIMITIVES}const compact = 1
+const compact_ = 2
+export function App() { return <Text>{compact + compact_}</Text> }
+` }, target)
+    expect(code).toMatch(/\bcompact_ = 1/)
+    expect(code).toMatch(/\bcompact__ = 2/)
+    expect(code).toMatch(/\bcompact_ \+ compact__/)
+  })
+
+  it('keeps an end that is the name of an export', () => {
+    const files = {
+      'own.tsx': `import { enum_ as oneOf } from '@pyreon/validate/mini'
+export function enum_(n: number): number { return n + 1 }
+`,
+      'App.tsx': `${PRIMITIVES}import { enum_ } from './own'
+export function App() { return <Text>{enum_(1)}</Text> }
+`,
+    }
+    expect(emit(files, target)).toMatch(/\benum_\(1\)/)
+    expect(emit(files, target, 'own.tsx')).toMatch(/\benum_\(/)
+  })
+
+  it('is written as a keyword where it is one', () => {
+    const word = isSwift ? 'init' : 'object'
+    const { code } = compile({ 'App.tsx': `${PRIMITIVES}import { For } from '@pyreon/core'
+import { ${word} as theirs } from '@pyreon/validate/mini'
+export function App() { return <For each={[1, 2]} by={(${word}) => ${word}}>{(${word}) => <Text>{${word}}</Text>}</For> }
+` }, target)
+    expect(code).toContain(`\`${word}\``)
+    expect(code).not.toMatch(new RegExp(`(?<![\\w\`])${word}(?![\\w\`(])`))
+  })
+
+  it('names the type of its value, in this file and in another one', () => {
+    const files = {
+      'own.tsx': `${REACTIVITY}export const batch = signal<{ id: number; title: string }>({ id: 1, title: 'a' })
+export function effect(n: number): { double: number } { return { double: n * 2 } }
+`,
+      'App.tsx': `${PRIMITIVES}import { batch, effect } from './own'
+export function App() { return <Text>{batch().title + effect(1).double}</Text> }
+`,
+    }
+    const code = `${emit(files, target)}\n${emit(files, target, 'own.tsx')}`
+    expect(code).toMatch(/\bBatchType\b/)
+    expect(code).toMatch(/\bEffectResult\b/)
+    expect(hasOwnMark(code)).toBe(false)
+  })
+
+  it('is called, where a file does not import the export: a router, a mount, a plan of a chart', () => {
+    const router = likeAFreeName('createRouter', target, (name) => `${PRIMITIVES}function ${name}(): number { return 3 }
+export function App() { const made = ${name}(); return <Text>{made}</Text> }
+`)
+    expect(router).not.toContain('PyreonRouter')
+    likeAFreeName('onMount', target, (name) => `${PRIMITIVES}function ${name}(run: () => void): void { run() }
+export function App() { ${name}(() => { console.log('own') }); return <Text>a</Text> }
+`)
+    const indices = emit({ 'App.tsx': `${PRIMITIVES}function lttbIndices(a: number[], b: number[]): number { return a.length + b.length }
+export function App() { return <Text>{lttbIndices([1], [2])}</Text> }
+` }, target)
+    expect(indices).toMatch(/\blttbIndices_\(/)
+    expect(indices).not.toContain('pyreonChartDouble')
   })
 
   it('has no suffix as a key of a store and as a type, which other files read', () => {
@@ -189,21 +315,95 @@ export function App(props: { one: useParams }) { const { store } = useLot(); ret
   })
 })
 
+/** An own `compact` for one axis, and the one of the charts for the other. */
+const TWO_FORMATS = `${PRIMITIVES}import { Axis, Chart, Line, compact as short } from '@pyreon/charts'
+interface Row { name: string; v: number }
+const ROWS: Row[] = [{ name: 'a', v: 1200 }]
+function compact(v: number): string { return v + ' items' }
+export function App() { return <Stack><Chart data={ROWS} x="name" height={200}><Line y="v" /><Axis x format={compact} /><Axis y format={short} /></Chart><Text>{compact(1)}</Text></Stack> }
+`
+
+/** The app's `compact` in one file and the one of the charts in another. */
+const TWO_FILES: Files = {
+  'Own.tsx': `${PRIMITIVES}function compact(v: number): string { return v + ' items' }
+export function Own() { return <Text>{compact(1)}</Text> }
+`,
+  'App.tsx': `${PRIMITIVES}import { Axis, Chart, Line, compact } from '@pyreon/charts'
+import { Own } from './Own'
+interface Row { name: string; v: number }
+const ROWS: Row[] = [{ name: 'a', v: 1200 }]
+export function App() { return <Stack><Own /><Chart data={ROWS} x="name" height={200}><Line y="v" /><Axis y format={compact} /></Chart></Stack> }
+`,
+}
+
+describe('a function of the app and one of a native runtime under one name', () => {
+  it.each(TARGETS)('are two in the code [%s]', (target) => {
+    const names = bareNames(compile({ 'App.tsx': TWO_FORMATS }, target).code, target)
+    expect([...names].filter((name) => /^(compact|short)/.test(name)).sort()).toEqual(['compact', 'compact_'])
+    expect(bareNames(compile(TWO_FILES, target, 'Own.tsx').code, target)).toContain('compact_')
+    expect(bareNames(compile(TWO_FILES, target).code, target)).not.toContain('compact_')
+  })
+
+  it.skipIf(!isSwiftUIAvailable())('compile beside the runtime for iOS', () => {
+    const one = [{ name: 'App.swift', code: compile({ 'App.tsx': TWO_FORMATS }, 'swift').code }]
+    const two = Object.keys(TWO_FILES).map((name) => ({ name: name.replace('.tsx', '.swift'), code: compile(TWO_FILES, 'swift', name).code }))
+    for (const files of [one, two]) expect(typecheckAgainstRealRuntime(files)).toBeNull()
+  }, 300_000)
+
+  it.skipIf(!isKotlincAvailable())('compile for Android', () => {
+    const one = [compile({ 'App.tsx': TWO_FORMATS }, 'kotlin').code]
+    const two = Object.keys(TWO_FILES).map((name) => compile(TWO_FILES, 'kotlin', name).code)
+    for (const files of [one, two]) {
+      const result = validateKotlinFiles(files)
+      expect(result.ok, result.ok ? '' : String(result.error)).toBe(true)
+    }
+  })
+})
+
+describe('what a component takes from its props under the name of an import', () => {
+  /** A component with the props `batch` and `title`, in a file that imports a `batch`. */
+  const card = (parameter: string, props: string, inside = ''): Files => ({
+    'lib.tsx': 'export function batch(k: number): number { return k + 1 }\n',
+    'App.tsx': `${PRIMITIVES}import { batch } from './lib'
+export function Card(${parameter}) {
+  ${inside}
+  return <Text>{${props}title + ${props}batch}</Text>
+}
+export function App() { return <Stack><Card batch={2} title="a" /><Text>{batch(1)}</Text></Stack> }
+`,
+  })
+  const TYPE = '{ batch: number; title: string }'
+
+  it.each(TARGETS)('is the prop, also where something inside has the name again [%s]', (target) => {
+    for (const inside of ['', 'const twice = (batch: number) => batch * 2', 'const all = [1, 2].map((batch) => batch + 1)']) {
+      const { code, messages } = compile(card(`{ batch, title }: ${TYPE}`, '', inside), target)
+      expect(code).toMatch(target === 'swift' ? /let batch: Double/ : /batch: Double/)
+      expect(messages).toBe('')
+      expect(untagged(code)).toBe(untagged(compile(card(`props: ${TYPE}`, 'props.', inside), target).code))
+    }
+  })
+
+  it.each(TARGETS)('needs a type to be a prop, as under any name [%s]', (target) => {
+    const { code, messages } = compile(card('{ batch, title }', ''), target)
+    const other = card('{ amount, title }', '')
+    const like = compile({ ...other, 'App.tsx': other['App.tsx']!.replace('title + batch', 'title + amount').replace('batch={2}', 'amount={2}') }, target)
+    expect(untagged(code)).toBe(untagged(like.code.replaceAll('amount', 'batch')))
+    expect(messages).toContain('its destructured props parameter has no type annotation')
+  })
+})
+
+it('an error about a file, for a tool, has the names of its author', () => {
+  const source = `${PRIMITIVES}import { createRouter } from '@pyreon/router'
+async function batch() { return true }
+export function App() { const router = createRouter({ routes: [{ path: '/', component: App, beforeEnter: batch }] }); return <Text>a</Text> }
+`
+  expect(() => parsePyreon(source, 'App.tsx')).toThrow(/`batch`/)
+})
+
 it('the parse of a file, for a tool, has the names of its author', () => {
   const { components, ownNames } = parsePyreon(`${PRIMITIVES}${REACTIVITY}export function App() { const batch = signal(0); return <Text>{batch()}</Text> }`)
   expect(components[0]!.decls).toEqual([expect.objectContaining({ kind: 'signal', name: 'batch' })])
   expect([...ownNames!]).toEqual(['batch'])
-})
-
-/** The hooks that a source of the native router declares. */
-const declaredHooks = (path: string, declaration: RegExp): string[] => [...new Set([...readFileSync(join(REPO, path), 'utf8').matchAll(declaration)].map(([, name]) => name!))].sort()
-
-describe('the hooks that keep a name of the app apart', () => {
-  it('are those of the native routers', () => {
-    const hooks = [...NATIVE_HOOKS].sort()
-    expect(declaredHooks('packages/native/router-swift/Sources/PyreonRouter/Hooks.swift', /^\s*public func (use\w+)/gm)).toEqual(hooks)
-    expect(declaredHooks('packages/native/router-kotlin/src/main/kotlin/com/pyreon/router/Hooks.kt', /^\s*(?:public )?(?:inline )?fun (?:<[^>]*> )?(use\w+)/gm)).toEqual(hooks)
-  })
 })
 
 describe('the package a message names for an element that no import has', () => {
@@ -222,38 +422,85 @@ import { For as OwnFor } from '@pyreon/core'
 import { defineStore as ownStore } from '@pyreon/store'
 `
 
-/** What an app declares under `name`, one source for each kind that a file can have only one of. `n` tells several names of a file apart. */
-type Probe = (name: string, n: number) => string
+/** What an app declares under a name, one source for each thing that a file can have only one of. `n` tells several names of a file apart. */
+type Probe = (name: Called, n: number) => string
 
 /** `unique` begins a type of the language. */
-const typeName = (name: string): string => name.replace('unique', 'Unique')
+const typeName = ({ key }: Called): string => key.replace('unique', 'Unique')
+
+/** `{ effect = 3 }`, or `{ effectKey: effectValue = 3 }`. */
+const takenOr3 = (name: Called): string => `${taken(name)} = 3`
+
+const FUNCTION: Probe = (name, n) => {
+  const { key, value } = name
+
+  return `function ownLater${n}(ownK: number): number { return ${value}(ownK) }
+function ${value}(ownK: number): number { return ownK + 1 }
+function OwnCard${n}({ ${taken(name)}, ownTitle }: { ${key}: () => void; ownTitle: string }) { return <OwnButton onPress={() => ${value}()}>{ownTitle}</OwnButton> }
+function OwnTile${n}(props: { ${key}: number }) { return <OwnText>{props.${key} + ${value}(1)}</OwnText> }
+export function OwnProbe${n}() {
+  const ownEach = (${value}: number) => ${value} + 1
+  const ownMade = ${value}(3)
+  return <OwnStack><OwnCard${n} ${key}={() => { console.log('own') }} ownTitle="t" /><OwnTile${n} ${key}={2} /><OwnText>{${value}(1) + ownEach(2) + ownMade + ownLater${n}(4)}</OwnText></OwnStack>
+}
+`
+}
+
+const CONSTANT: Probe = (name, n) => {
+  const { key, value } = name
+
+  return `const ${value} = 5
+const useOwnLot${n} = ownStore('ownLot${n}', () => { const ${key} = ownSignal(0); const ownAdd = () => ${key}.set(${key}() + 1); return { ${key}, ownAdd } })
+function ownPlaces${n}(ownList: number[], ownOptions: { ${key}?: number }): number {
+  let ownSum = 0
+  for (const ${value} of ownList) { ownSum += ${value} }
+  try { ownSum += 1 } catch (${value}) { console.log(${value}) }
+  const { ${takenOr3(name)} } = ownOptions
+  return ownSum + ${value}
+}
+export function OwnRows${n}() { return <OwnFor each={[1, 2]} by={(${value}) => ${value}}>{(${value}) => <OwnText>{${value}}</OwnText>}</OwnFor> }
+export function OwnProbe${n}() { const { store } = useOwnLot${n}(); return <OwnButton onPress={() => store.ownAdd()}>{store.${key}() + ${value} + ownPlaces${n}([1], {})}</OwnButton> }
+`
+}
 
 const PROBES: Readonly<Record<string, Probe>> = {
-  'function, prop and parameter': (name, n) => `function ${name}(k: number): number { return k + 1 }
-function OwnCard${n}({ ${name}, title }: { ${name}: () => void; title: string }) { return <OwnButton onPress={() => ${name}()}>{title}</OwnButton> }
-export function OwnProbe${n}() {
-  const each = (${name}: number) => ${name} + 1
-  return <OwnStack><OwnCard${n} ${name}={() => { console.log('own') }} title="t" /><OwnText>{${name}(1) + each(2)}</OwnText></OwnStack>
-}
+  'function, prop and parameter': FUNCTION,
+  'constant, key of a store, row and local value': CONSTANT,
+  'type, local state, and state that begins with a prop': (name, n) => `type ${typeName(name)} = { ownTitle: string }
+export function OwnProbe${n}(props: { one: ${typeName(name)} }) { const ${name.value} = ownSignal(0); return <OwnButton onPress={() => ${name.value}.set(1)}>{props.one.ownTitle + ${name.value}()}</OwnButton> }
+export function OwnSeed${n}(props: { ${name.key}: number }) { const ${name.value} = ownSignal(props.${name.key}); return <OwnButton onPress={() => ${name.value}.set(2)}>{${name.value}()}</OwnButton> }
 `,
-  'constant, key of a store and row': (name, n) => `const ${name} = 5
-const useOwnLot${n} = ownStore('ownLot${n}', () => { const ${name} = ownSignal(0); const add = () => ${name}.set(${name}() + 1); return { ${name}, add } })
-export function OwnRows${n}() { return <OwnFor each={[1, 2]} by={(${name}) => ${name}}>{(${name}) => <OwnText>{${name}}</OwnText>}</OwnFor> }
-export function OwnProbe${n}() { const { store } = useOwnLot${n}(); return <OwnButton onPress={() => store.add()}>{store.${name}() + ${name}}</OwnButton> }
+  'state with an unnamed type': ({ value }, n) => `const ${value} = ownSignal<{ ownA${n}: number }>({ ownA${n}: 1 })
+export function OwnProbe${n}() { return <OwnButton onPress={() => ${value}.set({ ownA${n}: 2 })}>{${value}().ownA${n}}</OwnButton> }
 `,
-  'type and local state': (name, n) => `type ${typeName(name)} = { title: string }
-export function OwnProbe${n}(props: { one: ${typeName(name)} }) { const ${name} = ownSignal(0); return <OwnButton onPress={() => ${name}.set(1)}>{props.one.title + ${name}()}</OwnButton> }
+  'function with unnamed types': ({ value }, n) => `function ${value}(ownWhat: { ownB${n}: number }): { ownC${n}: number } { return { ownC${n}: ownWhat.ownB${n} } }
+export function OwnProbe${n}() { return <OwnText>{${value}({ ownB${n}: 1 }).ownC${n}}</OwnText> }
+`,
+  'function that is called for what it does': ({ value }, n) => `function ${value}(ownRun: () => void): void { ownRun() }
+export function OwnProbe${n}() { ${value}(() => { console.log('own') }); return <OwnText>a</OwnText> }
 `,
 }
 
 const PLAIN_PROBES: Readonly<Record<string, Probe>> = {
-  'state of a file': (name, n) => `let ${name} = state(1)
-export function OwnProbe${n}() { return <Button onPress={() => { ${name} = 2 }}>{${name}}</Button> }
+  'state of a file': ({ value }, n) => `let ${value} = state(1)
+export function OwnProbe${n}() { return <Button onPress={() => { ${value} = 2 }}>{${value}}</Button> }
 `,
-  'state and a derived value of a component': (name, n) => `export function OwnProbe${n}() { let ${name} = state(1); return <Button onPress={() => { ${name} = 2 }}>{${name}}</Button> }
-export function OwnDouble${n}() { const n = state(1); const ${name} = derived(n * 2); return <Text>{${name}}</Text> }
+  'state and a derived value of a component': ({ value }, n) => `export function OwnProbe${n}() { let ${value} = state(1); return <Button onPress={() => { ${value} = 2 }}>{${value}}</Button> }
+export function OwnDouble${n}() { const ownN = state(1); const ${value} = derived(ownN * 2); return <Text>{${value}}</Text> }
 `,
 }
+
+/** An app with functions, or constants, of another file. */
+const twoFiles =
+  (declaration: (name: string) => string, use: (name: string) => string, source = '') =>
+  (called: readonly Called[]): Files => ({
+    'own.tsx': called.map(({ value }) => `export ${declaration(value)}\n`).join(''),
+    'App.tsx': `${source}\n${PROBE_IMPORTS}import { ${called.map(({ value }) => value).join(', ')} } from './own'
+${called.map(({ value }, n) => `export function OwnProbe${n}() { return <OwnText>{${use(value)}}</OwnText> }\n`).join('')}`,
+  })
+
+const functionsOfAnotherFile = (source?: string) => twoFiles((name) => `function ${name}(ownK: number): number { return ownK + 1 }`, (name) => `${name}(1)`, source)
+const constantsOfAnotherFile = twoFiles((name) => `const ${name} = 5`, (name) => `${name} + 1`)
 
 /** `source` with its import of `name` under the alias `alias`. */
 function importedAs(source: string, name: string, alias: string): string {
@@ -335,10 +582,40 @@ describe('an app that has the name of an export for its own things', () => {
   it.each(EXPORTS)('keeps $names apart', ({ names, source }) => {
     const uses = names.reduce((text, name, n) => importedAs(text, name, `theirs${n}`), source)
     for (const target of TARGETS) {
-      for (const probe of Object.values(PROBES)) {
-        likeFreeNames(names, target, (called) => `${uses}\n${PROBE_IMPORTS}${called.map(probe).join('')}`)
-      }
+      for (const probe of Object.values(PROBES)) likeFreeNames(names, target, (called) => `${uses}\n${PROBE_IMPORTS}${called.map(probe).join('')}`)
+      likeFreeNames(names, target, functionsOfAnotherFile(uses))
       for (const probe of Object.values(PLAIN_PROBES)) likeFreeNames(names, target, (called) => `${PLAIN}${called.map(probe).join('')}`)
+    }
+  })
+})
+
+/** What the compiler and the plugins look for by its name, and what the native runtimes declare, in groups that one file can have. */
+const TAKEN_NAMES = (() => {
+  const { calls, exprs, exportRoles, serviceTables, unlowered } = firstPartyCompiler.registries
+  const exports = [
+    ...serviceTables.hooks,
+    ...calls.names,
+    ...calls.tier2Calls.keys(),
+    ...exprs.functions.keys(),
+    ...[...exportRoles.values()].flatMap((roles) => [...roles.keys()]),
+    ...[...unlowered.values()].flatMap(({ supported }) => [...(supported ?? [])]),
+  ]
+  // A keyword and a member of a SwiftUI view have a rule of their own, which a free name does not meet.
+  const isLikeAFreeName = (name: string): boolean => swiftIdent(name) === name && kotlinIdent(name) === name && !SWIFTUI_VIEW_MEMBERS.has(name)
+  const names = [...new Set([...exports, ...RUNTIME_NAMES])].filter((name) => /^[a-z_]\w*$/.test(name) && isLikeAFreeName(name)).sort()
+
+  return Array.from({ length: Math.ceil(names.length / 50) }, (_, n) => names.slice(n * 50, (n + 1) * 50))
+})()
+
+describe('an app that has, without an import, a name that the compiler or a native runtime knows', () => {
+  it('is tried with all of them', () => {
+    expect(TAKEN_NAMES.flat().length).toBeGreaterThan(1000)
+  })
+
+  it.each(TAKEN_NAMES.map((names) => ({ from: names[0], to: names.at(-1), names })))('has its own things: $from to $to', ({ names }) => {
+    for (const target of TARGETS) {
+      for (const probe of [FUNCTION, CONSTANT]) likeFreeNames(names, target, (called) => `${PROBE_IMPORTS}${called.map(probe).join('')}`)
+      for (const app of [functionsOfAnotherFile(), constantsOfAnotherFile]) likeFreeNames(names, target, app)
     }
   })
 })
