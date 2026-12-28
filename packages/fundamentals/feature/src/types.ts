@@ -168,7 +168,7 @@ export interface FeatureFormOptions<TValues extends object> {
 export interface FeatureTableOptions<TValues extends object> {
   /** Subset of schema fields to show as columns. If not provided, all fields are shown. */
   columns?: (keyof TValues & string)[]
-  /** Per-column overrides (header text, cell renderer, size, etc.). */
+  /** Options of a column over the ones from the schema: header, cell, sorting, filtering. */
   columnOverrides?: { [K in keyof TValues & string]?: Partial<ColumnDef<FeatureTableFeatures, TValues, TValues[K]>> }
   /**
    * Rows per page. When omitted, pagination is disabled and the row model
