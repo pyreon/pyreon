@@ -4,6 +4,7 @@
 import { globSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { parsePyreon } from '../index'
 import { createModuleIndex } from '../module-index'
 import { parseModule } from '../module-language'
 import { nameTable } from '../name-table'
@@ -186,6 +187,12 @@ export function App(props: { one: useParams }) { const { store } = useLot(); ret
     expect(code).toMatch(/\.useParams\b/)
     expect(code).not.toContain('useParams_')
   })
+})
+
+it('the parse of a file, for a tool, has the names of its author', () => {
+  const { components, ownNames } = parsePyreon(`${PRIMITIVES}${REACTIVITY}export function App() { const batch = signal(0); return <Text>{batch()}</Text> }`)
+  expect(components[0]!.decls).toEqual([expect.objectContaining({ kind: 'signal', name: 'batch' })])
+  expect([...ownNames!]).toEqual(['batch'])
 })
 
 /** The hooks that a source of the native router declares. */
