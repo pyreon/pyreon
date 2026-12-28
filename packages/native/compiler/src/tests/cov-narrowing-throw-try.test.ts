@@ -3,7 +3,7 @@
 // branch or after a guard. A narrowed optional must be rewritten to its binder through these bodies too, and a
 // shape that would change meaning (a catch binding that SHADOWS the binder) must decline rather than mis-bind.
 
-import { madeIdentifier } from '../binding'
+import { bindingOf, boundIdentifier, madeIdentifier } from '../binding'
 import { describe, expect, it } from 'vitest'
 import { emptyInferenceCtx } from '../infer-type'
 import type { InferenceCtx } from '../infer-type'
@@ -22,7 +22,8 @@ const shadowing = (name: string): ExprIR => ({ kind: 'arrow', params: [name], bo
 
 const subject = id('b')
 const len = mem(id('b'), 'length')
-const bLen = mem(id('bb'), 'length')
+// `b` under another name.
+const bLen = mem(boundIdentifier('bb', bindingOf(subject)), 'length')
 
 describe('narrowStmts through throw / try / switch', () => {
   it('a throw message is rewritten; a bare throw is kept as is', () => {
