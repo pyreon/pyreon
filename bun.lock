@@ -3514,6 +3514,7 @@
       },
       "devDependencies": {
         "@pyreon/attrs": "workspace:^",
+        "@pyreon/compiler": "workspace:^",
         "@pyreon/kinetic": "workspace:^",
         "@pyreon/perf-harness": "workspace:*",
         "@pyreon/preact-compat": "workspace:^",

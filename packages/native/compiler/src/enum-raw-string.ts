@@ -14,13 +14,15 @@
  *   Never Kotlin's `.name`: an entry is renamed when Kotlin cannot name the value (`'pt-br.v2'`), so its name is not
  *   the string.
  *
- * Anything else (a String, a `string[]`, an optional) is emitted as it is.
+ * An optional enum gives an optional string (`role?.rawValue`). Where a value is a union in one branch and a String in
+ * another (`flag ? role : 'none'`, `role ?? 'none'`), each branch is read on its own, so all are Strings. Anything else
+ * (a String, a `string[]`) is emitted as it is.
  *
  * This is the ONE place a plugin's String parameter reads a union value. `native-i18n-match-union-executes.test.ts`
  * compiles the emit against the real `PyreonLocales` runtimes and RUNS it with a renamed member, so a read that
  * returns an entry name fails there.
  */
-import { enumRawValue } from './enum-string'
+import { asStringExpr, enumRawValue } from './enum-string'
 import { inferType } from './infer-type'
 import type { InferenceCtx } from './infer-type'
 import type { ExprIR, TypeIR } from './types'
@@ -60,9 +62,48 @@ function compileTimeStrings(e: ExprIR, env: EnumRawStringEnv, seen: ReadonlySet<
   return undefined
 }
 
+/** `Lang | undefined`, `Lang | null` or both. */
+function isOptionalEnum({ branches }: Extract<TypeIR, { kind: 'union' }>, env: EnumRawStringEnv): boolean {
+  const values = branches.filter((b) => b.kind !== 'null' && b.kind !== 'undefined')
+
+  return values.length === 1 && values.length < branches.length && env.isEnum(values[0]!)
+}
+
+/**
+ * A value that is a union in one branch and a String in another, with its union branches read as strings: `flag ? role :
+ * 'none'` is `flag ? role.rawValue : 'none'`, also in parens and nested. `undefined` when it is all one of the two. The
+ * type of such a value says nothing: `role ?? 'none'` is typed as the union, although `none` is no case of it.
+ */
+function mixedAsStrings(e: ExprIR, env: EnumRawStringEnv): ExprIR | undefined {
+  const isNil = (b: ExprIR): boolean => b.kind === 'literal' && b.value === null
+  let unions = 0
+  let others = 0
+  const read = (b: ExprIR): ExprIR => {
+    if (b.kind === 'paren') return { ...b, inner: read(b.inner) }
+    if (b.kind === 'ternary') return { ...b, then: read(b.then), otherwise: read(b.otherwise) }
+    if (b.kind === 'logical' && b.op === '??') return { ...b, left: read(b.left), right: read(b.right) }
+    const type = env.inferType(b)
+    const isOptional = type.kind === 'union' && isOptionalEnum(type, env)
+    if (isOptional || env.isEnum(type)) {
+      unions++
+      // `String(b)` would make a text of a nil too.
+      return isOptional ? { kind: 'member', object: b, property: 'rawValue', optional: true } : asStringExpr(b)
+    }
+    if (!isNil(b)) others++
+
+    return b
+  }
+  const strings = read(e)
+
+  return unions > 0 && others > 0 ? strings : undefined
+}
+
 /** `e` as the String (or list of Strings) TypeScript reads it: see the module comment. */
 export function emitEnumAsString(e: ExprIR, env: EnumRawStringEnv): string {
+  const mixed = mixedAsStrings(e, env)
+  if (mixed !== undefined) return env.expr(mixed)
   const type = env.inferType(e)
+  if (type.kind === 'union' && isOptionalEnum(type, env)) return enumRawValue(env.expr(e), true)
   const single = env.isEnum(type)
   const list = type.kind === 'array' && env.isEnum(type.element)
   if (!single && !list) return env.expr(e)

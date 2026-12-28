@@ -59,9 +59,9 @@ function waitForOption(sel: HTMLSelectElement, value: unknown): void {
 
 /**
  * Turn on late-option handling for `<select value>` (#4820). The compiler
- * emits a call in every client module that renders `<select value>`, so apps
- * without one never ship it. Idempotent. Call it yourself only when you build
- * a `<select value>` with `h()` and no compiler.
+ * emits a call in every client module that renders `<select value>` or makes a
+ * select from its name, like `styled('select')`, so apps without one never ship
+ * it. Idempotent. Call it yourself only in an app that is not compiled.
  */
 export function trackSelectOptions(): void {
   _setSelectWaitHook(waitForOption)

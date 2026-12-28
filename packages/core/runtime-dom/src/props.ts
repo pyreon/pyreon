@@ -1095,7 +1095,7 @@ export const DEFAULT_VALUE_INIT = Symbol('pyreon.defaultValueInit')
 /**
  * `<select value>` whose option arrives after mount (#4820) — see
  * `select-wait.ts`. Installed only by `trackSelectOptions()`, which the compiler
- * emits for a module that renders `<select value>`, so a plain `mount` carries
+ * emits for a module that makes a select with a value, so a plain `mount` carries
  * just this slot and its call.
  */
 let selectWaitHook: ((sel: HTMLSelectElement, value: unknown) => void) | null = null
@@ -1127,8 +1127,8 @@ let hasHintedInputLimits = false
 /**
  * Dev, before an attribute is written: names `trackInputLimits()` for a range that
  * goes on showing the cut value when its limits allow more of the app's value.
- * The compiler cannot see a `type: 'range'` in a spread or in `h()`; neither
- * becomes a template, so `applyAttrProp` needs no hint.
+ * The compiler cannot see a `type: 'range'` in a spread, which never becomes a
+ * template, so `applyAttrProp` needs no hint.
  */
 function hintInputLimits(el: Element, key: string): void {
   const field = el as HTMLInputElement
@@ -1145,7 +1145,7 @@ function hintInputLimits(el: Element, key: string): void {
       hasHintedInputLimits = true
       // oxlint-disable-next-line no-console
       console.warn(
-        `[Pyreon] An <input type="range"> shows ${value} instead of ${copy.value}, because its limits changed after its value was written. In JSX, write type="range" on the element itself and not only in a spread. With h() or a compat package, call trackInputLimits() from '@pyreon/runtime-dom' once when the app starts.`,
+        `[Pyreon] An <input type="range"> shows ${value} instead of ${copy.value}, because its limits changed after its value was written. Write type="range" on the element itself and not only in a spread. In an app that is not compiled or uses a compat package, call trackInputLimits() from '@pyreon/runtime-dom' once when the app starts.`,
       )
     }
   })

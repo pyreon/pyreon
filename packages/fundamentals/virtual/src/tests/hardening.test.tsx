@@ -16,6 +16,7 @@ function mountWith<T>(fn: () => T): { result: T; unmount: () => void } {
     return null
   }
   const unmount = mount(<Wrapper />, el)
+
   return {
     result: result!,
     unmount: () => {
@@ -26,12 +27,13 @@ function mountWith<T>(fn: () => T): { result: T; unmount: () => void } {
 }
 
 describe('a null scroll element', () => {
-  it('warns in dev when getScrollElement() is still null after mount (zero rows, silently)', () => {
+  it('warns in dev when getScrollElement() is still null after mount (zero rows, silently)', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const { unmount } = mountWith(() =>
       useVirtualizer(() => ({ count: 100, getScrollElement: () => null, estimateSize: () => 20 })),
     )
-    expect(warn.mock.calls.some((c) => String(c[0]).includes('getScrollElement'))).toBe(true)
+    // The hook gives the element a second to come (`detached-scroll-element.test.tsx`).
+    await vi.waitFor(() => expect(warn.mock.calls.some((c) => String(c[0]).includes('getScrollElement'))).toBe(true), 5000)
     unmount()
   })
 

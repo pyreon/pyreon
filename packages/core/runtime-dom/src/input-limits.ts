@@ -43,9 +43,10 @@ function onWrite(el: Element, key: string, value: unknown): boolean {
 
 /**
  * Turn on the handling of an `<input>` whose limits change. The compiler emits a
- * call in every client module with such an `<input>`, so apps without one never
- * ship it. Idempotent. Call it yourself only when the compiler cannot see the
- * field: one built with `h()`, or a `type: 'range'` in a spread.
+ * call in every client module with such an `<input>` or with a component that has
+ * `type="range"`, so apps without one never ship it. Idempotent. Call it yourself
+ * only when the compiler cannot see a `type: 'range'` in a spread, or
+ * in an app that is not compiled.
  */
 export function trackInputLimits(): void {
   _setInputHook(onWrite)
