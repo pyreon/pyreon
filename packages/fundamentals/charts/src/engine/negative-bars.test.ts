@@ -102,7 +102,8 @@ it('the rounded corners are at the free end', () => {
 })
 
 describe('the foot of an area', () => {
-  const footOf = (values: number[], more: Partial<ChartSpec> = {}): 'top' | 'floor' => {
+  /** Where the area is closed, as a share of the plot from its bottom. */
+  const footOf = (values: number[], more: Partial<ChartSpec> = {}): number => {
     const rows = values.map((v, i) => ({ name: `n${i}`, v }))
     const spec = { ...specOf('plain', rows, false, more), series: resolveMarks(rows, [area<Row>((d) => d.v)]) }
     const plot = plotOf(spec)
@@ -111,20 +112,25 @@ describe('the foot of an area', () => {
     // The last two points close the area.
     const y = shape.points[shape.points.length - 1]!.y
     expect(shape.points[shape.points.length - 2]!.y).toBe(y)
-    expect([plot.y, plot.y + plot.h]).toContain(y)
 
-    return y === plot.y ? 'top' : 'floor'
+    return (plot.y + plot.h - y) / plot.h
   }
 
   it('is at the top when all values are negative, so the largest loss has the largest area', () => {
-    expect(footOf([-100, -20, -60])).toBe('top')
-    expect(footOf([-100, -20], { yDomain: { min: -200, max: -10 } })).toBe('top')
-    expect(footOf([-100, -20], { yInverse: true })).toBe('floor')
+    expect(footOf([-100, -20, -60])).toBe(1)
+    expect(footOf([-100, -20], { yDomain: { min: -200, max: -10 } })).toBe(1)
+    expect(footOf([-100, -20], { yInverse: true })).toBe(0)
   })
 
-  it('stays at the low end of the axis for every other chart', () => {
-    expect(footOf([100, 20, 60])).toBe('floor')
-    expect(footOf([-100, 60])).toBe('floor')
-    expect(footOf([100, 20], { yInverse: true })).toBe('top')
+  it('is the zero line when the axis has both signs, as for the bars beside it', () => {
+    expect(footOf([-100, 60], { yDomain: { min: -100, max: 300 } })).toBeCloseTo(0.25, 9)
+    expect(footOf([100, 60], { yDomain: { min: -100, max: 300 } })).toBeCloseTo(0.25, 9)
+    expect(footOf([-100, 60], { yDomain: { min: -100, max: 300 }, yInverse: true })).toBeCloseTo(0.75, 9)
+  })
+
+  it('stays at the low end of an axis without negative values', () => {
+    expect(footOf([100, 20, 60])).toBe(0)
+    expect(footOf([100, 60], { yDomain: { min: 50, max: 200 } })).toBe(0)
+    expect(footOf([100, 20], { yInverse: true })).toBe(1)
   })
 })
