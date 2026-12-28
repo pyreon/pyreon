@@ -163,6 +163,23 @@ describe('assets of a page are those its component uses', { timeout: TIMEOUT_MS 
     expect(titles.map((text) => /<title>(.*)<\/title>/.exec(text)![1]).sort()).toEqual([...pictures].sort())
   })
 
+  it('and no other file whose name ends alike, also without hashes in the names', async () => {
+    const own = join(mkdtempSync(join(scratch, 'files-')), 'background.svg')
+    writeFileSync(own, '<svg xmlns="http://www.w3.org/2000/svg"><title>of the middleware</title></svg>')
+    const plain: UserConfig = {
+      plugins: [
+        {
+          name: 'plain-names',
+          enforce: 'pre',
+          config: () => ({ build: { rolldownOptions: { output: { assetFileNames: 'assets/[name][extname]' } } } }),
+          transform: (code, id) => (id.endsWith('/report/[id].tsx') ? code.replace("'../../files/of-middleware.svg'", JSON.stringify(own)) : null),
+        },
+      ],
+    }
+    const { dist } = await buildApp({ mode: 'ssg', ...ISLANDS_ONLY }, plain, ROOT)
+    expect(readdirSync(join(dist, 'assets')).filter((file) => file.endsWith('background.svg'))).toEqual(['of-background.svg'])
+  })
+
   it('and those that a plugin gives the page when its file is written', async () => {
     const source = '<svg xmlns="http://www.w3.org/2000/svg"><title>late</title></svg>'
     const late: UserConfig = {

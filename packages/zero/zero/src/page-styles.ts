@@ -220,7 +220,7 @@ function namedIn(texts: readonly string[]): (file: string) => boolean {
   // A minifier escapes a bracket and an apostrophe: `photo\(1\).jpg`.
   const plain = texts.map((text) => text.replaceAll('\\', ''))
 
-  return (file) => plain.some((text) => text.includes(encodeURI(basename(file))))
+  return (file) => plain.some((text) => text.includes(`/${encodeURI(basename(file))}`))
 }
 
 /** A stylesheet that a module imports for its address. */
