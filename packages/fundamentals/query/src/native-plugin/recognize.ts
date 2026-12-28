@@ -230,7 +230,8 @@ export function recognizeQuery(_call: CallSite, ctx: ParseContext): ExtDeclSpec 
     // `useQuery<T>(() => getUser.query({ params: { … } }))` — resolves the
     // endpoint to a concrete URL + method (same compile-time templating as
     // `useFetch(getUser({ params }))`) and lowers to the SAME `kind: 'query'`
-    // PyreonQuery path, no emit change. The queryKey is `method:url` so the
+    // PyreonQuery path, no emit change. The queryKey is `method:url`, and
+    // `method:url:<digest of the body>` for a call that sends one, so the
     // native cache keys distinctly per endpoint call. Reactive params / a
     // computed baseUrl still stay web (resolveEndpointParts warns + bails).
     const resolved = ctx.requests.resolve(
@@ -240,7 +241,7 @@ export function recognizeQuery(_call: CallSite, ctx: ParseContext): ExtDeclSpec 
       // is honourable here (and only here — see the flag's own doc).
       // A runtime body / header is built per run, inside the harness — when the web's queryFn builds it. The harness also
       // passes the client's `use: [...]` to `PyreonHttp.send(…, middleware:)`.
-      { allowRuntimeParams: true, streaming: false, runtimeValues: true, middleware: true },
+      { allowRuntimeParams: true, streaming: false, runtimeValues: true, middleware: true, keyed: true },
     )
     if (!resolved) return null
     ctx.recordDecode(type, resolved.response)
@@ -275,20 +276,31 @@ export function recognizeQuery(_call: CallSite, ctx: ParseContext): ExtDeclSpec 
         )
       }
     }
-    if (resolved.urlExpr !== undefined) {
-      eqReq.urlExpr = resolved.urlExpr
+    if (resolved.upload !== undefined) {
+      ctx.report(
+        `Declaration ${name}: a file, a \`multipart\` form or a runtime \`body\` is not in the key of a native query, so two queries that send different ones to the same URL share one answer. Send it with \`useMutation\`, or put what makes it different into \`params\` or \`query\`.`,
+      )
+    }
+    const digest = resolved.bodyDigest
+    // `:` continues a key, so what invalidates `method:url` covers every body sent to it.
+    const literalDigest = digest?.kind === 'literal' ? `:${String(digest.value)}` : ''
+    if (resolved.urlExpr !== undefined) eqReq.urlExpr = resolved.urlExpr
+    if (resolved.urlExpr !== undefined || (digest !== undefined && digest.kind !== 'literal')) {
       // The cache key MUST carry the runtime parts too. A key built from the
       // literal `url` alone would collapse every id onto ONE cache entry —
       // the first user fetched would be served for every other id, and
       // nothing would re-fetch on change, because the harness re-runs on
       // KEY change. Same template, same exprs, `METHOD:` on the front.
-      const kq = [...(resolved.urlExpr as { quasis: string[] }).quasis]
+      const url = resolved.urlExpr as { quasis: string[]; exprs: ExprIR[] } | undefined
+      const kq = [...(url?.quasis ?? [resolved.url])]
+      const exprs = [...(url?.exprs ?? [])]
       kq[0] = `${resolved.method}:${kq[0] ?? ''}`
-      eqReq.queryKeyExpr = {
-        kind: 'template',
-        quasis: kq,
-        exprs: (resolved.urlExpr as { exprs: ExprIR[] }).exprs,
-      }
+      if (digest !== undefined && digest.kind !== 'literal') {
+        kq[kq.length - 1] += ':'
+        exprs.push(digest)
+        kq.push('')
+      } else kq[kq.length - 1] += literalDigest
+      eqReq.queryKeyExpr = { kind: 'template', quasis: kq, exprs }
     }
 
     return queryDecl({
@@ -297,7 +309,7 @@ export function recognizeQuery(_call: CallSite, ctx: ParseContext): ExtDeclSpec 
       // documents them as mutually exclusive, and the emit picks urlExpr
       // first, so leaving both set would be a silent contradiction.
       ...(resolved.urlExpr === undefined ? { url: resolved.url } : {}),
-      queryKey: `${resolved.method}:${resolved.url}`,
+      queryKey: `${resolved.method}:${resolved.url}${literalDigest}`,
       staleMillis: 0,
       ...eqReq,
     })

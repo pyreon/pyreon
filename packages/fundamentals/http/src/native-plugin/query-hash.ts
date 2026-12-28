@@ -11,6 +11,7 @@ import {
   type ExprIR,
   type ParseContext,
 } from '@pyreon/native-compiler/plugin-api'
+import { digestText } from '../body-key'
 
 // biome-ignore lint/suspicious/noExplicitAny: ESTree nodes are read structurally, as in the compiler.
 type AnyNode = any
@@ -82,9 +83,44 @@ function objectPieces(obj: AnyNode, ctx: ParseContext): JsonPiece[] | undefined 
   return out
 }
 
+/** `pieces` as one string expression: adjacent text joins a quasi, each runtime value opens the next. */
+function joinPieces(pieces: readonly JsonPiece[]): ExprIR {
+  const quasis: string[] = ['']
+  const exprs: ExprIR[] = []
+  for (const p of pieces) {
+    if (typeof p === 'string') quasis[quasis.length - 1] += p
+    else {
+      exprs.push(p)
+      quasis.push('')
+    }
+  }
+
+  return exprs.length === 0 ? { kind: 'literal', value: quasis[0] as string } : { kind: 'template', quasis, exprs }
+}
+
 /**
- * The hash TanStack gives the key `endpoint.query(arg)` builds — `[keyScope?, method, path, { params?, query? }]`,
- * the scope object present only for a non-empty `params` / `query` (`buildKey` in `@pyreon/http`'s `endpoint.ts`) — as
+ * The digest of a runtime `json` body — `bodyDigest({ json })` of `body-key.ts`, over the same text: the JSON with the
+ * keys of its object literals sorted. A shape whose keys cannot be read here (a spread) is digested as it is sent.
+ */
+export function jsonDigest(node: AnyNode, ctx: ParseContext): ExprIR {
+  const pieces = jsonPieces(node, ctx)
+  const json = pieces === undefined || pieces === DROPPED ? [{ kind: 'json-stringify', arg: ctx.expr(node) } as const] : pieces
+
+  return textDigest(['json:', ...json])
+}
+
+/** The digest of a body's tagged text: computed now when all of it is known, else by the runtime's `pyreonDigest`. */
+export function textDigest(pieces: readonly JsonPiece[]): ExprIR {
+  const text = joinPieces(pieces)
+
+  return text.kind === 'literal'
+    ? { kind: 'literal', value: digestText(text.value as string) }
+    : { kind: 'call', callee: { kind: 'identifier', name: 'pyreonDigest' }, args: [text] }
+}
+
+/**
+ * The hash TanStack gives the key `endpoint.query(arg)` builds — `[keyScope?, method, path, { params?, query?, body? }]`,
+ * the scope object present only for a body or a non-empty `params` / `query` (`buildKey` in `@pyreon/http`'s `endpoint.ts`) — as
  * a string expression: the text the web's `<queryHash> data is undefined` names. `undefined` when it cannot be spelled
  * natively (a non-literal `keyScope`, a spread or computed key); the caller then keeps its decode error and says so.
  * A runtime value is serialized by the web-identical `JSON.stringify`; one that is `undefined` at runtime, or an
@@ -94,6 +130,7 @@ export function endpointQueryHash(
   def: QueryHashEndpoint,
   clientScope: string | null | undefined,
   arg: AnyNode | undefined,
+  bodyDigest: ExprIR | undefined,
   ctx: ParseContext,
 ): ExprIR | undefined {
   const scope = def.keyScope !== undefined ? def.keyScope : clientScope
@@ -101,6 +138,8 @@ export function endpointQueryHash(
   const prefix = scope === undefined ? [def.method, def.pathTemplate] : [scope, def.method, def.pathTemplate]
   const pieces: JsonPiece[] = [JSON.stringify(prefix).slice(0, -1)]
   const sections: JsonPiece[][] = []
+  // First: the hash has its keys sorted, and `body` sorts before the others. A digest needs no escaping.
+  if (bodyDigest !== undefined) sections.push(['"body":"', bodyDigest.kind === 'literal' ? String(bodyDigest.value) : bodyDigest, '"'])
   for (const name of ['params', 'query'] as const) {
     const obj = unwrapTypeLayers(readObjectProp(arg, name)) as AnyNode | undefined
     if (obj === undefined || isNullishLiteral(obj)) continue
@@ -117,16 +156,6 @@ export function endpointQueryHash(
     pieces.push('}')
   }
   pieces.push(']')
-  // Fold into one template: adjacent text joins a quasi, each runtime value opens the next.
-  const quasis: string[] = ['']
-  const exprs: ExprIR[] = []
-  for (const p of pieces) {
-    if (typeof p === 'string') quasis[quasis.length - 1] += p
-    else {
-      exprs.push(p)
-      quasis.push('')
-    }
-  }
 
-  return exprs.length === 0 ? { kind: 'literal', value: quasis[0] as string } : { kind: 'template', quasis, exprs }
+  return joinPieces(pieces)
 }

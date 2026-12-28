@@ -27,7 +27,10 @@ it.each(['string', 'stream'] as const)('a page that the server renders (%s) hold
   }
   const handler = createHandler({
     App: () => h(QueryClientProvider, { client }, h(RouterView, null)),
-    routes: [{ path: '/', component: Page, loader: () => client.prefetchQuery(search.query(args)) }],
+    routes: [
+      { path: '/', component: Page, loader: () => client.prefetchQuery(search.query(args)) },
+      { path: '*', component: () => null },
+    ],
     mode,
     template:
       '<!DOCTYPE html><html><head><!--pyreon-head--></head><body><div id="app"><!--pyreon-app--></div><!--pyreon-scripts--></body></html>',

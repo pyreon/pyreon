@@ -181,6 +181,12 @@ export interface ResolvedRequest {
    */
   readonly queryHash?: ExprIR | undefined
   /**
+   * The digest of the body that is sent, as a string expression — the part of a cache key that tells two bodies apart.
+   * Only set for a caller that declared {@link RequestOptions.keyed}; absent for a request without a body and for one
+   * whose body cannot be compared (an {@link upload}).
+   */
+  readonly bodyDigest?: ExprIR | undefined
+  /**
    * The request deadline in milliseconds, decided as the web decides it (call → declaration → client → the client's
    * default). Absent means no deadline (`timeout: false`, or a source that has none).
    */
@@ -204,6 +210,8 @@ export interface RequestOptions {
    * omitted, as before.
    */
   readonly runtimeValues?: boolean | undefined
+  /** The caller keeps the answer under a key made of the request (a query), so it reads {@link ResolvedRequest.bodyDigest}. */
+  readonly keyed?: boolean | undefined
   /**
    * The caller reads only the request's IDENTITY (its method and URL, e.g. the cache key a mutation invalidates) and
    * sends nothing. A source must then not refuse for anything that only matters to a send: client middleware is neither
