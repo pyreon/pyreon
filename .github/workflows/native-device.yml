@@ -356,18 +356,14 @@ jobs:
     # owns them, so nothing is built twice except the two Swift packages
     # (PyreonRuntime + PyreonRouter, ~1-1.5 min, once per shard).
     #
-    # The split is by measured shard times. The first split (finance in b)
-    # ran a 40.4 / 31.9 / 42.5 min and b 49.5 / 46.9 min on PR #5322's runs
-    # 50929556246, 50947870381 and 50939322538 (b failed early there): b,
-    # with todomvc's five steps (build 1.8, UITest 2.7, RELEASE UITest 4.8,
-    # archive 2.1, release crash 3.9), counter 12.6-13.8, the counter iPad
-    # test and the Swift package unit tests 1.5-2.6, was the long one.
-    # finance (3.2-3.3) moved to a:
+    # The split is by measured shard times, in minutes. On run 52322051955
+    # (28 December 2026) a took 55.6 with finance in it, and b 37.2:
     #
-    #   a: router-demo 10.6-14.3 + tasks 12.8-16.9 + finance 3.2
-    #        + the router-demo iPad test 3.8-4.9  => ~35-46 min
-    #   b: todomvc 15.3 + showcase 0.3 + counter 12.6-13.8
-    #        + the counter iPad test + Swift unit  => ~44-46 min
+    #   a: tasks 22.7 + router-demo 11.8 + the router-demo iPad test 5.0
+    #   b: todomvc 14.3 + counter 11.1 + finance 6.7 + showcase 0.3
+    #        + the counter iPad test 5.0 + the Swift package unit tests 1.2
+    #
+    # With finance in b that run would have been about 49 and 44.
     #
     # The app → shard map is IOS_SHARDS below. Every app key a step selects by
     # must be in EXACTLY ONE shard: scripts/native-shards.sh fails the `changes`
@@ -450,7 +446,7 @@ jobs:
       IOS_SELECTED: ${{ needs.changes.outputs.ios-apps || 'all' }}
       # app → shard. Each key in exactly one shard (checked by
       # scripts/native-shards.sh, which reads this line from the file).
-      IOS_SHARDS: 'a=router-demo tasks finance;b=todomvc showcase counter'
+      IOS_SHARDS: 'a=router-demo tasks;b=todomvc showcase counter finance'
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
