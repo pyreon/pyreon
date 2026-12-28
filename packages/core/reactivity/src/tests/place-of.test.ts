@@ -7,11 +7,11 @@ describe('_placeOf()', () => {
     const seen: number[] = []
     const stop = renderEffect(() => void seen.push(count()))
     const broken = (() => {
-      _b.q = effectScope()
+      _b.q = [null, effectScope()]
       throw new Error('asked')
     }) as unknown as QueuedEffect
 
-    expect(_placeOf(broken)).toBeNull()
+    expect(_placeOf(broken)).toEqual([])
     expect([_b.f, _b.q]).toEqual([0, null])
     count.set(1)
     expect(seen).toEqual([0, 1])
