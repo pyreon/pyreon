@@ -609,11 +609,30 @@ export type CoverageOutcome =
  *
  * Pure — unit-tested.
  */
-/** Last ~700 chars of a child's output, ANSI-stripped, for failure records. */
+const TAIL_LENGTH = 700
+
+/**
+ * The first error a child printed, with the text under it up to its stack: `Error: Build failed with 1 error:` alone does not
+ * say which one. Report lines (JSON) are left out, they are read by {@link extractVitestFailures}.
+ */
+function firstErrorOf(output: string): string | undefined {
+  const lines = output.split('\n').filter((line) => line.trim() !== '' && !line.trimStart().startsWith('{'))
+  const start = lines.findIndex((line) => /\b\w*Error\b[^:]*: \S/.test(line))
+  if (start === -1) return undefined
+  const end = lines.findIndex((line, i) => i > start && /^\s+at /.test(line))
+
+  return lines.slice(start, Math.min(end === -1 ? start + 3 : end, start + 3)).join('\n').slice(0, 500)
+}
+
+/** The end of a child's output for a failure record, ANSI-stripped, after its first error when the end no longer holds it. */
 function tailOf(stdout: string): string {
   // oxlint-disable-next-line no-control-regex -- deliberately matching ESC to strip ANSI color codes
   const clean = stdout.replace(/\x1b\[[0-9;]*m/g, '').trimEnd()
-  return clean.length > 700 ? '…' + clean.slice(-700) : clean
+  if (clean.length <= TAIL_LENGTH) return clean
+  const tail = clean.slice(-TAIL_LENGTH)
+  const error = firstErrorOf(clean)
+
+  return error === undefined || tail.includes(error.split('\n')[0]!) ? `…${tail}` : `${error}\n…${tail}`
 }
 
 /** A test the child's `--reporter=json` blob recorded as failed. */
