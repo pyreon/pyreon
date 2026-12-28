@@ -5,6 +5,8 @@
  * guards at runtime. The bundle-level half (the engine really leaving the
  * output) is locked in @pyreon/zero, which is the build that defines it.
  */
+import { resetScope } from '@pyreon/reactivity'
+import { lazy } from '../lazy'
 import { hydrateLoaderData } from '../loader'
 import { notFound } from '../not-found'
 import { createRouter } from '../router'
@@ -74,6 +76,24 @@ describe('__PYREON_ROUTER_LOADERS__', () => {
     await router.revalidate()
     await router.isReady()
     expect(guard).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(['a guard', 'the code of the page'])('shows no page when the user signs out while %s is awaited and the flag is false', async (step) => {
+    flag.__PYREON_ROUTER_LOADERS__ = false
+    let go!: () => void
+    const awaited = new Promise<void>((resolve) => (go = resolve))
+    const routes: RouteRecord[] =
+      step === 'a guard'
+        ? [{ path: '/', component: Page }, { path: '/a', component: Page, beforeEnter: () => awaited.then(() => true) }]
+        : [{ path: '/', component: Page }, { path: '/a', component: lazy(() => awaited.then(() => ({ default: Page }))) }]
+    const router = createRouter({ routes, url: '/' })
+    await router.isReady()
+    const navigation = router.push('/a')
+    await resetScope('user')
+    go()
+
+    expect(await navigation).toBe('superseded')
+    expect(router.currentRoute().path).toBe('/')
   })
 
   it("takes over a guard's `notFound()` page of the server when the flag is false", () => {
