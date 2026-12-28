@@ -310,7 +310,7 @@ function TaskSearch() {
 }
 ```
 
-With an empty text nothing is sent. `isPending()` is `true` then, because there is no data, so use `isLoading()` for the "Searching…" text. The second argument takes the options `params` and `staleTime`. Two searches with the same text and other `params` are stored on their own.
+With an empty text nothing is sent. `isPending()` is `true` then, because there is no data, so use `isLoading()` for the "Searching…" text. The second argument takes the same options as `useList`: `params`, `page`, `pageSize`, `staleTime` and `enabled`.
 
 Each key press sends a request. To wait until the reader stops typing, search for the text with a delay:
 

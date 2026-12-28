@@ -109,7 +109,7 @@ export interface FeatureErrorResponse {
 export type ListParams = Record<string, string | number | boolean>
 
 /**
- * Query options for useList.
+ * Query options for useList and useSearch.
  */
 export interface ListOptions {
   /** Additional query parameters appended to the URL. A function is read again when a signal in it changes. */

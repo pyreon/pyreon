@@ -377,6 +377,29 @@ export function defineFeature<TValues extends object>(
     return { root, item: id === undefined ? root : [...root, id] }
   }
 
+  /** The query of `useList()` and, with a `term`, of `useSearch()`: both take every one of the options. */
+  function listQuery(options: ListOptions | undefined, term?: string) {
+    const page = resolvePageValue(options?.page)
+    const params: ListParams = {
+      ...currentParams(options),
+      ...(page !== undefined ? { page, pageSize: options?.pageSize ?? 20 } : {}),
+    }
+    const isSearch = term !== undefined
+    const sent = isSearch ? { ...params, q: term } : params
+    const hasParams = Object.keys(params).length > 0
+
+    return {
+      queryKey: isSearch ? featureKey('search', term, ...(hasParams ? [params] : [])) : featureKey('list', params),
+      // `{ signal }` is TanStack's per-fetch AbortSignal. Without it an
+      // unmounted component would go on fetching.
+      queryFn: ({ signal: abortSignal }: { signal: AbortSignal }) =>
+        http.list<TValues>(api, isSearch || hasParams ? sent : undefined, abortSignal),
+      ...(options?.staleTime != null ? { staleTime: options.staleTime } : {}),
+      // An empty text finds nothing, so it is not sent.
+      ...(isSearch || options?.enabled != null ? { enabled: term !== '' && options?.enabled !== false } : {}),
+    }
+  }
+
   return {
     name,
     api,
@@ -391,32 +414,7 @@ export function defineFeature<TValues extends object>(
     // ─── Queries ────────────────────────────────────────────────────
 
     useList(options?: ListOptions) {
-      return _useQuery(() => {
-        const pageValue = resolvePageValue(options?.page)
-        const pageSize = options?.pageSize ?? 20
-
-        const params: ListParams = { ...currentParams(options) }
-
-        if (pageValue !== undefined) {
-          params.page = pageValue
-          params.pageSize = pageSize
-        }
-
-        return {
-          queryKey: featureKey('list', params),
-          // `{ signal }` is TanStack's per-fetch AbortSignal. Forwarding it
-          // is what makes cancellation work at all; dropping it (as this
-          // did until now) leaves an unmounted component fetching.
-          queryFn: ({ signal: abortSignal }) =>
-            http.list<TValues>(
-              api,
-              Object.keys(params).length > 0 ? params : undefined,
-              abortSignal,
-            ),
-          ...(options?.staleTime != null ? { staleTime: options.staleTime } : {}),
-          ...(options?.enabled != null ? { enabled: options.enabled } : {}),
-        }
-      })
+      return _useQuery(() => listQuery(options))
     },
 
     useById(id) {
@@ -436,18 +434,7 @@ export function defineFeature<TValues extends object>(
     },
 
     useSearch(searchTerm, options?: ListOptions) {
-      return _useQuery(() => {
-        const term = searchTerm()
-        const params = currentParams(options)
-
-        return {
-          // The params are part of the answer, so they are part of its key.
-          queryKey: params ? featureKey('search', term, params) : featureKey('search', term),
-          queryFn: ({ signal: abortSignal }) => http.list<TValues>(api, { ...params, q: term }, abortSignal),
-          enabled: term.length > 0,
-          ...(options?.staleTime != null ? { staleTime: options.staleTime } : {}),
-        }
-      })
+      return _useQuery(() => listQuery(options, searchTerm()))
     },
 
     // ─── Mutations ──────────────────────────────────────────────────
