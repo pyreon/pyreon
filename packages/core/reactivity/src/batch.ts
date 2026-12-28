@@ -47,7 +47,7 @@ interface BatchState {
   /** 0: no flush is running. 1: a flush. 2: a flush, in an effect pass. */
   f: 0 | 1 | 2
   /** The owner of what is created now: the innermost `effect()` (or text slot) that is running. */
-  o: QueuedEffect | null
+  o: Owner | null
   /** The stamp of an owner found clear since the last booking (see `EQ`), or -1: none is. */
   v: number
   /** The last stamp given out. */
@@ -79,7 +79,7 @@ interface BatchState {
    * There only while content leaves (./rest). Does this run rest? Without an owner it is asked about something that failed:
    * does nobody need it now? And for the moment in which a run is called only to answer (`_placeOf`).
    */
-  l: ((run: QueuedEffect | LazyTarget | undefined, owner?: QueuedEffect | null, place?: unknown) => boolean) | null
+  l: ((run: QueuedEffect | LazyTarget | undefined, owner?: Owner | null, place?: unknown) => boolean) | null
   /** How often something was read that the server cannot know (./browser-signal). Only compared: did this content read one? */
   u: number
   /** Something threw while nobody heard it: `resetScope()` may be loaded long after, and cannot ask what is broken. */
@@ -92,8 +92,9 @@ interface BatchState {
   /** Not `null` while a run is called only to answer: what it has answered (`_placeOf`). */
   q: Answer | null
 }
+
 /** What a run answers when it is asked where it belongs: the owner of its content, and the context it was made in. */
-export type Answer = readonly [owner?: QueuedEffect | null | undefined, place?: unknown]
+export type Answer = readonly [owner?: Owner | null | undefined, place?: unknown]
 
 export const _b: BatchState = {
   d: 0,
@@ -125,6 +126,7 @@ interface QueuedRefresh {
   /** @internal tier-1 membership flag — 1 = queued, 0/undefined = idle. Created lazily on first enqueue. */
   _rq?: 0 | 1
 }
+
 export const recomputeQueue: QueuedRefresh[] = []
 
 // Effect-queue intrusive fields. `effect()` creates them up front (see the
@@ -152,14 +154,26 @@ const enum EQ {
   Next = 2,
   Gone = 3,
 }
+
+/** Stands for an owner that is not there yet (`RunCapture`), or for none ({@link _alone}). It is never queued. */
+export interface OwnerToBe {
+  _eq: number
+  _o: Owner | null
+  /** Only {@link _alone}: the context of the code that this content does not belong to. */
+  _at?: unknown
+}
+
+/** What content belongs to. */
+export type Owner = QueuedEffect | OwnerToBe
+
 export interface QueuedEffect {
   (): void
   _eq?: number
   _vg?: number
   /** The owner of an owner: what was running when it was created. */
-  _o?: QueuedEffect | null
-  /** Only {@link _alone}: the context of the code that this content does not belong to. */
-  _at?: unknown
+  _o?: Owner | null
+  /** Only an {@link OwnerToBe} has it. */
+  _at?: undefined
   /** The pass in which it runs whatever its owners do: it has waited one pass. */
   _w?: number
   /** A binding that was asked for another run in its first one (`askedBinding` in effect.ts). */
@@ -169,6 +183,7 @@ export interface QueuedEffect {
   /** Dev only: its name or place, for the warning about an endless loop. */
   _label?: string
 }
+
 const curEffects: QueuedEffect[] = []
 const nextEffects: QueuedEffect[] = []
 
@@ -211,6 +226,7 @@ interface LazySource {
   _s1: (() => void) | null
   _s: Set<() => void> | (() => void) | null
 }
+
 /**
  * A computed's staleness, ordered so a stronger mark is the larger number:
  *  - `CLEAN` (0): the cached value is current.
@@ -230,12 +246,14 @@ interface LazySource {
  * inline across modules under isolated transpilation).
  */
 export type Stale = 0 | 1 | 2 | 3 | 4
+
 export interface LazyTarget extends LazySource {
   _dirty: Stale
   _disposed: boolean
   _d1: (() => void) | null
   _d: Set<() => void> | null
 }
+
 export interface LazyNotify {
   (): void
   /** @internal true on every computed notify (lazy AND eager). */
@@ -352,21 +370,21 @@ export function enqueueEagerRefresh(refresh: () => void): void {
  * its owners, queued for the next pass, or kept because its content rests) and the caller returns. The same when it
  * is only asked where it belongs (`_placeOf`).
  */
-export function _waits(owner: QueuedEffect | null | undefined, run: QueuedEffect, place?: unknown): boolean {
+export function _waits(owner: Owner | null | undefined, run: QueuedEffect, place?: unknown): boolean {
   return (_b.f !== 0 && !!owner && owner._eq !== _b.v && runOwners(owner, run)) || (_b.l !== null && _b.l(run, owner, place))
 }
 
-function runOwners(owner: QueuedEffect, run: QueuedEffect): boolean {
+function runOwners(owner: Owner, run: QueuedEffect): boolean {
   if (_b.v < 0) _b.v = ++_b.n
   let clear = true
-  let o: QueuedEffect | null | undefined
+  let o: Owner | null | undefined
   for (o = owner; o && o._eq !== _b.v; o = o._o) {
     if (o._eq === EQ.Cur) {
-      take(o)
+      take(o as QueuedEffect)
       // Queued while the owner runs: an owner that removes it takes it out.
       run._eq = EQ.Cur
       // It waits for its own owners first, so the outermost one decides first.
-      attempt(o)
+      attempt(o as QueuedEffect)
       if (run._eq === EQ.Cur) {
         run._eq = EQ.Idle
         // Again from the start: it may have another owner to wait for.
@@ -430,7 +448,7 @@ export function _readers(c: LazyTarget): QueuedEffect[] {
  * that happens later (`_ownContent`), so a pass in which somebody asks builds
  * something.
  */
-export function _contentOwner(): QueuedEffect | null {
+export function _contentOwner(): Owner | null {
   _b.p |= 8
   return _b.o
 }
@@ -439,7 +457,7 @@ export function _contentOwner(): QueuedEffect | null {
  * Run `mount` with `slot`, the updater of a text slot, as the owner of what it
  * creates: the slot replaces that content on its next run.
  */
-export function _ownContent<T>(slot: QueuedEffect | null, mount: () => T): T {
+export function _ownContent<T>(slot: Owner | null, mount: () => T): T {
   if (slot === null) return mount()
   const owner = _b.o
   // Kept from the first time: a direct updater re-runs with no owner around it.
@@ -536,7 +554,7 @@ const answers: NonNullable<BatchState['l']> = (_run, owner, place) => {
  * what is around that scope: the context `at` of the code that used it first. An error in the scope is not one of the
  * boundaries there. A boundary in an app that the scope mounts is further in, and takes it.
  */
-export const _alone = (at: unknown): QueuedEffect => ({ _eq: EQ.Idle, _o: null, _at: at }) as unknown as QueuedEffect
+export const _alone = (at: unknown): OwnerToBe => ({ _eq: EQ.Idle, _o: null, _at: at })
 
 /** Is it a binding or a listener? A computed goes before its readers, and an `effect()` or a slot before its content. */
 export function ownsNothing(run: QueuedEffect): boolean {
@@ -977,6 +995,7 @@ export function propagateLazyDirty(
         return
       }
       enqueuePendingNotification(sub)
+
       return
     }
     const st = c._dirty
@@ -1063,6 +1082,7 @@ export function _muteRunner(runner: () => void): number {
   // Inside a pass a runner that already ran routes to the next pass (Next);
   // otherwise to the current one (Cur). Claiming that slot dedups it.
   q._eq = q._vg === _b.g ? EQ.Next : EQ.Cur
+
   return prev
 }
 
@@ -1080,6 +1100,7 @@ export function enqueuePendingNotification(notify: () => void): void {
     const c = (notify as LazyNotify)._c
     if (c !== undefined) _markLazyAndPropagate(c, 2)
     else notify()
+
     return
   }
   const q = notify as QueuedEffect

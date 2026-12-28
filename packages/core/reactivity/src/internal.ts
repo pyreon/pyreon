@@ -27,12 +27,14 @@ export {
   _hasOwner,
   _noopDispose,
   _leaveOwnerFrame,
+  _newRun,
   _of,
   _openOwnerFrame,
   _ownEnd,
   _recordOwned,
   _releaseRun,
   _renderBind,
+  _slotValue,
   type CleanupFrameToken,
   type RunCapture,
 } from './effect'
@@ -94,6 +96,7 @@ export {
   type Answer,
   type LazyNotify,
   type LazyTarget,
+  type Owner,
   type QueuedEffect,
 } from './batch'
 export {

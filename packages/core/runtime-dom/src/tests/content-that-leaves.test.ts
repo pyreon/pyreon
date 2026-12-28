@@ -168,6 +168,25 @@ for (const [where, wrap] of Object.entries(IN)) {
           stop = () => {}
           expect(told).toEqual([])
         })
+
+        it(`${what}, ${at}: rests too when a batch tells it before its condition`, async () => {
+          const page = wrap(inside, 'isOpen()')
+          const more = 'const isOpen = signal(true); box.leave = () => batch(() => { user.set(null); isOpen.set(false) }); box.back = () => batch(() => { user.set({ name: "Bob" }); isOpen.set(true) })'
+          const w = at === 'mounted' ? start(page, more) : await hydrated(page, more)
+          const before = content()
+          // The second time the content is a later build.
+          for (const _ of [1, 2]) {
+            w.box.leave!()
+            expect(told).toEqual([])
+            expect(content()).toBe(before)
+            endLeave()
+            expect(section()).toBeNull()
+            w.box.back!()
+            expect(content()).toBe(fresh(wrap(inside), 'Bob'))
+            w.user.set({ name: 'Ann' })
+            expect(content()).toBe(before)
+          }
+        })
       }
     }
 

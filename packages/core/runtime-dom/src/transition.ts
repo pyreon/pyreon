@@ -2,7 +2,7 @@ import type { NativeItem, VNode, VNodeChild } from '@pyreon/core'
 import { Fragment, h, nativeCompat, onMount, onUnmount } from '@pyreon/core'
 import { _createVNode, _isVNode } from '@pyreon/core/internal'
 import { effect, runUntracked, signal } from '@pyreon/reactivity'
-import { _b, _contentOf, _endRest, _rest, _wake, type QueuedEffect } from '@pyreon/reactivity/internal'
+import { _b, _contentOf, _endRest, _rest, _wake, type Owner, type QueuedEffect } from '@pyreon/reactivity/internal'
 import { leaveClasses, phaseClasses, runCssPhase, tell } from './css-phase'
 import { keepsItself } from './live-fragment'
 import { joinRefs } from './teardown'
@@ -86,7 +86,7 @@ function Transition(props: TransitionProps): VNodeChild {
   let cancelTransition: (() => void) | null = null
   // The effect that says whether it leaves, and the owner of what is in it: nothing in there runs while it leaves.
   let decider: QueuedEffect
-  let content: QueuedEffect | null = null
+  let content: Owner | null = null
   const isBuilt = () => {
     content = _contentOf(decider)
   }
@@ -139,7 +139,7 @@ function Transition(props: TransitionProps): VNodeChild {
   // Owned by this component; the first run only notes the start value.
   // pyreon-lint-disable-next-line pyreon/no-imperative-effect-on-create
   effect(() => {
-    decider = _b.o!
+    decider = _b.o as QueuedEffect
     const visible = Boolean(readShow())
     // `show` may read more than one signal: only a change of its value counts.
     if (visible === shown) return

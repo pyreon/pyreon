@@ -16,6 +16,7 @@ import {
   _rdNoteTarget,
   _rdOpenBindingFrame,
   _renderBind,
+  _slotValue,
   _waits,
 } from '@pyreon/reactivity/internal'
 import { _tagTextBinding } from './binding-registry'
@@ -419,7 +420,7 @@ function bindTextTracked(fn: () => unknown, node: Text, ownerAtSetup: ReturnType
   const mark = _of.l.length
   const disposeEffect = _renderBind(() => {
     if (process.env.NODE_ENV !== 'production') _noteReads()
-    const v = _call(into, fn)
+    const v = _slotValue(_call, into, fn)
     if (core !== null) {
       core.apply(v as VNodeChild)
       return
@@ -438,6 +439,7 @@ function bindTextTracked(fn: () => unknown, node: Text, ownerAtSetup: ReturnType
           into &&= parent
           core = createPolyTextCore(node, parent, ownerAtSetup)
           core.apply(v as VNodeChild)
+
           return
         }
       }

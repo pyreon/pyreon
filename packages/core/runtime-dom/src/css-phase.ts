@@ -1,6 +1,6 @@
 import { reportError } from '@pyreon/core'
 import { runUntracked } from '@pyreon/reactivity'
-import { _reportLater, _wake, type QueuedEffect } from '@pyreon/reactivity/internal'
+import { _reportLater, _wake, type Owner } from '@pyreon/reactivity/internal'
 
 /** How long after its computed end an animation is ended by the timer. */
 const END_MARGIN = 50
@@ -154,7 +154,7 @@ export const phaseClasses = (props: ClassProps, way: Way): string[] =>
   runUntracked(() => (['From', 'Active', 'To'] as const).map((step) => props[`${way}${step}`] ?? `${props.name ?? 'pyreon'}-${way}-${step.toLowerCase()}`))
 
 /** The classes of a leave of `content`, which rests already. When a prop throws there is no leave, so the content goes on. */
-export const leaveClasses = (props: ClassProps, content: QueuedEffect | null): string[] => {
+export const leaveClasses = (props: ClassProps, content: Owner | null): string[] => {
   try {
     return phaseClasses(props, 'leave')
   } catch (err) {

@@ -5,6 +5,7 @@ import {
   enqueuePendingNotification,
   type LazyNotify,
   type LazyTarget,
+  type Owner,
   type QueuedEffect,
 } from './batch'
 
@@ -21,10 +22,10 @@ import {
 // that leaves loads it.
 
 /** The owners whose content rests, each with what would have run in it since. */
-const resting = new Map<QueuedEffect, Set<QueuedEffect>>()
+const resting = new Map<Owner, Set<QueuedEffect>>()
 
 /** `_b.l`: does `run` rest? It is kept for later then. Without an owner, `run` is what failed. */
-function rests(run: QueuedEffect | LazyTarget | undefined, owner?: QueuedEffect | null): boolean {
+function rests(run: QueuedEffect | LazyTarget | undefined, owner?: Owner | null): boolean {
   if (!owner) return !!run && '_dirty' in run && isMissed(run)
   const missed = resting.get(owner)
   if (!missed) return rests(run, owner._o)
@@ -53,7 +54,7 @@ function isMissed(computed: LazyTarget): boolean {
 }
 
 /** @internal From now on nothing in the content of `owner` runs. */
-export function _rest(owner: QueuedEffect | null): void {
+export function _rest(owner: Owner | null): void {
   if (!owner) return
   resting.set(owner, new Set())
   _b.l = rests
@@ -64,7 +65,7 @@ export function _rest(owner: QueuedEffect | null): void {
  * when `remove` throws. In an update that is running, `remove` may only queue the owner. That is enough: an owner runs
  * before all that is in it.
  */
-export function _endRest(owner: QueuedEffect | null, remove?: () => void): void {
+export function _endRest(owner: Owner | null, remove?: () => void): void {
   try {
     remove?.()
   } finally {
@@ -74,7 +75,7 @@ export function _endRest(owner: QueuedEffect | null, remove?: () => void): void 
 }
 
 /** @internal The content of `owner` goes on. What has missed a change runs once: it asks again, because an owner further in can rest. */
-export function _wake(owner: QueuedEffect | null): void {
+export function _wake(owner: Owner | null): void {
   const missed = resting.get(owner!)
   _endRest(owner)
   // 3: it was disposed in the meantime (`EQ.Gone`).
@@ -86,7 +87,7 @@ export function _wake(owner: QueuedEffect | null): void {
  * component that says whether the content leaves, and the content waits for it, as for every owner. `null` when the
  * content has no owner in this component: it is always there, so it never rests.
  */
-export function _contentOf(decider: QueuedEffect): QueuedEffect | null {
+export function _contentOf(decider: QueuedEffect): Owner | null {
   let o = _b.o
   while (o && o._o !== decider && o._o !== decider._o) o = o._o ?? null
   if (o) o._o = decider

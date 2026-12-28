@@ -1,7 +1,7 @@
 import { onUnmount } from '@pyreon/core'
 import { _keepErrorsIn } from '@pyreon/core/internal'
 import { type Signal, watch } from '@pyreon/reactivity'
-import { _b, _contentOf, _endRest, _rest, _wake, type QueuedEffect } from '@pyreon/reactivity/internal'
+import { _b, _contentOf, _endRest, _rest, _wake, type Owner, type QueuedEffect } from '@pyreon/reactivity/internal'
 import type { TransitionStage } from './types'
 
 /** What the effect that follows `show` knows of the content: nothing in it runs from the start of a leave to its end. */
@@ -15,7 +15,7 @@ export interface Followed {
 /** Moves `stage` when `show` changes. The first run only notes the start: an `appear` begins when the element is there. */
 export const followShow = (show: () => boolean, stage: Signal<TransitionStage>): Followed => {
   let decider: QueuedEffect | undefined
-  let content: QueuedEffect | null = null
+  let content: Owner | null = null
   // Content that was hidden at the start is always on the page, so it does not rest. What fails in it while it is out of
   // view does not replace the page around it.
   let isOut = false
@@ -25,7 +25,7 @@ export const followShow = (show: () => boolean, stage: Signal<TransitionStage>):
     show,
     (isShown) => {
       if (!decider) {
-        decider = _b.o!
+        decider = _b.o as QueuedEffect
         return
       }
       isOut = !isShown
