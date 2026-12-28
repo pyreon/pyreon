@@ -64,6 +64,32 @@ export function joinRefs<T>(own: unknown, added: (el: T | null) => void): unknow
 }
 
 /**
+ * Call `fn` with no reader. What a component reads while it is set up, and what a ref reads, belongs to them. A run can be
+ * going on around them: an accessor that builds a compiled element (`rows().map(…)`), an effect that mounts a page. That
+ * run must not follow those reads, or it builds everything again on every change. An effect made in here still ends with
+ * that run (`_t.n` stays).
+ */
+export function unread<A, B, C, D, E, T>(fn: (a: A, b: B, c: C, d: D, e: E) => T, a: A, b: B, c: C, d: D, e: E): T {
+  const reader = _t.e
+  _t.e = null
+  try {
+    return fn(a, b, c, d, e)
+  } finally {
+    _t.e = reader
+  }
+}
+
+/** Hand a ref its element. */
+export function giveRef(ref: unknown, el: Element): void {
+  unread(setRef, ref, el)
+}
+
+function setRef(ref: unknown, el: Element): void {
+  if (typeof ref === 'function') ref(el)
+  else (ref as { current: Element }).current = el
+}
+
+/**
  * Hand a ref `null` at unmount, guarded as above: a callback ref is called,
  * an object ref's `current` is cleared (its setter can be user code: a
  * signal-backed ref, a Proxy). A falsy ref (`ref={cond && r}`) is no ref.

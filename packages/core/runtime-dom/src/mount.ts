@@ -72,7 +72,7 @@ import { _take } from './late'
 import { setupDelegation } from './delegate'
 import type { LiveFragment } from './live-fragment'
 import { enqueue, type Mounted, runMount } from './on-mount'
-import { guardHook, releaseRef, report } from './teardown'
+import { giveRef, guardHook, releaseRef, report, unread } from './teardown'
 import { portalHost } from './portal-targets'
 import { _hydration } from './hydration-seam'
 import { _adoptingCompiledBind, _noteReads, reportFirstContent, reportFirstText } from './hydration-debug'
@@ -333,7 +333,7 @@ export function mountChild(
   if (vnode.type === (PortalSymbol as unknown as string)) return mountPortal(vnode)
 
   if (typeof vnode.type === 'function') {
-    return _ownEnd(mark, mountComponent(vnode as VNode & { type: ComponentFn }, parent, anchor))
+    return _ownEnd(mark, unread(mountComponent, vnode as VNode & { type: ComponentFn }, parent, anchor))
   }
 
   // A VNode whose type is not mountable warns in dev and renders nothing; in
@@ -511,10 +511,7 @@ function mountElement(vnode: VNode, parent: Node, anchor: Node | null): Cleanup 
 
   // Populate ref after the element is in the DOM
   const ref = props.ref as RefProp<Element> | null | undefined
-  if (ref) {
-    if (typeof ref === 'function') ref(el)
-    else ref.current = el
-  }
+  if (ref) giveRef(ref, el)
 
   if (!propCleanup && childCleanup === noop && !ref) {
     if (_elementDepth > 0) return noop

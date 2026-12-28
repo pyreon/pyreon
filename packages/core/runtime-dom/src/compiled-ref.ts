@@ -1,6 +1,6 @@
 import { _noopDispose } from '@pyreon/reactivity/internal'
 import { _hydration } from './hydration-seam'
-import { releaseRef } from './teardown'
+import { giveRef, releaseRef } from './teardown'
 
 /**
  * Compiler-emitted `ref` application for a template element: the h() path's
@@ -27,14 +27,8 @@ export function _ref(el: Element, ref: unknown): () => void {
   // No ref (a spread without one reaches here through `.r()`): no user code.
   if (ref == null) return _noopDispose
   _hydration.hide?.(el)
-  if (typeof ref === 'function') {
-    ;(ref as (el: Element | null) => void)(el)
-    return () => releaseRef(ref)
-  }
-  if (typeof ref === 'object') {
-    ;(ref as { current: Element | null }).current = el
-    return () => releaseRef(ref)
-  }
+  if (typeof ref !== 'function' && typeof ref !== 'object') return _noopDispose
+  giveRef(ref, el)
 
-  return _noopDispose
+  return () => releaseRef(ref)
 }
