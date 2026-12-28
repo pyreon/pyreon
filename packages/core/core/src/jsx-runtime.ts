@@ -1391,6 +1391,15 @@ export interface SvgAttributes extends PyreonHTMLAttributes<SVGElement> {
 type SvgAttributesOf<E extends SVGElement> = Omit<SvgAttributes, keyof PyreonHTMLAttributes> &
   Omit<PyreonHTMLAttributes<E>, 'ref'> & { ref?: RefProp<E> | Ref<SVGElement> | undefined }
 
+/**
+ * The attributes of a tag that has only the common ones: `ref` and the events
+ * have its class. An object for any HTML element (`createRef<HTMLElement>()`)
+ * holds it as well.
+ */
+type HtmlAttributesOf<E extends HTMLElement> = Omit<PyreonHTMLAttributes<E>, 'ref'> & {
+  ref?: RefProp<E> | Ref<HTMLElement> | undefined
+}
+
 declare global {
   namespace JSX {
     /** The type that JSX expressions evaluate to */
@@ -1419,10 +1428,10 @@ declare global {
 
     interface IntrinsicElements {
       // Document structure
-      html: PyreonHTMLAttributes
-      head: PyreonHTMLAttributes
-      body: PyreonHTMLAttributes
-      title: PyreonHTMLAttributes
+      html: HtmlAttributesOf<HTMLHtmlElement>
+      head: HtmlAttributesOf<HTMLHeadElement>
+      body: HtmlAttributesOf<HTMLBodyElement>
+      title: HtmlAttributesOf<HTMLTitleElement>
       base: BaseAttributes
       meta: MetaAttributes
       link: LinkAttributes
@@ -1439,23 +1448,23 @@ declare global {
       article: PyreonHTMLAttributes
       address: PyreonHTMLAttributes
       search: PyreonHTMLAttributes
-      h1: PyreonHTMLAttributes
-      h2: PyreonHTMLAttributes
-      h3: PyreonHTMLAttributes
-      h4: PyreonHTMLAttributes
-      h5: PyreonHTMLAttributes
-      h6: PyreonHTMLAttributes
+      h1: HtmlAttributesOf<HTMLHeadingElement>
+      h2: HtmlAttributesOf<HTMLHeadingElement>
+      h3: HtmlAttributesOf<HTMLHeadingElement>
+      h4: HtmlAttributesOf<HTMLHeadingElement>
+      h5: HtmlAttributesOf<HTMLHeadingElement>
+      h6: HtmlAttributesOf<HTMLHeadingElement>
       hgroup: PyreonHTMLAttributes
       // Block text
-      p: PyreonHTMLAttributes
-      pre: PyreonHTMLAttributes
+      p: HtmlAttributesOf<HTMLParagraphElement>
+      pre: HtmlAttributesOf<HTMLPreElement>
       blockquote: QuoteAttributes
       figure: PyreonHTMLAttributes
       figcaption: PyreonHTMLAttributes
-      div: PyreonHTMLAttributes
-      hr: PyreonHTMLAttributes
+      div: HtmlAttributesOf<HTMLDivElement>
+      hr: HtmlAttributesOf<HTMLHRElement>
       // Inline text
-      span: PyreonHTMLAttributes
+      span: HtmlAttributesOf<HTMLSpanElement>
       a: AnchorAttributes
       em: PyreonHTMLAttributes
       strong: PyreonHTMLAttributes
@@ -1478,7 +1487,7 @@ declare global {
       u: PyreonHTMLAttributes
       bdi: PyreonHTMLAttributes
       bdo: PyreonHTMLAttributes
-      br: PyreonHTMLAttributes
+      br: HtmlAttributesOf<HTMLBRElement>
       wbr: PyreonHTMLAttributes
       ruby: PyreonHTMLAttributes
       rt: PyreonHTMLAttributes
@@ -1488,10 +1497,10 @@ declare global {
       del: ModAttributes
       ins: ModAttributes
       // Lists
-      ul: PyreonHTMLAttributes
+      ul: HtmlAttributesOf<HTMLUListElement>
       ol: OlAttributes
       li: LiAttributes
-      dl: PyreonHTMLAttributes
+      dl: HtmlAttributesOf<HTMLDListElement>
       dt: PyreonHTMLAttributes
       dd: PyreonHTMLAttributes
       // Forms
@@ -1500,7 +1509,7 @@ declare global {
       input: InputAttributes
       button: ButtonAttributes
       select: SelectAttributes
-      datalist: PyreonHTMLAttributes
+      datalist: HtmlAttributesOf<HTMLDataListElement>
       optgroup: OptgroupAttributes
       option: OptionAttributes
       textarea: TextareaAttributes
@@ -1508,16 +1517,16 @@ declare global {
       progress: ProgressAttributes
       meter: MeterAttributes
       fieldset: FieldsetAttributes
-      legend: PyreonHTMLAttributes
+      legend: HtmlAttributesOf<HTMLLegendElement>
       // Tables
-      table: PyreonHTMLAttributes
-      caption: PyreonHTMLAttributes
+      table: HtmlAttributesOf<HTMLTableElement>
+      caption: HtmlAttributesOf<HTMLTableCaptionElement>
       colgroup: ColAttributes
       col: ColAttributes
-      thead: PyreonHTMLAttributes
-      tbody: PyreonHTMLAttributes
-      tfoot: PyreonHTMLAttributes
-      tr: PyreonHTMLAttributes
+      thead: HtmlAttributesOf<HTMLTableSectionElement>
+      tbody: HtmlAttributesOf<HTMLTableSectionElement>
+      tfoot: HtmlAttributesOf<HTMLTableSectionElement>
+      tr: HtmlAttributesOf<HTMLTableRowElement>
       th: ThAttributes
       td: TdAttributes
       // Media
@@ -1526,7 +1535,7 @@ declare global {
       audio: AudioAttributes
       source: SourceAttributes
       track: TrackAttributes
-      picture: PyreonHTMLAttributes
+      picture: HtmlAttributesOf<HTMLPictureElement>
       canvas: CanvasAttributes
       map: MapAttributes
       area: AreaAttributes
@@ -1601,7 +1610,7 @@ declare global {
       object: ObjectAttributes
       param: ParamAttributes
       // Semantic / misc
-      menu: PyreonHTMLAttributes
+      menu: HtmlAttributesOf<HTMLMenuElement>
       menuitem: PyreonHTMLAttributes
       template: TemplateAttributes
       slot: SlotAttributes

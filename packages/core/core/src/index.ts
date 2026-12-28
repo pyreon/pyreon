@@ -91,6 +91,7 @@ export {
   removeUndefinedProps,
   splitProps,
 } from './props'
+export type { MergedProps } from './props'
 export { createUniqueId } from './unique-id'
 export type { ElementRef, Ref, RefCallback, RefProp } from './ref'
 export { createRef, elementRef } from './ref'
