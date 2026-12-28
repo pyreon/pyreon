@@ -71,5 +71,6 @@ export function collectRouteInputsFromManifest(args: CollectRouteInputsArgs): Ro
     inputs.push(input)
   }
   inputs.sort((a, b) => a.path.localeCompare(b.path))
+
   return inputs
 }

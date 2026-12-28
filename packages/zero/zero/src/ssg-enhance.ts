@@ -143,6 +143,7 @@ export function injectViewTransitions(html: string): string {
  * theme changes.
  */
 const RULES_TAG = '<style data-pyreon-styler'
+
 const STYLER_TAGS = [
   ['<style data-pyreon-vars', '<link rel="stylesheet" data-pyreon-vars'],
   [RULES_TAG, '<link rel="stylesheet"'],

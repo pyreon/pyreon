@@ -720,15 +720,13 @@ function reportRenderFailure(onError: ServerErrorHandler | undefined, err: unkno
  * request scope, and `renderShell` for `renderToStream`'s `shellPrefix`. The
  * head slot holds the preloads, the styles the render used so far and the page's
  * head tags, as in string mode (a page with none of them keeps the exact bytes it
- * had before), and the
- * `htmlAttrs` / `bodyAttrs` known at the shell are written into its `<html>` /
- * `<body>` tags and the links of the page's stylesheets at the end of its head
- * (`shellDocumentAttrs`). `interleave` delivers later changes.
+ * had before). The `htmlAttrs` / `bodyAttrs` known at the shell are written into
+ * its `<html>` / `<body>` tags, and the links of the page's stylesheets at the end
+ * of its head (`shellDocumentAttrs`). `interleave` delivers later changes.
  */
 function streamShellHead(
   compiled: CompiledTemplate,
-  appPreload: string,
-  styles: () => string,
+  page: { preload: string; styles: () => string },
   nonce: string | undefined,
   nonceAttr: string,
   reportStreamError: ((err: unknown) => void) | undefined,
@@ -745,7 +743,7 @@ function streamShellHead(
   })
   provide(HeadContext, head.context)
   const renderShell = (): string => {
-    const own = { styles: styles() }
+    const own = { styles: page.styles() }
     let { p0, p1 } = shellDocumentAttrs(compiled, own)
     const tags = head.shell((htmlAttrs, bodyAttrs) => {
       const shell = shellDocumentAttrs(compiled, { ...own, htmlAttrs, bodyAttrs })
@@ -757,7 +755,7 @@ function streamShellHead(
 
     // In the order of a string page, whose app stylesheet comes behind the slot
     // or in front of it: the styles have to win or lose against it the same way.
-    return p0 + [appPreload, _streamHeadStyles(nonceAttr), tags].filter(Boolean).join('\n') + p1
+    return p0 + [page.preload, _streamHeadStyles(nonceAttr), tags].filter(Boolean).join('\n') + p1
   }
 
   return { renderShell, interleave: head.update }
@@ -832,8 +830,7 @@ async function renderStreamResponse(
   const shellTail = (): string => p2 + (sawIsland ? `${islandPreloads}\n  ` : '') + scripts + p3
   const safeNonce = nonce ? nonce.replace(/["'<>\s]/g, '') : ''
   const nonceAttr = safeNonce ? ` nonce="${safeNonce}"` : ''
-  const head = streamShellHead(compiled, islandsOnly ? '' : preload.app, styles, nonce, nonceAttr, reportStreamError)
-  const renderShell = head.renderShell
+  const head = streamShellHead(compiled, { preload: islandsOnly ? '' : preload.app, styles }, nonce, nonceAttr, reportStreamError)
   // Server-to-browser state (store, query) goes out wherever the stream can
   // write a script: after the shell, after each Suspense swap (a store first
   // written inside a late boundary arrives with that boundary's markup), and at
@@ -855,7 +852,7 @@ async function renderStreamResponse(
   // Before the headers go out it is answered with its 3xx, as in string mode;
   // after that with a client-side redirect (`clientRedirectTail`).
   const thrown = watchStreamRedirect()
-  const options = streamRenderOptions({ shellPrefix: renderShell, interleave, onFlowControl: thrown.take }, signal, suspenseTimeoutMs, nonce)
+  const options = streamRenderOptions({ shellPrefix: head.renderShell, interleave, onFlowControl: thrown.take }, signal, suspenseTimeoutMs, nonce)
   // Strings: the shell, the scripts and a redirect are written around them, and
   // `push` below encodes the whole document once.
   const reader = _renderToTextStream(renderToStream, h(_Page, { islandsOnly }, app), options).getReader()
@@ -878,7 +875,7 @@ async function renderStreamResponse(
       const ensureShell = (): void => {
         if (shellSent) return
         shellSent = true
-        push(renderShell())
+        push(head.renderShell())
       }
 
       // After the headers, a component's `redirect()` leaves the page in the

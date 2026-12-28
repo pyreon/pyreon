@@ -17,13 +17,17 @@ const page = (file: string, component: ComponentFn, options: Partial<RouteRecord
   component: lazy(() => Promise.resolve({ default: component }), { hmrId: file }),
   ...options,
 })
+
 const text = (value: string): ComponentFn => () => h('main', null, value)
 const layout: ComponentFn = () => h('section', null, h(RouterView, null))
+
 const throws: ComponentFn = () => {
   throw new Error('no page')
 }
+
 const errorPage = text('error page') as RouteRecord['errorComponent']
 
+// pyreon-lint-disable-next-line pyreon/no-missing-fallback -- a test fixture: the layout's `notFoundComponent` answers
 const routes = [
   {
     path: '/',
@@ -68,6 +72,7 @@ const STYLES: ClientStyles = {
     '/src/shop/cart.tsx': ['/assets/cart.css'],
   },
 }
+
 const LAYOUT = ['start', 'reset', 'layout']
 
 const TEMPLATE = `<!doctype html>

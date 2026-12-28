@@ -377,6 +377,7 @@ const RouterView: ComponentFn<RouterViewProps> = (props) => {
       const state = createViewState(router, routeOf, rec, depth, route)
       shown = state
       router._views?.set(rec, state)
+
       return renderWithLoader(router, rec, comp, liveRouteProps(routeOf, rec, depth, route), state)
     }
 
