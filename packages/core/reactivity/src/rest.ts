@@ -25,7 +25,7 @@ const resting = new Map<QueuedEffect, Set<QueuedEffect>>()
 
 /** `_b.l`: does `run` rest? It is kept for later then. Without an owner, `run` is what failed. */
 function rests(run: QueuedEffect | LazyTarget | undefined, owner?: QueuedEffect | null): boolean {
-  if (!owner) return !!run && '_dirty' in run && _readers(run).length !== 0 && isMissed(run)
+  if (!owner) return !!run && '_dirty' in run && isMissed(run)
   const missed = resting.get(owner)
   if (!missed) return rests(run, owner._o)
   missed.add(run as QueuedEffect)
@@ -38,9 +38,11 @@ function rests(run: QueuedEffect | LazyTarget | undefined, owner?: QueuedEffect 
 /**
  * A computed threw. When everything that reads it rests, nobody needs the value now, and nobody is told. It is evaluated
  * again when that goes on: a computed that threw counts as fresh and has its last value, and no reader hears of it.
+ * Not one without a reader: a call that nobody tracks has read it, an event handler for example.
  */
 function isMissed(computed: LazyTarget): boolean {
-  const is = _readers(computed).every((reader) => {
+  const readers = _readers(computed)
+  const is = readers.length !== 0 && readers.every((reader) => {
     const by = (reader as LazyNotify)._c ?? (reader as LazyNotify)._e
 
     return by ? isMissed(by) : !reader._l && rests(reader, _placeOf(reader)[0])
