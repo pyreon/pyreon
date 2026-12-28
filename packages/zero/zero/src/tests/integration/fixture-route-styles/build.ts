@@ -8,10 +8,10 @@ import { zeroPlugin } from '../../../vite-plugin'
 const FIXTURE = import.meta.dirname
 
 /** `zero` is the app's `zero({ … })`, `vite` what its Vite config adds. */
-export async function buildRouteStylesFixture(outDir: string, zero: ZeroConfig, vite: UserConfig = {}): Promise<void> {
+export async function buildRouteStylesFixture(outDir: string, zero: ZeroConfig, vite: Omit<UserConfig, 'cacheDir'> = {}): Promise<void> {
   await build({
-    ...vite,
     cacheDir: testCacheDir(),
+    ...vite,
     root: FIXTURE,
     configFile: false,
     logLevel: 'error',

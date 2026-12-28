@@ -70,7 +70,7 @@ import {
   mkdirOnce,
   writeFileAtomic,
 } from './ssr-build-shared'
-import { type FileAddress, computeClientStartKeys, fileAddress, readClientManifest } from './client-files'
+import { computeClientStartKeys, fileAddress, readClientManifest } from './client-files'
 import { serverPageStyles } from './page-styles'
 import {
   computeEntryHrefs,
@@ -1365,8 +1365,6 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
   // so it emits assets exactly as the outer build did. Route URLs read
   // `config.base`, the ROUTE base (see `routeBaseOf` in config.ts).
   let assetBase = '/'
-  /** The address of a file of the client build in the pages. */
-  let address!: FileAddress
   // Replaced in configResolved with Vite's logger (honours `logLevel`).
   // oxlint-disable-next-line no-console
   let logInfo: (msg: string) => void = (msg) => console.log(msg)
@@ -1475,7 +1473,6 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
       // From here on `config.base` is the ROUTE base (see adoptRouteBase).
       adoptRouteBase(config, userConfig.base, resolved.base)
       assetBase = resolved.base
-      address = fileAddress(assetBase, resolved.experimental.renderBuiltUrl)
       // Informational build output goes through Vite's logger so it honours
       // `logLevel` — a caller running `vite build --logLevel warn`, or a tool
       // driving zero programmatically, must not get the progress narration.
@@ -1578,6 +1575,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
       await materializeEntry(entryPath, renderSsgEntrySource(i18nLocales, config.mode ?? 'ssg', config.routeRules))
 
       const clientManifest = await readClientManifest(distDir, thisBuild.build.manifest)
+      const address = fileAddress(assetBase, thisBuild.experimental.renderBuiltUrl)
       const nonce = thisBuild.html?.cspNonce
       const client = { root, outDir: distDir, manifest: clientManifest, address, nonce }
 

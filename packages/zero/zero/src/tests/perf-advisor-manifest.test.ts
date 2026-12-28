@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { ViteManifest } from '../ssg-modulepreload'
+import type { ViteManifest } from '../client-files'
 import { runAdvisor } from '../perf-advisor/checks'
 import { collectRouteInputsFromManifest } from '../perf-advisor/manifest-inputs'
 import { buildAdvisorArtifact, formatAdvisorReport } from '../perf-advisor/report'

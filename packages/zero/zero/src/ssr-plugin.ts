@@ -83,7 +83,7 @@ import { resolveConfig } from './config'
 import { consoleWarn } from './config-code'
 import { checkEntry, findServerEntry, readSecondCache, reportBundle } from './entry-source'
 import { hasServer } from './has-server'
-import { type FileAddress, type ViteManifest, fileAddress, readClientManifest } from './client-files'
+import { type ViteManifest, fileAddress, readClientManifest } from './client-files'
 import { collectFileRouteModes } from './fs-router'
 import { serverPageStyles } from './page-styles'
 import { formatRouteModeTable } from './route-modes'
@@ -158,8 +158,6 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
   // so it emits assets exactly as the outer build did. Route URLs read
   // `config.base`, the ROUTE base (see `routeBaseOf` in config.ts).
   let assetBase = '/'
-  /** The address of a file of the client build in the pages. */
-  let address!: FileAddress
   // Replaced in configResolved with Vite's logger (honours `logLevel`).
   // oxlint-disable-next-line no-console
   let logInfo: (msg: string) => void = (msg) => console.log(msg)
@@ -248,7 +246,6 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
       // From here on `config.base` is the ROUTE base (see adoptRouteBase).
       adoptRouteBase(config, userConfig.base, resolved.base)
       assetBase = resolved.base
-      address = fileAddress(assetBase, resolved.experimental.renderBuiltUrl)
       resolvedPlugins = resolved.plugins as readonly Plugin[]
     },
 
@@ -369,6 +366,7 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
       // page), the same sets the SSG pages preload. Baked into the server
       // bundle; `createServer` hands them to the handler, which emits them
       // per page. Empty when the entry is not lazy.
+      const address = fileAddress(assetBase, thisBuild.experimental.renderBuiltUrl)
       const clientPreload =
         clientManifest && builtTemplate
           ? computeClientStartPreload(clientManifest, builtTemplate, address)
