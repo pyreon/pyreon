@@ -6927,7 +6927,8 @@ public func renderChartIn(_ raw: ChartSpec, _ measure: (String, Double) -> Doubl
         }
       }
     }
-    let stackedSeries = spec.series.filter({ s in s.kind == "stacked" })
+    let stackedAt = indicesOf(spec, "stacked")
+    let stackedSeries = stackedAt.map({ k in spec.series[k] })
     if stackedSeries.count > 0 {
       let stackSegs = spec.horizontal == true ? setLaidH(spec, "stacked", plot, yDomain) : setLaid(spec, "stacked", plot, yDomain)
       let fmtS = (spec.yFormat ?? plain)
@@ -6940,8 +6941,9 @@ public func renderChartIn(_ raw: ChartSpec, _ measure: (String, Double) -> Doubl
         if lvlS > 0 {
           out.append(emphasisOutline(rS, lvlS, t.label))
         }
-        if stackedSeries[seg.seriesIndex].showValues == true && progress >= 1.0 {
-          let labS = valueLabel(fmtS(seg.value), PyreonChartPt(x: rS.x + rS.w / 2.0, y: rS.y + rS.h / 2.0), "middle", "middle", t)
+        let vS = raw.stackNormalize == true ? seg.value : printed(stackedAt[seg.seriesIndex], seg.datumIndex)
+        if stackedSeries[seg.seriesIndex].showValues == true && progress >= 1.0 && isFiniteValue(vS) {
+          let labS = valueLabel(fmtS(vS), PyreonChartPt(x: rS.x + rS.w / 2.0, y: rS.y + rS.h / 2.0), "middle", "middle", t)
           out.append(seg.datumIndex < rowKeys.count ? keyedLabel(rowKeys[seg.datumIndex], labS) : labS)
         }
       }
@@ -6967,7 +6969,8 @@ public func renderChartIn(_ raw: ChartSpec, _ measure: (String, Double) -> Doubl
         }
       }
     }
-    let areaStack = spec.horizontal == true ? [] : spec.series.filter({ s in s.kind == "stackedArea" })
+    let areaAt = spec.horizontal == true ? [] : indicesOf(spec, "stackedArea")
+    let areaStack = areaAt.map({ k in spec.series[k] })
     if areaStack.count > 0 {
       let levels = levelsOf(areaStack)
       let origin = yDomain.min > 0.0 ? yDomain.min : yDomain.max < 0.0 ? yDomain.max : 0.0
@@ -6997,7 +7000,7 @@ public func renderChartIn(_ raw: ChartSpec, _ measure: (String, Double) -> Doubl
           if sA.showValues == true && progress >= 1.0 {
             let fmtA = (spec.yFormat ?? plain)
             for i in 0..<upper.count {
-              let v = i < sA.values.count ? sA.values[i] : Double.nan
+              let v = printed(areaAt[k], i)
               if !isFiniteValue(v) {
                 continue
               }

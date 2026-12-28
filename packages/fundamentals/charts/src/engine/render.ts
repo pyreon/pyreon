@@ -1354,7 +1354,8 @@ export function renderChartIn(raw: ChartSpec, measure: MeasureText, l: PlotLayou
   // Before this, `horizontal` simply filtered stacked and grouped series out:
   // the chart drew its axes and nothing else, with no warning — a population
   // pyramid or a ranked breakdown rendered as an empty box.
-  const stackedSeries = spec.series.filter((s) => s.kind === 'stacked')
+  const stackedAt = indicesOf(spec, 'stacked')
+  const stackedSeries = stackedAt.map((k) => spec.series[k]!)
   if (stackedSeries.length > 0) {
     const stackSegs = spec.horizontal === true
       ? setLaidH(spec, 'stacked', plot, yDomain)
@@ -1370,8 +1371,10 @@ export function renderChartIn(raw: ChartSpec, measure: MeasureText, l: PlotLayou
       // A stacked segment labels INSIDE itself: its value is the segment's
       // own, not the running total, and there is no outside edge to hang it
       // from that would not collide with the segment above.
-      if (stackedSeries[seg.seriesIndex]!.showValues === true && progress >= 1.0) {
-        const labS = valueLabel(fmtS(seg.value), { x: rS.x + rS.w / 2.0, y: rS.y + rS.h / 2.0 }, 'middle', 'middle', t)
+      // A normalized stack prints the share, which is what it shows.
+      const vS = raw.stackNormalize === true ? seg.value : printed(stackedAt[seg.seriesIndex]!, seg.datumIndex)
+      if (stackedSeries[seg.seriesIndex]!.showValues === true && progress >= 1.0 && isFiniteValue(vS)) {
+        const labS = valueLabel(fmtS(vS), { x: rS.x + rS.w / 2.0, y: rS.y + rS.h / 2.0 }, 'middle', 'middle', t)
         out.push(seg.datumIndex < rowKeys.length ? keyedLabel(rowKeys[seg.datumIndex]!, labS) : labS)
       }
     }
@@ -1403,7 +1406,8 @@ export function renderChartIn(raw: ChartSpec, measure: MeasureText, l: PlotLayou
   // Stacked areas are laid out as a SET, like stacked bars: each band is
   // filled between the running total below it and its own top, so the
   // outline of the topmost series is the total.
-  const areaStack = spec.horizontal === true ? [] : spec.series.filter((s) => s.kind === 'stackedArea')
+  const areaAt = spec.horizontal === true ? [] : indicesOf(spec, 'stackedArea')
+  const areaStack = areaAt.map((k) => spec.series[k]!)
   if (areaStack.length > 0) {
     const levels = levelsOf(areaStack)
     // A band with nothing below it fills to zero, held inside the axis (ECharts' `origin: 'auto'`).
@@ -1434,7 +1438,7 @@ export function renderChartIn(raw: ChartSpec, measure: MeasureText, l: PlotLayou
         if (sA.showValues === true && progress >= 1.0) {
           const fmtA = spec.yFormat ?? plain
           for (let i = 0; i < upper.length; i++) {
-            const v = i < sA.values.length ? sA.values[i]! : NaN
+            const v = printed(areaAt[k]!, i)
             if (!isFiniteValue(v)) continue
             const labA = valueLabel(fmtA(v), { x: upper[i]!.x, y: (upper[i]!.y + lower[i]!.y) / 2.0 }, 'middle', 'middle', t)
             out.push(i < rowKeys.length ? keyedLabel(rowKeys[i]!, labA) : labA)

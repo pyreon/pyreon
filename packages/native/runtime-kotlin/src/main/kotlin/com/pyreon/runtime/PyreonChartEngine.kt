@@ -3938,7 +3938,8 @@ fun renderChartIn(raw: ChartSpec, measure: (String, Double) -> Double, l: PlotLa
         }
       }
     }
-    val stackedSeries = spec.series.filter({ s -> s.kind == "stacked" })
+    val stackedAt = indicesOf(spec, "stacked")
+    val stackedSeries = stackedAt.map({ k -> spec.series[(k).toInt()] })
     if (stackedSeries.length > 0L) {
       val stackSegs = if (spec.horizontal == true) setLaidH(spec, "stacked", plot, yDomain) else setLaid(spec, "stacked", plot, yDomain)
       val fmtS = (spec.yFormat ?: ::plain)
@@ -3951,8 +3952,9 @@ fun renderChartIn(raw: ChartSpec, measure: (String, Double) -> Double, l: PlotLa
         if (lvlS > 0L) {
           out.add(emphasisOutline(rS, lvlS, t.label))
         }
-        if (stackedSeries[(seg.seriesIndex).toInt()].showValues == true && progress >= 1.0) {
-          val labS = valueLabel(fmtS(seg.value), PyreonChartPt(x = rS.x + rS.w / 2.0, y = rS.y + rS.h / 2.0), "middle", "middle", t)
+        val vS = if (raw.stackNormalize == true) seg.value else printed(stackedAt[(seg.seriesIndex).toInt()], seg.datumIndex)
+        if (stackedSeries[(seg.seriesIndex).toInt()].showValues == true && progress >= 1.0 && isFiniteValue(vS)) {
+          val labS = valueLabel(fmtS(vS), PyreonChartPt(x = rS.x + rS.w / 2.0, y = rS.y + rS.h / 2.0), "middle", "middle", t)
           out.add(if (seg.datumIndex < rowKeys.length) keyedLabel(rowKeys[(seg.datumIndex).toInt()], labS) else labS)
         }
       }
@@ -3978,7 +3980,8 @@ fun renderChartIn(raw: ChartSpec, measure: (String, Double) -> Double, l: PlotLa
         }
       }
     }
-    val areaStack = if (spec.horizontal == true) listOf() else spec.series.filter({ s -> s.kind == "stackedArea" })
+    val areaAt = if (spec.horizontal == true) listOf() else indicesOf(spec, "stackedArea")
+    val areaStack = areaAt.map({ k -> spec.series[(k).toInt()] })
     if (areaStack.length > 0L) {
       val levels = levelsOf(areaStack)
       val origin = if (yDomain.min > 0.0) yDomain.min else if (yDomain.max < 0.0) yDomain.max else 0.0
@@ -4008,7 +4011,7 @@ fun renderChartIn(raw: ChartSpec, measure: (String, Double) -> Double, l: PlotLa
           if (sA.showValues == true && progress >= 1.0) {
             val fmtA = (spec.yFormat ?: ::plain)
             for (i in 0L until upper.length) {
-              val v = if (i < sA.values.length) sA.values[(i).toInt()] else Double.NaN
+              val v = printed(areaAt[(k).toInt()], i)
               if (!isFiniteValue(v)) {
                 continue
               }
