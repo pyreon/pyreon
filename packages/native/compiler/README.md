@@ -250,6 +250,10 @@ A plugin that returns IR says what its own nodes are:
   means what the app's node means;
 - `cloneIr(value)` for a copy. `structuredClone` leaves the binding out.
 
+What the app declares under the name of an export (`const batch = signal(0)`) has another name while the file is compiled,
+so a comparison with `batch` never meets it. The output and the messages have the author's name again. Where a plugin holds
+such a declaration against a key that the app wrote (`store.batch()`), it compares with `authorsNames(declaration.name)`.
+
 A recognizer reads parsed nodes, not IR: `parsedBinding(node)` is the same answer for a name in them, `namedTag(node)` for
 a component in an option (`component: Stack`).
 
