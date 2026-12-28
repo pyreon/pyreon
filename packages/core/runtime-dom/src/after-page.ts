@@ -3,7 +3,8 @@
  * the content is in place, and in an update everything that shows the new value has been written. All of them run in the order
  * they came, before the call that caused them returns, and what they write is one update that follows them.
  *
- * An effect that belongs to a mount which failed never runs: the list of that mount is dropped, and what waits with it.
+ * What came during a mount that throws never runs: its list is dropped. A component that goes alone, or whose
+ * `<ErrorBoundary>` shows something else by then, has to look itself whether it is still there.
  */
 import { batch } from '@pyreon/reactivity'
 import { _errorHandler, _reportLater } from '@pyreon/reactivity/internal'

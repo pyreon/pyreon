@@ -16,7 +16,7 @@ const seen = new Set<string>()
 const told = new WeakSet<Function>()
 let body: Body | null = null
 
-/** The build calls it at the end of each file whose JSX it has read. */
+/** The build calls it at the start of each file whose JSX it has read. */
 export const _seen = (file: string): void => void seen.add(file)
 
 export function inBody<T>(component: ComponentFn<never>, run: () => T): T {
