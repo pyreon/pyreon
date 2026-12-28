@@ -2350,7 +2350,7 @@ npx @pyreon/cli@latest upgrade --to {{@version:0.60}} --exact --write  # apply
 npm update                                                   # or bun install / pnpm install / yarn install
 ```
 
-The command lists with file and line what it leaves to you, and ends with exit code 2 then. In a workspace with a version catalog, run it once, in the root. In any other workspace, run it in each package that it names: it ends with exit code 1 until all of them are raised. If your versions are at 0.60 already, see [The versions are raised already](#the-versions-are-raised-already).
+The command lists with file and line what it leaves to you, and ends with exit code 2 then. In a workspace with a version catalog, run it once, in the root, with the CLI of 0.62 or later. In any other workspace, run it in each package that it names: it ends with exit code 1 until all of them are raised. If your versions are at 0.60 already, see [The versions are raised already](#the-versions-are-raised-already).
 
 After that, run the type checker. It finds most of the places that you change by hand. The table names the rest: the first groups concern most apps, the last ones only apps that use the package.
 
