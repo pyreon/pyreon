@@ -1,6 +1,7 @@
 import type { ComponentFn, Props, VNodeChild } from '@pyreon/core'
 import { Fragment, h } from '@pyreon/core'
 import { _appComponent, _isVNode } from '@pyreon/core/internal'
+import { computed } from '@pyreon/reactivity'
 import { hasMarker } from './isPyreonComponent'
 import { withProps } from './withProps'
 
@@ -50,8 +51,27 @@ export const renderPlain = (content: unknown, attachProps?: Attached): VNodeChil
   show(content, attachProps, (one) => one as VNodeChild)
 
 /** A function that asks for no props and does not say that it is a component, as the compiler makes one of `{open() ? … : …}`. */
-const isBare = (value: unknown): value is (props?: Attached) => unknown =>
+export const isBare = (value: unknown): value is () => unknown =>
   typeof value === 'function' && value.length === 0 && !hasMarker(value)
+
+interface Followed {
+  /** The function. It gives the child of now. */
+  read: () => unknown
+  /** What to put on the page for that child. */
+  put: (child: unknown) => VNodeChild
+}
+
+const Follow = ({ read, put }: Followed): VNodeChild => {
+  // In an array, so that a list which was changed in place counts as a new one.
+  const child = computed(() => [read()])
+  // The first run is part of this setup: if the function is a component after all, its hooks work.
+  child()
+
+  return () => put(child()[0])
+}
+
+/** The child of a bare function (see `isBare`): `put` shows what it gives, and again when a signal that it read changes. */
+export const follow = (read: Followed['read'], put: Followed['put']): VNodeChild => h(Follow, { read, put })
 
 /** What a parent gives to its children. */
 export interface Given {
@@ -72,15 +92,9 @@ export interface Given {
 export const renderChild = (content: unknown, given: Given): VNodeChild => {
   const each = (list: readonly VNodeChild[]) => list.map((one) => renderChild(one, given))
   if (Array.isArray(content)) return given.each ? (each(content) as VNodeChild) : content
-  if (isBare(content)) {
-    const props = given.component
-    // It may be a component without a marker, so it is called as one. A bare function that it returns is an accessor.
-    const into = (result: unknown): VNodeChild =>
-      isBare(result) ? ((() => into(result())) as VNodeChild) : renderChild(result, given)
-    const Child = (): VNodeChild => into(content(props))
-
-    return h(Child, null)
-  }
+  // Without the props: the compiler's function for `{props.children}` hands arguments on, and a component gets its
+  // props from `h()`, where a value that changes becomes a getter.
+  if (isBare(content)) return follow(content, (child) => renderChild(child, given))
   if (_isVNode(content)) {
     if (content.type === Fragment && given.each) return h(Fragment, null, ...each(content.children))
 
