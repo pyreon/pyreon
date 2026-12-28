@@ -909,6 +909,15 @@ Decorative background pattern that moves with the viewport. `variant` is `'dots'
 <Background variant="cross" gap={20} />
 ```
 
+Each `<Background>` paints its own pattern. Two in one flow draw a fine and a coarse grid:
+
+```tsx
+<Background variant="lines" gap={10} color="#eee" />
+<Background variant="lines" gap={100} color="#ccc" />
+```
+
+In 0.62.0 and older all backgrounds of one `variant` on a page looked like the first one.
+
 ### `<MiniMap>`
 
 Scaled overview with a viewport indicator. Clicks recenter the main viewport.
