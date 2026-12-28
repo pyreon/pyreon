@@ -94,15 +94,18 @@ export const _IslandIds = /* @__PURE__ */ nativeCompat(function IslandIds(props:
   children?: VNodeChild
 }): VNodeChild {
   provide(IdScopeContext, { prefix: props.prefix, n: 0, islands: 0, still: props.still })
-  if (props.alone) provide(AloneContext, true)
+  if (props.alone) provide(AloneContext, `data-${props.prefix}head`)
 
   return props.children ?? null
 })
 
-const AloneContext = /* @__PURE__ */ createContext<boolean>(false)
+const AloneContext = /* @__PURE__ */ createContext<string | undefined>(undefined)
 
-/** Browser: is this in an island on a static page? Then no app owns the page, and what the server wrote outside the island stays. */
-export function _inIslandAlone(): boolean {
+/**
+ * Browser: in an island on a page that runs no app, the name under which the island marks what it adds to the document.
+ * Nobody but the island runs there, so what the server wrote around it stays.
+ */
+export function _islandAlone(): string | undefined {
   return useContext(AloneContext)
 }
 

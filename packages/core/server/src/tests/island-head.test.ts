@@ -123,27 +123,29 @@ describe('an island on a static page', () => {
     expect(sent.every((el) => el.isConnected)).toBe(true)
   })
 
-  it('shows its own tag in the place of the one of the page, which is back when the island goes', async () => {
+  it('takes over a tag and an attribute of the page that it sets too, and leaves the others', async () => {
     await open([PAGE], ['News'])
-    const sent = document.head.querySelector('meta[name="description"]')
-    const text = signal('News')
-    const end = await start({
+    const text = signal<string | undefined>('News')
+    await start({
       News: () =>
         h(
           HeadProvider,
           null,
           h(Sets, {
-            head: () => ({ meta: [{ name: 'description', content: text() }], htmlAttrs: { lang: 'en' }, bodyAttrs: { 'data-page': text() } }),
+            head: () => {
+              const now = text()
+
+              return now === undefined ? {} : { meta: [{ name: 'description', content: now }], bodyAttrs: { 'data-page': now } }
+            },
           }),
         ),
     })
-    expect(head()).toEqual({ ...SENT, description: 'News', lang: 'en', page: 'News' })
+    expect(head()).toEqual({ ...SENT, description: 'News', page: 'News' })
     text.set('More news')
-    expect(head()).toEqual({ ...SENT, description: 'More news', lang: 'en', page: 'More news' })
+    expect(head()).toEqual({ ...SENT, description: 'More news', page: 'More news' })
     expect(document.head.querySelectorAll('meta[name="description"]')).toHaveLength(1)
-    end()
-    expect(head()).toEqual(SENT)
-    expect(document.head.querySelector('meta[name="description"]')).toBe(sent)
+    text.set(undefined)
+    expect(head()).toEqual({ ...SENT, description: null, page: null })
   })
 
   it('takes over what it rendered on the server itself, and changes it', async () => {

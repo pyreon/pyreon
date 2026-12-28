@@ -1,5 +1,5 @@
 import { onMount, onUnmount, useContext } from '@pyreon/core'
-import { _inIslandAlone } from '@pyreon/core/internal'
+import { _islandAlone } from '@pyreon/core/internal'
 import { effect, getContextOwner, isClient } from '@pyreon/reactivity'
 import { _address, _lasting } from '@pyreon/reactivity/internal'
 import type { HeadContextValue, HeadEntry, HeadTag, UseHeadInput } from './context'
@@ -168,7 +168,7 @@ function appHead(): HeadContextValue | undefined {
   const root = app
   const ctx = createHeadContext()
   // An island can bring a router of its own.
-  if (_inIslandAlone()) ctx.island = new Map()
+  ctx.island = _islandAlone()
   root.provideContext(HeadContext.id, ctx)
   // A page mounts in one go. Before all of it has registered, a tag of the server that belongs to a later component
   // looks stale: it would be removed and written again, and an inline script would run twice.
