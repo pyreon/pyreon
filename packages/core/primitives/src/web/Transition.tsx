@@ -163,18 +163,21 @@ export const Transition = (props: TransitionProps): VNode => {
   let applied = getShow()
   // The styles of the animation that are on the element. An app's `style` that changes meanwhile is written with them on top.
   const written: Record<string, string> = applied ? {} : { display: 'none', ...hidden() }
-  /** What the app itself gives the element for one property. */
-  const appStyle = (name: string): string => {
+  /** What the app itself gives the element for one property, whichever way its `style` is written. */
+  const appStyle = (node: HTMLElement, name: string): string => {
     const style = valueOf(styleOf(props, (read) => read(), () => ({})))
+    const own = node.ownerDocument.createElement('div').style
+    if (typeof style === 'string') own.cssText = style
+    else Object.assign(own, style)
 
-    return typeof style === 'string' ? '' : (style[name] ?? '')
+    return own.getPropertyValue(name)
   }
   /** Write styles of the animation. An empty one gives the property back to the app. */
   const put = (node: HTMLElement, styles: Record<string, string>): void => {
     for (const [name, value] of Object.entries(styles)) {
       if (value === '') delete written[name]
       else written[name] = value
-      node.style.setProperty(name, value || appStyle(name))
+      node.style.setProperty(name, value || appStyle(node, name))
     }
   }
 
@@ -218,7 +221,7 @@ export const Transition = (props: TransitionProps): VNode => {
     'transition-timing-function': css,
   })
   /** The shown end: what the app gives the element, or fully there. */
-  const shownState = (): Record<string, string> => ({ opacity: appStyle('opacity') || '1', transform: appStyle('transform') || 'none' })
+  const shownState = (node: HTMLElement): Record<string, string> => ({ opacity: appStyle(node, 'opacity') || '1', transform: appStyle(node, 'transform') || 'none' })
 
   /** Snap to an end state with no animation (initial paint / reconcile). */
   const applyResting = (node: HTMLElement, shown: boolean): void => {
@@ -243,7 +246,7 @@ export const Transition = (props: TransitionProps): VNode => {
     // and the hidden state has to be its committed starting point.
     put(node, { 'transition-property': 'none', display: '', ...hidden() })
     flushStyles(node)
-    put(node, { ...armed({ ms, css }), ...shownState() })
+    put(node, { ...armed({ ms, css }), ...shownState(node) })
     // Resting shown state carries no inline animation styles, so a
     // consumer's own CSS is back in charge once the enter completes.
     scheduleSettle(ms, () => put(node, { ...DISARMED, opacity: '', transform: '' }))
@@ -252,7 +255,7 @@ export const Transition = (props: TransitionProps): VNode => {
   const leave = (node: HTMLElement): void => {
     cancelPending()
     const { ms, css } = timing('leave')
-    put(node, { 'transition-property': 'none', ...shownState() })
+    put(node, { 'transition-property': 'none', ...shownState(node) })
     flushStyles(node)
     put(node, { ...armed({ ms, css }), ...hidden() })
     scheduleSettle(ms, () => put(node, { ...DISARMED, display: 'none' }))

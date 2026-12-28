@@ -1,5 +1,6 @@
 // Web implementation of `<Press>` — un-styled press wrapper.
 
+import { onUnmount } from '@pyreon/core'
 import type { VNode } from '@pyreon/core'
 import type { PressProps } from '../types/interaction'
 import { contentOf, draw } from './passthrough'
@@ -61,7 +62,8 @@ export const Press = (props: PressProps): VNode => {
   const onPointerDown = (e: PointerEvent): void => {
     startX = e.clientX
     startY = e.clientY
-    if (!props.onLongPress) return
+    clearTimeout(longPressTimer)
+    if (props.disabled || !props.onLongPress) return
     longPressTimer = setTimeout(() => {
       if (!props.disabled) props.onLongPress?.()
       longPressTimer = undefined
@@ -83,6 +85,7 @@ export const Press = (props: PressProps): VNode => {
       else props.onSwipeDown?.()
     }
   }
+  onUnmount(() => clearTimeout(longPressTimer))
   const tracksPointer = ['onLongPress', 'onSwipeLeft', 'onSwipeRight', 'onSwipeUp', 'onSwipeDown'].some((name) => name in props)
 
   const style = (): Record<string, string> => ({

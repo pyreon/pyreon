@@ -4,6 +4,8 @@
 
 import { h, type ComponentFn } from '@pyreon/core'
 import { signal, type Signal } from '@pyreon/reactivity'
+import { hydrateRoot } from '@pyreon/runtime-dom'
+import { renderToString } from '@pyreon/runtime-server'
 import { mountInBrowser } from '@pyreon/test-utils/browser'
 import { userEvent } from '@vitest/browser/context'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -43,19 +45,18 @@ describe('props that change after the mount', () => {
     expect(onPress).toHaveBeenCalledTimes(2)
   })
 
-  it('a <Select> shows the option of its value, at the mount and later', () => {
-    const options = ['a', 'b', 'c'].map((value) => ({ value, label: value }))
-    const value = signal('b')
-    const el = show(Select, { options, onChange: () => {} }, { value }) as HTMLSelectElement
-    expect(el.value).toBe('b')
-    value.set('c')
-    expect(el.value).toBe('c')
-    unmount()
-
-    // Also when nothing about the value can change.
-    expect((show(Select, { options, value: 'b', onChange: () => {} }, {}) as HTMLSelectElement).value).toBe('b')
-    unmount()
-    expect((show(Select, { options, onChange: () => {} }, { value: (() => 'b') as Signal<string> }) as HTMLSelectElement).value).toBe('b')
+  it('a <Press> that has the focus keeps it while it is disabled, and takes no key', async () => {
+    const disabled = signal(false)
+    const onPress = vi.fn()
+    const el = show(Press, { onPress }, { disabled })
+    el.focus()
+    disabled.set(true)
+    await userEvent.keyboard('{Enter}')
+    expect(onPress).not.toHaveBeenCalled()
+    disabled.set(false)
+    expect(document.activeElement).toBe(el)
+    await userEvent.keyboard('{Enter}')
+    expect(onPress).toHaveBeenCalledTimes(1)
   })
 
   it('a <Field> keeps its text, its focus and its element when other props change', async () => {
@@ -96,6 +97,54 @@ describe('props that change after the mount', () => {
   })
 })
 
+describe('a <Select> shows the option of its value', () => {
+  const list = ['a', 'b', 'c'].map((value) => ({ value, label: value }))
+  const onChange = (): void => {}
+  const chosen = (el: HTMLElement): string => (el as HTMLSelectElement).value
+
+  it('when nothing can change', () => {
+    expect(chosen(show(Select, { options: list, value: 'b', onChange }, {}))).toBe('b')
+  })
+
+  it('at the mount and later', () => {
+    const value = signal('b')
+    const el = show(Select, { options: list, onChange }, { value })
+    expect(chosen(el)).toBe('b')
+    value.set('c')
+    expect(chosen(el)).toBe('c')
+    value.set('none')
+    expect(chosen(el)).toBe('')
+  })
+
+  it('when the options come after the value, and when they change', () => {
+    const options = signal<typeof list>([])
+    const el = show(Select, { value: 'b', onChange }, { options })
+    expect(chosen(el)).toBe('')
+    options.set(list)
+    expect(chosen(el)).toBe('b')
+    options.set([{ value: 'z', label: 'z' }, ...list])
+    expect(chosen(el)).toBe('b')
+    options.set(list.slice(2))
+    expect(chosen(el)).toBe('')
+    options.set(list.toReversed())
+    expect(chosen(el)).toBe('b')
+  })
+
+  it('after hydration', async () => {
+    const value = signal('b')
+    const page = () => h(Select, Object.defineProperty({ options: list, onChange } as never, 'value', { get: value, enumerable: true }))
+    const root = document.body.appendChild(document.createElement('div'))
+    root.innerHTML = await renderToString(page())
+    const el = root.firstElementChild as HTMLElement
+    expect(chosen(el)).toBe('b')
+    unmount = hydrateRoot(root, page())
+    expect([root.firstElementChild === el, chosen(el)]).toEqual([true, 'b'])
+    value.set('c')
+    expect(chosen(el)).toBe('c')
+    root.remove()
+  })
+})
+
 describe('a <Transition> whose own style changes', () => {
   it('stays hidden, and shows the new style when it appears', async () => {
     const visible = signal(false)
@@ -116,11 +165,12 @@ describe('a <Transition> whose own style changes', () => {
   })
 
   it.each([
-    ['an object', { opacity: '0.5', transform: 'translateX(7px)' }],
-    ['a string', 'opacity: 0.5; transform: translateX(7px)'],
-  ])('gets the style back that the app gave it, %s', async (_name, style) => {
+    ['an object', { style: { opacity: '0.5', transform: 'translateX(7px)' } }],
+    ['a string', { style: 'opacity: 0.5; transform: translateX(7px)' }],
+    ['a transform prop', { style: { opacity: '0.5' }, translateX: 7 }],
+  ])('gets the style back that the app gave it, %s', async (_name, props) => {
     const visible = signal(true)
-    const el = show(Transition, { show: () => visible(), duration: 50, name: 'slide-up', style }, {})
+    const el = show(Transition, { show: () => visible(), duration: 50, name: 'slide-up', ...props }, {})
     const seen = () => [getComputedStyle(el).display, getComputedStyle(el).opacity, getComputedStyle(el).transform]
     const shown = seen()
     expect(shown).toEqual(['block', '0.5', 'matrix(1, 0, 0, 1, 7, 0)'])

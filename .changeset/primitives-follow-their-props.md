@@ -8,6 +8,7 @@ A control that becomes disabled stops at once, and one that starts disabled work
 
 - A change of `level` on `<Heading>` or of `multiline` on `<Field>` draws a new element.
 - The timing, the easing and the `name` of a `<Transition>` count from the next animation. After an animation the element has the `opacity` and `transform` again that the app gave it.
-- `<Button onPress>` is called without the click event, as its type says and as on iOS and Android.
+- `onPress` of a `<Button>` is called without an argument, as its type says and as on iOS and Android.
+- A `<Press>` that is removed during a long press no longer calls `onLongPress`.
 
 Upgrade: none

@@ -244,6 +244,33 @@ afterEach(() => {
   document.body.replaceChildren()
 })
 
+describe('a long press', () => {
+  const held = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 520))
+
+  it('calls the handler of now, and none while it is disabled or after it is gone', async () => {
+    const onLongPress = signal<unknown>(undefined)
+    const disabled = signal(true)
+    const props = Object.defineProperties({}, { onLongPress: { get: onLongPress, enumerable: true }, disabled: { get: disabled, enumerable: true } })
+    const root = document.body.appendChild(document.createElement('div'))
+    const end = mount(h(P.Press as unknown as ComponentFn, Object.defineProperty(props, 'onPress', { value: noop, enumerable: true })), root)
+    const hold = async (): Promise<string> => {
+      heard = []
+      root.firstElementChild?.dispatchEvent(pointer('pointerdown', 1, 1))
+      await held()
+
+      return heard.join()
+    }
+    onLongPress.set(says('late'))
+    expect(await hold()).toBe('')
+    disabled.set(false)
+    expect(await hold()).toBe('late')
+
+    root.firstElementChild!.dispatchEvent(pointer('pointerdown', 1, 1))
+    end()
+    expect(await hold()).toBe('')
+  })
+})
+
 describe('after a mount', () => {
   it.each(Object.keys(TABLE))('%s', async (name) => {
     const { component, samples, props = {} } = TABLE[name]!
