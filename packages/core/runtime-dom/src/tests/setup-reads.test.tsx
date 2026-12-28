@@ -235,10 +235,11 @@ for (const [backend, compile] of backends) {
         const host = document.body.appendChild(document.createElement('div'))
         const s = makeState()
         const App = evalApp(compile(src, false), { s })
-        if (mode === 'hydrate')
+        if (mode === 'hydrate') {
           host.innerHTML = await server.renderToString(
             core.h(evalApp(compile(src, true), { s: makeState() }) as never, null) as never,
           )
+        }
         let runs = 0
         const shown = reactivity.effect(() => {
           if (++runs > 5) return
