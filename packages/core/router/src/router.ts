@@ -192,8 +192,14 @@ function leaveAnswer(value: unknown, fn: { name: string }, kind: string, from: R
   return undefined
 }
 
-/** `_of`: `onBeforeRouteLeave` registered it, in the component of this record. `null`: outside every `RouterView`. */
-type GlobalGuard = NavigationGuard & { _of?: RouteRecord | null }
+/**
+ * `onBeforeRouteLeave` registered it: in the component of the record `_of`, or outside every `RouterView` (`null`).
+ * `_isLeft`: does a navigation ask it that these records go for, and that has asked `asked`?
+ */
+type GlobalGuard = NavigationGuard & {
+  _of?: RouteRecord | null
+  _isLeft?: (left: RouteRecord[], asked: Walk['asked'], guards: GlobalGuard[]) => boolean
+}
 
 /** Development: `wrapper` appears under the name of the guard it wraps, or of the hook that wrapped it. */
 function nameAfter(wrapper: NavigationGuard, guard: NavigationGuard, hook: string): void {
@@ -536,9 +542,21 @@ export function onBeforeRouteLeave(guard: NavigationGuard): () => void {
     )
   // The record in whose component this is.
   const scope = viewScopeOf(router)
-  const { matched } = scope.tab === null ? router.currentRoute() : router._tabRoute(scope.tab)
+  const own = (scope.tab === null ? router.currentRoute() : router._tabRoute(scope.tab)).matched[scope.depth - 1] ?? null
   const wrappedGuard: GlobalGuard = async (to, from) => leaveAnswer(await guard(to, from), guard, 'onBeforeRouteLeave', from)
-  wrappedGuard._of = matched[scope.depth - 1] ?? null
+  wrappedGuard._of = own
+  wrappedGuard._isLeft = (left, asked, guards) => {
+    if (own ? !left.includes(own) : left.length === 0) return false
+    // A component that runs again (the compat layers) registers its hook again: the new one stands in for one of the same record
+    // that has been asked and is gone.
+    const last = !asked.has(wrappedGuard) && ([...asked] as GlobalGuard[]).find((one) => one._of === own && !guards.includes(one))
+    if (last) {
+      asked.delete(last)
+      asked.add(wrappedGuard)
+    }
+
+    return true
+  }
   if (process.env.NODE_ENV !== 'production') nameAfter(wrappedGuard, guard, 'onBeforeRouteLeave')
   const remove = router.beforeEach(wrappedGuard)
   onUnmount(() => remove())
@@ -1570,7 +1588,7 @@ export function createRouter<TNames extends string = string>(
    * is another view (`sameDepth`).
    */
   const leftBy = (to: ResolvedRoute, { isFirst }: Walk): RouteRecord[] =>
-    leftRecords(pageOnScreen(isFirst), to, (record, route) =>
+    leftRecords(recordsOnScreen(isFirst), untrack(routeAtPath), to, (record, route) =>
       route === to && record.errorComponent && to._loaded?.get(record)?.hasFailed ? undefined : getMountKey(record, route),
     )
 
@@ -1592,11 +1610,11 @@ export function createRouter<TNames extends string = string>(
       walk.asked.add(record)
       for (const fn of listOf(record.beforeLeave)) yield { fn, call: () => fn(to, walk.from) }
     }
-    yield* globalSteps(to, walk, leftBy(to, walk), hasLoaded ? undefined : 0)
+    yield* globalSteps(to, walk, hasLoaded ? undefined : 0)
     if (hasLoaded) return
     walk.asked.delete(router._askAgain!)
     yield* recordSteps(to, walk.from)
-    yield* globalSteps(to, walk, leftBy(to, walk), to.matched.length)
+    yield* globalSteps(to, walk, to.matched.length)
   }
 
   /**
@@ -1605,26 +1623,12 @@ export function createRouter<TNames extends string = string>(
    * `pos`: how many records have run their steps. Without it, nobody but `onBeforeRouteLeave`, which is about the page that
    * goes: it has no place among the steps of `to`.
    */
-  function* globalSteps(to: ResolvedRoute, walk: Walk, left: RouteRecord[], pos?: number): Generator<Step, void> {
+  function* globalSteps(to: ResolvedRoute, walk: Walk, pos?: number, left = leftBy(to, walk)): Generator<Step, void> {
     const { from, asked } = walk
-    const list = (): GlobalGuard[] =>
-      guards.filter((fn) => {
-        const { _of } = fn
-        if (_of === undefined) return pos !== undefined
-        if (_of ? !left.includes(_of) : left.length === 0) return false
-        // A component that runs again (the compat layers) registers its hook again: the new one stands in for one of the same
-        // record that has been asked and is gone.
-        const last = !asked.has(fn) && ([...asked] as GlobalGuard[]).find((one) => one._of === _of && !guards.includes(one))
-        if (last) {
-          asked.delete(last)
-          asked.add(fn)
-        }
-
-        return true
-      })
+    const list = (): GlobalGuard[] => guards.filter((fn) => (fn._isLeft ? fn._isLeft(left, asked, guards) : pos !== undefined))
     for (const fn of eachOnce(list, asked)) {
-      const step = { fn, call: () => fn(to, from) }
-      yield fn._of === undefined ? { ...step, pos: pos!, nth: walk.nth++ } : step
+      const call = () => fn(to, from)
+      yield fn._isLeft ? { fn, call } : { fn, call, pos: pos!, nth: walk.nth++ }
     }
     for (const fn of list()) asked.add(fn)
   }
@@ -2270,15 +2274,14 @@ export function createRouter<TNames extends string = string>(
    * WHO is on the screen, and can be left: the records of the page at the path. Not one that shows an error, because its code or
    * its data did not come, and nothing inside it. Ask anew for each question: a page can come, or fail, during a navigation.
    */
-  function pageOnScreen(isFirst: boolean): ResolvedRoute {
-    if (!isPageShown(isFirst)) return START_ROUTE
-    const { _erroredChunks, _loaderDataKeys, _loaderData } = router
-    const route = untrack(routeAtPath)
-    const failed = route.matched.findIndex(
-      (record) => _erroredChunks.has(record) || (record.errorComponent && _loaderDataKeys.has(record) && !_loaderData.has(record)),
-    )
+  function recordsOnScreen(isFirst: boolean): RouteRecord[] {
+    if (!isPageShown(isFirst)) return []
+    const { matched } = untrack(routeAtPath)
+    const showsError = (record: RouteRecord): boolean =>
+      router._erroredChunks.has(record) || (!!record.errorComponent && router._loaderDataKeys.has(record) && !router._loaderData.has(record))
 
-    return failed < 0 ? route : { ...route, matched: route.matched.slice(0, failed) }
+    // `>>> 0`: all of them when none is found (-1).
+    return matched.slice(0, matched.findIndex(showsError) >>> 0)
   }
 
   /**
@@ -2929,7 +2932,7 @@ export function createRouter<TNames extends string = string>(
     return {
       href,
       // Who goes for the not-found page is asked behind the loaders, as for every page that another one brings.
-      runGlobals: (to) => runSteps(globalSteps(to, walk, [], 0), to, walk),
+      runGlobals: (to) => runSteps(globalSteps(to, walk, 0, []), to, walk),
       page: (to, guard) => resolveLoaderNotFound(to, routes, guard),
     }
   }

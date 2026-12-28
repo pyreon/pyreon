@@ -42,6 +42,8 @@ export async function _beforeHydration(router: RouterInstance, hasData: boolean)
   const at = router._currentPath.peek()
   router._shows = 'drawn'
   await Promise.allSettled([router.preloadComponents(at), hasData || router._loadFirst()])
+  // The views take it over: the page, or nothing when its steps refused it.
+  if (router._shows) router._shows = router._initialGate.peek() ? undefined : 'page'
 
   return isAlive() && router._currentPath.peek() === at
 }

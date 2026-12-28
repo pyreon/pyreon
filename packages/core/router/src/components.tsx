@@ -215,7 +215,7 @@ function sameDepth(a: DepthEntry, b: DepthEntry, depth: number, shown: ViewState
   // A parent layout persists across child navigations and reads the leaf's
   // params reactively (`useParams()`); the LEAF is the page, keyed on params.
   // `leftRecords` asks the same: who loses what was typed is asked first.
-  if (!staysMounted(a, b, depth)) return false
+  if (a.loaderKey !== b.loaderKey || !staysMounted(a.route, b.route, depth)) return false
 
   if (b.view && shown?.view && shown.view !== b.view) return false
   // The entry stays, and the next route is compared with this one, as in `leftRecords`.
@@ -247,8 +247,6 @@ function showRoute(router: RouterInstance, props: RouterViewProps): () => VNodeC
   const { tab, depth } = viewScopeOf(router)
   // For the views and hooks inside: this one shows the record at `depth`.
   provide(ViewScopeContext, { router, tab, depth: depth + 1 })
-  // From here on it is what the views show, and not what the server drew.
-  if (router._shows === 'drawn') router._shows = undefined
   const routeOf = (): ResolvedRoute =>
     tab !== null ? router._tabRoute(tab) : router.currentRoute()
 
