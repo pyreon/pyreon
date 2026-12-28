@@ -213,7 +213,7 @@ Rules for code that handles IR:
 - **`written` is for messages, `name` for comparisons, the node's own `name` / `tag` for the output.** Later steps rename the node (`Task` → `Task_`), and neither of the other two follows.
 - **What cannot be read is said so**: `file: undefined` for an import that leads nowhere, `is: 'unknown'` for a file that does not parse.
 
-An element without an import is one of `JSX_AUTO_IMPORTS` (`@pyreon/compiler/jsx-auto-imports`, the list the Vite plugin imports by) or `free`. The compiler does not read the app's Vite config, so it does not know `jsxAutoImport.mappings`. Locked by `binding.test.ts`, `name-table.test.ts` and `plugin-boundary.test.ts`.
+An element without an import is one of `JSX_AUTO_IMPORTS` (`@pyreon/compiler/jsx-auto-imports`, the list the Vite plugin imports by) or `free`. The compiler does not read the app's Vite config, so it does not know `jsxAutoImport.mappings`. A `free` element that no emitter writes stops the build (`refuseUndeclaredElement`). Locked by `binding.test.ts`, `name-table.test.ts` and `plugin-boundary.test.ts`.
 
 ## Hooks are matched by import binding
 
