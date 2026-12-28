@@ -1119,9 +1119,7 @@ export function createApp(component: ComponentFn, props?: Props): App {
       if (!container) {
         throw new Error(`[Pyreon] Cannot find mount target: ${el}`)
       }
-      // The root goes through the compat wrapper like every JSX-rendered
-      // component: built with core's `h()` it never re-rendered when its
-      // state changed (the wrapper is what re-runs a Vue-style component).
+      // The root is a component of the app like those in its JSX.
       const vnode = pyreonH(toCompatComponent(component), props ?? null)
 
       stop = pyreonMount(provisions.size > 0 ? pyreonH(Provided, { values: provisions }, vnode) : vnode, container)
@@ -1482,15 +1480,11 @@ function VueSuspense(props: {
     children: props.children ?? null,
   })
 }
-// Native so `jsx()` does not wrap it — the boundary has no Vue-style render
-// semantics, and wrapping only adds a compat render frame around it.
+// `nativeCompat`: it runs once, as Pyreon's own components do.
 export const Suspense = /* @__PURE__ */ nativeCompat(VueSuspense)
 
-// Framework components built on Pyreon's own runtime components (Portal,
-// KeepAlive, Transition, TransitionGroup) are `nativeCompat`, like `Suspense`:
-// the compat wrapper would run their bodies inside a Vue-style render frame
-// (untracked, re-run on every state change), where `<KeepAlive>` rendered its
-// children as nothing. Assignment + PURE keeps them tree-shakeable.
+// So are these: they call Pyreon's own component in their body, which has to
+// run once with live props. Assignment + PURE keeps them tree-shakeable.
 export const Teleport = /* @__PURE__ */ nativeCompat(TeleportImpl)
 export const KeepAlive = /* @__PURE__ */ nativeCompat(KeepAliveImpl)
 export const Transition = /* @__PURE__ */ nativeCompat(TransitionImpl)
@@ -1608,8 +1602,8 @@ export function useAttrs(): Record<string, unknown> {
 // ─── watchPostEffect / watchSyncEffect ───────────────────────────────────────
 
 /**
- * Runs a watchEffect that flushes after DOM updates.
- * In Pyreon, same as `watchEffect()`; never on a server, as in Vue.
+ * A `watchEffect()` that runs again once the components have rendered. It does
+ * not run on a server, as in Vue.
  */
 export function watchPostEffect(
   fn: (onCleanup: (fn: () => void) => void) => void,
@@ -1618,8 +1612,8 @@ export function watchPostEffect(
 }
 
 /**
- * Runs a watchEffect that flushes synchronously.
- * In Pyreon, same as `watchEffect()`; on a server it follows every change, as in Vue.
+ * A `watchEffect()` that runs again at once, with each change. On a server it
+ * follows every change too, as in Vue.
  */
 export function watchSyncEffect(
   fn: (onCleanup: (fn: () => void) => void) => void,

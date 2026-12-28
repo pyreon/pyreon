@@ -1,0 +1,35 @@
+---
+"@pyreon/vue-compat": minor
+"@pyreon/runtime-dom": minor
+"@pyreon/compiler": patch
+---
+
+A component of `@pyreon/vue-compat` is set up once, as in Vue, and an update changes the page instead of making it again.
+
+```tsx
+const Counter = defineComponent({
+  props: { label: { type: String, required: true } },
+  setup(props) {
+    const count = ref(0)
+
+    return () => <button onClick={() => count.value++}>{props.label}: {count.value}</button>
+  },
+})
+```
+
+- **The elements stay.** A field keeps the focus, the cursor and what is typed while the component around it renders, a list keeps its place, and the page of a server is taken over as it is.
+- **A child keeps its state when its parent renders again**, as long as it has the same place and the same `key`.
+- **A component follows everything its render function reads**, also a `ref`, a `reactive()` object or a `computed()` from outside of it. `{cart.value.length}` needs no function around it.
+- **`props` is one object with the newest values.** `watch(() => props.id, load)` calls `load` when the parent gives another `id`.
+- **`ref()` is deep.** `list.value.push(row)` and `form.value.name = 'Ann'` are changes, and an object has one proxy in the whole app.
+- Hooks and watchers run in Vue's order: watchers before the render, `updated` once for all changes of a tick, `onBeforeMount` before the first render, `onBeforeUnmount` while the elements are still there.
+- New: `app.unmount()`.
+- A component that asks for a render in every render is stopped after 100, and the message names it.
+
+The layer is compared with Vue 3.5 by pages that run in both. It is made for moving an app over step by step and does not save bytes: a page with one counter is about 28 KB (gzip) with it, 22 KB with Vue and 17 KB written in Pyreon.
+
+Upgrade: manual — three things are as in Vue now, so code that was written for Vue has them already:
+
+- **`setup()` does not run again.** What stands in it is read once: `const { label } = props` and `const text = count.value + ' items'` keep their first value. Read `props.label` in the render function, and make a `computed()` of the text. A component that returns its elements without a render function runs again as a whole, as before.
+- **The elements and the children stay.** Code that waited for new ones, such as an `onMounted()` that ran after each render of a parent, belongs into `onUpdated()` or a `watch()`. To start a child over, give it another `key`.
+- **`ref()` follows what is inside its object.** Use `shallowRef()` for an object of another library or a large list that you only replace. Its value is a proxy: compare objects with `toRaw()`.

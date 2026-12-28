@@ -187,8 +187,8 @@
    "text": "vue-compat is the Composition API (no Options API, no templates); svelte-compat covers stores and lifecycle, not rune syntax."
   },
   {
-   "title": "Vue, Solid and Svelte compat update per component",
-   "text": "A change re-runs the component, not one DOM node, and the elements of its child components are made anew. In vue-compat a child's state starts over too, so lift that state up. React and Preact compat keep both."
+   "title": "Solid and Svelte compat update per component",
+   "text": "A change re-runs the component, not one DOM node, and the elements of its child components are made anew. React, Preact and Vue compat keep them."
   },
   {
    "title": "Some React libraries do not run",
@@ -264,7 +264,7 @@
   },
   {
    "q": "Is a compat app as fast as native Pyreon?",
-   "a": "We publish no compat benchmark. A compat component re-runs its body on every state change, in the Vue, Solid and Svelte layers too, where the real frameworks update finer than that; a native Pyreon component runs once. The numbers elsewhere on this site are for native Pyreon."
+   "a": "We publish no compat benchmark. A compat component re-runs its body on every state change, in the Solid and Svelte layers too, where the real frameworks update finer than that; in the Vue layer the render function runs again, as in Vue; a native Pyreon component runs once. The numbers elsewhere on this site are for native Pyreon."
   },
   {
    "q": "What does migrate_react change today?",
@@ -366,8 +366,8 @@
    "path": "packages/zero/create-zero/src/args.ts line 278"
   },
   {
-   "claim": "limits: no concurrent rendering; vue-compat children start over",
-   "path": "packages/tools/react-compat/README.md Key differences; vue-compat/README.md Known limitation"
+   "claim": "limits: no concurrent rendering",
+   "path": "packages/tools/react-compat/README.md Key differences"
   },
   {
    "claim": "svelte-compat elements on a parent re-render; beforeUpdate/afterUpdate; no runes",
@@ -379,7 +379,7 @@
   },
   {
    "claim": "vue-compat Composition API only, no templates",
-   "path": "docs/src/content/docs/vue-compat.md line 87 and 1169"
+   "path": "docs/src/content/docs/vue-compat.md Key Differences from Vue 3"
   },
   {
    "claim": "third-party React libs that do/do not work",
