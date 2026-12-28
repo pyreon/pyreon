@@ -99,7 +99,7 @@ Component libraries in `packages/ui/` (private):
 
 ### Props for content that is there already
 
-A child or a slot can be an element that somebody else has made: a VNode of `h()`, a compiled item (`_tpl(…, 1)`, no props to change) or the HTML of the server. Give it props only through `@pyreon/ui-core/internal`: `renderChild(content, { attach, component, element })` for `children`, with `attach: withProps` for any props or `attach: withAttributes` for a ref and attributes (smaller: `Overlay` uses it). Both keep what the element sets itself, on the server and after hydration too. `renderPlain` is for a component that gives elements nothing (`List`); it must say so in development. Public `render()` is `withProps`.
+A child or a slot can be an element that somebody else has made: a VNode of `h()`, a compiled item (`_tpl(…, 1)`, no props to change) or the HTML of the server. Give it props only through `@pyreon/ui-core/internal`: `renderChild(content, { attach, component, element })` for `children`, with `attach: withProps` for any props or `attach: withAttributes` for a ref and attributes (smaller: `Overlay` uses it). Both keep what the element sets itself, on the server and after hydration too. `renderPlain` is for a component that gives elements nothing (`List`); it must say so in development. A function without parameters among the children (`isBare`) is a value, because the compiler makes one of `{open() ? … : …}`: show it through `follow(content, put)`, never by a call or as a component of its own. `renderChild` does. Public `render()` is `withProps`.
 
 ## @pyreon/ui-core — `<PyreonUI>`
 

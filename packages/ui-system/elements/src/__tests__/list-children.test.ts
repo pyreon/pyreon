@@ -1,0 +1,216 @@
+/**
+ * What a child of a `List` is, wherever it stands: alone, among others, in an array or in a fragment, and handed on by a
+ * component. Each case is one source, written with `h()` and compiled by both halves of the compiler, for the browser
+ * and for the server.
+ */
+import { h, onMount, onUnmount } from '@pyreon/core'
+import type { Props, VNodeChild } from '@pyreon/core'
+import { signal } from '@pyreon/reactivity'
+import { hydrateRoot, mount, onHydrationMismatch } from '@pyreon/runtime-dom'
+import { renderToString } from '@pyreon/runtime-server'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { compile, page, type Scope, type Written } from './_compiled-app'
+
+const stops: (() => void)[] = []
+
+afterEach(() => {
+  for (const stop of stops.splice(0)) stop()
+  document.body.innerHTML = ''
+  vi.restoreAllMocks()
+})
+
+const show = (vnode: VNodeChild): HTMLElement => {
+  const root = document.body.appendChild(document.createElement('div'))
+  stops.push(mount(vnode, root))
+
+  return root
+}
+
+/** The page without the comments, which differ between the ways to write it. */
+const html = (root: Element) => root.innerHTML.replace(/<!--.*?-->/g, '')
+
+/** Reads its props, so it fails when it is called without any. */
+const Row = (props: Props) => h('b', null, String(props.at ?? 'row'))
+
+const BROWSER = ['h()', 'client', 'client, JS'] as const
+const SERVER = ['h()', 'server', 'server, JS'] as const
+
+/** `none`: neither prop. `props`: `itemProps`. `wrap`: `wrapComponent`. */
+const GIVEN = {
+  none: '',
+  props: 'itemProps={(_, { position }) => ({ at: position })}',
+  wrap: 'wrapComponent="li" wrapProps={(_, { position, last }) => ({ title: position + (last ? " last" : "") })}',
+}
+
+const row = { none: '<b>row</b>', props: '<b>1</b>', wrap: '<li title="1 last"><b>row</b></li>' }
+const rows = {
+  none: '<b>row</b><b>row</b>',
+  props: '<b>1</b><b>2</b>',
+  wrap: '<li title="1"><b>row</b></li><li title="2 last"><b>row</b></li>',
+}
+
+const CASES: { name: string; child: string; want: Record<keyof typeof GIVEN, string> }[] = [
+  { name: 'one component', child: '{Row}', want: row },
+  { name: 'two components', child: '{Row}{Row}', want: rows },
+  { name: 'an array of components', child: '{[Row, Row]}', want: rows },
+  { name: 'a fragment of components', child: '<>{Row}{Row}</>', want: rows },
+  { name: 'a function that gives a component', child: '{() => Row}', want: row },
+  { name: 'a function that gives components', child: '{() => [Row, Row]}', want: rows },
+  { name: 'a condition', child: '{yes() ? Row : null}', want: row },
+  {
+    name: 'an element and a function that gives components: two places',
+    child: '<i>x</i>{() => [Row, Row]}',
+    want: {
+      none: '<i>x</i><b>row</b><b>row</b>',
+      props: '<i>x</i><b>2</b><b>2</b>',
+      wrap: '<li title="1"><i>x</i></li><li title="2 last"><b>row</b><b>row</b></li>',
+    },
+  },
+  {
+    name: 'one element',
+    child: '<i>x</i>',
+    want: { none: '<i>x</i>', props: '<i>x</i>', wrap: '<li title="1 last"><i>x</i></li>' },
+  },
+  {
+    name: 'a component that is made already',
+    child: '<Row at="own" />',
+    want: { none: '<b>own</b>', props: '<b>own</b>', wrap: '<li title="1 last"><b>own</b></li>' },
+  },
+  { name: 'the number 0', child: '{0}', want: { none: '0', props: '0', wrap: '<li title="1 last">0</li>' } },
+  { name: 'nothing', child: '{null}', want: { none: '', props: '', wrap: '' } },
+]
+
+describe.each(CASES)('$name', ({ child, want }) => {
+  describe.each(Object.keys(GIVEN) as (keyof typeof GIVEN)[])('%s', (given) => {
+    const scope = { Row, yes: () => true }
+    /** Written into the list, and handed on to it by a component. */
+    const sources = [
+      `const App = () => <List ${GIVEN[given]}>${child}</List>`,
+      `const Mine = (props) => <List ${GIVEN[given]}>{props.children}</List>; const App = () => <Mine>${child}</Mine>`,
+    ]
+
+    it('in the browser', () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
+      for (const written of BROWSER) for (const source of sources) expect(html(show(h(compile(source, scope, written), null)))).toBe(want[given])
+    })
+
+    it('on the server, and the browser takes the page over as it is', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const reports: unknown[] = []
+      stops.push(onHydrationMismatch((report) => reports.push(report)))
+      for (const [index, written] of SERVER.entries()) {
+        for (const source of sources) {
+          const text = await renderToString(h(compile(source, scope, written), null))
+          expect(html(page(text))).toBe(want[given])
+          const root = document.body.appendChild(page(text))
+          const before = [...root.querySelectorAll('*')]
+          stops.push(hydrateRoot(root, h(compile(source, scope, BROWSER[index]!), null)))
+          expect(html(root)).toBe(want[given])
+          expect([...root.querySelectorAll('*')].every((el, at) => el === before[at])).toBe(true)
+        }
+      }
+      expect(reports).toEqual([])
+    })
+  })
+})
+
+describe.each(BROWSER)('what changes later, %s', (written: Written) => {
+  /** What the compiler makes a function of is written as one for `h()`. */
+  const child = (value: string) => (written === 'h()' ? `{() => ${value}}` : `{${value}}`)
+  const setup = (source: string, scope: Scope) => show(h(compile(`const App = () => ${source}`, scope, written), null))
+  const settled = () => Promise.resolve()
+
+  it.each([
+    ['alone', (one: string) => `<List>${one}</List>`],
+    ['among others', (one: string) => `<List><i>x</i>${one}</List>`],
+    ['alone in a wrapper', (one: string) => `<List wrapComponent="li">${one}</List>`],
+    ['among others in a wrapper', (one: string) => `<List wrapComponent="li"><i>x</i>${one}</List>`],
+    ['among others, with itemProps', (one: string) => `<List itemProps={{ at: 'given' }}><i>x</i>${one}</List>`],
+  ])('a condition follows its signal, %s', async (_name, around) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const ready = signal(false)
+    const root = setup(around(child('ready() ? <b>done</b> : <u>wait</u>')), { ready })
+    expect(html(root)).toContain('<u>wait</u>')
+    ready.set(true)
+    await settled()
+    expect(html(root)).toContain('<b>done</b>')
+    expect(root.querySelector('u')).toBeNull()
+    ready.set(false)
+    await settled()
+    expect(html(root)).toContain('<u>wait</u>')
+    expect(root.querySelector('b')).toBeNull()
+  })
+
+  it('a wrapper among others keeps its element, and what else is in it', async () => {
+    const name = signal('Ada')
+    const root = setup(`<List wrapComponent="li"><input />${child('name()')}</List>`, { name })
+    const before = [...root.querySelectorAll('li, input')]
+    expect(html(root)).toBe('<li><input></li><li>Ada</li>')
+    name.set('Linus')
+    await settled()
+    expect(html(root)).toBe('<li><input></li><li>Linus</li>')
+    expect([...root.querySelectorAll('li, input')]).toEqual(before)
+  })
+
+  it('a component that takes the place of another gets the props', async () => {
+    const which = signal(0)
+    const other = (props: Props) => h('u', null, String(props.at))
+    const root = setup(`<List itemProps={{ at: 'given' }}>${child('which() === 0 ? Row : other')}</List>`, { other, Row, which })
+    expect(html(root)).toBe('<b>given</b>')
+    which.set(1)
+    await settled()
+    expect(html(root)).toBe('<u>given</u>')
+  })
+
+  it('the hooks of a component without parameters run, wherever it stands', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const calls: string[] = []
+    const Line = () => {
+      onMount(() => {
+        calls.push('here')
+      })
+      onUnmount(() => {
+        calls.push('gone')
+      })
+
+      return h('hr', null)
+    }
+    for (const source of ['<List>{Line}</List>', '<List>{[Line]}</List>', '<List wrapComponent="li">{Line}</List>', '<List itemProps={{ at: 1 }}>{[Line]}</List>']) {
+      const root = document.body.appendChild(document.createElement('div'))
+      const stop = mount(h(compile(`const App = () => ${source}`, { Line }, written), null), root)
+      await settled()
+      expect(root.querySelectorAll('hr')).toHaveLength(1)
+      stop()
+      expect([source, ...calls.splice(0)]).toEqual([source, 'here', 'gone'])
+    }
+    expect(warn).not.toHaveBeenCalled()
+  })
+
+  it('a list that was changed in place is shown again', async () => {
+    const all = signal<VNodeChild[]>([h('b', null, 'a')])
+    const root = setup(`<List>${child('all()')}</List>`, { all })
+    all.peek().push(h('b', null, 'b'))
+    all.trigger()
+    await settled()
+    expect(html(root)).toBe('<b>a</b><b>b</b>')
+  })
+
+  it('children win over data, and children that are nothing do not', async () => {
+    const some = signal<string | null>(null)
+    const root = setup(`<List data={['a']} component="b">${child('some()')}</List>`, { some })
+    expect(html(root)).toBe('<b>a</b>')
+    some.set('child')
+    await settled()
+    expect(html(root)).toBe('child')
+  })
+})
+
+it('says how to show each item when a function for it is the child', async () => {
+  vi.resetModules()
+  const { List } = await import('../index')
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const source = `const App = () => <List data={[{ name: 'Ada' }]}>{(item) => <li>{item.name}</li>}</List>`
+  for (const written of BROWSER) show(h(compile(source, { List }, written), null))
+  expect(warn).toHaveBeenCalledTimes(1)
+  expect(warn.mock.calls[0]![0]).toMatch(/^\[Pyreon\] <List data=\{…\}> does not call .* Pass it as `component`/)
+})
