@@ -1,5 +1,5 @@
 /** Props, children, spreads, contexts and `<Dynamic>`. */
-import { createSignal, mergeProps, splitProps, children, createContext, useContext, createMemo, createEffect, onMount } from 'solid-js'
+import { createSignal, mergeProps, splitProps, children, createContext, useContext, createEffect, onMount } from 'solid-js'
 import { Dynamic } from 'solid-js/web'
 export const log = []
 const [a, setA] = createSignal('a1')

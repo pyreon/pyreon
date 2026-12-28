@@ -1,4 +1,5 @@
-import { _rp, nativeCompat } from '@pyreon/core'
+/** @jsxImportSource @pyreon/solid-compat */
+import { nativeCompat } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
 import { describe, expect, it } from 'vitest'
@@ -7,11 +8,7 @@ import { jsx } from '../jsx-runtime'
 // `makeReactiveProps` builds a NULL-prototype props object when a component
 // receives a reactive prop (a V8 hidden-class win). Third-party code written
 // for solid cannot be asked to use `Object.hasOwn`, so the compat wrapper
-// strips its internal child-instance key with a rest-destructure, which
-// already hands the user component a plain `Object.prototype` object (a value
-// copy, pre-existing). This spec locks that invariant so a later switch to a
-// descriptor-preserving copy cannot pass a null-prototype object through.
-// Not a bisect target for this change: the wrapper needs no call here.
+// gives the props of a component `Object.prototype` again, and they stay live.
 
 function container(): HTMLElement {
   const el = document.createElement('div')
@@ -29,12 +26,14 @@ describe('solid-compat — props keep Object.prototype', () => {
       own = (props as { hasOwnProperty(k: string): boolean }).hasOwnProperty('label')
       return null
     }
-    const dispose = mount(jsx(Comp as never, { label: _rp(() => s()) }) as never, container())
+    const dispose = mount(<Comp label={s()} /> as never, container())
     expect(own).toBe(true)
     const p = captured as unknown as Record<string, unknown>
     expect(Object.getPrototypeOf(p)).toBe(Object.prototype)
     expect(String(p)).toBe('[object Object]')
     expect(p.label).toBe('a')
+    s.set('b')
+    expect(p.label).toBe('b')
     dispose()
   })
 
@@ -45,7 +44,7 @@ describe('solid-compat — props keep Object.prototype', () => {
       proto = Object.getPrototypeOf(props)
       return null
     })
-    const dispose = mount(jsx(Native as never, { label: _rp(() => s()) }) as never, container())
+    const dispose = mount(<Native label={s()} /> as never, container())
     expect(proto).toBe(null)
     dispose()
   })

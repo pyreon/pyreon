@@ -1,5 +1,5 @@
 /** Who gets an error, and what is on the page after it. */
-import { catchError, createComputed, createEffect, createMemo, createRenderEffect, createSignal, ErrorBoundary, onCleanup, onMount, Show } from 'solid-js'
+import { catchError, createEffect, createMemo, createRenderEffect, createSignal, ErrorBoundary, onCleanup, onMount, Show } from 'solid-js'
 export const log = []
 const [n, setN] = createSignal(1)
 const fail = (at, value) => { if (n() === at) throw new Error(value + ' at ' + at); return value + n() }
@@ -10,7 +10,7 @@ const InRenderEffect = () => { createRenderEffect(() => fail(4, 'render effect')
 const InBody = () => { if (n() === 1) throw new Error('body'); return <Kid of="body" /> }
 const Mounted = () => { onMount(() => { throw new Error('mount') }); return <Kid of="mount" /> }
 const Shown = (props) => <ErrorBoundary fallback={(error, reset) => <button name={props.of} onClick={reset}>{error.message}</button>}>{props.children}</ErrorBoundary>
-const [shown, setShown] = createSignal(true)
+const [shown] = createSignal(true)
 export default function App() {
   catchError(() => { createMemo(() => fail(6, 'memo')); createEffect(() => fail(6, 'effect')) }, (error) => log.push('caught ' + error.message))
   const half = catchError(() => createMemo(() => fail(7, 'half')), (error) => log.push('caught ' + error.message))

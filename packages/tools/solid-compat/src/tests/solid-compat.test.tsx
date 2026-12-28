@@ -1,3 +1,4 @@
+/** @jsxImportSource @pyreon/solid-compat */
 import { h } from '@pyreon/core'
 import {
   batch,
@@ -35,31 +36,6 @@ import {
   useTransition,
 } from '../index'
 import type { Accessor, Component, ParentComponent, Setter, Signal } from '../index'
-import type { RenderContext } from '../jsx-runtime'
-import { beginRender, endRender } from '../jsx-runtime'
-
-// ─── Test helpers ─────────────────────────────────────────────────────────────
-
-/** Re-render helper: calls fn with the same ctx to simulate re-render */
-function createHookRunner() {
-  const ctx: RenderContext = {
-    hooks: [],
-    scheduleRerender: () => {},
-    pendingEffects: [],
-    pendingLayoutEffects: [],
-    unmounted: false,
-    unmountCallbacks: [],
-  }
-  return {
-    ctx,
-    run<T>(fn: () => T): T {
-      beginRender(ctx)
-      const result = fn()
-      endRender()
-      return result
-    },
-  }
-}
 
 describe('@pyreon/solid-compat', () => {
   // ─── createSignal ─────────────────────────────────────────────────────
@@ -89,120 +65,11 @@ describe('@pyreon/solid-compat', () => {
 
   // ─── createSignal in component context ─────────────────────────────────
 
-  it('createSignal in component context stores in hooks', () => {
-    const runner = createHookRunner()
-    const [count] = runner.run(() => createSignal(42))
-    expect(count()).toBe(42)
-    // Re-render returns same signal from hooks
-    const [count2] = runner.run(() => createSignal(42))
-    expect(count2()).toBe(42)
-  })
-
-  it('createSignal setter in component context triggers scheduleRerender', () => {
-    const runner = createHookRunner()
-    let rerenders = 0
-    runner.ctx.scheduleRerender = () => {
-      rerenders++
-    }
-    const [, setCount] = runner.run(() => createSignal(0))
-    setCount(5)
-    expect(rerenders).toBe(1)
-  })
-
-  it('createSignal setter persists across re-renders', () => {
-    const runner = createHookRunner()
-    const [, setCount] = runner.run(() => createSignal(0))
-    setCount(99)
-    const [count2] = runner.run(() => createSignal(0))
-    expect(count2()).toBe(99)
-  })
-
   // ─── createEffect ─────────────────────────────────────────────────────
-
-  it('createEffect tracks signal reads', () => {
-    let effectValue = 0
-    createRoot((dispose) => {
-      const [count, setCount] = createSignal(0)
-      createEffect(() => {
-        effectValue = count()
-      })
-      expect(effectValue).toBe(0)
-      setCount(7)
-      expect(effectValue).toBe(7)
-      dispose()
-    })
-  })
-
-  it('createEffect in component context is hook-indexed', () => {
-    const runner = createHookRunner()
-    let effectRuns = 0
-    runner.run(() => {
-      const [count] = createSignal(0)
-      createEffect(() => {
-        count() // track
-        effectRuns++
-      })
-    })
-    expect(effectRuns).toBe(1)
-    // Re-render — effect should NOT be created again
-    runner.run(() => {
-      createSignal(0) // consume hook index
-      createEffect(() => {
-        effectRuns += 100 // should never run
-      })
-    })
-    expect(effectRuns).toBe(1) // still 1, not re-created
-  })
-
-  it('createEffect in component context is disposed on unmount', () => {
-    const runner = createHookRunner()
-    let effectRuns = 0
-    const [, setCount] = runner.run(() => {
-      const sig = createSignal(0)
-      createEffect(() => {
-        sig[0]()
-        effectRuns++
-      })
-      return sig
-    })
-    expect(effectRuns).toBe(1)
-    // Simulate unmount
-    for (const cb of runner.ctx.unmountCallbacks) cb()
-    setCount(5)
-    expect(effectRuns).toBe(1) // effect was disposed
-  })
 
   // ─── createRenderEffect ────────────────────────────────────────────────
 
-  it('createRenderEffect tracks signal reads like createEffect', () => {
-    let effectValue = 0
-    createRoot((dispose) => {
-      const [count, setCount] = createSignal(0)
-      createRenderEffect(() => {
-        effectValue = count()
-      })
-      expect(effectValue).toBe(0)
-      setCount(3)
-      expect(effectValue).toBe(3)
-      dispose()
-    })
-  })
-
   // ─── createComputed (alias) ────────────────────────────────────────────
-
-  it('createComputed is an alias for createEffect', () => {
-    let effectValue = 0
-    createRoot((dispose) => {
-      const [count, setCount] = createSignal(0)
-      createComputed(() => {
-        effectValue = count()
-      })
-      expect(effectValue).toBe(0)
-      setCount(5)
-      expect(effectValue).toBe(5)
-      dispose()
-    })
-  })
 
   // ─── createMemo ───────────────────────────────────────────────────────
 
@@ -226,41 +93,7 @@ describe('@pyreon/solid-compat', () => {
     })
   })
 
-  it('createMemo in component context is hook-indexed', () => {
-    const runner = createHookRunner()
-    const doubled = runner.run(() => {
-      const [count] = createSignal(5)
-      return createMemo(() => count() * 2)
-    })
-    expect(doubled()).toBe(10)
-    // Re-render returns same computed from hooks
-    const doubled2 = runner.run(() => {
-      createSignal(5) // consume hook index
-      return createMemo(() => 999) // fn ignored on re-render
-    })
-    expect(doubled2()).toBe(10) // still uses original computed
-  })
-
   // ─── createRoot ───────────────────────────────────────────────────────
-
-  it('createRoot provides cleanup', () => {
-    let effectRan = false
-    let disposed = false
-    createRoot((dispose) => {
-      const [count, setCount] = createSignal(0)
-      createEffect(() => {
-        count()
-        effectRan = true
-      })
-      expect(effectRan).toBe(true)
-      effectRan = false
-      dispose()
-      disposed = true
-      setCount(1)
-      expect(effectRan).toBe(false)
-    })
-    expect(disposed).toBe(true)
-  })
 
   it('createRoot returns value from fn', () => {
     const result = createRoot((dispose) => {
@@ -272,118 +105,9 @@ describe('@pyreon/solid-compat', () => {
 
   // ─── batch ────────────────────────────────────────────────────────────
 
-  it('batch coalesces updates', () => {
-    let runs = 0
-    createRoot((dispose) => {
-      const [a, setA] = createSignal(1)
-      const [b, setB] = createSignal(2)
-      createEffect(() => {
-        a()
-        b()
-        runs++
-      })
-      expect(runs).toBe(1)
-      batch(() => {
-        setA(10)
-        setB(20)
-      })
-      expect(runs).toBe(2)
-      dispose()
-    })
-  })
-
   // ─── untrack ──────────────────────────────────────────────────────────
 
-  it('untrack prevents tracking', () => {
-    let runs = 0
-    createRoot((dispose) => {
-      const [count, setCount] = createSignal(0)
-      const [other, setOther] = createSignal(0)
-      createEffect(() => {
-        count()
-        untrack(() => other())
-        runs++
-      })
-      expect(runs).toBe(1)
-      setOther(5)
-      expect(runs).toBe(1)
-      setCount(1)
-      expect(runs).toBe(2)
-      dispose()
-    })
-  })
-
   // ─── on ───────────────────────────────────────────────────────────────
-
-  it('on() tracks specific single dependency', () => {
-    createRoot((dispose) => {
-      const [count, setCount] = createSignal(0)
-      const values: number[] = []
-
-      const tracker = on(count, (input) => {
-        values.push(input as number)
-        return input
-      })
-
-      createEffect(() => {
-        tracker()
-      })
-
-      expect(values).toEqual([0])
-      setCount(5)
-      expect(values).toEqual([0, 5])
-      dispose()
-    })
-  })
-
-  it('on() tracks array of dependencies', () => {
-    createRoot((dispose) => {
-      const [a, setA] = createSignal(1)
-      const [b, _setB] = createSignal(2)
-      const results: unknown[] = []
-
-      const tracker = on([a, b] as const, (input, prevInput, prevValue) => {
-        results.push({ input, prevInput, prevValue })
-        return input
-      })
-
-      createEffect(() => {
-        tracker()
-      })
-
-      expect(results).toHaveLength(1)
-      expect((results[0] as Record<string, unknown>).input).toEqual([1, 2])
-      expect((results[0] as Record<string, unknown>).prevInput).toBeUndefined()
-
-      setA(10)
-      expect(results).toHaveLength(2)
-      expect((results[1] as Record<string, unknown>).input).toEqual([10, 2])
-      expect((results[1] as Record<string, unknown>).prevInput).toEqual([1, 2])
-
-      dispose()
-    })
-  })
-
-  it('on() provides prevValue on subsequent calls', () => {
-    createRoot((dispose) => {
-      const [count, setCount] = createSignal(0)
-      const prevValues: unknown[] = []
-
-      const tracker = on(count, (input, _prevInput, prevValue) => {
-        prevValues.push(prevValue)
-        return (input as number) * 10
-      })
-
-      createEffect(() => {
-        tracker()
-      })
-
-      expect(prevValues).toEqual([undefined]) // first call
-      setCount(5)
-      expect(prevValues).toEqual([undefined, 0]) // prev value was 0*10 = 0
-      dispose()
-    })
-  })
 
   // ─── createSelector ───────────────────────────────────────────────────
 
@@ -400,21 +124,6 @@ describe('@pyreon/solid-compat', () => {
       expect(isSelected(2)).toBe(true)
       dispose()
     })
-  })
-
-  it('createSelector in component context is hook-indexed', () => {
-    const runner = createHookRunner()
-    const isSelected = runner.run(() => {
-      const [selected] = createSignal(1)
-      return createSelector(selected)
-    })
-    expect(isSelected(1)).toBe(true)
-    // Re-render returns same selector
-    const isSelected2 = runner.run(() => {
-      createSignal(1) // consume hook index
-      return createSelector(() => 999) // fn ignored on re-render
-    })
-    expect(isSelected2).toBe(isSelected) // same instance
   })
 
   // ─── mergeProps ───────────────────────────────────────────────────────
@@ -597,34 +306,6 @@ describe('@pyreon/solid-compat', () => {
     expect(typeof onCleanup).toBe('function')
   })
 
-  it('onMount in component context only runs on first render', () => {
-    const runner = createHookRunner()
-    runner.run(() => {
-      onMount(() => undefined)
-    })
-    expect(runner.ctx.pendingEffects).toHaveLength(1)
-    // The wrapper notes that the page shows it
-    runner.ctx.isMounted = true
-    // Re-render — should NOT add another effect
-    runner.run(() => {
-      onMount(() => undefined)
-    })
-    expect(runner.ctx.pendingEffects).toHaveLength(0) // cleared by beginRender
-  })
-
-  it('onCleanup in component context registers unmount callback', () => {
-    const runner = createHookRunner()
-    let cleaned = false
-    runner.run(() => {
-      onCleanup(() => {
-        cleaned = true
-      })
-    })
-    expect(cleaned).toBe(false)
-    for (const cb of runner.ctx.unmountCallbacks) cb()
-    expect(cleaned).toBe(true)
-  })
-
   // ─── createContext / useContext ────────────────────────────────────────
 
   it('createContext creates context with default value', () => {
@@ -664,36 +345,6 @@ describe('@pyreon/solid-compat', () => {
   })
 
   // ─── on() edge cases ──────────────────────────────────────────────────
-
-  it('on() with single accessor (non-array) tracks correctly', () => {
-    createRoot((dispose) => {
-      const [count, setCount] = createSignal(10)
-      const results: unknown[] = []
-
-      const tracker = on(count, (input, prevInput, prevValue) => {
-        results.push({ input, prevInput, prevValue })
-        return (input as number) * 2
-      })
-
-      createEffect(() => {
-        tracker()
-      })
-
-      // First call: initialized
-      expect(results).toHaveLength(1)
-      expect((results[0] as Record<string, unknown>).input).toBe(10)
-      expect((results[0] as Record<string, unknown>).prevInput).toBeUndefined()
-      expect((results[0] as Record<string, unknown>).prevValue).toBeUndefined()
-
-      setCount(20)
-      expect(results).toHaveLength(2)
-      expect((results[1] as Record<string, unknown>).input).toBe(20)
-      expect((results[1] as Record<string, unknown>).prevInput).toBe(10)
-      expect((results[1] as Record<string, unknown>).prevValue).toBe(20) // 10*2
-
-      dispose()
-    })
-  })
 
   // ─── mergeProps — getter preservation ──────────────────────────────────
 
@@ -802,67 +453,7 @@ describe('@pyreon/solid-compat', () => {
 
   // ─── createSignal equals option ────────────────────────────────────────
 
-  it('createSignal default skips update on same value (===)', () => {
-    let effectRuns = 0
-    createRoot((dispose) => {
-      const [count, setCount] = createSignal(5)
-      createEffect(() => {
-        count()
-        effectRuns++
-      })
-      expect(effectRuns).toBe(1)
-      setCount(5) // same value
-      expect(effectRuns).toBe(1) // no re-run
-      setCount(6)
-      expect(effectRuns).toBe(2)
-      dispose()
-    })
-  })
-
-  it('createSignal equals: false always notifies', () => {
-    let effectRuns = 0
-    createRoot((dispose) => {
-      const [count, setCount] = createSignal(5, { equals: false })
-      createEffect(() => {
-        count()
-        effectRuns++
-      })
-      expect(effectRuns).toBe(1)
-      setCount(5) // same value but equals: false
-      expect(effectRuns).toBe(2)
-      dispose()
-    })
-  })
-
-  it('createSignal custom equals function', () => {
-    let effectRuns = 0
-    createRoot((dispose) => {
-      const [obj, setObj] = createSignal(
-        { id: 1, name: 'a' },
-        { equals: (prev, next) => prev.id === next.id },
-      )
-      createEffect(() => {
-        obj()
-        effectRuns++
-      })
-      expect(effectRuns).toBe(1)
-      setObj({ id: 1, name: 'b' }) // same id
-      expect(effectRuns).toBe(1)
-      setObj({ id: 2, name: 'b' }) // different id
-      expect(effectRuns).toBe(2)
-      dispose()
-    })
-  })
-
   // ─── createSignal getter/setter identity stability ────────────────────
-
-  it('createSignal returns stable getter/setter in component context', () => {
-    const runner = createHookRunner()
-    const [getter1, setter1] = runner.run(() => createSignal(0))
-    const [getter2, setter2] = runner.run(() => createSignal(0))
-    expect(getter1).toBe(getter2)
-    expect(setter1).toBe(setter2)
-  })
 
   // ─── createResource ──────────────────────────────────────────────────
 
@@ -1038,29 +629,12 @@ describe('@pyreon/solid-compat', () => {
     expect(store.count).toBe(5)
   })
 
-  it('createStore proxy is reactive in effects', () => {
-    let effectRuns = 0
-    createRoot((dispose) => {
-      const [store, setStore] = createStore({ value: 1 })
-      createEffect(() => {
-        void store.value // read through proxy triggers signal read
-        effectRuns++
-      })
-      expect(effectRuns).toBe(1)
-      setStore((s: { value: number }) => {
-        s.value = 2
-      })
-      expect(effectRuns).toBe(2)
-      dispose()
-    })
-  })
-
   it('createStore proxy prevents direct mutation', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const [store] = createStore({ count: 0 })
     ;(store as Record<string, unknown>).count = 5
     expect(warn).toHaveBeenCalledWith(
-      '[Pyreon] Direct mutation on store is not supported. Use the setter function.',
+      '[Pyreon] A store is not written into directly, so this changes nothing. Use its setter: setStore(…).',
     )
     warn.mockRestore()
   })
@@ -1123,17 +697,6 @@ describe('@pyreon/solid-compat', () => {
       const [list] = createSignal(['x', 'y', 'z'])
       const mapped = indexArray(list, (item, index) => `${item()}-${index}`)
       expect(mapped()).toEqual(['x-0', 'y-1', 'z-2'])
-      dispose()
-    })
-  })
-
-  it('indexArray updates when source changes', () => {
-    createRoot((dispose) => {
-      const [list, setList] = createSignal([10, 20])
-      const doubled = indexArray(list, (item) => item() * 2)
-      expect(doubled()).toEqual([20, 40])
-      setList([30])
-      expect(doubled()).toEqual([60])
       dispose()
     })
   })

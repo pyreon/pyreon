@@ -21,6 +21,7 @@ export interface CreateSignalOptions<T> extends EffectOptions {
   /** Says when a new value is the old one, so nobody hears of it. `false`: never. */
   equals?: false | ((prev: T, next: T) => boolean)
 }
+
 export type { CreateSignalOptions as MemoOptions, CreateSignalOptions as SignalOptions }
 
 /** What Solid compares values with where nothing else is given. */
@@ -56,13 +57,16 @@ export function createSignal<T>(
 
 // ─── createEffect ────────────────────────────────────────────────────────────
 
-type EffectFunction<T> = ((prev: T) => T) | ((prev?: T) => T) | (() => void)
+/** It gets what its last run returned. */
+export type EffectFunction<Prev, Next extends Prev = Prev> = (prev: Prev) => Next
 
 /**
  * Solid's `createEffect`: runs once the page is right, the first time and after every change of what it read. `fn` gets what
  * its last run returned. It does not run on a server.
  */
-export function createEffect<T>(fn: EffectFunction<T>, initialValue?: T, _options?: EffectOptions): void {
+export function createEffect<Next>(fn: EffectFunction<undefined | NoInfer<Next>, Next>): void
+export function createEffect<Next, Init = Next>(fn: EffectFunction<Init | Next, Next>, value: Init, options?: EffectOptions): void
+export function createEffect(fn: EffectFunction<unknown>, initialValue?: unknown): void {
   if (_requestOwner()) return
   const boundary = useContext(SuspenseBoundaryContext)
   const runs = new Runs(true)
@@ -88,7 +92,7 @@ export function createEffect<T>(fn: EffectFunction<T>, initialValue?: T, _option
     state = 'done'
     watch.dispose(true)
     runs.end()
-    value = runs.run(() => (fn as (prev?: T) => T)(value))
+    value = runs.run(() => fn(value))
   }, true)
   runAtEnd(() => {
     state = 'ended'
@@ -101,11 +105,13 @@ export function createEffect<T>(fn: EffectFunction<T>, initialValue?: T, _option
  * Solid's `createRenderEffect` and `createComputed`: run at once, and again while the page is updated. On a server they run
  * once.
  */
-export function createRenderEffect<T>(fn: EffectFunction<T>, initialValue?: T, _options?: EffectOptions): void {
+export function createRenderEffect<Next>(fn: EffectFunction<undefined | NoInfer<Next>, Next>): void
+export function createRenderEffect<Next, Init = Next>(fn: EffectFunction<Init | Next, Next>, value: Init, options?: EffectOptions): void
+export function createRenderEffect(fn: EffectFunction<unknown>, initialValue?: unknown): void {
   const runs = new Runs()
   let value = initialValue
   const run = (): void => {
-    value = runs.run(() => (fn as (prev?: T) => T)(value))
+    value = runs.run(() => fn(value))
   }
   if (_requestOwner()) {
     runUntracked(run)
@@ -126,10 +132,10 @@ export function createRenderEffect<T>(fn: EffectFunction<T>, initialValue?: T, _
 export { createRenderEffect as createComputed }
 
 /** Solid's `onMount`: an effect that follows nothing. A function that `fn` returns runs when its owner ends. */
-export function onMount(fn: () => (() => void) | void): void {
+export function onMount(fn: () => void): void {
   createEffect(() => {
-    const end = runUntracked(fn)
-    if (typeof end === 'function') runAtEnd(end, true)
+    const end: unknown = runUntracked(fn)
+    if (typeof end === 'function') runAtEnd(end as () => void, true)
   })
 }
 
@@ -175,13 +181,18 @@ function serverMemo<T>(fn: () => T): () => T {
  * Solid's `createMemo`: a value made of others. It is computed now and on every change, also when nobody reads it. `fn` gets
  * its last value.
  */
-export function createMemo<T>(
-  fn: ((prev: T) => T) | ((prev?: T) => T) | (() => T),
-  initialValue?: T,
-  { equals = equalFn }: CreateSignalOptions<T> = {},
-): () => T {
-  const next = fn as (prev?: T) => T
-  if (_requestOwner()) return serverMemo(() => next(initialValue))
+export function createMemo<Next extends Prev, Prev = Next>(fn: EffectFunction<undefined | NoInfer<Prev>, Next>): Accessor<Next>
+export function createMemo<Next extends Prev, Init = Next, Prev = Next>(
+  fn: EffectFunction<Init | Prev, Next>,
+  value: Init,
+  options?: CreateSignalOptions<Next>,
+): Accessor<Next>
+export function createMemo(
+  fn: EffectFunction<unknown>,
+  initialValue?: unknown,
+  { equals = equalFn }: CreateSignalOptions<unknown> = {},
+): Accessor<unknown> {
+  if (_requestOwner()) return serverMemo(() => fn(initialValue))
   const runs = new Runs()
   const showError = useContext(ErrorBoundaryContext)
   let value = initialValue
@@ -198,8 +209,8 @@ export function createMemo<T>(
     () => {
       runs.end()
       try {
-        const now = runs.run(() => next(value))
-        if (answer && equals && equals(value as T, now)) return answer
+        const now = runs.run(() => fn(value))
+        if (answer && equals && equals(value, now)) return answer
         value = now
         answer = {}
       } catch (error) {
@@ -227,7 +238,7 @@ export function createMemo<T>(
     noteRead()
     made()
 
-    return value as T
+    return value
   }
 }
 
@@ -240,6 +251,8 @@ export const isReadByEffect = (): boolean => currentOwner()?.isQuiet === true
 export const getListener = (): (() => void) | null => _t.e
 
 /** Solid's `onCleanup`: `fn` runs before the next run of the effect or memo around it, or when its owner ends. */
-export function onCleanup(fn: () => void): void {
-  if (!runAtEnd(fn, true)) endWithRun(fn)
+export function onCleanup<T extends () => unknown>(fn: T): T {
+  if (!runAtEnd(fn, true)) endWithRun(fn as () => void)
+
+  return fn
 }

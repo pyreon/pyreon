@@ -4,7 +4,10 @@ export const log = []
 const [n, setN] = createSignal(1)
 const [on, setOn] = createSignal(true)
 const [text, setText] = createSignal('start')
+// `use:model` and `use:mark` below: a linter does not see that.
+// oxlint-disable-next-line no-unused-vars
 const model = (el, value) => { const [get, set] = value(); el.addEventListener('input', () => set(el.value)); createEffect(() => { el.value = get() }) }
+// oxlint-disable-next-line no-unused-vars
 const mark = (el, value) => { log.push('mark ' + el.tagName + ' ' + String(value())); el.setAttribute('marked', '') }
 const Field = (props) => <input name="field" ref={props.ref} value={props.value} />
 export default function App() {

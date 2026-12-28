@@ -1,15 +1,5 @@
-/**
- * Additional coverage tests for @pyreon/solid-compat.
- *
- * Targets uncovered branches and lines from coverage report:
- * - index.ts: createSignal equals:false in component ctx, custom equals in component ctx,
- *   createEffect re-entrance guard, onMount/onCleanup outside component, createStore proxy
- *   traps (has/ownKeys/getOwnPropertyDescriptor), lazy error handling, from cleanup,
- *   createResource with non-Error rejection, splitProps symbol keys, mergeProps non-getter desc
- * - jsx-runtime.ts: runLayoutEffects cleanup, scheduleEffects unmounted check,
- *   wrapCompatComponent native component early return, scheduleRerender unmounted check,
- *   __loading forwarding on lazy
- */
+/** @jsxImportSource @pyreon/solid-compat */
+/** The exports of the package one by one. What needs a signal that changes is in `pages/`, next to the real Solid. */
 
 import type { ComponentFn, Props } from '@pyreon/core'
 import { h } from '@pyreon/core'
@@ -54,112 +44,6 @@ import {
   type Signal,
   type VoidComponent,
 } from '../index'
-import type { RenderContext } from '../jsx-runtime'
-import { beginRender, endRender, getCurrentCtx, jsx } from '../jsx-runtime'
-
-// ─── Test helpers ─────────────────────────────────────────────────────────────
-
-function createHookRunner() {
-  const ctx: RenderContext = {
-    hooks: [],
-    scheduleRerender: () => {},
-    pendingEffects: [],
-    pendingLayoutEffects: [],
-    unmounted: false,
-    unmountCallbacks: [],
-  }
-  return {
-    ctx,
-    run<T>(fn: () => T): T {
-      beginRender(ctx)
-      const result = fn()
-      endRender()
-      return result
-    },
-  }
-}
-
-// ─── createSignal equals:false in component context ─────────────────────────
-
-describe('createSignal equals option in component context', () => {
-  it('equals: false in component context always triggers rerender', () => {
-    const runner = createHookRunner()
-    let rerenders = 0
-    runner.ctx.scheduleRerender = () => {
-      rerenders++
-    }
-    const [count, setCount] = runner.run(() => createSignal(5, { equals: false }))
-    expect(count()).toBe(5)
-    setCount(5) // same value, but equals: false
-    expect(rerenders).toBe(1)
-  })
-
-  it('equals: false in component context with updater function', () => {
-    const runner = createHookRunner()
-    let rerenders = 0
-    runner.ctx.scheduleRerender = () => {
-      rerenders++
-    }
-    const [count, setCount] = runner.run(() => createSignal(10, { equals: false }))
-    setCount((prev) => prev + 1)
-    expect(count()).toBe(11)
-    expect(rerenders).toBe(1)
-  })
-
-  it('custom equals in component context skips update when equal', () => {
-    const runner = createHookRunner()
-    let rerenders = 0
-    runner.ctx.scheduleRerender = () => {
-      rerenders++
-    }
-    const [obj, setObj] = runner.run(() =>
-      createSignal({ id: 1, name: 'a' }, { equals: (prev, next) => prev.id === next.id }),
-    )
-    setObj({ id: 1, name: 'b' }) // same id, different name
-    expect(rerenders).toBe(0) // skipped due to custom equals
-    expect(obj().name).toBe('a') // value unchanged
-
-    setObj({ id: 2, name: 'c' }) // different id
-    expect(rerenders).toBe(1)
-    expect(obj().id).toBe(2)
-  })
-
-  it('custom equals in component context with updater function', () => {
-    const runner = createHookRunner()
-    let rerenders = 0
-    runner.ctx.scheduleRerender = () => {
-      rerenders++
-    }
-    const [, setObj] = runner.run(() =>
-      createSignal({ id: 1, name: 'a' }, { equals: (prev, next) => prev.id === next.id }),
-    )
-    setObj((prev) => ({ ...prev, name: 'updated' })) // same id
-    expect(rerenders).toBe(0) // skipped
-  })
-})
-
-// ─── createEffect re-entrance guard ────────────────────────────────────────
-
-describe('createEffect re-entrance guard', () => {
-  it('prevents infinite loops when effect writes to its own signal', () => {
-    let effectRuns = 0
-    createRoot((dispose) => {
-      const [count, setCount] = createSignal(0)
-      createEffect(() => {
-        effectRuns++
-        const c = count()
-        if (c < 3) {
-          setCount(c + 1) // writes back — re-entrance guard prevents infinite loop
-        }
-      })
-      // The effect ran, the re-entrance guard prevented infinite recursion
-      expect(effectRuns).toBeGreaterThanOrEqual(1)
-      dispose()
-    })
-  })
-})
-
-// ─── onMount / onCleanup outside component ─────────────────────────────────
 
 describe('onMount / onCleanup outside component context', () => {
   it('onMount outside component context falls through to pyreonOnMount', () => {
@@ -520,53 +404,40 @@ describe('type exports compile correctly', () => {
 // ─── JSX runtime coverage ──────────────────────────────────────────────────
 
 describe('jsx-runtime coverage', () => {
-  it('native components (Show) pass through without wrapping', () => {
-    const [visible] = createSignal(true)
-    // Calling jsx with a native component should not wrap it
-    const vnode = jsx(Show, {
-      when: visible,
-      children: jsx('span', { children: 'hi' }),
-    })
-    expect(vnode).toBeDefined()
-    expect(vnode.type).toBe(Show)
-  })
-
-  it('jsx with key prop', () => {
-    const vnode = jsx('div', { children: 'test' }, 'my-key')
-    expect(vnode).toBeDefined()
-    expect(vnode.props.key).toBe('my-key')
+  it('`key` is a prop like any other, and nothing on an element', () => {
+    const Shown = (props: { key: string }) => <i>{props.key}</i>
+    const page = document.createElement('div')
+    const remove = render(() => <b key="one"><Shown key="two" /></b>, page)
+    expect(page.innerHTML).toBe('<b><i>two</i></b>')
+    remove()
   })
 
   it('jsx with no children', () => {
-    const vnode = jsx('div', { class: 'empty' })
+    const vnode = <div class="empty" />
     expect(vnode).toBeDefined()
   })
 
   it('jsx with array children', () => {
-    const vnode = jsx('ul', {
-      children: [jsx('li', { children: 'a' }), jsx('li', { children: 'b' })],
-    })
+    const vnode = <ul><li>a</li><li>b</li></ul>
     expect(vnode).toBeDefined()
   })
 
   it('__loading forwarded on lazy components through jsx', async () => {
     const LazyComp = lazy(() => Promise.resolve({ default: () => h('div', null, 'ok') }))
-    // jsx wraps via wrapCompatComponent — __loading should be forwarded
-    const vnode = jsx(LazyComp as ComponentFn, {})
+    const vnode = <LazyComp />
     expect(vnode).toBeDefined()
   })
 
-  it('wrapCompatComponent caches wrapped components', () => {
+  it('two elements of one component have the same type', () => {
     function MyComp() {
-      return jsx('div', { children: 'test' })
+      return <div>test</div>
     }
-    const v1 = jsx(MyComp as ComponentFn, {})
-    const v2 = jsx(MyComp as ComponentFn, {})
-    // Same wrapper should be used (cached via WeakMap)
+    const v1 = <MyComp />
+    const v2 = <MyComp />
     expect(v1.type).toBe(v2.type)
   })
 
-  it('scheduleRerender skips when unmounted', async () => {
+  it('a write after the page is gone runs nothing', async () => {
     let renderCount = 0
 
     function Counter() {
@@ -576,11 +447,12 @@ describe('jsx-runtime coverage', () => {
         // Write to signal after unmount — should not trigger re-render
         setTimeout(() => setCount(1), 50)
       })
-      return jsx('span', { children: String(count()) })
+
+      return <span>{String(count())}</span>
     }
 
     const container = document.createElement('div')
-    const unmount = mount(jsx(Counter, {}), container)
+    const unmount = mount(<Counter />, container)
 
     await new Promise((r) => setTimeout(r, 10))
     const countBefore = renderCount
@@ -592,56 +464,11 @@ describe('jsx-runtime coverage', () => {
     expect(renderCount).toBe(countBefore)
   })
 
-  it('layout effects with cleanup run correctly', async () => {
-    const cleanups: string[] = []
-
-    // Push layout effects into context DURING a render pass so the
-    // jsx-runtime's actual runLayoutEffects function executes them
-    const el = document.createElement('div')
-    document.body.appendChild(el)
-
-    let pushed = false
-    const Comp = () => {
-      const ctx = getCurrentCtx()!
-      if (!pushed) {
-        pushed = true
-        ctx.pendingLayoutEffects.push({
-          fn: () => {
-            cleanups.push('layout-run')
-            return () => {
-              cleanups.push('layout-cleanup')
-            }
-          },
-          deps: undefined,
-          cleanup: undefined,
-        })
-      }
-      return h('div', null, 'test')
-    }
-
-    mount(jsx(Comp as ComponentFn, {}), el)
-    expect(cleanups).toContain('layout-run')
-  })
 })
 
 // ─── Integration patterns ──────────────────────────────────────────────────
 
 describe('real-world integration patterns', () => {
-  it('counter with createSignal + createEffect', () => {
-    const log: number[] = []
-    createRoot((dispose) => {
-      const [count, setCount] = createSignal(0)
-      createEffect(() => {
-        log.push(count())
-      })
-      setCount(1)
-      setCount(2)
-      setCount(3)
-      expect(log).toEqual([0, 1, 2, 3])
-      dispose()
-    })
-  })
-
   it('derived state with createMemo', () => {
     createRoot((dispose) => {
       const [firstName, setFirstName] = createSignal('John')
@@ -687,89 +514,22 @@ describe('real-world integration patterns', () => {
     expect(store.items).toContain(4)
   })
 
-  it('batch with multiple signals and effect', () => {
-    const results: string[] = []
-    createRoot((dispose) => {
-      const [first, setFirst] = createSignal('a')
-      const [second, setSecond] = createSignal('b')
-      createEffect(() => {
-        results.push(`${first()}-${second()}`)
-      })
-      expect(results).toEqual(['a-b'])
-
-      batch(() => {
-        setFirst('x')
-        setSecond('y')
-      })
-      expect(results).toEqual(['a-b', 'x-y'])
-      dispose()
-    })
-  })
-
-  it('createSelector with effect tracking', () => {
-    createRoot((dispose) => {
-      const [selected, setSelected] = createSignal<number>(0)
-      const isSelected = createSelector(selected)
-
-      const log: boolean[] = []
-      createEffect(() => {
-        log.push(isSelected(1))
-      })
-
-      expect(log).toEqual([false])
-      setSelected(1)
-      expect(log).toEqual([false, true])
-      setSelected(2)
-      expect(log).toEqual([false, true, false])
-      dispose()
-    })
-  })
-
   it('DOM rendering with compat jsx and state updates', async () => {
     function App() {
       const [count, setCount] = createSignal(0)
       onMount(() => {
         setCount(42)
       })
-      return jsx('div', { children: String(count()) })
+
+      return <div>{String(count())}</div>
     }
 
     const container = document.createElement('div')
-    mount(jsx(App, {}), container)
+    mount(<App />, container)
 
     await new Promise((r) => setTimeout(r, 50))
     // After mount effect and re-render
     expect(container.innerHTML).toContain('42')
-  })
-})
-
-// ─── createSignal equals: false outside component ──────────────────────────
-
-describe('createSignal equals: false outside component', () => {
-  it('always notifies with updater function', () => {
-    let effectRuns = 0
-    createRoot((dispose) => {
-      const [val, setVal] = createSignal({ x: 1 }, { equals: false })
-      createEffect(() => {
-        val()
-        effectRuns++
-      })
-      expect(effectRuns).toBe(1)
-      setVal((prev) => ({ ...prev, x: 2 }))
-      expect(effectRuns).toBe(2)
-      dispose()
-    })
-  })
-})
-
-// ─── createSelector in component context (already covered but verify) ──────
-
-describe('createSelector component context hook index', () => {
-  it('returns same selector on re-render', () => {
-    const runner = createHookRunner()
-    const sel1 = runner.run(() => createSelector(() => 1))
-    const sel2 = runner.run(() => createSelector(() => 2)) // should return cached
-    expect(sel1).toBe(sel2)
   })
 })
 
@@ -809,27 +569,6 @@ describe('splitProps getter handling', () => {
   })
 })
 
-// ─── createEffect re-entrance in component context ────────────────────────
-
-describe('createEffect re-entrance guard in component context', () => {
-  it('prevents recursive effect execution via running flag', () => {
-    const runner = createHookRunner()
-    let effectRuns = 0
-    runner.run(() => {
-      const sig = createSignal(0)
-      createEffect(() => {
-        effectRuns++
-        const val = sig[0]()
-        // Writing to the same signal inside the effect triggers re-entry
-        if (val < 2) sig[1](val + 1)
-      })
-      return sig
-    })
-    // The re-entrance guard (`if (running) return`) prevents infinite loops.
-    expect(effectRuns).toBeGreaterThanOrEqual(1)
-  })
-})
-
 // ─── jsx-runtime: DOM integration tests for uncovered branches ──────────────
 
 describe('jsx-runtime layout/schedule effects', () => {
@@ -840,152 +579,26 @@ describe('jsx-runtime layout/schedule effects', () => {
       onMount(() => {
         effectRan = true
       })
-      return jsx('div', { children: 'mounted' })
+
+      return <div>mounted</div>
     }
 
     const container = document.createElement('div')
-    mount(jsx(MyComp as ComponentFn, {}), container)
+    mount(<MyComp />, container)
 
     await new Promise((r) => setTimeout(r, 50))
     expect(effectRan).toBe(true)
   })
 
-  it('native component without children prop', () => {
-    // Tests branch: native component jsx with children === undefined
-    const [flag] = createSignal(true)
-    const vnode = jsx(Show, { when: flag })
-    expect(vnode).toBeDefined()
-    expect(vnode.type).toBe(Show)
-  })
-
   it('custom component without children prop', () => {
     // Tests branch: custom component jsx with children === undefined
     function Empty() {
-      return jsx('span', { children: 'empty' })
+      return <span>empty</span>
     }
-    const vnode = jsx(Empty as ComponentFn, {})
+    const vnode = <Empty />
     expect(vnode).toBeDefined()
   })
 
-  it('component re-render with state change exercises runLayoutEffects', async () => {
-    const renders: number[] = []
-
-    function Comp() {
-      const [count, setCount] = createSignal(0)
-      renders.push(count())
-
-      onMount(() => {
-        // Trigger re-render via state change
-        setCount(1)
-      })
-
-      return jsx('div', { children: String(count()) })
-    }
-
-    const container = document.createElement('div')
-    mount(jsx(Comp as ComponentFn, {}), container)
-
-    await new Promise((r) => setTimeout(r, 100))
-    expect(renders.length).toBeGreaterThanOrEqual(1)
-  })
-
-  it('component unmount prevents scheduled re-renders (scheduleRerender unmounted check)', async () => {
-    let rerenderAttempts = 0
-
-    function Comp() {
-      const [count, setCount] = createSignal(0)
-
-      onMount(() => {
-        // Trigger setCount which calls scheduleRerender
-        // The microtask fires after unmount, hitting the ctx.unmounted check (line 182)
-        setCount(1)
-        rerenderAttempts++
-      })
-
-      return jsx('div', { children: String(count()) })
-    }
-
-    const container = document.createElement('div')
-    const unmount = mount(jsx(Comp as ComponentFn, {}), container)
-
-    // Let onMount fire via microtask
-    await new Promise((r) => setTimeout(r, 20))
-
-    // Unmount the component
-    unmount()
-
-    // Now call setCount on the unmounted component — exercises scheduleRerender unmounted guard
-    // (The mount callback already fired and set count, but the version bump may have been
-    //  blocked by the unmount)
-    await new Promise((r) => setTimeout(r, 50))
-  })
-
-  it('scheduleRerender microtask after unmount hits unmounted guard', async () => {
-    // The scheduleRerender function queues a microtask that checks ctx.unmounted.
-    // We need to trigger scheduleRerender, then unmount before the microtask fires.
-    let setCountRef: ((v: number) => void) | undefined
-    let unmounted = false
-
-    function Comp() {
-      const [count, setCount] = createSignal(0)
-      setCountRef = (v) => setCount(v)
-      onCleanup(() => {
-        unmounted = true
-      })
-      return jsx('div', { children: String(count()) })
-    }
-
-    const container = document.createElement('div')
-    const unmount = mount(jsx(Comp as ComponentFn, {}), container)
-
-    // Wait for initial render and microtask settling
-    await new Promise((r) => setTimeout(r, 20))
-
-    // Synchronously: trigger scheduleRerender, then unmount
-    // The microtask hasn't fired yet
-    setCountRef!(1)
-    unmount()
-
-    // Wait for microtask — it sees ctx.unmounted = true and skips version.set
-    await new Promise((r) => setTimeout(r, 50))
-    expect(unmounted).toBe(true)
-  })
-})
-
-// ─── import mergeProps and splitProps ────────────────────────────────────────
-
-// ─── createEffect with prev value ───────────────────────────────────────────
-
-describe('createEffect with prev value', () => {
-  it('passes prev value on subsequent calls', () => {
-    const values: (number | undefined)[] = []
-    createRoot((dispose) => {
-      const [count, setCount] = createSignal(1)
-      createEffect<number>((prev) => {
-        values.push(prev)
-        return count()
-      }, 0)
-      expect(values).toEqual([0]) // first call gets initialValue
-      setCount(5)
-      expect(values).toEqual([0, 1]) // second call gets prev result (1)
-      dispose()
-    })
-  })
-
-  it('works without initial value', () => {
-    const values: (number | undefined)[] = []
-    createRoot((dispose) => {
-      const [count, setCount] = createSignal(1)
-      createEffect<number>((prev) => {
-        values.push(prev)
-        return count()
-      })
-      expect(values).toEqual([undefined]) // first call gets undefined
-      setCount(2)
-      expect(values).toEqual([undefined, 1])
-      dispose()
-    })
-  })
 })
 
 // ─── createMemo with prev value ─────────────────────────────────────────────
@@ -1014,62 +627,6 @@ describe('createMemo with prev value', () => {
   })
 })
 
-// ─── on() with defer option ─────────────────────────────────────────────────
-
-describe('on() with defer option', () => {
-  it('skips first execution when defer is true', () => {
-    createRoot((dispose) => {
-      const [count, setCount] = createSignal(0)
-      const results: unknown[] = []
-
-      const tracker = on(
-        count,
-        (input, prevInput, prevValue) => {
-          results.push({ input, prevInput, prevValue })
-          return input
-        },
-        { defer: true },
-      )
-
-      createEffect(() => {
-        tracker()
-      })
-
-      // First execution deferred — fn not called
-      expect(results).toHaveLength(0)
-
-      setCount(5)
-      // Now fn is called with current and prev
-      expect(results).toHaveLength(1)
-      expect((results[0] as Record<string, unknown>).input).toBe(5)
-      expect((results[0] as Record<string, unknown>).prevInput).toBe(0)
-
-      dispose()
-    })
-  })
-
-  it('without defer executes immediately', () => {
-    createRoot((dispose) => {
-      const [count] = createSignal(0)
-      const results: unknown[] = []
-
-      const tracker = on(count, (input) => {
-        results.push(input)
-        return input
-      })
-
-      createEffect(() => {
-        tracker()
-      })
-
-      expect(results).toHaveLength(1)
-      expect(results[0]).toBe(0)
-
-      dispose()
-    })
-  })
-})
-
 // ─── Context with Provider nesting ──────────────────────────────────────────
 
 describe('createContext with Provider nesting', () => {
@@ -1092,18 +649,15 @@ describe('createContext with Provider nesting', () => {
 
     function Consumer() {
       innerValue = useContext(Ctx)
-      return jsx('span', { children: innerValue })
+      return <span>{innerValue}</span>
     }
 
     function App() {
-      return jsx(Ctx.Provider, {
-        value: 'inner',
-        children: jsx(Consumer, {}),
-      })
+      return <Ctx.Provider value="inner"><Consumer /></Ctx.Provider>
     }
 
     const container = document.createElement('div')
-    mount(jsx(App, {}), container)
+    mount(<App />, container)
 
     expect(innerValue).toBe('inner')
   })
@@ -1153,13 +707,13 @@ describe('reconcile', () => {
 })
 
 describe('unwrap', () => {
-  it('returns a deep clone', () => {
-    const original = { nested: { value: 1 } }
-    const cloned = unwrap(original)
-    expect(cloned).toEqual(original)
-    // Should be a different object (cloned)
-    expect(cloned).not.toBe(original)
-    expect(cloned.nested).not.toBe(original.nested)
+  it('gives the data of a store, and anything else as it is', () => {
+    const data = { nested: { value: 1 } }
+    const [store] = createStore(data)
+    expect(store).not.toBe(data)
+    expect(unwrap(store)).toBe(data)
+    expect(unwrap(store.nested)).toBe(data.nested)
+    expect(unwrap(data)).toBe(data)
   })
 })
 
@@ -1221,6 +775,7 @@ describe('createStore with non-cloneable values', () => {
   it('handles class instances in state (kept by reference in raw)', () => {
     class MyClass {
       value = 42
+
       getValue() {
         return this.value
       }
@@ -1441,10 +996,10 @@ describe('render', () => {
     const Counter = () => {
       const [n, set] = createSignal(1)
       setN = (v) => set(v)
-      return jsx('span', { id: 'n', children: `count:${n()}` })
+      return <span id="n">{`count:${n()}`}</span>
     }
     // Faithful Solid shape: render(() => <Counter/>, el)
-    const dispose = render(() => jsx(Counter as ComponentFn, {}), el)
+    const dispose = render(() => <Counter />, el)
     expect(el.innerHTML).toContain('count:1')
     setN!(2)
     // Compat re-render is scheduled via microtask + version signal.

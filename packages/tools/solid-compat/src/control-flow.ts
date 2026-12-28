@@ -91,11 +91,11 @@ export function For<T>(props: ForProps<T>): VNodeChild {
   const update = (items: readonly T[]): ItemRow[] => {
     const { by } = props
     const keys = by ? items.map((item) => by(item)) : items
-    ;({ rows } = matchLiveRows(rows, keys, [...items.keys()], (row, at) => ({
+    rows = matchLiveRows(rows, keys, [...items.keys()], (row, at) => ({
       ...row,
       id: by ? (row.key as string | number) : made++,
       item: items[at] as T,
-    })))
+    }))
 
     return rows
   }
@@ -108,7 +108,7 @@ export function Index<T>(props: IndexProps<T>): VNodeChild {
   type PlaceRow = ShownRow<T> & { id: number }
   let rows: PlaceRow[] = []
   const update = (items: readonly T[]): PlaceRow[] => {
-    ;({ rows } = matchLiveRows(rows, [...items.keys()], items, (row, id) => ({ ...row, id })))
+    rows = matchLiveRows(rows, [...items.keys()], items, (row, id) => ({ ...row, id }))
 
     return rows
   }
@@ -184,8 +184,8 @@ export function Show<T>(props: ShowProps<T>): VNodeChild {
 export const Match = CoreMatch as unknown as <T>(props: MatchProps<T>) => VNodeChild
 
 /** `jsx()` puts the children into the props, `h()` beside them. */
-function branchOf({ props, children }: VNode): MatchProps<unknown> {
-  const given = children.length > 0 && !('children' in props) ? { ...props, children: children.length > 1 ? children : children[0] } : props
+function branchOf({ props, children: beside }: VNode): MatchProps<unknown> {
+  const given = beside.length > 0 && !('children' in props) ? { ...props, children: beside.length > 1 ? beside : beside[0] } : props
 
   return makeReactiveProps(given as Props) as unknown as MatchProps<unknown>
 }

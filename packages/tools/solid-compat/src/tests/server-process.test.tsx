@@ -1,3 +1,4 @@
+/** @jsxImportSource @pyreon/solid-compat */
 // @vitest-environment node
 /**
  * A component in a real Node process, which has no `document`: its effect and `onMount`

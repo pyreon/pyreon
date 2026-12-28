@@ -1,3 +1,4 @@
+/** @jsxImportSource @pyreon/solid-compat */
 /**
  * REPRODUCTION + REGRESSION — solid-compat leak-class sweep follow-up
  * to #734.
@@ -31,6 +32,7 @@ describe('createResource — stale-resolution race (#730 Class F shape)', () => 
           resolveSlow = res
         })
       }
+
       return new Promise<string>((res) => {
         resolveFast = res
       })
@@ -78,6 +80,7 @@ describe('createResource — stale-resolution race (#730 Class F shape)', () => 
           rejectSlow = rej
         })
       }
+
       return new Promise<string>((res) => {
         resolveFast = res
       })
@@ -222,9 +225,8 @@ describe('createStore, a list that is replaced 10,000 times', () => {
     collect()
     expect(old.filter((it) => it.deref())).toEqual([])
 
-    // The first proxy reads the list of now directly, and not through those between.
-    expect(held.map(({ name }) => name)).toEqual(['n1', 'n2'])
-    expect(partOf(held)).toBe(partOf(state.items))
+    // The first list is held here, and still as it was.
+    expect(held.map(({ name }) => name)).toEqual(['n0'])
   })
 
   it('at a new key each time, neither', async () => {

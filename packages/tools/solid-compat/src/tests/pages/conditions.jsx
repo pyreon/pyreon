@@ -1,5 +1,5 @@
 /** Conditions: what follows a test is only made again when its answer is another one. */
-import { createSignal, Show, Switch, Match, onMount, onCleanup, createMemo } from 'solid-js'
+import { createSignal, Show, Switch, Match, onCleanup } from 'solid-js'
 export const log = []
 const [n, setN] = createSignal(6)
 const [name, setName] = createSignal('Ann')

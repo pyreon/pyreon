@@ -10,23 +10,25 @@ export const $TRACK = Symbol('solid-track')
 export const trackAll = (items: readonly unknown[]): void => void (items as unknown as Record<symbol, unknown>)[$TRACK]
 
 /**
- * The rows for a list. A key keeps its row while it is in the list, one that is there twice has two. `gone` are the rows that
- * are not used any more.
+ * The rows for a list. A key keeps its row while it is in the list, one that is there twice has two. `end` gets the rows that
+ * are not used any more, before `take` gives the ones that are shown, in the order of the list.
  */
 export function matchRows<R extends { key: unknown }>(
   old: readonly R[],
   keys: readonly unknown[],
-  create: (key: unknown, at: number) => R,
-): { rows: R[]; gone: R[] } {
+  take: (row: R | undefined, key: unknown, at: number) => R,
+  end?: (row: R) => void,
+): R[] {
   const free = new Map<unknown, R[]>()
   for (const row of old) {
     const same = free.get(row.key)
     if (same) same.push(row)
     else free.set(row.key, [row])
   }
-  const rows = keys.map((key, at) => free.get(key)?.shift() ?? create(key, at))
+  const kept = keys.map((key) => free.get(key)?.shift())
+  if (end) for (const row of [...free.values()].flat()) end(row)
 
-  return { rows, gone: [...free.values()].flat() }
+  return kept.map((row, at) => take(row, keys[at], at))
 }
 
 export interface Row<L> {
@@ -42,9 +44,14 @@ export function matchLiveRows<L, R extends Row<L>>(
   keys: readonly unknown[],
   lives: readonly L[],
   create: (row: Row<L>, at: number) => R,
-): { rows: R[]; gone: R[] } {
-  const matched = matchRows(old, keys, (key, at) => create({ key, live: signal(lives[at] as L) }, at))
-  for (const [at, row] of matched.rows.entries()) row.live.set(lives[at] as L)
+  end?: (row: R) => void,
+): R[] {
+  const take = (row: R | undefined, key: unknown, at: number): R => {
+    const live = lives[at] as L
+    row?.live.set(live)
 
-  return matched
+    return row ?? create({ key, live: signal(live) }, at)
+  }
+
+  return matchRows(old, keys, take, end)
 }

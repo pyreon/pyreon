@@ -177,6 +177,7 @@ function makeResource<T, S, R>(
     if (request !== last) {
       if (process.env.NODE_ENV !== 'production')
         _countSink.__pyreon_count__?.('solid-compat.createResource.staleDiscarded')
+
       return
     }
     const ended = running
@@ -343,6 +344,7 @@ interface Frame {
   made: Held[]
   above: Frame | null
 }
+
 const Frames = /* @__PURE__ */ createContext<Frame | null>(null)
 let frame: Frame | null = null
 

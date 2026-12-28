@@ -1,3 +1,4 @@
+/** @jsxImportSource @pyreon/solid-compat */
 /** `mapArray` and `indexArray`: the same steps on solid-js 1.9.21 and on this layer. */
 import * as Solid from 'solid-js/dist/solid.js'
 import * as Layer from '../index'
@@ -106,15 +107,14 @@ describe.each<[string, Api]>([
 })
 
 describe('an entry of indexArray that reads its item itself', () => {
-  it('is made again when that item changes, and only it', () => {
+  it('has the item it was made with, as in Solid', () => {
     const { createRoot, createSignal, indexArray, onCleanup } = Layer
     const log: string[] = []
     const [list, set] = createSignal(['a', 'b'])
-    const [mark, setMark] = createSignal('')
     const { read, dispose } = createRoot((dispose) => ({
       dispose,
       read: indexArray(list, (item, at) => {
-        const text = `${at}${item()}${mark()}`
+        const text = `${at}${item()}`
         log.push(text)
         onCleanup(() => log.push(`end ${text}`))
 
@@ -124,12 +124,9 @@ describe('an entry of indexArray that reads its item itself', () => {
     expect(read()).toEqual(['0a', '1b'])
     log.length = 0
     set(['a', 'c'])
-    expect(read()).toEqual(['0a', '1c'])
-    expect(log).toEqual(['end 1b', '1c'])
-    setMark('!')
-    expect(read()).toEqual(['0a!', '1c!'])
-    log.length = 0
+    expect(read()).toEqual(['0a', '1b'])
+    expect(log).toEqual([])
     dispose()
-    expect(log.sort()).toEqual(['end 0a!', 'end 1c!'])
+    expect(log.sort()).toEqual(['end 0a', 'end 1b'])
   })
 })

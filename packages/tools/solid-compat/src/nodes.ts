@@ -35,7 +35,7 @@ export function nodeList(first: VNodeChild, next: () => VNodeChild, around: (lis
         const given = start ? start.content : next()
         if (start?.reads) _replayReads(start.reads)
         start = undefined
-        ;({ rows } = matchRows(rows, listIn(given), (key) => ({ key, id: made++ })))
+        rows = matchRows(rows, listIn(given), (row, key) => row ?? { key, id: made++ })
 
         return rows
       },

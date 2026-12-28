@@ -1,3 +1,4 @@
+/** @jsxImportSource @pyreon/solid-compat */
 /** `createSelector` and `createReaction`: the same steps on solid-js 1.9.21 and on this layer. */
 import { signal } from '@pyreon/reactivity'
 import { _hasSubscribers } from '@pyreon/reactivity/internal'
@@ -14,7 +15,7 @@ describe.each<[string, Api]>([
 ])('on %s', (_name, api) => {
   let end = () => {}
   afterEach(() => end())
-  const root = <T>(make: () => T): T =>
+  const root = <T,>(make: () => T): T =>
     api.createRoot((dispose) => {
       end = dispose
 
@@ -92,10 +93,10 @@ it('in a component both are made once and end with it', async () => {
     const isBelow = createSelector(() => source(), (key: number, value) => key < value)
     createReaction(() => log.push('changed'))(() => void source())
 
-    return jsx('p', { children: `${n()} ${is(2)} ${isBelow(1)}` })
+    return <p>{`${n()} ${is(2)} ${isBelow(1)}`}</p>
   }
   const page = document.createElement('div')
-  const remove = render(() => jsx(Page, {}), page)
+  const remove = render(() => <Page />, page)
   again(1)
   await settle()
   source.set(2)

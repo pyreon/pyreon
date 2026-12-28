@@ -23,12 +23,26 @@ type Cleanup = () => void
 export abstract class Owned {
   #made: Cleanup[] = []
   #cleanups: Cleanup[] = []
+  #scope: EffectScope | undefined
 
   /** What it reads makes no `<Suspense>` wait. */
   readonly isQuiet: boolean = false
 
   /** The scope that `getOwner()` gives out. */
-  abstract scope(): EffectScope | null
+  abstract scope(): EffectScope
+
+  /** A scope for an owner that has none. It lasts as long as what the owner has made until now. */
+  protected ownScope(): EffectScope {
+    if (this.#scope) return this.#scope
+    const scope = (this.#scope = effectScope())
+    scope._parent = getContextOwner()
+    this.add(() => {
+      this.#scope = undefined
+      scope.dispose()
+    })
+
+    return scope
+  }
 
   /** The end of something that was made, or a cleanup of the app: those run after all that was made. */
   add(end: Cleanup, isCleanup = false): void {
@@ -66,7 +80,6 @@ export function runOwned<T>(by: Owned | null, fn: () => T): T {
 
 /** The runs of an effect or a memo, or the requests of a resource. What one of them makes ends before the next. */
 export class Runs extends Owned {
-  #scope: EffectScope | undefined
   override readonly isQuiet: boolean
 
   constructor(isQuiet = false) {
@@ -79,16 +92,7 @@ export class Runs extends Owned {
   }
 
   override scope(): EffectScope {
-    if (!this.#scope) {
-      const scope = (this.#scope = effectScope())
-      scope._parent = getContextOwner()
-      this.add(() => {
-        this.#scope = undefined
-        scope.dispose()
-      })
-    }
-
-    return this.#scope
+    return this.ownScope()
   }
 }
 
@@ -96,8 +100,9 @@ export class Runs extends Owned {
 
 /** What the body of a component or an expression of a page makes. */
 class Content extends Owned {
-  override scope(): EffectScope | null {
-    return getCurrentScope() ?? getContextOwner()
+  /** A server has no scope for a component. */
+  override scope(): EffectScope {
+    return getCurrentScope() ?? getContextOwner() ?? this.ownScope()
   }
 
   /** End with the component that is made now, after the components in it. */

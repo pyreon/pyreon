@@ -1,3 +1,4 @@
+/** @jsxImportSource @pyreon/solid-compat */
 // Solid parity, against Solid's documented behaviour:
 // - createMemo is eager: https://docs.solidjs.com/reference/basic-reactivity/create-memo
 //   (the memo runs immediately and re-runs when a dependency changes; `prev` is
@@ -14,20 +15,21 @@ const tick = () => new Promise<void>((r) => setTimeout(r, 10))
 
 describe('createMemo — eager', () => {
   test('runs at creation and once per change, threading prev through every run', () => {
-    createRoot((dispose) => {
-      const [d, setD] = createSignal(1)
-      let runs = 0
-      const sum = createMemo<number>((prev) => {
+    const [d, setD] = createSignal(1)
+    let runs = 0
+    const { sum, dispose } = createRoot((dispose) => ({
+      dispose,
+      sum: createMemo<number>((prev) => {
         runs++
         return (prev ?? 0) + d()
-      }, 0)
-      expect(runs).toBe(1)
-      setD(2)
-      setD(3)
-      expect(runs).toBe(3)
-      expect(sum()).toBe(6)
-      dispose()
-    })
+      }, 0),
+    }))
+    expect(runs).toBe(1)
+    setD(2)
+    setD(3)
+    expect(runs).toBe(3)
+    expect(sum()).toBe(6)
+    dispose()
   })
 })
 
@@ -67,26 +69,27 @@ describe('mapArray — keyed by reference', () => {
 
   test("a removed item's mapping is disposed (its effects stop), the rest on root dispose", () => {
     const runs: string[] = []
-    let setTick!: (n: number) => number
-    createRoot((dispose) => {
-      const [tick, st] = createSignal(0)
-      setTick = st
-      const [list, setList] = createSignal(['x', 'y'])
+    const [tick, setTick] = createSignal(0)
+    const [list, setList] = createSignal(['x', 'y'])
+    const end = createRoot((dispose) => {
       const mapped = mapArray(list, (item) => {
         createEffect(() => {
           runs.push(`${item}:${tick()}`)
         })
+
         return item
       })
       createEffect(() => {
         mapped()
       })
-      setList(['y'])
-      runs.length = 0
-      setTick(1)
-      expect(runs).toEqual(['y:1'])
-      dispose()
+
+      return dispose
     })
+    setList(['y'])
+    runs.length = 0
+    setTick(1)
+    expect(runs).toEqual(['y:1'])
+    end()
     runs.length = 0
     setTick(2)
     expect(runs).toEqual([])
@@ -141,12 +144,13 @@ describe('mapArray — duplicates, owners', () => {
         return item.toUpperCase()
       })
       seen = mapped()
-      return jsx('div', { children: `${n()}:${mapped().join(',')}` })
+
+      return <div>{`${n()}:${mapped().join(',')}`}</div>
     }
     const el = document.createElement('div')
     document.body.appendChild(el)
     const unmount = mount(
-      h(() => jsx(Comp, {}), null),
+      h(() => <Comp />, null),
       el,
     )
     expect(seen).toEqual(['A', 'B'])

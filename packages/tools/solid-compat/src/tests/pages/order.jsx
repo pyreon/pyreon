@@ -1,5 +1,5 @@
 /** The order of effects, computations and cleanups. */
-import { createSignal, createMemo, createEffect, createRenderEffect, createComputed, onMount, onCleanup, Show, For } from 'solid-js'
+import { createSignal, createEffect, createRenderEffect, createComputed, onMount, onCleanup, Show, For } from 'solid-js'
 export const log = []
 const [n, setN] = createSignal(1), [on, setOn] = createSignal(true), [rows, setRows] = createSignal(['a', 'b'])
 const Kid = (p) => { onCleanup(() => log.push('cleanup ' + p.id)); onMount(() => log.push('mount ' + p.id)); createEffect(() => { log.push('effect ' + p.id + n()); onCleanup(() => log.push('end ' + p.id)) }); return <i>{p.id}</i> }

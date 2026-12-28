@@ -1,44 +1,43 @@
 import { runUntracked } from '@pyreon/reactivity'
+import type { Accessor, EffectFunction } from './primitives'
 
-type AccessorArray = readonly (() => unknown)[]
-type OnEffectFunction<D, V> = (input: D, prevInput: D | undefined, prev: V | undefined) => V
+export type AccessorArray<T> = [...Extract<{ [K in keyof T]: Accessor<T[K]> }, readonly unknown[]>]
+export type OnEffectFunction<S, Prev, Next extends Prev = Prev> = (input: S, prevInput: S | undefined, prev: Prev) => Next
 
-export function on<S extends (() => unknown) | AccessorArray, V>(
-  deps: S,
-  fn: OnEffectFunction<
-    S extends () => infer R ? R : S extends readonly (() => infer R)[] ? R[] : never,
-    V
-  >,
-  options?: { defer?: boolean },
-): () => V | undefined {
-  type D = S extends () => infer R ? R : S extends readonly (() => infer R)[] ? R[] : never
+export interface OnOptions {
+  /** Leaves the first run out: it only reads `deps`. */
+  defer?: boolean
+}
 
-  let prevInput: D | undefined
-  let prevValue: V | undefined
-  let initialized = false
+/** Solid's `on`: an effect that follows only `deps`, and gets their values with those of its last run. */
+export function on<S, Next extends Prev, Prev = Next>(
+  deps: AccessorArray<S> | Accessor<S>,
+  fn: OnEffectFunction<S, undefined | NoInfer<Prev>, Next>,
+  options?: OnOptions & { defer?: false },
+): EffectFunction<undefined | NoInfer<Next>, NoInfer<Next>>
+export function on<S, Next extends Prev, Prev = Next>(
+  deps: AccessorArray<S> | Accessor<S>,
+  fn: OnEffectFunction<S, undefined | NoInfer<Prev>, Next>,
+  options: OnOptions | { defer: true },
+): EffectFunction<undefined | NoInfer<Next>>
+export function on(
+  deps: readonly Accessor<unknown>[] | Accessor<unknown>,
+  fn: OnEffectFunction<unknown, unknown>,
+  { defer = false }: OnOptions = {},
+): EffectFunction<unknown> {
+  let isLeftOut = defer
+  let before: unknown
 
-  return () => {
-    // Read dependencies to register tracking
-    const input: D = (
-      Array.isArray(deps) ? (deps as (() => unknown)[]).map((d) => d()) : (deps as () => unknown)()
-    ) as D
+  return (prev) => {
+    const input = typeof deps === 'function' ? deps() : deps.map((read) => read())
+    if (isLeftOut) {
+      isLeftOut = false
 
-    if (!initialized) {
-      initialized = true
-      if (options?.defer) {
-        // When defer=true, skip the first execution — just capture deps
-        prevInput = input
-        return prevValue
-      }
-      // Untracked like every later call: Solid's `on` tracks only `deps`.
-      prevValue = runUntracked(() => fn(input, undefined, undefined))
-      prevInput = input
-      return prevValue
+      return prev
     }
+    const result = runUntracked(() => fn(input, before, prev))
+    before = input
 
-    const result = runUntracked(() => fn(input, prevInput, prevValue))
-    prevInput = input
-    prevValue = result
     return result
   }
 }

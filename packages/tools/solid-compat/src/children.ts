@@ -6,6 +6,7 @@ export type ResolvedChildren = VNodeChildAtom | VNodeChildAtom[]
 export type ChildrenReturn = Accessor<ResolvedChildren> & { toArray: () => VNodeChildAtom[] }
 
 const isCall = (content: VNodeChild): content is () => VNodeChild => typeof content === 'function' && content.length === 0
+
 const inFragment = (content: VNodeChild): VNodeChild =>
   (content as VNode | null)?.type === Fragment ? (content as VNode).children : content
 

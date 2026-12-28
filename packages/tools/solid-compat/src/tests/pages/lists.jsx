@@ -1,5 +1,5 @@
 /** Lists over a store. */
-import { createSignal, For, Index, onCleanup, createSelector } from 'solid-js'
+import { For, Index, onCleanup } from 'solid-js'
 import { createStore, produce, reconcile } from 'solid-js/store'
 export const log = []
 const [state, set] = createStore({ rows: [{ id: 1, name: 'a', tags: ['x'] }, { id: 2, name: 'b', tags: [] }], picked: null, user: { name: 'Ann', address: { city: 'Brno' } } })

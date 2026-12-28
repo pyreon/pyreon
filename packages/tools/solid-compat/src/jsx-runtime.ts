@@ -7,7 +7,7 @@
  * component gets as a getter.
  */
 import { _rp, type ComponentFn, Fragment, h, makeReactiveProps, type Props, Suspense, type VNode, type VNodeChild } from '@pyreon/core'
-import { _setAppComponent, blanksOff, BOOLEAN_PROP_RE, elementRef, isBlank, isNativeCompat } from '@pyreon/core/compat'
+import { _compatProps, _setAppComponent, blanksOff, BOOLEAN_PROP_RE, elementRef, isBlank, isNativeCompat } from '@pyreon/core/compat'
 import { computed, runUntracked } from '@pyreon/reactivity'
 import { _requestOwner } from '@pyreon/reactivity/internal'
 import { _liveSpread } from '@pyreon/runtime-dom'
@@ -35,7 +35,8 @@ export function toCompatComponent<P extends object>(component: ComponentFn<P>): 
   if (isNativeCompat(component)) return component
   const known = wrapped.get(component)
   if (known) return known as unknown as ComponentFn<P>
-  const run = (props: P): VNodeChild => {
+  const run = (given: P): VNodeChild => {
+    const props = _compatProps(given)
     const body = (): VNodeChild =>
       process.env.NODE_ENV !== 'production' ? inBody(component, () => component(props)) : component(props)
 

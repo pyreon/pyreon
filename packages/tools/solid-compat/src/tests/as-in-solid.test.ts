@@ -18,6 +18,13 @@ interface Page {
   differs?: { step: string; why: string; what: 'log' | 'dom'; solid: string; layer: string }[]
 }
 
+declare global {
+  interface ImportMeta {
+    /** Vite has the modules of a folder under it. */
+    glob: <T>(pattern: string, options: { query: string }) => Record<string, () => Promise<T>>
+  }
+}
+
 const read = (glob: Record<string, () => Promise<Page>>) => (name: string) => (glob[`./pages/${name}.jsx`] as () => Promise<Page>)()
 const pages = {
   solid: import.meta.glob<Page>('./pages/*.jsx', { query: '?solid' }),

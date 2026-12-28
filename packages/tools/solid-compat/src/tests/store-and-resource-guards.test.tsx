@@ -1,3 +1,4 @@
+/** @jsxImportSource @pyreon/solid-compat */
 /**
  * `setStore`'s path forms and `createResource`'s staleness guard.
  *
@@ -89,8 +90,8 @@ describe('setStore — the path form', () => {
   })
 })
 
-describe('setStore — the mutating draft form', () => {
-  test('applies mutations made to the draft', () => {
+describe('setStore — a function that writes into the data', () => {
+  test('its writes are in the store', () => {
     const [store, setStore] = createStore<{ a: number; nested: { b: number } }>({
       a: 1,
       nested: { b: 2 },
@@ -103,10 +104,7 @@ describe('setStore — the mutating draft form', () => {
     expect(store.nested.b, 'a nested mutation must land too').toBe(20)
   })
 
-  test('the draft is a CLONE — mutating it cannot tear the live store mid-update', () => {
-    // The store is replaced wholesale once the draft settles. If the draft
-    // were the live object, a throw partway through would leave the store in a
-    // half-applied state.
+  test('as in Solid, it gets the data itself: what it wrote before it throws stays', () => {
     const [store, setStore] = createStore<{ a: number; b: number }>({ a: 1, b: 1 })
     expect(() =>
       setStore((s: { a: number; b: number }) => {
@@ -114,7 +112,7 @@ describe('setStore — the mutating draft form', () => {
         throw new Error('boom')
       }),
     ).toThrow('boom')
-    expect(store.a, 'a failed update must not half-apply').toBe(1)
+    expect(store.a).toBe(2)
     expect(store.b).toBe(1)
   })
 })
@@ -230,26 +228,26 @@ describe('a store-wrapped ARRAY behaves like an array', () => {
 })
 
 describe('a list and an object that are held after they left', () => {
-  test('are empty while nothing is at their key, and have what comes there next', () => {
+  test('keep what they had, and do not take what comes to their key next', () => {
     type State = { user?: { name: string; tags: string[] } | null; items?: number[] | string }
     const [store, setStore] = createStore<State>({ user: { name: 'a', tags: ['x'] }, items: [1] })
     const { user, items } = store as { user: { name: string; tags: string[] }; items: number[] }
     const { tags } = user
 
     setStore({ user: null, items: undefined })
-    expect([Object.keys(user), user.name, tags.length, items.length]).toEqual([[], undefined, 0, 0])
+    expect([Object.keys(user), user.name, tags.length, items.length]).toEqual([['name', 'tags'], 'a', 1, 1])
     setStore('items', 'text')
-    expect([[...items], store.items]).toEqual([[], 'text'])
+    expect([[...items], store.items]).toEqual([[1], 'text'])
 
     setStore({ user: { name: 'b', tags: ['y', 'z'] }, items: [2, 3] })
-    expect([user.name, [...tags], [...items]]).toEqual(['b', ['y', 'z'], [2, 3]])
+    expect([user.name, [...tags], [...items]]).toEqual(['a', ['x'], [1]])
   })
 
   test('a list where an object was is a new one', () => {
     const [store, setStore] = createStore<{ data: unknown }>({ data: { name: 'a' } })
     const held = store.data as object
     setStore('data', () => [1])
-    expect([Array.isArray(store.data), Object.keys(held)]).toEqual([true, []])
+    expect([Array.isArray(store.data), Object.keys(held)]).toEqual([true, ['name']])
   })
 })
 

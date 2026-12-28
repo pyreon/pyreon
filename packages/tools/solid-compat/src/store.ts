@@ -251,7 +251,7 @@ export type SetStoreFunction<_T> = {
 }
 
 /** One update: what follows the store hears of it at the end, and belongs to its own owner. */
-const change = (write: () => void): void => runOwned(null, () => batch(() => runUntracked(write)))
+const change = (run: () => void): void => runOwned(null, () => batch(() => runUntracked(run)))
 
 /**
  * Solid's `createStore`: data that is followed at every key, with the setter that changes it. An object in it stays the same
@@ -299,10 +299,10 @@ function writerOf(data: Data): object {
   return proxy
 }
 
-/** Solid's `produce`: `change` writes into the state that it is given. */
-export function produce<T extends object>(change: (state: T) => void): (state: T) => T {
+/** Solid's `produce`: `fn` writes into the state that it is given. */
+export function produce<T extends object>(fn: (state: T) => void): (state: T) => T {
   return (state) => {
-    if (isWrapped(state)) change(writerOf(state) as T)
+    if (isWrapped(state)) fn(writerOf(state) as T)
 
     return state
   }

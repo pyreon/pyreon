@@ -1,5 +1,5 @@
 /** Memos: when they are computed, and who hears of it. */
-import { batch, createEffect, createMemo, createRoot, createSignal, onCleanup, Show, untrack } from 'solid-js'
+import { batch, createEffect, createMemo, createSignal, onCleanup, Show } from 'solid-js'
 export const log = []
 const [n, setN] = createSignal(3)
 const [m, setM] = createSignal(1)

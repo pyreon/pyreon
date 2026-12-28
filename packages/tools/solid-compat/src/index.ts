@@ -29,9 +29,10 @@ import { _hasSubscribers, _requestOwner, _t } from '@pyreon/reactivity/internal'
 import { hydrateRoot, mount } from '@pyreon/runtime-dom'
 import { jsx, toCompatComponent } from './jsx-runtime'
 import type { JSX } from './jsx-types'
-import { createRoot, runAtEnd, runInPart, runOwned } from './owner'
-import { type Accessor, createEffect, createMemo, createSignal, type EffectOptions, type Setter } from './primitives'
+import { createRoot, derived, runAtEnd, runInPart, runOwned } from './owner'
+import { type Accessor, createEffect, createMemo, createSignal, type EffectOptions, onCleanup } from './primitives'
 import { splitProps } from './props'
+import { noteRead } from './reads'
 import { type List, matchLiveRows, type Row, trackAll } from './rows'
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -256,8 +257,8 @@ export function from<T>(producer: Producer<T | undefined>, initialValue?: T): Ac
   const [value, setValue] = createSignal(initialValue, { equals: false })
   if ('subscribe' in producer) {
     const subscription = producer.subscribe((next) => setValue(() => next))
-    runAtEnd('unsubscribe' in subscription ? () => subscription.unsubscribe() : subscription)
-  } else runAtEnd(producer(setValue))
+    onCleanup('unsubscribe' in subscription ? () => subscription.unsubscribe() : subscription)
+  } else onCleanup(producer(setValue))
 
   return value
 }
@@ -291,15 +292,9 @@ function mapRows<T, L, U>(
     const places = [...items.keys()]
     // A new object is a key that no row has.
     const [keys, lives] = none ? [[{}], []] : byPlace ? [places, items] : [items, places]
-    const matched = matchLiveRows(rows, keys, lives as readonly L[], (row) =>
-      createRoot((dispose): MappedRow<L, U> => ({
-        ...row,
-        dispose,
-        value: none ? none() : make(row.key, () => row.live()),
-      })),
-    )
-    for (const row of matched.gone) row.dispose()
-    rows = matched.rows
+    const create = (row: Row<L>): MappedRow<L, U> =>
+      createRoot((dispose) => ({ ...row, dispose, value: none ? none() : make(row.key, () => row.live()) }))
+    rows = matchLiveRows(rows, keys, lives as readonly L[], create, (row) => row.dispose())
 
     return rows.map(({ value }) => value)
   }
@@ -307,12 +302,18 @@ function mapRows<T, L, U>(
     for (const row of rows.splice(0)) row.dispose()
   })
 
-  return createMemo(() => {
+  const mapped = derived(() => {
     const items = list() || []
     trackAll(items)
 
     return runUntracked(() => update(items))
   })
+
+  return () => {
+    noteRead()
+
+    return mapped()
+  }
 }
 
 /**
@@ -518,7 +519,7 @@ export function hydrate(code: () => VNodeChild, element: MountableElement): () =
 
 export { batch, runUntracked as untrack } from '@pyreon/reactivity'
 export { children, type ChildrenReturn, type ResolvedChildren } from './children'
-export { on } from './on'
+export { type AccessorArray, on, type OnEffectFunction, type OnOptions } from './on'
 export { createRoot, getOwner, type Owner, runWithOwner } from './owner'
 export {
   type Accessor,
@@ -528,6 +529,7 @@ export {
   createRenderEffect,
   createSignal,
   type CreateSignalOptions,
+  type EffectFunction,
   type EffectOptions,
   equalFn,
   getListener,
@@ -597,5 +599,6 @@ export function SuspenseList(props: {
       '[Pyreon] <SuspenseList revealOrder / tail> is not coordinated in @pyreon/solid-compat: each <Suspense> inside reveals as soon as its own data arrives. Drop the props, or order the reveal yourself with nested <Suspense> boundaries.',
     )
   }
+
   return props.children ?? null
 }

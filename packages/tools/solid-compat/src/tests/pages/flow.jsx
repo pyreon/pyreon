@@ -1,5 +1,5 @@
 /** What `<For>`, `<Index>`, `<Show>` and `<Switch>` give to their functions, and which rows stay. */
-import { createEffect, createSignal, For, Index, Match, on, onCleanup, Show, Switch } from 'solid-js'
+import { createEffect, createSignal, For, Index, Match, onCleanup, Show, Switch } from 'solid-js'
 export const log = []
 const [items, setItems] = createSignal(['a', 'b', 'a'])
 const [user, setUser] = createSignal({ name: 'Ann', age: 1 })

@@ -1,7 +1,7 @@
 import type { ComponentFn } from '@pyreon/core'
-import { ErrorBoundary as CoreEB, Suspense as CoreSuspense } from '@pyreon/core'
+import { Suspense as CoreSuspense } from '@pyreon/core'
 import { mount } from '@pyreon/runtime-dom'
-import { children, createSignal, ErrorBoundary, onCleanup, onMount, Show, Suspense } from '../index'
+import { children, createSignal, onCleanup, onMount, Show, Suspense } from '../index'
 import { jsx } from '../jsx-runtime'
 
 describe('DOM integration - children helper', () => {
@@ -46,9 +46,8 @@ describe('DOM integration - children helper', () => {
     expect(container.innerHTML).toContain('<span>inner</span>')
   })
 
-  it('re-exported Suspense/ErrorBoundary are same references as core', () => {
+  it('the re-exported Suspense is that of core', () => {
     expect(Suspense).toBe(CoreSuspense)
-    expect(ErrorBoundary).toBe(CoreEB)
   })
 
   it('Show from solid-compat works through compat jsx runtime', () => {

@@ -1,3 +1,4 @@
+/** @jsxImportSource @pyreon/solid-compat */
 /** `observable` and `from`: the same steps on solid-js 1.9.21 and on this layer. */
 import { settle } from '@pyreon/test-utils/render-counter'
 import * as Solid from 'solid-js/dist/solid.js'
@@ -17,7 +18,7 @@ describe.each<[string, Api]>([
 ])('on %s', (_name, api) => {
   let end = () => {}
   afterEach(() => end())
-  const root = <T>(make: () => T): T =>
+  const root = <T,>(make: () => T): T =>
     api.createRoot((dispose) => {
       end = dispose
 
@@ -155,10 +156,10 @@ it('a component subscribes once, however often it renders, until it is removed',
     again = setN
     observable(outside).subscribe((value) => got.push(value))
 
-    return jsx('p', { children: String(n()) })
+    return <p>{String(n())}</p>
   }
   const page = document.createElement('div')
-  const remove = render(() => jsx(Page, {}), page)
+  const remove = render(() => <Page />, page)
   for (const n of [1, 2]) {
     again(n)
     await settle()

@@ -65,8 +65,15 @@ it('undefined is the default, null is a value', async () => {
   expect(page).toBe('<main><b>medium</b><b>null</b><b>undefined</b></main>')
 })
 
-// Not as in Solid, which reads `value` once: there you pass `size`, and here you can.
-it('a new value reaches the components below when the component around it renders', async () => {
+const Live = createContext<() => string>(() => 'medium')
+
+const LiveSize: Component = () => {
+  const size = useContext(Live)
+
+  return <i>{size()}</i>
+}
+
+it('its value is read once, so a value that changes is given as a function', async () => {
   let set!: (size: string) => void
   await show(() => {
     const App = () => {
@@ -74,18 +81,21 @@ it('a new value reaches the components below when the component around it render
       set = setSize
 
       return (
-        <Size.Provider value={size()}>
-          <Shown of={Size} />
-        </Size.Provider>
+        <Live.Provider value={size}>
+          <Size.Provider value={size()}>
+            <Shown of={Size} />
+            <LiveSize />
+          </Size.Provider>
+        </Live.Provider>
       )
     }
 
     return <App />
   })
-  expect(html()).toBe('<b>large</b>')
+  expect(html()).toBe('<b>large</b><i>large</i>')
   set('small')
   await settle()
-  expect(html()).toBe('<b>small</b>')
+  expect(html()).toBe('<b>large</b><i>small</i>')
 })
 
 it('a context of @pyreon/core works too', async () => {

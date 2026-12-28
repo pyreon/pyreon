@@ -1,7 +1,7 @@
+/** @jsxImportSource @pyreon/solid-compat */
 /**
- * What an effect, a memo or a root makes in it. In Solid it belongs to them:
- * it ends before their next run. Here it must also not take the place of the
- * component's own signals, which are found again by their order in the body.
+ * What an effect, a memo or a root makes belongs to them, as in Solid: it ends
+ * before their next run.
  */
 import { settle } from '@pyreon/test-utils/render-counter'
 import * as Solid from 'solid-js/dist/solid.js'
@@ -127,7 +127,7 @@ describe('in the body of a component', () => {
           const [own, setOwn] = createSignal('own')
           set = setOwn
 
-          return jsx('p', { children: [own(), label ? `, ${String(label())}` : ''] })
+          return <p>{own()}{label ? `, ${String(label())}` : ''}</p>
         }, {}),
       page,
     )
@@ -200,7 +200,7 @@ describe('in the body of a component', () => {
     expect(log).toEqual(['memo 0', 'effect 0'])
     stop()
     await settle()
-    expect(log).toEqual(['memo 0', 'effect 0', 'memo 1', 'effect 1'])
+    expect(log).toEqual(['memo 0', 'effect 0', 'effect 1', 'memo 1'])
   })
 
   it('onMount() in an effect or a memo runs once the page shows the component', async () => {
@@ -213,7 +213,7 @@ describe('in the body of a component', () => {
     expect(log.sort()).toEqual(['effect own', 'memo own'])
   })
 
-  it('onMount() of a run that is over does not run, and what it registers ends with its run', async () => {
+  it('what onMount() in an effect registers ends with the run of the effect', async () => {
     const log: string[] = []
     let next!: (value: number) => void
     const [, stop] = show(() => {
@@ -231,11 +231,11 @@ describe('in the body of a component', () => {
     })
     next(1)
     await settle()
-    expect(log).toEqual(['mount 1'])
+    expect(log).toEqual(['mount 0', 'returned 0', 'end 0', 'mount 1'])
     next(2)
     await settle()
     stop()
     await settle()
-    expect(log).toEqual(['mount 1', 'end 1', 'returned 1', 'mount 2', 'end 2', 'returned 2'])
+    expect(log).toEqual(['mount 0', 'returned 0', 'end 0', 'mount 1', 'returned 1', 'end 1', 'mount 2', 'returned 2', 'end 2'])
   })
 })

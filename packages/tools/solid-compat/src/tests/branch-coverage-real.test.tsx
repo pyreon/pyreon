@@ -1,3 +1,4 @@
+/** @jsxImportSource @pyreon/solid-compat */
 /**
  * Real-test branch-coverage hardening for @pyreon/solid-compat.
  *
@@ -19,61 +20,6 @@ import {
   splitProps,
   useContext,
 } from '../index'
-import type { RenderContext } from '../jsx-runtime'
-import { beginRender, endRender } from '../jsx-runtime'
-
-function makeCtx(): RenderContext {
-  return {
-    hooks: [],
-    scheduleRerender: () => {},
-    pendingEffects: [],
-    pendingLayoutEffects: [],
-    unmounted: false,
-    unmountCallbacks: [],
-  }
-}
-
-// ─── createEffect with undefined-returning fn (line 208 FALSE arm) ──────────
-
-describe('createEffect — undefined-result fast path', () => {
-  it('a createEffect whose fn returns undefined skips the prevValue assignment', () => {
-    const ctx = makeCtx()
-    const [count, setCount] = createSignal(0)
-    let lastSeen: number | undefined
-
-    beginRender(ctx)
-    // fn returns void — line 208 the if-undefined FALSE arm fires.
-    createEffect<number>((prev) => {
-      lastSeen = prev
-      count() // tracks
-      // No return → result is undefined → branch skipped
-      return undefined as unknown as number
-    })
-    endRender()
-
-    setCount(1)
-    // prevValue was never assigned on the first run, so on the second run
-    // lastSeen should still be undefined (initial value).
-    expect(lastSeen).toBeUndefined()
-  })
-
-  it('a createEffect whose fn returns a value updates prevValue', () => {
-    const ctx = makeCtx()
-    const [count, setCount] = createSignal(0)
-    let lastPrev: number | undefined
-
-    beginRender(ctx)
-    createEffect<number>((prev) => {
-      lastPrev = prev
-      return count() // returns the new value
-    }, 100)
-    endRender()
-
-    expect(lastPrev).toBe(100)
-    setCount(5)
-    expect(lastPrev).toBe(0) // prev was the previous return
-  })
-})
 
 // ─── mergeProps with null descriptor (line 421 FALSE arm) ────────────────────
 
@@ -379,18 +325,16 @@ describe('createStore — setStore single-function form', () => {
 
 describe('batch — deferred subscriber notify', () => {
   it('batch wraps multi-signal updates as one notify', () => {
-    const ctx = makeCtx()
     const [a, setA] = createSignal(0)
     const [b, setB] = createSignal(0)
     let runs = 0
-
-    beginRender(ctx)
-    createEffect(() => {
-      a()
-      b()
-      runs++
-    })
-    endRender()
+    createRoot(() =>
+      createEffect(() => {
+        a()
+        b()
+        runs++
+      }),
+    )
 
     batch(() => {
       setA(1)

@@ -1,3 +1,4 @@
+/** @jsxImportSource @pyreon/solid-compat */
 /** `onMount` runs with the component as its owner, as in Solid: what it starts ends with the component (#5435). */
 import { createEffect, createMemo, createSignal, onCleanup, onMount, render } from '../index'
 import { jsx } from '../jsx-runtime'
@@ -10,10 +11,10 @@ async function mounted(fn: () => (() => void) | void) {
     const Page = () => {
       onMount(fn)
 
-      return jsx('p', { children: 'page' })
+      return <p>page</p>
     }
 
-    return jsx(Page, {})
+    return <Page />
   }, document.createElement('div'))
   await later()
 
@@ -59,16 +60,16 @@ describe('onMount', () => {
         onCleanup(ended)
       })
 
-      return jsx('p', { children: 'on' })
+      return <p>on</p>
     }
     const Page = () => {
       const [on, setOn] = createSignal(true)
       takeOut = () => setOn(false)
 
-      return jsx('div', { children: on() ? jsx(Clock, {}) : 'gone' })
+      return <div>{on() ? <Clock /> : 'gone'}</div>
     }
     const host = document.createElement('div')
-    const remove = render(() => jsx(Page, {}), host)
+    const remove = render(() => <Page />, host)
     await later()
     expect(ended).not.toHaveBeenCalled()
 
@@ -92,10 +93,10 @@ describe('onMount', () => {
         onCleanup(ended)
       })
 
-      return jsx('p', { children: n() })
+      return <p>{n()}</p>
     }
     const host = document.createElement('div')
-    const remove = render(() => jsx(Page, {}), host)
+    const remove = render(() => <Page />, host)
     await later()
     again()
     await later()
