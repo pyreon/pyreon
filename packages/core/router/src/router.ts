@@ -180,6 +180,9 @@ function leaveAnswer(value: unknown, fn: { name: string }, kind: string, from: R
 }
 
 /** Development: `wrapper` appears under the name of the guard it wraps, or of the hook that wrapped it. */
+/** What `onBeforeRouteLeave` registers. `before`: these records are left anyway, and it has been asked about them. */
+type LeaveGuard = ((to: ResolvedRoute, from: ResolvedRoute, before?: RouteRecord[]) => ReturnType<NavigationGuard>) & { _isLeave?: true }
+
 function nameAfter(wrapper: NavigationGuard, guard: NavigationGuard, hook: string): void {
   Object.defineProperty(wrapper, 'name', { value: guard.name || hook })
 }
@@ -515,10 +518,11 @@ export function onBeforeRouteLeave(guard: NavigationGuard): () => void {
   // The record in whose component this is. None outside every `RouterView`: asked whichever is left.
   const scope = viewScopeOf(router)
   const own = (scope.tab === null ? router.currentRoute() : router._tabRoute(scope.tab)).matched[scope.depth - 1]
-  const wrappedGuard: NavigationGuard = async (to, from) => {
-    const left = leftRecords(from, to, router._loaderMountKeyOf)
-    if (own ? left.includes(own) : left.length > 0) return leaveAnswer(await guard(to, from), guard, 'onBeforeRouteLeave', from)
+  const isLeft = (left: RouteRecord[]): boolean => (own ? left.includes(own) : left.length > 0)
+  const wrappedGuard: LeaveGuard = async (to, from, before = []) => {
+    if (isLeft(leftRecords(from, to, router._loaderMountKeyOf)) && !isLeft(before)) return leaveAnswer(await guard(to, from), guard, 'onBeforeRouteLeave', from)
   }
+  wrappedGuard._isLeave = true
   if (process.env.NODE_ENV !== 'production') nameAfter(wrappedGuard, guard, 'onBeforeRouteLeave')
   const remove = router.beforeEach(wrappedGuard)
   onUnmount(() => remove())
@@ -1541,13 +1545,22 @@ export function createRouter<TNames extends string = string>(
    * A guard that is registered while the records' steps run is asked last: no page shows that a registered one has not
    * seen. What stood in for guards that had answered (see `eachOnce`) is not asked again.
    */
-  function* stepsOf(to: ResolvedRoute, from: ResolvedRoute, asked: Set<NavigationGuard>, leaving: RouteRecord[]): Generator<Step, void> {
-    for (const record of leaving) for (const fn of listOf(record.beforeLeave)) yield { fn, call: () => fn(to, from) }
+  function* stepsOf(to: ResolvedRoute, from: ResolvedRoute, asked: Set<NavigationGuard>): Generator<Step, void> {
+    yield* leaveSteps(to, from)
     yield* globalSteps(to, from, asked, 0)
     for (const guard of guards) asked.add(guard)
     asked.delete(router._askAgain!)
     yield* recordSteps(to, from)
     yield* globalSteps(to, from, asked, to.matched.length)
+  }
+
+  /**
+   * The `beforeLeave` of each record that is left. `before`: a not-found page takes the place of the route, for which
+   * these were left already. So only who is left in addition is asked, `onBeforeRouteLeave` too (else a global guard).
+   */
+  function* leaveSteps(to: ResolvedRoute, from: ResolvedRoute, before?: RouteRecord[]): Generator<Step, void> {
+    for (const record of leftRecords(from, to, getMountKey)) if (!before?.includes(record)) for (const fn of listOf(record.beforeLeave)) yield { fn, call: () => fn(to, from) }
+    if (before) for (const fn of stillIn<LeaveGuard>(guards)) if (fn._isLeave) yield { fn, call: () => fn(to, from, before) }
   }
 
   /** The global guards this navigation has not asked yet (`asked`). `pos`: how many records have run their steps. */
@@ -2671,7 +2684,12 @@ export function createRouter<TNames extends string = string>(
       // From here every await is a step that can navigate (see `_stepGen`).
       _stepGen = gen
       const asked = new Set<NavigationGuard>()
-      let gate: ResolvedRoute | GuardOutcome = await runSteps(stepsOf(to, from, asked, leftRecords(from, to, getMountKey)), to, from, gen)
+      const refused = (outcome: GuardOutcome): NavigationResult | Promise<NavigationResult> => {
+        if (outcome.action === 'threw') return stepThrew(outcome.error, path, coldStart, replace, redirectDepth)
+
+        return outcome.action === 'redirect' ? applyRedirect(outcome.target, replace, redirectDepth + 1, coldStart) : 'cancelled'
+      }
+      let gate: ResolvedRoute | GuardOutcome = await runSteps(stepsOf(to, from, asked), to, from, gen)
       // On the server a middleware's throw rejects the navigation.
       if (!isClient && gate.action === 'threw' && gate.isMiddleware) throw gate.error
       // A guard's `notFound()`: the not-found page above the record that
@@ -2681,14 +2699,7 @@ export function createRouter<TNames extends string = string>(
       }
       // A navigation that started meanwhile wins, also over a page (or its chunk) that loaded.
       if (isOver(gen, gate)) return 'superseded'
-      if ('action' in gate && gate.action !== 'continue') {
-        if (gate.action === 'threw') return stepThrew(gate.error, path, coldStart, replace, redirectDepth)
-        if (gate.action === 'redirect') {
-          return applyRedirect(gate.target, replace, redirectDepth + 1, coldStart)
-        }
-
-        return 'cancelled'
-      }
+      if ('action' in gate && gate.action !== 'continue') return refused(gate)
       // The route that commits: `to`, or its guard's not-found page.
       const target = 'action' in gate ? to : gate
 
@@ -2698,16 +2709,15 @@ export function createRouter<TNames extends string = string>(
       const ac = new AbortController()
       router._abortController = ac
 
-      const loaderOutcome = await loadPages(target, gen, ac, from)
-      if (isOver(gen, loaderOutcome)) return 'superseded'
-      if (loaderOutcome.action !== 'continue') {
-        if (loaderOutcome.action === 'redirect') {
-          return applyRedirect(loaderOutcome.target, replace, redirectDepth + 1, coldStart)
-        }
-        if (loaderOutcome.action === 'threw') return preparationFailed(loaderOutcome.error, path, coldStart, replace, redirectDepth)
-
-        return 'cancelled'
+      let outcome = await loadPages(target, gen, ac, from)
+      const page = target._loaderNotFound ? resolveLoaderNotFound(target, routes) : target
+      // A not-found page can take down more than `to` would have.
+      if (page !== to && outcome.action === 'continue') {
+        outcome = await runSteps(leaveSteps(page, from, leftRecords(from, to, getMountKey)), page, from, gen)
       }
+      if (isOver(gen, outcome)) return 'superseded'
+      if (outcome.action === 'threw') return preparationFailed(outcome.error, path, coldStart, replace, redirectDepth)
+      if (outcome.action !== 'continue') return refused(outcome)
 
       return await commitNavigation(alive, path, replace, target, from, fromBrowser, tabPlan, call.options)
     } finally {
@@ -2920,7 +2930,7 @@ export function createRouter<TNames extends string = string>(
 
     // The navigation's own steps, without `beforeLeave` (nothing is left).
     const asked = new Set<NavigationGuard>()
-    let gate: ResolvedRoute | GuardOutcome = await runSteps(route === to ? stepsOf(to, from, asked, []) : recordSteps(route, from, true), route, from, gen)
+    let gate: ResolvedRoute | GuardOutcome = await runSteps(route === to ? stepsOf(to, from, asked) : recordSteps(route, from, true), route, from, gen)
     // With the `guardNotFound` option, a `notFound()` approves the not-found
     // page above the record that denied (#5114). A navigation that started
     // while the page (or its chunk) loaded wins.

@@ -1639,19 +1639,17 @@ export const staysMounted = (a: Shown, b: Shown, depth: number): boolean =>
 
 /**
  * The records that a navigation from `from` to `to` leaves, parent first: the
- * first one whose view goes (`staysMounted`), and every record inside it. A
- * layout without a loader keeps its view for another param too, and is left
- * when the param is one of its own: `/users/1/edit` to `/users/2/edit`.
+ * first one whose view goes (`staysMounted`) or with another value of a param
+ * of its own (`/users/1/edit` to `/users/2/edit`, where a layout can keep its
+ * view), and every record inside it.
  */
 export function leftRecords(from: ResolvedRoute, to: ResolvedRoute, keyOf: MountKeyOf): RouteRecord[] {
-  const first = from.matched.findIndex((record, depth) => {
-    if (record !== to.matched[depth]) return true
-    const loaderKey = keyOf(record, from)
-
-    return (
-      !staysMounted({ route: from, loaderKey }, { route: to, loaderKey: keyOf(record, to) }, depth) || (loaderKey === undefined && ownParamDiffers(record, from, to))
-    )
-  })
+  const first = from.matched.findIndex(
+    (record, depth) =>
+      record !== to.matched[depth] ||
+      ownParamDiffers(record, from, to) ||
+      !staysMounted({ route: from, loaderKey: keyOf(record, from) }, { route: to, loaderKey: keyOf(record, to) }, depth),
+  )
 
   return first < 0 ? [] : from.matched.slice(first)
 }

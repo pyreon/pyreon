@@ -217,7 +217,11 @@ function sameDepth(a: DepthEntry, b: DepthEntry, depth: number, shown: ViewState
   // `leftRecords` asks the same: who loses what was typed is asked first.
   if (!staysMounted(a, b, depth)) return false
 
-  return !b.view || !shown?.view || shown.view === b.view
+  if (b.view && shown?.view && shown.view !== b.view) return false
+  // The entry stays, and the next route is compared with this one, as in `leftRecords`.
+  a.route = b.route
+
+  return true
 }
 
 const RouterView: ComponentFn<RouterViewProps> = (props) => {
