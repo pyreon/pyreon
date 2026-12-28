@@ -5,6 +5,8 @@
  * guards at runtime. The bundle-level half (the engine really leaving the
  * output) is locked in @pyreon/zero, which is the build that defines it.
  */
+import { hydrateLoaderData } from '../loader'
+import { notFound } from '../not-found'
 import { createRouter } from '../router'
 import type { RouteRecord, RouterInstance } from '../types'
 
@@ -22,6 +24,7 @@ function setup() {
     { path: '/a', component: Page, loader },
   ]
   const router = createRouter({ routes, url: '/' }) as RouterInstance
+
   return { router, loader, routes }
 }
 
@@ -51,5 +54,39 @@ describe('__PYREON_ROUTER_LOADERS__', () => {
       undefined,
     )
     expect(loader).not.toHaveBeenCalled()
+  })
+
+  it('has nothing to load again or to forget when the flag is false', async () => {
+    flag.__PYREON_ROUTER_LOADERS__ = false
+    const { router, loader } = setup()
+    await router.push('/a')
+    await expect(router.revalidate()).resolves.toBeUndefined()
+    expect(() => router.invalidateLoader()).not.toThrow()
+    expect(() => router.invalidateLoader('/a:{}')).not.toThrow()
+    expect(loader).not.toHaveBeenCalled()
+    expect(router.currentRoute().path).toBe('/a')
+  })
+
+  it('still asks the guards of the first page when `revalidate()` comes first', async () => {
+    flag.__PYREON_ROUTER_LOADERS__ = false
+    const guard = vi.fn(() => true)
+    const router = createRouter({ routes: [{ path: '/', component: Page, beforeEnter: guard }], url: '/' })
+    await router.revalidate()
+    await router.isReady()
+    expect(guard).toHaveBeenCalledTimes(1)
+  })
+
+  it("takes over a guard's `notFound()` page of the server when the flag is false", () => {
+    flag.__PYREON_ROUTER_LOADERS__ = false
+    const Missing = () => null
+    const routes: RouteRecord[] = [
+      { path: '/', component: Page, notFoundComponent: Missing, beforeEnter: () => notFound() },
+    ]
+    const router = createRouter({ routes, url: '/' }) as RouterInstance
+    expect(hydrateLoaderData(router, { __pyreonNotFound: '/' })).toBe(true)
+    expect(router._guardNotFound?.at).toBe('/')
+    expect(router._loaderNotFound?.peek()).toBe('/')
+    // What is no data of the server is refused as before.
+    expect(hydrateLoaderData(router, null)).toBe(false)
   })
 })
