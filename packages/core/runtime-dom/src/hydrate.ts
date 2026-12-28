@@ -1913,7 +1913,7 @@ function hydrateNative(
  * have one. The walk corrects node by node and never leaves the region (`hydrateChildren`); only this removes what is left over.
  *
  * `boundary`: the marker of an accessor (`mountReactive`), which ends the region from now on and stands in front of `end`.
- * `isRoot`: an async component that is the whole page, in a range of its own (`newAsyncRange`), has the root's region (`atRoot`).
+ * `isRoot`: the container of `hydrateRoot`, and the range (`newAsyncRange`) of an async component that is the whole page (`atRoot`).
  */
 function hydrateRegion(
   value: VNodeChild | VNodeChild[],
