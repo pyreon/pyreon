@@ -1,4 +1,9 @@
-/** Builds the route-styles fixture with zero's SOURCE. */
+/**
+ * Builds the route-styles fixture with zero's SOURCE. As a script (the e2e suite `zero-page-styles`):
+ *
+ *   bun build.ts <outDir> '<zero options as JSON>' ['<Vite config as JSON>']
+ */
+import { resolve } from 'node:path'
 import pyreon from '@pyreon/vite-plugin'
 import { type UserConfig, build } from 'vite'
 import { testCacheDir } from '../../vite-test-cache'
@@ -24,5 +29,5 @@ export async function buildRouteStylesFixture(outDir: string, zero: ZeroConfig, 
 
 if (import.meta.main) {
   const [outDir, zero, vite] = process.argv.slice(2)
-  await buildRouteStylesFixture(outDir ?? '', JSON.parse(zero ?? '{}') as ZeroConfig, JSON.parse(vite ?? '{}') as UserConfig)
+  await buildRouteStylesFixture(resolve(outDir ?? 'dist'), JSON.parse(zero ?? '{}') as ZeroConfig, JSON.parse(vite ?? '{}') as UserConfig)
 }
