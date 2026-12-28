@@ -460,6 +460,8 @@ private val GRAPH_TAU = kotlin.math.PI * 2.0
 
 private val GRAPH_LCG_M = 2147483647.0
 
+private val GRAPH_CENTRE_PULL = 300.0
+
 private val CALENDAR_MONTHS = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
 private val CALENDAR_DAYS = listOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
@@ -7540,9 +7542,11 @@ fun layoutGraph(nodes: List<GraphNode>, links: List<GraphLink>, box: PyreonChart
         val rawArea = box.w * box.h
         val area = if (rawArea < 1.0) 1.0 else rawArea
         val k = Math.sqrt(area / (if (nF < 1.0) 1.0 else nF))
-        val repulsion = (options?.repulsion ?: k * k)
+        val repulsion = (options?.repulsion ?: k * k * k)
         val linkDistance = (options?.linkDistance ?: k)
         val gravity = (options?.gravity ?: 0.05)
+        val pullX = if (box.w <= 0.0) 0.0 else (gravity * GRAPH_CENTRE_PULL * k) / box.w
+        val pullY = if (box.h <= 0.0) 0.0 else (gravity * GRAPH_CENTRE_PULL * k) / box.h
         val spread = (if (box.w < box.h) box.w else box.h) / 3.0
         for (i in 0L until n) {
           seed = graphNextSeed(seed)
@@ -7601,8 +7605,8 @@ fun layoutGraph(nodes: List<GraphNode>, links: List<GraphLink>, box: PyreonChart
             dy[(l.target).toInt()] = dy[(l.target).toInt()] + fy
           }
           for (i in 0L until n) {
-            dx[(i).toInt()] = dx[(i).toInt()] + (cx - px[(i).toInt()]) * gravity * k * 0.1
-            dy[(i).toInt()] = dy[(i).toInt()] + (cy - py[(i).toInt()]) * gravity * k * 0.1
+            dx[(i).toInt()] = dx[(i).toInt()] + (cx - px[(i).toInt()]) * pullX
+            dy[(i).toInt()] = dy[(i).toInt()] + (cy - py[(i).toInt()]) * pullY
             val d = Math.sqrt(dx[(i).toInt()] * dx[(i).toInt()] + dy[(i).toInt()] * dy[(i).toInt()])
             if (d > 0.0) {
               val step = if (d < temp) d else temp

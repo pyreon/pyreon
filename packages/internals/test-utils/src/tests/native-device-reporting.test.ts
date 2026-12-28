@@ -323,7 +323,9 @@ describe('collectFailures — the one-directory layout', () => {
 describe('the Gradle dependency store in the workflows', () => {
   const workflow = (name: string) => readFileSync(resolve(import.meta.dirname, '../../../../../.github/workflows', name), 'utf8')
   const KEY = /key: gradle-deps-\$\{\{ runner\.os \}\}-g\$\{\{ env\.GRADLE_VERSION \}\}-\$\{\{ hashFiles\(/g
-  const RESTORE_PREFIX = 'restore-keys: gradle-deps-${{ runner.os }}-g${{ env.GRADLE_VERSION }}-\n'
+  // The device lane's Android shards keep one store each (see native-macos-lane.test.ts).
+  const SHARD_KEY = /key: gradle-deps-\$\{\{ runner\.os \}\}-g\$\{\{ env\.GRADLE_VERSION \}\}-\$\{\{ matrix\.shard \}\}-\$\{\{ hashFiles\(/g
+  const RESTORE_PREFIX = 'gradle-deps-${{ runner.os }}-g${{ env.GRADLE_VERSION }}-\n'
 
   it('is saved only by a job that succeeded', () => {
     const device = workflow('native-device.yml')
@@ -332,7 +334,7 @@ describe('the Gradle dependency store in the workflows', () => {
   })
 
   it('is keyed on the Gradle version wherever it is restored or saved', () => {
-    expect(workflow('native-device.yml').match(KEY)).toHaveLength(2)
+    expect(workflow('native-device.yml').match(SHARD_KEY)).toHaveLength(2)
     expect(workflow('scaffold-gradle.yml').match(KEY)).toHaveLength(1)
     for (const name of ['native-device.yml', 'scaffold-gradle.yml']) {
       const text = workflow(name)

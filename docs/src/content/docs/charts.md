@@ -663,7 +663,7 @@ const repo: TreeNode[] = [
 <TreeChart data={repo} tree={{ orient: 'LR' }} height={260} />
 ```
 
-Relations use node/link lists: `<SankeyChart nodes links>` lays flows out by longest path with relaxed bands and stacked ribbons, and `<GraphChart nodes links graph={{ layout: 'force' }}>` runs a **seeded, deterministic** force layout (or `circular` / `none` for given coordinates). Every family ships `layoutX` / `renderX` / `hitX` as pure functions and an `xToSvg` for the server, plus `<BoxplotChart>` (five-number summaries from raw samples via `fiveNumber`).
+Relations use node/link lists: `<SankeyChart nodes links>` lays flows out by longest path with relaxed bands and stacked ribbons, and `<GraphChart nodes links graph={{ layout: 'force' }}>` runs a **seeded, deterministic** force layout (or `circular` / `none` for given coordinates). The force layout spreads over the chart, whatever its size; in `graph`, a larger `gravity` draws the nodes together and a larger `repulsion` pushes them apart. Every family ships `layoutX` / `renderX` / `hitX` as pure functions and an `xToSvg` for the server, plus `<BoxplotChart>` (five-number summaries from raw samples via `fiveNumber`).
 
 ## Coordinates
 
