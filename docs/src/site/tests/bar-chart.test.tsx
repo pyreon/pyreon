@@ -62,6 +62,12 @@ describe('a bar chart of the asset set', () => {
     expect(text).toContain('SOLIDAHEAD')
   })
 
+  it('keeps each day of its footnote on one line', async () => {
+    const html = await render(<BarList chart={barChartOf(read('compare/react.svg'))!} />)
+    const kept = [...html.matchAll(/"StatNoBreak">([^<]*)</g)].map(([, text]) => text)
+    expect(kept).toEqual(['2026-11-05', '2026-12-24'])
+  })
+
   it('stands beside the drawing in a figure, and any other drawing stands alone', async () => {
     expect(await render(<Diagram svg={read('why/performance.svg')} />)).toContain('data-bars')
     expect(await render(<Diagram svg={read('migrate/react.svg')} />)).not.toContain('data-bars')
