@@ -115,8 +115,6 @@ interface NormalizedProp {
 export interface NormalizedProps {
   names: string[]
   props: Map<string, NormalizedProp>
-  /** Some prop has a default or Boolean casting: setup needs a resolved props object. */
-  resolves: boolean
 }
 
 const isDeclaration = (v: unknown): v is PropOptions =>
@@ -129,10 +127,9 @@ function toTypes(type: PropTypeOption | undefined): NormalizedProp['types'] {
 
 export function normalizeProps(option: PropsOption): NormalizedProps {
   if (Array.isArray(option)) {
-    return { names: [...(option as readonly string[])], props: new Map(), resolves: false }
+    return { names: [...(option as readonly string[])], props: new Map() }
   }
   const props = new Map<string, NormalizedProp>()
-  let resolves = false
   for (const [name, raw] of Object.entries(option as Record<string, PropTypeOption | PropOptions>)) {
     const decl: PropOptions = isDeclaration(raw) ? raw : { type: raw as PropTypeOption }
     const types = toTypes(decl.type)
@@ -149,82 +146,44 @@ export function normalizeProps(option: PropsOption): NormalizedProps {
       emptyIsTrue: boolAt !== -1 && (strAt === -1 || boolAt < strAt),
       hyphenated: name.replace(/\B([A-Z])/g, '-$1').toLowerCase(),
     }
-    if (hasDefault || prop.boolean) resolves = true
     props.set(name, prop)
   }
 
-  return { names: [...props.keys()], props, resolves }
+  return { names: [...props.keys()], props }
+}
+
+/** A default, made once per component instance: `made` keeps it. */
+function defaultOf(prop: NormalizedProp, key: string, props: object, made: Map<string, unknown>): unknown {
+  if (!made.has(key)) {
+    const d = prop.default
+    const isFactory = typeof d === 'function' && !(prop.types?.length === 1 && prop.types[0] === Function)
+    made.set(key, isFactory ? (d as (props: object) => unknown)(props) : d)
+  }
+
+  return made.get(key)
 }
 
 /**
- * Vue's order: an `undefined` value (absent or passed) takes the default;
- * then a Boolean prop that is ABSENT with no default is `false`, and `''` or
- * its own hyphenated name is `true`. A passed `undefined` with no default
- * stays `undefined`.
+ * What a component sees for the prop `key`. Vue's order: an `undefined` value
+ * (absent or passed) takes the default; then a Boolean prop that is ABSENT with
+ * no default is `false`, and `''` or its own hyphenated name is `true`. A passed
+ * `undefined` with no default stays `undefined`.
  */
-function resolveValue(
+export function resolveProp(
   prop: NormalizedProp,
-  present: boolean,
-  value: unknown,
-  factory: () => unknown,
+  key: string,
+  props: object,
+  given: (() => unknown) | undefined,
+  made: Map<string, unknown>,
 ): unknown {
-  if (value === undefined && prop.hasDefault) value = factory()
+  let value = given?.()
+  if (value === undefined && prop.hasDefault) value = defaultOf(prop, key, props, made)
   if (prop.boolean) {
-    if (!present && !prop.hasDefault) return false
+    if (!given && !prop.hasDefault) return false
     if (prop.emptyIsTrue && (value === '' || value === prop.hyphenated)) return true
   }
 
   return value
-}
-
-/**
- * The props object `setup` receives. Each prop with a default or Boolean
- * casting is a getter over the raw prop, so a value the parent passes later
- * (a reactive prop) still comes through. A default factory runs once per
- * component INSTANCE, on first use: its result is kept in `defaults`, which
- * the caller keeps for the instance's lifetime (a hook slot), so a re-render
- * gets the same object back. Every other key, symbols included, reads
- * through to the raw props.
- */
-export function resolveProps(
-  raw: Record<PropertyKey, unknown>,
-  normalized: NormalizedProps,
-  defaults: Map<string, unknown>,
-): Record<string, unknown> {
-  const out = Object.create(Object.getPrototypeOf(raw) as object | null) as Record<PropertyKey, unknown>
-  for (const key of Reflect.ownKeys(raw)) {
-    if (typeof key === 'string' && normalized.props.has(key)) continue
-    const own = Object.getOwnPropertyDescriptor(raw, key)
-    Object.defineProperty(out, key, {
-      get: () => raw[key],
-      enumerable: own?.enumerable ?? true,
-      configurable: true,
-    })
-  }
-  for (const [key, prop] of normalized.props) {
-    if (!prop.hasDefault && !prop.boolean) {
-      if (key in raw) {
-        Object.defineProperty(out, key, { get: () => raw[key], enumerable: true, configurable: true })
-      }
-      continue
-    }
-    const factory = () => {
-      if (!defaults.has(key)) {
-        const d = prop.default
-        const isFactory = typeof d === 'function' && !(prop.types?.length === 1 && prop.types[0] === Function)
-        defaults.set(key, isFactory ? (d as (p: Record<string, unknown>) => unknown)(raw) : d)
-      }
-
-      return defaults.get(key)
-    }
-    Object.defineProperty(out, key, {
-      get: () => resolveValue(prop, key in raw, raw[key], factory),
-      enumerable: true,
-      configurable: true,
-    })
-  }
-
-  return out
 }
 
 function typeName(t: PropConstructor | null): string {
@@ -265,8 +224,8 @@ function valueTypeName(value: NonNullable<unknown>): string {
 
 /**
  * Development-only checks, as Vue's: a missing required prop, a type
- * mismatch, a validator that returns false. Reads `props` (the resolved
- * object), so defaults count as present.
+ * mismatch, a validator that returns false. Reads `props` as the component
+ * sees them, so defaults count as present.
  */
 export function warnInvalidProps(
   props: Record<string, unknown>,

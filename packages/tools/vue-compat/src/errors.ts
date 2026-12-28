@@ -1,6 +1,14 @@
-import { reportError } from '@pyreon/core'
-import { _isFlowControl, _takesUpdateErrors, type ErrorBoundaryHandler, nearestErrorBoundary } from '@pyreon/core/internal'
+import { provide, reportError } from '@pyreon/core'
+import {
+  _isFlowControl,
+  _takesUpdateErrors,
+  ErrorBoundaryContext,
+  type ErrorBoundaryHandler,
+  nearestErrorBoundary,
+} from '@pyreon/core/internal'
 import { _requestOwner } from '@pyreon/reactivity/internal'
+import { currentInstance } from './current'
+import type { Instance } from './instance'
 
 /** A callback of `onErrorCaptured()`. `false` stops the error here. The component it came from is not passed. */
 export type ErrorCapturedHook<TError = unknown> = (error: TError, instance: null, info: string) => boolean | void
@@ -27,8 +35,15 @@ function ask(handler: Boundary, error: unknown, from: string, isReported?: boole
   }
 }
 
+/** Who gets an error of the code that runs: a component's own hooks are asked only for those below it. */
+function boundaryNow(): Boundary {
+  const instance = currentInstance()
+
+  return instance ? instance.boundary : nearestErrorBoundary()
+}
+
 /** Whether `boundary` stopped the error: a hook above that returned `false`, or an `<ErrorBoundary>`. */
-export function isStopped(error: unknown, from: string, boundary: Boundary = nearestErrorBoundary()): boolean {
+export function isStopped(error: unknown, from: string, boundary: Boundary = boundaryNow()): boolean {
   return ask(boundary, error, from)
 }
 
@@ -52,7 +67,7 @@ export function raise(error: unknown, from: string, boundary?: Boundary): null {
 export function guarded<A extends unknown[], R>(
   from: string,
   fn: (...args: A) => R,
-  boundary = nearestErrorBoundary(),
+  boundary = boundaryNow(),
 ): (...args: A) => R | undefined {
   return (...args) => {
     try {
@@ -70,7 +85,7 @@ export function guardedHook<A extends unknown[]>(
   from: string,
   fn: (...args: A) => unknown,
 ): (...args: A) => void {
-  const boundary = nearestErrorBoundary()
+  const boundary = boundaryNow()
   const run = guarded(from, fn, boundary)
 
   return (...args) => {
@@ -82,9 +97,9 @@ export function guardedHook<A extends unknown[]>(
 /** Whether any component has asked for errors. Until then an event handler is left as it is. */
 export let capturesErrors = false
 
-/** What a component with `hooks` provides as the error boundary of everything below it. Call it in its setup. */
-export function capturing(hooks: ErrorCapturedHook[]): ErrorBoundaryHandler {
-  const outer = nearestErrorBoundary()
+/** What a component with `hooks` provides as the error boundary of everything below it. */
+function capturing(hooks: ErrorCapturedHook[]): ErrorBoundaryHandler {
+  const outer = boundaryNow()
 
   const runHooks = (error: unknown, from: string): boolean => {
     for (const hook of hooks) {
@@ -114,4 +129,16 @@ export function capturing(hooks: ErrorCapturedHook[]): ErrorBoundaryHandler {
   _takesUpdateErrors()
 
   return handler
+}
+
+/** Ask `hook` for the errors of the components below `instance`, which is being set up. */
+export function capture(instance: Instance, hook: ErrorCapturedHook): void {
+  if (instance.captured) {
+    instance.captured.push(hook)
+    return
+  }
+  instance.captured = [hook]
+  provide(ErrorBoundaryContext, capturing(instance.captured))
+  // Its own errors are not below it.
+  instance.x.above = (error) => isStopped(error, 'render function', instance.boundary)
 }

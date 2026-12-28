@@ -1,19 +1,17 @@
 /**
  * @pyreon/vue-compat
  *
- * Vue 3-compatible Composition API that runs on Pyreon's reactive engine,
- * using a hook-indexed re-render model.
- *
- * All stateful APIs (ref, computed, reactive, watch, lifecycle hooks, etc.)
- * use hook-indexing to persist state across re-renders. The component body
- * re-executes when state changes (driven by a version signal in the JSX
- * runtime), and hook-indexed calls return the same objects across renders.
+ * Vue 3-compatible Composition API that runs on Pyreon's reactive engine. As in
+ * Vue, `setup()` runs once per component, the props are one live object, and a
+ * change renders only the components whose render function read it.
  *
  * DIFFERENCES FROM VUE 3:
  *  - `readonly` returns a Proxy that THROWS on every write (set, delete, defineProperty,
  *    setPrototypeOf, preventExtensions) where Vue warns and ignores set/delete only.
  *  - `defineComponent` only supports Composition API (setup function), not Options API.
- *  - Components re-execute their body on state change (hook-indexed re-render model).
+ *  - A component may return its elements directly. Such a one has no render
+ *    function, so its whole body runs again, and `ref()`, `watch()` and the
+ *    others return what they made in the first run, by the order of the calls.
  *
  * USAGE:
  *   Replace `import { ref, computed, watch } from "vue"` with
@@ -34,15 +32,12 @@ import {
   SuspenseBoundaryContext,
   useContext,
 } from '@pyreon/core'
-import { _forInstance, _instanceScope, inElementRef } from '@pyreon/core/compat'
-import { _loadOutsideRequest, _suspenseHydrating, ErrorBoundaryContext } from '@pyreon/core/internal'
+import { _loadOutsideRequest, _suspenseHydrating } from '@pyreon/core/internal'
 import {
   batch,
   markRaw as markRawStore,
-  effect,
   getContextOwner,
   computed as pyreonComputed,
-  nextTick as pyreonNextTick,
   type Signal,
   isServer,
   runUntracked,
@@ -55,110 +50,90 @@ import {
   Transition as PyreonTransition,
   TransitionGroup as PyreonTransitionGroup,
 } from '@pyreon/runtime-dom'
-import { capturing, type ErrorCapturedHook, guarded, guardedHook, raise } from './errors'
-import { getCurrentCtx, getHookIndex, type RenderContext, runPart, toCompatComponent } from './jsx-runtime'
-import { ignoringOwnWrites } from './own-writes'
-import {
-  normalizeProps,
-  type PropDeclarations,
-  type PropsOption,
-  resolveProps,
-  type SetupProps,
-  warnInvalidProps,
-} from './prop-options'
+import { flushCompat } from '@pyreon/runtime-dom/compat'
+import { currentInstance, currentScope, endWith, hooked, registering, runPart } from './current'
+import { capture, type ErrorCapturedHook, guarded, guardedHook, raise } from './errors'
+import { OPTIONS, type Options, type Phase, type Slots } from './instance'
+import { enqueue, Follower } from './jobs'
+import { toCompatComponent } from './jsx-runtime'
+import { normalizeProps, type PropDeclarations, type PropsOption, type SetupProps } from './prop-options'
 import { Provided, type Provisions } from './provided'
 import {
-  homeOf,
-  isProxy,
   isReactive,
+  isReadonly,
   isRef,
   isShallow,
   type Ref,
+  toRaw,
+  toReactive,
   toReadonly,
+  toShallowReactive,
   toShallowReadonly,
   V_IS_REF,
   V_IS_SHALLOW,
 } from './reactive'
-import { evaluate, isNodeOrNone, noteRead, renderNode } from './render-reads'
+import { type EffectScopeCompat, Scope } from './scope'
+import { waitFor } from './server-prefetch'
 
 export { isProxy, isReactive, isReadonly, isRef, isShallow, markRaw, type Ref, toRaw } from './reactive'
 
 // ─── Ref ──────────────────────────────────────────────────────────────────────
 
-function createRef(given: unknown, shallow: boolean): Ref {
+function createRef(given: unknown, deep: boolean): Ref {
   if (isRef(given)) return given
-  const ctx = getCurrentCtx()
-  const s = signal(given)
-  const node = ctx && renderNode()
+  const wrap = (value: unknown): unknown => (deep ? toReactive(value) : value)
+  // What a write is compared by: the object behind a proxy, unless that one is shallow or readonly
+  const unwrap = (value: unknown): unknown =>
+    !deep || isShallow(value) || isReadonly(value) ? value : toRaw(value)
+  let raw = deep ? toRaw(given) : given
+  const s = signal(wrap(given))
 
   return markRawStore({
     [V_IS_REF]: true as const,
-    [V_IS_SHALLOW]: shallow,
+    [V_IS_SHALLOW]: !deep,
     get value() {
-      if (node) noteRead(node)
-
       return s()
     },
-    set value(next) {
-      const old = s.peek()
-      if (Object.is(next, old)) return
-      // Every render writes its template refs, so a render for one that no
-      // render has read would only write it again, without end. Any other
-      // write asks for one, also a number that an element measures: a row
-      // function that Pyreon calls from an effect reads without a trace, and
-      // a render too many is better than old text.
-      const byElement = inElementRef() && isNodeOrNone(next) && isNodeOrNone(old)
-      s.set(next)
-      if (node && (node.shown || !byElement)) ctx.scheduleRerender()
+    set value(value) {
+      const next = unwrap(value)
+      if (Object.is(next, raw)) return
+      raw = next
+      s.set(wrap(next))
     },
     /** @internal — access underlying signal for triggerRef */
     _signal: s,
-    _scheduleRerender: ctx?.scheduleRerender,
   })
-}
-
-/** What `make` returns, made once per component when it is called in one. */
-function hooked<T>(make: () => T): T {
-  const ctx = getCurrentCtx()
-  if (!ctx) return make()
-  const idx = getHookIndex()
-  if (idx >= ctx.hooks.length) ctx.hooks[idx] = make()
-
-  return ctx.hooks[idx] as T
 }
 
 /**
  * Creates a reactive ref. `.value` is read tracked, and a write triggers what
- * follows it. The value is kept as it is: a write inside an object is no change.
- * Replace the object, call `triggerRef()`, or use `reactive()`. Vue's own is
- * deep; here each change would render the component, and that builds the field
- * anew into which somebody is typing.
+ * follows it. An object in it is reactive at every depth, as from `reactive()`:
+ * `list.value.push(row)` is a change.
  *
- * Inside a component: hook-indexed. A write renders the component again, but
- * not when the value is the same, and not when an element stores itself in its
- * template ref and no render has read that.
+ * A write renders the components again whose render read the value. One with
+ * the same value changes nothing.
  */
-export function ref<T>(value: T): Ref<T>
+export function ref<T>(value: T): Ref<UnwrapRef<T>, UnwrapRef<T> | T>
 export function ref<T = undefined>(): Ref<T | undefined>
 export function ref(value?: unknown): Ref {
-  return hooked(() => createRef(value, false))
+  return hooked(() => createRef(value, true))
 }
 
 /**
- * The same as `ref()` here, which keeps its value as it is too. `isShallow()`
- * tells the two apart.
+ * Creates a ref whose value is kept as it is: only a write to `.value` is a
+ * change, not one inside the object. After such a one call `triggerRef()`.
  */
 export function shallowRef<T>(value: T): Ref<T>
 export function shallowRef<T = undefined>(): Ref<T | undefined>
 export function shallowRef(value?: unknown): Ref {
-  return hooked(() => createRef(value, true))
+  return hooked(() => createRef(value, false))
 }
 
 /**
  * Force trigger a ref's subscribers, even if the value hasn't changed.
  */
 export function triggerRef<T>(r: Ref<T>): void {
-  const internal = r as Ref<T> & { _signal: Signal<T>; _scheduleRerender?: () => void }
+  const internal = r as Ref<T> & { _signal: Signal<T> }
   if (internal._signal) {
     // Force a notification even when the value is unchanged. Pyreon signals
     // dedup on Object.is, so we bounce off a sentinel to defeat the dedup —
@@ -173,9 +148,6 @@ export function triggerRef<T>(r: Ref<T>): void {
       internal._signal.set(undefined as T)
       internal._signal.set(current)
     })
-  }
-  if (internal._scheduleRerender) {
-    internal._scheduleRerender()
   }
 }
 
@@ -214,36 +186,8 @@ export interface WritableComputedRef<T = unknown> extends Ref<T> {
  */
 const inWatcher = <R>(fn: () => R): R => _sampleReads(() => runPart(fn), [])
 
-/** The effect of a watcher. */
-const watcherEffect = (run: () => void): ReturnType<typeof effect> => effect(() => runPart(run))
-
-function computedSignal<T>(getter: () => T, ctx?: RenderContext): () => T {
-  const node = renderNode()
-  const run = () => runPart(getter)
-  const make = () => pyreonComputed(() => evaluate(node, run))
-  const value = ctx ? _forInstance(ctx, make) : make()
-
-  return () => {
-    noteRead(node)
-
-    return value()
-  }
-}
-
-function fails(getter: () => unknown): boolean {
-  try {
-    runUntracked(getter)
-
-    return false
-  } catch {
-    return true
-  }
-}
-
 /**
  * Creates a computed ref. Supports both readonly and writable forms.
- *
- * Inside a component: hook-indexed.
  */
 export function computed<T>(getter: () => T): ComputedRef<T>
 export function computed<T>(options: {
@@ -253,62 +197,31 @@ export function computed<T>(options: {
 export function computed<T>(
   fnOrOptions: (() => T) | { get: () => T; set: (value: T) => void },
 ): ComputedRef<T> | WritableComputedRef<T> {
-  const ctx = getCurrentCtx()
-  if (ctx) {
-    const idx = getHookIndex()
-    if (idx < ctx.hooks.length) return ctx.hooks[idx] as ComputedRef<T>
+  const { get, set } = typeof fnOrOptions === 'function' ? { get: fnOrOptions, set: undefined } : fnOrOptions
 
-    const getter = typeof fnOrOptions === 'function' ? fnOrOptions : fnOrOptions.get
-    const setter = typeof fnOrOptions === 'object' ? fnOrOptions.set : undefined
-    const c = computedSignal(getter, ctx)
-    const { scheduleRerender } = ctx
-    // What a body has read last. If none has, a write does not read it either: the getter may not be ready.
-    let shown: { value: T } | undefined
-    const r = markRawStore({
+  return hooked(() => {
+    const instance = currentInstance()
+    const c = pyreonComputed(() => runPart(get))
+
+    return markRawStore({
       [V_IS_REF]: true as const,
       get value(): T {
-        // The computed ends with its component. As in Vue, one that is still read afterwards calculates its value each time.
-        if (ctx.unmounted) return getter()
-        const value = c()
-        if (getCurrentCtx()) shown = { value }
-
-        return value
+        // It ends with its component. As in Vue, one that is still read afterwards calculates its value each time.
+        return instance?.x.dead ? get() : c()
       },
       set value(v: T) {
-        if (!setter) {
+        if (!set) {
           throw new Error('[Pyreon] Cannot set value of a computed ref — computed refs are readonly')
         }
-        setter(v)
-        // A getter that fails now is a change. The body reports it if it still reads the value.
-        if (shown && (fails(getter) || !Object.is(shown.value, runUntracked(c)))) scheduleRerender()
+        set(v)
       },
     })
-    ctx.hooks[idx] = r
-    return r as ComputedRef<T>
-  }
-
-  // Outside component
-  const getter = typeof fnOrOptions === 'function' ? fnOrOptions : fnOrOptions.get
-  const setter = typeof fnOrOptions === 'object' ? fnOrOptions.set : undefined
-  const c = computedSignal(getter)
-  const r = markRawStore({
-    [V_IS_REF]: true as const,
-    get value(): T {
-      return c()
-    },
-    set value(v: T) {
-      if (!setter) {
-        throw new Error('[Pyreon] Cannot set value of a computed ref — computed refs are readonly')
-      }
-      setter(v)
-    },
   })
-  return r as ComputedRef<T>
 }
 
 // ─── Reactive / Readonly ──────────────────────────────────────────────────────
 
-/** What `reactive()` hands out as it is. */
+/** What `ref()` and `reactive()` hand out as it is. */
 type Kept =
   // oxlint-disable-next-line typescript/no-unsafe-function-type -- any callable is left untouched
   | Function
@@ -326,8 +239,8 @@ type Kept =
   | Ref
 
 /**
- * The type of a value behind `reactive()`: a ref in a property reads as its
- * value, one in a list or a collection stays a ref.
+ * The type of a value behind a `ref()` or `reactive()`: a ref in a property
+ * reads as its value, one in a list or a collection stays a ref.
  */
 export type UnwrapNestedRefs<T> = T extends Kept
   ? T
@@ -342,19 +255,20 @@ export type UnwrapNestedRefs<T> = T extends Kept
       ? { [K in keyof T]: K extends symbol ? T[K] : UnwrapRef<T[K]> }
       : T
 
-/** The type of a property behind `reactive()`. */
-type UnwrapRef<T> = 0 extends 1 & T ? T : T extends Ref<infer V> ? V : UnwrapNestedRefs<T>
+/** The type of `ref(value).value`. */
+export type UnwrapRef<T> = 0 extends 1 & T
+  ? T
+  : T extends Ref<infer V, unknown>
+    ? UnwrapNestedRefs<V>
+    : UnwrapNestedRefs<T>
 
 /**
  * Creates a proxy of an object, a list, a `Map` or a `Set` that is reactive at
- * every depth. An object has one in a component: `reactive(raw)` returns the
- * same one every time, and `reactive(proxy)` returns `proxy`.
- *
- * Inside a component: hook-indexed, and a write through it at any depth renders
- * the component again.
+ * every depth. There is one per object: `reactive(raw)` returns the same one
+ * every time, and `reactive(proxy)` returns `proxy`.
  */
 export function reactive<T extends object>(obj: T): UnwrapNestedRefs<T> {
-  return hooked(() => (isProxy(obj) ? obj : homeOf(getCurrentCtx()).wrap(obj))) as UnwrapNestedRefs<T>
+  return hooked(() => toReactive(obj)) as UnwrapNestedRefs<T>
 }
 
 /**
@@ -362,7 +276,7 @@ export function reactive<T extends object>(obj: T): UnwrapNestedRefs<T> {
  * is in them stays as it is, refs too.
  */
 export function shallowReactive<T extends object>(obj: T): T {
-  return hooked(() => (isProxy(obj) ? obj : homeOf(getCurrentCtx()).wrapShallow(obj))) as T
+  return hooked(() => toShallowReactive(obj))
 }
 
 /**
@@ -386,21 +300,9 @@ export function shallowReadonly<T extends object>(obj: T): Readonly<T> {
 /**
  * Creates a ref linked to a property of a reactive object.
  * Reading/writing the ref's `.value` reads/writes the original property.
- *
- * Inside a component: hook-indexed.
  */
 export function toRef<T extends object, K extends keyof T>(obj: T, key: K): Ref<T[K]> {
-  const ctx = getCurrentCtx()
-  if (ctx) {
-    const idx = getHookIndex()
-    if (idx < ctx.hooks.length) return ctx.hooks[idx] as Ref<T[K]>
-
-    const r = _createToRef(obj, key)
-    ctx.hooks[idx] = r
-    return r
-  }
-
-  return _createToRef(obj, key)
+  return hooked(() => _createToRef(obj, key))
 }
 
 function _createToRef<T extends object, K extends keyof T>(obj: T, key: K): Ref<T[K]> {
@@ -419,29 +321,14 @@ function _createToRef<T extends object, K extends keyof T>(obj: T, key: K): Ref<
 /**
  * Converts all properties of a reactive object into individual refs.
  * Each ref is linked to the original property (not a copy).
- *
- * Inside a component: hook-indexed (the entire result, not individual refs).
  */
 export function toRefs<T extends object>(obj: T): { [K in keyof T]: Ref<T[K]> } {
-  const ctx = getCurrentCtx()
-  if (ctx) {
-    const idx = getHookIndex()
-    if (idx < ctx.hooks.length) return ctx.hooks[idx] as { [K in keyof T]: Ref<T[K]> }
+  return hooked(() => {
+    const refs = {} as { [K in keyof T]: Ref<T[K]> }
+    for (const key of Object.keys(obj) as (keyof T)[]) refs[key] = _createToRef(obj, key)
 
-    const result = {} as { [K in keyof T]: Ref<T[K]> }
-    for (const key of Object.keys(obj) as (keyof T)[]) {
-      // Create refs directly (not via exported toRef) to avoid extra hook index consumption
-      result[key] = _createToRef(obj, key)
-    }
-    ctx.hooks[idx] = result
-    return result
-  }
-
-  const result = {} as { [K in keyof T]: Ref<T[K]> }
-  for (const key of Object.keys(obj) as (keyof T)[]) {
-    result[key] = _createToRef(obj, key)
-  }
-  return result
+    return refs
+  })
 }
 
 // ─── Watch ────────────────────────────────────────────────────────────────────
@@ -471,7 +358,7 @@ function startWatcher(
   flush: WatchOptions['flush'],
   runsAtOnce: boolean,
 ): () => void {
-  const owner = getCurrentCtx() && _requestOwner()
+  const owner = currentInstance() && _requestOwner()
   if (!owner) return start()
   if (flush !== 'sync' && !runsAtOnce) return () => {}
   const stop = start()
@@ -482,9 +369,8 @@ function startWatcher(
 }
 
 /**
- * Watches a reactive source (or array of sources) and calls `cb` when it changes.
- *
- * Inside a component: hook-indexed, created once. Disposed on unmount.
+ * Watches a reactive source (or array of sources) and calls `cb` when it
+ * changes. One of a component ends with the component.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function watch<T>(
@@ -514,20 +400,18 @@ export function watch<T>(
   cb: (newValue: T, oldValue: T | undefined, onCleanup: (fn: () => void) => void) => void,
   options?: WatchOptions,
 ): () => void {
-  const callback = getCurrentCtx() ? guardedHook('watcher callback', cb) : cb
+  return hooked(() =>
+    startWatcher(
+      () => {
+        // Array of sources — multi-watch. A `reactive([])` is ONE deep source.
+        const sources = Array.isArray(source) && !isReactive(source) ? (source as unknown[]) : null
+        const call = cb as WatchCallback
 
-  return startWatcher(
-    () =>
-      // Array of sources — multi-watch. A `reactive([])` is ONE deep source.
-      Array.isArray(source) && !isReactive(source)
-        ? _watchArray(
-            source as WatchSource<unknown>[],
-            callback as (newValue: unknown, oldValue: unknown) => void,
-            options,
-          )
-        : _watchSingle(source as WatchSource<T>, callback, options),
-    options?.flush,
-    options?.immediate === true,
+        return _watch(sources ?? [source], !sources, call, options ?? {})
+      },
+      options?.flush,
+      options?.immediate === true,
+    ),
   )
 }
 
@@ -585,66 +469,25 @@ function _watchGetter(source: unknown, deep: WatchOptions['deep']): () => unknow
   return () => source
 }
 
-/**
- * Delivery of a watcher's callback, by `flush` (https://vuejs.org/guide/essentials/watchers.html#callback-flush-timing).
- * `'sync'` calls it on every change. The default (`'pre'`, and `'post'`) batches:
- * every change in the same tick collapses into ONE call with the latest value
- * and the value from before the first change, and no call at all when the
- * value is back where it started — Vue's scheduler. It used to fire once per
- * write: `c.value = 1; c.value = 2; c.value = 3` called back three times.
- */
-function _watchDispatch(
-  flush: WatchOptions['flush'],
-  changed: (n: unknown, o: unknown) => boolean,
-  fire: (n: unknown, o: unknown) => void,
-): ((n: unknown, o: unknown) => void) & { cancel: () => void } {
-  // Untracked, as Vue tracks only the source: the sync callback runs inside
-  // the watcher's effect, so a value it reads would otherwise re-run it.
-  if (flush === 'sync') {
-    const call = (n: unknown, o: unknown): void => {
-      if (changed(n, o)) inWatcher(() => fire(n, o))
-    }
+type WatchCallback = (now: unknown, before: unknown, onCleanup: (fn: () => void) => void) => void
 
-    return Object.assign(call, { cancel: () => {} })
-  }
-  let pending = false
-  let active = true
-  // A write the callback makes to its own source does not call it again (the
-  // guard the synchronous version had; without it a normalising callback
-  // re-queues itself on every write).
-  let firing = false
-  let first: unknown
-  let latest: unknown
-  const d = (n: unknown, o: unknown) => {
-    if (firing) return
-    latest = n
-    if (pending) return
-    pending = true
-    first = o
-    queueMicrotask(() => {
-      pending = false
-      if (!active || !changed(latest, first)) return
-      firing = true
-      try {
-        fire(latest, first)
-      } finally {
-        firing = false
-      }
-    })
-  }
-  return Object.assign(d, {
-    cancel: () => {
-      active = false
-    },
-  })
+/**
+ * Calls `run` for a change, by `flush` (https://vuejs.org/guide/essentials/watchers.html#callback-flush-timing):
+ * at once, or once for all changes of a tick, before the component renders or
+ * when everything has rendered.
+ */
+function scheduled(run: () => void, flush: WatchOptions['flush']): () => void {
+  const instance = currentInstance()
+
+  return flush === 'sync' ? run : () => enqueue(run, instance, flush === 'post')
 }
 
 /**
  * Whether a watcher calls back when its source gives the same value again: the
  * change is inside that value, or `triggerRef()` asked for it.
  */
-const _watchesInside = (source: unknown, deep: WatchOptions['deep'], value: unknown): boolean =>
-  !!deep || isReactive(source) || isShallow(source) || (isRef(source) && value !== null && typeof value === 'object')
+const _watchesInside = (source: unknown, deep: WatchOptions['deep']): boolean =>
+  !!deep || isReactive(source) || isShallow(source)
 
 /**
  * What a watcher's callback gives to `onCleanup`, and the call that runs it:
@@ -653,7 +496,7 @@ const _watchesInside = (source: unknown, deep: WatchOptions['deep'], value: unkn
  */
 function watcherCleanups(): [onCleanup: (fn: () => void) => void, runCleanups: () => void] {
   const call = (fn: () => void): void => fn()
-  const guardedCall = getCurrentCtx() ? guardedHook('watcher cleanup function', call) : call
+  const guardedCall = currentInstance() ? guardedHook('watcher cleanup function', call) : call
   let cleanups: (() => void)[] = []
 
   return [
@@ -669,404 +512,136 @@ function watcherCleanups(): [onCleanup: (fn: () => void) => void, runCleanups: (
   ]
 }
 
-function _watchArray(
-  sources: WatchSource<unknown>[],
-  cb: (newValues: unknown, oldValues: unknown, onCleanup: (fn: () => void) => void) => void,
-  options?: WatchOptions,
-): () => void {
-  const getters = sources.map((s) => {
-    const getter = _watchGetter(s, options?.deep)
+/** One watcher of all `sources`. With `single` the callback gets the value itself, not a list. */
+function _watch(sources: unknown[], single: boolean, cb: WatchCallback, options: WatchOptions): () => void {
+  const { deep, flush, immediate } = options
+  const inComponent = currentInstance() !== null
+  const callback = inComponent ? guardedHook('watcher callback', cb) : cb
+  const getters = sources.map((source) => {
+    const getter = _watchGetter(source, deep)
 
-    return getCurrentCtx() ? guarded('watcher getter', getter) : getter
+    return inComponent ? guarded('watcher getter', getter) : getter
   })
-
   const [onCleanup, runCleanup] = watcherCleanups()
+  const inside = sources.some((source) => _watchesInside(source, deep))
+  /** The values of the last call. */
+  let last: unknown[] | undefined
 
-  const changed = (n: unknown, o: unknown): boolean =>
-    (n as unknown[]).some((value, i) => _watchesInside(sources[i], options?.deep, value) || !Object.is(value, (o as unknown[])[i]))
-  const dispatch = _watchDispatch(options?.flush, changed, (n: unknown, o: unknown) => {
+  const read = (): unknown[] => {
+    let now: unknown[] = []
+    follower.read(() => {
+      now = runPart(() => getters.map((getter) => getter()))
+    })
+
+    return now
+  }
+  const run = (): void => {
+    if (!follower.active) return
+    const now = read()
+    const before = last
+    if (before && !inside && now.every((value, i) => Object.is(value, before[i]))) return
+    last = now
     runCleanup()
-    ;(cb as (n: unknown, o: unknown, c: (fn: () => void) => void) => void)(n, o, onCleanup)
-  })
-
-  const ctx = getCurrentCtx()
-  if (ctx) {
-    const idx = getHookIndex()
-    if (idx < ctx.hooks.length) return ctx.hooks[idx] as () => void
-
-    let oldValues: unknown[] | undefined
-    let initialized = false
-
-    let skipFirstRun = false
-    if (options?.immediate) {
-      const current = inWatcher(() => getters.map((g) => g()))
-      inWatcher(() => cb(current, getters.map(() => undefined), onCleanup))
-      oldValues = current
-      initialized = true
-    // Vue fires an `immediate` watcher EXACTLY once at setup. The effect's
-    // first run re-evaluates the same sources, so without this flag it
-    // reports that evaluation a second time — `(5, undefined)` followed by a
-    // spurious `(5, 5)`. Any immediate watcher with a side effect (a fetch, an
-    // analytics event, a DOM write) therefore did it twice on mount.
-      skipFirstRun = true
-    }
-
-    let running = false
-    const combined = _forInstance(ctx, () => pyreonComputed(() => getters.map((g) => g())))
-    const watcher = () => {
-      if (running) return
-      running = true
-      try {
-        const newValues = combined()
-        if (skipFirstRun) {
-          skipFirstRun = false
-        } else if (initialized) {
-          dispatch([...newValues], oldValues ? [...oldValues] : getters.map(() => undefined))
-        }
-        oldValues = [...newValues]
-        initialized = true
-      } finally {
-        running = false
-      }
-    }
-    const e = _forInstance(ctx, () => watcherEffect(watcher))
-
-    const stop = () => {
-      dispatch.cancel()
-      runCleanup()
-      e.dispose()
-    }
-    ctx.hooks[idx] = stop
-    ctx.unmountCallbacks.push(stop)
-    return stop
+    inWatcher(() => (single ? callback(now[0], before?.[0], onCleanup) : callback(now, before ?? [], onCleanup)))
   }
+  const follower = new Follower(scheduled(run, flush))
+  if (immediate) run()
+  else last = read()
 
-  // Outside component
-  let oldValues: unknown[] | undefined
-  let initialized = false
-
-  let skipFirstRun = false
-  if (options?.immediate) {
-    const current = getters.map((g) => g())
-    cb(current, getters.map(() => undefined), onCleanup)
-    oldValues = current
-    initialized = true
-  // Vue fires an `immediate` watcher EXACTLY once at setup. The effect's
-  // first run re-evaluates the same sources, so without this flag it
-  // reports that evaluation a second time — `(5, undefined)` followed by a
-  // spurious `(5, 5)`. Any immediate watcher with a side effect (a fetch, an
-  // analytics event, a DOM write) therefore did it twice on mount.
-    skipFirstRun = true
-  }
-
-  let running = false
-  const combined = pyreonComputed(() => getters.map((g) => g()))
-  const e = watcherEffect(() => {
-    if (running) return
-    running = true
-    try {
-      const newValues = combined()
-      if (skipFirstRun) {
-        skipFirstRun = false
-      } else if (initialized) {
-        dispatch([...newValues], oldValues ? [...oldValues] : getters.map(() => undefined))
-      }
-      oldValues = [...newValues]
-      initialized = true
-    } finally {
-      running = false
-    }
-  })
-
-  const stop = () => {
-    dispatch.cancel()
+  return endWith(() => {
+    follower.stop()
     runCleanup()
-    e.dispose()
-  }
-  if (_currentEffectScope) {
-    ;(
-      _currentEffectScope as EffectScopeCompat & { _cleanups: (() => void)[] }
-    )._cleanups.push(stop)
-  }
-  return stop
-}
-
-function _watchSingle<T>(
-  source: WatchSource<T>,
-  cb: (newValue: T, oldValue: T | undefined, onCleanup: (fn: () => void) => void) => void,
-  options?: WatchOptions,
-): () => void {
-  const [onCleanup, runCleanup] = watcherCleanups()
-
-  const changed = (n: unknown, o: unknown): boolean => _watchesInside(source, options?.deep, n) || !Object.is(n, o)
-  const dispatch = _watchDispatch(options?.flush, changed, (n: unknown, o: unknown) => {
-    runCleanup()
-    ;(cb as (n: unknown, o: unknown, c: (fn: () => void) => void) => void)(n, o, onCleanup)
   })
-
-  const ctx = getCurrentCtx()
-  if (ctx) {
-    const idx = getHookIndex()
-    if (idx < ctx.hooks.length) return ctx.hooks[idx] as () => void
-
-    const getter = guarded('watcher getter', _watchGetter(source, options?.deep)) as () => T
-    let oldValue: T | undefined
-    let initialized = false
-
-    let skipFirstRun = false
-    if (options?.immediate) {
-      oldValue = undefined
-      const current = inWatcher(getter)
-      inWatcher(() => cb(current, oldValue, onCleanup))
-      oldValue = current
-      initialized = true
-    // Vue fires an `immediate` watcher EXACTLY once at setup; the effect's
-    // first run would otherwise report the same evaluation a second time.
-      skipFirstRun = true
-    }
-
-    let running = false
-    const watcher = () => {
-      if (running) return
-      running = true
-      try {
-        const newValue = ignoringOwnWrites(getter)
-        if (skipFirstRun) {
-          skipFirstRun = false
-        } else if (initialized) {
-          dispatch(newValue, oldValue)
-        }
-        oldValue = newValue
-        initialized = true
-      } finally {
-        running = false
-      }
-    }
-    const e = _forInstance(ctx, () => watcherEffect(watcher))
-
-    const stop = () => {
-      dispatch.cancel()
-      runCleanup()
-      e.dispose()
-    }
-    ctx.hooks[idx] = stop
-    ctx.unmountCallbacks.push(stop)
-    return stop
-  }
-
-  // Outside component
-  const getter = _watchGetter(source, options?.deep) as () => T
-  let oldValue: T | undefined
-  let initialized = false
-
-  let skipFirstRun = false
-  if (options?.immediate) {
-    oldValue = undefined
-    const current = getter()
-    cb(current, oldValue, onCleanup)
-    oldValue = current
-    initialized = true
-    // Vue fires an `immediate` watcher EXACTLY once at setup; the effect's
-    // first run would otherwise report the same evaluation a second time.
-    skipFirstRun = true
-  }
-
-  let running = false
-  const e = watcherEffect(() => {
-    if (running) return
-    running = true
-    try {
-      const newValue = ignoringOwnWrites(getter)
-      if (skipFirstRun) {
-        skipFirstRun = false
-      } else if (initialized) {
-        dispatch(newValue, oldValue)
-      }
-      oldValue = newValue
-      initialized = true
-    } finally {
-      running = false
-    }
-  })
-
-  const stop = () => {
-    dispatch.cancel()
-    runCleanup()
-    e.dispose()
-  }
-  if (_currentEffectScope) {
-    ;(
-      _currentEffectScope as EffectScopeCompat & { _cleanups: (() => void)[] }
-    )._cleanups.push(stop)
-  }
-  return stop
 }
 
 /**
- * Runs the given function reactively — re-executes whenever its tracked
- * dependencies change. Passes an `onCleanup` registration function to the
- * callback, matching Vue 3's `watchEffect((onCleanup) => { ... })` API.
- *
- * Inside a component: hook-indexed, created once. Disposed on unmount.
- * `flush` decides what a server render does (see `startWatcher`); in a browser
- * the effect runs at once on every change, whatever it says.
+ * Runs `fn`, and again when something it read changes: once for all changes of
+ * a tick, before the component renders. `flush: 'post'` runs it when everything
+ * has rendered, the first time too, `flush: 'sync'` on every change. `fn` gets
+ * `onCleanup`, for what has to end before the next run. A watcher of a
+ * component ends with the component.
  */
 export function watchEffect(
   fn: (onCleanup: (fn: () => void) => void) => void,
   options?: Pick<WatchOptions, 'flush'>,
 ): () => void {
-  return startWatcher(() => _watchEffect(fn), options?.flush, options?.flush !== 'post')
+  return hooked(() => startWatcher(() => _watchEffect(fn, options?.flush), options?.flush, options?.flush !== 'post'))
 }
 
-function _watchEffect(fn: (onCleanup: (fn: () => void) => void) => void): () => void {
-  const ctx = getCurrentCtx()
-  const idx = ctx ? getHookIndex() : 0
-  if (ctx && idx < ctx.hooks.length) return ctx.hooks[idx] as () => void
-
-  const run = ctx ? guardedHook('watcher callback', fn) : fn
+function _watchEffect(fn: (onCleanup: (fn: () => void) => void) => void, flush: WatchOptions['flush']): () => void {
+  const call = currentInstance() ? guardedHook('watcher callback', fn) : fn
   const [onCleanup, runCleanup] = watcherCleanups()
-
-  let running = false
-  const watcher = () => {
-    if (running) return
-    running = true
-    try {
-      ignoringOwnWrites(() => {
-        runCleanup()
-        run(onCleanup)
-      })
-    } finally {
-      running = false
-    }
-  }
-  const e = ctx ? _forInstance(ctx, () => watcherEffect(watcher)) : watcherEffect(watcher)
-  const stop = () => {
+  const run = (): void => {
+    if (!follower.active) return
     runCleanup()
-    e.dispose()
+    follower.read(() => runPart(() => call(onCleanup)))
   }
-  if (ctx) {
-    ctx.hooks[idx] = stop
-    ctx.unmountCallbacks.push(stop)
-  } else if (_currentEffectScope) {
-    // Register with current effect scope if one is active
-    ;(
-      _currentEffectScope as EffectScopeCompat & { _cleanups: (() => void)[] }
-    )._cleanups.push(stop)
-  }
-  return stop
+  const again = scheduled(run, flush)
+  const follower = new Follower(again)
+  if (flush === 'post') again()
+  else run()
+
+  return endWith(() => {
+    follower.stop()
+    runCleanup()
+  })
 }
 
 // ─── Lifecycle ────────────────────────────────────────────────────────────────
 
+/** Register a hook of the component being set up. False: there is none, only a Pyreon component perhaps. */
+function lifecycle(at: Phase, from: string, fn: () => void): boolean {
+  if (!currentInstance()) return false
+  // A server mounts nothing, so none of them runs there.
+  const instance = registering()
+  if (instance && !_requestOwner()) (instance.hooks[at] ??= []).push(guardedHook(from, fn))
+
+  return true
+}
+
 /**
- * Registers a callback to run after the component is mounted.
- * Hook-indexed: only registered on first render.
+ * Registers a callback to run after the component is mounted, and all that it
+ * shows is on the page.
  */
 export function onMounted(fn: () => void): void {
-  whenMounted('mounted hook', fn)
-}
-
-function whenMounted(from: string, fn: () => void): void {
-  const ctx = getCurrentCtx()
-  if (!ctx) {
-    // Fallback: use Pyreon's lifecycle directly (e.g., inside defineComponent without jsx-runtime)
-    onMount(() => {
-      fn()
-    })
-    return
-  }
-  const idx = getHookIndex()
-  // A body that threw before the page showed anything asks for it again
-  if (idx < ctx.hooks.length && ctx.isMounted) return
-  const run = runnerAt(ctx, idx)
-  const hook = guardedHook(from, fn)
-  // Schedule to run after render via microtask
-  ctx.pendingEffects.push({ fn: () => run(hook), deps: [], cleanup: undefined })
-}
-
-type HookRunner = (hook: () => void) => void
-
-/** Runs the hook of a slot. What it makes ends with the component, as in Vue: watchers, their cleanups, a computed's sources. */
-function runnerAt(ctx: RenderContext, idx: number): HookRunner {
-  if (idx >= ctx.hooks.length) {
-    const made = effectScope(true)
-    ctx.unmountCallbacks.push(() => made.stop())
-    ctx.hooks[idx] = ((hook) => {
-      _instanceScope(ctx).runInScope(() => made.run(hook))
-    }) satisfies HookRunner
-  }
-
-  return ctx.hooks[idx] as HookRunner
+  if (!lifecycle('mounted', 'mounted hook', fn)) onMount(() => fn())
 }
 
 /**
- * Registers a callback to run when the component is unmounted.
- * Hook-indexed: only registered on first render.
+ * Registers a callback to run when the component and its elements are gone.
  */
 export function onUnmounted(fn: () => void): void {
-  whenUnmounted('unmounted hook', fn)
-}
-
-function whenUnmounted(from: string, fn: () => void): void {
-  const ctx = getCurrentCtx()
-  if (!ctx) {
-    onUnmount(fn)
-    return
-  }
-  const idx = getHookIndex()
-  if (idx < ctx.hooks.length) return // Already registered
-  ctx.hooks[idx] = true
-  ctx.unmountCallbacks.push(guardedHook(from, fn))
+  if (!lifecycle('unmounted', 'unmounted hook', fn)) onUnmount(fn)
 }
 
 /**
- * Registers a callback to run after a reactive update (not on initial mount).
- * Hook-indexed: registered once, fires on each re-render.
+ * Registers a callback to run after each update, but not after the first render.
  */
 export function onUpdated(fn: () => void): void {
-  const ctx = getCurrentCtx()
-  if (!ctx) {
-    onUpdate(fn)
-    return
-  }
-  const idx = getHookIndex()
-  const isNew = idx >= ctx.hooks.length
-  const run = runnerAt(ctx, idx)
-  // The first render updates nothing
-  if (isNew || !ctx.isMounted) return
-  const hook = guardedHook('updated', fn)
-  ctx.pendingEffects.push({ fn: () => run(hook), deps: undefined, cleanup: undefined })
+  if (!lifecycle('updated', 'updated', fn)) onUpdate(fn)
 }
 
 /**
  * Registers a callback to run before the component updates, when the page still
  * shows what it showed. What it writes is in the render that follows.
- * Hook-indexed: registered once, fires on each re-render.
  */
 export function onBeforeUpdate(fn: () => void): void {
-  const ctx = getCurrentCtx()
-  if (!ctx) return
-  const idx = getHookIndex()
-  if (idx < ctx.hooks.length) return // Already registered
-  ctx.hooks[idx] = true
-  ctx.beforeUpdate ??= []
-  ctx.beforeUpdate.push(guardedHook('beforeUpdate hook', fn))
+  lifecycle('beforeUpdate', 'beforeUpdate hook', fn)
 }
 
 /**
- * Registers a callback to run before mount.
- * In Pyreon there is no pre-mount phase — maps to `onMounted()`.
+ * Registers a callback to run after the setup, before the first render.
  */
 export function onBeforeMount(fn: () => void): void {
-  whenMounted('beforeMount hook', fn)
+  if (!lifecycle('beforeMount', 'beforeMount hook', fn)) onMount(() => fn())
 }
 
 /**
- * Registers a callback to run before unmount.
- * In Pyreon there is no pre-unmount phase — maps to `onUnmounted()`.
+ * Registers a callback to run before the component is removed, while it and
+ * its elements are still there.
  */
 export function onBeforeUnmount(fn: () => void): void {
-  whenUnmounted('beforeUnmount hook', fn)
+  if (!lifecycle('beforeUnmount', 'beforeUnmount hook', fn)) onUnmount(fn)
 }
 
 /**
@@ -1076,20 +651,14 @@ export function onBeforeUnmount(fn: () => void): void {
  * calls it, so load there what the server did not send, e.g. in `onMounted`.
  */
 export function onServerPrefetch(fn: () => unknown): void {
-  const ctx = getCurrentCtx()
-  if (!ctx) {
-    if (process.env.NODE_ENV !== 'production') {
-      console.warn(
-        '[Pyreon] onServerPrefetch() was called outside the setup of a component, so no render waits for it. ' +
-          'Call it in `setup()`, before the first `await`.',
-      )
-    }
-    return
+  if (process.env.NODE_ENV !== 'production' && !currentInstance()) {
+    console.warn(
+      '[Pyreon] onServerPrefetch() was called outside the setup of a component, so no render waits for it. ' +
+        'Call it in `setup()`, before the first `await`.',
+    )
   }
-  const idx = getHookIndex()
-  if (idx < ctx.hooks.length) return // Already registered
-  ctx.hooks[idx] = true
-  if (_requestOwner()) (ctx.prefetches ??= []).push(fn)
+  const instance = registering()
+  if (instance && _requestOwner()) waitFor(instance, fn)
 }
 
 // ─── nextTick ─────────────────────────────────────────────────────────────────
@@ -1101,7 +670,9 @@ export function onServerPrefetch(fn: () => unknown): void {
 export function nextTick(): Promise<void>
 export function nextTick<R>(fn: () => R | Promise<R>): Promise<R>
 export function nextTick(fn?: () => unknown): Promise<unknown> {
-  return fn ? pyreonNextTick().then(fn) : pyreonNextTick()
+  const flushed = Promise.resolve().then(flushCompat)
+
+  return fn ? flushed.then(fn) : flushed
 }
 
 // ─── Provide / Inject ─────────────────────────────────────────────────────────
@@ -1109,18 +680,23 @@ export function nextTick(fn?: () => unknown): Promise<unknown> {
 /** What `inject()` gets when no component above and no app provided the key: `undefined` can be provided too. */
 const NOT_PROVIDED = Symbol('vue-compat-not-provided')
 
+const lookup = (key: string | symbol): unknown =>
+  useContext<unknown>({ id: key as symbol, defaultValue: NOT_PROVIDED })
+
 /**
  * Provides a value to all descendant components. The component itself and its
  * siblings do not see it.
  */
 export function provide<T>(key: string | symbol, value: T): void {
-  const ctx = getCurrentCtx()
-  if (ctx) {
-    ctx.provided ??= new Map()
-    ctx.provided.set(key, value)
-    return
+  const instance = currentInstance()
+  if (instance) {
+    const outer = (instance.outer ??= new Map())
+    if (!outer.has(key)) {
+      // Too late: what it shows stands below the owner of its parent.
+      if (instance.isSetUp) return
+      outer.set(key, lookup(key))
+    }
   }
-  // Not in a component of this layer: Pyreon's own rule
   pyreonProvide({ id: key as symbol, defaultValue: undefined }, value)
 }
 
@@ -1133,8 +709,9 @@ export function inject<T>(
   defaultValue?: T | (() => T),
   treatDefaultAsFactory?: boolean,
 ): T | undefined {
-  const value = useContext<T | undefined | typeof NOT_PROVIDED>({ id: key as symbol, defaultValue: NOT_PROVIDED })
-  if (value !== NOT_PROVIDED) return value
+  const outer = currentInstance()?.outer
+  const value = outer?.has(key) ? outer.get(key) : lookup(key)
+  if (value !== NOT_PROVIDED) return value as T
   if (treatDefaultAsFactory && typeof defaultValue === 'function') {
     return (defaultValue as () => T)()
   }
@@ -1147,7 +724,7 @@ export function inject<T>(
  * lifecycle hook of a component, and in all of a server render.
  */
 export function hasInjectionContext(): boolean {
-  return (getCurrentCtx() ?? getContextOwner() ?? _requestOwner()) !== null
+  return (currentInstance() ?? getContextOwner() ?? _requestOwner()) !== null
 }
 
 // ─── defineComponent ──────────────────────────────────────────────────────────
@@ -1164,41 +741,6 @@ interface ComponentOptions<P extends object = Props> {
    * `required`, `type` and `validator` warn in development.
    */
   props?: PropsOption
-}
-
-/**
- * Computes Vue's fallthrough `attrs` — every passed prop that is NOT a
- * declared prop (and not the internal `children` slot payload). When the
- * component declared no props (`declared` undefined) the split is unknowable,
- * so the full props object is returned (honest back-compat — matches the
- * pre-split behavior rather than guessing).
- */
-function splitVueAttrs(
-  props: Record<string, unknown>,
-  declared: string[] | undefined,
-): Record<string, unknown> {
-  if (!declared) return props
-  const declaredSet = new Set(declared)
-  const attrs: Record<string, unknown> = {}
-  for (const key of Object.keys(props)) {
-    if (key === 'children' || declaredSet.has(key)) continue
-    attrs[key] = props[key]
-  }
-  return attrs
-}
-
-/**
- * The per-instance store for resolved prop defaults: a hook slot, so a
- * default factory's object survives re-renders (vue-compat re-runs the
- * component function on each). Outside a render context, a fresh store.
- */
-function instanceDefaults(): Map<string, unknown> {
-  const ctx = getCurrentCtx()
-  if (!ctx) return new Map()
-  const idx = getHookIndex()
-  if (idx >= ctx.hooks.length) ctx.hooks[idx] = new Map<string, unknown>()
-
-  return ctx.hooks[idx] as Map<string, unknown>
 }
 
 /** What a parent may pass: the props that `setup` names itself, or anything. */
@@ -1229,53 +771,13 @@ export function defineComponent<P extends object = Props>(
   if (typeof options === 'function') {
     return options as ComponentFn<P>
   }
-  const normalized = options.props ? normalizeProps(options.props) : undefined
-  const declaredProps = normalized?.names
-  const comp = (rawProps: P) => {
-    const props = (
-      normalized?.resolves
-        ? resolveProps(rawProps as Record<string, unknown>, normalized, instanceDefaults())
-        : rawProps
-    ) as P
-    if (process.env.NODE_ENV !== 'production' && normalized) {
-      warnInvalidProps(props as Record<string, unknown>, normalized, options.name ?? '')
-    }
-    // Extract children from props for slots
-    const children = (props as Record<string, unknown>).children as VNodeChild | undefined
-    // Publish the declared-prop names on the active render context so the
-    // standalone useAttrs() / getCurrentInstance() can compute the Vue
-    // declared-vs-fallthrough split (Vue's `attrs` excludes declared props).
-    const rc = getCurrentCtx()
-    if (rc && declaredProps) rc._declaredProps = declaredProps
-    // Create a minimal SetupContext
-    const setupCtx: SetupContext = {
-      emit: (event: string, ...args: unknown[]) => {
-        const handlerKey = `on${event.charAt(0).toUpperCase()}${event.slice(1)}`
-        const handler = (props as Record<string, unknown>)[handlerKey]
-        if (typeof handler === 'function') (handler as (...a: unknown[]) => void)(...args)
-      },
-      slots: {
-        default: children !== undefined ? (() => children) : undefined,
-      } as Record<string, (() => VNodeChild) | undefined>,
-      attrs: splitVueAttrs(props as Record<string, unknown>, declaredProps),
-    }
-    if (rc) rc.inSetup = true
-    const result = options.setup(props, setupCtx)
-    if (rc) rc.inSetup = false
-    if (typeof result !== 'function') return result
-    if (rc?.prefetches) {
-      // The data is not there yet: the server render calls it when it is
-      rc.renderLater = result as () => VNodeChild
+  const { setup, name, props } = options
+  const comp: unknown = (given: P, context: SetupContext): VNodeChild => setup(given, context) as VNodeChild
+  if (name) Object.defineProperty(comp as object, 'name', { value: name })
+  const declared: Options = { name: name ?? '', props: props && normalizeProps(props) }
 
-      return null
-    }
-
-    return (result as () => VNodeChild)()
-  }
-  if (options.name) {
-    Object.defineProperty(comp, 'name', { value: options.name })
-  }
-  return comp as ComponentFn<P>
+  // The layer calls it with the context (`Instance.start()`).
+  return Object.assign(comp as ComponentFn<P>, { [OPTIONS]: declared })
 }
 
 // ─── defineAsyncComponent ───────────────────────────────────────────────────
@@ -1596,6 +1098,8 @@ export { createElement as h } from './jsx-runtime'
 interface App {
   /** Mount the application into a DOM element. Returns an unmount function. */
   mount(el: string | Element): () => void
+  /** Take the application off the page. When it returns, its `onUnmounted()` callbacks have run. */
+  unmount(): void
   /** Install a plugin. */
   use(plugin: { install: (app: App) => void }): App
   /** Provide a value to the entire app tree. */
@@ -1607,6 +1111,7 @@ interface App {
  */
 export function createApp(component: ComponentFn, props?: Props): App {
   const provisions: Provisions = new Map()
+  let stop: (() => void) | null = null
 
   const app: App = {
     mount(el: string | Element): () => void {
@@ -1619,7 +1124,13 @@ export function createApp(component: ComponentFn, props?: Props): App {
       // state changed (the wrapper is what re-runs a Vue-style component).
       const vnode = pyreonH(toCompatComponent(component), props ?? null)
 
-      return pyreonMount(provisions.size > 0 ? pyreonH(Provided, { values: provisions }, vnode) : vnode, container)
+      stop = pyreonMount(provisions.size > 0 ? pyreonH(Provided, { values: provisions }, vnode) : vnode, container)
+
+      return stop
+    },
+    unmount(): void {
+      stop?.()
+      stop = null
     },
     use(plugin: { install: (app: App) => void }): App {
       plugin.install(app)
@@ -1636,75 +1147,37 @@ export function createApp(component: ComponentFn, props?: Props): App {
 
 // ─── effectScope / getCurrentScope / onScopeDispose ──────────────────────────
 
-export interface EffectScopeCompat {
-  /** Run a function within this scope. Returns undefined if scope is stopped. */
-  run<T>(fn: () => T): T | undefined
-  /** Stop the scope and dispose all collected effects/cleanups. */
-  stop(): void
-  /** Whether the scope is still active. */
-  active: boolean
-}
-
-let _currentEffectScope: EffectScopeCompat | null = null
+export type { EffectScopeCompat } from './scope'
 
 /**
  * Creates an effect scope that collects reactive effects for grouped disposal.
+ * It ends with the scope or the component it is made in.
  *
- * @param detached - If true, the scope is not collected by a parent scope.
+ * @param detached - If true, only its own `stop()` ends it.
  */
 export function effectScope(detached?: boolean): EffectScopeCompat {
-  const cleanups: (() => void)[] = []
-  let active = true
+  return hooked(() => {
+    const scope = new Scope()
+    if (!detached) endWith(() => scope.stop())
 
-  const scope: EffectScopeCompat = {
-    get active() {
-      return active
-    },
-    run<T>(fn: () => T): T | undefined {
-      if (!active) return undefined
-      const prev = _currentEffectScope
-      _currentEffectScope = scope
-      try {
-        return fn()
-      } finally {
-        _currentEffectScope = prev
-      }
-    },
-    stop() {
-      if (!active) return
-      active = false
-      for (const fn of cleanups) fn()
-      cleanups.length = 0
-    },
-  }
-
-  // Auto-collect in parent scope unless detached
-  if (!detached && _currentEffectScope) {
-    const parentCleanups = (_currentEffectScope as EffectScopeCompat & { _cleanups?: (() => void)[] })
-      ._cleanups
-    if (parentCleanups) parentCleanups.push(() => scope.stop())
-  }
-  ;(scope as EffectScopeCompat & { _cleanups: (() => void)[] })._cleanups = cleanups
-
-  return scope
+    return scope
+  })
 }
 
 /**
- * Returns the current active effect scope, or undefined if none.
+ * Returns the current active effect scope, or undefined if none. In a setup
+ * it is the one that ends with the component.
  */
 export function getCurrentScope(): EffectScopeCompat | undefined {
-  return _currentEffectScope ?? undefined
+  return currentScope() ?? undefined
 }
 
 /**
- * Registers a cleanup function on the current effect scope.
+ * Registers a cleanup function on the current effect scope, or the component
+ * being set up.
  */
 export function onScopeDispose(fn: () => void): void {
-  if (_currentEffectScope) {
-    ;(
-      _currentEffectScope as EffectScopeCompat & { _cleanups: (() => void)[] }
-    )._cleanups.push(fn)
-  }
+  hooked(() => endWith(fn))
 }
 
 // ─── onErrorCaptured / onRenderTracked / onRenderTriggered ───────────────────
@@ -1717,17 +1190,8 @@ export function onScopeDispose(fn: () => void): void {
  * again. Otherwise the error goes on, up to an `<ErrorBoundary>`.
  */
 export function onErrorCaptured<TError = Error>(hook: ErrorCapturedHook<TError>): void {
-  const ctx = getCurrentCtx()
-  if (!ctx) return
-  const idx = getHookIndex()
-  if (idx < ctx.hooks.length) return // Already registered
-  ctx.hooks[idx] = true
-  if (!ctx.captured) {
-    ctx.captured = []
-    ctx.provided ??= new Map()
-    ctx.provided.set(ErrorBoundaryContext.id, capturing(ctx.captured))
-  }
-  ctx.captured.push(hook as ErrorCapturedHook)
+  const instance = registering()
+  if (instance) capture(instance, hook as ErrorCapturedHook)
 }
 
 /**
@@ -2035,60 +1499,52 @@ export const TransitionGroup = /* @__PURE__ */ nativeCompat(TransitionGroupImpl)
 // ─── getCurrentInstance / useSlots / useAttrs ────────────────────────────────
 
 /**
- * Vue-compatible component-instance handle.
- *
- * Backed by the compat hook-context. Only the fields commonly read by
- * composable libraries are populated. See {@link getCurrentInstance}.
+ * Vue-compatible component-instance handle. Only the fields commonly read by
+ * composable libraries are there. See {@link getCurrentInstance}.
  */
 export interface ComponentInternalInstance {
-  /** Monotonic per-instance id. */
-  uid: number
+  /** A number no other instance has. */
+  readonly uid: number
   /**
    * Vue's `proxy` — the component public instance. In this shim it is an
    * empty object (Pyreon components are plain functions; there is no
    * `this`-bound options instance). Present so `inst.proxy` access doesn't
    * throw; do not rely on reading reactive state off it.
    */
-  proxy: Record<string, unknown>
+  readonly proxy: Record<string, unknown>
   /** Slots derived from the current component's children. */
-  slots: Record<string, (() => VNodeChild) | undefined>
+  readonly slots: Slots
   /** Fallthrough attrs (declared props excluded — mirrors `useAttrs()`). */
-  attrs: Record<string, unknown>
+  readonly attrs: Record<string, unknown>
   /**
    * Emits an event by invoking the matching `on{Event}` prop handler —
    * same behavior as the `emit` on `defineComponent`'s setup context.
    * Libraries that call `instance.emit(...)` (vee-validate, etc.) work.
    */
-  emit: (event: string, ...args: unknown[]) => void
-  /** `true` — present for libraries that branch on `isMounted`-like flags. */
-  isMounted: boolean
-  /** @internal — the underlying compat render context. */
-  _ctx: ReturnType<typeof getCurrentCtx>
+  readonly emit: (event: string, ...args: unknown[]) => void
+  /** `false` during the setup, as in Vue. */
+  readonly isMounted: boolean
 }
-
-let _instanceUid = 0
 
 /**
  * Returns a handle to the current component instance, or `null` if called
- * outside a component setup.
+ * outside a component's setup, render function or lifecycle hooks. It is the
+ * same object each time.
  *
  * Vue 3's `getCurrentInstance()` is an internal API many composable libraries
  * (vee-validate, vue-i18n, pinia plugins, …) read for `uid`, `proxy`, `slots`,
- * `attrs`. This shim returns a minimal stable object with those fields so such
- * libraries don't crash.
+ * `attrs`. This shim returns an object with those fields so such libraries
+ * don't crash.
  *
  * LIMITATIONS vs Vue 3:
  *  - `proxy` is an empty object — Pyreon components are plain functions with
  *    no `this`-bound Options instance. Code that reads reactive state off
  *    `instance.proxy.$data` / `.$props` will not work; use `props` directly.
- *  - `instance.emit(event, ...args)` IS provided (invokes the matching
- *    `on{Event}` prop handler). `instance.attrs` is the fallthrough split
- *    (declared props excluded) when the component used `defineComponent({
- *    props })`; otherwise it is the full props object.
+ *  - `instance.attrs` is the fallthrough split (declared props excluded) when
+ *    the component used `defineComponent({ props })`; otherwise it is the
+ *    full props object.
  *  - `appContext`, `parent`, `vnode`, `expose`, render internals are NOT
  *    provided. Libraries that walk the parent chain are not supported.
- *  - The same `uid` is stable across re-renders of the same instance
- *    (hook-indexed), matching Vue's per-instance-id guarantee.
  *
  * @example
  * import { getCurrentInstance } from "@pyreon/vue-compat"
@@ -2099,78 +1555,42 @@ let _instanceUid = 0
  * }
  */
 export function getCurrentInstance(): ComponentInternalInstance | null {
-  const ctx = getCurrentCtx()
-  if (!ctx) return null
-
-  const idx = getHookIndex()
-  if (idx < ctx.hooks.length) {
-    return ctx.hooks[idx] as ComponentInternalInstance
-  }
-
-  const props = ctx._props ?? {}
-  const children = (props as Record<string, unknown>).children as VNodeChild | undefined
-  const instance: ComponentInternalInstance = {
-    uid: _instanceUid++,
-    proxy: {},
-    slots: {
-      default: children !== undefined ? () => children : undefined,
-    },
-    attrs: splitVueAttrs(props, ctx._declaredProps),
-    emit: (event: string, ...args: unknown[]) => {
-      const handlerKey = `on${event.charAt(0).toUpperCase()}${event.slice(1)}`
-      const handler = (props as Record<string, unknown>)[handlerKey]
-      if (typeof handler === 'function') (handler as (...a: unknown[]) => void)(...args)
-    },
-    isMounted: true,
-    _ctx: ctx,
-  }
-  ctx.hooks[idx] = instance
-  return instance
+  return currentInstance()
 }
 
 /**
  * Returns the current component's slots — a map of slot-name → render
  * function. Only the `default` slot is populated (derived from `children`),
  * matching how `@pyreon/vue-compat` models slots elsewhere
- * ({@link defineComponent}'s setup context).
+ * ({@link defineComponent}'s setup context). `slots.default` always gives the
+ * children of the parent's last render.
  *
  * LIMITATIONS vs Vue 3:
  *  - Vue supports arbitrary named + scoped slots resolved from the parent
  *    template. Pyreon passes a single `children` payload, so only
- *    `slots.default` is available. Named/scoped slots are not modeled.
- *  - Returns an empty object (no `default`) when there are no children or
- *    when called outside a component.
+ *    `slots.default` is available. Named slots are not modeled.
+ *  - Returns an empty object when called outside a component.
  *
  * @example
  * import { useSlots } from "@pyreon/vue-compat"
  *
  * function Wrapper() {
  *   const slots = useSlots()
- *   return <div class="box">{slots.default?.()}</div>
+ *   return () => <div class="box">{slots.default?.()}</div>
  * }
  */
-export function useSlots(): Record<string, (() => VNodeChild) | undefined> {
-  const ctx = getCurrentCtx()
-  if (!ctx) return {}
-  const props = ctx._props ?? {}
-  const children = (props as Record<string, unknown>).children as VNodeChild | undefined
-  if (children === undefined) return {}
-  return { default: () => children }
+export function useSlots(): Slots {
+  return currentInstance()?.slots ?? {}
 }
 
 /**
- * Returns the current component's non-prop attributes.
- *
- * In Vue, `useAttrs()` is the fallthrough attributes NOT declared in `props`.
- * `@pyreon/vue-compat` does not do declared-prop separation (components are
- * plain functions receiving one `props` object), so this returns the full
- * props object — every consumer-supplied attribute is present.
+ * Returns the current component's non-prop attributes: what the parent gave
+ * and `defineComponent({ props })` does not declare. It is one object that
+ * always has the newest values.
  *
  * LIMITATIONS vs Vue 3:
- *  - No declared-vs-fallthrough split: `useAttrs()` here === the full props
- *    object (including any that Vue would have consumed as declared props).
- *    Read the specific keys you need; don't assume the result excludes
- *    declared props.
+ *  - A component that declares no props gets everything here AND in its props:
+ *    nobody can tell them apart.
  *  - Returns an empty object when called outside a component.
  *
  * @example
@@ -2178,16 +1598,11 @@ export function useSlots(): Record<string, (() => VNodeChild) | undefined> {
  *
  * function Passthrough() {
  *   const attrs = useAttrs()
- *   return <input {...attrs} />
+ *   return () => <input {...attrs} />
  * }
  */
 export function useAttrs(): Record<string, unknown> {
-  const ctx = getCurrentCtx()
-  if (!ctx) return {}
-  // Vue's `attrs` = fallthrough props (declared props excluded). The split is
-  // known when the component used `defineComponent({ props })`; otherwise the
-  // full props object is returned (honest — the split is unknowable).
-  return splitVueAttrs(ctx._props ?? {}, ctx._declaredProps)
+  return currentInstance()?.attrs ?? {}
 }
 
 // ─── watchPostEffect / watchSyncEffect ───────────────────────────────────────
@@ -2218,9 +1633,7 @@ export function watchSyncEffect(
  * Creates a customized ref with explicit control over dependency tracking
  * and update triggering.
  *
- * Inside a component: hook-indexed. `trigger` tells the watchers and what reads
- * the ref in a function, like `{() => search.value}`. It does not render the
- * component again: a debounced field would be replaced while the user types.
+ * `trigger` tells what reads the ref: the watchers and the render functions.
  */
 export function customRef<T>(
   factory: (
@@ -2272,11 +1685,7 @@ export type { VNodeChild as VNode } from '@pyreon/core'
 export type EmitsOptions = Record<string, (...args: unknown[]) => void>
 
 /** Vue-compatible setup context. */
-export type SetupContext = {
-  emit: (event: string, ...args: unknown[]) => void
-  slots: Record<string, (() => VNodeChild) | undefined>
-  attrs: Record<string, unknown>
-}
+export type SetupContext = Pick<ComponentInternalInstance, 'attrs' | 'emit' | 'slots'>
 
 /** Vue-compatible plugin interface. */
 export type Plugin = { install: (app: App) => void }
