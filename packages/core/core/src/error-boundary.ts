@@ -174,18 +174,18 @@ const showError: NonNullable<typeof _b.x> = (err, part, read) => {
     asked.add(handler)
     if (handler(err, taken > 0)) taken++
   }
-  const ask = (at: PagePart): void => {
+  const ask = (at: PagePart | LazyTarget): void => {
     if (asked.has(at)) return
     asked.add(at)
     if ('_dirty' in at) {
-      const readers = _readers(at as unknown as LazyTarget)
+      const readers = _readers(at as LazyTarget)
       let left = readers
       let before = taken
       for (const by of readers) {
         // A boundary that shows its fallback has ended all that was in it.
         if (taken !== before) {
           before = taken
-          left = _readers(at as unknown as LazyTarget)
+          left = _readers(at as LazyTarget)
         }
         if (left === readers || left.includes(by)) ask((by as LazyNotify)._c ?? (by as LazyNotify)._e ?? by)
       }
