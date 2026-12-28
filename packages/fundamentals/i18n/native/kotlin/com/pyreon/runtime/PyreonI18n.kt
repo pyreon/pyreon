@@ -60,17 +60,25 @@ class PyreonI18n(
 
     /**
      * Two-arg `t(key, values)` — interpolation + plurals, mirroring the web
-     * contract: `{{name}}` placeholders (a number reads as on the web: `5`, not
-     * `5.0`), and when `values["count"]` is present
+     * contract: `{{name}}` placeholders, all in one pass, so a value that
+     * contains `{{other}}` stays as it is (a number reads as on the web: `5`, not
+     * `5.0`, and a null as `null`). A placeholder without a value stays, and so
+     * does one whose value is `undefined` on the web: [undefined] names the
+     * values whose null means that. When `values["count"]` is present
      * the candidates `key_zero` (count == 0 only), `key_<CLDR category>`, then
      * — the bare key being the singular form — `key` before `key_other` when
      * the category is `one`, and `key_other` before `key` otherwise.
      */
-    fun t(key: String, values: Map<String, Any?>): String {
+    fun t(key: String, values: Map<String, Any?>, undefined: Set<String> = emptySet()): String {
         var candidates = listOf(key)
         if (values.containsKey("count")) {
             val raw = values["count"]
-            val count = (raw as? Number)?.toDouble() ?: raw?.toString()?.toDoubleOrNull() ?: Double.NaN
+            // As `Number(count)`: 0 for `null`, NaN for `undefined`.
+            val count = when (raw) {
+                null -> if ("count" in undefined) Double.NaN else 0.0
+                is Number -> raw.toDouble()
+                else -> raw.toString().toDoubleOrNull() ?: Double.NaN
+            }
             val suffixes = LinkedHashSet<String>()
             if (count == 0.0) suffixes.add("zero")
             val category = PyreonPluralRules.select(_locale.value, count)
@@ -82,20 +90,23 @@ class PyreonI18n(
                 else -> listOf("${key}_other", key)
             }
         }
-        var out = lookup(candidates) ?: key
-        for ((name, value) in values) {
-            out = out.replace("{{${name}}}", text(value))
+        return PLACEHOLDER.replace(lookup(candidates) ?: key) { match ->
+            val name = match.groupValues[1]
+            val value = values[name]
+            if (value == null && (name !in values || name in undefined)) match.value else text(value)
         }
-        return out
     }
 
     private fun text(value: Any?): String = when (value) {
-        null -> ""
+        null -> "null"
         is Double -> pyreonNumberString(value)
         else -> value.toString()
     }
 
     companion object {
+        /** `{{name}}`, also `{{ name }}`: the spaces JavaScript's `trim` takes away. The Swift port has the same pattern. */
+        private val PLACEHOLDER = Regex("""\{\{[\t\n\u000B\f\r \u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF]*([A-Za-z0-9_]+)[\t\n\u000B\f\r \u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF]*\}\}""")
+
         internal fun stepDown(tag: String): List<String> {
             val out = mutableListOf(tag)
             var cur = tag

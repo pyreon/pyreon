@@ -73,8 +73,6 @@ const KNOWN_NARROW: Record<'swift' | 'kotlin', ReadonlySet<string>> = {
     'PyreonGeolocation.locationManagerDidChangeAuthorization',
     'PyreonGeolocation.update',
     'PyreonHttp.buildURLRequest',
-    'PyreonI18n.fallbackLocale',
-    'PyreonI18n.messages',
     'PyreonNetworkStatus.isMonitoring',
     'PyreonNetworkStatus.update',
     'PyreonPushNotifications.authorize',
