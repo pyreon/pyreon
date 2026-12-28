@@ -9,7 +9,7 @@
  * not the global object.
  */
 
-import { inPlaceOf } from './binding-resolve'
+import { inPlaceOf } from './parsed-binding'
 
 type AnyNode = Record<string, unknown> & { type?: string }
 
