@@ -148,7 +148,7 @@ export function pageFilesPlugin(client: BuiltClient, files: ReadonlyMap<string, 
             }),
           )
           const assets = assetsOf(this, bundle, client.root, stylesheets, shown)
-          const added = [...stylesheets, ...assets].filter((file) => !client.files?.has(publicName(file)))
+          const added = [...new Set([...stylesheets, ...assets])].filter((file) => !client.files?.has(publicName(file)))
           for (const file of added) pageFiles.add(publicName(file))
           await Promise.all(added.map((file) => writeAsset(client.outDir, bundle[file])))
         }
@@ -210,31 +210,46 @@ const chunksOf = (bundle: Rolldown.OutputBundle, module: string): string[] =>
     .filter((output) => output.type === 'chunk' && !output.isEntry && output.moduleIds.includes(module))
     .map((chunk) => chunk.fileName)
 
-/** The names of the files in the addresses of a stylesheet. */
-const FILE_NAME = /[^\s"'()/\\?#,]+\.\w+/g
-
 /** How the code of a module names a file until the bundle has its address. */
 const FILE_REFERENCE = /(?:__VITE_ASSET__|import\.meta\.ROLL(?:UP|DOWN)_FILE_URL_)([\w$]{22})/g
 
 /** The file of a module id: without the query of `?url`, `?optimize`. */
 const fileOf = (id: string): string => toPosixPath(id).replace(/[?#].*$/, '')
 
-/** The images, fonts and other files that a page may name in its HTML, or its stylesheets in a `url()`. */
-function assetsOf(ctx: Rolldown.PluginContext, bundle: Rolldown.OutputBundle, root: string, stylesheets: ReadonlySet<string>, shown: ReadonlySet<string>): string[] {
+/** Says of a file whether one of the texts has its address. */
+function namedIn(texts: readonly string[]): (file: string) => boolean {
+  // A minifier escapes a bracket and an apostrophe: `photo\(1\).jpg`.
+  const plain = texts.map((text) => text.replaceAll('\\', ''))
+
+  return (file) => plain.some((text) => text.includes(encodeURI(basename(file))))
+}
+
+/** A stylesheet that a module imports for its address. */
+const BY_ADDRESS = /[?&]url(?:&|$)/
+
+/**
+ * The files that a page may name in its HTML (images, fonts, a stylesheet with `?url`), or its stylesheets in a
+ * `url()`. `linked` are the stylesheets that the pages link: a chunk has those, and a page only names what it
+ * imports for the address.
+ */
+function assetsOf(ctx: Rolldown.PluginContext, bundle: Rolldown.OutputBundle, root: string, linked: Iterable<string>, shown: ReadonlySet<string>): string[] {
   const ids = [...ctx.getModuleIds()]
   const files = new Set(ids.map(fileOf))
   const shownFiles = new Set([...shown].map(fileOf))
-  const inStyles = new Set([...stylesheets].flatMap((file) => String((bundle[file] as Rolldown.OutputAsset).source).match(FILE_NAME) ?? []))
+  const shownSheets = new Set([...shown].filter((id) => BY_ADDRESS.test(id)).map(fileOf))
   const emitted = emittedFiles(ctx, bundle, ids, shown)
+  const inPages = (asset: Rolldown.OutputAsset): boolean => {
+    const sources = asset.originalFileNames.map((file) => realFile(resolve(root, file))).filter((file) => files.has(file))
+    const isShown = (file: string): boolean => (STYLESHEET.test(asset.fileName) ? shownSheets : shownFiles).has(file)
 
-  return Object.values(bundle).flatMap((output) => {
-    if (output.type !== 'asset' || STYLESHEET.test(output.fileName)) return []
-    if (inStyles.has(basename(encodeURI(output.fileName)))) return [output.fileName]
-    const sources = output.originalFileNames.map((file) => realFile(resolve(root, file))).filter((file) => files.has(file))
-    const isShown = sources.length > 0 ? sources.some((file) => shownFiles.has(file)) : emitted(output.fileName)
+    return sources.length > 0 ? sources.some(isShown) : emitted(asset.fileName)
+  }
+  const assets = Object.values(bundle).filter((output) => output.type === 'asset')
+  const named = assets.filter(inPages).map((asset) => asset.fileName)
+  const sheets = new Set([...linked, ...named.filter((file) => STYLESHEET.test(file))])
+  const inStyles = namedIn(assets.filter((asset) => sheets.has(asset.fileName)).map((sheet) => String(sheet.source)))
 
-    return isShown ? [output.fileName] : []
-  })
+  return assets.map((asset) => asset.fileName).filter((file) => named.includes(file) || inStyles(file))
 }
 
 /**
@@ -256,10 +271,9 @@ function emittedFiles(
   }
   const ofPages = inModules(ids.filter((id) => shown.has(id)))
   const ofServer = inModules(ids.filter((id) => !shown.has(id)))
-  const written = Object.values(bundle).flatMap((output) => (output.type === 'chunk' && output.moduleIds.some((id) => shown.has(id)) ? output.code : []))
-  const isWritten = (file: string): boolean => !SOURCE_MAP.test(file) && written.some((text) => text.includes(encodeURI(basename(file))))
+  const isWritten = namedIn(Object.values(bundle).flatMap((output) => (output.type === 'chunk' && output.moduleIds.some((id) => shown.has(id)) ? output.code : [])))
 
-  return (file) => ofPages(file) || (isWritten(file) && !ofServer(file))
+  return (file) => ofPages(file) || (!SOURCE_MAP.test(file) && isWritten(file) && !ofServer(file))
 }
 
 /** Undefined for a reference that this build does not know: text that only looks like one. */

@@ -3,7 +3,7 @@
  * islands that it shows, and no other page's: in the static files and in the answers of the built server.
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -120,11 +120,12 @@ describe.each<[name: string, zero: ZeroConfig]>([
 
 describe('assets of a page are those its component uses', { timeout: TIMEOUT_MS }, () => {
   const ROOT = join(import.meta.dirname, 'fixture-page-files')
-  const SHOWN = ['component', 'helper', 'meta', 'error', 'loader', 'post']
-  /** Whose files are in the output: the export that uses them. */
+  /** At the end the stylesheet of a page that loads its text with `lazy()`, and one that a page links itself (`?url`), with its picture. */
+  const SHOWN = ['component', 'helper', 'meta', 'error', 'loader', 'post', 'post.css', 'sheet.css', 'background']
+  /** Whose files are in the output: the export that uses them, or the stylesheet that they are. */
   const of = (dist: string): string[] =>
     readdirSync(join(dist, 'assets')).flatMap((file) => {
-      if (file.endsWith('.css')) return readFileSync(join(dist, 'assets', file), 'utf8').includes('--from-mail') ? 'mail' : []
+      if (file.endsWith('.css')) return [...readFileSync(join(dist, 'assets', file), 'utf8').matchAll(/--from-(\w+)/g)].map(([, name]) => `${name}.css`)
 
       return /^of-(\w+)-/.exec(file)?.[1] ?? []
     })
@@ -137,12 +138,29 @@ describe('assets of a page are those its component uses', { timeout: TIMEOUT_MS 
   ])('%s, every page islands-only', async (_name, zero) => {
     const { dist, page } = await buildApp(zero, {}, ROOT)
     expect(of(dist).sort()).toEqual([...SHOWN].sort())
-    expect(hrefs(await page('/report/1'))).toEqual([])
+    const [sheet, ...others] = hrefs(await page('/report/1'))
+    expect([sheet, others]).toEqual([expect.stringMatching(/^\/assets\/sheet-/), []])
+    const [, background] = /url\(["']?([^"')]+)/.exec(readFileSync(join(dist, sheet!), 'utf8'))!
+    expect(readFileSync(join(dist, 'assets', background!.replace(/^.*\//, '')), 'utf8')).toContain('background')
     // The page loads its text with `lazy()` from a template import.
     expect(stylesOf(dist, await page('/post/first'))).toEqual(['post'])
     const pictures = [...`${await page('/report/1')}${await page('/post/first')}`.matchAll(/<img src="([^"]*)"/g)].map((m) => m[1]!)
     expect(pictures.map((src) => /of-(\w+)-/.exec(src)?.[1])).toEqual(['loader', 'component', 'helper', 'post'])
     for (const src of pictures) expect(readFileSync(join(dist, src), 'utf8')).toContain('<svg')
+  })
+
+  it('and those of its stylesheets, whatever is in their names', async () => {
+    const files = mkdtempSync(join(scratch, 'files-'))
+    const pictures = ['photo (1)', "it's", 'žluť, 100']
+    for (const name of pictures) writeFileSync(join(files, `${name}.svg`), `<svg xmlns="http://www.w3.org/2000/svg"><title>${name}</title></svg>`)
+    writeFileSync(join(files, 'names.css'), pictures.map((name, i) => `.picture-${i} { background: url("./${name}.svg") }`).join('\n'))
+    const adds: UserConfig = {
+      plugins: [{ name: 'adds', enforce: 'pre', transform: (code, id) => (id.endsWith('/report/[id].tsx') ? `import ${JSON.stringify(join(files, 'names.css'))}\n${code}` : null) }],
+      build: { cssMinify: 'lightningcss' },
+    }
+    const { dist } = await buildApp({ mode: 'ssg', ...ISLANDS_ONLY }, adds, ROOT)
+    const titles = readdirSync(join(dist, 'assets')).flatMap((file) => (file.endsWith('.svg') && !file.startsWith('of-') ? readFileSync(join(dist, 'assets', file), 'utf8') : []))
+    expect(titles.map((text) => /<title>(.*)<\/title>/.exec(text)![1]).sort()).toEqual([...pictures].sort())
   })
 
   it('and those that a plugin gives the page when its file is written', async () => {
@@ -178,7 +196,7 @@ describe('assets of a page are those its component uses', { timeout: TIMEOUT_MS 
     ['server', { mode: 'ssr' }],
   ])('%s', async (_name, zero) => {
     const { dist } = await buildApp(zero, {}, ROOT)
-    expect(of(dist).sort()).toEqual([...SHOWN, 'glob', 'guard', 'mail'].sort())
+    expect(of(dist).sort()).toEqual([...SHOWN, 'glob', 'guard', 'mail.css'].sort())
   })
 })
 
