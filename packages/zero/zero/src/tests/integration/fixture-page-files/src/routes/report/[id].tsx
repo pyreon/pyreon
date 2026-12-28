@@ -11,6 +11,7 @@ import ofMeta from '../../files/of-meta.svg'
 import ofMiddleware from '../../files/of-middleware.svg'
 import ofOg from '../../files/of-og.svg'
 import { Mail } from '../../files/mail'
+import sheet from '../../files/sheet.css?url'
 
 const helper = () => ofHelper
 
@@ -46,7 +47,8 @@ export default function Report() {
   const data = useLoaderData<{ hero: string }>()
 
   return (
-    <main>
+    <main class="sheet">
+      <link rel="stylesheet" href={sheet} />
       <img src={data().hero} width="8" height="8" alt="" />
       <img src={ofComponent} width="8" height="8" alt="" />
       <img src={helper()} width="8" height="8" alt="" />

@@ -32,6 +32,7 @@ export class ShownModules {
    * or a plugin brought, and the types are gone.
    */
   async read(code: string, id: string, resolve: Resolve): Promise<void> {
+    this.unused.delete(id)
     const isRoute = this.routeFiles.has(id)
     if (!isRoute && !code.includes(SERVER_FN)) return
     const { rest, names } = withoutActionHandlers(code)
