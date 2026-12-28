@@ -11,6 +11,7 @@ import type { VNodeChild } from '@pyreon/core'
 import { Fragment, h } from '@pyreon/core'
 import { _appComponent, _isVNode } from '@pyreon/core/internal'
 import { isEmpty, omit, render } from '@pyreon/ui-core'
+import { renderChild as renderWith } from '@pyreon/ui-core/internal'
 import { hasGetterProps } from '../../utils'
 import type {
   ChildrenProps,
@@ -192,10 +193,10 @@ const Component = (props: LooseProps) => {
         // FROZEN. Iterator rows bake plain props (no per-row signals), so
         // whole-list replacement is the only correct reactive semantic. The
         // static path never used the keys (`mountChildren` is positional).
-        return <Wrapper {...finalWrapProps}>{render(child, finalItemProps)}</Wrapper>
+        return <Wrapper {...finalWrapProps}>{renderWith(child, finalItemProps)}</Wrapper>
       }
 
-      return render(child, {
+      return renderWith(child, {
         key: i,
         ...finalItemProps,
       })

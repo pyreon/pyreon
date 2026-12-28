@@ -1,7 +1,8 @@
 /**
  * `@pyreon/ui-core/internal` — NOT public API.
  *
- * The theme-engine registration seam that breaks the ui-core ↔ unistyle
+ * `renderChild`: how the components of `@pyreon/elements` hand props to their
+ * children. And the theme-engine registration seam that breaks the ui-core ↔ unistyle
  * dependency cycle: `@pyreon/unistyle` registers its engine with
  * `setThemeEngine` at module load, and `<PyreonUI>` and `@pyreon/rocketstyle`
  * read it with `getThemeEngine`. Nothing here carries a semver promise: it
@@ -10,5 +11,6 @@
  * docs/src/content/docs/stability-and-direction.md). Application code must not
  * import from this subpath.
  */
+export { renderChild } from './render'
 export type { ThemeEngine } from './theme-engine'
 export { breakpointsOf, getThemeEngine, setThemeEngine } from './theme-engine'

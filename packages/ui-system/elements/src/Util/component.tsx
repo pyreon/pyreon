@@ -1,11 +1,11 @@
 /**
  * Utility wrapper that injects className and/or style props into its
- * children without adding any DOM nodes of its own. Uses the core `render`
- * helper to clone children with the merged props.
+ * children without adding any DOM nodes of its own. What a child sets itself
+ * stays: the classes are joined, the styles merged.
  */
 
 import { type ClassValue, cx, type VNode, type VNodeChild } from '@pyreon/core'
-import { render } from '@pyreon/ui-core'
+import { renderChild } from '@pyreon/ui-core/internal'
 import { PKG_NAME } from '../constants'
 import type { PyreonComponent } from '../types'
 import { hasGetterProps } from '../utils'
@@ -43,7 +43,7 @@ const Component: PyreonComponent<Props> = ((props: Props) => {
     if (style) finalProps.style = style
     if (mergedClasses) finalProps.className = mergedClasses
 
-    return render(children, finalProps) as VNode | null
+    return renderChild(children, finalProps) as VNode | null
   }
 
   return hasGetterProps(props, UTIL_KEYS) ? () => renderBody() : renderBody()

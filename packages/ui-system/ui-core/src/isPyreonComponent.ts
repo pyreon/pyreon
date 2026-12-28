@@ -65,7 +65,22 @@
  */
 export function isPyreonComponent(value: unknown): boolean {
   if (typeof value !== 'function') return false
-  // ── Tier 1 — framework markers ──────────────────────────────────────
+  if (hasMarker(value)) return true
+  // .name: inferred function name (`const Header = () => …` → "Header";
+  // `function Header()` → "Header"; anonymous arrow → ""). PascalCase
+  // first letter matches JSX's own component-vs-host discriminator.
+  const { name } = value
+  if (typeof name === 'string' && name.length > 0) {
+    const first = name.charCodeAt(0)
+    // Uppercase A-Z range (65-90). Avoids unicode-letter false-positives
+    // and skips `name === "default"` from `export default () => …`.
+    if (first >= 65 && first <= 90) return true
+  }
+  return false
+}
+
+/** The checks that a minifier does not change: a framework marker, or a `displayName`. */
+export function hasMarker(value: object): boolean {
   // `Object.hasOwn` (not `in`) so a marker on a parent prototype doesn't
   // count — the marker is always an own-property in the factories.
   if (
@@ -75,21 +90,8 @@ export function isPyreonComponent(value: unknown): boolean {
   ) {
     return true
   }
-  // ── Tier 2 — naming convention ──────────────────────────────────────
-  const fn = value as { displayName?: unknown; name?: unknown }
   // displayName: explicit author intent. Any non-empty string counts.
-  if (typeof fn.displayName === 'string' && fn.displayName.length > 0) {
-    return true
-  }
-  // .name: inferred function name (`const Header = () => …` → "Header";
-  // `function Header()` → "Header"; anonymous arrow → ""). PascalCase
-  // first letter matches JSX's own component-vs-host discriminator.
-  const name = fn.name
-  if (typeof name === 'string' && name.length > 0) {
-    const first = name.charCodeAt(0)
-    // Uppercase A-Z range (65-90). Avoids unicode-letter false-positives
-    // and skips `name === "default"` from `export default () => …`.
-    if (first >= 65 && first <= 90) return true
-  }
-  return false
+  const { displayName } = value as { displayName?: unknown }
+
+  return typeof displayName === 'string' && displayName.length > 0
 }
