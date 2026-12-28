@@ -92,18 +92,34 @@ const SHARED_MISSING: { readonly [K in Drawn]?: readonly (Shared | 'data-testid'
   TransitionGroup: ['accessibilityHidden', 'accessibilityLabel', 'accessibilityRole', 'data-testid', 'rotate', 'scale', 'style', 'translateX', 'translateY'],
 }
 
+/** They do not read the layout attributes at all. A canvas shape and a tab have nothing around them. */
+const WITHOUT_LAYOUT: ReadonlySet<string> = new Set([...WITHOUT_SHARED, 'Link', 'TransitionGroup'])
+
+/**
+ * Whether iOS and Android read an attribute that the types do not have. It arrives, so there is nothing to say about it: the
+ * layout ones work on nearly every primitive, `onClick` on a button without `onPress` is its `onPress`, and `direction` turns
+ * an `Inline`.
+ */
+function arrivesUntyped(primitive: Drawn, name: string, el: JsxElementIR): boolean {
+  if (name in LAYOUT) return !WITHOUT_LAYOUT.has(primitive)
+  if (name === 'onClick') return primitive === 'Button' && !el.attrs.some((attr) => attr.kind === 'event' && attr.name === 'press')
+
+  return primitive === 'Inline' && name === 'direction'
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // what to write instead
 // ---------------------------------------------------------------------------------------------------------------------
 
 /** What the web, or another library, calls an attribute that is here under another name. */
-const CALLED_HERE: Readonly<Record<string, string>> = { checked: 'value', href: 'to', onChange: 'onChangeText', onClick: 'onPress', onInput: 'onChangeText' }
+const CALLED_HERE: Readonly<Record<string, string>> = { checked: 'value', direction: 'axis', href: 'to', onChange: 'onChangeText', onClick: 'onPress', onInput: 'onChangeText' }
 
 const ADVICE: Readonly<Record<string, string>> = {
   'aria-labelledby': 'Write the text into `aria-label`.',
   className: 'The web reads `class`.',
   hidden: 'Put the element into `<Show when={…}>`.',
   onClick: 'Put the element into `<Press onPress={…}>`.',
+  onPress: 'Put the element into `<Press onPress={…}>`.',
   title: 'For a name that a screen reader reads, write `aria-label`.',
 }
 
@@ -170,9 +186,10 @@ function nativeSpelling(attr: Attribute, role: AccessibilityRole | undefined): A
   return { ...attr, name }
 }
 
-type Lowered = { readonly attr: Attribute } | { readonly problem: string }
+/** What the emitters get, and what the build says. An attribute with a message only is left out. */
+type Lowered = { readonly attr?: Attribute; readonly problem?: string }
 
-function lowerAttribute(attr: Attribute, primitive: Drawn, ctx: JsxRewriteContext): Lowered {
+function lowerAttribute(attr: Attribute, primitive: Drawn, el: JsxElementIR, ctx: JsxRewriteContext): Lowered {
   const readings: Readonly<Record<string, Reading>> = { ...(WITHOUT_SHARED.has(primitive) ? {} : SHARED), ...ATTRIBUTES[primitive] }
   const known = Object.keys(readings)
   const name = writtenName(attr, known)
@@ -191,6 +208,9 @@ function lowerAttribute(attr: Attribute, primitive: Drawn, ctx: JsxRewriteContex
     return { problem: `\`${name}\` does not follow a signal on iOS and Android yet: they take a value that is written out, and leave this one out. To change it while the app runs, choose between two elements with \`<Show>\`.` }
   }
   if (readings[nativeName] !== undefined || name.startsWith('data-') || name === 'id' || name === 'class' || name === 'key' || name === 'children') return { attr: native }
+  if (arrivesUntyped(primitive, name, el)) {
+    return primitive === 'Modal' ? { attr, problem: `Android does not have \`${name}\` here, so it leaves it out. Write it on a \`<Stack>\` inside.` } : { attr }
+  }
   // A hook of a package can hand out a `ref`, and the plugin of that package lowers it.
   if (name === 'ref' && attr.kind === 'attr' && attr.value.kind !== 'arrow') return { attr }
   const advice = instead(name, WITHOUT_SHARED.has(primitive) ? known : [...known, ...Object.keys(WEB_NAMES)])
@@ -218,11 +238,9 @@ export const lowerAttributes: JsxElementRewrite = (el, ctx) => {
       attrs.push(attr)
       continue
     }
-    const lowered = lowerAttribute(attr, primitive, ctx)
-    if ('problem' in lowered) {
-      ctx.report(`<${bindingOf(el)?.written ?? el.tag}>: ${lowered.problem}`)
-      continue
-    }
+    const lowered = lowerAttribute(attr, primitive, el, ctx)
+    if (lowered.problem !== undefined) ctx.report(`<${bindingOf(el)?.written ?? el.tag}>: ${lowered.problem}`)
+    if (lowered.attr === undefined) continue
     if (lowered.attr !== attr) respelled.add(lowered.attr.name)
     attrs.push(lowered.attr)
   }

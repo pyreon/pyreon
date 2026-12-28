@@ -20,6 +20,7 @@ export function ProbeApp() {
   const trail = signal('M0 0 L10 10')
   const tab = signal('home')
   const picked = signal('')
+
   return (
     <Stack margin={4} marginX={2} marginY={1} padding={2} background="primary" radius="md">
       <Inline margin={2} gap={2}>
@@ -27,7 +28,7 @@ export function ProbeApp() {
         <WebView html="<p>row</p>" grow data-testid="probe-web-row" />
       </Inline>
       <WebView src="probe.html" data-testid="probe-web" />
-      <WebView src="probe.html" grow data-testid="probe-web-grow" />
+      <WebView src="probe.html" grow padding={1} data-testid="probe-web-grow" />
       <Layer margin={1}>
         <WebView html="<p>layer</p>" grow />
         <Image src="https://x.test/a.png" alt="remote cover" fit="cover" />

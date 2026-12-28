@@ -162,6 +162,31 @@ describe('every attribute of every primitive', () => {
   }
 })
 
+describe('an attribute that the types do not have and iOS and Android read', () => {
+  const layout = PRIMITIVES.filter((p) => SAMPLES[p].inside === undefined && p !== 'Link' && p !== 'TransitionGroup')
+
+  it.each(layout)('<%s> keeps the layout attributes', (primitive) => {
+    const untyped = Object.entries(LAYOUT).filter(([name]) => !(name in ATTRIBUTES[primitive]))
+    for (const [name, value] of untyped) {
+      const attribute = element(primitive, [`${name}=${value}`])
+      const [before, now] = [emitted(element(primitive, [])), emitted(attribute)]
+      expect(now[0], `${name} on iOS`).not.toBe(before[0])
+      if (primitive === 'Modal') expect(messages(attribute)).toEqual([`<Modal>: Android does not have \`${name}\` here, so it leaves it out. Write it on a \`<Stack>\` inside.`])
+      else {
+        expect(now[1], `${name} on Android`).not.toBe(before[1])
+        expect(messages(attribute)).toEqual([])
+      }
+    }
+  })
+
+  it('onClick is onPress on a button, and direction turns an Inline', () => {
+    expect(emitted(`<Button onClick=${RUN}>a</Button>`)).toEqual(emitted(`<Button onPress=${RUN}>a</Button>`))
+    expect(messages(`<Button onClick=${RUN}>a</Button>`)).toEqual([])
+    expect(emitted(`<Inline direction="column">${TEXT}</Inline>`)).not.toEqual(emitted(`<Inline>${TEXT}</Inline>`))
+    expect(messages(`<Inline direction="column">${TEXT}</Inline>`)).toEqual([])
+  })
+})
+
 describe('the spellings of the web', () => {
   const same = (web: string, native: string, more = ''): void => {
     expect(messages(`<Text ${web}>a</Text>`, more)).toEqual([])
@@ -207,6 +232,8 @@ describe('a warning says where, what and what to write instead', () => {
     ['<Text aria-lable="x">a</Text>', '<Text>: `aria-lable` has no form on iOS and Android, so they leave it out. Did you mean `aria-label`?'],
     ['<Button onPress={() => {}} onClick={() => {}}>a</Button>', '<Button>: there is no attribute `onClick`, so iOS and Android leave it out. Write `onPress`.'],
     ['<Text onClick={() => {}}>a</Text>', '<Text>: there is no attribute `onClick`, so iOS and Android leave it out. Put the element into `<Press onPress={…}>`.'],
+    ['<Stack onPress={() => {}}><Text>a</Text></Stack>', '<Stack>: there is no attribute `onPress`, so iOS and Android leave it out. Put the element into `<Press onPress={…}>`.'],
+    ['<Scroll direction="vertical"><Text>a</Text></Scroll>', '<Scroll>: there is no attribute `direction`, so iOS and Android leave it out. Write `axis`.'],
     ['<Text onMouseEnter={() => {}}>a</Text>', '<Text>: there is no attribute `onMouseEnter`, so iOS and Android leave it out.'],
     ['<Text title="x">a</Text>', '<Text>: there is no attribute `title`, so iOS and Android leave it out. For a name that a screen reader reads, write `aria-label`.'],
     ['<Text hidden>a</Text>', '<Text>: there is no attribute `hidden`, so iOS and Android leave it out. Put the element into `<Show when={…}>`.'],
