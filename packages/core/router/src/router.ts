@@ -179,10 +179,10 @@ function leaveAnswer(value: unknown, fn: { name: string }, kind: string, from: R
   return undefined
 }
 
-/** Development: `wrapper` appears under the name of the guard it wraps, or of the hook that wrapped it. */
 /** What `onBeforeRouteLeave` registers. `before`: these records are left anyway, and it has been asked about them. */
 type LeaveGuard = ((to: ResolvedRoute, from: ResolvedRoute, before?: RouteRecord[]) => ReturnType<NavigationGuard>) & { _isLeave?: true }
 
+/** Development: `wrapper` appears under the name of the guard it wraps, or of the hook that wrapped it. */
 function nameAfter(wrapper: NavigationGuard, guard: NavigationGuard, hook: string): void {
   Object.defineProperty(wrapper, 'name', { value: guard.name || hook })
 }
