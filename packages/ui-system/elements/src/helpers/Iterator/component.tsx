@@ -173,6 +173,9 @@ const Component = (props: LooseProps) => {
       return index
     }
 
+    const give = (child: VNodeChild, props: Record<string, unknown> | undefined) =>
+      renderWith(child, { component: props, element: props, each: true })
+
     const renderChild = (child: VNodeChild, total = 1, i = 0) => {
       if (!itemProps && !Wrapper) return child
 
@@ -193,10 +196,10 @@ const Component = (props: LooseProps) => {
         // FROZEN. Iterator rows bake plain props (no per-row signals), so
         // whole-list replacement is the only correct reactive semantic. The
         // static path never used the keys (`mountChildren` is positional).
-        return <Wrapper {...finalWrapProps}>{renderWith(child, finalItemProps)}</Wrapper>
+        return <Wrapper {...finalWrapProps}>{give(child, finalItemProps)}</Wrapper>
       }
 
-      return renderWith(child, {
+      return give(child, {
         key: i,
         ...finalItemProps,
       })

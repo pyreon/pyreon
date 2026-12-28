@@ -197,9 +197,8 @@ const Component: PyreonComponent<Props> = (props) => {
       'aria-modal': readType() === 'modal' ? 'true' : undefined,
     }
 
-    return renderChild(
-      own.children,
-      {
+    return renderChild(own.children, {
+      component: {
         [contentRefName]: contentIsHere,
         ...attributes,
         // `active` / `align` / `alignX` / `alignY` are `_rp()`-branded
@@ -230,8 +229,8 @@ const Component: PyreonComponent<Props> = (props) => {
         alignY: _reactiveProp(() => alignY()),
         ...(passHandlers() ? { showContent, hideContent } : {}),
       },
-      { ref: contentIsHere, ...attributes },
-    )
+      element: { ref: contentIsHere, ...attributes },
+    })
   }
 
   return (
@@ -255,7 +254,7 @@ const Component: PyreonComponent<Props> = (props) => {
         // a component or a function.
         typeof own.trigger === 'function'
           ? render(own.trigger as Content, triggerProps)
-          : renderChild(own.trigger, triggerProps, { ref: triggerRef, ...triggerAttributes })
+          : renderChild(own.trigger, { component: triggerProps, element: { ref: triggerRef, ...triggerAttributes } })
       }
 
       {() =>

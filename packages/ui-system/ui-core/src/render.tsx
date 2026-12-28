@@ -44,28 +44,43 @@ const render: Render = (content, attachProps) => show(content, attachProps, with
 /** `render` without props. Apart, so that an app whose slots get no props does not carry `withProps`. */
 export const renderSlot = (content: unknown): VNodeChild => show(content, undefined, (one) => one as VNodeChild)
 
+/** A function that asks for no props and does not say that it is a component, as the compiler makes one of `{open() ? … : …}`. */
+const isBare = (value: unknown): value is (props?: Attached) => unknown =>
+  typeof value === 'function' && value.length === 0 && !hasMarker(value)
+
+/** What a parent gives to its children. */
+export interface Given {
+  /** For a component or a function. */
+  component: Attached | undefined
+  /** For an element. */
+  element: Attached | undefined
+  /** Each child of a list gets them. Without it a list stays as it is, because a ref is for one element. */
+  each?: boolean
+}
+
 /**
  * `render` for content that came as `children`. There `{open() ? <A /> : <B />}` arrives as a function without
- * parameters, which the compiler made, so the element that it returns gets the props. In a list, each one gets them.
- *
- * `single`: the props are for one element, such as a ref, so a list stays as it is. An element that is not a
- * component gets `single` in place of `props`.
+ * parameters, which the compiler made, so the element that it returns gets the props.
  */
-export const renderChild = (content: unknown, props: Attached, single?: Attached): VNodeChild => {
-  const each = (list: readonly VNodeChild[]) => list.map((one) => renderChild(one, props))
-  if (Array.isArray(content)) return single ? content : (each(content) as VNodeChild)
-  if (typeof content === 'function') {
-    if (content.length > 0 || hasMarker(content)) return show(content, props, withProps)
-    // Another function in there is an accessor, and stays one.
+export const renderChild = (content: unknown, given: Given): VNodeChild => {
+  const each = (list: readonly VNodeChild[]) => list.map((one) => renderChild(one, given))
+  if (Array.isArray(content)) return given.each ? (each(content) as VNodeChild) : content
+  if (isBare(content)) {
+    const props = given.component
+    // It may be a component without a marker, so it is called as one. A bare function that it returns is an accessor.
     const into = (result: unknown): VNodeChild =>
-      typeof result === 'function' ? ((() => into(result())) as VNodeChild) : renderChild(result, props, single)
+      isBare(result) ? ((() => into(result())) as VNodeChild) : renderChild(result, given)
+    const Child = (): VNodeChild => into(content(props))
 
-    return h(() => into(content(props)), null)
+    return h(Child, null)
   }
-  if (!_isVNode(content)) return show(content, single ?? props, withProps)
-  if (content.type === Fragment && !single) return h(Fragment, null, ...each(content.children))
+  if (_isVNode(content)) {
+    if (content.type === Fragment && given.each) return h(Fragment, null, ...each(content.children))
 
-  return withProps(content, typeof content.type === 'function' ? props : (single ?? props))
+    return render(content, typeof content.type === 'function' ? given.component : given.element)
+  }
+
+  return render(content as VNodeChild, typeof content === 'function' ? given.component : given.element)
 }
 
 export default render

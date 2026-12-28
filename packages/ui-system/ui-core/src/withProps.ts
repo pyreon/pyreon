@@ -9,8 +9,8 @@
  * HTML gets them in its first tag.
  */
 import type { ClassValue, NativeItem, VNode, VNodeChild } from '@pyreon/core'
-import { cx, h, makeReactiveProps, mergeProps, normalizeStyleValue, onMount, toKebabCase } from '@pyreon/core'
-import { _createVNode, _isNativeItem, _isVNode } from '@pyreon/core/internal'
+import { cx, h, mergeProps, normalizeStyleValue, onMount, toKebabCase } from '@pyreon/core'
+import { _createVNode, _isNativeItem, _isVNode, REACTIVE_PROP } from '@pyreon/core/internal'
 import { renderEffect } from '@pyreon/reactivity'
 import { _applyProps, _setStyle, delegatedPropName } from '@pyreon/runtime-dom'
 import { _declareRootDecoration } from '@pyreon/runtime-dom/internal'
@@ -25,6 +25,18 @@ const HANDLER = /^on[A-Z]/
 
 /** A class or a style may be a function that returns it. */
 const now = (value: unknown): unknown => (typeof value === 'function' ? value() : value)
+
+/** `props` with a getter for each live value that the compiler wrote. It reads none of them: a read would subscribe the parent. */
+const withGetters = (props: Props): Props => {
+  const result: Props = {}
+  for (const key of Object.keys(props)) {
+    const property = Object.getOwnPropertyDescriptor(props, key)!
+    const live = property.value?.[REACTIVE_PROP] === true
+    Object.defineProperty(result, key, live ? { get: property.value, enumerable: true, configurable: true } : { ...property, configurable: true })
+  }
+
+  return result
+}
 
 const canChange = (props: Props, key: string): boolean => {
   const property = Object.getOwnPropertyDescriptor(props, key)
@@ -55,8 +67,8 @@ const giveTo = (ref: Ref, el: Element | null): void => {
 
 /** `own` with what `added` brings. A value that can change stays a getter. */
 const merge = (ownProps: Props, addedProps: Props): Props => {
-  const own = makeReactiveProps(ownProps)
-  const added = makeReactiveProps(addedProps)
+  const own = withGetters(ownProps)
+  const added = withGetters(addedProps)
   const props = mergeProps<Props>(added, own)
   // It belongs to the VNode, and the content has one of its own.
   if (!('key' in own)) delete props.key
@@ -104,16 +116,16 @@ const kept = new WeakMap<Node, () => void>()
 let watcher: MutationObserver | undefined
 
 /** The declarations of a style, in the words of the browser. A shorthand with a `var()` has no values for its parts. */
-const declarations = (style: unknown): CSSStyleDeclaration & { names: string[] } => {
+const declarations = (style: unknown): [name: string, value: string, priority: string][] => {
   const probe = document.createElement('i')
   _setStyle(probe, style)
   const read = probe.style
-  const names = Array.from(read).filter((name) => read.getPropertyValue(name) !== '')
+  const names = new Set(Array.from(read).filter((name) => read.getPropertyValue(name) !== ''))
   for (const [, name] of read.cssText.matchAll(/([\w-]+):/g)) {
-    if (!names.includes(name!) && read.getPropertyValue(name!).includes('var(')) names.push(name!)
+    if (read.getPropertyValue(name!).includes('var(')) names.add(name!)
   }
 
-  return Object.assign(read, { names })
+  return [...names].map((name) => [name, read.getPropertyValue(name), read.getPropertyPriority(name)])
 }
 
 /**
@@ -132,14 +144,12 @@ const dress = (el: HTMLElement, added: Props): (() => void) => {
     if (wanted.some((name) => !classList.contains(name))) classList.add(...wanted)
     classes = wanted
 
-    const from = declarations(now(added.style))
     const next = new Map<string, string>()
-    for (const name of from.names) {
-      const value = from.getPropertyValue(name)
+    for (const [name, value, priority] of declarations(now(added.style))) {
       const present = style.getPropertyValue(name)
       // Another value is the element's own.
       if (present !== '' && present !== value && present !== styles.get(name)) continue
-      if (present !== value) style.setProperty(name, value, from.getPropertyPriority(name))
+      if (present !== value) style.setProperty(name, value, priority)
       next.set(name, value)
     }
     for (const [name, value] of styles) {
@@ -175,7 +185,7 @@ const after = (el: Element, key: string, added: Props): Handler => {
 const DressedItem = (props: { item: NativeItem; added: Props }): VNodeChild => {
   onMount(() => {
     const el = props.item.el as HTMLElement
-    const added = makeReactiveProps(props.added)
+    const added = withGetters(props.added)
     const attributes: Props = {}
     for (const key in added) {
       if (key === 'class' || key === 'className' || key === 'style') continue
