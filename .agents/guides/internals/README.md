@@ -245,6 +245,7 @@ The rule: hydration keeps server nodes wherever the client renders the same thin
 | static text / element (`hydrateChild`, `hydrateElement`) | adopt | report `text` / `tag`; mount the client's node in front, siblings keep theirs. The refused server node stays at the cursor for the next sibling. A sibling that does not find its own there looks further on (`seek`, `seekElement`) and drops what it passes; never past the range end |
 | `<For>` with no block at its cursor | n/a | behind a child whose end is open, look further on; otherwise mount fresh in front of the cursor |
 | what the walk left over (`hydrateRegion`, `discard`) | n/a | removed and reported once, up to the range end; kept when a component that threw or is still loading stands on it |
+| a function child whose walk throws, with no boundary (`hydrateRegion`), or a `<For>` with a row that throws | n/a | the server's nodes stay until its next run, or its end, and what was bound already ends. The error handler hears of it. Not for a function that is the root itself, whose nodes stay |
 | accessor, marked range, one text node | adopt, bind | report `text`, write in place |
 | accessor, marked range, several nodes | adopt by walking the first value (`adoptReactiveRange`) | reported by the walk |
 | accessor, NO markers (server rendered the content without an accessor, #4448) | adopt by walking the first value (`adoptUnmarkedRange`) | reported by the walk |
