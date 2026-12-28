@@ -171,7 +171,7 @@ const refusals = new WeakSet<object>()
 /** A revalidate brought data again: the error state a refusal left (and only that one) goes. */
 function clearRefusal(router: RouterInstance): void {
   const shown = router._initialError.peek()
-  if (shown === null || !refusals.has(shown.error as object)) return
+  if (!shown || !refusals.has(shown.error as object)) return
   batch(() => {
     router._initialError.set(null)
     router._initialGate.set(false)

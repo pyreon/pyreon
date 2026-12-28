@@ -23,15 +23,32 @@ export function _lifeOf(router: Router | RouterInstance): () => boolean {
  * sent: the guards have decided, the code of the route is there, and a loader
  * whose data did not come along has answered (`hasData`: the data is another
  * address's, so nothing is asked for). A failure ends the wait, too: the
- * router shows it.
+ * router shows it. A refusal does not: the page of the server stays as it is,
+ * with nothing of the app running in it, until a navigation has a page to show.
+ * Unless there is no page to keep: the server refused it as well, or sent none
+ * (a client-only app with something in its container while it starts).
  *
  * `false`: the markup is not the page's any more, because the visitor signed
  * out or went elsewhere, or the app is gone. Mount afresh.
  */
 export async function _beforeHydration(router: RouterInstance, hasData: boolean): Promise<boolean> {
+  const { _currentPath: path, _initialGate: gate, _initialError: failure } = router
   const isAlive = _lifeOf(router)
-  const at = router._currentPath.peek()
+  const at = path.peek()
   await Promise.allSettled([router.preloadComponents(at), hasData || router._loadFirst()])
+  // Refused (`null`: or on the way to another page, or out of this document).
+  const isHeld = (): boolean => isAlive() && gate.peek() && (failure.peek()?.isRefused ?? failure.peek() === null)
+  if (!isHeld()) return isAlive() && path.peek() === at
+  // Something is in the place of the route.
+  // pyreon-lint-disable-next-line pyreon/no-dom-in-setup, pyreon/no-window-in-ssr -- called by a client entry, never during a render
+  if (document.querySelector('[data-pyreon-router-view]:not(:empty)')) {
+    await new Promise<void>((resolve) => {
+      const look = (): void => void (isHeld() || resolve())
+      // The signals are the router's own, so this ends with it.
+      gate.subscribe(look)
+      failure.subscribe(look)
+    })
+  }
 
-  return isAlive() && router._currentPath.peek() === at
+  return false
 }

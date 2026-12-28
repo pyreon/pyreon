@@ -34,6 +34,8 @@ const routerStub = {
   // (`_beforeHydration`).
   preloadComponents: vi.fn(() => Promise.resolve(true)),
   _loadFirst: vi.fn(() => Promise.resolve()),
+  _initialGate: { peek: () => false },
+  _initialError: { peek: () => null },
   // The islands-only navigation guard (#4371) is registered on every start.
   beforeEach: vi.fn(() => () => {}),
 }

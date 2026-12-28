@@ -119,7 +119,7 @@ describe('the guards come first', () => {
     const { router } = create({ loader, beforeEnter: () => user !== undefined })
     const shows = show(router)
     await settle()
-    expect(shows()).toBe('')
+    expect(shows()).toBe('ERROR')
     user = 'ada'
     await resetScope('user', { tabs: false })
     await settle()

@@ -154,7 +154,7 @@ describe('lazyGuardNotFoundPages', () => {
   it.each([
     ['the first load', false],
     ['the first load and its replay', true],
-  ])('a refused first load whose chunk never arrives stays refused (%s): reported once, no error state, no reload', async (_, replay) => {
+  ])('a refused first load whose chunk never arrives stays refused (%s): reported once, the error state of a refused page, no reload', async (_, replay) => {
     const reload = vi.spyOn(window.location, 'reload').mockImplementation(() => {})
     const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => {})
     const replace = vi.spyOn(window.location, 'replace').mockImplementation(() => {})
@@ -175,7 +175,7 @@ describe('lazyGuardNotFoundPages', () => {
         expect(load).toHaveBeenCalledTimes(4)
         expect(onError.mock.calls.map(([error]) => error)).toEqual([failure])
         expect(router.currentRoute().matched).toEqual([])
-        expect(router._initialError.peek()).toBeNull()
+        expect(router._initialError.peek()).toMatchObject({ path: '/dash', isRefused: true })
       }
       expect([reload, assign, replace].map((f) => f.mock.calls.length)).toEqual([0, 0, 0])
     } finally {
@@ -315,7 +315,7 @@ describe('a later global guard refuses the not-found page', () => {
     expect(onError.mock.calls.map(([error]) => error)).toEqual([failure])
   })
 
-  it('on the first load an error of the page is reported once and shows no error state, a thrown redirect() is not reported', async () => {
+  it('on the first load an error of the page is reported once, a thrown redirect() is not: both show the error state of a refused page', async () => {
     const failure = new Error('guard failed')
     for (const [thrower, reported] of [
       [() => redirect('/home'), []],
@@ -328,7 +328,7 @@ describe('a later global guard refuses the not-found page', () => {
     ] as const) {
       const { router, onError } = await start(thrower, '/app')
       expect(onError.mock.calls.map(([error]) => error)).toEqual(reported)
-      expect(router._initialError.peek()).toBeNull()
+      expect(router._initialError.peek()).toMatchObject({ path: '/app', isRefused: true })
       expect(router.currentRoute().matched).toEqual([])
     }
   })

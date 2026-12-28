@@ -1146,8 +1146,12 @@ export interface RouterInstance extends Router {
   _loadSearches: (matched: readonly RouteRecord[]) => Promise<void> | null
   /** Reload the document once for a stale chunk (per-tab belt); `false` when it already did. */
   _reloadForStaleChunk: (path: string) => boolean
-  /** Why the first navigation failed, if it did: RouterView shows the error state of the route at `path`, else at the current one. */
-  _initialError: Signal<{ error: unknown; path?: string } | null>
+  /**
+   * Why the first navigation failed, if it did: RouterView shows the error state of the route at `path`, else at the current one.
+   * `isRefused`: its steps answered so, and none threw. HTML of the server stays on the page then (`_beforeHydration`).
+   * `undefined`: a step said `notFound()`, and the page for that is on its way.
+   */
+  _initialError: Signal<{ error: unknown; path?: string; isRefused?: boolean } | null | undefined>
   /** AbortController for the loaders of the page, also of its refreshes — aborted when a newer navigation reaches its own */
   _abortController: AbortController | null
   /** Registered navigation blockers */
@@ -1184,8 +1188,9 @@ export interface RouterInstance extends Router {
   _loadersApproved: (path: string) => boolean
   /**
    * `true` while the initial navigation's guards are pending, or after they
-   * cancelled / redirected it on the server. `RouterView` renders nothing
-   * while it is set, so a guarded deep link never shows its content first.
+   * cancelled / redirected it on the server. `RouterView` renders nothing of
+   * the route while it is set (`_initialError` once it is refused), so a
+   * guarded deep link never shows its content first.
    */
   _initialGate: Signal<boolean>
   /** End the turn of everything in flight (`destroy()`, `resetScope()`): from here on it writes, commits and reports nothing. */

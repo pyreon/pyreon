@@ -517,24 +517,22 @@ describe('a navigation after a sign-out zero did not send itself', () => {
     document.cookie = MARK
     await getActiveRouter()!.push('/login')
 
-    expect(assign).toHaveBeenCalledWith('/login')
+    expect(assign).toHaveBeenCalledWith(`${location.origin}/login`)
     expect(log).toEqual(['home for A'])
   })
 
   const to = { path: '/login', query: { next: '/a b' }, hash: 'form', meta: {} } as unknown as ResolvedRoute
 
   it('loads the page as a document', () => {
-    const loads: string[] = []
-    const guard = signedOutNavigation('/app', (href) => loads.push(href))
+    const guard = signedOutNavigation('/app')
     expect(guard(to)).toBeUndefined()
     document.cookie = MARK
-    expect(guard(to)).toBe(false)
-    expect(loads).toEqual(['/app/login?next=%2Fa%20b'])
+    expect(guard(to)).toBe(`${location.origin}/app/login?next=%2Fa%20b`)
   })
 
   it('gives up on a mark that was still there when the page started (no localStorage to write it down)', () => {
     document.cookie = MARK
-    expect(signedOutNavigation('', () => {})(to)).toBeUndefined()
+    expect(signedOutNavigation('')(to)).toBeUndefined()
   })
 })
 

@@ -38,7 +38,7 @@ import {
   RouterProvider,
   stringifyQuery,
 } from '@pyreon/router'
-import { _beforeHydration, _hydrateStored, _otherQuery } from '@pyreon/router/internal'
+import { _asDocument, _beforeHydration, _hydrateStored, _otherQuery } from '@pyreon/router/internal'
 import { decodeIslandJsx, decodeIslandProps } from './island-decode'
 import { hydrateRoot, mount } from '@pyreon/runtime-dom'
 import { isServer, runWithContextOwner, type EffectScope } from '@pyreon/reactivity'
@@ -156,9 +156,8 @@ export function islandsOnlyPages(start: () => () => void): IslandsOnlyPages {
     guard: (to, from) => {
       if (isServer) return undefined
       if ((to.meta as { hydrate?: unknown }).hydrate !== 'islands' || to.path === from.path) return undefined
-      location.assign(`${to.path}${stringifyQuery(to.query)}${to.hash ? `#${to.hash}` : ''}`)
 
-      return false
+      return _asDocument(`${to.path}${stringifyQuery(to.query)}${to.hash ? `#${to.hash}` : ''}`)
     },
   }
 }

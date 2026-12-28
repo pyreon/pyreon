@@ -982,13 +982,13 @@ export function createRouter<TNames extends string = string>(
   const currentPath = signal(normalizeTrailingSlash(getInitialLocation(), trailingSlash))
   /** Bumped when a lazy `search` resolves: `currentRoute` reads its search again. */
   const searchVersion = signal(0)
-  /** This router started a stale-chunk reload of the document (per instance, never module state). */
-  let staleReloadStarted = false
+  /** The document is on its way out: reloaded for a stale chunk, or sent to another site (per instance, never module state). */
+  let isLeaving = false
   /** Why the initial navigation failed (RouterView renders a visible error state). */
   const initialError: RouterInstance['_initialError'] = signal(null)
   /**
    * Set while nothing the initial navigation's pipeline approved is on screen
-   * (it is pending, or it refused): RouterView renders nothing and
+   * (it is pending, or it refused): RouterView renders nothing of the route and
    * `currentRoute()` exposes only the URL. See "Initial navigation" below.
    */
   const initialGate = signal(false)
@@ -1016,7 +1016,7 @@ export function createRouter<TNames extends string = string>(
   /** `reloadOnce` for this router: remembers that it started a reload. */
   const reloadForStaleChunk = (path: string): boolean => {
     const started = reloadOnce(path)
-    if (started) staleReloadStarted = true
+    if (started) isLeaving = true
     return started
   }
 
@@ -1143,10 +1143,27 @@ export function createRouter<TNames extends string = string>(
    * initial navigation is deduped (cancelled in `navigate`).
    */
   function firstNavigationFailed(error: unknown, path: string, coldStart: boolean, kind?: FailureKind): void {
-    if (staleReloadStarted) return
+    if (isLeaving) return
     if (coldStart && isStaleChunk(error) && reloadForStaleChunk(path)) return
     reportNavigationFailure(error, path, kind)
     initialError.set({ error, path })
+  }
+
+  /**
+   * The last navigation has ended and nothing was ever shown, so there is no page to stay on (#5495): RouterView shows
+   * the error state, for what the navigation threw (`failed`) or because its steps refused it. Not in a document that
+   * is about to go.
+   */
+  function endFirst(failed?: { error: unknown }): void {
+    if (!isClient || !initialGate.peek() || initialError.peek() || isLeaving) return
+    const path = router._lastNavPath ?? initialPath
+    if (process.env.NODE_ENV !== 'production' && !failed) {
+      // oxlint-disable-next-line no-console
+      console.warn(
+        `[Pyreon Router] The first page "${path}" was refused, and there is no page to stay on. Return where to go instead, from the guard or route middleware: return '/login'. Without the server's HTML on the page, <RouterView> shows the route's errorComponent, or a short message. See https://pyreon.dev/docs/router#a-first-page-that-is-refused`,
+      )
+    }
+    initialError.set(failed ?? { error: new Error('[Pyreon Router] The page was refused'), path, isRefused: true })
   }
 
   /**
@@ -2462,6 +2479,7 @@ export function createRouter<TNames extends string = string>(
       // `document`, which does not misreport a DOM-less environment that
       // polyfills `window`.
       if (isClient) loadDocument(c.url, replace)
+      isLeaving = true
       // This document is leaving: no page is loaded into it any more.
       router._onIdle = undefined
 
@@ -2574,6 +2592,18 @@ export function createRouter<TNames extends string = string>(
     _chain = chain
   }
 
+  /** The ONE end of navigation `gen`, however it ended; `failed`: what it threw. */
+  function endNavigation(gen: number, failed: { error: unknown } | undefined): void {
+    // Before the count: who follows that one asks `_busy()`.
+    if (gen === _navGen) _idleGen = gen
+    loadingSignal.update((n) => n - 1)
+    if (_stepGen === gen) _stepGen = -1
+    if (gen !== _navGen) return
+    // Whoever waits for the end loads a page itself.
+    if (router._onIdle) router._onIdle()
+    else endFirst(failed)
+  }
+
   async function navigate(
     rawPath: string,
     replace: boolean,
@@ -2622,6 +2652,7 @@ export function createRouter<TNames extends string = string>(
     // commit, a cancel, a supersede, a redirect (the redirect's own
     // navigation has counted itself by then), and a throw from any step.
     loadingSignal.update((n) => n + 1)
+    let failed: { error: unknown } | undefined
     try {
       const to = resolvePage(path, routes)
       // The path as asked for (query spelled as written): what the data
@@ -2639,7 +2670,7 @@ export function createRouter<TNames extends string = string>(
       // A cold-start replay of the URL on screen after the initial navigation
       // already failed (reported, or a stale-chunk reload under way): one
       // attempt chain and one report, never a second retry series.
-      if (coldStart && isClient && (staleReloadStarted || initialError.peek() !== null)) return 'cancelled'
+      if (coldStart && isClient && (isLeaving || initialError.peek())) return 'cancelled'
       // The route at the path even while nothing is approved (its `beforeLeave`
       // and the in-place check see the records the URL resolves to). Nothing
       // of a page that is gone can refuse to leave.
@@ -2707,12 +2738,11 @@ export function createRouter<TNames extends string = string>(
       }
 
       return await commitNavigation(alive, path, replace, target, from, fromBrowser, tabPlan, call.options)
+    } catch (error) {
+      failed = { error }
+      throw error
     } finally {
-      // Before the count: who follows that one asks `_busy()`.
-      if (gen === _navGen) _idleGen = gen
-      loadingSignal.update((n) => n - 1)
-      if (_stepGen === gen) _stepGen = -1
-      if (gen === _navGen) router._onIdle?.()
+      endNavigation(gen, failed)
     }
   }
 
@@ -2727,7 +2757,7 @@ export function createRouter<TNames extends string = string>(
   // for the initial route, with `from` = a START route whose `matched` is
   // empty (Vue Router's START_LOCATION), so no `beforeLeave` runs.
   //
-  // While it is pending — and after it cancels — `RouterView` renders nothing
+  // While it is pending — and after it cancels — `RouterView` renders nothing of it
   // (`initialGate`), so guarded content never reaches the DOM first. It is
   // only armed when there is something to evaluate, so an app with no guards
   // renders on the first pass exactly as before.
@@ -2840,15 +2870,16 @@ export function createRouter<TNames extends string = string>(
    * until then.
    */
   function answerRefused(error: unknown): void {
-    if (isClient && isNotFoundError(error)) _answerInitial?.({ kind: 'cancel' })
+    if (!isClient || !isNotFoundError(error)) return
+    initialError.set(undefined)
+    _answerInitial?.({ kind: 'cancel' })
   }
 
   /**
    * What a refusal (`threw`) comes to, once the way to its not-found page has
    * ended with `found`. An error on that way (the chunk of the page selection,
    * a guard of the page's own) is reported on the browser's first load, and
-   * the refusal stays the answer: a refused address has no error state and is
-   * not loaded again.
+   * the refusal stays the answer: a refused address is not loaded again.
    */
   function refusal(
     threw: GuardOutcome,
@@ -2944,12 +2975,12 @@ export function createRouter<TNames extends string = string>(
     if (_initialNav) return _initialNav
     const to = resolvePage(initialPath, routes)
     const hasWork = hasInitialWork(to)
+    if (hasWork) initialGate.set(true)
     if (supersededBy) {
       // An explicit navigation started before the initial pipeline did (a
       // `push()` straight after `createRouter`). That navigation runs the full
       // pipeline for ITS target; the initial route was never approved, so keep
       // it hidden until something commits.
-      if (hasWork) initialGate.set(true)
       _initialNav = Promise.resolve({ kind: 'superseded' })
       return _initialNav
     }
@@ -2958,7 +2989,6 @@ export function createRouter<TNames extends string = string>(
       return _initialNav
     }
     const commitsBefore = _commitCount
-    initialGate.set(true)
     loadingSignal.update((n) => n + 1)
     const gen = ++_navGen
     const ended: Promise<InitialNavigationOutcome> = runInitialPipeline(to, gen).then(async (outcome) => {
@@ -2976,6 +3006,8 @@ export function createRouter<TNames extends string = string>(
       // 'cancel' (both envs), a server 'redirect' and a server 'error' keep
       // the gate set: there is no approved route to show. `preloadComponents` turns a server redirect into
       // the HTTP redirect.
+      if (gen === _navGen) endFirst()
+
       return outcome
     }, (err: unknown) => {
       // The initial pipeline threw: the gate stays SHUT (nothing of the route
@@ -3029,8 +3061,16 @@ export function createRouter<TNames extends string = string>(
       const path = currentPath.peek()
       // Another attempt, not the replay of a first load that failed.
       initialError.set(null)
+      isLeaving = false
 
-      return navigate(path, true, 0, { coldStart: true }).catch((err: unknown) => navigationFailed(err, path, true, 'unawaited'))
+      return navigate(path, true, 0, { coldStart: true })
+        .catch((err: unknown) => navigationFailed(err, path, true, 'unawaited'))
+        .then((result) => {
+          // A reset waits for the end of it, too.
+          if (result !== 'superseded') endFirst()
+
+          return result
+        })
     },
     _enter() {
       router._destroyed = false
@@ -3042,7 +3082,7 @@ export function createRouter<TNames extends string = string>(
       // One of the app is on its way (`push()`, then the provider): it goes first, and what it ends with is shown.
       router._onIdle = () => {
         router._onIdle = undefined
-        if (!router._destroyed && initialGate.peek() && initialError.peek() === null) void router._visit()
+        if (!router._destroyed && initialGate.peek() && !initialError.peek()) void router._visit()
       }
     },
     _providers: 0,
@@ -3127,7 +3167,7 @@ export function createRouter<TNames extends string = string>(
       }
 
       // A stale-chunk reload is under way (client): do not fetch the chunk again.
-      return outcome.kind !== 'cancel' && outcome.kind !== 'redirect' && !staleReloadStarted
+      return outcome.kind !== 'cancel' && outcome.kind !== 'redirect' && !isLeaving
     },
 
     async push(

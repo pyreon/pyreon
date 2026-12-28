@@ -7,7 +7,7 @@
  * The refusal takes effect at once: the server's markup leaves the screen when
  * the guard has answered, not when the code that selects the not-found page
  * has loaded. The page appears when that code is there; when it never arrives,
- * nothing takes its place, and the failure is reported once.
+ * the error state of a refused page does (#5495), and the failure is reported once.
  */
 import { h } from '@pyreon/core'
 import { notFound, type RouteRecord, RouterView } from '@pyreon/router'
@@ -100,7 +100,7 @@ export function refusedFirstLoadSuite(entry: string, start: (routes: RouteRecord
       ['offline', false],
       ['Failed to fetch dynamically imported module', true],
       ['Failed to fetch dynamically imported module', false],
-    ])('code that never arrives (%s, loader data: %s): the page stays away, reported once, no reload', async (message, withData) => {
+    ])('code that never arrives (%s, loader data: %s): the page stays away, its error state shows, reported once, no reload', async (message, withData) => {
       const reload = vi.spyOn(window.location, 'reload').mockImplementation(() => {})
       const failure = new TypeError(message)
       let loads = 0
@@ -112,7 +112,7 @@ export function refusedFirstLoadSuite(entry: string, start: (routes: RouteRecord
       await tick()
       expect(app.textContent).toBe('')
       await vi.advanceTimersByTimeAsync(8000)
-      expect(app.textContent).toBe('')
+      expect(app.textContent).toBe('This page could not be loaded. Reload the page to try again.')
       // One series: the first load and the three retries of a route's code.
       expect(loads).toBe(4)
       // The router's own line in development; an entry's `onError` may write another.
