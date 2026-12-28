@@ -935,6 +935,8 @@ function SearchField() {
 }
 ```
 
+Since 0.62. In 0.61 the element may not be in the page yet, so write `queueMicrotask(() => input.current?.focus())`, and measure in the same way.
+
 A component inside `<Suspense>` gets its `onMount` when `<Suspense>` shows the content, not while the fallback is there. Content that is removed before it is shown gets no `onMount`.
 
 A `ref` is earlier: the element exists, but it may not be in the page yet.
