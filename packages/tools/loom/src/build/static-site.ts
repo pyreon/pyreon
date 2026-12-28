@@ -17,10 +17,9 @@
  *    relative path escapes upward — `../../../../../../…` — which rolldown
  *    rejects outright. Both root and outDir go through `realpathSync`.
  *
- * 2. THE MODE IS DECLARED, NEVER INFERRED. zero's `mode: 'auto'` resolves the
- *    routes directory at plugin-factory time from `process.cwd()`. This app
- *    lives inside the installed package while cwd is the user's own repo, so
- *    inference would scan THEIR `src/routes`. `mode: 'ssg'` is explicit.
+ * 2. THE MODE IS DECLARED, NEVER INFERRED. A static host serves the site, so a
+ *    view that would need a server has to stop the build. `mode: 'ssg'` does
+ *    that; `mode: 'auto'` would build a server for it.
  *
  * 3. THE REPORT IS A VIRTUAL MODULE, not a loader. Every view renders from the
  *    same scan, so five per-route loaders would re-derive identical data five

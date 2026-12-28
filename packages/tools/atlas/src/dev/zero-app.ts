@@ -20,9 +20,8 @@
  *
  * ── Why the mode is declared, never inferred ──────────────────────────────
  *
- * `mode: 'auto'` resolves the routes directory from `process.cwd()` — the
- * user's repo — at plugin-factory time. `mode: 'ssg'` with every route
- * declared `renderMode = 'spa'` (in `app/src/routes/_layout.tsx`) is explicit:
+ * `mode: 'ssg'` with every route declared `renderMode = 'spa'` (in
+ * `app/src/routes/_layout.tsx`) is explicit, whatever a route file exports:
  * the build writes the client shell at every path it is given (one per
  * component) and never server-renders the workbench, which mounts arbitrary
  * project components that need a browser.

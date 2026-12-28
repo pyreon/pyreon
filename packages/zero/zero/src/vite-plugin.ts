@@ -20,6 +20,7 @@ import { type IncomingMessage, type ServerResponse, STATUS_CODES } from 'node:ht
 import type { ApiRouteEntry } from './api-routes'
 import { generateApiRouteModule } from './api-routes'
 import { adoptRouteBase } from './adopt-route-base'
+import { type AutoMode, autoModeLine, autoModeOf } from './auto-mode'
 import { stripBase } from './base-path'
 import { isRelativeBase, resolveConfig, viteRouteBase } from './config'
 import { checkOtherBuild, findServerEntry, warnInDev } from './entry-source'
@@ -36,6 +37,7 @@ import { hasServer } from './has-server'
 import { type PipelineParts, zeroServerParts } from './server-parts'
 import { resetSsgOutcome } from './ssg-outcome'
 import { writtenOutput } from './written-output'
+import { onlyInFolder, projectFolder } from './project-folder'
 import { setZeroPluginConfig } from './zero-plugin-config'
 import { lastStepsPlugin } from './last-steps'
 import { hostHeadersPlugin } from './host-headers-plugin'
@@ -73,7 +75,6 @@ import {
 	warnGuardedIsr,
 	warnIsrAuthRisk,
 	generateRouteModuleFromRoutes,
-	resolveAutoModeSync,
 	routesDeclareLoadersSync,
 	scanRouteFiles,
 	scanRouteFilesWithExports,
@@ -228,29 +229,32 @@ export type ZeroUserConfig = Omit<ZeroConfig, 'mode'> & {
 
 export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 	validateZeroConfig(userInput);
-	// ── mode: 'auto' (EXPERIMENTAL) — resolve inference ONCE, up front ──
-	// Per-route inference happens at route-module generation (inference-as-
-	// declaration: inferred modes become renderMode literals, so runtime
-	// dispatch / build filtering / mode errors need zero auto-awareness).
-	// The APP-LEVEL pipeline (server vs pure-static) must be decided at
-	// plugin-factory time, before any async hook: scan synchronously.
-	let userConfig: ZeroConfig;
-	if (userInput.mode === 'auto') {
-		const routesDirGuess = `${process.cwd()}/src/routes`;
-		const { mode, pages } = resolveAutoModeSync(routesDirGuess, userInput.routeRules, {
-			existsSync,
-			readdirSync,
-			readFileSync,
-			statSync,
-		});
+	if (userInput.mode !== "auto") return pluginsOf(userInput as ZeroConfig);
+	// `mode: 'auto'` (EXPERIMENTAL): the folder of the app says whether it needs
+	// a server, and here nobody knows that folder yet. So the list has the
+	// plugins of both answers, and Vite takes those of one (`onlyInFolder`).
+	// Which mode a single page has is decided when the route module is generated
+	// (`applyModeInference`): the runtime knows declared modes only.
+	const { mode: _auto, ...config } = userInput;
+	const decided = new Map<string, AutoMode["mode"]>();
+	const modeIn = (root: string): AutoMode["mode"] => {
+		const known = decided.get(root);
+		if (known !== undefined) return known;
+		const auto = autoModeOf(root, config);
 		// oxlint-disable-next-line no-console
-		console.log(
-			`[Pyreon] mode: 'auto' → '${mode}' (${pages} page route(s) scanned; the build mode table shows the per-route inference — explicit renderMode exports and routeRules always win)`,
-		);
-		userConfig = { ...userInput, mode, _autoMode: true };
-	} else {
-		userConfig = userInput as ZeroConfig;
-	}
+		console.log(autoModeLine(auto));
+		decided.set(root, auto.mode);
+
+		return auto.mode;
+	};
+
+	return (["ssr", "ssg"] as const).flatMap((mode) =>
+		pluginsOf({ ...config, mode, _autoMode: true }).map((plugin) => onlyInFolder(plugin, (root) => modeIn(root) === mode)),
+	);
+}
+
+/** The plugins of an app whose mode is known. */
+function pluginsOf(userConfig: ZeroConfig): Plugin[] {
 	const config = resolveConfig(userConfig);
 	let routesDir: string;
 	// Files the current action manifest maps (see action-manifest.ts). The
@@ -968,13 +972,13 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 			// Discover all @pyreon/* packages installed in node_modules.
 			// A linked one is read from its TS source — esbuild's dep optimizer
 			// would compile that with the wrong JSX runtime.
-			const cwd = viteUserConfig.root ?? process.cwd()
-			const pyreonExclude = (await import('@pyreon/vite-plugin/internal')).installedPyreonPackages(cwd)
+			const folder = projectFolder(viteUserConfig)
+			const pyreonExclude = (await import('@pyreon/vite-plugin/internal')).installedPyreonPackages(folder)
 
 			// Snapshot public (ZERO_PUBLIC_*) env for build-time inlining — read
 			// once here from `.env*` + shell env; both client and SSR bundles get
 			// the SAME values so `publicEnv()` is hydration-consistent.
-			const publicEnvVars = await loadPublicEnvVars(configEnv?.mode ?? 'production', cwd)
+			const publicEnvVars = await loadPublicEnvVars(configEnv?.mode ?? 'production', folder)
 
 			// Router loader flag (production builds only). `false` compiles the
 			// router's loader engine out of the bundle (~0.9–1 KB gz); `true` folds
@@ -990,7 +994,7 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 					? {
 							"globalThis.__PYREON_ROUTER_LOADERS__": String(
 								routesDeclareLoadersSync(
-									`${isAbsolute(cwd) ? cwd : join(process.cwd(), cwd)}/src/routes`,
+									join(folder, "src", "routes"),
 									{ existsSync, readdirSync, readFileSync, statSync },
 									hasServer(config),
 								),
@@ -1160,15 +1164,17 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 	if (userConfig.pwa) plugins.push(pwaPlugin(userConfig.pwa, userConfig.mode, userConfig.base));
 
 	// Favicon: explicit config wins; `false` opts out entirely; OMITTED falls
-	// back to FILE-CONVENTION auto-detect (`src/favicon.svg` / `src/favicon.png`
-	// → full set with defaults, like Next's `app/icon.png`). The auto-detected
-	// wiring carries `autoDetected: true` so a missing `sharp` soft-degrades to
-	// a build warning instead of a hard error (the user never explicitly asked).
+	// back to the file convention (`src/favicon.svg` / `src/favicon.png` in the
+	// folder of the app → full set with defaults, like Next's `app/icon.png`).
+	// This wiring carries `autoDetected: true` so a missing `sharp` soft-degrades
+	// to a build warning instead of a hard error (the user never explicitly asked).
 	if (userConfig.favicon) {
 		plugins.push(faviconPlugin(userConfig.favicon));
 	} else if (userConfig.favicon !== false) {
-		const detected = detectConventionFavicon();
-		if (detected) plugins.push(faviconPlugin({ source: detected, autoDetected: true }));
+		for (const source of CONVENTION_FAVICONS) {
+			const convention = faviconPlugin({ source, autoDetected: true });
+			plugins.push(onlyInFolder(convention, (folder) => detectConventionFavicon(folder) === source));
+		}
 	}
 
 	// Pre-paint theme script injection (`zero({ colorMode: true })`) — the manual
@@ -1278,26 +1284,18 @@ function buildSummaryPlugin(context: string): Plugin {
 	};
 }
 
+/** The favicon sources found by convention, the preferred one first: one scalable source renders every size. */
+const CONVENTION_FAVICONS = ["src/favicon.svg", "src/favicon.png"] as const;
+
 /**
- * File-convention favicon detection — `src/favicon.svg` (preferred: one
- * scalable source renders every size) or `src/favicon.png`, relative to the
- * project root. `public/favicon.svg` is deliberately NOT detected: Vite
- * copies `public/` verbatim, so the plugin's emitted `favicon.svg` would
- * collide with it.
- *
- * Uses `process.cwd()` by default — vite.config.ts always evaluates with
- * cwd = project root (same assumption every file-convention Vite plugin
- * makes at construction time; the resolved Vite root isn't known until the
- * `config` hook, which is too late to decide the plugin list).
+ * The favicon of the app in `root` by convention, or `null`.
+ * `public/favicon.svg` is deliberately NOT detected: Vite copies `public/`
+ * verbatim, so the plugin's emitted `favicon.svg` would collide with it.
  *
  * @internal exported for testing
  */
-export function detectConventionFavicon(root: string = process.cwd()): string | null {
-	for (const candidate of ["src/favicon.svg", "src/favicon.png"]) {
-		if (existsSync(join(root, candidate))) return candidate;
-	}
-
-	return null;
+export function detectConventionFavicon(root: string): string | null {
+	return CONVENTION_FAVICONS.find((candidate) => existsSync(join(root, candidate))) ?? null;
 }
 
 /**
