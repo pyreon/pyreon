@@ -1572,6 +1572,8 @@ A **record is left** when the new page does not match it, matches it with anothe
 
 A layout stays as long as its key stays. With a `loader` the key holds all params of the address, or what `loaderKey` returns: a layout at `/teams` whose loader has no `loaderKey` is built anew, and so asked, when `/teams/1` becomes `/teams/2`. With `loaderKey: () => 'teams'` it stays.
 
+When a loader or a guard answers `notFound()`, the not-found page can take down a layout that the address itself would have kept. That layout is asked before the page shows. If it refuses, the address and the page stay.
+
 `onBeforeRouteLeave` follows the same rule for the record in whose component it is called. A layout that wants a say about every page inside it asks in a global `beforeEach`. `beforeLeave` runs on the web only.
 
 **A global guard does not see what a route's steps write**, because it runs before them. That holds for any shared state: a store, a signal, a module variable. Load what the guard needs in a global guard as well:
@@ -1588,7 +1590,7 @@ const router = createRouter({
 
 A check of what a route's own step loads belongs behind that step, in the same record: `middleware: [loadProject, checkProject]`. So does one of a parent: its `beforeEnter` runs before the `middleware` of its child, so it does not see what the child loads.
 
-A global guard also runs for a navigation that a step of the route refuses. What counts visits or marks a page as seen belongs into `afterEach`, which runs after a navigation that shows its page. It does not run for the first page: count that one when the app starts.
+A global guard also runs for a navigation that a step of the route refuses. What counts visits or marks a page as seen belongs in `afterEach`, which runs after a navigation that shows its page. It does not run for the first page: count that one when the app starts.
 
 `export const middleware` in a route file of Zero runs on the server, in front of the router and so before all of these steps.
 
