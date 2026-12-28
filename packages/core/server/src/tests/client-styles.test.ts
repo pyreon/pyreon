@@ -1,0 +1,203 @@
+// @vitest-environment node
+/**
+ * The stylesheets of the built client in a page: which ones, in which order and
+ * where they stand, for a page that is sent as one string, as a stream, and for
+ * the parts that zero's static build composes (`renderPage`).
+ */
+import type { ComponentFn } from '@pyreon/core'
+import { h } from '@pyreon/core'
+import { useHead } from '@pyreon/head'
+import { createRouter, lazy, notFound, redirect, type RouteRecord, RouterView } from '@pyreon/router'
+import { type ClientStyles, stylesheetLinks } from '../client-styles'
+import { createHandler, type HandlerOptions } from '../handler'
+import { compileTemplate, processCompiledTemplate, processTemplate } from '../html'
+import { renderPage } from '../render-page'
+
+const page = (file: string, component: ComponentFn, options: Partial<RouteRecord> = {}): Partial<RouteRecord> => ({
+  component: lazy(() => Promise.resolve({ default: component }), { hmrId: file }),
+  ...options,
+})
+const text = (value: string): ComponentFn => () => h('main', null, value)
+const layout: ComponentFn = () => h('section', null, h(RouterView, null))
+const throws: ComponentFn = () => {
+  throw new Error('no page')
+}
+const errorPage = text('error page') as RouteRecord['errorComponent']
+
+const routes = [
+  {
+    path: '/',
+    ...page('/src/_layout.tsx', layout),
+    notFoundComponent: text('not found'),
+    children: [
+      { path: '/', ...page('/src/index.tsx', text('home')) },
+      { path: 'about', ...page('/src/about.tsx', text('about')) },
+      { path: 'plain', ...page('/src/plain.tsx', text('plain')) },
+      { path: 'islands', ...page('/src/islands.tsx', text('islands'), { meta: { hydrate: 'islands' } as never }) },
+      { path: 'fails', ...page('/src/about.tsx', throws, { errorComponent: errorPage }) },
+      { path: 'no-data', ...page('/src/about.tsx', text('about'), { errorComponent: errorPage, loader: () => Promise.reject(new Error('no data')) }) },
+      { path: 'gone', ...page('/src/about.tsx', text('about'), { loader: () => notFound() }) },
+      { path: 'moved', ...page('/src/about.tsx', text('about'), { loader: () => redirect('/') }) },
+      { path: 'denied', ...page('/src/about.tsx', text('about'), { beforeEnter: () => false }) },
+      { path: 'titled', ...page('/src/about.tsx', () => {
+        useHead({ title: 'Titled', meta: [{ name: 'x', content: 'y' }], bodyAttrs: { class: 'dark' }, htmlAttrs: { lang: 'cs' } })
+
+        return h('main', null, 'titled')
+      }) },
+      {
+        path: 'shop',
+        ...page('/src/shop/_layout.tsx', layout, { errorComponent: errorPage }),
+        children: [
+          { path: 'cart', ...page('/src/shop/cart.tsx', text('cart')) },
+          { path: 'broken', ...page('/src/shop/cart.tsx', throws) },
+        ],
+      },
+    ],
+  },
+] as RouteRecord[]
+
+const STYLES: ClientStyles = {
+  shared: ['/assets/start.css'],
+  routes: {
+    '/src/_layout.tsx': ['/assets/reset.css', '/assets/layout.css'],
+    '/src/index.tsx': ['/assets/home.css'],
+    // Shares a file with the layout, which put it in its place already.
+    '/src/about.tsx': ['/assets/card.css', '/assets/reset.css', '/assets/about.css'],
+    '/src/islands.tsx': ['/assets/islands.css'],
+    '/src/shop/_layout.tsx': ['/assets/shop.css'],
+    '/src/shop/cart.tsx': ['/assets/cart.css'],
+  },
+}
+const LAYOUT = ['start', 'reset', 'layout']
+
+const TEMPLATE = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><!--pyreon-head--><link rel="stylesheet" crossorigin href="/assets/entry.css">
+</head><body><div id="app"><!--pyreon-app--></div><!--pyreon-scripts--></body></html>`
+
+const App: ComponentFn = () => h(RouterView, null)
+
+const namesIn = (html: string): string[] => [...html.matchAll(/<link rel="stylesheet" crossorigin href="\/assets\/([\w-]+)\.css">/g)].map((m) => m[1]!)
+
+async function get(path: string, options: Partial<HandlerOptions> = {}): Promise<{ html: string; status: number; styles: string[] }> {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const answer = await createHandler({ App, routes, template: TEMPLATE, clientEntry: false, clientStyles: STYLES, ...options })(new Request(`http://localhost${path}`))
+  const html = await answer.text()
+
+  return { html, status: answer.status, styles: namesIn(html) }
+}
+
+afterEach(() => vi.restoreAllMocks())
+
+describe.each(['string', 'stream'] as const)('a page links the stylesheets of what it shows (%s)', (mode) => {
+  it.each([
+    ['the page', '/', 200, ['home']],
+    ['another page, a shared file where its layout put it', '/about', 200, ['card', 'about']],
+    ['a page without styles', '/plain', 200, []],
+    ['a page inside two layouts', '/shop/cart', 200, ['shop', 'cart']],
+    ['a page that hydrates only its islands', '/islands', 200, ['islands']],
+    ['the not-found page of an address without a route', '/nope', 404, []],
+    ['the not-found page of a loader', '/gone', 404, []],
+    ['the error page of a page that threw', '/fails', 500, []],
+  ])('%s', async (_what, path, status, own) => {
+    const answer = await get(path, { mode })
+
+    expect(answer.status).toBe(status)
+    expect(answer.styles).toEqual(['entry', ...LAYOUT, ...own])
+  })
+
+  it('the error page of a layout has not the styles of what was in it', async () => {
+    const { html, styles } = await get('/shop/broken', { mode })
+
+    expect(html).toContain('error page')
+    expect(styles).toEqual(['entry', ...LAYOUT])
+  })
+
+  it('a refused page has none of its routes', async () => {
+    const { status, styles } = await get('/denied', { mode })
+
+    expect(status).toBe(403)
+    expect(styles).toEqual(['entry', 'start'])
+  })
+
+  it.each([
+    ['a redirect', '/moved', 307, ''],
+    ['a loader that failed', '/no-data', 500, 'Internal Server Error'],
+  ])('%s is no page', async (_what, path, status, body) => {
+    expect(await get(path, { mode })).toEqual({ status, html: body, styles: [] })
+  })
+
+  it('they are the last thing in the head, also with head tags and attributes of the page', async () => {
+    const { html } = await get('/titled', { mode })
+    const head = html.slice(html.indexOf('<head>'), html.indexOf('</head>'))
+
+    expect(head.indexOf('Titled')).toBeGreaterThan(0)
+    expect(head.indexOf('Titled')).toBeLessThan(head.indexOf('entry.css'))
+    expect(head).toMatch(/entry\.css">\n(<link rel="stylesheet" crossorigin href="\/assets\/\w+\.css">\n){5}$/)
+    expect(html).toContain('<html lang="cs"')
+    expect(html).toContain('</head><body class="dark"')
+  })
+
+  it('without stylesheets the document is what it is without the option', async () => {
+    const without = await get('/about', { mode, clientStyles: undefined })
+    const empty = await get('/about', { mode, clientStyles: { shared: [], routes: {} } })
+
+    expect(empty.html).toBe(without.html)
+  })
+
+  it('carry the nonce of the client build, as its own links do', async () => {
+    const { html } = await get('/', { mode, clientStyles: { ...STYLES, nonce: 'NONCE' } })
+
+    expect(html).toContain('<link rel="stylesheet" crossorigin href="/assets/home.css" nonce="NONCE">')
+  })
+
+  it('the rules that the browser adds later stand in front of them', async () => {
+    const { html } = await get('/', { mode, collectStyles: () => '<style data-pyreon-styler=""></style>' })
+    // A stream asks the styler itself, which is not loaded here.
+    if (mode === 'string') expect(html.indexOf('data-pyreon-styler')).toBeGreaterThan(0)
+    expect(html.indexOf('data-pyreon-styler')).toBeLessThan(html.indexOf('start.css'))
+
+    const without = await get('/', { mode, clientStyles: undefined, collectStyles: () => '<style data-pyreon-styler=""></style>' })
+    expect(without.html).not.toContain('data-pyreon-styler')
+  })
+})
+
+describe('renderPage', () => {
+  const parts = async (path: string, clientStyles?: ClientStyles) => {
+    const result = await renderPage(App, createRouter({ routes, mode: 'history', url: path }), path, { clientStyles })
+    if (result.kind !== 'html') throw new Error(result.kind)
+
+    return result
+  }
+
+  it('names the stylesheets of the page', async () => {
+    expect((await parts('/about', STYLES)).stylesheets).toEqual(['start', 'reset', 'layout', 'card', 'about'].map((name) => `/assets/${name}.css`))
+  })
+
+  it('names none for an app that gives none', async () => {
+    expect((await parts('/about')).stylesheets).toEqual([])
+  })
+})
+
+describe('the place in the template', () => {
+  const styles = stylesheetLinks(['/a.css'])
+  const data = { head: '<title>T</title>', app: 'app', scripts: '', styles }
+
+  it.each([
+    ['</head>', '<html><head><!--pyreon-head--></head><body><div id="app"><!--pyreon-app--></div></body></html>', '</title><link rel="stylesheet" crossorigin href="/a.css">\n</head>'],
+    ['<body>, without </head>', '<html><!--pyreon-head--><body><div id="app"><!--pyreon-app--></div></body></html>', '</title><link rel="stylesheet" crossorigin href="/a.css">\n<body>'],
+    ['the head slot, without either', '<!--pyreon-head--><div id="app"><!--pyreon-app--></div>', '</title><link rel="stylesheet" crossorigin href="/a.css">\n<div id="app">'],
+    ['the real </head>', '<html><head><!-- </head> --><script>"</head>"</script><!--pyreon-head--></head><body><!--pyreon-app--></body></html>', '</title><link rel="stylesheet" crossorigin href="/a.css">\n</head><body>'],
+  ])('is in front of %s', (_place, template, expected) => {
+    expect(processTemplate(template, data)).toContain(expected)
+  })
+
+  it('is behind the head tags of a template that was compiled by hand', () => {
+    const { parts } = compileTemplate(TEMPLATE)
+
+    expect(processCompiledTemplate({ parts }, data)).toContain('</title>\n<link rel="stylesheet" crossorigin href="/a.css">\n')
+  })
+
+  it('an address is written as an attribute', () => {
+    expect(stylesheetLinks(['/a.css?x=1&y="'])).toBe('<link rel="stylesheet" crossorigin href="/a.css?x=1&amp;y=&quot;">\n')
+  })
+})

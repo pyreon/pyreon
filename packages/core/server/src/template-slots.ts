@@ -4,7 +4,7 @@ export const HEAD_SLOT = '<!--pyreon-head-->'
 export const APP_SLOT = '<!--pyreon-app-->'
 export const SCRIPTS_SLOT = '<!--pyreon-scripts-->'
 
-/** The tags of a template that say where a missing placeholder goes. */
+/** The tags of a template that say where a missing placeholder goes, and the stylesheets of a page. */
 interface Places {
   /** What is inside the element with `id="app"`, from its start tag to its own end tag. */
   app: { start: number; end: number } | null
@@ -16,7 +16,7 @@ interface Places {
 
 const isApp = (tag: DocumentTag) => tag.attrs.some((attr) => attr.name.toLowerCase() === 'id' && attr.value === 'app')
 
-function placesOf(template: string): Places {
+export function placesOf(template: string): Places {
   const places: Places = { app: null, headEnd: null, bodyEnd: null }
   const ends = { body: null as number | null, html: null as number | null }
   // The app element: its name and start, and how many of its kind are open inside it.

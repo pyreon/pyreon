@@ -10,7 +10,7 @@
  */
 import { applyDocumentAttrs, type DocumentTagSite, prepareDocumentAttrs } from '@pyreon/head/ssr'
 import { stringifyLoaderDataForScript } from '@pyreon/router'
-import { APP_SLOT, HEAD_SLOT, SCRIPTS_SLOT, withTemplateSlots } from './template-slots'
+import { APP_SLOT, HEAD_SLOT, placesOf, SCRIPTS_SLOT, withTemplateSlots } from './template-slots'
 
 export const DEFAULT_TEMPLATE = `<!DOCTYPE html>
 <html lang="en">
@@ -37,6 +37,11 @@ export interface TemplateData {
   htmlAttrs?: Record<string, string> | undefined
   /** `useHead({ bodyAttrs })`, written into the template's `<body>` start tag. */
   bodyAttrs?: Record<string, string> | undefined
+  /**
+   * The links of the page's own stylesheets. They stand at the end of the
+   * `<head>`, behind the stylesheet that the template links itself.
+   */
+  styles?: string | undefined
 }
 
 function hasAttrs(record: Record<string, string> | undefined): boolean {
@@ -53,26 +58,30 @@ export interface CompiledTemplate {
   /** [before-head, between-head-app, between-app-scripts, after-scripts] */
   parts: [string, string, string, string]
   /**
-   * The template's `<html>` / `<body>` start tags, located once by
-   * `compileTemplate` (part index + offsets inside that part), so a request
-   * that sets `htmlAttrs` / `bodyAttrs` only re-renders those two tags. Absent
-   * on a hand-built `CompiledTemplate` (the slower whole-template path runs).
+   * The template's `<html>` / `<body>` start tags and the end of its `<head>`,
+   * located once by `compileTemplate` (part index + offsets inside that part),
+   * so a request that sets `htmlAttrs` / `bodyAttrs` or has `styles` only
+   * writes those places. Absent on a hand-built `CompiledTemplate` (the slower
+   * whole-template path runs, and `styles` stand behind the head tags).
    */
   documentTags?: CompiledDocumentTags | undefined
 }
 
-/** One start tag of a compiled template: the part holding it and its range there. */
-interface CompiledTagSite {
-  name: 'html' | 'body'
+/** What a page writes into its template besides the three placeholders. */
+type PlacedData = Pick<TemplateData, 'htmlAttrs' | 'bodyAttrs' | 'styles'>
+
+/** A place of a compiled template: the part holding it, its range there, and what a page puts in its place (`null`: it stays). */
+interface CompiledPlace {
+  name: 'html' | 'body' | 'styles'
   part: number
   start: number
   end: number
-  site: DocumentTagSite
+  render: (data: PlacedData) => string | null
 }
 
 interface CompiledDocumentTags {
-  /** The located tags, LAST first, so splicing one never moves the other's offsets. */
-  sites: CompiledTagSite[]
+  /** The located places, LAST first, so splicing one never moves the other's offsets. */
+  sites: CompiledPlace[]
 }
 
 const PLACEHOLDERS = [HEAD_SLOT, APP_SLOT, SCRIPTS_SLOT]
@@ -94,7 +103,8 @@ function splitTemplate(template: string): CompiledTemplate['parts'] {
 
 /**
  * Locate the document tags in the WHOLE template (exactly what
- * `applyDocumentAttrs` reads) and map each to the part that holds it.
+ * `applyDocumentAttrs` reads) and the end of its head, and map each to the
+ * part that holds it.
  */
 function compileDocumentTags(template: string, parts: CompiledTemplate['parts']): CompiledDocumentTags {
   const doc = prepareDocumentAttrs(template)
@@ -105,22 +115,29 @@ function compileDocumentTags(template: string, parts: CompiledTemplate['parts'])
     starts.push(at)
     at += (parts[p] as string).length + (p < PLACEHOLDERS.length ? (PLACEHOLDERS[p] as string).length : 0)
   }
-  const sites: CompiledTagSite[] = []
-  const locate = (name: 'html' | 'body', site: DocumentTagSite | null): void => {
-    if (site === null) return
+  const sites: CompiledPlace[] = []
+  const locate = (name: CompiledPlace['name'], start: number, end: number, render: CompiledPlace['render']): void => {
     for (let p = parts.length - 1; p >= 0; p--) {
       const s = starts[p] as number
-      if (site.start < s) continue
-      if (site.end > s + (parts[p] as string).length) {
-        throw new Error(`[Pyreon] The HTML template has a placeholder inside its <${name}> tag: ${template.slice(site.start, site.end)}. Move the comment behind the tag; attributes come from useHead({ ${name}Attrs }).`)
+      if (start < s) continue
+      if (end > s + (parts[p] as string).length) {
+        throw new Error(`[Pyreon] The HTML template has a placeholder inside its <${name}> tag: ${template.slice(start, end)}. Move the comment behind the tag; attributes come from useHead({ ${name}Attrs }).`)
       }
-      sites.push({ name, part: p, start: site.start - s, end: site.end - s, site })
+      sites.push({ name, part: p, start: start - s, end: end - s, render })
+
       return
     }
   }
-  locate('html', doc.html)
-  locate('body', doc.body)
-  sites.sort((x, y) => y.site.start - x.site.start)
+  const tag = (name: 'html' | 'body', site: DocumentTagSite | null): void => {
+    if (site !== null) locate(name, site.start, site.end, (data) => site.render(data[`${name}Attrs`]))
+  }
+  // A template without </head> and <body> has its head slot in the document's start: the styles go behind it.
+  const headEnd = placesOf(template).headEnd ?? (starts[1] as number)
+  // From the last to the first. The body tag comes before the head's end, which can be the same place.
+  tag('body', doc.body)
+  locate('styles', headEnd, headEnd, ({ styles }) => styles || null)
+  tag('html', doc.html)
+  sites.sort((x, y) => y.part - x.part || y.start - x.start)
 
   return { sites }
 }
@@ -139,7 +156,7 @@ export function processTemplate(template: string, data: TemplateData): string {
 /** Fast path using a pre-compiled template */
 export function processCompiledTemplate(compiled: CompiledTemplate, data: TemplateData): string {
   let [p0, p1, p2, p3] = compiled.parts
-  if (hasAttrs(data.htmlAttrs) || hasAttrs(data.bodyAttrs)) {
+  if (hasAttrs(data.htmlAttrs) || hasAttrs(data.bodyAttrs) || data.styles) {
     const tags = compiled.documentTags
     if (tags === undefined) {
       // The document tags are located in the WHOLE template, as `compileTemplate`
@@ -153,28 +170,23 @@ export function processCompiledTemplate(compiled: CompiledTemplate, data: Templa
 
       ;[p0, p1, p2, p3] = splitTemplate(doc)
 
-      return p0 + data.head + p1 + data.app + p2 + data.scripts + p3
+      return p0 + data.head + (data.styles ? `\n${data.styles}` : '') + p1 + data.app + p2 + data.scripts + p3
     }
-    // The tags were located once, in `compileTemplate`: only the two start
-    // tags are rendered per request and spliced into their parts.
-    ;[p0, p1, p2, p3] = spliceDocumentTags(compiled.parts, tags.sites, data.htmlAttrs, data.bodyAttrs)
+    // The places were located once, in `compileTemplate`: only they are
+    // rendered per request and spliced into their parts.
+    ;[p0, p1, p2, p3] = splicePlaces(compiled.parts, tags.sites, data)
   }
 
   return p0 + data.head + p1 + data.app + p2 + data.scripts + p3
 }
 
-function spliceDocumentTags(
-  source: CompiledTemplate['parts'],
-  sites: CompiledTagSite[],
-  htmlAttrs: Record<string, unknown> | undefined,
-  bodyAttrs: Record<string, unknown> | undefined,
-): CompiledTemplate['parts'] {
+function splicePlaces(source: CompiledTemplate['parts'], sites: CompiledPlace[], data: PlacedData): CompiledTemplate['parts'] {
   const parts: CompiledTemplate['parts'] = [...source]
-  for (const tag of sites) {
-    const rendered = tag.site.render(tag.name === 'html' ? htmlAttrs : bodyAttrs)
+  for (const place of sites) {
+    const rendered = place.render(data)
     if (rendered === null) continue
-    const part = parts[tag.part as 0]
-    parts[tag.part as 0] = part.slice(0, tag.start) + rendered + part.slice(tag.end)
+    const part = parts[place.part as 0]
+    parts[place.part as 0] = part.slice(0, place.start) + rendered + part.slice(place.end)
   }
 
   return parts
@@ -183,17 +195,17 @@ function spliceDocumentTags(
 /**
  * Stream mode (#5011): the two parts of the SHELL (before and after the head
  * slot) with `htmlAttrs` / `bodyAttrs` written into the `<html>` / `<body>`
- * start tags they hold, and which of the two tags the shell carries. A tag
+ * start tags they hold and the page's `styles` at the end of its head, and
+ * which of the two tags the shell carries. A tag
  * after the app slot, or of a hand-built `CompiledTemplate`, is not written: its attributes go out with the stream's head update script.
  */
 export function shellDocumentAttrs(
   compiled: CompiledTemplate,
-  htmlAttrs: Record<string, unknown>,
-  bodyAttrs: Record<string, unknown>,
+  data: PlacedData,
 ): { p0: string; p1: string; html: boolean; body: boolean } {
   const tags = compiled.documentTags
   const sites = tags === undefined ? [] : tags.sites.filter((t) => t.part < 2)
-  const [p0, p1] = spliceDocumentTags(compiled.parts, sites, htmlAttrs, bodyAttrs)
+  const [p0, p1] = splicePlaces(compiled.parts, sites, data)
 
   return { p0, p1, html: sites.some((t) => t.name === 'html'), body: sites.some((t) => t.name === 'body') }
 }
