@@ -1,7 +1,7 @@
 import type { FormState, SchemaValidateFn } from '@pyreon/form'
 import type { QueryKey, UseMutationResult, UseQueryResult } from '@pyreon/query'
 import type { Signal } from '@pyreon/reactivity'
-import type { SortingState, Table } from '@pyreon/table'
+import type { ColumnDef, SortingState, Table } from '@pyreon/table'
 import type { VNodeChild } from '@pyreon/core'
 import type { FieldProps } from './field'
 import type { FieldInfo, FieldType } from './schema'
@@ -13,10 +13,10 @@ import type { FeatureTableFeatures } from './table-features'
  * without importing their types. Allows TypeScript to infer TValues from schema.
  */
 export type InferSchemaValues<TSchema> = TSchema extends {
-  _output: infer T extends Record<string, unknown>
+  _output: infer T extends object
 }
   ? T // Zod v3/v4: z.ZodType has _output
-  : TSchema extends { infer: infer T extends Record<string, unknown> }
+  : TSchema extends { infer: infer T extends object }
     ? T // ArkType
     : Record<string, unknown>
 
@@ -31,7 +31,7 @@ export type InferSchemaValues<TSchema> = TSchema extends {
  */
 export type FieldTypeMap = Record<string, FieldType>
 
-export interface FeatureConfig<TValues extends Record<string, unknown>> {
+export interface FeatureConfig<TValues extends object> {
   /** Unique feature name — used for store ID and query key namespace. */
   name: string
   /**
@@ -105,14 +105,17 @@ export interface FeatureErrorResponse {
   readonly headers: Headers
 }
 
+/** Query parameters of a list request. */
+export type ListParams = Record<string, string | number | boolean>
+
 /**
  * Query options for useList.
  */
 export interface ListOptions {
-  /** Additional query parameters appended to the URL. */
-  params?: Record<string, string | number | boolean>
+  /** Additional query parameters appended to the URL. A function is read again when a signal in it changes. */
+  params?: ListParams | (() => ListParams)
   /** Reactive page number. When provided, `page` and `pageSize` are appended to query params. */
-  page?: number | Signal<number>
+  page?: number | (() => number)
   /** Items per page. Defaults to 20 when `page` is provided. */
   pageSize?: number
   /** Override stale time for this query. */
@@ -125,7 +128,7 @@ export interface ListOptions {
  * The form `feature.useForm()` returns — a `FormState` plus the edit-mode
  * record-load state.
  */
-export type FeatureFormState<TValues extends Record<string, unknown>> = FormState<TValues> & {
+export type FeatureFormState<TValues extends object> = FormState<TValues> & {
   /** The record that edit mode loads. `pending` and `error` of the form itself are about submitting. */
   record: {
     /** `true` while the record is on its way. */
@@ -144,7 +147,7 @@ export type FeatureFormState<TValues extends Record<string, unknown>> = FormStat
 /**
  * Form options for useForm.
  */
-export interface FeatureFormOptions<TValues extends Record<string, unknown>> {
+export interface FeatureFormOptions<TValues extends object> {
   /** 'create' (default) or 'edit'. Edit mode uses PUT instead of POST. */
   mode?: 'create' | 'edit'
   /** Item ID — required when mode is 'edit'. Used to PUT to api/:id and auto-fetch data. */
@@ -162,11 +165,11 @@ export interface FeatureFormOptions<TValues extends Record<string, unknown>> {
 /**
  * Table options for useTable.
  */
-export interface FeatureTableOptions<TValues extends Record<string, unknown>> {
+export interface FeatureTableOptions<TValues extends object> {
   /** Subset of schema fields to show as columns. If not provided, all fields are shown. */
   columns?: (keyof TValues & string)[]
   /** Per-column overrides (header text, cell renderer, size, etc.). */
-  columnOverrides?: Partial<Record<keyof TValues & string, Record<string, unknown>>>
+  columnOverrides?: { [K in keyof TValues & string]?: Partial<ColumnDef<FeatureTableFeatures, TValues, TValues[K]>> }
   /**
    * Rows per page. When omitted, pagination is disabled and the row model
    * carries every row.
@@ -177,7 +180,7 @@ export interface FeatureTableOptions<TValues extends Record<string, unknown>> {
 /**
  * Return type of feature.useTable().
  */
-export interface FeatureTableResult<TValues extends Record<string, unknown>> {
+export interface FeatureTableResult<TValues extends object> {
   /**
    * The reactive TanStack Table instance.
    *
@@ -197,7 +200,7 @@ export interface FeatureTableResult<TValues extends Record<string, unknown>> {
 /**
  * The feature object returned by defineFeature().
  */
-export interface Feature<TValues extends Record<string, unknown>> {
+export interface Feature<TValues extends object> {
   /** Feature name. */
   name: string
   /** API base path. */
@@ -233,9 +236,9 @@ export interface Feature<TValues extends Record<string, unknown>> {
     id: string | number | (() => string | number | undefined | null),
   ) => UseQueryResult<TValues, unknown>
 
-  /** Search with a reactive signal term. */
+  /** Search with a term that changes: a signal, or any function that reads one. */
   useSearch: (
-    searchTerm: Signal<string>,
+    searchTerm: () => string,
     options?: ListOptions,
   ) => UseQueryResult<TValues[], unknown>
 

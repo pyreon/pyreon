@@ -26,6 +26,7 @@ import type {
   FeatureFormState,
   FeatureTableOptions,
   ListOptions,
+  ListParams,
 } from './types'
 
 /**
@@ -82,12 +83,12 @@ interface WriteKeys {
 }
 
 /** The parts of `FeatureConfig` the REST layer reads. */
-type RestOptions<TValues extends Record<string, unknown>> = Pick<
+type RestOptions<TValues extends object> = Pick<
   FeatureConfig<TValues>,
   'fetcher' | 'updateMethod' | 'mapError' | 'unwrapList'
 >
 
-function createFetcher<TValues extends Record<string, unknown>>(rest: RestOptions<TValues>) {
+function createFetcher<TValues extends object>(rest: RestOptions<TValues>) {
   const { fetcher: baseFetcher, mapError, unwrapList, updateMethod = 'PUT' } = rest
   const client = createHttp({
     // Feature owns its error contract — see above.
@@ -167,7 +168,7 @@ function createFetcher<TValues extends Record<string, unknown>>(rest: RestOption
 
 // ─── Schema validation ────────────────────────────────────────────────────────
 
-function createValidator<TValues extends Record<string, unknown>>(
+function createValidator<TValues extends object>(
   schema: unknown,
   customValidate?: SchemaValidateFn<TValues>,
 ): SchemaValidateFn<TValues> | undefined {
@@ -241,7 +242,7 @@ const STAND_INS = ['', '00000000-0000-4000-8000-000000000000', 1]
  * The validator for an item without an id. A schema asks its rules over several fields only when each field is fine, so an
  * answer that is about the id alone does not count: the schema is asked again, with an id that it may accept.
  */
-function createValidatorWithoutId<TValues extends Record<string, unknown>>(
+function createValidatorWithoutId<TValues extends object>(
   schema: unknown,
   customValidate?: SchemaValidateFn<TValues>,
 ): SchemaValidateFn<TValues> {
@@ -264,7 +265,7 @@ function createValidatorWithoutId<TValues extends Record<string, unknown>>(
 }
 
 /** No user can give an id that has no field on the page, so a missing one is not asked for and not sent. */
-function isIdMissing(form: object, values: Record<string, unknown>): boolean {
+function isIdMissing(form: object, values: { readonly [ID]?: unknown }): boolean {
   return (values[ID] === undefined || values[ID] === '') && !_isOnPage(form, ID)
 }
 
@@ -274,6 +275,13 @@ function resolvePageValue(page: number | (() => number) | undefined): number | u
   if (page === undefined) return undefined
   if (typeof page === 'function') return page()
   return page
+}
+
+/** What `params` is now. Read inside the options of a query, so that the query follows the signals in it. */
+function currentParams(options: ListOptions | undefined): ListParams | undefined {
+  const params = options?.params
+
+  return typeof params === 'function' ? params() : params
 }
 
 // ─── defineFeature ────────────────────────────────────────────────────────────
@@ -297,7 +305,7 @@ function resolvePageValue(page: number | (() => number) | undefined): number | u
  * })
  * ```
  */
-export function defineFeature<TValues extends Record<string, unknown>>(
+export function defineFeature<TValues extends object>(
   config: FeatureConfig<TValues>,
 ): Feature<TValues> {
   const { name, schema, api } = config
@@ -387,9 +395,7 @@ export function defineFeature<TValues extends Record<string, unknown>>(
         const pageValue = resolvePageValue(options?.page)
         const pageSize = options?.pageSize ?? 20
 
-        const params: Record<string, string | number | boolean> = {
-          ...options?.params,
-        }
+        const params: ListParams = { ...currentParams(options) }
 
         if (pageValue !== undefined) {
           params.page = pageValue
@@ -430,13 +436,18 @@ export function defineFeature<TValues extends Record<string, unknown>>(
     },
 
     useSearch(searchTerm, options?: ListOptions) {
-      return _useQuery(() => ({
-        queryKey: featureKey('search', searchTerm()),
-        queryFn: ({ signal: abortSignal }) =>
-          http.list<TValues>(api, { ...options?.params, q: searchTerm() }, abortSignal),
-        enabled: searchTerm().length > 0,
-        ...(options?.staleTime != null ? { staleTime: options.staleTime } : {}),
-      }))
+      return _useQuery(() => {
+        const term = searchTerm()
+        const params = currentParams(options)
+
+        return {
+          // The params are part of the answer, so they are part of its key.
+          queryKey: params ? featureKey('search', term, params) : featureKey('search', term),
+          queryFn: ({ signal: abortSignal }) => http.list<TValues>(api, { ...params, q: term }, abortSignal),
+          enabled: term.length > 0,
+          ...(options?.staleTime != null ? { staleTime: options.staleTime } : {}),
+        }
+      })
     },
 
     // ─── Mutations ──────────────────────────────────────────────────
