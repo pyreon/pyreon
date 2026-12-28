@@ -1,7 +1,7 @@
 # Build with Bun (the project's package manager: bun.lock, `bun run build`)
 # from the official image. Do not swap this for `corepack prepare bun`:
 # corepack never supported Bun, and Node 25+ no longer ships corepack.
-FROM oven/bun:1@sha256:1d22548f177f4ff38e0c15baa3c2c46c6c2060ba2d1bc573bb4720b407548f1d AS build
+FROM oven/bun:1@sha256:01967713f1169462f5d7a800801b3371a1061262bb44b9425a9049cee5d8eed8 AS build
 WORKDIR /app
 COPY package.json bun.lock* ./
 RUN bun install --frozen-lockfile
@@ -12,13 +12,13 @@ RUN bun run build
 # packages (@pyreon/*, and whatever else the routes use) from node_modules
 # at runtime. Installed on Alpine (musl), like the runtime image, so a
 # native addon gets the matching binary.
-FROM oven/bun:1-alpine@sha256:4cf82f5686b196504fe119db3fcd9185b191f82ece82c40680e597228ec6070a AS deps
+FROM oven/bun:1-alpine@sha256:7e147893b5d516a55e86dddb9e2613c9ff255533f43d88ae870f5fc86e897645 AS deps
 WORKDIR /app
 COPY package.json bun.lock* ./
 RUN bun install --frozen-lockfile --production
 
 # Run on Node: the node adapter emits a node:http runner.
-FROM node:26-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5
+FROM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33
 WORKDIR /app
 # dist/index.js (the emitted node:http runner) + dist/server/ (SSR bundle)
 # + dist/client/ (static assets); dist/package.json marks it ESM. The SSR
