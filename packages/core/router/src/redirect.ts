@@ -13,9 +13,10 @@ interface RedirectInfo {
 }
 
 /**
- * Throw inside a route loader to redirect the navigation server-side
- * (during SSR returns a 302/307 `Location:` response) and client-side
- * (during CSR triggers `router.replace()` before the layout renders).
+ * Throw inside a route loader, a guard or route middleware to redirect the
+ * navigation server-side (during SSR returns a 302/307 `Location:` response)
+ * and client-side (during CSR triggers `router.replace()` before the layout
+ * renders). In a guard or middleware it is the same as returning the path.
  *
  * The auth-gate use case: replaces the fragile `onMount + router.push()`
  * workaround. `onMount` doesn't fire reliably under nested-layout dev SSR +

@@ -63,7 +63,7 @@ describe('push and Back', () => {
   const refusals: [Refusal, string, string, string[]][] = [
     ['false', 'cancelled', '/', []],
     ['path', 'committed', '/login', []],
-    ['redirect', 'cancelled', '/', []],
+    ['redirect', 'committed', '/login', []],
     ['error', 'cancelled', '/', ['refused']],
     ['notFound', 'cancelled', '/', []],
   ]
@@ -105,7 +105,7 @@ describe('the first page', () => {
   test.each<[Refusal, string, number, string[]]>([
     ['false', '/admin/users', 0, []],
     ['path', '/login', 1, []],
-    ['redirect', '/admin/users', 0, []],
+    ['redirect', '/login', 1, []],
     ['error', '/admin/users', 0, ['refused']],
     ['notFound', '/admin/users', 0, []],
   ])('a step that refuses (%s): nothing after it runs, and nothing of the route shows', async (how, path, matched, errors) => {
