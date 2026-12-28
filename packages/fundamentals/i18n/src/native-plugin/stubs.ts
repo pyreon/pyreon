@@ -25,9 +25,9 @@ export const I18N_SWIFT_STUBS = `public final class PyreonI18n {
     messages: [String: [String: String]],
     fallbackLocale: String? = nil
   ) { self.locale = locale }
-  // t(key) OR t(key, interpolation values) — the emit passes [String: Any]-shaped
-  // dictionary literals ([String: String] and [String: Int] both coerce).
-  public func t(_ key: String, _ values: [String: Any] = [:]) -> String { "" }
+  public func t(_ key: String) -> String { "" }
+  // The values of a t(key, { … }) call; \`undefined\` names those whose nil is an \`undefined\` on the web.
+  public func t(_ key: String, _ values: [String: Any?], undefined: Set<String> = []) -> String { "" }
 }
 `
 
@@ -48,16 +48,10 @@ class PyreonI18n(
     return key
   }
   // Two-arg overload — interpolation + CLDR plurals. Mirrors the
-  // REAL runtime-kotlin signature t(key, values: Map<String, Any?>)
+  // REAL runtime-kotlin signature t(key, values: Map<String, Any?>, undefined)
   // (see PyreonI18n.kt) so the emitted dict-arg call shape
   // i18n.t("items", mapOf("count" to n)) typechecks here.
-  fun t(key: String, values: Map<String, Any?>): String {
-    var out = t(key)
-    for ((name, value) in values) {
-      out = out.replace("{{" + name + "}}", value?.toString() ?: "")
-    }
-    return out
-  }
+  fun t(key: String, values: Map<String, Any?>, undefined: Set<String> = emptySet()): String = t(key) + values.size + undefined.size
 }
 `
 

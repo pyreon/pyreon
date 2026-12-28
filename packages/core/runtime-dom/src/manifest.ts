@@ -275,7 +275,7 @@ declare function reportToTelemetry(name: string, data: unknown): void`,
       kind: 'function',
       signature: 'trackInputLimits(): void',
       summary:
-        'Keep the value of an `<input>` right when its `type`, `min`, `max` or `step` is written after it or changes later. A range ends at 100 until it has another `max`, so the browser cuts a value of 150 that comes first; with this on, the app\'s value is written again after each of these attributes, until the user changes the field. The compiler emits the call for a module with such an `<input>`, so call it yourself only for a field that the compiler cannot see: `type: \'range\'` in a spread, in `h()`, or with a compat package. Once when the app starts; calling it again does nothing. In development a warning says when a range was cut for that reason.',
+        'Keep the value of an `<input>` right when its `type`, `min`, `max` or `step` is written after it or changes later. A range ends at 100 until it has another `max`, so the browser cuts a value of 150 that comes first; with this on, the app\'s value is written again after each of these attributes, until the user changes the field. The compiler emits the call for a module with such an `<input>`, also in `h()` or as `tag="input"`, and for a component with `type="range"`, such as a styled input. Call it yourself only for a field that the compiler cannot see: `type: \'range\'` in a spread, or an app that is not compiled or uses a compat package. Once when the app starts; calling it again does nothing. In development a warning says when a range was cut for that reason.',
       example: `import { h } from "@pyreon/core"
 import { mount, trackInputLimits } from "@pyreon/runtime-dom"
 
@@ -293,7 +293,7 @@ mount(h("input", { value: 150, type: "range", max: 200 }), document.body) // sho
       kind: 'function',
       signature: 'trackSelectOptions(): void',
       summary:
-        'Let a `<select value>` wait for its option. Setting the value selects an option only if it exists at that moment, so a list that loads after the mount would leave the first option selected. With this on, the select takes the value once the option arrives, unless the user has picked one before. It also gives the option of the first value the `selected` attribute, as the server does, so `form.reset()` goes back to it. The compiler emits the call for a module with a `<select value>` or a `<select {...spread}>`; call it yourself, once when the app starts, only when you build selects with `h()` or a compat package.',
+        'Let a `<select value>` wait for its option. Setting the value selects an option only if it exists at that moment, so a list that loads after the mount would leave the first option selected. With this on, the select takes the value once the option arrives, unless the user has picked one before. It also gives the option of the first value the `selected` attribute, as the server does, so `form.reset()` goes back to it. The compiler emits the call for a module with a `<select value>` or a `<select {...spread}>`, also in `h()` or as `tag="select"`, and for one that makes a component of it: `styled(\'select\')`. Call it yourself, once when the app starts, only in an app that is not compiled or uses a compat package.',
       example: `import { h, For } from "@pyreon/core"
 import { signal } from "@pyreon/reactivity"
 import { mount, trackSelectOptions } from "@pyreon/runtime-dom"
