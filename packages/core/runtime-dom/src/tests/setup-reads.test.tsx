@@ -271,9 +271,8 @@ describe('elements without a component around them, shown by an effect', () => {
         core.h(
           'ul',
           null,
-          core.h(core.For as never, { each: () => rows, by: (i: number) => i }, (i: number) =>
-            core.h('li', { ref }, i),
-          ),
+          core.h(core.For as never, { each: () => rows, by: (i: number) => i }, ((i: number) =>
+            core.h('li', { ref }, i)) as never),
         ),
     ],
   ]
