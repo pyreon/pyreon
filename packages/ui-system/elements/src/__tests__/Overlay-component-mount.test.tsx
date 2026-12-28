@@ -239,4 +239,49 @@ describe('Overlay component — active modal render (mount)', () => {
 
     cleanup()
   })
+
+  /** A dropdown 32 px below a trigger that stands at the top left corner (no layout here: every size is 0). */
+  const mountDropdown = () => {
+    const calls: { show?: () => void; hide?: () => void } = {}
+    const { cleanup } = mountOverlay({
+      openOn: 'manual',
+      closeOn: 'manual',
+      type: 'dropdown',
+      offsetY: 32,
+      trigger: (p: { ref?: unknown; showContent?: () => void; hideContent?: () => void }) => {
+        calls.show = p.showContent
+        calls.hide = p.hideContent
+
+        return h('button', { ref: p.ref }, 'open')
+      },
+      children: (p: { ref?: unknown }) => h('div', { ref: p.ref, 'data-testid': 'content-7' }, 'menu'),
+    })
+
+    return { show: () => calls.show!(), hide: () => calls.hide!(), cleanup, content: () => document.querySelector<HTMLElement>('[data-testid="content-7"]') }
+  }
+
+  it('gives a dropdown its offsets before the next task', async () => {
+    const { show, content, cleanup } = mountDropdown()
+    show()
+    expect(content()!.style.top).toBe('')
+    await Promise.resolve()
+    expect(content()!.style.top).toBe('2rem')
+    cleanup()
+  })
+
+  it('gives no offsets to content that closed again at once', async () => {
+    const { show, hide, content, cleanup } = mountDropdown()
+    show()
+    const closed = content()!
+    hide()
+    expect(content()).toBeNull()
+    await Promise.resolve()
+    expect(closed.style.top).toBe('')
+
+    // The next opening is placed.
+    show()
+    await Promise.resolve()
+    expect(content()!.style.top).toBe('2rem')
+    cleanup()
+  })
 })
