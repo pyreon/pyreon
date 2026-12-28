@@ -1286,7 +1286,7 @@ jobs:
     #      first Gradle build and the first AVD                   => 1895
     #
     # The same division is the best one by the medians of the green runs:
-    # a 1351, b 1290 + 155. With the prelude (108) a half takes 24-26 min.
+    # a 1376, b 1265 + 155. With the prelude (108) a half takes 25-26 min.
     #
     # The app → shard map is ANDROID_SHARDS below. Every app key a step
     # selects by must be in EXACTLY ONE shard: scripts/native-shards.sh fails
