@@ -1,4 +1,4 @@
-import { h, provide, useContext } from '@pyreon/core'
+import { h, provide } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
 import { computed, signal, untrack } from '@pyreon/reactivity'
 import type { Computed, Signal } from '@pyreon/reactivity'
