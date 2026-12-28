@@ -3263,7 +3263,6 @@
       "name": "@pyreon/coolgrid",
       "version": "0.59.1",
       "dependencies": {
-        "@pyreon/sized-map": "workspace:*",
         "@pyreon/ui-core": "workspace:^",
         "@pyreon/unistyle": "workspace:^",
       },

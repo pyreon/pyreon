@@ -58,6 +58,7 @@ type SpacingStyles = (
   param?: number | string,
   rootSize?: number,
 ) => CssOutput
+
 /** Applies half of the given value as either margin or padding (used for gap and padding distribution). */
 const spacingStyles: SpacingStyles = (type, param, rootSize) => {
   if (isCssVarValue(param)) {

@@ -56,6 +56,7 @@ export const withDefaultBreakpoints = (theme: ThemeLike): Record<string, unknown
     raw = lacksBreakpoints(source) ? { ...source, breakpoints: defaultBreakpoints } : source
     withBreakpoints.set(source, raw)
   }
+
   return enrichTheme(raw)
 }
 

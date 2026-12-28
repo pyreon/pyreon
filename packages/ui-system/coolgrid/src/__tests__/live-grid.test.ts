@@ -73,7 +73,7 @@ const CASES: [Name, string, unknown, unknown, Name[], Partial<Record<Name, Props
 ]
 
 describe('a grid value that changes', () => {
-  it.each(CASES)('%s %s: %j -> %j', (name, prop, first, second, changes, rest = {}) => {
+  it.each(CASES)('%s %s: %j -> %j', (...[name, prop, first, second, changes, rest = {}]) => {
     const before = built(name, prop, first, rest)
     const after = built(name, prop, second, rest)
     const names: Name[] = ['container', 'row', 'col']

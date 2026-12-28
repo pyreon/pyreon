@@ -10,6 +10,8 @@ import { isLive } from './utils'
 export const getThemeColumns = (theme?: Obj): unknown =>
   get(theme, 'grid.columns') || get(theme, 'coolgrid.columns') || DEFAULT_COLUMNS
 
+type UseGridContext = (props: Obj, parent?: Obj) => Context
+
 /**
  * The grid values of a component: its own prop, else the value of the
  * component above it (`parent`), else, for `columns`, the one of the theme.
@@ -17,7 +19,6 @@ export const getThemeColumns = (theme?: Obj): unknown =>
  * A value that can change is a getter of the result, as it is in the props. So
  * the result can be given to the components below as it is, and they follow too.
  */
-type UseGridContext = (props: Obj, parent?: Obj) => Context
 const useGridContext: UseGridContext = (props, parent = {}) => {
   const getTheme = useContext(context)
   const read = (key: string): unknown => {
@@ -28,9 +29,11 @@ const useGridContext: UseGridContext = (props, parent = {}) => {
   }
   const grid: Obj = {}
   for (const key of CONTEXT_KEYS) {
-    if (isLive(props, key) || (props[key] === undefined && isLive(parent, key)))
+    if (isLive(props, key) || (props[key] === undefined && isLive(parent, key))) {
       Object.defineProperty(grid, key, { get: () => read(key), enumerable: true, configurable: true })
-    else grid[key] = read(key)
+    } else {
+      grid[key] = read(key)
+    }
   }
 
   return grid

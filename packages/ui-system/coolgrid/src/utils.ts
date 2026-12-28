@@ -1,4 +1,3 @@
-import { SizedMap } from '@pyreon/sized-map'
 import { omit } from '@pyreon/ui-core'
 import { CONTEXT_KEYS } from './constants'
 import type { Obj } from './types'
@@ -29,16 +28,20 @@ export const isVisible = (value: unknown): boolean =>
 type HasWidth = (size: unknown, columns: unknown) => boolean
 export const hasWidth: HasWidth = (size, columns) => !!(hasValue(size) && hasValue(columns))
 
-/** True when one of these values can change: a prop that reads a signal is a getter. */
 type IsLive = (values: object, ...keys: string[]) => boolean
+
+/** True when one of these values can change: a prop that reads a signal is a getter. */
 export const isLive: IsLive = (values, ...keys) =>
   keys.some((key) => Object.getOwnPropertyDescriptor(values, key)?.get !== undefined)
 
 type GridStyles = Obj & { extraStyles?: unknown }
 
 // Per css object (or `NO_CSS`), so an entry goes with the css it was made for.
-const sharedStyles = new WeakMap<object, SizedMap<string, GridStyles>>()
+const sharedStyles = new WeakMap<object, Map<string, GridStyles>>()
 const NO_CSS = {}
+const MAX_SHARED = 256
+
+type GridElement = (styles: () => GridStyles, live: boolean) => GridStyles | (() => GridStyles)
 
 /**
  * The styles of a component for `styled()`, as its `$element` prop. Equal styles
@@ -48,19 +51,21 @@ const NO_CSS = {}
  * With a value that can change it is a function, which `styled()` calls again
  * after each change.
  */
-type GridElement = (styles: () => GridStyles, live: boolean) => GridStyles | (() => GridStyles)
 export const gridElement: GridElement = (styles, live) => {
   if (live) return styles
   const own = styles()
   const { extraStyles, ...values } = own
   const css = Object(extraStyles) === extraStyles ? (extraStyles as object) : NO_CSS
   let shared = sharedStyles.get(css)
-  if (!shared) sharedStyles.set(css, (shared = new SizedMap({ maxEntries: 256 })))
+  if (!shared) sharedStyles.set(css, (shared = new Map()))
   const key = JSON.stringify(css === NO_CSS ? own : values)
   const known = shared.get(key)
-  if (!known) shared.set(key, own)
+  if (known) return known
+  // Styles that change all the time start over; the class is worked out again.
+  if (shared.size === MAX_SHARED) shared.clear()
+  shared.set(key, own)
 
-  return known ?? own
+  return own
 }
 
 /** Strips grid context keys from a props object so they are not forwarded to the DOM element. */

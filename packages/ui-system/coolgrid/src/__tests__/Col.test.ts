@@ -15,6 +15,7 @@ vi.mock('@pyreon/core', async (importOriginal) => {
       if (mockUseContext.mock.results.length > 0 || mockUseContext.mock.calls.length > 0) {
         return mockUseContext(ctx)
       }
+
       return original.useContext(ctx)
     },
   }
