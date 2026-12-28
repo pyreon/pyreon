@@ -42,7 +42,13 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs'
-import { dirname, isAbsolute, join as pathJoin, relative as pathRelative } from 'node:path'
+import {
+  dirname,
+  isAbsolute,
+  join as pathJoin,
+  relative as pathRelative,
+  resolve as pathResolve,
+} from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   _getCompatTarget,
@@ -722,7 +728,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
   // drives `buildStart` without one (then only the name-based skips apply).
   let configOutputDirs: string[] = []
   let viteCacheDir: string | undefined
-  // Vite's resolved (realpath'd) root. `projectRoot` is the user's spelling,
+  // Vite's resolved (realpath'd) root. `projectRoot` is the path the user gave,
   // which may go through a symlink (macOS `/var` → `/private/var`). Vite's
   // module ids start with the resolved one, so whatever is compared with an id
   // starts there too: the prescanned files and the path in an island's name.
@@ -843,8 +849,9 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
 
     config(userConfig, env) {
       isBuild = env.command === 'build'
-      // Capture the project root for package resolution in resolveId
-      projectRoot = userConfig.root ?? process.cwd()
+      // Capture the project root for package resolution in resolveId. Absolute (`vite build web`
+      // gives 'web'): the packages of a monorepo are above the folder the command runs in.
+      projectRoot = pathResolve(userConfig.root || '.')
 
       // Tell Vite's dep scanner not to pre-bundle the aliased framework imports —
       // they resolve to workspace packages via our resolveId hook, not node_modules.
