@@ -20,7 +20,8 @@ import { scannedFiles } from './check-vnode-shape-tests'
 const REPO = join(import.meta.dirname, '..')
 const SCANNED = /^packages\/(?:core|fundamentals|ui-system|zero)\/([^/]+)\/src\//
 /** The hooks of React and Preact themselves, and the examples in the text of a manifest. */
-const NO_HOOKS = /^packages\/core\/runtime-dom\/src\/compat-|\/manifest[^/]*\.ts$/
+const hasNoHooks = (path: string): boolean =>
+  path.startsWith('packages/core/runtime-dom/src/compat-') || /\/manifest[^/]*\.ts$/.test(path)
 
 /** They look something up (a context, a registry, the page), or work something out of it. Nothing there can be lost. */
 const ONLY_READS: Readonly<Record<string, readonly string[]>> = {
@@ -83,7 +84,7 @@ export interface Hook {
 /** The hooks that one file exports. Pure: unit-tested. */
 export function hooksOf(file: string, source: string): Hook[] {
   const pkg = SCANNED.exec(file)?.[1]
-  if (!pkg || NO_HOOKS.test(file)) return []
+  if (!pkg || hasNoHooks(file)) return []
   const code = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/.*$/gm, '$1')
   // The last one of a name is the implementation, after its overloads.
   const starts = new Map([...code.matchAll(DECLARATION)].map((match) => [match[1]!, match.index]))
