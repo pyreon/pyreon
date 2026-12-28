@@ -111,7 +111,7 @@ describe('what no platform can say stops the build, with the line and what to wr
     ['a list whose next entry is written while it is walked', 'for (const [i, x] of xs.entries()) { xs[i + 1] = x }', /changes `xs` while it walks over it/],
     ['a list that shrinks while its entries are walked by one name', 'for (const pair of xs.entries()) { xs.splice(pair[0], 1) }', /changes `xs` while it walks over it/],
     ['a record that grows while for…in walks it', "const r: Record<string, number> = { a: 1 }; for (const k in r) { r[k + '!'] = 1 }", /changes entries of `r`/],
-    ['delete', 'const r: Record<string, number> = { a: 1 }; delete r.a', /`delete` has no form there.*`Map`/],
+    ['delete', 'const r: Record<string, number> = { a: 1 }; delete r.a', /`delete` has no form there.*`Map`.*`map\.delete\(key\)`/],
     ['for await', 'const g = async (): Promise<void> => { for await (const x of xs) { xs.at(x) } }; g()', /Wait for the whole list first/],
     ['for…in of a list', 'let s = 0; for (const i in xs) { s += 1 }', /for \(const \[i, x\] of list\.entries\(\)\)/],
     ['a function in a loop that keeps a counter the body changes', 'const fs: (() => number)[] = []; for (let i = 0; i < 9; i++) { fs.push(() => i); i += 1 }', /keeps `i`.*const now = i/],

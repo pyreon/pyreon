@@ -1725,10 +1725,11 @@ instead. None is left out.
   `{ … }` blocks, and several names in one `const`.
 
 What stops the build: a label on something other than a loop, `for await`, a
-generator, a class inside a function, an inner function that calls itself, a
-default or an object `...rest` in a pattern, a `Map` or a list that a `for…of`
-over its pairs adds to or removes from (removing the entry of this turn is
-fine), and `Object.is` with `0` or with two unknown numbers, because a whole
+generator, `delete` (keep the entries in a `Map`, and write
+`map.delete(key)`), a class inside a function, an inner function that calls itself, a
+default or an object `...rest` in a pattern, a `for…of` over pairs, or with a
+pattern, whose body changes what it walks over (`list[i] = …` for the entry of
+this turn is fine), and `Object.is` with `0` or with two unknown numbers, because a whole
 number has no `-0` natively. A function that nothing on a platform calls only
 gives a warning.
 

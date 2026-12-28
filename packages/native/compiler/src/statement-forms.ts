@@ -537,7 +537,7 @@ function severalInOne(written: AnyNode, place: StatementPlace): StatementForm | 
   if (inner.type === 'SequenceExpression') return { statements: (inner.expressions as AnyNode[]).map((part) => statement(part, part)) }
 
   if (inner.type === 'UnaryExpression' && inner.operator === 'delete') {
-    return { stop: '`delete` has no form there. Keep the entries in a `Map`, which has `delete(key)`, or make a new object without the field.', at: inner }
+    return { stop: '`delete` has no form there. Keep the entries in a `Map`, and write `map.delete(key)`.', at: inner }
   }
 
   return inner.type === 'AssignmentExpression' && PATTERNS.has(inner.left.type as string) ? patternAssigned(inner, place) : undefined
