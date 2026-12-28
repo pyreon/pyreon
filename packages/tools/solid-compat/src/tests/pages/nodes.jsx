@@ -10,6 +10,7 @@ const Wrap = (props) => <section>{props.children}</section>
 export default function App() {
   const mapped = mapArray(names, (name, at) => <Field of={name + at()} />)
   const places = indexArray(names, (name, at) => <li>{at}:{name()}</li>)
+  const later = mapArray(names, (name) => <Field of={'later ' + name} />)
   const ends = createMemo(() => [<b>first</b>, <b>{last()}</b>])
   const one = <Field of="one" />, two = <Field of="two" />
   const [isTurned, setTurned] = createSignal(false)
@@ -17,6 +18,7 @@ export default function App() {
   return <div>
     <p>{mapped()}</p>
     <p>{isLoading() ? 'loading' : mapArray(names, (name) => <i>{name}</i>)()}</p>
+    <p>{isLoading() ? 'loading' : later()}</p>
     <ul>{places()}</ul>
     <p>{isTurned() ? [two, 'then', one] : [one, 'then', two]}</p>
     <p>{names().map((name) => <u>{name}</u>)}</p>
