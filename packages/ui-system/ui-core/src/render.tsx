@@ -50,7 +50,7 @@ export const renderPlain = (content: unknown, attachProps?: Attached): VNodeChil
   show(content, attachProps, (one) => one as VNodeChild)
 
 /** A function that asks for no props and does not say that it is a component, as the compiler makes one of `{open() ? … : …}`. */
-const isBare = (value: unknown): value is (props?: Attached) => unknown =>
+const isBare = (value: unknown): value is () => unknown =>
   typeof value === 'function' && value.length === 0 && !hasMarker(value)
 
 /** What a parent gives to its children. */
@@ -73,11 +73,11 @@ export const renderChild = (content: unknown, given: Given): VNodeChild => {
   const each = (list: readonly VNodeChild[]) => list.map((one) => renderChild(one, given))
   if (Array.isArray(content)) return given.each ? (each(content) as VNodeChild) : content
   if (isBare(content)) {
-    const props = given.component
-    // It may be a component without a marker, so it is called as one. A bare function that it returns is an accessor.
+    // Without the props: the compiler's function for `{props.children}` hands arguments on, and a component gets its
+    // props from `h()`, where a value that changes becomes a getter. In a component, because it may be one itself.
     const into = (result: unknown): VNodeChild =>
       isBare(result) ? ((() => into(result())) as VNodeChild) : renderChild(result, given)
-    const Child = (): VNodeChild => into(content(props))
+    const Child = (): VNodeChild => into(content())
 
     return h(Child, null)
   }

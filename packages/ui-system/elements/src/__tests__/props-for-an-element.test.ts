@@ -344,6 +344,22 @@ describe.each(['h()', 'client'] as const)('what changes later, %s', (written) =>
     expect(show(h(App, null)).innerHTML).toContain('<b class="hot">x</b>')
   })
 
+  it('a function with parameters that a component hands on gets the props as a component does', async () => {
+    const given: Props[] = []
+    const App = compile(
+      `const Menu = (props) => <Overlay isOpen type="modal" align="top" trigger={props.trigger}>{props.children}</Overlay>
+       const App = () => <Menu trigger={(t) => <button ref={t.ref}>open</button>}>{(t) => { given.push(t); return <p ref={t.ref}>content</p> }}</Menu>`,
+      { given },
+      written,
+    )
+    show(h(App, null))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(document.querySelector('p')!.textContent).toBe('content')
+    expect(given).toHaveLength(1)
+    // Values of now, not the functions that give them.
+    expect([given[0]!.active, given[0]!.align, typeof given[0]!.alignX, given[0]!.role]).toEqual([true, 'top', 'string', 'dialog'])
+  })
+
   it('both refs get the element and let go of it, and both handlers run, the own one first', () => {
     const calls: string[] = []
     const own = { current: null as Element | null }
