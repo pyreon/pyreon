@@ -117,6 +117,9 @@ describe('onBeforeRouteLeave', () => {
 /** Who is on the screen and goes away is asked, once in a navigation: nothing that is typed into a page goes without a question. */
 describe('who is asked, and whose view goes', () => {
   type Answer = () => unknown
+  const breaks: Answer = () => {
+    throw new Error('broken')
+  }
 
   afterEach(() => vi.restoreAllMocks())
 
@@ -164,7 +167,7 @@ describe('who is asked, and whose view goes', () => {
           log.asked.push(name)
           log.questions.push(`${name} → ${to.path}`)
 
-          return log.leaves[name]?.()
+          return log.leaves[name]?.() as undefined
         },
         ...more,
         ...(more.loader && {
@@ -351,10 +354,10 @@ describe('who is asked, and whose view goes', () => {
   })
 
   test.each<[where: 'says' | 'leaves', what: string, step: Answer, errors: number]>([
-    ['says', 'throws', () => { throw new Error('broken') }, 1],
+    ['says', 'throws', breaks, 1],
     ['says', 'throws `notFound()`', () => notFound(), 0],
     ['says', 'throws `redirect()`', () => redirect('/plain'), 0],
-    ['leaves', 'throws', () => { throw new Error('broken') }, 1],
+    ['leaves', 'throws', breaks, 1],
     ['leaves', 'throws `notFound()`', () => notFound(), 0],
     ['leaves', 'throws `redirect()`', () => redirect('/plain'), 0],
   ])('behind the loaders a leave guard (%s) that %s ends the navigation like one in front of them', async (where, _what, step, errors) => {
