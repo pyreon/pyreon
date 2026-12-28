@@ -12,7 +12,7 @@ import { lttbIndices, minMaxBuckets } from './decimate-values'
 import { warnOnce } from './dev-warn'
 import { resolveChartTheme, tooltipStyle, useChartTheme } from './theme'
 import type { VNode } from '@pyreon/core'
-import { batch, effect, isClient, isServer, signal, untrack } from '@pyreon/reactivity'
+import { batch, computed, effect, isClient, isServer, signal, untrack } from '@pyreon/reactivity'
 import { getFrameSerializer } from './frame-seam'
 import { canKeyMorph, keyedGeometry, keyedGeoCmds, keyedMorphGeometry, maskForMorph, morphMatches } from './keyed-morph'
 import type { KeyedGeo } from './keyed-morph'
@@ -499,6 +499,9 @@ function drawWidth(el: HTMLCanvasElement, explicit: Double | undefined): Double 
   return w > 0 ? w : 300
 }
 
+/** What the marks make of all rows. */
+interface ResolvedRows { series: Series[]; categories: string[] }
+
 /** `<PlotChart>` with every interaction feature: the toolbox, save-as-image, the brushes, the navigator and the presets. */
 export function PlotChart<T>(props: PlotChartProps<T>): VNode {
   return plotCore(props, ALL_PLOT_FEATURES)
@@ -903,6 +906,16 @@ export function plotCore<T>(props: PlotChartProps<T>, features: PlotFeatures): V
   // it. Read inside the draw effect so a mode flip repaints.
   const themeOf = useChartTheme()
   const theme = (): ChartTheme => resolveChartTheme(themeOf(), props.theme)
+  /**
+   * Every row through every mark: one pass per change for the drawing, the navigator, the description and the table.
+   * A computed, so that a signal read by an accessor (`y={(d) => d.value * rate()}`) counts as a change too.
+   */
+  const resolvedRows = computed<ResolvedRows>(() => {
+    const rows = readData()
+    const { palette, ramp } = theme()
+
+    return { series: resolveMarks(rows, props.marks, palette, ramp), categories: resolveCategories(rows, props.x) }
+  })
   // The per-datum colour descriptor a mark carries (`fill`), if any: its table / tooltip companions and ramp legend ride on it, so a chart without one never references them.
   const paintOf = (): ItemFill<T> | undefined => props.marks.find((m) => m.options.fill !== undefined)?.options.fill as ItemFill<T> | undefined
 
@@ -1021,11 +1034,11 @@ export function plotCore<T>(props: PlotChartProps<T>, features: PlotFeatures): V
     const gi = (i: number): number => (keep === null ? i : keep[i]!) + off
     builtKeys = props.by === undefined ? null : rows.map((d, i) => props.by!(d, gi(i)))
     // A frame over EVERY row (no zoom, no decimation) resolves exactly what
-    // the accessible description and table resolve, so both read one memo
+    // the accessible description and table resolve, so both read `resolvedRows`
     // instead of walking every row through every accessor twice (measured:
     // 26% of mount JS at 1M points). A zoomed or thinned frame resolves its
     // own subset, with accessors seeing GLOBAL indices.
-    const full = rows === allRows ? resolveFull(allRows) : null
+    const full = rows === allRows ? resolvedRows() : null
     const resolved = full !== null ? full.series : resolveMarks(rows, props.marks.map((m) => ({
       ...m,
       // magicType: a line/bar switch retypes the INDEPENDENT marks only —
@@ -1219,7 +1232,7 @@ export function plotCore<T>(props: PlotChartProps<T>, features: PlotFeatures): V
       legendRight = placed.right
     }
 
-    const shadeLegend = paintOf()?.legend?.(resolveFull(rows).series, { x: 0, y: titleH + legendH, w }, theme())
+    const shadeLegend = paintOf()?.legend?.(resolvedRows().series, { x: 0, y: titleH + legendH, w }, theme())
     for (const c of shadeLegend?.cmds ?? []) legendCmds.push(c)
     const top = titleH + legendH + (shadeLegend?.height ?? 0)
     topOffset = top
@@ -1280,7 +1293,7 @@ export function plotCore<T>(props: PlotChartProps<T>, features: PlotFeatures): V
       : renderChartIn(spec, measure, l)
     if (!morphing) morphFrom = null
     const cmds = coreCmdsFor(plotCmds)
-    const navCmds = shiftCmds(navigatorCmds(rows, pw, hgt - presetH - navH - legendBottom, navH), legendLeft, 0.0)
+    const navCmds = shiftCmds(navigatorCmds(pw, hgt - presetH - navH - legendBottom, navH), legendLeft, 0.0)
     if (navRect !== null && legendLeft !== 0.0) navRect = { ...navRect, x: navRect.x + legendLeft }
     const navStr = JSON.stringify(navRect)
     if (navStr !== untrack(navJson)) navJson.set(navStr)
@@ -1311,23 +1324,24 @@ export function plotCore<T>(props: PlotChartProps<T>, features: PlotFeatures): V
   // strip was re-resolving every row on every entrance and tween frame) and
   // thinned to the strip's width — a 36px-tall overview needs the min/max
   // envelope per pixel column, not 100k points.
-  let navCache: { rows: readonly T[]; marks: readonly Mark<T>[]; w: Double; values: Double[]; color: string } | null = null
-  const navigatorSeries = (allRows: readonly T[], w: Double): { values: Double[]; color: string } => {
+  let navCache: { full: ResolvedRows; w: Double; values: Double[]; color: string } | null = null
+  const navigatorSeries = (w: Double): { values: Double[]; color: string } => {
     const c = navCache
-    if (c !== null && c.rows === allRows && c.marks === props.marks && c.w === w) return c
-    const first = resolveMarks(allRows, props.marks, theme().palette).find((x) => x.values.length > 1)
+    const full = resolvedRows()
+    if (c !== null && c.full === full && c.w === w) return c
+    const first = full.series.find((x) => x.values.length > 1)
     const buckets = Math.max(1, Math.floor(w / 2.0))
-    const next = { rows: allRows, marks: props.marks, w, values: minMaxBuckets(first?.values ?? [], buckets), color: first?.color ?? '#000000' }
+    const next = { full, w, values: minMaxBuckets(first?.values ?? [], buckets), color: first?.color ?? '#000000' }
     navCache = next
 
     return next
   }
   /** The navigator strip — engine-laid-out (iOS and Android drive the same one); `navRect` is what the drag measures against. */
-  const navigatorCmds = (allRows: readonly T[], w: Double, y0: Double, navH: Double): DrawCmd[] => {
+  const navigatorCmds = (w: Double, y0: Double, navH: Double): DrawCmd[] => {
     navRect = null
     const zm = features.zoom
     if (props.navigator !== true || navH <= 0.0 || zm === undefined) return []
-    const nav = navigatorSeries(allRows, w)
+    const nav = navigatorSeries(w)
     const l = zm.renderNavigator(
       nav.values,
       nav.color,
@@ -2049,30 +2063,15 @@ export function plotCore<T>(props: PlotChartProps<T>, features: PlotFeatures): V
     return idx < 0 ? idx : globalOf(idx, viewRange(readData()).from)
   }
 
-  // The a11y input is read by the description, the table and every keystroke;
-  // resolving the marks over all rows each time was a full O(N) pass per read.
-  // Memoized on the inputs' identity — a new rows array or marks array is a new pass.
-  let lastFull: { rows: readonly T[]; marks: readonly Mark<T>[]; x: ((d: T, i: number) => string) | undefined; palette: readonly string[]; series: Series[]; categories: string[] } | null = null
-  /** Every row through every mark, memoized on the inputs that decide it. */
-  const resolveFull = (rows: readonly T[]): { series: Series[]; categories: string[] } => {
-    const palette = theme().palette
-    const m = lastFull
-    if (m !== null && m.rows === rows && m.marks === props.marks && m.x === props.x && m.palette === palette) return m
-    const next = { rows, marks: props.marks, x: props.x, palette, series: resolveMarks(rows, props.marks, palette, theme().ramp), categories: resolveCategories(rows, props.x) }
-    lastFull = next
-
-    return next
-  }
-  let a11yMemo: { rows: readonly T[]; marks: readonly Mark<T>[]; labels: readonly string[] | undefined; format: Formatter | undefined; title: string | undefined; locale: string | undefined; messages: ChartMessages | undefined; input: A11yInput } | null = null
+  let a11yMemo: { full: ResolvedRows; labels: readonly string[] | undefined; format: Formatter | undefined; title: string | undefined; locale: string | undefined; messages: ChartMessages | undefined; input: A11yInput } | null = null
   const a11yInput = (): A11yInput => {
-    const rows = readData()
+    const full = resolvedRows()
     const m = a11yMemo
     const fmtNow = resolvedFormat()
     const locale = props.locale
     const own = props.messages
-    if (m !== null && m.rows === rows && m.marks === props.marks && m.labels === props.seriesLabels && m.format === fmtNow && m.title === props.title && m.locale === locale && m.messages === own) return m.input
+    if (m !== null && m.full === full && m.labels === props.seriesLabels && m.format === fmtNow && m.title === props.title && m.locale === locale && m.messages === own) return m.input
     const messages = chartMessagesFor(locale, own)
-    const full = resolveFull(rows)
     const resolved = full.series
     const input: A11yInput = {
       title: props.title,
@@ -2100,7 +2099,7 @@ export function plotCore<T>(props: PlotChartProps<T>, features: PlotFeatures): V
         ...(s.rValues !== undefined ? { rValues: s.rValues } : {}),
       })),
     }
-    a11yMemo = { rows, marks: props.marks, labels: props.seriesLabels, format: fmtNow, title: props.title, locale, messages: own, input }
+    a11yMemo = { full, labels: props.seriesLabels, format: fmtNow, title: props.title, locale, messages: own, input }
 
     return input
   }

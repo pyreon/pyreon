@@ -6,7 +6,9 @@ import type { VNode } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
 import { query } from '@pyreon/test-utils'
+import { PlotChart } from './Chart'
 import { Bar, Chart, Line, Zoom } from './grammar'
+import { bars } from './marks'
 import { PieChart } from './PieChart'
 import type { Pt } from './types'
 
@@ -176,6 +178,32 @@ describe('what only the drawing reads', () => {
     const fresh = mounted(build(format(() => 'USD')))
     unit.set('USD')
     expect(chart.frames().at(-1)).toEqual(fresh.frames().at(-1))
+    chart.dispose()
+    fresh.dispose()
+  })
+
+  const scaled = (by: () => number): Record<string, VNode> => {
+    const y = (d: Row): number => d.value * by()
+    const x = (d: Row): string => `${d.name}${by()}`
+    const pan = h(Zoom, { navigator: true, brush: () => undefined })
+
+    return {
+      'the value of a mark': plot({ animate: false }, { y }),
+      'the value of a mark, in the navigator': h(Chart, { data: ROWS, animate: false, accessibleTable: false } as never, h(Bar, { y } as never), pan),
+      'the value of a PlotChart': h(PlotChart, { data: ROWS, marks: [bars(y)], animate: false, accessibleTable: false } as never),
+      'the name of a row': plot({ animate: false, x }),
+    }
+  }
+  it.each(Object.keys(scaled(() => 1)))('a signal in %s, in the drawing and in the description', (name) => {
+    const by = signal(1)
+    const chart = mounted(scaled(() => by())[name]!)
+    const fresh = mounted(scaled(() => 7)[name]!)
+    settle()
+    by.set(7)
+    settle()
+    expect(chart.frames().at(-1)).toEqual(fresh.frames().at(-1))
+    const said = (root: HTMLElement): string | null => query(root, 'canvas').getAttribute('aria-label')
+    expect(said(chart.root)).toBe(said(fresh.root))
     chart.dispose()
     fresh.dispose()
   })
