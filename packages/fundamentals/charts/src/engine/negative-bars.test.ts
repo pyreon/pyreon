@@ -1,7 +1,7 @@
-// Bars on an axis that ends at zero or below it: they hang from zero, as the bars of a mixed chart do.
+// Bars and areas on an axis that ends at zero or below it: they hang from zero, as the bars of a mixed chart do.
 
 import { describe, expect, it } from 'vitest'
-import { bars, groupedBars, resolveCategories, resolveMarks } from './marks'
+import { area, bars, groupedBars, resolveCategories, resolveMarks } from './marks'
 import { plotHitBars } from './plot-hit'
 import { zeroLine } from './scale'
 import { defaultTheme, layoutChart, renderChart } from './render'
@@ -99,4 +99,32 @@ it('the rounded corners are at the free end', () => {
   const corners = (horizontal: boolean) => drawn(specOf('plain', LOSSES.slice(0, 1), horizontal))[0]!.corners
   expect(corners(false)).toEqual([0, 0, 3, 3])
   expect(corners(true)).toEqual([3, 0, 0, 3])
+})
+
+describe('the foot of an area', () => {
+  const footOf = (values: number[], more: Partial<ChartSpec> = {}): 'top' | 'floor' => {
+    const rows = values.map((v, i) => ({ name: `n${i}`, v }))
+    const spec = { ...specOf('plain', rows, false, more), series: resolveMarks(rows, [area<Row>((d) => d.v)]) }
+    const plot = plotOf(spec)
+    const shape = renderChart(spec, measure).find((c) => c.kind === 'polygon')
+    if (shape?.kind !== 'polygon') throw new Error('no area')
+    // The last two points close the area.
+    const y = shape.points[shape.points.length - 1]!.y
+    expect(shape.points[shape.points.length - 2]!.y).toBe(y)
+    expect([plot.y, plot.y + plot.h]).toContain(y)
+
+    return y === plot.y ? 'top' : 'floor'
+  }
+
+  it('is at the top when all values are negative, so the largest loss has the largest area', () => {
+    expect(footOf([-100, -20, -60])).toBe('top')
+    expect(footOf([-100, -20], { yDomain: { min: -200, max: -10 } })).toBe('top')
+    expect(footOf([-100, -20], { yInverse: true })).toBe('floor')
+  })
+
+  it('stays at the low end of the axis for every other chart', () => {
+    expect(footOf([100, 20, 60])).toBe('floor')
+    expect(footOf([-100, 60])).toBe('floor')
+    expect(footOf([100, 20], { yInverse: true })).toBe('top')
+  })
 })

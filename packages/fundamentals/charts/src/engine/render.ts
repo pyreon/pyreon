@@ -1646,8 +1646,9 @@ export function renderChartIn(raw: ChartSpec, measure: MeasureText, l: PlotLayou
           for (const p of pts) poly.push(p)
           // Close down to the baseline so the fill is a band under the line
           // rather than a polygon between the first and last data points.
-          // The baseline is the domain's minimum.
-          const baseY = yPx(sDomain, plot, sDomain.min)
+          // The baseline is the domain's minimum; an area with only negative
+          // values hangs from the zero line, like a bar.
+          const baseY = yPx(sDomain, plot, sDomain.max > 0.0 ? sDomain.min : zeroLine(sDomain))
           poly.push({ x: pts[pts.length - 1]!.x, y: baseY })
           poly.push({ x: pts[0]!.x, y: baseY })
           // Translucent by default, so the grid and anything drawn under the

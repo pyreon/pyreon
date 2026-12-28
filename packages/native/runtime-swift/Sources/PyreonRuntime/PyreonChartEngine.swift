@@ -7192,7 +7192,7 @@ public func renderChartIn(_ raw: ChartSpec, _ measure: (String, Double) -> Doubl
                     for p in pts {
                       poly.append(p)
                     }
-                    let baseY = yPx(sDomain, plot, sDomain.min)
+                    let baseY = yPx(sDomain, plot, sDomain.max > 0.0 ? sDomain.min : zeroLine(sDomain))
                     poly.append(PyreonChartPt(x: pts[pyreonSub(pts.count, 1)].x, y: baseY))
                     poly.append(PyreonChartPt(x: pts[0].x, y: baseY))
                     out.append(polygonCmd(poly, withAlpha(s.color, (s.areaOpacity ?? AREA_MARK_OPACITY)), sGrad, s.pattern))

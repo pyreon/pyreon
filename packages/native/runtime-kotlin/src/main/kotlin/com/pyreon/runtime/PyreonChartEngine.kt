@@ -4203,7 +4203,7 @@ fun renderChartIn(raw: ChartSpec, measure: (String, Double) -> Double, l: PlotLa
                     for (p in pts) {
                       poly.add(p)
                     }
-                    val baseY = yPx(sDomain, plot, sDomain.min)
+                    val baseY = yPx(sDomain, plot, if (sDomain.max > 0.0) sDomain.min else zeroLine(sDomain))
                     poly.add(PyreonChartPt(x = pts[(pyreonSub(pts.length, 1L)).toInt()].x, y = baseY))
                     poly.add(PyreonChartPt(x = pts[0].x, y = baseY))
                     out.add(polygonCmd(poly, withAlpha(s.color, (s.areaOpacity ?: AREA_MARK_OPACITY)), sGrad, s.pattern))
