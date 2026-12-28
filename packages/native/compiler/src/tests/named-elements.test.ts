@@ -159,6 +159,16 @@ ${rest}${app(`<Stack><${tile} title="a" /></Stack>`)}`
     expect(() => transform(source, { target })).toThrow(`\`<${tag}>\``)
     expect(() => transform(source, { target })).toThrow('@acme/kit')
   })
+
+  it('a link and the place of the pages are the ones of the router, and of no other package', () => {
+    const link = (from: string) => `import { Link } from '${from}'\nimport { Stack } from '@pyreon/primitives'\n${app('<Stack><Link to="/a">a</Link></Stack>')}`
+    const { code, warnings } = transform(link('@pyreon/router'), { target })
+    expect(warnings).toEqual([])
+    expect(code).toContain('PyreonLink(')
+    expect(code).toBe(transform(link('@pyreon/primitives'), { target }).code)
+    expect(() => transform(link('@acme/kit'), { target })).toThrow('`<Link>` is `Link` of @acme/kit')
+    expect(() => transform(`import { RouterView } from '@acme/kit'\n${app('<RouterView />')}`, { target })).toThrow('`<RouterView>` is `RouterView` of @acme/kit')
+  })
 })
 
 describe.each(TARGETS)('%s: a function is the one its name stands for', (target) => {

@@ -11,9 +11,13 @@ import type { JsxElementIR } from './types'
 /** The packages whose elements are the built-in ones. */
 const BUILT_IN_FROM: ReadonlySet<string> = new Set(JSX_AUTO_IMPORTS.map(({ source }) => source))
 
-/** Whether the built-in element `tag` is the one of `module`. `RouterView` is of the package whose plugin declares the router. */
+/** The elements of a router that are built-in ones. */
+const OF_ROUTER: ReadonlySet<string> = new Set(['Link', 'RouterView'])
+
+/** Whether the built-in element `tag` is the one of `module`. The package of the router is the one whose plugin says that it makes routers. */
 function isBuiltInFrom(module: string, tag: string): boolean {
-  if (tag !== 'RouterView') return BUILT_IN_FROM.has(module)
+  if (BUILT_IN_FROM.has(module)) return true
+  if (!OF_ROUTER.has(tag)) return false
   const routers = [...activeRegistries().exportRoles].filter(([, roles]) => [...roles.values()].includes('router'))
 
   return routers.length === 0 || routers.some(([router]) => router === module)
