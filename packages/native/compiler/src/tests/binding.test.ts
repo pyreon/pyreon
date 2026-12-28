@@ -174,6 +174,9 @@ export function App() { return <Stack><Text>{first(Money)}</Text><Text>{first(St
     expect(here.of('api')).toMatchObject({ name: 'api', is: 'value' })
     const there = bindings({ 'App.tsx': `${UI}import * as net from './api'\nimport { fetchUser, getUser } from './api'\nconst load = getUser\n${read(['load', 'fetchUser', 'net.getUser'])}`, 'api.ts': api })
     expect(there.of('load')).toEqual({ kind: 'app', file: join(there.dir, 'api.ts'), name: 'getUser', is: 'endpoint', from: './api', written: 'load' })
+    // The name of a function of the framework, which is another one in the parsed file.
+    const named = bindings({ 'App.tsx': `${UI}import { useOnline } from './api'\nconst load = useOnline\n${read(['load'])}`, 'api.ts': api.replaceAll('getUser', 'useOnline') })
+    expect(named.of('load')).toEqual({ kind: 'app', file: join(named.dir, 'api.ts'), name: 'useOnline', is: 'endpoint', from: './api', written: 'load' })
     // No call of these two is lowered as a request.
     for (const name of ['fetchUser', 'net.getUser']) expect(there.of(name)).toMatchObject({ kind: 'app', is: 'value' })
   })

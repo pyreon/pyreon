@@ -244,7 +244,7 @@ export class ParsedNames {
     }
   }
 
-  /** Whether `name` is a request of an API client, which only the plugin that owns it can tell. The parser sets it when the plugins have read the file. */
+  /** Whether the name that the program has now is a request of an API client, which only the plugin that owns it can tell. The parser sets it when the plugins have read the file. */
   isRequest: ((name: string) => boolean) | undefined
   /** By declaration, the request it is, or `null`. */
   private readonly requests = new Map<Declaration, Meaning | null>()
@@ -263,7 +263,7 @@ export class ParsedNames {
       if (request !== undefined) break
       const meaning = this.file.meaning(at)
       if (meaning.kind !== 'app' || meaning.is !== 'value') break
-      if (this.isRequest(at.as)) request = { ...meaning, is: 'endpoint' }
+      if (this.isRequest(at.id.name)) request = { ...meaning, is: 'endpoint' }
       // It can lead back to itself: while it is followed, it is none.
       this.requests.set(at, null)
       passed.push(at)
