@@ -67,7 +67,12 @@ const Follow = ({ read, put }: Followed): VNodeChild => {
   // The first run is part of this setup: if the function is a component after all, its hooks work.
   child()
 
-  return () => put(child()[0])
+  return () => {
+    const [value] = child()
+
+    // From an async component. Only a component may give a promise.
+    return put(value instanceof Promise ? h((() => value) as unknown as ComponentFn, null) : value)
+  }
 }
 
 /** The child of a bare function (see `isBare`): `put` shows what it gives, and again when a signal that it read changes. */

@@ -186,6 +186,21 @@ describe.each(BROWSER)('what changes later, %s', (written: Written) => {
     expect(warn).not.toHaveBeenCalled()
   })
 
+  it.each(['<List>{Late}</List>', '<List itemProps={{ at: 1 }}><i>x</i>{Late}</List>', '<Util className="hot">{Late}</Util>'])(
+    'an async component without parameters: %s',
+    async (source) => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const Late = async () => {
+        await Promise.resolve()
+
+        return h('b', null, 'late')
+      }
+      const root = setup(source, { Late })
+      await vi.waitFor(() => expect(root.querySelector('b')?.textContent).toBe('late'))
+      expect(html(page(await renderToString(h(compile(`const App = () => ${source}`, { Late }, 'server'), null))))).toContain('<b>late</b>')
+    },
+  )
+
   it('a list that was changed in place is shown again', async () => {
     const all = signal<VNodeChild[]>([h('b', null, 'a')])
     const root = setup(`<List>${child('all()')}</List>`, { all })

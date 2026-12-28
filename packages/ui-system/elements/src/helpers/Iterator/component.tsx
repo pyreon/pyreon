@@ -173,7 +173,7 @@ const Component = (props: LooseProps) => {
     }
 
     /** What stands at one place among the children. */
-    const renderContent = (child: unknown, given: Record<string, unknown>): VNodeChild => {
+    const renderContent = (child: unknown, given: Record<string, unknown> | undefined): VNodeChild => {
       if (isBare(child)) return follow(child, (value) => renderContent(value, given))
       if (Array.isArray(child)) return child.map((one) => renderContent(one, given))
       if (process.env.NODE_ENV !== 'production' && itemProps && child && child !== true && typeof child !== 'function') {
@@ -188,9 +188,9 @@ const Component = (props: LooseProps) => {
     }
 
     const renderChild = (child: unknown, total = 1, i = 0): VNodeChild => {
-      if (!itemProps && !Wrapper) return renderContent(child, {})
+      if (!itemProps && !Wrapper) return renderContent(child, undefined)
       const extendedProps = attachItemProps({ i, length: total })
-      const content = renderContent(child, itemProps ? injectItemProps({}, extendedProps) : {})
+      const content = renderContent(child, itemProps ? injectItemProps({}, extendedProps) : undefined)
       if (!Wrapper) return content
 
       // NO `key` on the wrapper vnode (removed alongside the reactive-body
