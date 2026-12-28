@@ -5,47 +5,47 @@
  * The server has a route file whole. A page shows what its component, its error
  * component, its loader and its `meta` use. What the other exports use runs around the page
  * (`UNSHOWN_ROUTE_EXPORTS`), and so does the handler of an action, which the
- * page only names. The rules are those for the browser's copy of a file:
- * `withoutServerExports` and `transformServerActions`.
+ * page only names. The rules are those for the browser's copy of a file
+ * (`withoutServerExports`): in doubt an import counts.
  */
 import { parseSync } from 'oxc-parser'
 import type { Rolldown } from 'vite'
-import { ACTIONS_MODULE, transformServerActions } from './actions-transform'
-import { type AstNode, moduleLang, walk } from './module-ast'
+import { SERVER_FN } from './actions-transform'
+import { type AstNode, walk } from './module-ast'
 import { UNSHOWN_ROUTE_EXPORTS } from './route-exports'
-import { withoutServerExports } from './route-server-exports'
+import { namesUsed, withoutServerExports } from './route-server-exports'
 
 type ModuleInfoOf = (id: string) => Pick<Rolldown.ModuleInfo, 'importedIds' | 'dynamicallyImportedIds'> | null
 type Resolve = (specifier: string, importer: string) => Promise<{ id: string } | null>
 
-/** Says whether a page uses what a module imports. */
-type IsUsed = (imported: string) => boolean
+const NONE: ReadonlySet<string> = new Set()
 
 export class ShownModules {
-  /** For the modules of which a page uses only a part. */
-  private readonly partly = new Map<string, IsUsed>()
+  /** What a module imports and no page uses, by its id. */
+  private readonly unused = new Map<string, ReadonlySet<string>>()
 
   constructor(private readonly routeFiles: ReadonlySet<string>) {}
 
-  /** Reads a module as it was written, before any transform. */
+  /**
+   * Reads what the build made of a module. In that code every import stands
+   * where it is used, also one that a glob, a template (`` import(`./${name}.tsx`) ``)
+   * or a plugin brought, and the types are gone.
+   */
   async read(code: string, id: string, resolve: Resolve): Promise<void> {
     const isRoute = this.routeFiles.has(id)
-    if (!isRoute && !code.includes(ACTIONS_MODULE)) return
-    const named = transformServerActions(code, id, id, false) ?? code
-    const shown = isRoute ? (withoutServerExports(named, id, UNSHOWN_ROUTE_EXPORTS) ?? named) : named
+    if (!isRoute && !code.includes(SERVER_FN)) return
+    const { rest, names } = withoutActionHandlers(code)
+    const shown = withoutServerExports(rest, 'module.js', isRoute ? UNSHOWN_ROUTE_EXPORTS : NONE, names) ?? rest
     if (shown === code) return
-    const [all, used] = [importsOf(code, id), importsOf(shown, id)]
-    const idsOf = async (specifiers: Iterable<string>): Promise<Set<string | undefined>> =>
-      new Set(await Promise.all([...specifiers].map(async (one) => (await resolve(one, id))?.id)))
-    const usedIds = await idsOf(used.specifiers)
-    if (all.globs > 0 && used.globs === 0) {
-      // Vite writes the imports of an `import.meta.glob`: only the others can be told by name.
-      this.partly.set(id, (imported) => usedIds.has(imported))
+    const used = importsOf(shown)
+    const gone = [...importsOf(code)].filter((specifier) => !used.has(specifier))
+    const idsOf = async (specifiers: Iterable<string>): Promise<string[]> => {
+      const found = await Promise.all([...specifiers].map((specifier) => resolve(specifier, id)))
 
-      return
+      return found.flatMap((file) => file?.id ?? [])
     }
-    const goneIds = await idsOf([...all.specifiers].filter((one) => !used.specifiers.has(one)))
-    this.partly.set(id, (imported) => usedIds.has(imported) || !goneIds.has(imported))
+    const usedIds = await idsOf(used)
+    this.unused.set(id, new Set((await idsOf(gone)).filter((one) => !usedIds.includes(one))))
   }
 
   /** The modules that the pages and layouts use, themselves with them. */
@@ -57,24 +57,42 @@ export class ShownModules {
       found.add(id)
       const info = moduleInfo(id)
       if (info === null) continue
-      const isUsed = this.partly.get(id)
-      const imported = [...info.importedIds, ...info.dynamicallyImportedIds]
-      queue.push(...(isUsed ? imported.filter(isUsed) : imported))
+      const unused = this.unused.get(id) ?? NONE
+      queue.push(...[...info.importedIds, ...info.dynamicallyImportedIds].filter((one) => !unused.has(one)))
     }
 
     return found
   }
 }
 
-/** The specifiers that `code` imports, statically and on demand, and how often it calls `import.meta.glob`. */
-function importsOf(code: string, filename: string): { specifiers: Set<string>; globs: number } {
+const parse = (code: string): AstNode => parseSync('module.js', code, { sourceType: 'module' }).program as unknown as AstNode
+
+/** The server's code of a module without the handlers of its actions, and the names that those use. */
+function withoutActionHandlers(code: string): { rest: string; names: ReadonlySet<string> } {
+  const names = new Set<string>()
+  if (!code.includes(SERVER_FN)) return { rest: code, names }
+  let rest = code
+  walk(parse(code), null, (node) => {
+    if (node.type !== 'CallExpression' || (node.callee as AstNode).name !== SERVER_FN) return
+    const handler = (node.arguments as AstNode[])[1]
+    if (handler === undefined) return
+    namesUsed(handler, names)
+    rest = rest.slice(0, handler.start) + '0'.padEnd(handler.end - handler.start) + rest.slice(handler.end)
+
+    return false
+  })
+
+  return { rest, names }
+}
+
+/** The specifiers that `code` imports, statically and on demand. */
+function importsOf(code: string): Set<string> {
   const specifiers = new Set<string>()
-  const { program } = parseSync(filename, code, { sourceType: 'module', lang: moduleLang(filename) })
-  walk(program, null, (node) => {
+  walk(parse(code), null, (node) => {
     if (!/^(?:Import(?:Declaration|Expression)|Export(?:Named|All)Declaration)$/.test(node.type)) return
     const value = (node.source as AstNode | null)?.value
     if (typeof value === 'string') specifiers.add(value)
   })
 
-  return { specifiers, globs: code.split('import.meta.glob').length - 1 }
+  return specifiers
 }
