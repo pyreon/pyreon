@@ -328,7 +328,7 @@ export function ArticleList(props: { titles: string[] }) {
 }
 ```
 
-`scrollMargin` is the distance from the top of the page to the list. `start()` counts from the top of the page, so take the same distance off again. The list has its position [in `onMount`](/docs/core#focus-and-measure). If nothing stands above the list, you can leave out both.
+`scrollMargin` is the distance from the top of the page to the list. `start()` counts from the top of the page, so take the same distance off again. The list has its position [in `onMount`](/docs/core#focus-and-measure) (since 0.62; in 0.61 one microtask later). If nothing stands above the list, you can leave out both.
 
 Use `useWindowVirtualizer` when the list is the main content of the page. Use `useVirtualizer` for a list in a panel, a dialog or a sidebar, or when a page has several lists that scroll on their own.
 

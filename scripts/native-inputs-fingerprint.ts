@@ -79,10 +79,14 @@ const JSX_COMPILER_CRATE = 'packages/core/compiler/native/'
 const WORKFLOW = '.github/workflows/native-device.yml'
 /**
  * The workflow jobs that make up each platform's lane; their blocks are that
- * platform's definition. iOS is the `ios-shard` matrix plus the `ios-build`
- * aggregator that carries the required check name.
+ * platform's definition. Each is a shard matrix (`ios-shard`, `android-shard`)
+ * plus the aggregator that carries the required check name (`ios-build`,
+ * `android-build`).
  */
-const LANE_JOBS: Record<Platform, readonly string[]> = { ios: ['ios-shard', 'ios-build'], android: ['android-build'] }
+const LANE_JOBS: Record<Platform, readonly string[]> = {
+  ios: ['ios-shard', 'ios-build'],
+  android: ['android-shard', 'android-build'],
+}
 const SELF = 'scripts/native-inputs-fingerprint.ts'
 
 /** Directories whose content never reaches a device build input. */
