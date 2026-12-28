@@ -247,20 +247,22 @@ function loadDocument(href: string, replace: boolean): void {
  * Reload the page once for `path` (a stale chunk after a deploy, or a
  * revalidate the server refused, `server-data.ts`); `false` when this tab
  * already did within a minute (reloading again would come back to the same
- * answer: show the error instead of reloading forever).
+ * answer: show the error instead of reloading forever). `href`: this address,
+ * with the fragment that is wanted.
  */
-export function reloadOnce(path: string): boolean {
+export function reloadOnce(path: string, href?: string): boolean {
   const w = isClient ? window : undefined
   if (w === undefined) return false
   try {
     const key = 'pyreon:router:stale-reload'
+    const page = hrefOf(path)
     const prev = JSON.parse(w.sessionStorage.getItem(key) ?? 'null') as { path?: string; at?: number } | null
-    if (prev?.path === path && typeof prev.at === 'number' && Date.now() - prev.at < 60_000) return false
-    w.sessionStorage.setItem(key, JSON.stringify({ path, at: Date.now() }))
+    if (prev?.path === page && typeof prev.at === 'number' && Date.now() - prev.at < 60_000) return false
+    w.sessionStorage.setItem(key, JSON.stringify({ path: page, at: Date.now() }))
   } catch {
     return false
   }
-  w.location.reload()
+  loadDocument(href ?? w.location.href, true)
 
   return true
 }
@@ -1031,8 +1033,8 @@ export function createRouter<TNames extends string = string>(
     return isOwnUrl(path) && !initialGate.peek()
   }
   /** `reloadOnce` for this router: remembers that it started a reload. */
-  const reloadForStaleChunk = (path: string): boolean => {
-    const started = reloadOnce(path)
+  const reloadForStaleChunk = (path: string, href?: string): boolean => {
+    const started = reloadOnce(path, href)
     if (started) staleReloadStarted = true
     return started
   }
@@ -1095,11 +1097,21 @@ export function createRouter<TNames extends string = string>(
   ): NavigationResult | Promise<NavigationResult> {
     if (isClient && mode === 'history' && !coldStart && isStaleChunk(error)) {
       const url = new URL(`${window.location.origin}${base}${path}`)
-      // The router's one way out of the SPA (`applyRedirect` → `loadDocument`):
-      // `replace` honoured, a real reload when the URL is already on screen
-      // (Back/Forward moved it), and the navigation counts as committed so a
-      // traversal does not undo the URL the load is going to.
-      if (url.origin === window.location.origin) return applyRedirect(url.href, replace, depth + 1)
+      if (url.origin === window.location.origin) {
+        // The router's one way out of the SPA (`applyRedirect` → `loadDocument`),
+        // `replace` honoured. The navigation counts as committed, so a traversal
+        // does not undo the URL the load is going to.
+        if (hrefOf(url.href) !== hrefOf(window.location.href)) return applyRedirect(url.href, replace, depth + 1)
+        // The document has this address already (its own, or Back/Forward moved
+        // it): once a minute, or a page that comes here on every start would
+        // reload for ever.
+        if (reloadForStaleChunk(path, url.href)) {
+          // This document is leaving: no page is loaded into it any more.
+          router._onIdle = undefined
+
+          return 'committed'
+        }
+      }
     }
 
     return navigationFailed(error, path, coldStart, 'preparation')

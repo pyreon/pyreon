@@ -77,3 +77,4 @@ Also different:
 - When a global guard and a step of a route both refuse, the global guard's answer counts.
 - When a route answers `notFound()`, the global guards have been asked about that route already. They are not asked again with `to.isNotFound`.
 - The first load of an app is the first page at an address with a fragment (`/a#x`), too: when it fails, it shows its error page and is reported once. A click on the link of the page that is shown is a later navigation, also when it is the first one.
+- When the code of a page is gone after a deploy and the document has the address of that page already, the document is reloaded at most once a minute. After that the failure goes to `onError`. Another address is loaded each time, as before.

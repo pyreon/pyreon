@@ -33,6 +33,8 @@ afterEach(() => {
   setActiveRouter(null)
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
+  // The time of the last reload.
+  sessionStorage.clear()
   window.history.replaceState(null, '', '/')
 })
 
@@ -611,8 +613,6 @@ const stale = async () => {
 
 /** As zero starts an app without the page of a server: it mounts, and replaces the address by itself, with its fragment. */
 describe.each(['/a', '/a#x'])('the first load, at %s', (address) => {
-  afterEach(() => sessionStorage.clear())
-
   /** A new document. */
   async function load(record: Partial<RouteRecord>, { isReady = false, ...extra }: Partial<RouterOptions> & { isReady?: boolean } = {}) {
     for (const c of cleanups.splice(0)) c()
@@ -678,6 +678,31 @@ it.each(['/a', '/a#x'])('the link of the page that is shown is no first load, al
   isGone = true
   await router.push(address)
   expect(reload).toHaveBeenCalledTimes(1)
+  expect(window.location.pathname + window.location.hash).toBe(address)
   expect(onError).not.toHaveBeenCalled()
   expect(shows()).toBe('PAGE 1')
+})
+
+it.each(['/a', '/a#x'])('a page that replaces its own address (%s) on every start, with code that is gone: one reload in a minute, then a report', async (address) => {
+  const reload = vi.spyOn(window.location, 'reload').mockImplementation(() => {})
+  /** A new document, whose page is shown before its address is replaced. */
+  const start = async () => {
+    for (const c of cleanups.splice(0)) c()
+    window.history.replaceState(null, '', address)
+    let runs = 0
+    const { router, onError } = create({ gcTime: 0, loader: async () => (runs++ === 0 ? 1 : stale()) }, { mode: 'history' })
+    const shows = show(router)
+    await router.isReady()
+    await settle()
+    expect(shows()).toBe('PAGE 1')
+    const result = await router.replace(address)
+    expect(shows()).toBe('PAGE 1')
+
+    return [result, reload.mock.calls.length, onError.mock.calls.length]
+  }
+  expect(await start()).toEqual(['committed', 1, 0])
+  expect(await start()).toEqual(['cancelled', 1, 1])
+  const now = Date.now()
+  vi.spyOn(Date, 'now').mockImplementation(() => now + 61_000)
+  expect(await start()).toEqual(['committed', 2, 0])
 })
