@@ -36,6 +36,7 @@ function valueNameFor(name: string, taken: ReadonlySet<string>): string {
   const own = authorsNames(name)
   let candidate = `${own}Value`
   for (let i = 2; taken.has(candidate); i++) candidate = `${own}Value${i}`
+
   return candidate
 }
 
@@ -88,6 +89,7 @@ function locallyBound(roots: readonly unknown[], name: string): boolean {
       }
     }
   }
+
   return false
 }
 

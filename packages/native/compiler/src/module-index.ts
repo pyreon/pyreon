@@ -649,8 +649,8 @@ export function importedDeclarations(source: string, filename: string | undefine
     for (const sp of imp.specifiers as Node[]) {
       if (sp.importKind === 'type' || !used.has(sp.local.name)) continue
       if (sp.type === 'ImportNamespaceSpecifier') {
-        const used = (members.get(sp.local.name) ?? []).filter((member) => !isMemberOfPackage({ path: callerPath, module: spec, name: '*' }, member, resolution))
-        const warning = namespaceWarning(sp.local.name as string, spec, used)
+        const ofApp = (members.get(sp.local.name) ?? []).filter((member) => !isMemberOfPackage({ path: callerPath, module: spec, name: '*' }, member, resolution))
+        const warning = namespaceWarning(sp.local.name as string, spec, ofApp)
         if (warning !== undefined) out.warnings.push(warning)
         out.bindings.set(sp.local.name as string, { spec, home: undefined, unreachable: warning, undeclared: false })
         continue
@@ -801,6 +801,11 @@ function isMemberOfPackage(space: ImportedFrom, member: string, { index, view }:
   return site !== undefined && other === undefined && site.name !== '*' && site.module.startsWith('@pyreon/')
 }
 
+/** Whether `found` is a namespace, and all the `members` that the file reads off it are exports of a package. */
+function isReadAsPackage({ standsFor: [space] = [] }: UnresolvedExport, members: readonly string[], resolution: ImportResolution): boolean {
+  return space?.name === '*' && members.length > 0 && members.every((member) => isMemberOfPackage(space, member, resolution))
+}
+
 /** Namespace binding → the members read off it in VALUE positions (`ns.x`, `ns.x()`, `<ns.X>`); types are skipped. */
 function namespaceMembers(program: Node): Map<string, string[]> {
   const out = new Map<string, string[]>()
@@ -890,12 +895,7 @@ function collectImport(site: ImportSite, resolution: ImportResolution, out: Coll
     return unresolved(notFoundReason(spec))
   }
   const found = resolution.index.resolveExport(site.path, site.exportName, resolution.view)
-  if ('reason' in found) {
-    const [space] = found.standsFor ?? []
-    const isOnlyRead = space?.name === '*' && site.members.length > 0 && site.members.every((member) => isMemberOfPackage(space, member, resolution))
-
-    return isOnlyRead ? undefined : unresolved(found.reason)
-  }
+  if ('reason' in found) return isReadAsPackage(found, site.members, resolution) ? undefined : unresolved(found.reason)
   const what = declarationIn(found, resolution)
   if (what === undefined) return undefined
   // A hook from a file the build does not compile is inlined where its call is a whole statement; a call that survives
