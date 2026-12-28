@@ -1,4 +1,5 @@
 import { HEAD_ATTR as ATTR, type HeadContextValue, type HeadTag } from './context'
+import { _serverParts } from '@pyreon/core/internal'
 import { _holds } from '@pyreon/reactivity/internal'
 import { headAttrs } from './attr-guard'
 import { applyTitleTemplate } from './title'
@@ -8,11 +9,18 @@ const managedElements = new Map<string, Element>()
 
 /**
  * The head that wrote each of them, and each attribute of <html> and <body>. Two heads can be in one document (two
- * apps, a call beside a `<HeadProvider>`): each takes away only what it wrote itself, or the server did.
+ * apps, a call beside a `<HeadProvider>`): each takes away only what it wrote itself, or the server did. What the server
+ * wrote may belong to a part whose code still loads: it stays until none waits.
  */
 const writtenBy = new WeakMap<Node, HeadContextValue>()
 
-const isOthers = (node: Node, ctx: HeadContextValue): boolean => (writtenBy.get(node) ?? ctx) !== ctx
+function isOthers(node: Node, ctx: HeadContextValue): boolean {
+  const by = writtenBy.get(node)
+  if (by || !_serverParts.waiting) return (by ?? ctx) !== ctx
+  _serverParts.done = () => syncDom(ctx)
+
+  return true
+}
 
 /**
  * Who wrote the title of the tab. It stays when the component that set it is
