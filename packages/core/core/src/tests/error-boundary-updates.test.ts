@@ -189,6 +189,20 @@ describe('the error handler of the app hears it, and the boundary keeps its cont
     expect([shows(), messages(told)]).toEqual(['content', ['two']])
   })
 
+  it('once and without delay, when many ways lead from the computed that fails to the effect', () => {
+    const { fail, read } = world()
+    let value = computed(read)
+    for (let step = 0; step < 26; step++) {
+      const below = value
+      const [left, right] = [computed(() => below()), computed(() => below())]
+      value = computed(() => left() + right())
+    }
+    const last = value
+    const shows = boundary(() => void effect(() => void last()), { Boundary: createErrorBoundary({ accepts: () => false }) })
+    fail()
+    expect([shows(), messages(told)]).toEqual(['content', ['two']])
+  })
+
   it('when it is a redirect() or a notFound(), whatever the boundary takes', () => {
     const n = signal(1)
     const notFound = new Error('not found')
@@ -218,6 +232,16 @@ describe('the error handler of the app hears it, and the boundary keeps its cont
     n.set(1)
     fail()
     expect([shows(), messages(told)]).toEqual(['failed: two', ['two']])
+  })
+
+  it.each([true, false])('when there is no boundary, with content that is out of view: %s', (isOut) => {
+    const { fail, read } = world()
+    component(() => {
+      _keepErrorsIn(() => isOut)
+      component(() => void effect(() => void read()))
+    })
+    fail()
+    expect(messages(told)).toEqual(['two'])
   })
 })
 
