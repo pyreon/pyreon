@@ -119,6 +119,8 @@ Returns `UseQueryResult<TData, TError>`:
 
 **Lazy signal allocation**: each property is materialized on first access via getter (`??=`), so a consumer that only reads `data` and `isLoading` doesn't allocate the other 7 signals. Same `Signal<T>` identity is preserved across repeat access.
 
+**`throwOnError: true`** gives a failure to the nearest `<ErrorBoundary>`, after the last retry. Its `reset` loads the query again. A function `(error, query) => boolean` decides for each error. Without a boundary the error goes to `setErrorHandler`, and the component keeps its page. `useInfiniteQuery`, `useQueries` and `useMutation` have the option too.
+
 ## `useMutation(options)`
 
 Mutations are imperative — options are a **plain object**, not a function.
