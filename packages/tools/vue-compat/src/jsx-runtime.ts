@@ -12,7 +12,8 @@
 import type { ComponentFn, Props, VNode, VNodeChild } from '@pyreon/core'
 import { Fragment, h } from '@pyreon/core'
 import { _setAppComponent, isNativeCompat } from '@pyreon/core/compat'
-import { _createVNode } from '@pyreon/core/internal'
+import { _createVNode, _isVNode } from '@pyreon/core/internal'
+import { _replayReads, _requestOwner, _sampleReads } from '@pyreon/reactivity/internal'
 import { INSERTION, isPlainFunction } from '@pyreon/runtime-dom/compat'
 import { currentInstance } from './current'
 import { capturesErrors, guardedHook } from './errors'
@@ -78,18 +79,52 @@ const Shown = (props: Props): VNodeChild => (props as { of: () => VNodeChild }).
 
 type Content = (...args: unknown[]) => VNodeChild
 
-/** By the function of the app: a list that gets the same one keeps its rows. */
+/** By the function of the app: a list that gets the same one again keeps its rows. */
 const contents = new WeakMap<Content, Content>()
+
+/** An element or a component of the app, which a render changes in place. */
+const isElement = (value: VNodeChild): value is VNode =>
+  _isVNode(value) && (typeof value.type === 'string' || (typeof value.type === 'function' && '_compat' in value.type))
+
+/**
+ * What `fn` gives without arguments. Pyreon would make elements anew for each
+ * change that `fn` reads, so they are shown by a component. Anything else goes
+ * to the caller, who may look for a `<Match>` in it, and who follows it.
+ */
+function read(fn: Content): VNodeChild {
+  const reads: Parameters<typeof _sampleReads>[1] = []
+  const out = _requestOwner() ? fn() : _sampleReads(fn, reads)
+  if (!isElement(out)) {
+    _replayReads(reads)
+
+    return out
+  }
+  let isFirst = true
+
+  return jsx(
+    Shown,
+    {
+      of: () => {
+        if (!isFirst) return fn()
+        isFirst = false
+        _replayReads(reads)
+
+        return out
+      },
+    },
+    out.key,
+  )
+}
 
 /**
  * The row of a `<For>`, the fallback of an `<ErrorBoundary>`: a Pyreon component
  * calls it once per place, so what it reads would stay as it was. As a component
- * it follows that. Without arguments it is an accessor, which Pyreon follows.
+ * it follows that.
  */
 function toContent(fn: Content): Content {
   let content = contents.get(fn)
   if (!content) {
-    content = (...args) => (args.length ? jsx(Shown, { of: () => fn(...args) }) : fn())
+    content = (...args) => (args.length ? jsx(Shown, { of: () => fn(...args) }) : read(fn))
     contents.set(fn, content)
   }
 
