@@ -56,11 +56,11 @@ describe('Container', () => {
     expect(Container.PYREON__COMPONENT).toBe('@pyreon/coolgrid/Container')
   })
 
-  it('passes $coolgrid prop with width and extraStyles', async () => {
+  it('passes $element prop with width and extraStyles', async () => {
     const Container = (await import('../Container')).default
     const result = asVNode(Container({ children: 'test' }))
-    expect(result.props).toHaveProperty('$coolgrid')
-    expect(result.props.$coolgrid).toHaveProperty('width')
+    expect(result.props).toHaveProperty('$element')
+    expect(result.props.$element).toHaveProperty('width')
   })
 
   it('provides ContainerContext', async () => {
@@ -81,14 +81,15 @@ describe('Container', () => {
   it('uses width prop to override containerWidth', async () => {
     const Container = (await import('../Container')).default
     const result = asVNode(Container({ width: 960, children: 'test' }))
-    expect((result.props.$coolgrid as Record<string, unknown>).width).toBe(960)
+    expect((result.props.$element as Record<string, unknown>).width).toBe(960)
   })
 
   it('accepts width as function', async () => {
     const Container = (await import('../Container')).default
     const widthFn = (_containerWidth: any) => 800
     const result = asVNode(Container({ width: widthFn as any, children: 'test' }))
-    expect((result.props.$coolgrid as Record<string, unknown>).width).toBe(800)
+    // It may read a signal, so it is called where a change is seen.
+    expect((result.props.$element as () => Record<string, unknown>)().width).toBe(800)
   })
 
   it('strips context keys from DOM props', async () => {
@@ -104,11 +105,11 @@ describe('Container', () => {
     expect(result.props['data-testid']).toBe('container')
   })
 
-  it('passes css as extraStyles in $coolgrid', async () => {
+  it('passes css as extraStyles in $element', async () => {
     const Container = (await import('../Container')).default
     const customCss = 'background: red;'
     const result = asVNode(Container({ css: customCss, children: 'test' }))
-    expect((result.props.$coolgrid as Record<string, unknown>).extraStyles).toBe(customCss)
+    expect((result.props.$element as Record<string, unknown>).extraStyles).toBe(customCss)
   })
 
   it('provides context with all grid keys', async () => {

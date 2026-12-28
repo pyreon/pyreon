@@ -66,8 +66,12 @@ export const withDefaultBreakpoints = (theme: ThemeLike): Record<string, unknown
  */
 export const makeGridResponsive: MakeItResponsive = (options) => {
   const responsive = makeItResponsive(options)
+  const key = options.key as string
+
+  // Only the two props it reads: `styled()` keeps no class for styles that went
+  // through all props, as a spread does.
   return (props) =>
     needsDefaults(props.theme)
-      ? responsive({ ...props, theme: withDefaultBreakpoints(props.theme) })
+      ? responsive({ [key]: props[key], theme: withDefaultBreakpoints(props.theme) })
       : responsive(props)
 }

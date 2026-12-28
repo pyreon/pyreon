@@ -58,11 +58,11 @@ describe('Row', () => {
     expect(Row.PYREON__COMPONENT).toBe('@pyreon/coolgrid/Row')
   })
 
-  it('passes $coolgrid prop with row values', async () => {
+  it('passes $element prop with row values', async () => {
     const Row = (await import('../Row')).default
     const result = asVNode(Row({ gap: 16, children: 'test' }))
-    expect(result.props).toHaveProperty('$coolgrid')
-    expect(result.props.$coolgrid).toHaveProperty('gap')
+    expect(result.props).toHaveProperty('$element')
+    expect(result.props.$element).toHaveProperty('gap')
   })
 
   it('provides RowContext', async () => {
@@ -80,10 +80,10 @@ describe('Row', () => {
     expect(config.gutter).toBe(8)
   })
 
-  it('passes contentAlignX to $coolgrid', async () => {
+  it('passes contentAlignX to $element', async () => {
     const Row = (await import('../Row')).default
     const result = asVNode(Row({ contentAlignX: 'center', children: 'test' }))
-    expect((result.props.$coolgrid as Record<string, unknown>).contentAlignX).toBe('center')
+    expect((result.props.$element as Record<string, unknown>).contentAlignX).toBe('center')
   })
 
   it('strips context keys from DOM props', async () => {
@@ -99,17 +99,17 @@ describe('Row', () => {
     expect(result.props['data-testid']).toBe('row')
   })
 
-  it('passes css as extraStyles in $coolgrid when provided', async () => {
+  it('passes css as extraStyles in $element when provided', async () => {
     const Row = (await import('../Row')).default
     const customCss = 'background: blue;'
     const result = asVNode(Row({ css: customCss, children: 'test' }))
-    expect((result.props.$coolgrid as Record<string, unknown>).extraStyles).toBe(customCss)
+    expect((result.props.$element as Record<string, unknown>).extraStyles).toBe(customCss)
   })
 
-  it('passes gutter in $coolgrid', async () => {
+  it('passes gutter in $element', async () => {
     const Row = (await import('../Row')).default
     const result = asVNode(Row({ gutter: 24, children: 'test' }))
-    expect((result.props.$coolgrid as Record<string, unknown>).gutter).toBe(24)
+    expect((result.props.$element as Record<string, unknown>).gutter).toBe(24)
   })
 
   it('provides context including colCss and colComponent', async () => {

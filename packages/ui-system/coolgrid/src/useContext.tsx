@@ -1,57 +1,39 @@
 import { useContext } from '@pyreon/core'
-import { get, pick } from '@pyreon/ui-core'
+import { get } from '@pyreon/ui-core'
 import { context } from '@pyreon/unistyle'
 import { CONTEXT_KEYS } from './constants'
-import { DEFAULT_COLUMNS, defaultContainerWidthsFor } from './defaults'
-import type { Context, Obj, ValueType } from './types'
+import { DEFAULT_COLUMNS } from './defaults'
+import type { Context, Obj } from './types'
+import { isLive } from './utils'
+
+/** The number of columns of a theme: `grid.columns`, `coolgrid.columns`, or 12. */
+export const getThemeColumns = (theme?: Obj): unknown =>
+  get(theme, 'grid.columns') || get(theme, 'coolgrid.columns') || DEFAULT_COLUMNS
 
 /**
- * Resolves grid columns and container width using a four-layer fallback:
- * 1. Explicit component props (e.g. `columns={6}`)
- * 2. `theme.grid.columns` / `theme.grid.container`
- * 3. `theme.coolgrid.columns` / `theme.coolgrid.container`
- * 4. coolgrid's defaults — 12 columns, and the default container widths
- *    when the theme has no breakpoints of its own (#4314)
+ * The grid values of a component: its own prop, else the value of the
+ * component above it (`parent`), else, for `columns`, the one of the theme.
+ *
+ * A value that can change is a getter of the result, as it is in the props. So
+ * the result can be given to the components below as it is, and they follow too.
  */
-type GetGridContext = (
-  props: Obj,
-  theme: Obj,
-) => {
-  columns?: ValueType
-  containerWidth?: Record<string, number>
-}
+type UseGridContext = (props: Obj, parent?: Obj) => Context
+const useGridContext: UseGridContext = (props, parent = {}) => {
+  const getTheme = useContext(context)
+  const read = (key: string): unknown => {
+    const own = props[key]
+    const value = own === undefined ? parent[key] : own
 
-export const getGridContext: GetGridContext = (props = {}, theme = {}) => ({
-  // `props` is always a plain object (callers pass a `pick()` result or a
-  // user-supplied object literal), so direct property access is safe and
-  // skips `get`'s path-parsing for these single-key lookups. Ported from
-  // vitus-labs `55402572`. Two `get` calls per `getGridContext` invocation
-  // saved; fires once per Container/Row/Col render.
-  columns: ((props as Obj).columns ||
-    get(theme, 'grid.columns') ||
-    get(theme, 'coolgrid.columns') ||
-    DEFAULT_COLUMNS) as ValueType,
-  containerWidth: ((props as Obj).width ||
-    get(theme, 'grid.container') ||
-    get(theme, 'coolgrid.container') ||
-    defaultContainerWidthsFor(theme)) as Record<string, number>,
-})
+    return value === undefined && key === 'columns' ? getThemeColumns(getTheme().theme as Obj) : value
+  }
+  const grid: Obj = {}
+  for (const key of CONTEXT_KEYS) {
+    if (isLive(props, key) || (props[key] === undefined && isLive(parent, key)))
+      Object.defineProperty(grid, key, { get: () => read(key), enumerable: true, configurable: true })
+    else grid[key] = read(key)
+  }
 
-/**
- * Hook that reads the unistyle theme context and merges it with the
- * component's own props to produce the final grid configuration.
- * Applies the layered resolution (props -> grid.* -> coolgrid.* -> defaults).
- */
-type UseGridContext = (props: Obj) => Context
-const useGridContext: UseGridContext = (props) => {
-  const getCtx = useContext(context)
-  const { theme } = getCtx()
-  // Direct `pick` (vs the `pickThemeProps` one-liner wrapper that was
-  // removed in vitus-labs `55402572`) saves one function call per render.
-  const ctxProps = pick(props, CONTEXT_KEYS as Array<keyof typeof props>)
-  const gridContext = getGridContext(ctxProps, theme as Record<string, unknown>)
-
-  return { ...gridContext, ...ctxProps }
+  return grid
 }
 
 export default useGridContext
