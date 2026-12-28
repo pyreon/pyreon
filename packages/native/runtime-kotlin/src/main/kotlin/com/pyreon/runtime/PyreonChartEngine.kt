@@ -3329,6 +3329,13 @@ fun themeCorners(radius: Double, positive: Boolean, horizontal: Boolean): List<D
 
 fun valueLabel(text: String, at: PyreonChartPt, align: String, baseline: String, t: ChartTheme): PyreonDrawCmd = PyreonDrawCmd(kind = "text", fill = t.label, text = text, at = at, size = t.fontSize, align = align, baseline = baseline)
 
+fun barLabel(text: String, r: PyreonChartRect, positive: Boolean, horizontal: Boolean, t: ChartTheme): PyreonDrawCmd {
+    if (horizontal) {
+      return valueLabel(text, PyreonChartPt(x = if (positive) r.x + r.w + 4.0 else r.x - 4.0, y = r.y + r.h / 2.0), if (positive) "start" else "end", "middle", t)
+    }
+    return valueLabel(text, PyreonChartPt(x = r.x + r.w / 2.0, y = if (positive) r.y - 4.0 else r.y + r.h + 4.0), "middle", if (positive) "bottom" else "top", t)
+  }
+
 fun keyedLabel(key: String, cmd: PyreonDrawCmd): PyreonDrawCmd {
     when (cmd.kind) {
       "text" -> {
@@ -3786,7 +3793,7 @@ fun renderChart(spec: ChartSpec, measure: (String, Double) -> Double): List<Pyre
 
 fun renderChartIn(raw: ChartSpec, measure: (String, Double) -> Double, l: PlotLayout): List<PyreonDrawCmd> {
     val spec = geometrySpec(raw)
-    val printed = { k: Long, i: Long -> raw.series[(k).toInt()].values[(i).toInt()] }
+    val printed = { k: Long, i: Long -> if (i < raw.series[(k).toInt()].values.length) raw.series[(k).toInt()].values[(i).toInt()] else Double.NaN }
     val yDomain = resolveYDomain(spec)
     val useY2 = hasRightAxis(spec)
     val y2Domain = if (useY2) resolveY2Domain(spec) else yDomain
@@ -3950,7 +3957,8 @@ fun renderChartIn(raw: ChartSpec, measure: (String, Double) -> Double, l: PlotLa
         }
       }
     }
-    val groupedSeries = spec.series.filter({ s -> s.kind == "grouped" })
+    val groupedAt = indicesOf(spec, "grouped")
+    val groupedSeries = groupedAt.map({ k -> spec.series[(k).toInt()] })
     if (groupedSeries.length > 0L) {
       val groupSegs = if (spec.horizontal == true) setLaidH(spec, "grouped", plot, yDomain) else setLaid(spec, "grouped", plot, yDomain)
       val fmtG = (spec.yFormat ?: ::plain)
@@ -3963,8 +3971,9 @@ fun renderChartIn(raw: ChartSpec, measure: (String, Double) -> Double, l: PlotLa
         if (lvlG > 0L) {
           out.add(emphasisOutline(rG, lvlG, t.label))
         }
-        if (groupedSeries[(seg.seriesIndex).toInt()].showValues == true && progress >= 1.0) {
-          val labG = valueLabel(fmtG(seg.value), PyreonChartPt(x = rG.x + rG.w / 2.0, y = if (seg.value < 0.0) rG.y + rG.h + 4.0 else rG.y - 4.0), "middle", if (seg.value < 0.0) "top" else "bottom", t)
+        val vG = printed(groupedAt[(seg.seriesIndex).toInt()], seg.datumIndex)
+        if (groupedSeries[(seg.seriesIndex).toInt()].showValues == true && progress >= 1.0 && isFiniteValue(vG)) {
+          val labG = barLabel(fmtG(vG), rG, vG >= 0.0, spec.horizontal == true, t)
           out.add(if (seg.datumIndex < rowKeys.length) keyedLabel(rowKeys[(seg.datumIndex).toInt()], labG) else labG)
         }
       }
@@ -4056,7 +4065,7 @@ fun renderChartIn(raw: ChartSpec, measure: (String, Double) -> Double, l: PlotLa
             if (!isFiniteValue(v)) {
               continue
             }
-            val labH = valueLabel(fmt(v), PyreonChartPt(x = if (v < 0.0) r.x - 4.0 else r.x + r.w + 4.0, y = r.y + r.h / 2.0), if (v < 0.0) "end" else "start", "middle", t)
+            val labH = barLabel(fmt(v), r, v >= 0.0, true, t)
             out.add(if (i < rowKeys.length) keyedLabel(rowKeys[(i).toInt()], labH) else labH)
           }
         }
@@ -4091,7 +4100,7 @@ fun renderChartIn(raw: ChartSpec, measure: (String, Double) -> Double, l: PlotLa
             if (!isFiniteValue(v)) {
               continue
             }
-            val labV = valueLabel(fmt(v), PyreonChartPt(x = r.x + r.w / 2.0, y = if (v < 0.0) r.y + r.h + 4.0 else r.y - 4.0), "middle", if (v < 0.0) "top" else "bottom", t)
+            val labV = barLabel(fmt(v), r, v >= 0.0, false, t)
             out.add(if (i < rowKeys.length) keyedLabel(rowKeys[(i).toInt()], labV) else labV)
           }
         }
@@ -4117,7 +4126,7 @@ fun renderChartIn(raw: ChartSpec, measure: (String, Double) -> Double, l: PlotLa
             if (s.showValues == true && progress >= 1.0) {
               val fmt = (spec.yFormat ?: ::plain)
               val v = printed(sIdx, st.datumIndex)
-              val labW = valueLabel(fmt(v), PyreonChartPt(x = st.rect.x + st.rect.w / 2.0, y = if (v < 0.0) st.rect.y + st.rect.h + 4.0 else st.rect.y - 4.0), "middle", if (v < 0.0) "top" else "bottom", t)
+              val labW = barLabel(fmt(v), st.rect, v >= 0.0, false, t)
               out.add(if (st.datumIndex < rowKeys.length) keyedLabel(rowKeys[(st.datumIndex).toInt()], labW) else labW)
             }
           }

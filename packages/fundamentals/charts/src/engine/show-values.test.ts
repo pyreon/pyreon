@@ -80,9 +80,13 @@ describe('showValues', () => {
     expect(svg, 'the running total must not be printed as a segment label').not.toContain('>8<')
   })
 
-  it('a gap prints nothing', () => {
-    const gapped: Row[] = [{ m: 'a', v: Number.NaN, w: 1 }, { m: 'b', v: 4, w: 1 }]
-    const svg = chartToSvg({ data: gapped, x: (d) => d.m, marks: [marks.line<Row>(y, { showValues: true })], ...SIZE })
-    expect(svg).not.toContain('NaN')
+  it('a gap prints nothing, whatever the mark', () => {
+    const gapped: Row[] = [{ m: 'a', v: Number.NaN, w: 11 }, { m: 'b', v: 43, w: 17 }]
+    for (const [name, mk] of Object.entries(KINDS)) {
+      const svg = chartToSvg({ data: gapped, x: (d) => d.m, marks: mk({ showValues: true }), showXAxis: false, showYAxis: false, showGrid: false, ...SIZE })
+      const printed = [...svg.matchAll(/>([^<>]+)<\/text>/g)].map((m) => m[1])
+      expect(printed.filter((t) => t !== '43' && t !== '17' && t !== '11'), name).toEqual([])
+      expect(printed, name).toContain('43')
+    }
   })
 })

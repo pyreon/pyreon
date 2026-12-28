@@ -502,12 +502,20 @@ function valueLabel(text: string, at: Pt, align: 'start' | 'middle' | 'end', bas
   return { kind: 'text', text, at, fill: t.label, size: t.fontSize, align, baseline }
 }
 
+/** The value of a bar, past its free end: `positive` is the direction the bar grows in, as for `themeCorners`. */
+function barLabel(text: string, r: Rect, positive: boolean, horizontal: boolean, t: ChartTheme): DrawCmd {
+  if (horizontal) return valueLabel(text, { x: positive ? r.x + r.w + 4.0 : r.x - 4.0, y: r.y + r.h / 2.0 }, positive ? 'start' : 'end', 'middle', t)
+
+  return valueLabel(text, { x: r.x + r.w / 2.0, y: positive ? r.y - 4.0 : r.y + r.h + 4.0 }, 'middle', positive ? 'bottom' : 'top', t)
+}
+
 /** A value label tagged with its row key (a keyed spec only), so a keyed tween can hide it mid-morph as the web does. */
 function keyedLabel(key: string, cmd: DrawCmd): DrawCmd {
   switch (cmd.kind) {
     case 'text':
       return { ...cmd, key }
   }
+
   return cmd
 }
 
@@ -528,6 +536,7 @@ export function applySeriesSelection(spec: ChartSpec, selected: number[]): Chart
     series.push(on ? { ...s, seriesSelected: true } : s)
     k = k + 1
   }
+
   return { ...spec, series }
 }
 
@@ -548,6 +557,7 @@ export function stateFill(s: Series, index: number, own: string): string {
     for (const b of brushed) if (b === index) inside = true
     if (!inside) return withAlpha(fill, brushAlpha)
   }
+
   return fill
 }
 
@@ -615,6 +625,7 @@ export function logBounds(spec: ChartSpec): Domain {
   const floor = Math.pow(10.0, Math.floor(Math.log10(lo)))
   let ceil = Math.pow(10.0, Math.ceil(Math.log10(hi)))
   if (ceil <= floor) ceil = floor * 10.0
+
   return { min: floor, max: ceil }
 }
 
@@ -687,6 +698,7 @@ function baseGeometry(spec: ChartSpec): ChartSpec {
   // The pinned view domain: a normalized stack always spans 0..1; a log
   // view spans its decades; the two together stay a log view of shares.
   const yDomain: Domain = isLog ? { min: 0.0, max: viewMax } : { min: 0.0, max: 1.0 }
+
   return { ...spec, series, yDomain, annotations: spec.annotations === undefined ? undefined : notes, yScale: 'linear', stackNormalize: false }
 }
 
@@ -714,6 +726,7 @@ export function seriesOnRightAxis(s: Series, spec: ChartSpec): boolean {
     const qRight = q.axis === 'right' && q.kind !== 'stacked' && q.kind !== 'grouped' && q.kind !== 'stackedArea'
     if (!qRight) hasLeft = true
   }
+
   return hasLeft
 }
 
@@ -756,6 +769,7 @@ function rawExtentOver(series: Series[]): Domain {
     for (const s of series) if (s.kind !== 'stacked' && s.kind !== 'stackedArea') for (const v of s.values) if (isFiniteValue(v)) others.push(v)
     const max = others.length > 0 ? Math.max(e.max, extent(others).max) : e.max
     const min = others.length > 0 ? Math.min(e.min, extent(others).min, 0.0) : e.min
+
     return { min, max }
   }
   // Streamed rather than gathered: collecting every finite value into one
@@ -782,6 +796,7 @@ function rawExtentOver(series: Series[]): Domain {
     span = extendSpan(span, s.errHigh ?? [])
   }
   const e: Domain = span.seen ? { min: span.lo, max: span.hi } : { min: 0.0, max: 1.0 }
+
   return hasBars
     ? { min: e.min > 0.0 ? 0.0 : e.min, max: e.max < 0.0 ? 0.0 : e.max }
     : e
@@ -834,6 +849,7 @@ function extendSpan(span: ExtentSpan, values: Double[]): ExtentSpan {
     }
     i = i + 1
   }
+
   return { seen, lo, hi }
 }
 
@@ -900,6 +916,7 @@ export function layoutChart(raw: ChartSpec, measure: MeasureText): PlotLayout {
     xLabels: spec.xLabels,
     rightReserve: endLabelReserve(spec, measure),
   }
+
   return computeLayout(cfg, measure)
 }
 
@@ -919,6 +936,7 @@ function endLabelReserve(spec: ChartSpec, measure: MeasureText): Double {
     const w = measure(s.label, spec.theme.fontSize)
     if (w > widest) widest = w
   }
+
   return widest > 0.0 ? widest + END_LABEL_GAP : 0.0
 }
 
@@ -943,6 +961,7 @@ export function spreadLabels(ys: Double[], gap: Double, top: Double, bottom: Dou
     if (over > 0.0) for (let k = 0; k < n; k++) placed[order[k]!] = placed[order[k]!]! - over
     for (let k = 0; k < n; k++) if (placed[order[k]!]! < top) placed[order[k]!] = top
   }
+
   return placed
 }
 
@@ -963,6 +982,7 @@ export function categorySpanPixels(spec: ChartSpec, xDomain: Domain, plot: Rect,
   const lo = from < to ? from : to
   const hi = from < to ? to : from
   const band = plot.w / countToDouble(n)
+
   return { x: plot.x + band * lo, y: plot.x + band * (hi + 1.0) }
 }
 
@@ -1061,6 +1081,7 @@ export function growEdgeRect(r: Rect, dom: Domain, plot: Rect, horizontal: boole
   }
   const zy = yPx(dom, plot, zero)
   const ey = r.y + r.h <= zy + 0.5 ? r.y + r.h : r.y
+
   return { x: r.x, y: ey, w: r.w, h: 0.0 }
 }
 
@@ -1070,6 +1091,7 @@ function keyedBar(key: string, enter: Rect, cmd: DrawCmd): DrawCmd {
     case 'rect':
       return { ...cmd, key, enter }
   }
+
   return cmd
 }
 
@@ -1093,8 +1115,8 @@ export function renderChartIn(raw: ChartSpec, measure: MeasureText, l: PlotLayou
   // not "3".
   const spec = geometrySpec(raw)
   const printed = (k: number, i: number): Double => {
-    // Always in range: every caller's `i` indexes geometry built from the same values.
-    return raw.series[k]!.values[i]!
+    // A series that is shorter than its set has no value to print there.
+    return i < raw.series[k]!.values.length ? raw.series[k]!.values[i]! : NaN
   }
   const yDomain = resolveYDomain(spec)
   // Non-optional on purpose: when no right axis exists this aliases the left
@@ -1151,6 +1173,7 @@ export function renderChartIn(raw: ChartSpec, measure: MeasureText, l: PlotLayou
       const b = pts[whole + 1]!
       outPts.push({ x: a.x + (b.x - a.x) * frac, y: a.y + (b.y - a.y) * frac })
     }
+
     return outPts
   }
 
@@ -1353,7 +1376,8 @@ export function renderChartIn(raw: ChartSpec, measure: MeasureText, l: PlotLayou
       }
     }
   }
-  const groupedSeries = spec.series.filter((s) => s.kind === 'grouped')
+  const groupedAt = indicesOf(spec, 'grouped')
+  const groupedSeries = groupedAt.map((k) => spec.series[k]!)
   if (groupedSeries.length > 0) {
     const groupSegs = spec.horizontal === true
       ? setLaidH(spec, 'grouped', plot, yDomain)
@@ -1367,9 +1391,10 @@ export function renderChartIn(raw: ChartSpec, measure: MeasureText, l: PlotLayou
       const lvlG = seriesEmphasisLevel(spec, groupedSeries[seg.seriesIndex]!, seg.datumIndex)
       if (lvlG > 0) out.push(emphasisOutline(rG, lvlG, t.label))
       // A grouped bar has a free outer edge, so it labels OUTSIDE like a
-      // plain bar — above a positive one, below a negative one.
-      if (groupedSeries[seg.seriesIndex]!.showValues === true && progress >= 1.0) {
-        const labG = valueLabel(fmtG(seg.value), { x: rG.x + rG.w / 2.0, y: seg.value < 0.0 ? rG.y + rG.h + 4.0 : rG.y - 4.0 }, 'middle', seg.value < 0.0 ? 'top' : 'bottom', t)
+      // plain bar.
+      const vG = printed(groupedAt[seg.seriesIndex]!, seg.datumIndex)
+      if (groupedSeries[seg.seriesIndex]!.showValues === true && progress >= 1.0 && isFiniteValue(vG)) {
+        const labG = barLabel(fmtG(vG), rG, vG >= 0.0, spec.horizontal === true, t)
         out.push(seg.datumIndex < rowKeys.length ? keyedLabel(rowKeys[seg.datumIndex]!, labG) : labG)
       }
     }
@@ -1479,9 +1504,7 @@ export function renderChartIn(raw: ChartSpec, measure: MeasureText, l: PlotLayou
           const v = printed(sIdx, i)
           // A gap has no value to print.
           if (!isFiniteValue(v)) continue
-          // The label sits just past the bar's far end — right of a positive
-          // bar, left of a negative one.
-          const labH = valueLabel(fmt(v), { x: v < 0.0 ? r.x - 4.0 : r.x + r.w + 4.0, y: r.y + r.h / 2.0 }, v < 0.0 ? 'end' : 'start', 'middle', t)
+          const labH = barLabel(fmt(v), r, v >= 0.0, true, t)
           out.push(i < rowKeys.length ? keyedLabel(rowKeys[i]!, labH) : labH)
         }
       }
@@ -1514,9 +1537,7 @@ export function renderChartIn(raw: ChartSpec, measure: MeasureText, l: PlotLayou
           const r = rects[i]!
           const v = printed(sIdx, i)
           if (!isFiniteValue(v)) continue
-          // A negative bar hangs below the zero line, so its label goes under
-          // its bottom edge — above the top would sit ON the zero line.
-          const labV = valueLabel(fmt(v), { x: r.x + r.w / 2.0, y: v < 0.0 ? r.y + r.h + 4.0 : r.y - 4.0 }, 'middle', v < 0.0 ? 'top' : 'bottom', t)
+          const labV = barLabel(fmt(v), r, v >= 0.0, false, t)
           out.push(i < rowKeys.length ? keyedLabel(rowKeys[i]!, labV) : labV)
         }
       }
@@ -1543,7 +1564,7 @@ export function renderChartIn(raw: ChartSpec, measure: MeasureText, l: PlotLayou
         if (s.showValues === true && progress >= 1.0) {
           const fmt = spec.yFormat ?? plain
           const v = printed(sIdx, st.datumIndex)
-          const labW = valueLabel(fmt(v), { x: st.rect.x + st.rect.w / 2.0, y: v < 0.0 ? st.rect.y + st.rect.h + 4.0 : st.rect.y - 4.0 }, 'middle', v < 0.0 ? 'top' : 'bottom', t)
+          const labW = barLabel(fmt(v), st.rect, v >= 0.0, false, t)
           out.push(st.datumIndex < rowKeys.length ? keyedLabel(rowKeys[st.datumIndex]!, labW) : labW)
         }
       }
@@ -1964,6 +1985,7 @@ function splitRuns(values: Double[], place: (values: Double[]) => Pt[]): Pt[][] 
     for (let j = runStart; j < pts.length; j++) run.push(pts[j]!)
     runs.push(run)
   }
+
   return runs
 }
 
@@ -1996,6 +2018,7 @@ function symbolCommand(cell: Rect, symbol: 'rect' | 'circle' | 'diamond' | 'tria
       fill,
     }
   }
+
   return { kind: 'rect', rect: cell, fill }
 }
 
@@ -2028,6 +2051,7 @@ export function barsForIn(raw: ChartSpec, index: number, plot: Rect): Rect[] {
     // Each frame's own layout — the horizontal one counts its bands along y.
     const segs = spec.horizontal === true ? setLaidH(spec, s.kind, plot, resolveYDomain(spec)) : setLaid(spec, s.kind, plot, resolveYDomain(spec))
     for (const seg of segs) if (seg.seriesIndex === local && seg.datumIndex < rects.length) rects[seg.datumIndex] = seg.rect
+
     return rects
   }
   if (s.kind !== 'bars' && s.kind !== 'waterfall') return []
@@ -2040,8 +2064,10 @@ export function barsForIn(raw: ChartSpec, index: number, plot: Rect): Rect[] {
     const rects: Rect[] = []
     for (let i = 0; i < s.values.length; i++) rects.push({ x: 0.0, y: 0.0, w: -1.0, h: -1.0 })
     for (const st of waterfallLaid(spec, s.values, plot, dom)) rects[st.datumIndex] = st.rect
+
     return rects
   }
+
   return spec.horizontal === true ? barsLaidH(spec, index, plot, dom) : barsLaid(spec, index, plot, dom)
 }
 
@@ -2130,6 +2156,7 @@ export function markerAnchor(spec: ChartSpec, seriesIdx: Double, idx: number, pl
     if (flipped) out.push({ x: seg.rect.x + seg.rect.w, y: seg.rect.y + seg.rect.h / 2.0 })
     else out.push({ x: seg.rect.x + seg.rect.w / 2.0, y: seg.rect.y })
   }
+
   return out
 }
 
@@ -2156,5 +2183,6 @@ export function stackedHitIn(raw: ChartSpec, plot: Rect, px: Double, py: Double)
       if (px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h) return seg.datumIndex
     }
   }
+
   return -1
 }

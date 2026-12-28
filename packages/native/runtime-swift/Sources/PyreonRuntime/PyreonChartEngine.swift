@@ -6322,6 +6322,13 @@ public func themeCorners(_ radius: Double, _ positive: Bool, _ horizontal: Bool)
 
 public func valueLabel(_ text: String, _ at: PyreonChartPt, _ align: String, _ baseline: String, _ t: ChartTheme) -> PyreonDrawCmd { PyreonDrawCmd(kind: "text", fill: t.label, text: text, at: at, size: t.fontSize, align: align, baseline: baseline) }
 
+public func barLabel(_ text: String, _ r: PyreonChartRect, _ positive: Bool, _ horizontal: Bool, _ t: ChartTheme) -> PyreonDrawCmd {
+    if horizontal {
+      return valueLabel(text, PyreonChartPt(x: positive ? r.x + r.w + 4.0 : r.x - 4.0, y: r.y + r.h / 2.0), positive ? "start" : "end", "middle", t)
+    }
+    return valueLabel(text, PyreonChartPt(x: r.x + r.w / 2.0, y: positive ? r.y - 4.0 : r.y + r.h + 4.0), "middle", positive ? "bottom" : "top", t)
+  }
+
 public func keyedLabel(_ key: String, _ cmd: PyreonDrawCmd) -> PyreonDrawCmd {
     switch cmd.kind {
       case "text":
@@ -6781,7 +6788,7 @@ public func renderChart(_ spec: ChartSpec, _ measure: @escaping (String, Double)
 
 public func renderChartIn(_ raw: ChartSpec, _ measure: (String, Double) -> Double, _ l: PlotLayout) -> [PyreonDrawCmd] {
     let spec = geometrySpec(raw)
-    let printed = { (k: Int, i: Int) -> Double in raw.series[k].values[i] }
+    let printed = { (k: Int, i: Int) -> Double in i < raw.series[k].values.count ? raw.series[k].values[i] : Double.nan }
     let yDomain = resolveYDomain(spec)
     let useY2 = hasRightAxis(spec)
     let y2Domain = useY2 ? resolveY2Domain(spec) : yDomain
@@ -6939,7 +6946,8 @@ public func renderChartIn(_ raw: ChartSpec, _ measure: (String, Double) -> Doubl
         }
       }
     }
-    let groupedSeries = spec.series.filter({ s in s.kind == "grouped" })
+    let groupedAt = indicesOf(spec, "grouped")
+    let groupedSeries = groupedAt.map({ k in spec.series[k] })
     if groupedSeries.count > 0 {
       let groupSegs = spec.horizontal == true ? setLaidH(spec, "grouped", plot, yDomain) : setLaid(spec, "grouped", plot, yDomain)
       let fmtG = (spec.yFormat ?? plain)
@@ -6952,8 +6960,9 @@ public func renderChartIn(_ raw: ChartSpec, _ measure: (String, Double) -> Doubl
         if lvlG > 0 {
           out.append(emphasisOutline(rG, lvlG, t.label))
         }
-        if groupedSeries[seg.seriesIndex].showValues == true && progress >= 1.0 {
-          let labG = valueLabel(fmtG(seg.value), PyreonChartPt(x: rG.x + rG.w / 2.0, y: seg.value < 0.0 ? rG.y + rG.h + 4.0 : rG.y - 4.0), "middle", seg.value < 0.0 ? "top" : "bottom", t)
+        let vG = printed(groupedAt[seg.seriesIndex], seg.datumIndex)
+        if groupedSeries[seg.seriesIndex].showValues == true && progress >= 1.0 && isFiniteValue(vG) {
+          let labG = barLabel(fmtG(vG), rG, vG >= 0.0, spec.horizontal == true, t)
           out.append(seg.datumIndex < rowKeys.count ? keyedLabel(rowKeys[seg.datumIndex], labG) : labG)
         }
       }
@@ -7045,7 +7054,7 @@ public func renderChartIn(_ raw: ChartSpec, _ measure: (String, Double) -> Doubl
             if !isFiniteValue(v) {
               continue
             }
-            let labH = valueLabel(fmt(v), PyreonChartPt(x: v < 0.0 ? r.x - 4.0 : r.x + r.w + 4.0, y: r.y + r.h / 2.0), v < 0.0 ? "end" : "start", "middle", t)
+            let labH = barLabel(fmt(v), r, v >= 0.0, true, t)
             out.append(i < rowKeys.count ? keyedLabel(rowKeys[i], labH) : labH)
           }
         }
@@ -7080,7 +7089,7 @@ public func renderChartIn(_ raw: ChartSpec, _ measure: (String, Double) -> Doubl
             if !isFiniteValue(v) {
               continue
             }
-            let labV = valueLabel(fmt(v), PyreonChartPt(x: r.x + r.w / 2.0, y: v < 0.0 ? r.y + r.h + 4.0 : r.y - 4.0), "middle", v < 0.0 ? "top" : "bottom", t)
+            let labV = barLabel(fmt(v), r, v >= 0.0, false, t)
             out.append(i < rowKeys.count ? keyedLabel(rowKeys[i], labV) : labV)
           }
         }
@@ -7106,7 +7115,7 @@ public func renderChartIn(_ raw: ChartSpec, _ measure: (String, Double) -> Doubl
             if s.showValues == true && progress >= 1.0 {
               let fmt = (spec.yFormat ?? plain)
               let v = printed(sIdx, st.datumIndex)
-              let labW = valueLabel(fmt(v), PyreonChartPt(x: st.rect.x + st.rect.w / 2.0, y: v < 0.0 ? st.rect.y + st.rect.h + 4.0 : st.rect.y - 4.0), "middle", v < 0.0 ? "top" : "bottom", t)
+              let labW = barLabel(fmt(v), st.rect, v >= 0.0, false, t)
               out.append(st.datumIndex < rowKeys.count ? keyedLabel(rowKeys[st.datumIndex], labW) : labW)
             }
           }
