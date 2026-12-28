@@ -61,7 +61,7 @@ export interface ProjectConfig {
   /** Include @pyreon/lint with recommended preset */
   lint: boolean
   /**
-   * Wire `zero({ typedRoutes: true })` — `<Link href>` autocompletes real
+   * Wire `zero({ typedRoutes: true })` — `<Link to>` autocompletes real
    * route paths + rejects typos at compile time. The generated
    * `src/pyreon-routes.d.ts` is gitignored by the shared template. Default
    * ON for new apps (there is no cost: the file regenerates on route

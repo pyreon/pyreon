@@ -418,7 +418,7 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 				invalidateRouteScanCache(routesDir);
 			}
 			// Typed routes (opt-in): generate src/pyreon-routes.d.ts once at
-			// build/dev start so `<Link href>` autocomplete is available.
+			// build/dev start so `<Link to>` autocomplete is available.
 			if (config.typedRoutes) {
 				await writeRouteTypes(routesDir, root, config.mode ?? "ssr");
 			}

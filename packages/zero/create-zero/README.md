@@ -149,7 +149,7 @@ Migrating from another framework? Pick `--compat react | vue | solid | preact` a
 | `--compat` | `none` / `react` / `vue` / `solid` / `preact` |
 | `--packages` (alias `--package-strategy`) | `meta` / `individual` |
 | `--lint` / `--no-lint` | toggle the lint setup: `@pyreon/lint` with the `readable` preset, oxlint (`.oxlintrc.json`) and oxfmt (`oxfmt.config.ts`), `lint` / `format` / `fix` scripts, and `.vscode/` settings that format and fix on save |
-| `--typed-routes` / `--no-typed-routes` | toggle typed routes (`<Link href>` autocomplete + typo rejection; default on) |
+| `--typed-routes` / `--no-typed-routes` | toggle typed routes (`<Link to>` autocomplete + typo rejection; default on) |
 | `--yes` | skip prompts, accept defaults (requires a positional project name) |
 | `--install` / `--no-install` | accepted no-ops — the scaffolder never installs; it prints the install command as a next step |
 | `--help` / `-h` | show usage |

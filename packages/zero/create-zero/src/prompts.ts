@@ -324,7 +324,7 @@ export async function runPrompts(args: CliArgs): Promise<ProjectConfig> {
     typedRoutes = true
   } else {
     const value = await p.confirm({
-      message: 'Typed routes? (<Link href> autocompletes real paths + rejects typos)',
+      message: 'Typed routes? (<Link to> autocompletes real paths + rejects typos)',
       initialValue: true,
     })
     if (p.isCancel(value)) {
